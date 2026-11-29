@@ -255,13 +255,11 @@ var DxAudioWebBridgeLibrary = {
     DxAudioWebSetPan: function (handle, pan) {
         var stream = DxAudioWebBridge.streams[handle];
         var ctx = DxAudioWebBridge.context;
-        if (!stream || !ctx || ctx.state === "closed" || !(pan === pan)) {
+        if (!stream || !ctx || ctx.state === "closed" || !stream.pannerNode || !(pan === pan)) {
             return 0;
         }
         var clamped = pan < -1.0 ? -1.0 : pan > 1.0 ? 1.0 : pan;
-        if (stream.pannerNode) {
-            DxAudioWebBridge.rampParam(stream.pannerNode.pan, clamped, ctx.currentTime);
-        }
+        DxAudioWebBridge.rampParam(stream.pannerNode.pan, clamped, ctx.currentTime);
         return 1;
     },
 
