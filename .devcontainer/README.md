@@ -57,8 +57,12 @@ into the user-owned `~/.local/bin/agy`, and `antigravity_cli.py` refreshes it th
 on create and start. A missing or un-updatable copy is a warning that keeps the baked version, never a boot failure.
 
 `agy` authenticates with an interactive Google login on first run, persisted in the `dxaudio-antigravity-home`
-volume (`~/.gemini`), so you log in once per rebuild. `GEMINI_API_KEY` is forwarded as an optional credential for
-ACP/headless mode. `npm run mcp:sync` writes the workspace `.agents/mcp_config.json` (seventh frontend): stdio
+volume (`~/.gemini`, where `agy` writes `antigravity-cli/antigravity-oauth-token` with mode 0600 when no Linux Secret
+Service keyring is running), so you log in once per rebuild. `GEMINI_API_KEY` is forwarded as an optional credential
+for API-key/headless mode; on a fresh home without OAuth, API-key mode also requires setting
+`"modelProvider": "gemini"` in `~/.gemini/antigravity-cli/settings.json` (or passing
+`--settings='{"modelProvider":"gemini"}'`; see [Antigravity install docs](https://antigravity.google/docs/install/)).
+`npm run mcp:sync` writes the workspace `.agents/mcp_config.json` (seventh frontend): stdio
 entries carry no `type` field (Antigravity infers stdio from `command`), and every credential-bearing server spawns
 through a bash wrapper that sources `.env.local` at spawn time, because Antigravity's env expansion inside
 `headers` is undocumented.

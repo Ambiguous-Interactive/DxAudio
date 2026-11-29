@@ -449,9 +449,19 @@ AGY_STUB = (
 )
 
 
-def run_antigravity_cli(sandbox: Sandbox) -> Tuple[int, str]:
+def run_antigravity_cli(sandbox: Sandbox, euid: int = 1000) -> Tuple[int, str]:
+    # Isolate the effective UID inside the child process so root-run test
+    # environments never trigger the root guard unintentionally and concurrent
+    # cases in the parent process stay untouched.
+    runner = (
+        "import os, runpy, sys\n"
+        f"os.geteuid = lambda: {int(euid)}\n"
+        "script = sys.argv[1]\n"
+        "sys.argv = [script]\n"
+        "runpy.run_path(script, run_name='__main__')\n"
+    )
     completed = subprocess.run(
-        [sys.executable, str(LIFECYCLE_DIR / "antigravity_cli.py")],
+        [sys.executable, "-c", runner, str(LIFECYCLE_DIR / "antigravity_cli.py")],
         env=sandbox.env,
         capture_output=True,
         text=True,
@@ -476,6 +486,16 @@ def case_antigravity_refresh_warns_when_binary_is_missing() -> None:
             f"the missing binary should warn with the remediation, got:\n{output}",
         )
         assert_true(sandbox.marker_lines() == [], f"a missing binary must not invoke the updater, got {sandbox.marker_lines()}")
+
+        sandbox.write_stub(sandbox.stubs / "agy", AGY_STUB)
+        sandbox.env["PATH"] = f"{sandbox.stubs}:{sandbox.env['PATH']}"
+        code, root_output = run_antigravity_cli(sandbox, euid=0)
+        assert_exit_code(0, "running as root skips the updater cleanly", code)
+        assert_true(
+            "Skipping the Antigravity CLI updater for root" in root_output,
+            f"root execution should warn and skip updating, got:\n{root_output}",
+        )
+        assert_true(sandbox.marker_lines() == [], f"root execution must not invoke the updater, got {sandbox.marker_lines()}")
         print(output)
     finally:
         sandbox.cleanup()
