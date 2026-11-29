@@ -21,10 +21,10 @@ namespace WallstopStudios.DxAudio
         /// <summary>Minimum allowed target lead in seconds.</summary>
         public const double MinimumLeadSeconds = 0.010d;
 
-        /// <summary>Default target lead in seconds (under the 150 ms pass ceiling).</summary>
+        /// <summary>Default fill-until target lead in seconds (peaks near 111.6 ms with default chunks, under 150 ms).</summary>
         public const double DefaultTargetLeadSeconds = 0.100d;
 
-        /// <summary>Maximum lead accepted by the live-control latency contract, in seconds.</summary>
+        /// <summary>Maximum steady-state lead accepted by the W1 live-control latency contract, in seconds.</summary>
         public const double MaximumLeadSeconds = 0.150d;
 
         /// <summary>Hard upper ceiling accepted by <see cref="TryPrepare"/> for custom lead experiments.</summary>
@@ -51,7 +51,7 @@ namespace WallstopStudios.DxAudio
         /// <summary>Prepared chunk length in frames; zero until prepared.</summary>
         public int ChunkFrames { get; private set; }
 
-        /// <summary>Prepared lead target in seconds.</summary>
+        /// <summary>Prepared fill-until lead target in seconds; steady-state lead reaches up to one chunk above this.</summary>
         public double TargetLeadSeconds { get; private set; }
 
         /// <summary>Prepared CPU budget per frame in milliseconds.</summary>
@@ -84,17 +84,6 @@ namespace WallstopStudios.DxAudio
         private float[] _chunkBuffer = Array.Empty<float>();
         private int _maxChunksPerPump;
 
-        private static bool IsFiniteDouble(double value)
-        {
-            return !double.IsNaN(value) && !double.IsInfinity(value);
-        }
-
-        private static double ElapsedMilliseconds(long startTimestamp)
-        {
-            long elapsedTicks = Stopwatch.GetTimestamp() - startTimestamp;
-            return elapsedTicks * (1000d / Stopwatch.Frequency);
-        }
-
         /// <summary>Validates the stream layout and allocates the single reusable chunk buffer.</summary>
         public bool TryPrepare(
             int sampleRate,
@@ -116,17 +105,17 @@ namespace WallstopStudios.DxAudio
                 return false;
             }
 
-            if (!IsFiniteDouble(targetLeadSeconds) || targetLeadSeconds < MinimumLeadSeconds || MaximumPreparedLeadSeconds < targetLeadSeconds)
+            if (!AudioMath.IsFinite(targetLeadSeconds) || targetLeadSeconds < MinimumLeadSeconds || MaximumPreparedLeadSeconds < targetLeadSeconds)
             {
                 return false;
             }
 
-            if (!IsFiniteDouble(frameBudgetMilliseconds) || frameBudgetMilliseconds <= 0d)
+            if (!AudioMath.IsFinite(frameBudgetMilliseconds) || frameBudgetMilliseconds <= 0d)
             {
                 return false;
             }
 
-            if (!IsFiniteDouble(flushKeepSeconds) || flushKeepSeconds < MinimumFlushKeepSeconds || targetLeadSeconds <= flushKeepSeconds)
+            if (!AudioMath.IsFinite(flushKeepSeconds) || flushKeepSeconds < MinimumFlushKeepSeconds || targetLeadSeconds <= flushKeepSeconds)
             {
                 return false;
             }
@@ -159,20 +148,7 @@ namespace WallstopStudios.DxAudio
         /// </summary>
         public bool TryNotifyParameterChanged(ILiveAudioProducer producer, ILiveAudioSink sink)
         {
-            if (!IsCompatible(producer, sink))
-            {
-                return false;
-            }
-
-            if (!sink.TryFlushAfter(FlushKeepSeconds, out long keptEndFrame))
-            {
-                return false;
-            }
-
-            FrameCursor = keptEndFrame < 0L ? 0L : keptEndFrame;
-            ++FlushCount;
-            PumpCore(producer, sink, null);
-            return true;
+            return TryNotifyParameterChangedCore(producer, sink, null);
         }
 
         /// <summary>Clamps a finite linear gain to [0, 1] and applies it on <paramref name="sink"/>.</summary>
@@ -220,6 +196,29 @@ namespace WallstopStudios.DxAudio
             return PumpCore(producer, sink, readElapsedMilliseconds);
         }
 
+        internal bool TryNotifyParameterChanged(ILiveAudioProducer producer, ILiveAudioSink sink, Func<double> readElapsedMilliseconds)
+        {
+            return TryNotifyParameterChangedCore(producer, sink, readElapsedMilliseconds);
+        }
+
+        private bool TryNotifyParameterChangedCore(ILiveAudioProducer producer, ILiveAudioSink sink, Func<double> readElapsedMilliseconds)
+        {
+            if (!IsCompatible(producer, sink))
+            {
+                return false;
+            }
+
+            if (!sink.TryFlushAfter(FlushKeepSeconds, out long keptEndFrame))
+            {
+                return false;
+            }
+
+            FrameCursor = keptEndFrame < 0L ? 0L : keptEndFrame;
+            ++FlushCount;
+            PumpCore(producer, sink, readElapsedMilliseconds);
+            return true;
+        }
+
         private int PumpCore(ILiveAudioProducer producer, ILiveAudioSink sink, Func<double> readElapsedMilliseconds)
         {
             if (!IsCompatible(producer, sink))
@@ -228,7 +227,7 @@ namespace WallstopStudios.DxAudio
             }
 
             double buffered = sink.BufferedSeconds;
-            if (!IsFiniteDouble(buffered) || buffered < 0d)
+            if (!AudioMath.IsFinite(buffered) || buffered < 0d)
             {
                 return 0;
             }
@@ -236,6 +235,7 @@ namespace WallstopStudios.DxAudio
             long startTimestamp = readElapsedMilliseconds == null ? Stopwatch.GetTimestamp() : 0L;
             int pushed = 0;
             double elapsedMs = 0d;
+            bool failedPush = false;
             while (buffered < TargetLeadSeconds && pushed < _maxChunksPerPump)
             {
                 if (0 < pushed && FrameBudgetMilliseconds <= elapsedMs)
@@ -246,19 +246,25 @@ namespace WallstopStudios.DxAudio
                 producer.Render(_chunkBuffer, ChunkFrames, Channels, FrameCursor);
                 if (!sink.TryPush(_chunkBuffer, ChunkFrames, out double nextBuffered))
                 {
+                    failedPush = true;
                     break;
                 }
 
                 FrameCursor += ChunkFrames;
                 ++ChunksPushed;
                 ++pushed;
+                elapsedMs = readElapsedMilliseconds == null ? AudioMath.ElapsedMilliseconds(startTimestamp) : readElapsedMilliseconds();
+                if (!AudioMath.IsFinite(nextBuffered) || nextBuffered < 0d)
+                {
+                    break;
+                }
+
                 buffered = nextBuffered;
-                elapsedMs = readElapsedMilliseconds == null ? ElapsedMilliseconds(startTimestamp) : readElapsedMilliseconds();
             }
 
-            if (pushed == 0)
+            if (pushed == 0 || failedPush)
             {
-                elapsedMs = readElapsedMilliseconds == null ? ElapsedMilliseconds(startTimestamp) : readElapsedMilliseconds();
+                elapsedMs = readElapsedMilliseconds == null ? AudioMath.ElapsedMilliseconds(startTimestamp) : readElapsedMilliseconds();
             }
 
             LastBufferedSeconds = buffered;

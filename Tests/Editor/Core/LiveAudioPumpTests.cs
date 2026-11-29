@@ -48,17 +48,20 @@ namespace WallstopStudios.DxAudio.Tests
             StubSink sink = new(44100, 1);
             RampProducer producer = new(gain: 1f);
 
-            int pushed = pump.Pump(producer, sink);
+            int pushed = pump.Pump(producer, sink, () => 0d);
 
             Assert.That(pushed, Is.EqualTo(9));
             Assert.That(pump.ChunksPushed, Is.EqualTo(9L));
             Assert.That(pump.FrameCursor, Is.EqualTo(9L * 512L));
             Assert.That(sink.BufferedSeconds, Is.GreaterThanOrEqualTo(0.100d));
             Assert.That(sink.BufferedSeconds, Is.LessThanOrEqualTo(LiveAudioPump.MaximumLeadSeconds));
+            Assert.That(producer.RenderStarts.Count, Is.EqualTo(9));
             Assert.That(sink.RecordedStarts.Count, Is.EqualTo(9));
-            for (int index = 0; index < sink.RecordedStarts.Count; ++index)
+            for (int index = 0; index < 9; ++index)
             {
-                Assert.That(sink.RecordedStarts[index], Is.EqualTo(index * 512L));
+                long expectedStart = index * 512L;
+                Assert.That(producer.RenderStarts[index], Is.EqualTo(expectedStart));
+                Assert.That(sink.RecordedStarts[index], Is.EqualTo(expectedStart));
             }
         }
 
@@ -88,6 +91,32 @@ namespace WallstopStudios.DxAudio.Tests
         }
 
         [Test]
+        public void FailedPushRecordsElapsedTimeWithoutAdvancingTheCursor()
+        {
+            LiveAudioPump pump = new();
+            Assert.That(pump.TryPrepare(44100, 1, chunkFrames: 512, targetLeadSeconds: 0.100d), Is.True);
+
+            StubSink sink = new(44100, 1, failAfterPushes: 1);
+            RampProducer producer = new(gain: 1f);
+            int calls = 0;
+
+            int pushed = pump.Pump(
+                producer,
+                sink,
+                () =>
+                {
+                    ++calls;
+                    return calls * 1.25d;
+                }
+            );
+
+            Assert.That(pushed, Is.EqualTo(1));
+            Assert.That(pump.FrameCursor, Is.EqualTo(512L));
+            Assert.That(pump.LastPumpMilliseconds, Is.EqualTo(2.5d).Within(1e-6));
+            Assert.That(pump.PeakPumpMilliseconds, Is.EqualTo(2.5d).Within(1e-6));
+        }
+
+        [Test]
         public void AStalledSinkNeverCausesAnInfinitePumpLoop()
         {
             LiveAudioPump pump = new();
@@ -96,7 +125,7 @@ namespace WallstopStudios.DxAudio.Tests
             StubSink sink = new(44100, 1, advanceBufferOnPush: false);
             RampProducer producer = new(gain: 1f);
 
-            int pushed = pump.Pump(producer, sink);
+            int pushed = pump.Pump(producer, sink, () => 0d);
 
             Assert.That(pushed, Is.GreaterThan(0));
             Assert.That(pushed, Is.LessThanOrEqualTo(8));
@@ -110,18 +139,76 @@ namespace WallstopStudios.DxAudio.Tests
 
             StubSink sink = new(44100, 1);
             RampProducer producer = new(gain: 1f);
-            pump.Pump(producer, sink);
+            pump.Pump(producer, sink, () => 0d);
+            int rendersBeforeFlush = producer.RenderStarts.Count;
 
             producer.Gain = 3f;
-            bool flushed = pump.TryNotifyParameterChanged(producer, sink);
+            bool flushed = pump.TryNotifyParameterChanged(producer, sink, () => 0d);
 
             Assert.That(flushed, Is.True);
             Assert.That(pump.FlushCount, Is.EqualTo(1));
             Assert.That(sink.LastFlushKeepSeconds, Is.EqualTo(0.015d).Within(1e-9));
             Assert.That(sink.BufferedSeconds, Is.GreaterThanOrEqualTo(0.100d));
             Assert.That(sink.KeptEndFrame, Is.LessThan(9L * 512L));
+            Assert.That(producer.RenderStarts.Count, Is.GreaterThan(rendersBeforeFlush));
+            Assert.That(producer.RenderStarts[rendersBeforeFlush], Is.EqualTo(sink.KeptEndFrame));
             Assert.That(sink.FirstPostFlushStartFrame, Is.EqualTo(sink.KeptEndFrame));
             Assert.That(sink.FirstPostFlushSample, Is.EqualTo(3f).Within(1e-6f));
+        }
+
+        [Test]
+        public void RefusedFlushLeavesFlushCountAndCursorUnchanged()
+        {
+            LiveAudioPump pump = new();
+            Assert.That(pump.TryPrepare(44100, 1, chunkFrames: 512, targetLeadSeconds: 0.100d), Is.True);
+
+            StubSink sink = new(44100, 1, allowFlush: false);
+            RampProducer producer = new(gain: 1f);
+            pump.Pump(producer, sink, () => 0d);
+            long cursorBefore = pump.FrameCursor;
+
+            bool flushed = pump.TryNotifyParameterChanged(producer, sink, () => 0d);
+
+            Assert.That(flushed, Is.False);
+            Assert.That(pump.FlushCount, Is.EqualTo(0));
+            Assert.That(pump.FrameCursor, Is.EqualTo(cursorBefore));
+        }
+
+        [Test]
+        public void ResetClearsCountersWhilePreservingPreparedLayoutAndInvalidRePrepareInvalidates()
+        {
+            LiveAudioPump pump = new();
+            Assert.That(pump.TryPrepare(44100, 2, chunkFrames: 512, targetLeadSeconds: 0.100d), Is.True);
+
+            StubSink sink = new(44100, 2);
+            RampProducer producer = new(gain: 1f);
+            pump.Pump(producer, sink, () => 0.5d);
+            pump.Reset();
+
+            Assert.That(pump.IsPrepared, Is.True);
+            Assert.That(pump.SampleRate, Is.EqualTo(44100));
+            Assert.That(pump.Channels, Is.EqualTo(2));
+            Assert.That(pump.FrameCursor, Is.EqualTo(0L));
+            Assert.That(pump.ChunksPushed, Is.EqualTo(0L));
+            Assert.That(pump.FlushCount, Is.EqualTo(0));
+            Assert.That(pump.PeakBufferedSeconds, Is.EqualTo(0d));
+            Assert.That(pump.PeakPumpMilliseconds, Is.EqualTo(0d));
+
+            Assert.That(pump.TryPrepare(0, 2), Is.False);
+            Assert.That(pump.IsPrepared, Is.False);
+            Assert.That(pump.Pump(producer, sink, () => 0d), Is.EqualTo(0));
+        }
+
+        [Test]
+        public void SharedMathHelpersCheckFiniteDoublesAndConvertStopwatchTicks()
+        {
+            Assert.That(AudioMath.IsFinite(0d), Is.True);
+            Assert.That(AudioMath.IsFinite(-123.45d), Is.True);
+            Assert.That(AudioMath.IsFinite(double.NaN), Is.False);
+            Assert.That(AudioMath.IsFinite(double.PositiveInfinity), Is.False);
+            Assert.That(AudioMath.IsFinite(double.NegativeInfinity), Is.False);
+            Assert.That(AudioMath.TicksToMilliseconds(0L), Is.EqualTo(0d));
+            Assert.That(AudioMath.TicksToMilliseconds(System.Diagnostics.Stopwatch.Frequency), Is.EqualTo(1000d).Within(1e-6));
         }
 
         [Test]
@@ -167,7 +254,7 @@ namespace WallstopStudios.DxAudio.Tests
         {
             public float Gain { get; set; }
 
-            public long LastStartFrame { get; private set; }
+            public List<long> RenderStarts { get; } = new();
 
             public RampProducer(float gain)
             {
@@ -176,7 +263,7 @@ namespace WallstopStudios.DxAudio.Tests
 
             public void Render(float[] interleavedBuffer, int frameCount, int channels, long startFrame)
             {
-                LastStartFrame = startFrame;
+                RenderStarts.Add(startFrame);
                 int total = frameCount * channels;
                 for (int index = 0; index < total; ++index)
                 {
@@ -212,21 +299,26 @@ namespace WallstopStudios.DxAudio.Tests
             public List<long> RecordedStarts { get; } = new();
 
             private readonly bool _advanceBufferOnPush;
+            private readonly bool _allowFlush;
+            private readonly int _failAfterPushes;
             private double _bufferedSeconds;
             private long _queuedFrames;
+            private int _pushCount;
             private bool _expectPostFlush;
 
-            public StubSink(int sampleRate, int channels, bool isOpen = true, bool advanceBufferOnPush = true)
+            public StubSink(int sampleRate, int channels, bool isOpen = true, bool advanceBufferOnPush = true, bool allowFlush = true, int failAfterPushes = -1)
             {
                 SampleRate = sampleRate;
                 Channels = channels;
                 IsOpen = isOpen;
                 _advanceBufferOnPush = advanceBufferOnPush;
+                _allowFlush = allowFlush;
+                _failAfterPushes = failAfterPushes;
             }
 
             public bool TryPush(float[] interleavedBuffer, int frameCount, out double bufferedSeconds)
             {
-                if (!IsOpen || interleavedBuffer == null || frameCount <= 0)
+                if (!IsOpen || interleavedBuffer == null || frameCount <= 0 || (0 <= _failAfterPushes && _failAfterPushes <= _pushCount))
                 {
                     bufferedSeconds = _bufferedSeconds;
                     return false;
@@ -241,6 +333,7 @@ namespace WallstopStudios.DxAudio.Tests
                     _expectPostFlush = false;
                 }
 
+                ++_pushCount;
                 _queuedFrames += frameCount;
                 if (_advanceBufferOnPush)
                 {
@@ -275,7 +368,7 @@ namespace WallstopStudios.DxAudio.Tests
 
             public bool TryFlushAfter(double keepSeconds, out long keptEndFrame)
             {
-                if (!IsOpen)
+                if (!IsOpen || !_allowFlush)
                 {
                     keptEndFrame = 0L;
                     return false;

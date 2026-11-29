@@ -41,7 +41,7 @@ import time
 import urllib.parse
 import urllib.request
 from dataclasses import dataclass
-from math import sqrt
+from math import isfinite, sqrt
 from pathlib import Path
 from typing import TYPE_CHECKING, cast
 
@@ -168,10 +168,16 @@ def _as_list(value: object) -> list[object] | None:
     return cast("list[object]", value) if isinstance(value, list) else None
 
 
-def _coerce_float(value: object) -> float:
+def _optional_finite_float(value: object) -> float | None:
     if isinstance(value, bool) or not isinstance(value, (int, float)):
-        return 0.0
-    return float(value)
+        return None
+    number = float(value)
+    return number if isfinite(number) else None
+
+
+def _coerce_float(value: object) -> float:
+    parsed = _optional_finite_float(value)
+    return parsed if parsed is not None else 0.0
 
 
 def _coerce_int(value: object) -> int:
@@ -307,63 +313,85 @@ def evaluate_live_report(live: Mapping[str, object]) -> list[Finding]:
                 f"expected at least {LIVE_MINIMUM_CHUNKS}"
             )
         )
-    peak_rms = _coerce_float(live.get("peakRms"))
-    if peak_rms < SILENT_RMS:
+    peak_rms = _optional_finite_float(live.get("peakRms"))
+    if peak_rms is None or peak_rms < SILENT_RMS:
         findings.append(
             _fail(
-                f"the WebGL live output measured silent (peak RMS {peak_rms:.4f} under {SILENT_RMS})"
+                f"the WebGL live output measured silent "
+                f"(peak RMS {peak_rms if peak_rms is not None else -1.0:.4f} under {SILENT_RMS})"
             )
         )
     underruns = max(_coerce_int(live.get("underruns")), _coerce_int(live.get("reportedUnderruns")))
     if underruns > 0:
         findings.append(_fail(f"the WebGL live stream recorded {underruns} underrun(s)"))
     gaps = _coerce_int(live.get("gaps"))
+    overlaps = _coerce_int(live.get("overlaps"))
     max_gap_ms = _coerce_float(live.get("maxGapMs"))
-    if gaps > 0:
-        findings.append(
-            _fail(f"the WebGL live stream recorded {gaps} audio gap(s) (max {max_gap_ms:.2f} ms)")
-        )
-    shim_lead_ms = _coerce_float(live.get("maxLeadMs"))
-    reported_lead_ms = _coerce_float(live.get("reportedLeadMs"))
-    max_lead_ms = max(shim_lead_ms, reported_lead_ms)
-    if max_lead_ms <= 0.0 or max_lead_ms > LIVE_MAX_LEAD_MS:
+    if gaps > 0 or overlaps > 0:
         findings.append(
             _fail(
-                f"the WebGL live stream lead ({max_lead_ms:.1f} ms) is outside "
-                f"(0, {LIVE_MAX_LEAD_MS:.0f}] ms"
+                f"the WebGL live stream recorded {gaps} audio gap(s) and {overlaps} overlap(s) "
+                f"(max gap {max_gap_ms:.2f} ms)"
             )
         )
-    param_latency_ms = _coerce_float(live.get("paramLatencyMs"))
-    pre_rms = _coerce_float(live.get("preChangeRms"))
-    post_rms = _coerce_float(live.get("postChangeRms"))
+    shim_lead_ms = _optional_finite_float(live.get("maxLeadMs"))
+    reported_lead_ms = _optional_finite_float(live.get("reportedLeadMs"))
+    if shim_lead_ms is None or reported_lead_ms is None or reported_lead_ms < 0.0:
+        findings.append(_fail("the WebGL live stream omitted a finite lead measurement"))
+        max_lead_ms = -1.0
+    else:
+        max_lead_ms = max(shim_lead_ms, reported_lead_ms)
+        if max_lead_ms <= 0.0 or max_lead_ms > LIVE_MAX_LEAD_MS:
+            findings.append(
+                _fail(
+                    f"the WebGL live stream lead ({max_lead_ms:.1f} ms) is outside "
+                    f"(0, {LIVE_MAX_LEAD_MS:.0f}] ms"
+                )
+            )
+    param_latency_ms = _optional_finite_float(live.get("paramLatencyMs"))
+    pre_rms = _optional_finite_float(live.get("preChangeRms"))
+    post_rms = _optional_finite_float(live.get("postChangeRms"))
     if (
-        param_latency_ms < 0.0
+        param_latency_ms is None
+        or pre_rms is None
+        or post_rms is None
+        or param_latency_ms < 0.0
         or param_latency_ms > LIVE_MAX_PARAM_LATENCY_MS
+        or pre_rms < SILENT_RMS
         or post_rms < pre_rms * LIVE_PARAM_STEP_RATIO
         or post_rms < SILENT_RMS
     ):
         findings.append(
             _fail(
-                f"the WebGL live parameter change failed the two-frame contract "
-                f"(latency {param_latency_ms:.2f} ms, budget {LIVE_MAX_PARAM_LATENCY_MS:.1f} ms, "
-                f"RMS {pre_rms:.4f} -> {post_rms:.4f})"
+                "the WebGL live parameter change failed the two-frame contract "
+                f"(latency {param_latency_ms if param_latency_ms is not None else -1.0:.2f} ms, "
+                f"budget {LIVE_MAX_PARAM_LATENCY_MS:.1f} ms, "
+                f"RMS {pre_rms if pre_rms is not None else -1.0:.4f} -> "
+                f"{post_rms if post_rms is not None else -1.0:.4f})"
             )
         )
-    p95_cpu_ms = _coerce_float(live.get("p95CpuMs"))
-    if p95_cpu_ms > LIVE_MAX_P95_CPU_MS:
+    p95_cpu_ms = _optional_finite_float(live.get("p95CpuMs"))
+    if p95_cpu_ms is None or p95_cpu_ms < 0.0 or p95_cpu_ms > LIVE_MAX_P95_CPU_MS:
         findings.append(
             _fail(
-                f"the WebGL live pump p95 CPU ({p95_cpu_ms:.2f} ms) exceeded the "
-                f"{LIVE_MAX_P95_CPU_MS:.1f} ms frame budget"
+                "the WebGL live pump p95 CPU "
+                f"({p95_cpu_ms if p95_cpu_ms is not None else -1.0:.2f} ms) failed the "
+                f"[0, {LIVE_MAX_P95_CPU_MS:.1f}] ms frame budget"
             )
         )
-    if not findings:
+    if (
+        not findings
+        and param_latency_ms is not None
+        and pre_rms is not None
+        and post_rms is not None
+        and p95_cpu_ms is not None
+    ):
         findings.append(
             _note(
                 f"WebGL live control (option {option}) passed: {started} active chunk(s), "
                 f"0 underruns, 0 gaps, max lead {max_lead_ms:.1f} ms, "
                 f"param latency {param_latency_ms:.2f} ms (RMS {pre_rms:.4f} -> {post_rms:.4f}), "
-                f"p95 CPU {max(0.0, p95_cpu_ms):.2f} ms"
+                f"p95 CPU {p95_cpu_ms:.2f} ms"
             )
         )
     return findings
@@ -460,14 +488,14 @@ def evaluate_report(report: Mapping[str, object]) -> list[Finding]:
                 f"the shim dropped {dropped} event(s) at its record cap; the report is partial"
             )
         )
-    live = _as_mapping(report.get("live"))
-    if live is not None:
-        findings.extend(evaluate_live_report(live))
-    spike = _as_mapping(report.get("spike"))
-    if spike is not None:
-        findings.append(
-            _note(f"WebGL spike comparison record: {json.dumps(spike, sort_keys=True)}")
-        )
+    if "live" in report:
+        live = _as_mapping(report.get("live"))
+        if live is None:
+            findings.append(
+                _fail("the WebGL smoke player never entered the live-control phase (live is null)")
+            )
+        else:
+            findings.extend(evaluate_live_report(live))
     return findings
 
 
@@ -1013,14 +1041,14 @@ def _print_measurement(report: Mapping[str, object]) -> None:
     measurement = measure_inertness(_audio_events(report))
     if measurement is None:
         print("WebGL inert measurement: unavailable for this report.", flush=True)
-        return
-    print(
-        f"WebGL inert measurement (red): dry RMS {measurement.dry_rms:.4f} "
-        f"({measurement.dry_events} block(s)), shaped RMS {measurement.shaped_rms:.4f} "
-        f"({measurement.shaped_events} block(s)), ratio {measurement.ratio:.3f} "
-        f"(expected {EXPECTED_RATIO}, band {INERT_BAND[0]:.2f}-{INERT_BAND[1]:.2f}).",
-        flush=True,
-    )
+    else:
+        print(
+            f"WebGL inert measurement (red): dry RMS {measurement.dry_rms:.4f} "
+            f"({measurement.dry_events} block(s)), shaped RMS {measurement.shaped_rms:.4f} "
+            f"({measurement.shaped_events} block(s)), ratio {measurement.ratio:.3f} "
+            f"(expected {EXPECTED_RATIO}, band {INERT_BAND[0]:.2f}-{INERT_BAND[1]:.2f}).",
+            flush=True,
+        )
     live = _as_mapping(report.get("live"))
     if live is not None:
         print(
@@ -1029,14 +1057,12 @@ def _print_measurement(report: Mapping[str, object]) -> None:
             f"{_coerce_int(live.get('canceled'))} canceled, "
             f"{_coerce_int(live.get('underruns'))} underrun(s), "
             f"{_coerce_int(live.get('gaps'))} gap(s), "
+            f"{_coerce_int(live.get('overlaps'))} overlap(s), "
             f"max lead {_coerce_float(live.get('maxLeadMs')):.1f} ms, "
             f"param latency {_coerce_float(live.get('paramLatencyMs')):.2f} ms, "
             f"p95 CPU {_coerce_float(live.get('p95CpuMs')):.2f} ms.",
             flush=True,
         )
-    spike = _as_mapping(report.get("spike"))
-    if spike is not None:
-        print(f"WebGL spike record: {json.dumps(spike, sort_keys=True)}", flush=True)
 
 
 def _write_step_summary(

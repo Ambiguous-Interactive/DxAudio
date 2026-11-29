@@ -6,7 +6,7 @@ var DxAudioWebBridgeLibrary = {
         visibilityInstalled: false,
 
         ensureContext: function (sampleRate) {
-            if (DxAudioWebBridge.context) {
+            if (DxAudioWebBridge.context && DxAudioWebBridge.context.state !== "closed") {
                 if (DxAudioWebBridge.context.state === "suspended") {
                     try {
                         var resumeExisting = DxAudioWebBridge.context.resume();
@@ -51,13 +51,13 @@ var DxAudioWebBridgeLibrary = {
             DxAudioWebBridge.visibilityInstalled = true;
             document.addEventListener("visibilitychange", function () {
                 var ctx = DxAudioWebBridge.context;
-                if (!ctx) {
+                if (!ctx || ctx.state === "closed") {
                     return;
                 }
                 if (document.hidden) {
                     var keys = Object.keys(DxAudioWebBridge.streams);
                     for (var index = 0; index < keys.length; ++index) {
-                        DxAudioWebBridge.stopStreamInternal(DxAudioWebBridge.streams[keys[index]]);
+                        DxAudioWebBridge.stopStreamInternal(DxAudioWebBridge.streams[keys[index]], false);
                     }
                     return;
                 }
@@ -72,7 +72,7 @@ var DxAudioWebBridgeLibrary = {
             });
         },
 
-        stopStreamInternal: function (stream) {
+        stopStreamInternal: function (stream, resetCursor) {
             if (!stream) {
                 return;
             }
@@ -90,19 +90,26 @@ var DxAudioWebBridgeLibrary = {
             stream.activeSources = [];
             stream.started = false;
             stream.lastEnd = 0.0;
+            if (resetCursor) {
+                stream.totalFramesQueued = 0;
+            }
         },
 
         rampParam: function (param, target, now) {
             if (!param) {
                 return;
             }
-            param.cancelScheduledValues(now);
-            param.setValueAtTime(param.value, now);
+            if (typeof param.cancelAndHoldAtTime === "function") {
+                param.cancelAndHoldAtTime(now);
+            } else {
+                var current = param.value;
+                param.cancelScheduledValues(now);
+                param.setValueAtTime(current, now);
+            }
             param.linearRampToValueAtTime(target, now + 0.005);
         },
     },
 
-    DxAudioWebCreateStream__deps: ["$DxAudioWebBridge"],
     DxAudioWebCreateStream: function (sampleRate, channels, leadSeconds) {
         if (sampleRate <= 0 || (channels !== 1 && channels !== 2)) {
             return 0;
@@ -143,11 +150,10 @@ var DxAudioWebBridgeLibrary = {
         return handle;
     },
 
-    DxAudioWebPushInterleaved__deps: ["$DxAudioWebBridge"],
     DxAudioWebPushInterleaved: function (handle, floatPtr, frameCount, channels) {
         var stream = DxAudioWebBridge.streams[handle];
         var ctx = DxAudioWebBridge.context;
-        if (!stream || !ctx || frameCount <= 0 || channels !== stream.channels) {
+        if (!stream || !ctx || ctx.state === "closed" || frameCount <= 0 || channels !== stream.channels) {
             return -1.0;
         }
         if (ctx.state === "suspended") {
@@ -190,6 +196,7 @@ var DxAudioWebBridgeLibrary = {
             source: source,
             startTime: nextTime,
             endTime: nextTime + buffer.duration,
+            startFrame: stream.totalFramesQueued,
             endFrame: stream.totalFramesQueued + frameCount,
         };
         stream.activeSources.push(entry);
@@ -208,11 +215,10 @@ var DxAudioWebBridgeLibrary = {
         return Math.max(0.0, stream.lastEnd - ctx.currentTime);
     },
 
-    DxAudioWebGetBufferedSeconds__deps: ["$DxAudioWebBridge"],
     DxAudioWebGetBufferedSeconds: function (handle) {
         var stream = DxAudioWebBridge.streams[handle];
         var ctx = DxAudioWebBridge.context;
-        if (!stream || !ctx) {
+        if (!stream || !ctx || ctx.state === "closed") {
             return -1.0;
         }
         if (!stream.started) {
@@ -221,27 +227,24 @@ var DxAudioWebBridgeLibrary = {
         return Math.max(0.0, stream.lastEnd - ctx.currentTime);
     },
 
-    DxAudioWebGetUnderrunCount__deps: ["$DxAudioWebBridge"],
     DxAudioWebGetUnderrunCount: function (handle) {
         var stream = DxAudioWebBridge.streams[handle];
         return stream ? stream.underruns : 0;
     },
 
-    DxAudioWebGetContextTime__deps: ["$DxAudioWebBridge"],
     DxAudioWebGetContextTime: function (handle) {
         var stream = DxAudioWebBridge.streams[handle];
         var ctx = DxAudioWebBridge.context;
-        if (!stream || !ctx) {
+        if (!stream || !ctx || ctx.state === "closed") {
             return -1.0;
         }
         return ctx.currentTime;
     },
 
-    DxAudioWebSetVolume__deps: ["$DxAudioWebBridge"],
     DxAudioWebSetVolume: function (handle, volume) {
         var stream = DxAudioWebBridge.streams[handle];
         var ctx = DxAudioWebBridge.context;
-        if (!stream || !ctx || !(volume === volume)) {
+        if (!stream || !ctx || ctx.state === "closed" || !(volume === volume)) {
             return 0;
         }
         var clamped = volume < 0.0 ? 0.0 : volume > 1.0 ? 1.0 : volume;
@@ -249,11 +252,10 @@ var DxAudioWebBridgeLibrary = {
         return 1;
     },
 
-    DxAudioWebSetPan__deps: ["$DxAudioWebBridge"],
     DxAudioWebSetPan: function (handle, pan) {
         var stream = DxAudioWebBridge.streams[handle];
         var ctx = DxAudioWebBridge.context;
-        if (!stream || !ctx || !(pan === pan)) {
+        if (!stream || !ctx || ctx.state === "closed" || !(pan === pan)) {
             return 0;
         }
         var clamped = pan < -1.0 ? -1.0 : pan > 1.0 ? 1.0 : pan;
@@ -263,22 +265,26 @@ var DxAudioWebBridgeLibrary = {
         return 1;
     },
 
-    DxAudioWebFlushAfter__deps: ["$DxAudioWebBridge"],
     DxAudioWebFlushAfter: function (handle, keepSeconds) {
         var stream = DxAudioWebBridge.streams[handle];
         var ctx = DxAudioWebBridge.context;
-        if (!stream || !ctx) {
+        if (!stream || !ctx || ctx.state === "closed") {
             return -1.0;
         }
+        var now = ctx.currentTime;
         var keep = keepSeconds >= 0.008 ? keepSeconds : 0.008;
-        var cutoff = ctx.currentTime + keep;
+        var cutoff = now + keep;
         var active = stream.activeSources;
         var kept = [];
         var maxEnd = 0.0;
         var maxFrame = 0;
+        var earliestCanceledFrame = null;
         for (var index = 0; index < active.length; ++index) {
             var item = active[index];
             if (item.startTime >= cutoff) {
+                if (earliestCanceledFrame === null || item.startFrame < earliestCanceledFrame) {
+                    earliestCanceledFrame = item.startFrame;
+                }
                 item.source.onended = null;
                 try {
                     item.source.stop();
@@ -286,7 +292,7 @@ var DxAudioWebBridgeLibrary = {
                 try {
                     item.source.disconnect();
                 } catch (error) {}
-            } else {
+            } else if (item.endTime > now) {
                 kept.push(item);
                 if (item.endTime > maxEnd) {
                     maxEnd = item.endTime;
@@ -295,32 +301,33 @@ var DxAudioWebBridgeLibrary = {
             }
         }
         stream.activeSources = kept;
-        if (maxEnd > 0.0) {
+        if (maxEnd > now) {
             stream.lastEnd = maxEnd;
             stream.totalFramesQueued = maxFrame;
         } else {
             stream.started = false;
             stream.lastEnd = 0.0;
+            if (earliestCanceledFrame !== null) {
+                stream.totalFramesQueued = earliestCanceledFrame;
+            }
         }
         return stream.totalFramesQueued;
     },
 
-    DxAudioWebStopStream__deps: ["$DxAudioWebBridge"],
     DxAudioWebStopStream: function (handle) {
         var stream = DxAudioWebBridge.streams[handle];
         if (!stream) {
             return;
         }
-        DxAudioWebBridge.stopStreamInternal(stream);
+        DxAudioWebBridge.stopStreamInternal(stream, true);
     },
 
-    DxAudioWebDestroyStream__deps: ["$DxAudioWebBridge"],
     DxAudioWebDestroyStream: function (handle) {
         var stream = DxAudioWebBridge.streams[handle];
         if (!stream) {
             return;
         }
-        DxAudioWebBridge.stopStreamInternal(stream);
+        DxAudioWebBridge.stopStreamInternal(stream, true);
         try {
             stream.gainNode.disconnect();
         } catch (error) {}

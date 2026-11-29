@@ -68,7 +68,7 @@ namespace WallstopStudios.DxAudio
 
         internal double ReadDspMilliseconds()
         {
-            return Interlocked.Exchange(ref _dspTicks, 0L) * (1000d / Stopwatch.Frequency);
+            return AudioMath.TicksToMilliseconds(Interlocked.Exchange(ref _dspTicks, 0L));
         }
 
         internal void Detach()

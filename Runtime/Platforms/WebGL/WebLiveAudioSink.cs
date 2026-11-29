@@ -42,8 +42,7 @@ namespace WallstopStudios.DxAudio.WebGL
                 sampleRate <= 0
                 || channels < 1
                 || 2 < channels
-                || double.IsNaN(leadSeconds)
-                || double.IsInfinity(leadSeconds)
+                || !AudioMath.IsFinite(leadSeconds)
                 || leadSeconds < LiveAudioPump.MinimumLeadSeconds
                 || LiveAudioPump.MaximumPreparedLeadSeconds < leadSeconds
             )
@@ -96,14 +95,14 @@ namespace WallstopStudios.DxAudio.WebGL
         /// <summary>Pushes one interleaved PCM block onto the single Web Audio clock.</summary>
         public bool TryPush(float[] interleavedBuffer, int frameCount, out double bufferedSeconds)
         {
-            if (!IsOpen || interleavedBuffer == null || frameCount <= 0 || interleavedBuffer.Length < frameCount * Channels)
+            if (!IsOpen || interleavedBuffer == null || frameCount <= 0 || interleavedBuffer.Length / Channels < frameCount)
             {
                 bufferedSeconds = -1d;
                 return false;
             }
 
             double result = DxAudioWebPushInterleaved(_handle, interleavedBuffer, frameCount, Channels);
-            if (result < 0d)
+            if (!AudioMath.IsFinite(result) || result < 0d)
             {
                 bufferedSeconds = -1d;
                 return false;
@@ -138,14 +137,14 @@ namespace WallstopStudios.DxAudio.WebGL
         /// <summary>Cancels future queued chunks after <paramref name="keepSeconds"/> and returns the kept sample boundary.</summary>
         public bool TryFlushAfter(double keepSeconds, out long keptEndFrame)
         {
-            if (!IsOpen || double.IsNaN(keepSeconds) || double.IsInfinity(keepSeconds) || keepSeconds < 0d)
+            if (!IsOpen || !AudioMath.IsFinite(keepSeconds) || keepSeconds < 0d)
             {
                 keptEndFrame = 0L;
                 return false;
             }
 
             double kept = DxAudioWebFlushAfter(_handle, keepSeconds);
-            if (kept < 0d)
+            if (!AudioMath.IsFinite(kept) || kept < 0d)
             {
                 keptEndFrame = 0L;
                 return false;

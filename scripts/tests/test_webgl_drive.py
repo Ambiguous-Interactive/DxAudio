@@ -296,13 +296,14 @@ class EvaluateReportTests(unittest.TestCase):
         )
 
     def test_live_report_fails_on_underrun_gap_lead_or_param_latency(self) -> None:
-        base = {
+        base: dict[str, object] = {
             "ok": True,
             "option": "B",
             "started": 240,
             "underruns": 0,
             "reportedUnderruns": 0,
             "gaps": 0,
+            "overlaps": 0,
             "maxGapMs": 0.0,
             "peakRms": 0.5303,
             "maxLeadMs": 110.0,
@@ -314,10 +315,17 @@ class EvaluateReportTests(unittest.TestCase):
         }
         assert "fail" in self._findings(_report(live={**base, "underruns": 1}))
         assert "fail" in self._findings(_report(live={**base, "gaps": 1, "maxGapMs": 14.0}))
+        assert "fail" in self._findings(_report(live={**base, "overlaps": 1}))
         assert "fail" in self._findings(_report(live={**base, "maxLeadMs": 165.0}))
         assert "fail" in self._findings(_report(live={**base, "paramLatencyMs": 45.0}))
+        assert "fail" in self._findings(_report(live={**base, "paramLatencyMs": None}))
+        assert "fail" in self._findings(_report(live={**base, "paramLatencyMs": float("nan")}))
+        assert "fail" in self._findings(_report(live={**base, "preChangeRms": 0.0}))
         assert "fail" in self._findings(_report(live={**base, "postChangeRms": 0.1414}))
         assert "fail" in self._findings(_report(live={**base, "p95CpuMs": 5.5}))
+        assert "fail" in self._findings(_report(live={**base, "p95CpuMs": -1.0}))
+        assert "fail" in self._findings(_report(live={**base, "p95CpuMs": None}))
+        assert "fail" in self._findings(_report(live=None))
 
 
 class BrowserDiscoveryTests(unittest.TestCase):

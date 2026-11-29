@@ -8,8 +8,8 @@
       - `AudioBufferSourceNode.start` and `.stop` calls with the scheduled time,
         lead, buffer RMS, active phase, and cancellation state
       - script-processor output blocks, worklet modules, and worklet nodes
-      - live-control metrics during the W1 `live` phase (gaps, underruns, lead,
-        parameter-change onset latency on the live AudioContext clock)
+      - live-control metrics during the W1 `live` phase (gaps, overlaps,
+        underruns, lead, parameter-change onset latency on the live clock)
 
     Measured limitation: buffer-source and script-processor levels read the
     PCM Unity hands to Web Audio (Unity mixes voices, including per-voice
@@ -44,7 +44,6 @@
             worklets: 0,
             played: { dry: false, shaped: false },
             live: null,
-            spike: null,
             done: false,
             errors: [],
         };
@@ -64,6 +63,7 @@
                 canceled: 0,
                 underruns: 0,
                 gaps: 0,
+                overlaps: 0,
                 maxGapMs: 0.0,
                 peakRms: 0.0,
                 maxLeadMs: 0.0,
@@ -112,9 +112,6 @@
         function trackContext(kind, context) {
             var entry = { kind: kind, sampleRate: context.sampleRate, state: context.state };
             report.contexts.push(entry);
-            if (kind === "live") {
-                liveContext = context;
-            }
             context.onstatechange = function () {
                 entry.state = context.state;
             };
@@ -125,13 +122,45 @@
             if (markerIndex < 0) {
                 return null;
             }
-            var openBrace = text.indexOf("{", markerIndex);
-            var closeBrace = text.lastIndexOf("}");
-            if (openBrace < 0 || closeBrace <= openBrace) {
+            var lineEnd = text.indexOf("\n", markerIndex);
+            var line = lineEnd >= 0 ? text.slice(markerIndex, lineEnd) : text.slice(markerIndex);
+            var openBrace = line.indexOf("{");
+            if (openBrace < 0) {
+                return null;
+            }
+            var depth = 0;
+            var inString = false;
+            var escaped = false;
+            var closeBrace = -1;
+            for (var index = openBrace; index < line.length; ++index) {
+                var ch = line[index];
+                if (inString) {
+                    if (escaped) {
+                        escaped = false;
+                    } else if (ch === "\\") {
+                        escaped = true;
+                    } else if (ch === '"') {
+                        inString = false;
+                    }
+                    continue;
+                }
+                if (ch === '"') {
+                    inString = true;
+                } else if (ch === "{") {
+                    depth += 1;
+                } else if (ch === "}") {
+                    depth -= 1;
+                    if (depth === 0) {
+                        closeBrace = index;
+                        break;
+                    }
+                }
+            }
+            if (closeBrace <= openBrace) {
                 return null;
             }
             try {
-                return JSON.parse(text.slice(openBrace, closeBrace + 1));
+                return JSON.parse(line.slice(openBrace, closeBrace + 1));
             } catch (error) {
                 return null;
             }
@@ -156,6 +185,7 @@
             var peakRms = 0.0;
             var maxLeadMs = 0.0;
             var gaps = 0;
+            var overlaps = 0;
             var maxGapMs = 0.0;
             var preRms = 0.0;
             var postRms = 0.0;
@@ -175,6 +205,8 @@
                         if (gapMs > maxGapMs) {
                             maxGapMs = gapMs;
                         }
+                    } else if (gapMs < -2.0) {
+                        overlaps += 1;
                     }
                 }
                 if (live.paramChangeTime >= 0.0 && current.when < live.paramChangeTime && current.rms > preRms) {
@@ -199,6 +231,7 @@
             live.peakRms = peakRms;
             live.maxLeadMs = maxLeadMs;
             live.gaps = gaps;
+            live.overlaps = overlaps;
             live.maxGapMs = maxGapMs;
             live.preChangeRms = preRms;
             live.postChangeRms = postRms;
@@ -272,15 +305,19 @@
                 report.started += 1;
                 noteRms(rms);
                 if (phase === "live") {
-                    liveContext = context || liveContext;
-                    ensureLiveReport();
-                    liveStarts.push(entry);
+                    if (liveContext === null && context) {
+                        liveContext = context;
+                    }
+                    if (!context || context === liveContext) {
+                        ensureLiveReport();
+                        liveStarts.push(entry);
+                    }
                 }
                 // start(0) and start() both request immediate playback; only
                 // an explicit time in the past is a late schedule.
                 if (typeof when === "number" && when > 0 && context && when < now - 0.005) {
                     report.underruns += 1;
-                    if (phase === "live") {
+                    if (phase === "live" && (!liveContext || context === liveContext)) {
                         ensureLiveReport().underruns += 1;
                     }
                 }
@@ -296,7 +333,7 @@
                 var result = nativeStop.apply(this, arguments);
                 if (entry && !entry.canceled && context && context.currentTime < entry.when) {
                     entry.canceled = true;
-                    if (entry.phase === "live") {
+                    if (entry.phase === "live" && (!liveContext || context === liveContext)) {
                         ensureLiveReport().canceled += 1;
                     }
                 }
@@ -412,8 +449,6 @@
                         if (typeof parsed.chunks === "number") {
                             liveSummary.reportedChunks = parsed.chunks;
                         }
-                    } else if (parsed && parsed.event === "spike") {
-                        report.spike = parsed;
                     }
                     // The player logs ok:false when Play refuses a cue, so a
                     // marker alone must not count as played.
