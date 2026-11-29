@@ -1,0 +1,298 @@
+namespace WallstopStudios.DxAudio
+{
+    using System;
+    using System.Diagnostics;
+
+    /// <summary>
+    /// Budgeted render-ahead pump for live audio streams: tops up an <see cref="ILiveAudioSink"/> until its target
+    /// lead is restored or the per-frame CPU budget is spent, without allocating on the hot path.
+    /// </summary>
+    public sealed class LiveAudioPump
+    {
+        /// <summary>Minimum chunk length in sample frames.</summary>
+        public const int MinimumChunkFrames = 64;
+
+        /// <summary>Maximum chunk length in sample frames.</summary>
+        public const int MaximumChunkFrames = 4096;
+
+        /// <summary>Default chunk length in sample frames (~11.6 ms at 44.1 kHz).</summary>
+        public const int DefaultChunkFrames = 512;
+
+        /// <summary>Minimum allowed target lead in seconds.</summary>
+        public const double MinimumLeadSeconds = 0.010d;
+
+        /// <summary>Default target lead in seconds (under the 150 ms pass ceiling).</summary>
+        public const double DefaultTargetLeadSeconds = 0.100d;
+
+        /// <summary>Maximum lead accepted by the live-control latency contract, in seconds.</summary>
+        public const double MaximumLeadSeconds = 0.150d;
+
+        /// <summary>Hard upper ceiling accepted by <see cref="TryPrepare"/> for custom lead experiments.</summary>
+        public const double MaximumPreparedLeadSeconds = 0.500d;
+
+        /// <summary>Default CPU time budget per pump call, in milliseconds.</summary>
+        public const double DefaultFrameBudgetMilliseconds = 4.0d;
+
+        /// <summary>Minimum keep window when flushing queued chunks on a parameter change, in seconds.</summary>
+        public const double MinimumFlushKeepSeconds = 0.008d;
+
+        /// <summary>Default keep window on a parameter change so new audio arrives within two 60 fps frames.</summary>
+        public const double DefaultFlushKeepSeconds = 0.015d;
+
+        /// <summary>Whether <see cref="TryPrepare"/> accepted a layout and allocated the reusable chunk buffer.</summary>
+        public bool IsPrepared { get; private set; }
+
+        /// <summary>Prepared sample rate in hertz; zero until prepared.</summary>
+        public int SampleRate { get; private set; }
+
+        /// <summary>Prepared interleaved channel count; zero until prepared.</summary>
+        public int Channels { get; private set; }
+
+        /// <summary>Prepared chunk length in frames; zero until prepared.</summary>
+        public int ChunkFrames { get; private set; }
+
+        /// <summary>Prepared lead target in seconds.</summary>
+        public double TargetLeadSeconds { get; private set; }
+
+        /// <summary>Prepared CPU budget per frame in milliseconds.</summary>
+        public double FrameBudgetMilliseconds { get; private set; }
+
+        /// <summary>Prepared keep window for parameter flushes, in seconds.</summary>
+        public double FlushKeepSeconds { get; private set; }
+
+        /// <summary>Total frames queued on the sink since preparation or the last reset.</summary>
+        public long FrameCursor { get; private set; }
+
+        /// <summary>Total chunks pushed since preparation or the last reset.</summary>
+        public long ChunksPushed { get; private set; }
+
+        /// <summary>Number of flush-ahead parameter updates issued since preparation or the last reset.</summary>
+        public int FlushCount { get; private set; }
+
+        /// <summary>Most recent buffered lead reported by the sink, in seconds.</summary>
+        public double LastBufferedSeconds { get; private set; }
+
+        /// <summary>Highest buffered lead observed since preparation or the last reset, in seconds.</summary>
+        public double PeakBufferedSeconds { get; private set; }
+
+        /// <summary>Wall time spent in the last <see cref="Pump(ILiveAudioProducer, ILiveAudioSink)"/> call, in ms.</summary>
+        public double LastPumpMilliseconds { get; private set; }
+
+        /// <summary>Peak wall time spent in any pump call since preparation or the last reset, in ms.</summary>
+        public double PeakPumpMilliseconds { get; private set; }
+
+        private float[] _chunkBuffer = Array.Empty<float>();
+        private int _maxChunksPerPump;
+
+        private static bool IsFiniteDouble(double value)
+        {
+            return !double.IsNaN(value) && !double.IsInfinity(value);
+        }
+
+        private static double ElapsedMilliseconds(long startTimestamp)
+        {
+            long elapsedTicks = Stopwatch.GetTimestamp() - startTimestamp;
+            return elapsedTicks * (1000d / Stopwatch.Frequency);
+        }
+
+        /// <summary>Validates the stream layout and allocates the single reusable chunk buffer.</summary>
+        public bool TryPrepare(
+            int sampleRate,
+            int channels,
+            int chunkFrames = DefaultChunkFrames,
+            double targetLeadSeconds = DefaultTargetLeadSeconds,
+            double frameBudgetMilliseconds = DefaultFrameBudgetMilliseconds,
+            double flushKeepSeconds = DefaultFlushKeepSeconds
+        )
+        {
+            Invalidate();
+            if (sampleRate <= 0 || channels < 1 || 2 < channels)
+            {
+                return false;
+            }
+
+            if (chunkFrames < MinimumChunkFrames || MaximumChunkFrames < chunkFrames)
+            {
+                return false;
+            }
+
+            if (!IsFiniteDouble(targetLeadSeconds) || targetLeadSeconds < MinimumLeadSeconds || MaximumPreparedLeadSeconds < targetLeadSeconds)
+            {
+                return false;
+            }
+
+            if (!IsFiniteDouble(frameBudgetMilliseconds) || frameBudgetMilliseconds <= 0d)
+            {
+                return false;
+            }
+
+            if (!IsFiniteDouble(flushKeepSeconds) || flushKeepSeconds < MinimumFlushKeepSeconds || targetLeadSeconds <= flushKeepSeconds)
+            {
+                return false;
+            }
+
+            _chunkBuffer = new float[chunkFrames * channels];
+            double chunkSeconds = chunkFrames / (double)sampleRate;
+            _maxChunksPerPump = Math.Max(1, (int)Math.Ceiling(targetLeadSeconds / chunkSeconds) + 2);
+            SampleRate = sampleRate;
+            Channels = channels;
+            ChunkFrames = chunkFrames;
+            TargetLeadSeconds = targetLeadSeconds;
+            FrameBudgetMilliseconds = frameBudgetMilliseconds;
+            FlushKeepSeconds = flushKeepSeconds;
+            IsPrepared = true;
+            return true;
+        }
+
+        /// <summary>
+        /// Renders and pushes chunks until <paramref name="sink"/> reaches <see cref="TargetLeadSeconds"/> or
+        /// <see cref="FrameBudgetMilliseconds"/> elapses. Allocates zero bytes once prepared.
+        /// </summary>
+        public int Pump(ILiveAudioProducer producer, ILiveAudioSink sink)
+        {
+            return PumpCore(producer, sink, null);
+        }
+
+        /// <summary>
+        /// Flushes future chunks beyond <see cref="FlushKeepSeconds"/>, rewinds <see cref="FrameCursor"/> to the
+        /// exact kept sample boundary, and immediately refills the sink with freshly rendered chunks.
+        /// </summary>
+        public bool TryNotifyParameterChanged(ILiveAudioProducer producer, ILiveAudioSink sink)
+        {
+            if (!IsCompatible(producer, sink))
+            {
+                return false;
+            }
+
+            if (!sink.TryFlushAfter(FlushKeepSeconds, out long keptEndFrame))
+            {
+                return false;
+            }
+
+            FrameCursor = keptEndFrame < 0L ? 0L : keptEndFrame;
+            ++FlushCount;
+            PumpCore(producer, sink, null);
+            return true;
+        }
+
+        /// <summary>Clamps a finite linear gain to [0, 1] and applies it on <paramref name="sink"/>.</summary>
+        public bool TrySetVolume(ILiveAudioSink sink, float volume)
+        {
+            if (sink == null || !sink.IsOpen || !AudioMath.IsFinite(volume))
+            {
+                return false;
+            }
+
+            return sink.TrySetVolume(AudioMath.Clamp01(volume));
+        }
+
+        /// <summary>Clamps a finite stereo pan to [-1, 1] and applies it on <paramref name="sink"/>.</summary>
+        public bool TrySetPan(ILiveAudioSink sink, float pan)
+        {
+            if (sink == null || !sink.IsOpen || !AudioMath.IsFinite(pan))
+            {
+                return false;
+            }
+
+            return sink.TrySetPan(AudioMath.Clamp(pan, -1f, 1f));
+        }
+
+        /// <summary>Clears the chunk buffer and resets stream counters while preserving the prepared layout.</summary>
+        public void Reset()
+        {
+            int length = _chunkBuffer.Length;
+            if (0 < length)
+            {
+                Array.Clear(_chunkBuffer, 0, length);
+            }
+
+            FrameCursor = 0L;
+            ChunksPushed = 0L;
+            FlushCount = 0;
+            LastBufferedSeconds = 0d;
+            PeakBufferedSeconds = 0d;
+            LastPumpMilliseconds = 0d;
+            PeakPumpMilliseconds = 0d;
+        }
+
+        internal int Pump(ILiveAudioProducer producer, ILiveAudioSink sink, Func<double> readElapsedMilliseconds)
+        {
+            return PumpCore(producer, sink, readElapsedMilliseconds);
+        }
+
+        private int PumpCore(ILiveAudioProducer producer, ILiveAudioSink sink, Func<double> readElapsedMilliseconds)
+        {
+            if (!IsCompatible(producer, sink))
+            {
+                return 0;
+            }
+
+            double buffered = sink.BufferedSeconds;
+            if (!IsFiniteDouble(buffered) || buffered < 0d)
+            {
+                return 0;
+            }
+
+            long startTimestamp = readElapsedMilliseconds == null ? Stopwatch.GetTimestamp() : 0L;
+            int pushed = 0;
+            double elapsedMs = 0d;
+            while (buffered < TargetLeadSeconds && pushed < _maxChunksPerPump)
+            {
+                if (0 < pushed && FrameBudgetMilliseconds <= elapsedMs)
+                {
+                    break;
+                }
+
+                producer.Render(_chunkBuffer, ChunkFrames, Channels, FrameCursor);
+                if (!sink.TryPush(_chunkBuffer, ChunkFrames, out double nextBuffered))
+                {
+                    break;
+                }
+
+                FrameCursor += ChunkFrames;
+                ++ChunksPushed;
+                ++pushed;
+                buffered = nextBuffered;
+                elapsedMs = readElapsedMilliseconds == null ? ElapsedMilliseconds(startTimestamp) : readElapsedMilliseconds();
+            }
+
+            if (pushed == 0)
+            {
+                elapsedMs = readElapsedMilliseconds == null ? ElapsedMilliseconds(startTimestamp) : readElapsedMilliseconds();
+            }
+
+            LastBufferedSeconds = buffered;
+            if (PeakBufferedSeconds < buffered)
+            {
+                PeakBufferedSeconds = buffered;
+            }
+
+            LastPumpMilliseconds = elapsedMs;
+            if (PeakPumpMilliseconds < elapsedMs)
+            {
+                PeakPumpMilliseconds = elapsedMs;
+            }
+
+            return pushed;
+        }
+
+        private bool IsCompatible(ILiveAudioProducer producer, ILiveAudioSink sink)
+        {
+            return IsPrepared && producer != null && sink != null && sink.IsOpen && sink.SampleRate == SampleRate && sink.Channels == Channels;
+        }
+
+        private void Invalidate()
+        {
+            IsPrepared = false;
+            SampleRate = 0;
+            Channels = 0;
+            ChunkFrames = 0;
+            TargetLeadSeconds = 0d;
+            FrameBudgetMilliseconds = 0d;
+            FlushKeepSeconds = 0d;
+            _maxChunksPerPump = 0;
+            _chunkBuffer = Array.Empty<float>();
+            Reset();
+        }
+    }
+}
