@@ -1,27 +1,29 @@
 /*
-    Web Audio shim for the WebGL drive lane (PLAN.md W-CI, spec map 01, item 4).
+    Web Audio shim for the WebGL drive lane (PLAN.md W-CI and W1, spec map 01).
     The drive step injects this file before Unity's loader, and it records every
     Web Audio surface the player touches into `window.__audioReport`:
 
       - AudioContext creation, sample rate, and running state
       - `createBuffer` calls with the buffer RMS (the input side)
-      - `AudioBufferSourceNode.start` calls with the scheduled time and buffer RMS
-        (the output side), counting one underrun per late explicit schedule
+      - `AudioBufferSourceNode.start` and `.stop` calls with the scheduled time,
+        lead, buffer RMS, active phase, and cancellation state
       - script-processor output blocks, worklet modules, and worklet nodes
+      - live-control metrics during the W1 `live` phase (gaps, underruns, lead,
+        parameter-change onset latency on the live AudioContext clock)
 
     Measured limitation: buffer-source and script-processor levels read the
-    PCM Unity hands to Web Audio, not samples captured after the graph. Unity
-    mixes voices (including per-voice volume) inside its WASM audio engine, so
-    those levels reflect the rendered mix for Unity builds, but a hypothetical
-    downstream mute this shim cannot see would read as audible. Destination
-    capture needs graph-changing instrumentation and stays with the spec's
-    later tolerance runs.
+    PCM Unity hands to Web Audio (Unity mixes voices, including per-voice
+    volume, inside its WASM audio engine), not samples captured after the graph.
+    A hypothetical downstream mute this shim cannot see would read as audible.
+    Destination capture needs graph-changing instrumentation and stays with the
+    spec's later tolerance runs.
 
     It also watches the console for the smoke player's `dxaudio-web-smoke`
-    markers, so the driver can read which cues played and whether the sequence
-    finished from one JSON document over the DevTools protocol. The file stays a
-    plain script without modules because it loads before Unity's generated
-    loader script and must not depend on anything Unity provides.
+    markers, so the driver can read which cues played, phase transitions, live
+    telemetry, and whether the sequence finished from one JSON document over
+    the DevTools protocol. The file stays a plain script without modules because
+    it loads before Unity's generated loader script and must not depend on
+    anything Unity provides.
 */
 (function () {
     "use strict";
@@ -31,6 +33,7 @@
         }
         var report = {
             userAgent: String(navigator.userAgent),
+            phase: "inert",
             started: 0,
             underruns: 0,
             rms: 0.0,
@@ -40,11 +43,43 @@
             processors: 0,
             worklets: 0,
             played: { dry: false, shaped: false },
+            live: null,
+            spike: null,
             done: false,
             errors: [],
         };
         window.__audioReport = report;
         var eventLimit = 8192;
+        var liveStarts = [];
+        var liveContext = null;
+
+        function ensureLiveReport() {
+            if (report.live) {
+                return report.live;
+            }
+            report.live = {
+                ok: false,
+                option: "",
+                started: 0,
+                canceled: 0,
+                underruns: 0,
+                gaps: 0,
+                maxGapMs: 0.0,
+                peakRms: 0.0,
+                maxLeadMs: 0.0,
+                preChangeRms: 0.0,
+                postChangeRms: 0.0,
+                paramChangeTime: -1.0,
+                paramAudibleTime: -1.0,
+                paramLatencyMs: -1.0,
+                p95CpuMs: -1.0,
+                reportedLeadMs: -1.0,
+                reportedUnderruns: 0,
+                reportedFlushes: 0,
+                reportedChunks: 0,
+            };
+            return report.live;
+        }
 
         function bufferRms(buffer) {
             var total = 0.0;
@@ -77,9 +112,96 @@
         function trackContext(kind, context) {
             var entry = { kind: kind, sampleRate: context.sampleRate, state: context.state };
             report.contexts.push(entry);
+            if (kind === "live") {
+                liveContext = context;
+            }
             context.onstatechange = function () {
                 entry.state = context.state;
             };
+        }
+
+        function parseMarkerJson(text) {
+            var markerIndex = text.indexOf("dxaudio-web-smoke");
+            if (markerIndex < 0) {
+                return null;
+            }
+            var openBrace = text.indexOf("{", markerIndex);
+            var closeBrace = text.lastIndexOf("}");
+            if (openBrace < 0 || closeBrace <= openBrace) {
+                return null;
+            }
+            try {
+                return JSON.parse(text.slice(openBrace, closeBrace + 1));
+            } catch (error) {
+                return null;
+            }
+        }
+
+        function finalizeLiveReport() {
+            var live = report.live;
+            if (!live) {
+                return;
+            }
+            var active = [];
+            for (var index = 0; index < liveStarts.length; ++index) {
+                var entry = liveStarts[index];
+                if (!entry.canceled) {
+                    active.push(entry);
+                }
+            }
+            active.sort(function (left, right) {
+                return left.when - right.when;
+            });
+            live.started = active.length;
+            var peakRms = 0.0;
+            var maxLeadMs = 0.0;
+            var gaps = 0;
+            var maxGapMs = 0.0;
+            var preRms = 0.0;
+            var postRms = 0.0;
+            for (var i = 0; i < active.length; ++i) {
+                var current = active[i];
+                if (current.rms > peakRms) {
+                    peakRms = current.rms;
+                }
+                if (current.leadMs > maxLeadMs) {
+                    maxLeadMs = current.leadMs;
+                }
+                if (i > 0) {
+                    var previous = active[i - 1];
+                    var gapMs = (current.when - (previous.when + previous.duration)) * 1000.0;
+                    if (gapMs > 2.0) {
+                        gaps += 1;
+                        if (gapMs > maxGapMs) {
+                            maxGapMs = gapMs;
+                        }
+                    }
+                }
+                if (live.paramChangeTime >= 0.0 && current.when < live.paramChangeTime && current.rms > preRms) {
+                    preRms = current.rms;
+                }
+            }
+            if (live.paramChangeTime >= 0.0) {
+                var stepThreshold = preRms > 0.0 ? preRms * 1.8 : 0.35;
+                for (var j = 0; j < active.length; ++j) {
+                    var candidate = active[j];
+                    if (candidate.when >= live.paramChangeTime && candidate.rms >= stepThreshold) {
+                        if (live.paramAudibleTime < 0.0) {
+                            live.paramAudibleTime = candidate.when;
+                            live.paramLatencyMs = (candidate.when - live.paramChangeTime) * 1000.0;
+                        }
+                        if (candidate.rms > postRms) {
+                            postRms = candidate.rms;
+                        }
+                    }
+                }
+            }
+            live.peakRms = peakRms;
+            live.maxLeadMs = maxLeadMs;
+            live.gaps = gaps;
+            live.maxGapMs = maxGapMs;
+            live.preChangeRms = preRms;
+            live.postChangeRms = postRms;
         }
 
         if (window.AudioContext) {
@@ -109,6 +231,7 @@
                 var rms = bufferRms(buffer);
                 note({
                     kind: "buffer",
+                    phase: report.phase,
                     rms: rms,
                     duration: buffer.duration,
                     channels: buffer.numberOfChannels,
@@ -127,22 +250,55 @@
                 // start never plays and must not enter the measurement.
                 var result = nativeStart.apply(this, arguments);
                 var context = this.context;
-                var scheduled = typeof when === "number" ? when : context ? context.currentTime : 0.0;
+                var now = context ? context.currentTime : 0.0;
+                var scheduled = typeof when === "number" ? when : now;
                 var rms = this.buffer ? bufferRms(this.buffer) : 0.0;
-                note({
+                var duration = this.buffer ? this.buffer.duration : 0.0;
+                var phase = report.phase;
+                var leadMs = Math.max(0.0, (scheduled + duration - now) * 1000.0);
+                var entry = {
                     kind: "start",
+                    phase: phase,
                     when: scheduled,
                     rms: rms,
-                    duration: this.buffer ? this.buffer.duration : 0.0,
+                    duration: duration,
                     channels: this.buffer ? this.buffer.numberOfChannels : 0,
                     sampleRate: this.buffer ? this.buffer.sampleRate : 0,
-                });
+                    leadMs: leadMs,
+                    canceled: false,
+                };
+                this.__dxAudioEvent = entry;
+                note(entry);
                 report.started += 1;
                 noteRms(rms);
+                if (phase === "live") {
+                    liveContext = context || liveContext;
+                    ensureLiveReport();
+                    liveStarts.push(entry);
+                }
                 // start(0) and start() both request immediate playback; only
                 // an explicit time in the past is a late schedule.
-                if (typeof when === "number" && when > 0 && context && when < context.currentTime - 0.005) {
+                if (typeof when === "number" && when > 0 && context && when < now - 0.005) {
                     report.underruns += 1;
+                    if (phase === "live") {
+                        ensureLiveReport().underruns += 1;
+                    }
+                }
+                return result;
+            };
+        }
+
+        if (sourcePrototype && sourcePrototype.stop) {
+            var nativeStop = sourcePrototype.stop;
+            sourcePrototype.stop = function () {
+                var entry = this.__dxAudioEvent;
+                var context = this.context;
+                var result = nativeStop.apply(this, arguments);
+                if (entry && !entry.canceled && context && context.currentTime < entry.when) {
+                    entry.canceled = true;
+                    if (entry.phase === "live") {
+                        ensureLiveReport().canceled += 1;
+                    }
                 }
                 return result;
             };
@@ -171,6 +327,7 @@
                         var rms = bufferRms(buffer);
                         note({
                             kind: "process",
+                            phase: report.phase,
                             rms: rms,
                             duration: buffer.duration,
                             channels: buffer.numberOfChannels,
@@ -223,6 +380,41 @@
                     text += String(arguments[index]) + " ";
                 }
                 if (text.indexOf("dxaudio-web-smoke") >= 0) {
+                    var parsed = parseMarkerJson(text);
+                    if (parsed && parsed.event === "phase" && typeof parsed.name === "string") {
+                        report.phase = parsed.name;
+                        if (parsed.name === "live") {
+                            ensureLiveReport();
+                        }
+                    } else if (parsed && parsed.event === "live-param-change") {
+                        var liveTarget = ensureLiveReport();
+                        if (liveContext && liveTarget.paramChangeTime < 0.0) {
+                            liveTarget.paramChangeTime = liveContext.currentTime;
+                        }
+                    } else if (parsed && parsed.event === "live") {
+                        var liveSummary = ensureLiveReport();
+                        liveSummary.ok = parsed.ok === true;
+                        if (typeof parsed.option === "string") {
+                            liveSummary.option = parsed.option;
+                        }
+                        if (typeof parsed.p95CpuMs === "number") {
+                            liveSummary.p95CpuMs = parsed.p95CpuMs;
+                        }
+                        if (typeof parsed.maxLeadMs === "number") {
+                            liveSummary.reportedLeadMs = parsed.maxLeadMs;
+                        }
+                        if (typeof parsed.underruns === "number") {
+                            liveSummary.reportedUnderruns = parsed.underruns;
+                        }
+                        if (typeof parsed.flushes === "number") {
+                            liveSummary.reportedFlushes = parsed.flushes;
+                        }
+                        if (typeof parsed.chunks === "number") {
+                            liveSummary.reportedChunks = parsed.chunks;
+                        }
+                    } else if (parsed && parsed.event === "spike") {
+                        report.spike = parsed;
+                    }
                     // The player logs ok:false when Play refuses a cue, so a
                     // marker alone must not count as played.
                     var ok = text.indexOf('"ok":true') >= 0;
@@ -233,6 +425,7 @@
                         report.played.shaped = ok;
                     }
                     if (text.indexOf('"event":"done"') >= 0) {
+                        finalizeLiveReport();
                         report.done = true;
                     }
                     note({ kind: "marker", text: text.slice(0, 400) });
