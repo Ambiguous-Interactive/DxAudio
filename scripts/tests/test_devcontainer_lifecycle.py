@@ -79,7 +79,7 @@ class Sandbox:
         shutil.copy(LIFECYCLE_DIR / "env-local.sh", self.ws / ".devcontainer" / "env-local.sh")
         for name in ("env_local.py", "recycle_stale_opencode_service.py"):
             shutil.copy(LIFECYCLE_DIR / name, self.ws / ".devcontainer" / name)
-        for relative in (".devcontainer/install_npm_tools.py", ".devcontainer/ai_backends.py", ".llm/mcp/sync_mcp.py"):
+        for relative in (".devcontainer/install_npm_tools.py", ".devcontainer/ai_backends.py", ".devcontainer/antigravity_cli.py", ".llm/mcp/sync_mcp.py"):
             self.write_stub(self.ws / relative, STUB_RECORD)
         self.write_stub(self.stubs / "node", STUB_RECORD)
         # Credential-shaped variables are scrubbed from the child environment:
@@ -229,10 +229,11 @@ def case_on_create_bootstraps_and_is_idempotent() -> None:
             stub_calls(sandbox.marker_lines())
             == [
                 "STUB install_npm_tools.py| --offline-ok",
+                "STUB antigravity_cli.py|",
                 "STUB ai_backends.py| install",
                 f"STUB sync_mcp.py| {sandbox.ws}",
             ],
-            f"on_create should call the three children with the documented arguments, got {stub_calls(sandbox.marker_lines())}",
+            f"on_create should call the four children with the documented arguments, got {stub_calls(sandbox.marker_lines())}",
         )
 
         before = env_local.read_text()
@@ -261,6 +262,16 @@ def case_on_create_tolerates_npm_failure_only() -> None:
         )
         assert_true("STUB sync_mcp.py" in "\n".join(sandbox.marker_lines()), "the sync should still run after the npm warning")
 
+        sandbox.write_stub(sandbox.ws / ".devcontainer/antigravity_cli.py", FAILING_STUB)
+        sandbox.marker.unlink()
+        code, output = sandbox.run("on_create.py")
+        assert_exit_code(0, "on_create should tolerate the Antigravity CLI refresh failing", code)
+        assert_true(
+            "Antigravity CLI refresh failed; image-baked version remains installed." in output,
+            f"the Antigravity refresh failure should warn, got:\n{output}",
+        )
+        assert_true("STUB sync_mcp.py" in "\n".join(sandbox.marker_lines()), "the sync should still run after the Antigravity warning")
+
         sandbox.write_stub(sandbox.ws / ".devcontainer/ai_backends.py", FAILING_STUB)
         code, output = sandbox.run("on_create.py")
         assert_exit_code(1, "a backend install failure must abort on_create with its exit code", code)
@@ -286,6 +297,7 @@ def case_post_create_retries_until_success() -> None:
         assert_true("Retry 2/3 in" in output, f"the second attempt should be announced, got:\n{output}")
         assert_true("Warning: dotnet tool restore failed" not in output, "a landed retry must not warn")
         assert_true("DxAudio Post-Create Setup" in output, "the banner should still print")
+        assert_true("Antigravity:" in output, "the verification banner should report Antigravity")
         print(output)
     finally:
         sandbox.cleanup()
@@ -330,15 +342,27 @@ def case_post_start_replaces_block_and_loads_env() -> None:
         assert_bashrc(sandbox.zshrc(), sandbox.ws, sandbox.home, precedence=True, above_lines=[])
         calls = stub_calls(sandbox.marker_lines())
         envs = stub_envs(sandbox.marker_lines())
-        assert_true(len(calls) >= 4, f"expected the install, backend, doctor, and sync calls, got {calls}")
+        assert_true(len(calls) >= 5, f"expected the install, antigravity, backend, doctor, and sync calls, got {calls}")
         assert_true(
-            calls[0].startswith("STUB install_npm_tools.py|") and calls[1].startswith("STUB ai_backends.py|"),
-            f"the npm and backend installs run before the load, got {calls}",
+            calls[0].startswith("STUB install_npm_tools.py|")
+            and calls[1].startswith("STUB antigravity_cli.py|")
+            and calls[2].startswith("STUB ai_backends.py|"),
+            f"the npm, antigravity, and backend installs run before the load, got {calls}",
         )
-        assert_true("STUB node| .llm/mcp/mcp-doctor.mjs --repair" in calls[2], f"the doctor runs before the sync, got {calls}")
-        assert_true(calls[3].startswith("STUB sync_mcp.py|"), f"the sync runs after the doctor, got {calls}")
+        assert_true("STUB node| .llm/mcp/mcp-doctor.mjs --repair" in calls[3], f"the doctor runs before the sync, got {calls}")
+        assert_true(calls[4].startswith("STUB sync_mcp.py|"), f"the sync runs after the doctor, got {calls}")
         assert_true("GITHUB_PERSONAL_ACCESS_TOKEN=stale-value;" in envs[0], f"children before the load see the exported value, got {envs[0]}")
-        assert_true("GITHUB_PERSONAL_ACCESS_TOKEN=file-value;" in envs[3], f"children after the load see the file value, got {envs[3]}")
+        assert_true("GITHUB_PERSONAL_ACCESS_TOKEN=file-value;" in envs[4], f"children after the load see the file value, got {envs[4]}")
+
+        sandbox.write_stub(sandbox.ws / ".devcontainer/antigravity_cli.py", FAILING_STUB)
+        sandbox.marker.unlink()
+        code, output = sandbox.run("post_start.py")
+        assert_exit_code(0, "post_start should tolerate the Antigravity CLI refresh failing", code)
+        assert_true(
+            "Antigravity CLI refresh failed; keeping the image-baked version." in output,
+            f"the post_start Antigravity failure should warn, got:\n{output}",
+        )
+        assert_true("STUB sync_mcp.py" in "\n".join(sandbox.marker_lines()), "post_start should still sync after an Antigravity warning")
         print(output)
     finally:
         sandbox.cleanup()
@@ -410,6 +434,96 @@ def case_post_start_warms_with_repaired_credentials() -> None:
         sandbox.cleanup()
 
 
+AGY_STUB = (
+    "#!/usr/bin/env bash\n"
+    'version="$(cat "$AGY_VERSION_FILE" 2>/dev/null || echo 0.0.0)"\n'
+    'if [ "$1" = "--version" ]; then printf "%s\\n" "$version"; exit 0; fi\n'
+    'if [ "$1" = "update" ]; then\n'
+    '  printf "STUB agy| update\\n" >> "$MARKER"\n'
+    '  if [ -f "$AGY_UPDATE_FAILS" ]; then exit 1; fi\n'
+    '  if [ -f "$AGY_UPDATE_HANGS" ]; then sleep 5; exit 0; fi\n'
+    '  printf "1.1.0" > "$AGY_VERSION_FILE"\n'
+    "  exit 0\n"
+    "fi\n"
+    "exit 0\n"
+)
+
+
+def run_antigravity_cli(sandbox: Sandbox) -> Tuple[int, str]:
+    completed = subprocess.run(
+        [sys.executable, str(LIFECYCLE_DIR / "antigravity_cli.py")],
+        env=sandbox.env,
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        errors="replace",
+        check=False,
+    )
+    return completed.returncode, (completed.stdout or "") + (completed.stderr or "")
+
+
+def case_antigravity_refresh_warns_when_binary_is_missing() -> None:
+    """An old image without the baked binary warns with the remediation and never fails the boot."""
+    sandbox = Sandbox()
+    try:
+        empty_bin = sandbox.root / "empty-bin"
+        empty_bin.mkdir()
+        sandbox.env["PATH"] = str(empty_bin)
+        code, output = run_antigravity_cli(sandbox)
+        assert_exit_code(0, "a missing agy is a warning, never a boot failure", code)
+        assert_true(
+            "not installed" in output and "rebuild the image" in output,
+            f"the missing binary should warn with the remediation, got:\n{output}",
+        )
+        assert_true(sandbox.marker_lines() == [], f"a missing binary must not invoke the updater, got {sandbox.marker_lines()}")
+        print(output)
+    finally:
+        sandbox.cleanup()
+
+
+def case_antigravity_refresh_updates_and_tolerates_failure() -> None:
+    """The self-updater refreshes the baked copy; any update failure keeps it and exits zero."""
+    sandbox = Sandbox()
+    try:
+        version_file = sandbox.root / "agy-version"
+        version_file.write_text("1.0.0")
+        sandbox.env["AGY_VERSION_FILE"] = str(version_file)
+        sandbox.write_stub(sandbox.stubs / "agy", AGY_STUB)
+
+        code, output = run_antigravity_cli(sandbox)
+        assert_exit_code(0, "a successful update exits zero", code)
+        assert_true("1.0.0 -> 1.1.0" in output, f"the version transition should be logged, got:\n{output}")
+
+        sandbox.env["DXAUDIO_ANTIGRAVITY_UPDATE_TIMEOUT_SECONDS"] = "not-a-number"
+        code, output = run_antigravity_cli(sandbox)
+        assert_exit_code(0, "an already-current binary exits zero even with an invalid timeout override", code)
+        assert_true("1.1.0 is current." in output, f"an unchanged version should report current, got:\n{output}")
+        assert_true("must be a positive integer" in output, f"an invalid timeout override should warn, got:\n{output}")
+        sandbox.env.pop("DXAUDIO_ANTIGRAVITY_UPDATE_TIMEOUT_SECONDS")
+
+        version_file.write_text("1.0.0")
+        fails_marker = sandbox.root / "agy-fails"
+        fails_marker.write_text("")
+        sandbox.env["AGY_UPDATE_FAILS"] = str(fails_marker)
+        code, output = run_antigravity_cli(sandbox)
+        assert_exit_code(0, "a failed update keeps the installed copy and exits zero", code)
+        assert_true("keeping" in output and "1.0.0" in output, f"the failed update should warn and keep 1.0.0, got:\n{output}")
+        assert_true(version_file.read_text() == "1.0.0", "a failed update must not change the installed version")
+
+        hangs_marker = sandbox.root / "agy-hangs"
+        hangs_marker.write_text("")
+        sandbox.env.pop("AGY_UPDATE_FAILS")
+        sandbox.env["AGY_UPDATE_HANGS"] = str(hangs_marker)
+        sandbox.env["DXAUDIO_ANTIGRAVITY_UPDATE_TIMEOUT_SECONDS"] = "1"
+        code, output = run_antigravity_cli(sandbox)
+        assert_exit_code(0, "a hung updater times out, keeps the copy, and exits zero", code)
+        assert_true("keeping" in output, f"the timeout should warn and keep the installed copy, got:\n{output}")
+        assert_true(version_file.read_text() == "1.0.0", "a timed-out update must not change the installed version")
+        print(output)
+    finally:
+        sandbox.cleanup()
+
+
 def case_update_content_restores_and_syncs_only_when_present() -> None:
     sandbox = Sandbox()
     try:
@@ -472,6 +586,8 @@ def main() -> int:
         ("PostStart_ReplacesBashrcBlockAndLoadsEnvWithFilePrecedence", case_post_start_replaces_block_and_loads_env),
         ("PostStart_WarmsOpencodeWithLoadedCredentials", case_post_start_warms_opencode_with_loaded_credentials),
         ("PostStart_WarmsWithRepairedCredentials", case_post_start_warms_with_repaired_credentials),
+        ("AntigravityRefresh_WarnsWhenBinaryIsMissing", case_antigravity_refresh_warns_when_binary_is_missing),
+        ("AntigravityRefresh_UpdatesAndToleratesFailure", case_antigravity_refresh_updates_and_tolerates_failure),
         ("UpdateContent_RestoresAndSyncsOnlyWhenPresent", case_update_content_restores_and_syncs_only_when_present),
         ("Lifecycle_MissingWorkspaceFailsForEveryEntry", case_missing_workspace_fails_for_every_entry),
     ])

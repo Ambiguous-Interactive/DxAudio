@@ -5,14 +5,14 @@ pre-installed and wired to a shared MCP server fleet.
 
 ## What's inside
 
-| Layer            | Tools                                                                                                                                                                                                          |
-| ---------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Runtimes         | .NET SDK 10.0.404, Node.js LTS via NVM, Python 3 + uv/uvx                                                                                                                                                      |
-| Coding CLIs      | `@nanocollective/nanocoder`, `@opencode/cli` (OpenCode v2), `@openai/codex`, `@anthropic-ai/claude-code` (npm `latest`, refreshed on create and every start)                                                   |
-| Gateway backends | `codex-zai`, `claude-zai` (Z.ai GLM Coding Plan) and `codex-openrouter`, `claude-openrouter` (OpenRouter) launchers                                                                                            |
-| Repo tooling     | PowerShell (lint scripts), CSharpier via `dotnet tool restore`                                                                                                                                                 |
-| MCP servers      | unity (official Unity CLI, ~140 tools), github (all toolsets), context7, fetch, git, zai-vision, zai-web-search, zai-image — auto-configured into Claude Code, Codex, OpenCode, Nanocoder, VS Code, and Cursor |
-| CLI comfort      | ripgrep, fd, bat, fzf, zoxide, jq, tree, htop, ncdu                                                                                                                                                            |
+| Layer            | Tools                                                                                                                                                                                                                                                             |
+| ---------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Runtimes         | .NET SDK 10.0.404, Node.js LTS via NVM, Python 3 + uv/uvx                                                                                                                                                                                                         |
+| Coding CLIs      | `@nanocollective/nanocoder`, `@opencode/cli` (OpenCode v2), `@openai/codex`, `@anthropic-ai/claude-code` (npm `latest`, refreshed on create and every start), Google Antigravity `agy` (native binary baked from the vendor manifest, refreshed via `agy update`) |
+| Gateway backends | `codex-zai`, `claude-zai` (Z.ai GLM Coding Plan) and `codex-openrouter`, `claude-openrouter` (OpenRouter) launchers                                                                                                                                               |
+| Repo tooling     | PowerShell (lint scripts), CSharpier via `dotnet tool restore`                                                                                                                                                                                                    |
+| MCP servers      | unity (official Unity CLI, ~140 tools), github (all toolsets), context7, fetch, git, zai-vision, zai-web-search, zai-image — auto-configured into Claude Code, Codex, OpenCode, Nanocoder, VS Code, Cursor, and Antigravity                                       |
+| CLI comfort      | ripgrep, fd, bat, fzf, zoxide, jq, tree, htop, ncdu                                                                                                                                                                                                               |
 
 ## Why `npm install` never needs sudo
 
@@ -30,7 +30,7 @@ is temporarily unreachable at container start, the image-baked versions keep wor
 - The moving npm `latest` dist-tags are resolved at container create/start by `install_npm_tools.py`, which only
   installs tools whose installed version differs — a no-op when everything is current.
 - Named volumes persist npm + uv caches and every agent's auth home (`~/.codex`, `~/.claude`, `~/.claude-zai`,
-  `~/.claude-openrouter`, `~/.local/share/opencode`, `~/.config/nanocoder`) across **full rebuilds**: log in once. The
+  `~/.claude-openrouter`, `~/.local/share/opencode`, `~/.config/nanocoder`, `~/.gemini`) across **full rebuilds**: log in once. The
   image pre-creates those mount targets with `vscode` ownership so fresh volumes start writable (Docker seeds a new
   volume from the image path when it exists, and from `root:root` when it does not); `post_start.py` and the launchers
   additionally self-heal any root-owned volume in place via passwordless sudo.
@@ -42,12 +42,26 @@ bootstraps it (auto-generating `UNITY_MCP_TOKEN`) and sources it into every inte
 `~/.bashrc` block. The gateway launchers additionally **self-load `.env.local`** (workspace root beside the script, then
 the current directory, or `AI_BACKENDS_ENV_FILE`), so agent Bash tools, tasks, and CI — which skip rc files — resolve
 credentials too. Variables already exported in the environment always win over the file. `remoteEnv` additionally
-forwards `GITHUB_PERSONAL_ACCESS_TOKEN`, `GITHUB_TOKEN`, `ZAI_API_KEY`, and `OPENROUTER_API_KEY` from the host shell as
-fallbacks, and it points `UV_PROJECT_ENVIRONMENT` at `/home/vscode/.venvs/dxaudio`. The checkout is a bind mount of the
+forwards `GITHUB_PERSONAL_ACCESS_TOKEN`, `GITHUB_TOKEN`, `ZAI_API_KEY`, `OPENROUTER_API_KEY`, and `GEMINI_API_KEY` from the
+host shell as fallbacks, and it points `UV_PROJECT_ENVIRONMENT` at `/home/vscode/.venvs/dxaudio`. The checkout is a bind mount of the
 host drive, so a project `.venv` would be shared with the host platform and each side would rewrite `pyvenv.cfg` for
 itself; the container keeps its environment outside the checkout instead. Prefer `.env.local`; never commit it.
 
 Regenerate the machine-local MCP configs any time with `npm run mcp:sync`.
+
+## Antigravity CLI (`agy`)
+
+The Antigravity CLI is a native single binary, not an npm package. The image bakes the vendor manifest's latest
+payload (`antigravity-cli-auto-updater` service, sha512-verified — the same channel the official `install.sh` uses)
+into the user-owned `~/.local/bin/agy`, and `antigravity_cli.py` refreshes it through the binary's own `agy update`
+on create and start. A missing or un-updatable copy is a warning that keeps the baked version, never a boot failure.
+
+`agy` authenticates with an interactive Google login on first run, persisted in the `dxaudio-antigravity-home`
+volume (`~/.gemini`), so you log in once per rebuild. `GEMINI_API_KEY` is forwarded as an optional credential for
+ACP/headless mode. `npm run mcp:sync` writes the workspace `.agents/mcp_config.json` (seventh frontend): stdio
+entries carry no `type` field (Antigravity infers stdio from `command`), and every credential-bearing server spawns
+through a bash wrapper that sources `.env.local` at spawn time, because Antigravity's env expansion inside
+`headers` is undocumented.
 
 ## Native and gateway backends
 

@@ -219,11 +219,12 @@ See [llm-attribution](./skills/llm-attribution/SKILL.md).
 - Both servers return structured data, paginate predictably, and keep credentials out of the transcript. A shell
   pipeline over `gh api --jq` is the fallback, not the default.
 
-- The devcontainer installs `nanocoder`, OpenCode v2, Codex, and Claude Code as the non-root user. Never use `sudo npm`;
-  rerun `uv run .devcontainer/install_npm_tools.py` or rebuild.
+- The devcontainer installs `nanocoder`, OpenCode v2, Codex, Claude Code, and the Antigravity CLI (`agy`) as the
+  non-root user. Never use `sudo npm`; rerun `uv run .devcontainer/install_npm_tools.py` for npm tools,
+  `python3 .devcontainer/antigravity_cli.py` for `agy`, or rebuild.
 - Secrets live in gitignored `.env.local` (template `.env.local.example`). Generated agent and MCP configs are
   gitignored and reference environment variables, never literals.
-- `npm run mcp:sync` writes the six frontend configs; `npm run mcp:doctor` checks credentials and endpoints.
+- `npm run mcp:sync` writes the seven frontend configs; `npm run mcp:doctor` checks credentials and endpoints.
 - Unity runs on the host. Container agents reach it through the host HTTP bridge: host `npm run unity:mcp:host`,
   container `npm run mcp:sync`. See [unity-mcp](./skills/unity-mcp/SKILL.md). The host is ARM64 with an Adreno GPU
   and has crashed its editor repeatedly, so read [host-environment](./references/host-environment.md) before

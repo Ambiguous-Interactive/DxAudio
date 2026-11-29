@@ -117,8 +117,40 @@ ENV DOTNET_RUNNING_IN_CONTAINER=true \
     NPM_CONFIG_FETCH_RETRY_MAXTIMEOUT=120000 \
     NPM_CONFIG_FETCH_TIMEOUT=300000 \
     NPM_CONFIG_FUND=false \
-    NPM_CONFIG_UPDATE_NOTIFIER=false \
-    PATH=/usr/local/share/nvm/current/bin:${PATH}
+    NPM_CONFIG_UPDATE_NOTIFIER=false
+
+# The user prefix leads PATH so the self-updating Antigravity CLI and the
+# lifecycle's npm installs win over any system copy.
+ENV PATH=/home/vscode/.local/bin:/usr/local/share/nvm/current/bin:${PATH}
+
+# =============================================================================
+# LAYER 4: Antigravity CLI (native single binary, not an npm package).
+# Install the vendor manifest's latest payload for the target architecture
+# with sha512 verification, into the user-owned prefix so the lifecycle's
+# `agy update` refresh can replace it at runtime. Same channel and manifest
+# the official install.sh uses; skipping install.sh keeps shell rc files
+# under the lifecycle's control.
+# =============================================================================
+RUN set -eux; \
+    agy_raw_arch="${TARGETARCH:-$(dpkg --print-architecture)}"; \
+    case "${agy_raw_arch}" in \
+        amd64) agy_arch=amd64 ;; \
+        arm64) agy_arch=arm64 ;; \
+        *) echo "Unsupported architecture: ${agy_raw_arch}" >&2; exit 1 ;; \
+    esac; \
+    manifest="$(curl -fsSL --retry 4 --connect-timeout 30 --max-time 60 "https://antigravity-cli-auto-updater-974169037036.us-central1.run.app/manifests/linux_${agy_arch}.json")"; \
+    version="$(printf '%s' "${manifest}" | jq -er '.version | strings')"; \
+    payload="$(printf '%s' "${manifest}" | jq -er '.url | strings')"; \
+    checksum="$(printf '%s' "${manifest}" | jq -er '.sha512 | strings')"; \
+    test -n "${version}" && test -n "${payload}" && test -n "${checksum}"; \
+    case "${payload}" in https://*) ;; *) echo "Unexpected payload URL: ${payload}" >&2; exit 1 ;; esac; \
+    curl -fsSL --retry 4 --connect-timeout 30 --max-time 180 -o /tmp/antigravity-cli.tar.gz "${payload}"; \
+    printf '%s  /tmp/antigravity-cli.tar.gz\n' "${checksum}" | sha512sum -c -; \
+    tar -xzf /tmp/antigravity-cli.tar.gz -C /tmp antigravity; \
+    install -d -m 0755 -o vscode -g vscode /home/vscode/.local /home/vscode/.local/bin; \
+    install -m 0755 -o vscode -g vscode /tmp/antigravity /home/vscode/.local/bin/agy; \
+    rm -f /tmp/antigravity-cli.tar.gz /tmp/antigravity; \
+    agy --version
 
 # Install the current Node.js LTS and npm coding tools as the non-root user. The
 # base image's shared NVM directory is group-writable by the vscode/nvm user.
@@ -181,7 +213,7 @@ RUN echo "=== Environment Verification ===" \
     && echo "--- .NET SDKs ---" && dotnet --list-sdks \
     && test "$(dotnet --version)" = "10.0.404" \
     && echo "--- Node.js Tooling ---" && node --version && npm --version \
-    && nanocoder --version && opencode --version && codex --version && claude --version \
+    && nanocoder --version && opencode --version && codex --version && claude --version && agy --version \
     && echo "--- PowerShell ---" && pwsh --version \
     && echo "--- MCP Server Runtimes ---" \
     && uvx --version \
@@ -203,7 +235,8 @@ RUN set -eux; \
         /home/vscode/.claude-zai \
         /home/vscode/.claude-openrouter \
         /home/vscode/.local/share/opencode \
-        /home/vscode/.config/nanocoder; \
+        /home/vscode/.config/nanocoder \
+        /home/vscode/.gemini; \
     do mkdir -p "${dir}" && chown vscode:vscode "${dir}" && chmod 700 "${dir}"; done
 
 USER vscode

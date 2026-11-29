@@ -154,7 +154,7 @@ def case_sync_generates_all_frontends() -> None:
     sandbox = Sandbox()
     sandbox.run_sync()
     assert_eq("sync exits zero", 0, sandbox.last_exit, sandbox.run_failure_context())
-    for relative in (".mcp.json", "opencode.json", ".vscode/mcp.json", ".nanocoder/mcp.json", ".cursor/mcp.json"):
+    for relative in (".mcp.json", "opencode.json", ".vscode/mcp.json", ".nanocoder/mcp.json", ".cursor/mcp.json", ".agents/mcp_config.json"):
         assert_true(sandbox.path(relative).is_file(), f"sync generated {relative}")
     assert_true(sandbox.path("codex-home/config.toml").is_file(), "sync generated codex config.toml")
     sandbox.destroy()
@@ -171,6 +171,7 @@ def case_server_fleet_is_identical_across_frontends() -> None:
     )
     assert_eq("vscode fleet matches catalog", expected, json_server_names(sandbox, ".vscode/mcp.json", ["servers"]))
     assert_eq("codex fleet matches catalog", expected, codex_server_names(sandbox))
+    assert_eq("antigravity fleet matches catalog", expected, json_server_names(sandbox, ".agents/mcp_config.json", ["mcpServers"]))
     # Cursor runs on the host and only carries host-executable entries, so
     # zai-image (container-local script path) is intentionally absent.
     cursor_expected = " ".join(name for name in expected.split(" ") if name != "zai-image")
@@ -251,6 +252,7 @@ def case_generated_configs_contain_no_literal_secrets() -> None:
         ".vscode/mcp.json",
         ".nanocoder/mcp.json",
         ".cursor/mcp.json",
+        ".agents/mcp_config.json",
         "codex-home/config.toml",
     )
     hits = [relative for relative in generated if secret_pattern.search(sandbox.path(relative).read_text(encoding="utf-8", errors="replace"))]
@@ -281,12 +283,73 @@ def case_generated_configs_contain_no_literal_secrets() -> None:
     sandbox.destroy()
 
 
+def case_antigravity_config_uses_native_or_wrapped_entries() -> None:
+    # Antigravity infers stdio from `command` and documents no `type` field, so
+    # managed stdio entries never carry one. Credential-bearing servers spawn
+    # through the workspace env-loader wrapper so credentials resolve at spawn
+    # time and no literal reaches disk, while the open Unity bridge stays a
+    # native serverUrl entry. uvx-backed reference servers stay native.
+    sandbox = Sandbox()
+    try:
+        sandbox.path(".env.local").write_text(
+            "GITHUB_PERSONAL_ACCESS_TOKEN=sentinel-github-pat\n"
+            "ZAI_API_KEY=sentinel-zai-key\n"
+            "CONTEXT7_API_KEY=sentinel-context7-key\n",
+            encoding="utf-8",
+        )
+        sandbox.run_sync()
+        servers = sandbox.load_json(".agents/mcp_config.json")["mcpServers"]
+        assert_eq("antigravity covers the claude fleet", sorted(sandbox.load_json(".mcp.json")["mcpServers"]), sorted(servers))
+        for name, entry in servers.items():
+            assert_true("type" not in entry, f"antigravity {name} must not carry a type field")
+            if "serverUrl" not in entry:
+                assert_true("command" in entry, f"antigravity {name} needs serverUrl or a command")
+            if entry.get("command") == "bash":
+                script = entry["args"][-1]
+                assert_true("exec exec " not in script, f"antigravity {name} wrapper must not chain exec exec (dies with 127)")
+                assert_true(
+                    re.search(r"exec [A-Z_]+=", script) is None,
+                    f"antigravity {name} wrapper must not exec an assignment (dies with 127)",
+                )
+        unity = servers["unity"]
+        assert_eq(
+            "open unity bridge stays native",
+            f"http://host.docker.internal:{UNITY_MCP_HTTP_PORT}/mcp",
+            unity["serverUrl"],
+        )
+        assert_true("headers" not in unity, "open unity bridge needs no auth headers")
+        github_script = servers["github"]["args"][-1]
+        assert_eq("credential remotes use the wrapper interpreter", "bash", servers["github"]["command"])
+        assert_true("load_env_local" in github_script, "the github wrapper sources .env.local through the loader")
+        assert_true("Authorization: Bearer ${GITHUB_PERSONAL_ACCESS_TOKEN}" in github_script, "the github wrapper references the PAT")
+        assert_true("X-MCP-Toolsets: all" in github_script, "the github wrapper enables all toolsets")
+        assert_true("${ZAI_API_KEY}" in servers["zai-web-search"]["args"][-1], "the zai-web-search wrapper references ZAI_API_KEY")
+        assert_true("@z_ai/mcp-server" in servers["zai-vision"]["args"][-1], "zai-vision runs through the wrapper")
+        assert_true('Z_AI_MODE="${Z_AI_MODE:-ZAI}"' in servers["zai-vision"]["args"][-1], "the zai-vision wrapper defaults Z_AI_MODE")
+        assert_true("@upstash/context7-mcp" in servers["context7"]["args"][-1], "context7 runs through the wrapper")
+        if "fetch" in servers:
+            assert_eq("fetch stays native", "uvx", servers["fetch"]["command"])
+            assert_eq("fetch timeout is seconds", 30, servers["fetch"]["timeoutSeconds"])
+            assert_eq("git stays native", "uvx", servers["git"]["command"])
+        if "zai-image" in servers:
+            image_script = servers["zai-image"]["args"][-1]
+            assert_true(".llm/mcp/zai_image_mcp.py" in image_script, "the zai-image wrapper references the relative workspace script")
+            assert_true(str(sandbox.root) not in image_script, "the zai-image wrapper stays environment-agnostic")
+        assert_eq("zai-vision timeout is seconds", 120, servers["zai-vision"]["timeoutSeconds"])
+        serialized = json.dumps(servers)
+        for sentinel in ("sentinel-github-pat", "sentinel-zai-key", "sentinel-context7-key"):
+            assert_true(sentinel not in serialized, f"no literal credential ({sentinel}) reaches the antigravity config")
+    finally:
+        sandbox.destroy()
+
+
 CASES = (
     case_sync_generates_all_frontends,
     case_server_fleet_is_identical_across_frontends,
     case_opencode_v2_shape_and_legacy_migration,
     case_claude_project_servers_are_preapproved,
     case_generated_configs_contain_no_literal_secrets,
+    case_antigravity_config_uses_native_or_wrapped_entries,
 )
 
 
@@ -298,9 +361,9 @@ def case_unity_auth_and_url_are_consistent() -> None:
         assert_eq('open bridge sync succeeds', 0, sandbox.last_exit, sandbox.run_failure_context())
         assert_true('UNITY_MCP_TOKEN=' not in sandbox.path('.env.local').read_text(encoding='utf-8'), 'sync does not change host authentication')
         assert_true('bearer_token_env_var = "UNITY_MCP_TOKEN"' not in sandbox.path('codex-home/config.toml').read_text(encoding='utf-8'), 'open bridge does not require a token in Codex')
-        for relative, key in [('.mcp.json', 'mcpServers'), ('.cursor/mcp.json', 'mcpServers'), ('.nanocoder/mcp.json', 'mcpServers')]:
+        for relative, key in [('.mcp.json', 'mcpServers'), ('.cursor/mcp.json', 'mcpServers'), ('.nanocoder/mcp.json', 'mcpServers'), ('.agents/mcp_config.json', 'mcpServers')]:
             entry = sandbox.load_json(relative)[key]['unity']
-            assert_eq(f'{relative} honors local endpoint', 'http://bridge:9988/mcp', entry['url'])
+            assert_eq(f'{relative} honors local endpoint', 'http://bridge:9988/mcp', entry['url'] if 'url' in entry else entry['serverUrl'])
             assert_true('headers' not in entry, f'{relative} omits auth for open bridge')
         sandbox.path('.env.local').write_text('UNITY_MCP_HTTP_URL=http://bridge:9988/mcp\nUNITY_MCP_TOKEN=fixture-token\n', encoding='utf-8')
         sandbox.run_sync()
@@ -312,6 +375,12 @@ def case_unity_auth_and_url_are_consistent() -> None:
         assert_true('Authorization: Bearer ${UNITY_MCP_TOKEN}' in vscode, 'VS Code sends the bearer scheme')
         assert_true('fixture-token' not in vscode, 'VS Code loads credentials at spawn')
         assert_file_contains(sandbox, 'codex-home/config.toml', 'bearer_token_env_var = "UNITY_MCP_TOKEN"', 'authenticated Codex uses token reference')
+        antigravity = sandbox.load_json('.agents/mcp_config.json')['mcpServers']['unity']
+        assert_true('serverUrl' not in antigravity, 'authenticated unity leaves the native antigravity entry')
+        assert_true('bash' == antigravity['command'], 'authenticated unity spawns through the wrapper')
+        wrapper = antigravity['args'][-1]
+        assert_true('Authorization: Bearer ${UNITY_MCP_TOKEN}' in wrapper, 'authenticated unity wrapper sends the bearer scheme')
+        assert_true('fixture-token' not in wrapper, 'the unity wrapper loads the token at spawn')
     finally:
         sandbox.destroy()
 
@@ -408,7 +477,7 @@ def case_codex_persistence_uses_python_when_uv_is_absent() -> None:
 
 
 def case_sync_reports_blocked_writes_and_continues_other_frontends() -> None:
-    outputs = ('.mcp.json', 'codex-home/config.toml', 'opencode.json', '.nanocoder/mcp.json', '.vscode/mcp.json', '.cursor/mcp.json')
+    outputs = ('.mcp.json', 'codex-home/config.toml', 'opencode.json', '.nanocoder/mcp.json', '.vscode/mcp.json', '.cursor/mcp.json', '.agents/mcp_config.json')
     cases = (
         ('.mcp.json', 'Claude Code'),
         ('.claude/settings.local.json', 'Claude Code'),
@@ -420,6 +489,7 @@ def case_sync_reports_blocked_writes_and_continues_other_frontends() -> None:
         ('agents.config.json', 'Nanocoder'),
         ('.vscode/mcp.json', 'VS Code'),
         ('.cursor/mcp.json', 'Cursor'),
+        ('.agents/mcp_config.json', 'Antigravity'),
     )
     for relative, label in cases:
         sandbox = Sandbox()

@@ -187,6 +187,7 @@ def print_verification_banner(workspace: Path) -> None:
     banner_line("OpenCode:", probe_version(["opencode", "--version"]))
     banner_line("Codex CLI:", probe_version(["codex", "--version"]))
     banner_line("Claude Code:", probe_version(["claude", "--version"]))
+    banner_line("Antigravity:", probe_version(["agy", "--version"]))
     banner_line("codex-zai:", probe_on_path("codex-zai"))
     banner_line("claude-zai:", probe_on_path("claude-zai"))
 

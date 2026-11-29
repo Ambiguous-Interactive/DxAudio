@@ -229,6 +229,7 @@ SUBJECTS_BY_PATH: Dict[str, Tuple[str, ...]] = {
     ".devcontainer/post_create.py": ("test_devcontainer_lifecycle.py",),
     ".devcontainer/post_start.py": ("test_devcontainer_lifecycle.py",),
     ".devcontainer/update_content.py": ("test_devcontainer_lifecycle.py",),
+    ".devcontainer/antigravity_cli.py": ("test_devcontainer_lifecycle.py",),
 }
 
 # Coarse subjects for tooling trees whose files share one contract suite.

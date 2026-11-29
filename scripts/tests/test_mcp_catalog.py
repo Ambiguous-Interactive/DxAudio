@@ -37,7 +37,7 @@ class CatalogTests(unittest.TestCase):
                     self.assertEqual(list(catalog), expected)
                     for name, definition in catalog.items():
                         frontends = set(definition) - {'summary'}
-                        self.assertEqual(frontends, {'claude', 'codex', 'opencode', 'nanocoder', 'vscode'} |
+                        self.assertEqual(frontends, {'claude', 'codex', 'opencode', 'nanocoder', 'vscode', 'antigravity'} |
                                          (set() if name == 'zai-image' else {'cursor'}))
 
     def test_unity_auth_is_optional_with_native_placeholders(self) -> None:
@@ -49,6 +49,13 @@ class CatalogTests(unittest.TestCase):
             self.assertEqual('Authorization: Bearer ${UNITY_MCP_TOKEN}' in unity['vscode']['command'][-1], auth)
             self.assertFalse(unity['opencode']['oauth'])
             self.assertEqual(unity['opencode']['timeout'], 300000)
+            antigravity = unity['antigravity']
+            self.assertEqual('serverUrl' in antigravity, not auth)
+            if auth:
+                self.assertEqual(antigravity['command'], 'bash')
+                self.assertIn('Authorization: Bearer ${UNITY_MCP_TOKEN}', antigravity['args'][-1])
+            else:
+                self.assertEqual(antigravity['serverUrl'], settings()['unity_url'])
 
     def test_wrapper_quotes_url_as_one_argument_without_execution(self) -> None:
         unity = build_catalog(**settings())['unity']
@@ -59,6 +66,25 @@ class CatalogTests(unittest.TestCase):
             script = 'capture() { printf "%s\\n" "$@"; }; ' + command
             result = subprocess.run(['bash', '-c', script], capture_output=True, text=True, encoding='utf-8', check=True)
             self.assertEqual(result.stdout.splitlines()[-1], settings()['unity_url'])
+
+    def test_antigravity_wrappers_quote_url_and_keep_relative_script_path(self) -> None:
+        catalog = build_catalog(**settings(unity_auth=True))
+        unity_shell = catalog['unity']['antigravity']['args'][-1]
+        unity_cmd = unity_shell[unity_shell.index('exec npx'):]
+        unity_tokens = shlex.split(unity_cmd)
+        self.assertEqual(unity_tokens[unity_tokens.index('mcp-remote') + 1], settings()['unity_url'])
+        image_shell = catalog['zai-image']['antigravity']['args'][-1]
+        image_cmd = image_shell[image_shell.index('exec uv'):]
+        self.assertEqual(shlex.split(image_cmd)[-1], '.llm/mcp/zai_image_mcp.py')
+        self.assertNotIn(settings()['image_script'], image_shell)
+        if os.name == 'posix' and shutil.which('bash'):
+            script = 'npx() { printf "%s\\n" "$@"; }; ' + unity_cmd.replace('exec ', '', 1)
+            result = subprocess.run(['bash', '-c', script], capture_output=True, text=True, encoding='utf-8', check=True)
+            lines = result.stdout.splitlines()
+            self.assertEqual(lines[lines.index('mcp-remote') + 1], settings()['unity_url'])
+            script = 'uv() { printf "%s\\n" "$@"; }; ' + image_cmd.replace('exec ', '', 1)
+            result = subprocess.run(['bash', '-c', script], capture_output=True, text=True, encoding='utf-8', check=True)
+            self.assertEqual(result.stdout.splitlines()[-1], '.llm/mcp/zai_image_mcp.py')
 
     def test_paths_and_credential_syntax_follow_frontend_contracts(self) -> None:
         catalog = build_catalog(**settings())

@@ -93,6 +93,12 @@ class JsonWriter:
         mcp['servers'] = {**converted, **as_object(mcp.get('servers')), **servers}
         return self.persist(path, existing, {**existing, 'mcp': mcp})
 
+    def antigravity(self, servers: JsonMap) -> bool:
+        # The Antigravity CLI reads the workspace `.agents/mcp_config.json`;
+        # entries reference environment names only, so 0600 keeps the
+        # machine-local file private like every other generated config.
+        return self.merge_servers(self.workspace / '.agents' / 'mcp_config.json', 'mcpServers', servers)
+
     def nanocoder(self, servers: JsonMap) -> bool:
         mcp = self.merge_servers(self.workspace / '.nanocoder' / 'mcp.json', 'mcpServers', servers)
         path = self.nano_home / 'nanocoder-preferences.json'
@@ -117,7 +123,7 @@ class JsonWriter:
 
     def write_all(self, managed: Mapping[str, JsonMap]) -> Dict[str, Outcome]:
         outcomes: Dict[str, Outcome] = {}
-        for frontend in ('claude', 'opencode', 'nanocoder', 'vscode', 'cursor'):
+        for frontend in ('claude', 'opencode', 'nanocoder', 'vscode', 'cursor', 'antigravity'):
             try:
                 servers = managed[frontend]
                 if frontend == 'claude':
@@ -126,6 +132,8 @@ class JsonWriter:
                     changed = self.opencode(servers)
                 elif frontend == 'nanocoder':
                     changed = self.nanocoder(servers)
+                elif frontend == 'antigravity':
+                    changed = self.antigravity(servers)
                 else:
                     path = self.workspace / ('.vscode' if frontend == 'vscode' else '.cursor') / 'mcp.json'
                     changed = self.merge_servers(path, 'servers' if frontend == 'vscode' else 'mcpServers', servers,
@@ -145,8 +153,8 @@ def main(arguments: Optional[Sequence[str]] = None) -> int:
     options = parser.parse_args(arguments)
     try:
         managed = as_object(json.loads(sys.stdin.buffer.read().decode('utf-8')))
-        if set(managed) != {'claude', 'opencode', 'nanocoder', 'vscode', 'cursor'}:
-            raise ValueError('Expected managed entries for all five JSON frontends')
+        if set(managed) != {'claude', 'opencode', 'nanocoder', 'vscode', 'cursor', 'antigravity'}:
+            raise ValueError('Expected managed entries for all six JSON frontends')
         writer = JsonWriter(options.workspace, options.home, options.nano_home, options.check)
         outcomes = writer.write_all({name: as_object(value) for name, value in managed.items()})
         sys.stdout.buffer.write((encode(outcomes) + '\n').encode('utf-8'))

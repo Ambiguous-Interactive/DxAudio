@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import shlex
 import sys
 from typing import Any, Dict
 
@@ -15,21 +16,40 @@ def wrapper(command: str) -> Definition:
     return {'command': ['bash', '-c', PREFIX + '; exec ' + command]}
 
 
+def awrapper(command: str) -> Definition:
+    # Antigravity spawns stdio servers as command + args and documents no
+    # `type` field (it infers stdio from `command`). The bash wrapper resolves
+    # workspace credentials at spawn time, so the generated config never
+    # carries a literal secret and unproven header env expansion never
+    # matters. `exec` replaces the shell so no wrapper process lingers;
+    # env overrides pass through `env` because `exec VAR=...` dies with 127.
+    return {'command': 'bash', 'args': ['-c', PREFIX + '; exec ' + command]}
+
+
+def seconds(timeout: int) -> Dict[str, int]:
+    # Antigravity's timeoutSeconds is integer seconds covering connect and
+    # each tool call; 0 keeps the defaults.
+    return {'timeoutSeconds': timeout // 1000} if timeout else {}
+
+
 def remote(url: str, key: str, timeout: int, summary: str) -> Definition:
-    return {
+    quoted = shlex.quote(url)
+    definition: Definition = {
         'summary': summary,
         'claude': {'type': 'http', 'url': url, 'headers': {'Authorization': 'Bearer ${' + key + ':-}'}},
         'codex': {'url': url, 'bearer_token_env_var': key},
         'opencode': {'type': 'remote', 'url': url, 'enabled': True, 'timeout': timeout,
                      'headers': {'Authorization': 'Bearer {env:' + key + '}'}},
         'nanocoder': {'transport': 'http', 'url': url, 'headers': {'Authorization': 'Bearer ${' + key + ':-}'}},
-        'vscode': wrapper('npx -y mcp-remote ' + url + ' --header "Authorization:${' + key + '}"'),
-        'cursor': {'url': url, 'headers': {'Authorization': 'Bearer ${env:' + key + '}'}}
+        'vscode': wrapper('npx -y mcp-remote ' + quoted + ' --header "Authorization:${' + key + '}"'),
+        'cursor': {'url': url, 'headers': {'Authorization': 'Bearer ${env:' + key + '}'}},
+        'antigravity': {**awrapper('npx -y mcp-remote ' + quoted + ' --header "Authorization: Bearer ${' + key + '}"'), **seconds(timeout)},
     }
+    return definition
 
 
 def local(command: str, args: list[str], timeout: int, summary: str) -> Definition:
-    return {
+    definition: Definition = {
         'summary': summary,
         'claude': {'type': 'stdio', 'command': command, 'args': list(args)},
         'codex': {'command': command, 'args': list(args)},
@@ -37,7 +57,9 @@ def local(command: str, args: list[str], timeout: int, summary: str) -> Definiti
         'nanocoder': {'transport': 'stdio', 'command': command, 'args': list(args)},
         'vscode': {'command': command, 'args': list(args)},
         'cursor': {'command': command, 'args': list(args)},
+        'antigravity': {'command': command, 'args': list(args), **seconds(timeout)},
     }
+    return definition
 
 
 def build_catalog(unity_url: str, unity_auth: bool, has_uv: bool, has_uvx: bool,
@@ -49,6 +71,9 @@ def build_catalog(unity_url: str, unity_auth: bool, has_uv: bool, has_uvx: bool,
         for frontend in ('claude', 'opencode', 'nanocoder', 'cursor'):
             del unity[frontend]['headers']
         del unity['codex']['bearer_token_env_var']
+        # An open bridge needs no credentials, so Antigravity keeps a native
+        # remote entry instead of the auth wrapper.
+        unity['antigravity'] = {'serverUrl': unity_url, **seconds(300000)}
     quoted_url = "'" + unity_url.replace("'", "'\\''") + "'"
     unity['vscode'] = wrapper('npx -y mcp-remote ' + quoted_url +
                               (' --header "Authorization: Bearer ${UNITY_MCP_TOKEN}"' if unity_auth else ''))
@@ -60,12 +85,14 @@ def build_catalog(unity_url: str, unity_auth: bool, has_uv: bool, has_uvx: bool,
     for frontend in ('claude', 'opencode', 'nanocoder', 'cursor'):
         github[frontend]['headers']['X-MCP-Toolsets'] = 'all'
     github['vscode']['command'][-1] += ' --header "X-MCP-Toolsets: all"'
+    github['antigravity']['args'][-1] += ' --header "X-MCP-Toolsets: all"'
     context = local('npx', ['-y', '@upstash/context7-mcp'], 30000, 'Up-to-date library docs for LLMs (Upstash)')
     for frontend in ('claude', 'nanocoder'):
         context[frontend]['env'] = {'CONTEXT7_API_KEY': '${CONTEXT7_API_KEY:-}'}
     context['codex']['env_vars'] = ['CONTEXT7_API_KEY']
     for frontend in ('vscode', 'cursor'):
         context[frontend]['env'] = {'CONTEXT7_API_KEY': '${env:CONTEXT7_API_KEY}'}
+    context['antigravity'] = {**awrapper('npx -y @upstash/context7-mcp'), **seconds(30000)}
     servers = {'unity': unity, 'github': github, 'context7': context}
     if has_uvx:
         servers['fetch'] = local('uvx', ['mcp-server-fetch'], 30000, 'Fetch web pages as markdown (reference server)')
@@ -77,7 +104,8 @@ def build_catalog(unity_url: str, unity_auth: bool, has_uv: bool, has_uvx: bool,
     vision['codex']['env_vars'] = ['ZAI_API_KEY', 'Z_AI_MODE']
     vision['opencode']['environment'] = {'ZAI_API_KEY': '{env:ZAI_API_KEY}', 'Z_AI_MODE': 'ZAI'}
     vision['cursor']['env'] = {'ZAI_API_KEY': '${env:ZAI_API_KEY}', 'Z_AI_MODE': 'ZAI'}
-    vision['vscode'] = wrapper('Z_AI_MODE="${Z_AI_MODE:-ZAI}"; exec npx -y @z_ai/mcp-server')
+    vision['vscode'] = wrapper('env Z_AI_MODE="${Z_AI_MODE:-ZAI}" npx -y @z_ai/mcp-server')
+    vision['antigravity'] = {**awrapper('env Z_AI_MODE="${Z_AI_MODE:-ZAI}" npx -y @z_ai/mcp-server'), **seconds(120000)}
     servers['zai-vision'] = vision
     servers['zai-web-search'] = remote('https://api.z.ai/api/mcp/web_search_prime/mcp', 'ZAI_API_KEY', 120000,
                                       'Z.ai web-search-prime (remote streamable HTTP)')
@@ -89,7 +117,8 @@ def build_catalog(unity_url: str, unity_auth: bool, has_uv: bool, has_uvx: bool,
             image[frontend]['env'] = {'ZAI_API_KEY': '${ZAI_API_KEY:-}'}
         image['codex'] = {'command': uv_bin, 'args': ['run', '--no-project', image_script], 'env_vars': ['ZAI_API_KEY']}
         image['opencode']['environment'] = {'ZAI_API_KEY': '{env:ZAI_API_KEY}'}
-        image['vscode'] = wrapper('exec uv run --no-project .llm/mcp/zai_image_mcp.py')
+        image['vscode'] = wrapper('uv run --no-project .llm/mcp/zai_image_mcp.py')
+        image['antigravity'] = {**awrapper('uv run --no-project .llm/mcp/zai_image_mcp.py'), **seconds(300000)}
         servers['zai-image'] = image
     return servers
 

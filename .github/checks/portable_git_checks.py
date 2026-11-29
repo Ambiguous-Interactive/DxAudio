@@ -19,6 +19,7 @@ from unittest.mock import patch
 PORTABLE_GIT_PATHS = ("scripts/lint_gitignore_docs.py",)
 MCP_JSON = {
     ".mcp.json": ("mcpServers",),
+    ".agents/mcp_config.json": ("mcpServers",),
     ".cursor/mcp.json": ("mcpServers",),
     ".vscode/mcp.json": ("servers",),
     "opencode.json": ("mcp", "servers"),
@@ -73,8 +74,10 @@ def unity_endpoint(entry: object) -> None:
     server = mapping(entry)
     url = server.get("url")
     if url is None:
-        # VS Code's generated mcp-remote command holds the endpoint as a
-        # quoted shell argument. Split it as data and never run that command.
+        url = server.get("serverUrl")
+    if url is None:
+        # VS Code and authenticated Antigravity wrap mcp-remote in a shell
+        # command holding the endpoint as a quoted argument. Split as data only.
         command = server.get("command")
         arguments = server.get("args")
         if isinstance(command, str) and isinstance(arguments, list):
@@ -140,6 +143,9 @@ def controls(documents: object, backend: object, toml: object) -> None:
         vscode.write_text(json.dumps({"servers": {"unity": {
             "command": "bash", "args": ["-c", "exec npx -y mcp-remote 'http://example.test/mcp'"]
         }}}), encoding="utf-8")
+        agents = root / ".agents/mcp_config.json"
+        agents.parent.mkdir()
+        agents.write_text(json.dumps({"mcpServers": {"unity": {"serverUrl": "http://example.test/mcp"}}}), encoding="utf-8")
         code = root / CODEX_TOML
         code.parent.mkdir()
         code.write_text('[mcp_servers.unity]\nurl = "http://example.test/mcp"\n', encoding="utf-8")
@@ -165,9 +171,10 @@ def controls(documents: object, backend: object, toml: object) -> None:
             raise ValueError("MCP config lint missed a tracked or unignored machine-local input")
         secret = "synthetic-credential-must-stay-private"
         config.write_text('{"mcpServers": {"unity": "' + secret, encoding="utf-8")
+        agents.write_text(json.dumps({"mcpServers": {"unity": {"serverUrl": "https://example.test/wrong?token=" + secret}}}), encoding="utf-8")
         code.write_text('[mcp_servers.unity]\nurl = "https://example.test/wrong?token=' + secret + '"\n', encoding="utf-8")
         invalid = present_mcp_problems(root, backend, toml)
-        if len(invalid) != 2 or secret in "\n".join(invalid):
+        if len(invalid) != 3 or secret in "\n".join(invalid):
             raise ValueError("MCP config lint missed malformed JSON or an invalid Unity endpoint, or printed a value")
 
 

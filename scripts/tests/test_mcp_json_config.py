@@ -26,7 +26,7 @@ class JsonConfigTests(unittest.TestCase):
         self.home = self.root / 'home'
         self.nano = self.root / 'nano-home'
         self.writer = config.JsonWriter(self.root, self.home, self.nano)
-        self.managed = {name: {'unity': {'url': 'http://bridge/mcp'}} for name in ('claude', 'opencode', 'nanocoder', 'vscode', 'cursor')}
+        self.managed = {name: {'unity': {'url': 'http://bridge/mcp'}} for name in ('claude', 'opencode', 'nanocoder', 'vscode', 'cursor', 'antigravity')}
 
     def put(self, path: Path, value: object) -> None:
         path.parent.mkdir(parents=True, exist_ok=True)
@@ -66,6 +66,7 @@ class JsonConfigTests(unittest.TestCase):
         self.assertEqual([item['name'] for item in providers], ['zai', 'openrouter', 'user'])
         self.assertEqual(providers[-1]['models'], ['custom'])
         self.assertEqual(self.read(self.nano / 'nanocoder-preferences.json')['trustedDirectories'], [str(self.root)])
+        self.assertEqual(self.read(self.root / '.agents/mcp_config.json')['mcpServers']['unity'], {'url': 'http://bridge/mcp'})
 
     def test_check_only_idempotence_and_modes(self) -> None:
         before = self.snapshot()
@@ -80,6 +81,7 @@ class JsonConfigTests(unittest.TestCase):
         if os.name == 'posix':
             self.assertEqual(stat.S_IMODE((self.root / '.cursor/mcp.json').stat().st_mode), 0o644)
             self.assertEqual(stat.S_IMODE((self.root / '.mcp.json').stat().st_mode), 0o600)
+            self.assertEqual(stat.S_IMODE((self.root / '.agents/mcp_config.json').stat().st_mode), 0o600)
 
     def test_invalid_user_json_is_retained_and_other_frontends_continue(self) -> None:
         target = self.root / '.mcp.json'
@@ -133,7 +135,7 @@ class JsonConfigTests(unittest.TestCase):
         result = subprocess.run([str(shutil.which('node')), str(script)], env=self.environment(), cwd=self.root, capture_output=True, check=False)
         output = result.stdout.decode('utf-8', errors='replace')
         self.assertEqual((self.root / 'writer-runs').read_text(encoding='utf-8').splitlines(), ['run'])
-        for label in ('Claude Code', 'OpenCode', 'Nanocoder', 'VS Code', 'Cursor'):
+        for label in ('Claude Code', 'OpenCode', 'Nanocoder', 'VS Code', 'Cursor', 'Antigravity'):
             self.assertIn('❌ ' + label, output)
         self.assertTrue((self.root / 'codex/config.toml').is_file(), 'The independent Codex writer still runs')
 

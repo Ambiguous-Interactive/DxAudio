@@ -46,6 +46,7 @@ AGENT_CONFIG_DIRS: Tuple[str, ...] = (
     ".claude-openrouter",
     ".local/share/opencode",
     ".config/nanocoder",
+    ".gemini",
 )
 
 
@@ -56,6 +57,15 @@ def refresh_npm_tools(workspace: Path) -> None:
     env["NPM_CONFIG_FETCH_RETRIES"] = os.environ.get("DXAUDIO_NPM_START_FETCH_RETRIES") or "1"
     env["NPM_CONFIG_FETCH_TIMEOUT"] = os.environ.get("DXAUDIO_NPM_START_FETCH_TIMEOUT_MS") or "10000"
     run_child_strict([sys.executable, ".devcontainer/install_npm_tools.py", "--offline-ok"], workspace, env)
+
+
+def refresh_antigravity(workspace: Path) -> None:
+    """Refresh the native Antigravity CLI with a bounded start-time budget; the baked copy survives failure."""
+    env: Dict[str, str] = dict(os.environ)
+    env["DXAUDIO_ANTIGRAVITY_UPDATE_TIMEOUT_SECONDS"] = os.environ.get("DXAUDIO_ANTIGRAVITY_UPDATE_TIMEOUT_SECONDS") or "30"
+    code = run_child([sys.executable, ".devcontainer/antigravity_cli.py"], workspace, env)
+    if code != 0:
+        print("⚠️  Antigravity CLI refresh failed; keeping the image-baked version.", file=sys.stderr)
 
 
 def repair_agent_config_ownership(home: Path) -> None:
@@ -201,6 +211,7 @@ def main(argv: Sequence[str]) -> int:
 
     refresh_npm_tools(workspace)
     repair_agent_config_ownership(home)
+    refresh_antigravity(workspace)
     run_child_strict([sys.executable, ".devcontainer/ai_backends.py", "install"], workspace)
     replace_bashrc_block(home, workspace)
     repair_cache_ownership(home)
