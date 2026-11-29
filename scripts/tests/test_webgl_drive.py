@@ -251,6 +251,82 @@ class EvaluateReportTests(unittest.TestCase):
         assert "fail" not in severities
         assert any("inert on Web" in message for message in self._messages(quiet))
 
+    def test_live_phase_events_do_not_pollute_inert_measurement(self) -> None:
+        report = _report(
+            events=[
+                {"kind": "start", "phase": "inert", "when": 0.5, "rms": 0.3530, "duration": 0.4},
+                {"kind": "start", "phase": "inert", "when": 0.9, "rms": 0.3545, "duration": 0.4},
+                {"kind": "start", "phase": "inert", "when": 1.7, "rms": 0.1760, "duration": 0.4},
+                {"kind": "start", "phase": "inert", "when": 1.8, "rms": 0.1780, "duration": 0.4},
+                {"kind": "start", "phase": "live", "when": 3.0, "rms": 0.5300, "duration": 0.0116},
+                {
+                    "kind": "start",
+                    "phase": "live",
+                    "when": 3.0116,
+                    "rms": 0.5300,
+                    "duration": 0.0116,
+                },
+            ]
+        )
+        assert "fail" not in self._findings(report)
+        assert any("inert on Web" in message for message in self._messages(report))
+
+    def test_passing_live_report_passes_and_records_metrics(self) -> None:
+        live = {
+            "ok": True,
+            "option": "B",
+            "started": 240,
+            "canceled": 7,
+            "underruns": 0,
+            "reportedUnderruns": 0,
+            "gaps": 0,
+            "maxGapMs": 0.0,
+            "peakRms": 0.5303,
+            "maxLeadMs": 111.3,
+            "reportedLeadMs": 111.0,
+            "preChangeRms": 0.1414,
+            "postChangeRms": 0.5303,
+            "paramLatencyMs": 18.2,
+            "p95CpuMs": 0.42,
+        }
+        report = _report(live=live)
+        assert "fail" not in self._findings(report)
+        assert any(
+            "live control (option B) passed" in message for message in self._messages(report)
+        )
+
+    def test_live_report_fails_on_underrun_gap_lead_or_param_latency(self) -> None:
+        base: dict[str, object] = {
+            "ok": True,
+            "option": "B",
+            "started": 240,
+            "underruns": 0,
+            "reportedUnderruns": 0,
+            "gaps": 0,
+            "overlaps": 0,
+            "maxGapMs": 0.0,
+            "peakRms": 0.5303,
+            "maxLeadMs": 110.0,
+            "reportedLeadMs": 110.0,
+            "preChangeRms": 0.1414,
+            "postChangeRms": 0.5303,
+            "paramLatencyMs": 18.0,
+            "p95CpuMs": 0.4,
+        }
+        assert "fail" in self._findings(_report(live={**base, "underruns": 1}))
+        assert "fail" in self._findings(_report(live={**base, "gaps": 1, "maxGapMs": 14.0}))
+        assert "fail" in self._findings(_report(live={**base, "overlaps": 1}))
+        assert "fail" in self._findings(_report(live={**base, "maxLeadMs": 165.0}))
+        assert "fail" in self._findings(_report(live={**base, "paramLatencyMs": 45.0}))
+        assert "fail" in self._findings(_report(live={**base, "paramLatencyMs": None}))
+        assert "fail" in self._findings(_report(live={**base, "paramLatencyMs": float("nan")}))
+        assert "fail" in self._findings(_report(live={**base, "preChangeRms": 0.0}))
+        assert "fail" in self._findings(_report(live={**base, "postChangeRms": 0.1414}))
+        assert "fail" in self._findings(_report(live={**base, "p95CpuMs": 5.5}))
+        assert "fail" in self._findings(_report(live={**base, "p95CpuMs": -1.0}))
+        assert "fail" in self._findings(_report(live={**base, "p95CpuMs": None}))
+        assert "fail" in self._findings(_report(live=None))
+
 
 class BrowserDiscoveryTests(unittest.TestCase):
     def setUp(self) -> None:

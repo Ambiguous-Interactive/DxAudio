@@ -2,17 +2,17 @@ namespace WallstopStudios.DxAudio.Validation
 {
     using System.Collections;
     using UnityEngine;
+#if UNITY_WEBGL && !UNITY_EDITOR
+    using System.Globalization;
+    using WallstopStudios.DxAudio.WebGL;
+#endif
 
     /*
-        The player-side half of the WebGL smoke scene (PLAN.md W-CI, spec map 01). It builds its clips, cues, chain and
-        graph in code, plays one dry cue and one cue shaped through a chain plus graph, and logs structured state for
-        the browser driver of the next W-CI step. The cues play in sequence with a silent gap between them, because
-        the browser shim attributes every audio block to a cue by level: the dry clip is authored at amplitude 0.5 and
-        the shaped clip at amplitude 0.25, so an inert Web output measures a shaped-to-dry ratio of exactly one half.
-        That ratio is the red measurement of W-CI: Unity does not run OnAudioFilterRead on Web, so today the shaped
-        cue must come out at its unshaped level, which is the limitation W-CI exists to record. If the measured ratio
-        leaves the inert band, the chains actually ran on Web and the W-CI record must be updated. The tone fades at
-        both ends so no click rides the play.
+        The player-side half of the WebGL smoke scene (PLAN.md W-CI and W1, spec map 01). Phase 1 preserves the W-CI
+        inertness measurement: one dry cue (amplitude 0.5) and one cue shaped through a chain plus graph (amplitude
+        0.25) play in sequence with a silent gap so the shim measures ratio 0.500 on Web. Phase 2 exercises the
+        guarded WebGL live-control bridge (Option B: WebLiveAudioSink + LiveAudioPump) with a flush-ahead parameter
+        step and live GainNode/StereoPannerNode updates.
     */
     [AddComponentMenu("Wallstop Studios/DxAudio/Validation/Web GL Smoke Player")]
     public sealed class WebGlSmokePlayer : MonoBehaviour
@@ -44,7 +44,26 @@ namespace WallstopStudios.DxAudio.Validation
             return clip;
         }
 
-        private static void DestroyRuntimeObject(Object target)
+#if UNITY_WEBGL && !UNITY_EDITOR
+        private static double Percentile95(double[] values, int count)
+        {
+            if (count <= 0)
+            {
+                return 0d;
+            }
+
+            System.Array.Sort(values, 0, count);
+            int index = Mathf.Clamp(Mathf.CeilToInt(count * 0.95f) - 1, 0, count - 1);
+            return values[index];
+        }
+
+        private static string FormatInvariant(double value)
+        {
+            return value.ToString("F2", CultureInfo.InvariantCulture);
+        }
+#endif
+
+        private static void DestroyRuntimeObject(UnityEngine.Object target)
         {
             if (target == null)
             {
@@ -108,7 +127,86 @@ namespace WallstopStudios.DxAudio.Validation
             bool shaped = player.Play(_shapedCue);
             Debug.Log($"{LogPrefix} {{\"event\":\"played\",\"cue\":\"shaped\",\"ok\":{(shaped ? "true" : "false")}}}");
             yield return new WaitForSeconds(GapSeconds);
+
+            yield return RunLiveControl();
+
             Debug.Log($"{LogPrefix} {{\"event\":\"done\",\"voices\":{player.VoiceCount},\"held\":{player.HeldVoiceCount}}}");
+        }
+
+        private IEnumerator RunLiveControl()
+        {
+#if UNITY_WEBGL && !UNITY_EDITOR
+            Debug.Log($"{LogPrefix} {{\"event\":\"phase\",\"name\":\"live\"}}");
+            LiveAudioPump pump = new LiveAudioPump();
+            bool prepared = pump.TryPrepare(
+                SampleRate,
+                channels: 1,
+                chunkFrames: LiveAudioPump.DefaultChunkFrames,
+                targetLeadSeconds: LiveAudioPump.DefaultTargetLeadSeconds,
+                frameBudgetMilliseconds: LiveAudioPump.DefaultFrameBudgetMilliseconds,
+                flushKeepSeconds: LiveAudioPump.DefaultFlushKeepSeconds
+            );
+            if (!prepared || !WebLiveAudioSink.TryCreate(SampleRate, 1, LiveAudioPump.DefaultTargetLeadSeconds, out WebLiveAudioSink sink))
+            {
+                Debug.Log($"{LogPrefix} {{\"event\":\"live\",\"ok\":false,\"option\":\"B\"}}");
+                yield break;
+            }
+
+            SineLiveProducer producer = new SineLiveProducer(SampleRate, 440d, 0.20f);
+            double[] cpuSamples = new double[512];
+            int cpuCount = 0;
+            bool changedParam = false;
+            bool changedOutput = false;
+            double startWall = Time.realtimeSinceStartupAsDouble;
+
+            try
+            {
+                while (Time.realtimeSinceStartupAsDouble - startWall < 3.0d)
+                {
+                    double elapsed = Time.realtimeSinceStartupAsDouble - startWall;
+                    if (!changedParam && 1.0d <= elapsed)
+                    {
+                        changedParam = true;
+                        producer.Amplitude = 0.75f;
+                        Debug.Log($"{LogPrefix} {{\"event\":\"live-param-change\"}}");
+                        pump.TryNotifyParameterChanged(producer, sink);
+                    }
+                    else
+                    {
+                        pump.Pump(producer, sink);
+                    }
+
+                    if (!changedOutput && 2.0d <= elapsed)
+                    {
+                        changedOutput = true;
+                        pump.TrySetVolume(sink, 0.85f);
+                        pump.TrySetPan(sink, 0.25f);
+                    }
+
+                    if (cpuCount < cpuSamples.Length)
+                    {
+                        cpuSamples[cpuCount] = pump.LastPumpMilliseconds;
+                        ++cpuCount;
+                    }
+
+                    yield return null;
+                }
+
+                double maxLeadMs = pump.PeakBufferedSeconds * 1000d;
+                double p95CpuMs = Percentile95(cpuSamples, cpuCount);
+                int underruns = sink.UnderrunCount;
+                sink.Stop();
+                Debug.Log(
+                    $"{LogPrefix} {{\"event\":\"live\",\"ok\":true,\"option\":\"B\",\"chunks\":{pump.ChunksPushed},\"underruns\":{underruns},\"flushes\":{pump.FlushCount},\"maxLeadMs\":{FormatInvariant(maxLeadMs)},\"p95CpuMs\":{FormatInvariant(p95CpuMs)}}}"
+                );
+            }
+            finally
+            {
+                sink.Dispose();
+            }
+#else
+            yield break;
+#endif
         }
 
         private void OnDestroy()
@@ -119,5 +217,34 @@ namespace WallstopStudios.DxAudio.Validation
             DestroyRuntimeObject(_clip);
             DestroyRuntimeObject(_shapedClip);
         }
+
+#if UNITY_WEBGL && !UNITY_EDITOR
+        private sealed class SineLiveProducer : ILiveAudioProducer
+        {
+            public float Amplitude { get; set; }
+
+            private readonly double _phaseStep;
+
+            public SineLiveProducer(int sampleRate, double frequencyHz, float amplitude)
+            {
+                _phaseStep = (2d * System.Math.PI * frequencyHz) / sampleRate;
+                Amplitude = amplitude;
+            }
+
+            public void Render(float[] interleavedBuffer, int frameCount, int channels, long startFrame)
+            {
+                float gain = Amplitude;
+                for (int frame = 0; frame < frameCount; ++frame)
+                {
+                    float sample = (float)(System.Math.Sin((startFrame + frame) * _phaseStep) * gain);
+                    int offset = frame * channels;
+                    for (int channel = 0; channel < channels; ++channel)
+                    {
+                        interleavedBuffer[offset + channel] = sample;
+                    }
+                }
+            }
+        }
+#endif
     }
 }

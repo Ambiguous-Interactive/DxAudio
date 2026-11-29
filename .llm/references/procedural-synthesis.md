@@ -18,7 +18,7 @@ warm-up, a live native voice, and a live Web stream.
 | Baked clip asset         | all       | zero runtime cost; build-time or editor command                                                                  |
 | Rendered clip at warm-up | all       | `AudioClip.Create(stream: false)` plus `SetData`; Web support is partial and gated by the capability report (R5) |
 | Live voice               | native    | render-ahead blocks through `OnAudioFilterRead`                                                                  |
-| Live stream              | Web       | `.jslib` Web Audio bridge or `PlayScheduled` chaining                                                            |
+| Live stream              | Web       | `.jslib` Web Audio bridge on one clock (`WallstopStudios.DxAudio.WebGL`, Option B; decided by W1)                |
 
 **Reason:** on Web, `OnAudioFilterRead` and the Scriptable Audio Pipeline are unsupported, streaming
 clips are unsupported, non-streaming `AudioClip.Create` with `SetData` is partially supported, and
@@ -38,6 +38,22 @@ with citations in the local `progress/synthesis/01-web-platform.md`.
 
 **Reopen if:** Unity ships a managed audio path on Web, or a measured game needs a sink this table
 cannot express.
+
+### Web live stream (W1 decision)
+
+**Decision:** live Web synthesis uses Option B — a guarded WebGL assembly (`WallstopStudios.DxAudio.WebGL`) with a
+single-clock `.jslib` Web Audio bridge (`DxAudioWebBridge.jslib`), driven by the engine-free `LiveAudioPump` in
+`Runtime/Core` with `GainNode`/`StereoPannerNode` ramps and flush-ahead parameter updates (`TryFlushAfter`).
+
+**Reason:** measured head-to-head on headless Chromium 156 and on a real Unity 6000.5.2f1 WebGL build (issue #204).
+Option A (alternating `PlayScheduled` runtime clips) failed lead (`398 ms > 150 ms`), rendered parameter latency
+(`198 ms > 33.4 ms`, 11.9 frames), and recorded 1 underrun at 200 ms chunks on Unity WebGL, while shrinking Option A
+to 20 ms chunks caused underruns and gaps (`23.6 ms`) under a 35 ms hitch plus ~49 `AudioClip` creations per second.
+Option B passed every condition: 0 underruns and 0 gaps over 600 s (51,679 chunks, 8 active retained) in Chromium 156
+and on Unity 6000.5.2f1 WebGL (`maxLeadMs 111.3 ms`, `paramLatencyMs 15.49 ms` / 0.93 frames, `p95CpuMs 0.30 ms`).
+
+**Reopen if:** Unity fixes WebGL `PlayScheduled` jitter and adds zero-allocation clip reuse with sub-frame parameter
+latency.
 
 ### Clip-first
 

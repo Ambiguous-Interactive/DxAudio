@@ -1,6 +1,7 @@
 namespace WallstopStudios.DxAudio
 {
     using System;
+    using System.Diagnostics;
 
     /// <summary>The handful of numeric helpers the audio types share.</summary>
     /// <remarks>
@@ -71,6 +72,24 @@ namespace WallstopStudios.DxAudio
         public static bool IsFinite(float value)
         {
             return !float.IsNaN(value) && !float.IsInfinity(value);
+        }
+
+        /// <summary>Whether <paramref name="value"/> is a finite double-precision number.</summary>
+        public static bool IsFinite(double value)
+        {
+            return !double.IsNaN(value) && !double.IsInfinity(value);
+        }
+
+        /// <summary>Converts raw <see cref="Stopwatch"/> ticks into milliseconds.</summary>
+        public static double TicksToMilliseconds(long ticks)
+        {
+            return ticks * (1000d / Stopwatch.Frequency);
+        }
+
+        /// <summary>Elapsed wall time in milliseconds since a <see cref="Stopwatch.GetTimestamp"/> reading.</summary>
+        public static double ElapsedMilliseconds(long startTimestamp)
+        {
+            return TicksToMilliseconds(Stopwatch.GetTimestamp() - startTimestamp);
         }
 
         /// <summary>
