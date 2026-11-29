@@ -57,6 +57,7 @@ include = [
     "../../.net-tests/run_checks.py",
     "../../.net-tests/DspInstructions/check_dsp_instructions.py",
     "check.py",
+    "../../.devcontainer/antigravity_cli.py",
     "../brand_check.py",
     "../lint_atomic_state.py",
     "../tests/test_atomic_state.py",

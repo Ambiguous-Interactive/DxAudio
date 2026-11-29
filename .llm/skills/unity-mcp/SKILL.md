@@ -25,7 +25,7 @@ The host project must declare `com.unity.pipeline` in `Packages/manifest.json`. 
 | Command                        | Where     | Does                                                        |
 | ------------------------------ | --------- | ----------------------------------------------------------- |
 | `npm run unity:mcp:host`       | host      | Spawns `unity mcp`, serves streamable HTTP on port 9020      |
-| `npm run mcp:sync`             | either    | Writes the six frontend configs, idempotent                  |
+| `npm run mcp:sync`             | either    | Writes the seven frontend configs, idempotent                |
 | `npm run mcp:doctor`           | either    | Credentials, config flavor, endpoint and stdio checks        |
 | `npm run unity:mcp:doctor`     | either    | Project pin, pipeline package, tool roundtrip                |
 | `npm run unity:tests`          | either    | Host bridge from container. Batchmode on host.              |

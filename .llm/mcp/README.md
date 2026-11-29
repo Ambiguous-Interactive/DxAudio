@@ -2,7 +2,7 @@
 
 Shared MCP infrastructure for this package: the official Unity CLI MCP server (exposed over HTTP for container agents)
 plus a universal configurator that registers every MCP server into all supported agentic frontends (Claude Code, OpenAI
-Codex, OpenCode, Nanocoder, VS Code, Cursor).
+Codex, OpenCode, Nanocoder, VS Code, Cursor, Antigravity).
 
 ## Server fleet
 
@@ -90,6 +90,7 @@ Outputs (all machine-local, gitignored, regenerated on every container start):
 | Nanocoder   | `.nanocoder/mcp.json` (via `NANOCODER_MCPSERVERS_FILE`) + directory trust seed + `agents.config.json` providers (zai via `api.z.ai/api/paas/v4`, openrouter) |
 | VS Code     | `.vscode/mcp.json` (`${env:VAR}` refs)                                                                                                                       |
 | Cursor      | `.cursor/mcp.json` (project scope, `${env:VAR}` refs)                                                                                                        |
+| Antigravity | `.agents/mcp_config.json` (stdio entries without `type`; credential-bearing servers spawn through a `.env.local` bash wrapper)                               |
 
 Codex ≥ 0.153 additionally deep-merges a _trusted_ workspace `.codex/config.toml` over the home config, so
 `npm run mcp:sync` also prunes that file (removing it once nothing user-owned remains). Do not put MCP servers there: a

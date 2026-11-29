@@ -67,9 +67,9 @@ def configure(workspace: Path, check_only: bool) -> int:
         'has_uvx': uvx is not None, 'uv_bin': uv or 'uv',
         'image_script': str(workspace / '.llm' / 'mcp' / 'zai_image_mcp.py'),
     })
-    managed: Dict[str, JsonMap] = {name: {} for name in ('claude', 'codex', 'opencode', 'nanocoder', 'vscode', 'cursor')}
+    managed: Dict[str, JsonMap] = {name: {} for name in ('claude', 'codex', 'opencode', 'nanocoder', 'vscode', 'cursor', 'antigravity')}
     for name, definition in catalog.items():
-        for frontend in ('claude', 'codex', 'nanocoder'):
+        for frontend in ('claude', 'codex', 'nanocoder', 'antigravity'):
             managed[frontend][name] = definition[frontend]
         managed['opencode'][name] = opencode_v2(definition['opencode'])
         vscode = dict(definition['vscode'])
@@ -98,6 +98,7 @@ def configure(workspace: Path, check_only: bool) -> int:
         ('Nanocoder (.nanocoder/mcp.json + trust seed + providers)', 'nanocoder'),
         ('VS Code (.vscode/mcp.json)', 'vscode'),
         ('Cursor (.cursor/mcp.json, project scope)', 'cursor'),
+        ('Antigravity (.agents/mcp_config.json)', 'antigravity'),
     ]
     failed = False
     results: List[str] = []

@@ -1977,7 +1977,7 @@
     {
       "status": "enforced",
       "gate": "upstream-source",
-      "evidence": "The portable config, pinned architecture URL, and exact Dockerfile verification commands run in CI with controls that remove one of 18 required tools or supply the wrong .NET SDK. Hosted harness tests also validate local bootstrap installation and AI backend setup. The actual Docker build executes the same &&-chained command with installed tools.",
+      "evidence": "The portable config, pinned architecture URL, and exact Dockerfile verification commands run in CI with controls that remove one of 19 required tools or supply the wrong .NET SDK. Hosted harness tests also validate local bootstrap installation and AI backend setup. The actual Docker build executes the same &&-chained command with installed tools.",
       "checks": {
         "command": ["validate:devcontainer", "verify:tools"],
         "contract": ["verify-devcontainer-tools"]

@@ -26,7 +26,7 @@ SOURCE_ROOTS = ("Runtime", "Editor", "Tests", "Samples~", ".net-tests")
 PRETTIER_LANGUAGES = ("javascript", "json", "jsonc", "markdown", "yaml")
 MANUAL_LANGUAGES = ("powershell", "shellscript", "xml")
 DEVCONTAINER_TOOLS = (
-    "dotnet", "node", "npm", "nanocoder", "opencode", "codex", "claude", "pwsh", "uvx",
+    "dotnet", "node", "npm", "nanocoder", "opencode", "codex", "claude", "agy", "pwsh", "uvx",
     "bwrap", "socat", "fd", "bat", "fzf", "zoxide", "rg", "jq", "tree",
 )
 JSON_STRING = r'"(?:\\.|[^"\\])*"'

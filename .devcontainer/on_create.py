@@ -117,6 +117,13 @@ def refresh_npm_tools(workspace: Path) -> None:
         print("⚠️  npm tool refresh failed at create time; image-baked versions remain installed.", file=sys.stderr)
 
 
+def refresh_antigravity(workspace: Path) -> None:
+    """Refresh the native Antigravity CLI; the image-baked copy survives failure."""
+    code = run_child([sys.executable, ".devcontainer/antigravity_cli.py"], workspace)
+    if code != 0:
+        print("⚠️  Antigravity CLI refresh failed; image-baked version remains installed.", file=sys.stderr)
+
+
 def configure_mcp(workspace: Path) -> None:
     """Regenerate the machine-local MCP configs when node is available."""
     if shutil.which("node") is not None:
@@ -146,12 +153,13 @@ def main(argv: Sequence[str]) -> int:
     wire_shell_environment(workspace)
 
     print()
-    print("🤖 Step 3/4: Refreshing npm coding tools and Z.ai backends...")
+    print("🤖 Step 3/4: Refreshing npm coding tools, the Antigravity CLI, and Z.ai backends...")
     refresh_npm_tools(workspace)
+    refresh_antigravity(workspace)
     run_child_strict([sys.executable, ".devcontainer/ai_backends.py", "install"], workspace)
 
     print()
-    print("🔌 Step 4/4: Configuring MCP servers (claude, codex, opencode, nanocoder, vscode)...")
+    print("🔌 Step 4/4: Configuring MCP servers (claude, codex, opencode, nanocoder, vscode, cursor, antigravity)...")
     configure_mcp(workspace)
 
     print()
