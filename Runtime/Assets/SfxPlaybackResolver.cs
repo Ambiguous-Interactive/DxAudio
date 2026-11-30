@@ -3,6 +3,7 @@ namespace WallstopStudios.DxAudio
     using System;
     using System.Collections.Generic;
     using UnityEngine;
+    using Random = System.Random;
 
     /// <summary>Owns the random streams, take history, and warm synthetic clip cache for one player or audition session.</summary>
     internal sealed class SfxPlaybackResolver
@@ -84,9 +85,9 @@ namespace WallstopStudios.DxAudio
             _warmClips.FlushRetiredClips();
         }
 
-        internal void ClearWarmClips()
+        internal void ClearWarmClips(bool deferInUse = false)
         {
-            _warmClips.Clear();
+            _warmClips.Clear(deferInUse);
         }
 
         internal void ClearHistory()

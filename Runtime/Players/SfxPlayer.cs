@@ -843,7 +843,7 @@ namespace WallstopStudios.DxAudio
         {
             if (ReferenceEquals(unloaded, _library))
             {
-                _playback.ClearWarmClips();
+                _playback.ClearWarmClips(deferInUse: true);
             }
         }
 

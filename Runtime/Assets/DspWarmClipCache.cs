@@ -201,6 +201,23 @@ namespace WallstopStudios.DxAudio
         /// <summary>Destroys and removes every cached and retired clip from this cache.</summary>
         public void Clear()
         {
+            Clear(deferInUse: false);
+        }
+
+        /// <summary>
+        /// Clears all cached entries. When <paramref name="deferInUse"/> is <see langword="true"/>, clips still
+        /// referenced by a live voice are deferred into the retired queue instead of being destroyed immediately.
+        /// </summary>
+        public void Clear(bool deferInUse)
+        {
+            if (deferInUse)
+            {
+                _cache.Clear(_onEvict);
+                FlushRetiredClips();
+                _failedErrors.Clear();
+                return;
+            }
+
             _cache.Clear(DestroyClipAction);
             for (int index = 0; index < _retiredClips.Count; ++index)
             {
@@ -260,6 +277,7 @@ namespace WallstopStudios.DxAudio
             private int KnobCount => _storedKnobs != null ? _storedKnobs.Length : (_lookupKnobs != null ? _lookupKnobs.Count : 0);
 
             private readonly int _graphId;
+            private readonly int _graphContentVersion;
             private readonly DspGraphAsset _graph;
             private readonly ulong _seed;
             private readonly int _totalFrames;
@@ -272,6 +290,7 @@ namespace WallstopStudios.DxAudio
 
             private RecipeKey(
                 int graphId,
+                int graphContentVersion,
                 DspGraphAsset graph,
                 ulong seed,
                 int totalFrames,
@@ -284,6 +303,7 @@ namespace WallstopStudios.DxAudio
             )
             {
                 _graphId = graphId;
+                _graphContentVersion = graphContentVersion;
                 _graph = graph;
                 _seed = seed;
                 _totalFrames = totalFrames;
@@ -297,19 +317,23 @@ namespace WallstopStudios.DxAudio
 
             internal static RecipeKey ForLookup(SfxRenderRecipe recipe)
             {
-                int graphId = recipe.Graph != null ? recipe.Graph.GetInstanceID() : 0;
+                DspGraphAsset graph = recipe.Graph;
+                int graphId = graph != null ? graph.GetInstanceID() : 0;
+                int graphContentVersion = ComputeGraphContentVersion(graph);
                 int frames = recipe.TotalFrames;
                 int rate = recipe.ResolvedSampleRate;
                 int channels = recipe.ResolvedChannels;
                 float attenuation = recipe.AttenuationDecibels;
                 List<SfxRenderKnob> knobs = recipe.KnobsList;
-                int hash = ComputeHash(graphId, recipe.Seed, frames, rate, channels, attenuation, knobs);
-                return new RecipeKey(graphId, recipe.Graph, recipe.Seed, frames, rate, channels, attenuation, knobs, null, hash);
+                int hash = ComputeHash(graphId, graphContentVersion, recipe.Seed, frames, rate, channels, attenuation, knobs);
+                return new RecipeKey(graphId, graphContentVersion, graph, recipe.Seed, frames, rate, channels, attenuation, knobs, null, hash);
             }
 
             internal static RecipeKey CreateStored(SfxRenderRecipe recipe)
             {
-                int graphId = recipe.Graph != null ? recipe.Graph.GetInstanceID() : 0;
+                DspGraphAsset graph = recipe.Graph;
+                int graphId = graph != null ? graph.GetInstanceID() : 0;
+                int graphContentVersion = ComputeGraphContentVersion(graph);
                 int frames = recipe.TotalFrames;
                 int rate = recipe.ResolvedSampleRate;
                 int channels = recipe.ResolvedChannels;
@@ -322,14 +346,68 @@ namespace WallstopStudios.DxAudio
                     stored[index] = knobs[index];
                 }
 
-                int hash = ComputeHash(graphId, recipe.Seed, frames, rate, channels, attenuation, knobs);
-                return new RecipeKey(graphId, recipe.Graph, recipe.Seed, frames, rate, channels, attenuation, null, stored, hash);
+                int hash = ComputeHash(graphId, graphContentVersion, recipe.Seed, frames, rate, channels, attenuation, knobs);
+                return new RecipeKey(graphId, graphContentVersion, graph, recipe.Seed, frames, rate, channels, attenuation, null, stored, hash);
             }
 
-            private static int ComputeHash(int graphId, ulong seed, int frames, int rate, int channels, float attenuation, List<SfxRenderKnob> knobs)
+            private static int ComputeGraphContentVersion(DspGraphAsset graph)
+            {
+#if UNITY_EDITOR
+                if (graph == null)
+                {
+                    return 0;
+                }
+
+                HashCode version = new();
+                version.Add(UnityEditor.EditorUtility.GetDirtyCount(graph));
+                IReadOnlyList<DspGraphNode> nodes = graph.Nodes;
+                int nodeCount = nodes.Count;
+                version.Add(nodeCount);
+                for (int index = 0; index < nodeCount; ++index)
+                {
+                    DspGraphNode node = nodes[index];
+                    if (node == null)
+                    {
+                        continue;
+                    }
+
+                    DspSourceAsset source = node.Source;
+                    if (source != null)
+                    {
+                        version.Add(source.GetInstanceID());
+                        version.Add(UnityEditor.EditorUtility.GetDirtyCount(source));
+                    }
+
+                    DspChainAsset chain = node.Chain;
+                    if (chain != null)
+                    {
+                        version.Add(chain.GetInstanceID());
+                        version.Add(UnityEditor.EditorUtility.GetDirtyCount(chain));
+                        IReadOnlyList<DspEffectAsset> effects = chain.Effects;
+                        int effectCount = effects.Count;
+                        for (int effectIndex = 0; effectIndex < effectCount; ++effectIndex)
+                        {
+                            DspEffectAsset effect = effects[effectIndex];
+                            if (effect != null)
+                            {
+                                version.Add(effect.GetInstanceID());
+                                version.Add(UnityEditor.EditorUtility.GetDirtyCount(effect));
+                            }
+                        }
+                    }
+                }
+
+                return version.ToHashCode();
+#else
+                return 0;
+#endif
+            }
+
+            private static int ComputeHash(int graphId, int graphContentVersion, ulong seed, int frames, int rate, int channels, float attenuation, List<SfxRenderKnob> knobs)
             {
                 HashCode hash = new();
                 hash.Add(graphId);
+                hash.Add(graphContentVersion);
                 hash.Add(seed);
                 hash.Add(frames);
                 hash.Add(rate);
@@ -350,6 +428,7 @@ namespace WallstopStudios.DxAudio
                 if (
                     _hash != other._hash
                     || _graphId != other._graphId
+                    || _graphContentVersion != other._graphContentVersion
                     || _seed != other._seed
                     || _totalFrames != other._totalFrames
                     || _sampleRate != other._sampleRate
