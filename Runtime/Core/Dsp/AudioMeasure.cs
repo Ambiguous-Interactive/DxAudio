@@ -63,8 +63,8 @@ namespace WallstopStudios.DxAudio
 
             if (channels <= StackChannelLimit)
             {
-                Span<double> channelSums = stackalloc double[channels];
-                Span<int> channelCounts = stackalloc int[channels];
+                Span<double> channelSums = stackalloc double[StackChannelLimit];
+                Span<int> channelCounts = stackalloc int[StackChannelLimit];
                 channelSums.Clear();
                 channelCounts.Clear();
 

@@ -913,7 +913,6 @@ namespace WallstopStudios.DxAudio.Tests.Editor
         [Test]
         public void NyquistEndpointsHarmonicFoldingAndPitchWorkBoundsBehaveCorrectly()
         {
-            // Band energy includes the Nyquist bin when lowHz == Nyquist.
             float[] nyquistAlt = new float[4096];
             for (int index = 0, length = nyquistAlt.Length; index < length; ++index)
             {
