@@ -18,14 +18,20 @@ namespace WallstopStudios.DxAudio
         /// <summary>Maximum number of scheduled parameter events one renderer instance accepts.</summary>
         public const int MaximumScheduledEvents = 65_536;
 
+        /// <summary>Maximum number of distinct parameter baseline entries retained across <see cref="ClearEvents"/> cycles.</summary>
+        public const int MaximumParameterBaselines = 1_024;
+
         /// <summary>Maximum byte size of the renderer's internal interleaved block buffer.</summary>
         public const int MaximumBlockBytes = DspGraph.MaximumPreparedBytes;
 
         private const int InitialEventCapacity = 16;
         private const int InitialBaselineCapacity = 16;
 
-        /// <summary>Whether <see cref="TryPrepare(DspGraph, int, int, int, ulong, long)"/> accepted a graph and layout.</summary>
-        public bool IsPrepared { get; private set; }
+        /// <summary>
+        /// Whether <see cref="TryPrepare(DspGraph, int, int, int, ulong, long)"/> accepted a graph and that graph still
+        /// holds the same prepared structure and layout.
+        /// </summary>
+        public bool IsPrepared => _prepared && _graph != null && _graph.IsPrepared && _graph.StructureVersion == _graphVersion;
 
         /// <summary>Prepared sample rate in hertz; zero until prepared.</summary>
         public int SampleRate { get; private set; }
@@ -61,9 +67,11 @@ namespace WallstopStudios.DxAudio
         public int AppliedEventCount { get; private set; }
 
         /// <summary>Prepared graph latency in sample frames; zero until prepared.</summary>
-        public int LatencySamples => IsPrepared && _graph != null ? _graph.LatencySamples : 0;
+        public int LatencySamples => IsPrepared ? _graph.LatencySamples : 0;
 
         private readonly ulong[] _derivedSourceSeeds = new ulong[DspGraph.MaximumNodes];
+        private bool _prepared;
+        private int _graphVersion;
         private DspGraph _graph;
         private float[] _blockBuffer = Array.Empty<float>();
         private int _bufferedOffset;
@@ -121,8 +129,16 @@ namespace WallstopStudios.DxAudio
                 return false;
             }
 
+            string suffix = parameterKey.Substring(dot + 1);
+            if (string.IsNullOrWhiteSpace(suffix))
+            {
+                effectIndex = -1;
+                resolvedKey = string.Empty;
+                return false;
+            }
+
             effectIndex = parsed;
-            resolvedKey = parameterKey.Substring(dot + 1);
+            resolvedKey = suffix;
             return true;
         }
 
@@ -193,6 +209,24 @@ namespace WallstopStudios.DxAudio
                 return false;
             }
 
+            if (outputNode < 0 || graph.NodeCount <= outputNode)
+            {
+                error = $"Output node {outputNode} is out of range.";
+                return false;
+            }
+
+            if (graph.NodeCount <= inputNode)
+            {
+                error = $"Input node {inputNode} is out of range.";
+                return false;
+            }
+
+            if (0 <= inputNode && graph.TryGetSource(inputNode, out _))
+            {
+                error = $"Node {inputNode} is a source and cannot be used as the input node.";
+                return false;
+            }
+
             const long maxBlockSamples = MaximumBlockBytes / sizeof(float);
             long blockSamples = (long)blockFrames * channels;
             if (blockSamples <= 0L || maxBlockSamples < blockSamples)
@@ -225,12 +259,13 @@ namespace WallstopStudios.DxAudio
             }
 
             _graph = graph;
+            _graphVersion = graph.StructureVersion;
             SampleRate = sampleRate;
             BlockFrames = blockFrames;
             Channels = channels;
             Seed = seed;
             TotalFrames = totalFrames;
-            IsPrepared = true;
+            _prepared = true;
 
             DeriveAndCacheSourceSeeds(graph, seed);
             ApplyDerivedSeedsAndResetGraph();
@@ -265,7 +300,7 @@ namespace WallstopStudios.DxAudio
         /// <remarks>
         /// Out-of-order schedules are sorted by <paramref name="frame"/> while preserving insertion order for events on
         /// the same frame. For chain nodes, <paramref name="parameterKey"/> may prefix a zero-based effect index as
-        /// <c>&lt;index&gt;.&lt;key&gt;</c>.
+        /// <c>&lt;index&gt;.&lt;key&gt;</c>; an unindexed chain key updates every effect in the chain that supports it.
         /// </remarks>
         public bool TryScheduleParameter(long frame, string nodePath, string parameterKey, float value)
         {
@@ -275,8 +310,8 @@ namespace WallstopStudios.DxAudio
                 || frame < 0L
                 || MaximumScheduledEvents <= _eventCount
                 || !AudioMath.IsFinite(value)
-                || string.IsNullOrEmpty(nodePath)
-                || string.IsNullOrEmpty(parameterKey)
+                || string.IsNullOrWhiteSpace(nodePath)
+                || string.IsNullOrWhiteSpace(parameterKey)
             )
             {
                 return false;
@@ -289,20 +324,40 @@ namespace WallstopStudios.DxAudio
 
             int effectIndex = -1;
             string resolvedKey = parameterKey;
-            if (_graph.TryGetChain(nodeIndex, out DspChain chain))
+            if (_graph.TryGetSource(nodeIndex, out DspSource source))
+            {
+                if (!source.SupportsParameter(resolvedKey))
+                {
+                    return false;
+                }
+
+                if (!TryCaptureSourceBaseline(source, resolvedKey))
+                {
+                    return false;
+                }
+            }
+            else if (_graph.TryGetChain(nodeIndex, out DspChain chain))
             {
                 if (!TryParseChainKey(parameterKey, chain.Count, out effectIndex, out resolvedKey))
                 {
                     return false;
                 }
 
-                if (effectIndex < 0 && chain.TryFindParameterEffect(resolvedKey, out int canonicalEffectIndex))
+                bool supported = 0 <= effectIndex ? chain.SupportsParameter(effectIndex, resolvedKey) : chain.SupportsParameter(resolvedKey);
+                if (!supported)
                 {
-                    effectIndex = canonicalEffectIndex;
+                    return false;
+                }
+
+                if (!TryCaptureChainBaselines(chain, effectIndex, resolvedKey))
+                {
+                    return false;
                 }
             }
-
-            CaptureBaselineIfFirstTouch(nodeIndex, effectIndex, resolvedKey);
+            else
+            {
+                return false;
+            }
 
             EnsureEventCapacity(_eventCount + 1);
             ScheduledEvent item = new ScheduledEvent
@@ -356,7 +411,14 @@ namespace WallstopStudios.DxAudio
             for (int index = 0; index < _baselineCount; ++index)
             {
                 ParameterBaseline baseline = _baselines[index];
-                _ = TrySetNodeParameter(baseline.NodeIndex, baseline.EffectIndex, baseline.ParameterKey, baseline.Value);
+                if (baseline.Source != null)
+                {
+                    _ = baseline.Source.TrySetParameter(baseline.ParameterKey, baseline.Value);
+                }
+                else if (baseline.Effect != null)
+                {
+                    _ = baseline.Effect.TrySetParameter(baseline.ParameterKey, baseline.Value);
+                }
             }
 
             ApplyDerivedSeedsAndResetGraph();
@@ -426,8 +488,9 @@ namespace WallstopStudios.DxAudio
         /// Renders up to <paramref name="maxFrames"/> interleaved frames for an input-driven graph by feeding
         /// <paramref name="source"/> starting at <paramref name="sourceOffset"/> into the graph's input node and writing
         /// output into <paramref name="destination"/> starting at <paramref name="destinationOffset"/>. Allocates nothing
-        /// once prepared. Do not mix this overload with zero-input <see cref="Render(int, float[], int)"/> mid-block
-        /// without calling <see cref="Reset"/> first.
+        /// once prepared. Exact in-place (<paramref name="source"/> == <paramref name="destination"/> with equal offsets)
+        /// and disjoint slices are supported; partially overlapping slices are rejected. Do not mix this overload with
+        /// zero-input <see cref="Render(int, float[], int)"/> mid-block without calling <see cref="Reset"/> first.
         /// </summary>
         public int Render(int maxFrames, float[] source, int sourceOffset, float[] destination, int destinationOffset)
         {
@@ -446,6 +509,16 @@ namespace WallstopStudios.DxAudio
             int channels = Channels;
             long requiredSamples = (long)framesToWrite * channels;
             if (source.Length - sourceOffset < requiredSamples || destination.Length - destinationOffset < requiredSamples)
+            {
+                return 0;
+            }
+
+            if (
+                ReferenceEquals(source, destination)
+                && sourceOffset != destinationOffset
+                && sourceOffset < destinationOffset + requiredSamples
+                && destinationOffset < sourceOffset + requiredSamples
+            )
             {
                 return 0;
             }
@@ -561,45 +634,114 @@ namespace WallstopStudios.DxAudio
             return false;
         }
 
-        private bool TryGetNodeParameter(int nodeIndex, int effectIndex, string parameterKey, out float value)
-        {
-            if (_graph.TryGetSource(nodeIndex, out DspSource source))
-            {
-                return source.TryGetParameter(parameterKey, out value);
-            }
-
-            if (_graph.TryGetChain(nodeIndex, out DspChain chain))
-            {
-                return 0 <= effectIndex ? chain.TryGetParameter(effectIndex, parameterKey, out value) : chain.TryGetParameter(parameterKey, out value);
-            }
-
-            value = 0f;
-            return false;
-        }
-
-        private void CaptureBaselineIfFirstTouch(int nodeIndex, int effectIndex, string parameterKey)
+        private bool HasBaseline(DspSource source, DspEffect effect, string parameterKey)
         {
             for (int index = 0; index < _baselineCount; ++index)
             {
                 ParameterBaseline existing = _baselines[index];
-                if (existing.NodeIndex == nodeIndex && existing.EffectIndex == effectIndex && string.Equals(existing.ParameterKey, parameterKey, StringComparison.Ordinal))
+                if (
+                    ReferenceEquals(existing.Source, source)
+                    && ReferenceEquals(existing.Effect, effect)
+                    && string.Equals(existing.ParameterKey, parameterKey, StringComparison.Ordinal)
+                )
                 {
-                    return;
+                    return true;
                 }
             }
 
-            if (!TryGetNodeParameter(nodeIndex, effectIndex, parameterKey, out float baselineValue))
+            return false;
+        }
+
+        private bool TryCaptureSourceBaseline(DspSource source, string parameterKey)
+        {
+            if (HasBaseline(source, null, parameterKey) || !source.TryGetParameter(parameterKey, out float baselineValue))
             {
-                return;
+                return true;
             }
 
+            if (MaximumParameterBaselines <= _baselineCount)
+            {
+                return false;
+            }
+
+            AppendBaseline(source, null, parameterKey, baselineValue);
+            return true;
+        }
+
+        private bool TryCaptureChainBaselines(DspChain chain, int effectIndex, string parameterKey)
+        {
+            if (0 <= effectIndex)
+            {
+                DspEffect effect = chain[effectIndex];
+                if (HasBaseline(null, effect, parameterKey) || !effect.TryGetParameter(parameterKey, out float baselineValue))
+                {
+                    return true;
+                }
+
+                if (MaximumParameterBaselines <= _baselineCount)
+                {
+                    return false;
+                }
+
+                AppendBaseline(null, effect, parameterKey, baselineValue);
+                return true;
+            }
+
+            // Count distinct readable effects that are not yet tracked before mutating _baselines.
+            int effectCount = chain.Count;
+            int needed = 0;
+            for (int i = 0; i < effectCount; ++i)
+            {
+                DspEffect effect = chain[i];
+                if (!effect.SupportsParameter(parameterKey) || HasBaseline(null, effect, parameterKey) || !effect.TryGetParameter(parameterKey, out _))
+                {
+                    continue;
+                }
+
+                bool seenEarlierInChain = false;
+                for (int j = 0; j < i; ++j)
+                {
+                    if (ReferenceEquals(chain[j], effect))
+                    {
+                        seenEarlierInChain = true;
+                        break;
+                    }
+                }
+
+                if (!seenEarlierInChain)
+                {
+                    ++needed;
+                }
+            }
+
+            if (MaximumParameterBaselines < _baselineCount + needed)
+            {
+                return false;
+            }
+
+            for (int i = 0; i < effectCount; ++i)
+            {
+                DspEffect effect = chain[i];
+                if (!effect.SupportsParameter(parameterKey) || HasBaseline(null, effect, parameterKey) || !effect.TryGetParameter(parameterKey, out float baselineValue))
+                {
+                    continue;
+                }
+
+                AppendBaseline(null, effect, parameterKey, baselineValue);
+            }
+
+            return true;
+        }
+
+        private void AppendBaseline(DspSource source, DspEffect effect, string parameterKey, float value)
+        {
             EnsureBaselineCapacity(_baselineCount + 1);
             _baselines[_baselineCount] = new ParameterBaseline
             {
-                NodeIndex = nodeIndex,
-                EffectIndex = effectIndex,
+                Source = source,
+                Effect = effect,
                 ParameterKey = parameterKey,
-                Value = baselineValue,
+                Value = value,
             };
             ++_baselineCount;
         }
@@ -676,6 +818,11 @@ namespace WallstopStudios.DxAudio
                 nextCapacity = required;
             }
 
+            if (MaximumParameterBaselines < nextCapacity)
+            {
+                nextCapacity = MaximumParameterBaselines;
+            }
+
             ParameterBaseline[] grown = new ParameterBaseline[nextCapacity];
             if (0 < _baselineCount)
             {
@@ -687,7 +834,8 @@ namespace WallstopStudios.DxAudio
 
         private void Invalidate()
         {
-            IsPrepared = false;
+            _prepared = false;
+            _graphVersion = 0;
             SampleRate = 0;
             BlockFrames = 0;
             Channels = 0;
@@ -719,8 +867,8 @@ namespace WallstopStudios.DxAudio
 
         private struct ParameterBaseline
         {
-            public int NodeIndex;
-            public int EffectIndex;
+            public DspSource Source;
+            public DspEffect Effect;
             public string ParameterKey;
             public float Value;
         }

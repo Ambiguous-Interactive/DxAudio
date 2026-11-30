@@ -50,6 +50,7 @@ namespace WallstopStudios.DxAudio
         public DspNoise()
         {
             _rng = new SfxXoshiro256StarStar(0UL);
+            RegisterParameter("gain", () => _gain, value => Gain = value);
         }
 
         public override void Process(float[] buffer, int offset, int count, int channels)
@@ -115,34 +116,6 @@ namespace WallstopStudios.DxAudio
             {
                 Array.Clear(_state, 0, stateLength);
             }
-        }
-
-        public override bool TrySetParameter(string parameterKey, float value)
-        {
-            if (string.IsNullOrEmpty(parameterKey) || !AudioMath.IsFinite(value))
-            {
-                return false;
-            }
-
-            if (string.Equals(parameterKey, "gain", StringComparison.Ordinal))
-            {
-                Gain = value;
-                return true;
-            }
-
-            return base.TrySetParameter(parameterKey, value);
-        }
-
-        public override bool TryGetParameter(string parameterKey, out float value)
-        {
-            if (string.Equals(parameterKey, "gain", StringComparison.Ordinal))
-            {
-                value = _gain;
-                return true;
-            }
-
-            value = 0f;
-            return false;
         }
 
         protected override void PrepareCore(int sampleRate, int maxBlockSize, int channels)

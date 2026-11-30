@@ -787,13 +787,19 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             Assert.That(renderer.TryScheduleParameter(1_025L, "bed", "gain", 0.05f), Is.True);
 
             float[] chunk = new float[113 * Channels];
+            bool stalled = false;
 
             void RenderPass()
             {
                 renderer.Reset();
                 while (!renderer.IsComplete)
                 {
-                    _ = renderer.Render(113, chunk, 0);
+                    int wrote = renderer.Render(113, chunk, 0);
+                    if (wrote <= 0)
+                    {
+                        stalled = true;
+                        break;
+                    }
                 }
             }
 
@@ -801,9 +807,11 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             for (int warmup = 0; warmup < 8; ++warmup)
             {
                 run();
+                Assert.That(stalled, Is.False, "warmup Render must make progress");
             }
 
             long allocations = AllocationEvents(run, 128);
+            Assert.That(stalled, Is.False, "measured Render stalled before completion");
             Assert.That(allocations, Is.Zero, $"DspRenderer allocated {allocations} times over 128 render-and-reset passes.");
 
             DspGraph inputGraph = new();
@@ -814,13 +822,19 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             Assert.That(inputRenderer.TryPrepare(inputGraph, inNode, inNode, Rate, BlockFrames, Channels, 9UL, TotalFrames, out _), Is.True);
             Assert.That(inputRenderer.TryScheduleParameter(200L, "in", "frequencyHz", 4_000f), Is.True);
             float[] sourceChunk = new float[113 * Channels];
+            bool inputStalled = false;
 
             void RenderInputPass()
             {
                 inputRenderer.Reset();
                 while (!inputRenderer.IsComplete)
                 {
-                    _ = inputRenderer.Render(113, sourceChunk, 0, chunk, 0);
+                    int wrote = inputRenderer.Render(113, sourceChunk, 0, chunk, 0);
+                    if (wrote <= 0)
+                    {
+                        inputStalled = true;
+                        break;
+                    }
                 }
             }
 
@@ -828,9 +842,11 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             for (int warmup = 0; warmup < 8; ++warmup)
             {
                 runInput();
+                Assert.That(inputStalled, Is.False, "warmup external-input Render must make progress");
             }
 
             long inputAllocations = AllocationEvents(runInput, 128);
+            Assert.That(inputStalled, Is.False, "measured external-input Render stalled before completion");
             Assert.That(inputAllocations, Is.Zero, $"DspRenderer external-input Render allocated {inputAllocations} times over 128 passes.");
         }
 

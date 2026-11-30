@@ -67,6 +67,9 @@ namespace WallstopStudios.DxAudio
         /// <summary>Prepared output node index, or -1 until prepared.</summary>
         public int OutputNode => IsPrepared ? _output : -1;
 
+        /// <summary>Monotonic revision incremented whenever topology or prepared layout changes.</summary>
+        internal int StructureVersion { get; private set; }
+
         private readonly DspChain[] _chains = new DspChain[MaximumNodes];
         private readonly DspSource[] _sources = new DspSource[MaximumNodes];
         private readonly string[] _nodePaths = new string[MaximumNodes];
@@ -161,7 +164,7 @@ namespace WallstopStudios.DxAudio
             int added = NodeCount;
             _chains[added] = chain;
             _sources[added] = null;
-            _nodePaths[added] = string.IsNullOrEmpty(path) ? null : path;
+            _nodePaths[added] = string.IsNullOrWhiteSpace(path) ? null : path;
             _nodeInstances[added] = instanceIndex;
             ++NodeCount;
             Invalidate();
@@ -208,7 +211,7 @@ namespace WallstopStudios.DxAudio
             int added = NodeCount;
             _chains[added] = null;
             _sources[added] = source;
-            _nodePaths[added] = string.IsNullOrEmpty(path) ? null : path;
+            _nodePaths[added] = string.IsNullOrWhiteSpace(path) ? null : path;
             _nodeInstances[added] = instanceIndex;
             ++NodeCount;
             Invalidate();
@@ -224,7 +227,7 @@ namespace WallstopStudios.DxAudio
                 return false;
             }
 
-            _nodePaths[node] = string.IsNullOrEmpty(path) ? null : path;
+            _nodePaths[node] = string.IsNullOrWhiteSpace(path) ? null : path;
             _nodeInstances[node] = instanceIndex;
             return true;
         }
@@ -254,7 +257,7 @@ namespace WallstopStudios.DxAudio
         /// <summary>Finds a node by its explicit or default index path using ordinal comparison.</summary>
         public bool TryFindNode(string path, out int node)
         {
-            if (!string.IsNullOrEmpty(path))
+            if (!string.IsNullOrWhiteSpace(path))
             {
                 for (int index = 0; index < NodeCount; ++index)
                 {
@@ -510,6 +513,7 @@ namespace WallstopStudios.DxAudio
             LatencySamples = _age[outputNode];
             PreparedBytes = (int)samples * sizeof(float);
             IsPrepared = true;
+            ++StructureVersion;
             Reset();
             error = string.Empty;
             return true;
@@ -674,6 +678,7 @@ namespace WallstopStudios.DxAudio
             Array.Clear(_nodeInstances, keptNodes, NodeCount - keptNodes);
             NodeCount = keptNodes;
             EdgeCount = keptEdges;
+            ++StructureVersion;
             soloInput = 0 <= inputNode && leadsToSolo[inputNode] ? remap[inputNode] : -1;
             soloOutput = remap[outputNode];
             return true;
@@ -991,7 +996,7 @@ namespace WallstopStudios.DxAudio
 
         private bool ConflictsWithExistingPath(string path, int targetNode)
         {
-            string candidate = string.IsNullOrEmpty(path) ? DefaultNodePaths[targetNode] : path;
+            string candidate = string.IsNullOrWhiteSpace(path) ? DefaultNodePaths[targetNode] : path;
             for (int existing = 0; existing < NodeCount; ++existing)
             {
                 if (existing != targetNode && string.Equals(GetNodePath(existing), candidate, StringComparison.Ordinal))
@@ -1007,6 +1012,7 @@ namespace WallstopStudios.DxAudio
         private void Invalidate()
         {
             IsPrepared = false;
+            ++StructureVersion;
             SampleRate = 0;
             LatencySamples = 0;
             PreparedBytes = 0;

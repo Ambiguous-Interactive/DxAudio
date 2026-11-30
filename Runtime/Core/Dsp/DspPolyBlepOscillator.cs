@@ -105,6 +105,13 @@ namespace WallstopStudios.DxAudio
         private int _historyPosition;
         private double _phase;
 
+        public DspPolyBlepOscillator()
+        {
+            RegisterParameter("frequencyHz", () => _frequencyHz, value => FrequencyHz = value);
+            RegisterParameter("pulseWidth", () => _pulseWidth, value => PulseWidth = value);
+            RegisterParameter("gain", () => _gain, value => Gain = value);
+        }
+
         private static double EvaluateWaveform(DspWaveform waveform, double phase, double dt, double pulseWidth, double pulseDc, double pulseNorm)
         {
             switch (waveform)
@@ -257,58 +264,6 @@ namespace WallstopStudios.DxAudio
             {
                 Array.Clear(_history, 0, historyLength);
             }
-        }
-
-        public override bool TrySetParameter(string parameterKey, float value)
-        {
-            if (string.IsNullOrEmpty(parameterKey) || !AudioMath.IsFinite(value))
-            {
-                return false;
-            }
-
-            if (string.Equals(parameterKey, "frequencyHz", StringComparison.Ordinal))
-            {
-                FrequencyHz = value;
-                return true;
-            }
-
-            if (string.Equals(parameterKey, "pulseWidth", StringComparison.Ordinal))
-            {
-                PulseWidth = value;
-                return true;
-            }
-
-            if (string.Equals(parameterKey, "gain", StringComparison.Ordinal))
-            {
-                Gain = value;
-                return true;
-            }
-
-            return base.TrySetParameter(parameterKey, value);
-        }
-
-        public override bool TryGetParameter(string parameterKey, out float value)
-        {
-            if (string.Equals(parameterKey, "frequencyHz", StringComparison.Ordinal))
-            {
-                value = _frequencyHz;
-                return true;
-            }
-
-            if (string.Equals(parameterKey, "pulseWidth", StringComparison.Ordinal))
-            {
-                value = _pulseWidth;
-                return true;
-            }
-
-            if (string.Equals(parameterKey, "gain", StringComparison.Ordinal))
-            {
-                value = _gain;
-                return true;
-            }
-
-            value = 0f;
-            return false;
         }
 
         protected override void PrepareCore(int sampleRate, int maxBlockSize, int channels)

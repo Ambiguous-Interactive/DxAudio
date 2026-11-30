@@ -360,7 +360,8 @@ namespace WallstopStudios.DxAudio.Tests
                 renderer.Reset();
                 while (!renderer.IsComplete)
                 {
-                    _ = renderer.Render(113, chunk, 0);
+                    int wrote = renderer.Render(113, chunk, 0);
+                    Assert.That(0 < wrote, Is.True, "warmup Render must make progress");
                 }
             }
 
@@ -370,12 +371,20 @@ namespace WallstopStudios.DxAudio.Tests
 
             long before = GC.GetAllocatedBytesForCurrentThread();
             long renderedTotal = 0L;
-            for (int pass = 0; pass < 128; ++pass)
+            bool stalled = false;
+            for (int pass = 0; pass < 128 && !stalled; ++pass)
             {
                 renderer.Reset();
                 while (!renderer.IsComplete)
                 {
-                    renderedTotal += renderer.Render(113, chunk, 0);
+                    int wrote = renderer.Render(113, chunk, 0);
+                    if (wrote <= 0)
+                    {
+                        stalled = true;
+                        break;
+                    }
+
+                    renderedTotal += wrote;
                 }
             }
 
@@ -385,6 +394,7 @@ namespace WallstopStudios.DxAudio.Tests
             GC.KeepAlive(new byte[32]);
             long control = GC.GetAllocatedBytesForCurrentThread() - controlBefore;
 
+            Assert.That(stalled, Is.False, "measured Render stalled before completion");
             Assert.That(renderedTotal, Is.EqualTo(128L * TotalFrames));
             Assert.That(control, Is.GreaterThanOrEqualTo(32L), "the allocation probe must detect a planted array");
             Assert.That(allocated, Is.Zero, $"128 full render-and-reset passes allocated {allocated} bytes");
@@ -403,22 +413,32 @@ namespace WallstopStudios.DxAudio.Tests
                 inputRenderer.Reset();
                 while (!inputRenderer.IsComplete)
                 {
-                    _ = inputRenderer.Render(113, sourceChunk, 0, chunk, 0);
+                    int wrote = inputRenderer.Render(113, sourceChunk, 0, chunk, 0);
+                    Assert.That(0 < wrote, Is.True, "warmup external-input Render must make progress");
                 }
             }
 
             long inputBefore = GC.GetAllocatedBytesForCurrentThread();
             long inputRenderedTotal = 0L;
-            for (int pass = 0; pass < 128; ++pass)
+            bool inputStalled = false;
+            for (int pass = 0; pass < 128 && !inputStalled; ++pass)
             {
                 inputRenderer.Reset();
                 while (!inputRenderer.IsComplete)
                 {
-                    inputRenderedTotal += inputRenderer.Render(113, sourceChunk, 0, chunk, 0);
+                    int wrote = inputRenderer.Render(113, sourceChunk, 0, chunk, 0);
+                    if (wrote <= 0)
+                    {
+                        inputStalled = true;
+                        break;
+                    }
+
+                    inputRenderedTotal += wrote;
                 }
             }
 
             long inputAllocated = GC.GetAllocatedBytesForCurrentThread() - inputBefore;
+            Assert.That(inputStalled, Is.False, "measured external-input Render stalled before completion");
             Assert.That(inputRenderedTotal, Is.EqualTo(128L * TotalFrames));
             Assert.That(inputAllocated, Is.Zero, $"128 external-input render-and-reset passes allocated {inputAllocated} bytes");
         }

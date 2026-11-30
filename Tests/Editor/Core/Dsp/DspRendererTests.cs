@@ -247,8 +247,10 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             ConstantSource source = new() { Level = 0.25f };
             Assert.That(graph.TryAddSource(source, "src", out int srcNode), Is.True);
             DspChain chain = new();
-            chain.Add(new GainEffect { Gain = 1f });
-            chain.Add(new GainEffect { Gain = 1f });
+            GainEffect firstGain = new() { Gain = 1f };
+            GainEffect secondGain = new() { Gain = 1f };
+            chain.Add(firstGain);
+            chain.Add(secondGain);
             Assert.That(graph.TryAddNode(chain, "fx", out int fxNode), Is.True);
             Assert.That(graph.TryAddEdge(srcNode, fxNode), Is.True);
 
@@ -262,6 +264,9 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             Assert.That(renderer.TryScheduleParameter(100L, "fx", "1.gain", 0.5f), Is.True);
 
             float[] output = RenderAllInChunks(renderer, TotalFrames, Channels, 23);
+
+            Assert.That(firstGain.Gain, Is.EqualTo(1f).Within(1e-6f), "effect 0 must remain unchanged");
+            Assert.That(secondGain.Gain, Is.EqualTo(0.5f).Within(1e-6f), "effect 1 must receive the indexed event");
 
             for (int frame = 0; frame < TotalFrames; ++frame)
             {
@@ -421,7 +426,10 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             Assert.That(renderer.TryPrepare(validGraph, SampleRate, 64, 2, 1UL, 256, out string okError), Is.True, okError);
             Assert.That(renderer.TryScheduleParameter(-1L, "src", "level", 0.5f), Is.False);
             Assert.That(renderer.TryScheduleParameter(0L, "missing", "level", 0.5f), Is.False);
+            Assert.That(renderer.TryScheduleParameter(0L, "   ", "level", 0.5f), Is.False);
             Assert.That(renderer.TryScheduleParameter(0L, "src", string.Empty, 0.5f), Is.False);
+            Assert.That(renderer.TryScheduleParameter(0L, "src", "   ", 0.5f), Is.False);
+            Assert.That(renderer.TryScheduleParameter(0L, "src", "bogus", 0.5f), Is.False);
             Assert.That(renderer.TryScheduleParameter(0L, "src", "level", float.NaN), Is.False);
             Assert.That(renderer.TryScheduleParameter(0L, "src", "level", float.PositiveInfinity), Is.False);
 
@@ -660,38 +668,159 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             Assert.That(ToExactBytes(resetPass), Is.EqualTo(ToExactBytes(firstPass)));
         }
 
+        [Test]
+        public void UnindexedChainKeyUpdatesAllMatchingEffectsAndRestoresAllOnReset()
+        {
+            const int TotalFrames = 64;
+            DspGraph graph = new();
+            Assert.That(graph.TryAddSource(new ConstantSource { Level = 1f }, "src", out int srcNode), Is.True);
+
+            DspChain chain = new();
+            GainEffect firstGain = new() { Gain = 1f };
+            GainEffect secondGain = new() { Gain = 1f };
+            chain.Add(firstGain);
+            chain.Add(secondGain);
+            Assert.That(graph.TryAddNode(chain, "fx", out int fxNode), Is.True);
+            Assert.That(graph.TryAddEdge(srcNode, fxNode), Is.True);
+
+            DspRenderer renderer = new();
+            Assert.That(renderer.TryPrepare(graph, SampleRate, 32, 1, 1UL, TotalFrames), Is.True);
+            Assert.That(renderer.TryScheduleParameter(0L, "fx", "bogus", 0.5f), Is.False);
+            Assert.That(renderer.TryScheduleParameter(0L, "fx", "0.bogus", 0.5f), Is.False);
+            Assert.That(renderer.TryScheduleParameter(0L, "fx", "0.   ", 0.5f), Is.False);
+            Assert.That(renderer.TryScheduleParameter(16L, "fx", "gain", 0.5f), Is.True);
+
+            float[] firstPass = RenderAllInChunks(renderer, TotalFrames, 1, 32);
+            Assert.That(firstGain.Gain, Is.EqualTo(0.5f).Within(1e-6f));
+            Assert.That(secondGain.Gain, Is.EqualTo(0.5f).Within(1e-6f));
+            Assert.That(firstPass[15], Is.EqualTo(1f).Within(1e-6f));
+            Assert.That(firstPass[16], Is.EqualTo(0.25f).Within(1e-6f));
+
+            renderer.Reset();
+            Assert.That(firstGain.Gain, Is.EqualTo(1f).Within(1e-6f));
+            Assert.That(secondGain.Gain, Is.EqualTo(1f).Within(1e-6f));
+            float[] resetPass = RenderAllInChunks(renderer, TotalFrames, 1, 32);
+            Assert.That(ToExactBytes(resetPass), Is.EqualTo(ToExactBytes(firstPass)));
+        }
+
+        [Test]
+        public void DuplicateEffectInstanceInChainDeduplicatesBaselineAcrossSlots()
+        {
+            const int TotalFrames = 64;
+            DspGraph graph = new();
+            Assert.That(graph.TryAddSource(new ConstantSource { Level = 1f }, "src", out int srcNode), Is.True);
+
+            GainEffect sharedGain = new() { Gain = 1f };
+            DspChain chain = new();
+            chain.Add(sharedGain);
+            chain.Add(sharedGain);
+            Assert.That(graph.TryAddNode(chain, "fx", out int fxNode), Is.True);
+            Assert.That(graph.TryAddEdge(srcNode, fxNode), Is.True);
+
+            DspRenderer renderer = new();
+            Assert.That(renderer.TryPrepare(graph, SampleRate, 32, 1, 1UL, TotalFrames), Is.True);
+            Assert.That(renderer.TryScheduleParameter(10L, "fx", "0.gain", 0.5f), Is.True);
+
+            float[] firstPass = new float[TotalFrames];
+            Assert.That(renderer.Render(32, firstPass, 0), Is.EqualTo(32));
+            Assert.That(renderer.TryScheduleParameter(50L, "fx", "1.gain", 0.25f), Is.True);
+            Assert.That(renderer.Render(32, firstPass, 32), Is.EqualTo(32));
+
+            renderer.Reset();
+            Assert.That(sharedGain.Gain, Is.EqualTo(1f).Within(1e-6f), "shared effect must restore original baseline 1f");
+            float[] resetPass = RenderAllInChunks(renderer, TotalFrames, 1, 32);
+            Assert.That(ToExactBytes(resetPass), Is.EqualTo(ToExactBytes(firstPass)));
+        }
+
+        [Test]
+        public void InvalidatingGraphAfterPrepareStopsRenderingAndOutOfRangePreparePreservesLiveGraph()
+        {
+            DspGraph graph = new();
+            Assert.That(graph.TryAddSource(new ConstantSource { Level = 0.5f }, "src", out int srcNode), Is.True);
+            Assert.That(graph.TryPrepare(SampleRate, 64, 1, srcNode), Is.True);
+
+            // Passing out-of-range outputNode must fail without invalidating the live prepared graph.
+            DspRenderer badRenderer = new();
+            Assert.That(badRenderer.TryPrepare(graph, -1, 1, SampleRate, 64, 1, 1UL, 128, out string indexError), Is.False);
+            Assert.That(string.IsNullOrEmpty(indexError), Is.False);
+            Assert.That(graph.IsPrepared, Is.True, "rejected out-of-range prepare must not invalidate a live graph");
+
+            DspRenderer renderer = new();
+            Assert.That(renderer.TryPrepare(graph, SampleRate, 64, 1, 1UL, 128), Is.True);
+            float[] output = new float[128];
+            Assert.That(renderer.Render(32, output, 0), Is.EqualTo(32));
+            Assert.That(renderer.IsPrepared, Is.True);
+
+            // Mutate graph structure: renderer must immediately detect invalidation and refuse to advance.
+            Assert.That(graph.TryAddSource(new ConstantSource { Level = 0.25f }, "extra", out _), Is.True);
+            Assert.That(renderer.IsPrepared, Is.False);
+            Assert.That(renderer.Render(32, output, 32), Is.Zero);
+            Assert.That(renderer.RenderedFrames, Is.EqualTo(32));
+            Assert.That(renderer.TryScheduleParameter(64L, "src", "level", 0.9f), Is.False);
+        }
+
+        [Test]
+        public void ExternalInputRenderRejectsPartialOverlapAndAllowsExactInPlaceAndDisjointSlices()
+        {
+            DspGraph graph = new();
+            DspChain chain = new();
+            Assert.That(graph.TryAddNode(chain, "in", out int inNode), Is.True);
+
+            DspRenderer renderer = new();
+            Assert.That(renderer.TryPrepare(graph, inNode, inNode, SampleRate, 1, 1, 1UL, 4, out _), Is.True);
+
+            // Forward partial overlap on the same array must be rejected without touching the array or cursor.
+            float[] overlap = { 1f, 2f, 3f, 0f };
+            Assert.That(renderer.Render(2, overlap, 0, overlap, 1), Is.Zero);
+            Assert.That(renderer.RenderedFrames, Is.Zero);
+            Assert.That(overlap, Is.EqualTo(new[] { 1f, 2f, 3f, 0f }));
+
+            // Exact in-place rendering (source == destination, equal offsets) succeeds cleanly.
+            float[] inPlace = { 1f, 2f };
+            Assert.That(renderer.Render(2, inPlace, 0, inPlace, 0), Is.EqualTo(2));
+            Assert.That(inPlace, Is.EqualTo(new[] { 1f, 2f }));
+
+            // Disjoint slices on the same array succeed cleanly.
+            float[] disjoint = { 3f, 4f, 0f, 0f };
+            Assert.That(renderer.Render(2, disjoint, 0, disjoint, 2), Is.EqualTo(2));
+            Assert.That(disjoint, Is.EqualTo(new[] { 3f, 4f, 3f, 4f }));
+        }
+
+        [Test]
+        public void BaselineStorageIsBoundedAcrossClearEventsCycles()
+        {
+            DspGraph graph = new();
+            DynamicKeySource source = new();
+            Assert.That(graph.TryAddSource(source, "dyn", out _), Is.True);
+
+            DspRenderer renderer = new();
+            Assert.That(renderer.TryPrepare(graph, SampleRate, 32, 1, 1UL, 64), Is.True);
+
+            for (int index = 0; index < DspRenderer.MaximumParameterBaselines; ++index)
+            {
+                string key = $"k{index}";
+                Assert.That(renderer.TryScheduleParameter(0L, "dyn", key, 1f), Is.True);
+                renderer.ClearEvents();
+            }
+
+            // A new distinct readable key past the cap must be rejected before inserting the event.
+            Assert.That(renderer.TryScheduleParameter(0L, "dyn", "overflowKey", 1f), Is.False);
+            Assert.That(renderer.ScheduledEventCount, Is.Zero);
+
+            // Reusing an already-tracked key still succeeds at the cap.
+            Assert.That(renderer.TryScheduleParameter(0L, "dyn", "k0", 2f), Is.True);
+            Assert.That(renderer.ScheduledEventCount, Is.EqualTo(1));
+        }
+
         private sealed class ConstantSource : DspSource
         {
             public override string DisplayName => "Constant";
 
             public float Level { get; set; } = 0.25f;
 
-            public override bool TrySetParameter(string parameterKey, float value)
+            public ConstantSource()
             {
-                if (!AudioMath.IsFinite(value))
-                {
-                    return false;
-                }
-
-                if (string.Equals(parameterKey, "level", StringComparison.Ordinal))
-                {
-                    Level = value;
-                    return true;
-                }
-
-                return base.TrySetParameter(parameterKey, value);
-            }
-
-            public override bool TryGetParameter(string parameterKey, out float value)
-            {
-                if (string.Equals(parameterKey, "level", StringComparison.Ordinal))
-                {
-                    value = Level;
-                    return true;
-                }
-
-                value = 0f;
-                return false;
+                RegisterParameter("level", () => Level, value => Level = value);
             }
 
             public override void Process(float[] buffer, int offset, int count, int channels)
@@ -712,32 +841,9 @@ namespace WallstopStudios.DxAudio.Tests.Editor
 
             public float Gain { get; set; } = 1f;
 
-            public override bool TrySetParameter(string parameterKey, float value)
+            public GainEffect()
             {
-                if (!AudioMath.IsFinite(value))
-                {
-                    return false;
-                }
-
-                if (string.Equals(parameterKey, "gain", StringComparison.Ordinal))
-                {
-                    Gain = value;
-                    return true;
-                }
-
-                return false;
-            }
-
-            public override bool TryGetParameter(string parameterKey, out float value)
-            {
-                if (string.Equals(parameterKey, "gain", StringComparison.Ordinal))
-                {
-                    value = Gain;
-                    return true;
-                }
-
-                value = 0f;
-                return false;
+                RegisterParameter("gain", () => Gain, value => Gain = value);
             }
 
             public override void Process(float[] buffer, int offset, int count, int channels)
@@ -747,6 +853,34 @@ namespace WallstopStudios.DxAudio.Tests.Editor
                 {
                     buffer[offset + sample] *= gain;
                 }
+            }
+
+            protected override void PrepareCore(int sampleRate, int maxBlockSize, int channels) { }
+        }
+
+        private sealed class DynamicKeySource : DspSource
+        {
+            public override string DisplayName => "Dynamic";
+
+            public override bool SupportsParameter(string parameterKey)
+            {
+                return !string.IsNullOrWhiteSpace(parameterKey);
+            }
+
+            public override bool TrySetParameter(string parameterKey, float value)
+            {
+                return !string.IsNullOrWhiteSpace(parameterKey) && AudioMath.IsFinite(value);
+            }
+
+            public override bool TryGetParameter(string parameterKey, out float value)
+            {
+                value = 0f;
+                return !string.IsNullOrWhiteSpace(parameterKey);
+            }
+
+            public override void Process(float[] buffer, int offset, int count, int channels)
+            {
+                Array.Clear(buffer, offset, count);
             }
 
             protected override void PrepareCore(int sampleRate, int maxBlockSize, int channels) { }
