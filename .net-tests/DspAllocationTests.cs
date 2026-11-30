@@ -313,5 +313,81 @@ namespace WallstopStudios.DxAudio.Tests
             Assert.That(reprepareOk, Is.True);
             Assert.That(reprepareAllocated, Is.Zero, $"re-preparing with unchanged layout allocated {reprepareAllocated} bytes");
         }
+
+        [Test]
+        public void OfflineRendererAllocatesNothingDuringRenderAndReset()
+        {
+            const int TotalFrames = 2_048;
+
+            DspGraph graph = new();
+            DspResonatorBank resonator = new()
+            {
+                RatioSet = DspResonatorRatioSet.Metal,
+                ModeCount = 8,
+                BaseFrequencyHz = 240f,
+                DecaySeconds = 0.35f,
+                Excitation = DspResonatorExcitation.NoiseBurst,
+            };
+            DspNoise noise = new() { Color = DspNoiseColor.Pink, Gain = 0.2f };
+            DspPolyBlepOscillator oscillator = new()
+            {
+                Waveform = DspWaveform.Saw,
+                FrequencyHz = 220f,
+                Gain = 0.2f,
+            };
+            Assert.That(graph.TryAddSource(resonator, "hit", out int hitNode), Is.True);
+            Assert.That(graph.TryAddSource(noise, "bed", out int noiseNode), Is.True);
+            Assert.That(graph.TryAddSource(oscillator, "osc", out int oscNode), Is.True);
+            DspChain filterChain = new();
+            filterChain.Add(new DspFilter { Mode = DspFilterMode.LowPass, FrequencyHz = 1_200f });
+            Assert.That(graph.TryAddNode(filterChain, "filter", out int filterNode), Is.True);
+            Assert.That(graph.TryAddEdge(hitNode, filterNode), Is.True);
+            Assert.That(graph.TryAddEdge(noiseNode, filterNode), Is.True);
+            Assert.That(graph.TryAddEdge(oscNode, filterNode), Is.True);
+
+            DspRenderer renderer = new();
+            Assert.That(renderer.TryPrepare(graph, SampleRate, BlockFrames, Channels, 42UL, TotalFrames), Is.True);
+            Assert.That(renderer.TryScheduleParameter(0L, "hit", "trigger", 0.9f), Is.True);
+            Assert.That(renderer.TryScheduleParameter(37L, "filter", "frequencyHz", 4_200f), Is.True);
+            Assert.That(renderer.TryScheduleParameter(513L, "osc", "frequencyHz", 440f), Is.True);
+            Assert.That(renderer.TryScheduleParameter(1_025L, "bed", "gain", 0.05f), Is.True);
+
+            float[] chunk = new float[113 * Channels];
+
+            // Warm up full render + reset passes before measuring.
+            for (int warmup = 0; warmup < 8; ++warmup)
+            {
+                renderer.Reset();
+                while (!renderer.IsComplete)
+                {
+                    _ = renderer.Render(113, chunk, 0);
+                }
+            }
+
+            GC.Collect(2, GCCollectionMode.Forced, blocking: true);
+            GC.WaitForPendingFinalizers();
+            GC.Collect(2, GCCollectionMode.Forced, blocking: true);
+
+            long before = GC.GetAllocatedBytesForCurrentThread();
+            long renderedTotal = 0L;
+            for (int pass = 0; pass < 128; ++pass)
+            {
+                renderer.Reset();
+                while (!renderer.IsComplete)
+                {
+                    renderedTotal += renderer.Render(113, chunk, 0);
+                }
+            }
+
+            long allocated = GC.GetAllocatedBytesForCurrentThread() - before;
+
+            long controlBefore = GC.GetAllocatedBytesForCurrentThread();
+            GC.KeepAlive(new byte[32]);
+            long control = GC.GetAllocatedBytesForCurrentThread() - controlBefore;
+
+            Assert.That(renderedTotal, Is.EqualTo(128L * TotalFrames));
+            Assert.That(control, Is.GreaterThanOrEqualTo(32L), "the allocation probe must detect a planted array");
+            Assert.That(allocated, Is.Zero, $"128 full render-and-reset passes allocated {allocated} bytes");
+        }
     }
 }

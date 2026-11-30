@@ -394,6 +394,104 @@ namespace WallstopStudios.DxAudio
             SilenceResonators();
         }
 
+        public override bool TrySetParameter(string parameterKey, float value)
+        {
+            if (string.IsNullOrEmpty(parameterKey) || !AudioMath.IsFinite(value))
+            {
+                return false;
+            }
+
+            if (string.Equals(parameterKey, "trigger", StringComparison.Ordinal))
+            {
+                if (0f < value)
+                {
+                    Trigger(0, value);
+                }
+
+                return true;
+            }
+
+            if (string.Equals(parameterKey, "baseFrequencyHz", StringComparison.Ordinal))
+            {
+                BaseFrequencyHz = value;
+                return true;
+            }
+
+            if (string.Equals(parameterKey, "decaySeconds", StringComparison.Ordinal))
+            {
+                DecaySeconds = value;
+                return true;
+            }
+
+            if (string.Equals(parameterKey, "brightnessTilt", StringComparison.Ordinal))
+            {
+                BrightnessTilt = value;
+                return true;
+            }
+
+            if (string.Equals(parameterKey, "dampingSpread", StringComparison.Ordinal))
+            {
+                DampingSpread = value;
+                return true;
+            }
+
+            if (string.Equals(parameterKey, "excitationDurationSeconds", StringComparison.Ordinal))
+            {
+                ExcitationDurationSeconds = value;
+                return true;
+            }
+
+            if (string.Equals(parameterKey, "velocity", StringComparison.Ordinal))
+            {
+                Velocity = value;
+                return true;
+            }
+
+            return false;
+        }
+
+        public override bool TryGetParameter(string parameterKey, out float value)
+        {
+            if (string.Equals(parameterKey, "baseFrequencyHz", StringComparison.Ordinal))
+            {
+                value = _baseFrequencyHz;
+                return true;
+            }
+
+            if (string.Equals(parameterKey, "decaySeconds", StringComparison.Ordinal))
+            {
+                value = _decaySeconds;
+                return true;
+            }
+
+            if (string.Equals(parameterKey, "brightnessTilt", StringComparison.Ordinal))
+            {
+                value = _brightnessTilt;
+                return true;
+            }
+
+            if (string.Equals(parameterKey, "dampingSpread", StringComparison.Ordinal))
+            {
+                value = _dampingSpread;
+                return true;
+            }
+
+            if (string.Equals(parameterKey, "excitationDurationSeconds", StringComparison.Ordinal))
+            {
+                value = _excitationDurationSeconds;
+                return true;
+            }
+
+            if (string.Equals(parameterKey, "velocity", StringComparison.Ordinal))
+            {
+                value = _velocity;
+                return true;
+            }
+
+            value = 0f;
+            return false;
+        }
+
         protected override void PrepareCore(int sampleRate, int maxBlockSize, int channels)
         {
             _sampleRate = sampleRate;

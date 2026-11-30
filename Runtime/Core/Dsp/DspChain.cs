@@ -151,5 +151,66 @@ namespace WallstopStudios.DxAudio
                 _effects[i].Reset();
             }
         }
+
+        /// <summary>Updates the first effect in this chain that accepts <paramref name="parameterKey"/>.</summary>
+        public bool TrySetParameter(string parameterKey, float value)
+        {
+            if (string.IsNullOrEmpty(parameterKey) || !AudioMath.IsFinite(value))
+            {
+                return false;
+            }
+
+            foreach (DspEffect effect in _effects)
+            {
+                if (effect.TrySetParameter(parameterKey, value))
+                {
+                    return true;
+                }
+            }
+
+            return false;
+        }
+
+        /// <summary>Updates one effect at <paramref name="effectIndex"/> with <paramref name="parameterKey"/>.</summary>
+        public bool TrySetParameter(int effectIndex, string parameterKey, float value)
+        {
+            if (effectIndex < 0 || _effects.Count <= effectIndex || string.IsNullOrEmpty(parameterKey) || !AudioMath.IsFinite(value))
+            {
+                return false;
+            }
+
+            return _effects[effectIndex].TrySetParameter(parameterKey, value);
+        }
+
+        /// <summary>Reads the first effect in this chain that exposes <paramref name="parameterKey"/>.</summary>
+        public bool TryGetParameter(string parameterKey, out float value)
+        {
+            if (!string.IsNullOrEmpty(parameterKey))
+            {
+                foreach (DspEffect effect in _effects)
+                {
+                    if (effect.TryGetParameter(parameterKey, out float found))
+                    {
+                        value = found;
+                        return true;
+                    }
+                }
+            }
+
+            value = 0f;
+            return false;
+        }
+
+        /// <summary>Reads <paramref name="parameterKey"/> from the effect at <paramref name="effectIndex"/>.</summary>
+        public bool TryGetParameter(int effectIndex, string parameterKey, out float value)
+        {
+            if (0 <= effectIndex && effectIndex < _effects.Count && !string.IsNullOrEmpty(parameterKey))
+            {
+                return _effects[effectIndex].TryGetParameter(parameterKey, out value);
+            }
+
+            value = 0f;
+            return false;
+        }
     }
 }

@@ -1,5 +1,7 @@
 namespace WallstopStudios.DxAudio
 {
+    using System;
+
     /// <summary>One signal generator: produces samples in place with no audio input.</summary>
     /// <remarks>
     /// Mirrors <see cref="DspEffect"/> so effects and sources share the same preparation, layout, and reset rules.
@@ -64,6 +66,36 @@ namespace WallstopStudios.DxAudio
         {
             _seed = seed;
             OnSeedChanged(seed);
+        }
+
+        /// <summary>Updates one named scalar parameter or fires a <c>trigger</c> event without allocating.</summary>
+        /// <returns><see langword="false"/> when <paramref name="parameterKey"/> is unrecognized or <paramref name="value"/> is non-finite.</returns>
+        public virtual bool TrySetParameter(string parameterKey, float value)
+        {
+            if (string.IsNullOrEmpty(parameterKey) || !AudioMath.IsFinite(value))
+            {
+                return false;
+            }
+
+            if (string.Equals(parameterKey, "trigger", StringComparison.Ordinal))
+            {
+                if (0f < value)
+                {
+                    Trigger(0);
+                }
+
+                return true;
+            }
+
+            return false;
+        }
+
+        /// <summary>Reads one named scalar parameter without allocating.</summary>
+        /// <returns><see langword="false"/> when <paramref name="parameterKey"/> is unrecognized or write-only.</returns>
+        public virtual bool TryGetParameter(string parameterKey, out float value)
+        {
+            value = 0f;
+            return false;
         }
 
         /// <summary>Reserves the source's own storage for a layout that <see cref="TryPrepare"/> already accepted.</summary>

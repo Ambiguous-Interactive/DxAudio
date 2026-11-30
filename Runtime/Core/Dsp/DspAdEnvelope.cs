@@ -128,6 +128,46 @@ namespace WallstopStudios.DxAudio
             _completionSampleOffset = -1;
         }
 
+        public override bool TrySetParameter(string parameterKey, float value)
+        {
+            if (string.IsNullOrEmpty(parameterKey) || !AudioMath.IsFinite(value))
+            {
+                return false;
+            }
+
+            if (string.Equals(parameterKey, "attackSeconds", StringComparison.Ordinal))
+            {
+                AttackSeconds = value;
+                return true;
+            }
+
+            if (string.Equals(parameterKey, "decaySeconds", StringComparison.Ordinal))
+            {
+                DecaySeconds = value;
+                return true;
+            }
+
+            return base.TrySetParameter(parameterKey, value);
+        }
+
+        public override bool TryGetParameter(string parameterKey, out float value)
+        {
+            if (string.Equals(parameterKey, "attackSeconds", StringComparison.Ordinal))
+            {
+                value = _attackSeconds;
+                return true;
+            }
+
+            if (string.Equals(parameterKey, "decaySeconds", StringComparison.Ordinal))
+            {
+                value = _decaySeconds;
+                return true;
+            }
+
+            value = 0f;
+            return false;
+        }
+
         protected override void PrepareCore(int sampleRate, int maxBlockSize, int channels)
         {
             _sampleRate = sampleRate;

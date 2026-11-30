@@ -57,6 +57,21 @@ namespace WallstopStudios.DxAudio
         /// <summary>Clears delay lines, envelopes and holds, so a reused voice starts silent.</summary>
         public virtual void Reset() { }
 
+        /// <summary>Updates one named scalar parameter without allocating.</summary>
+        /// <returns><see langword="false"/> when <paramref name="parameterKey"/> is unrecognized or <paramref name="value"/> is non-finite.</returns>
+        public virtual bool TrySetParameter(string parameterKey, float value)
+        {
+            return false;
+        }
+
+        /// <summary>Reads one named scalar parameter without allocating.</summary>
+        /// <returns><see langword="false"/> when <paramref name="parameterKey"/> is unrecognized.</returns>
+        public virtual bool TryGetParameter(string parameterKey, out float value)
+        {
+            value = 0f;
+            return false;
+        }
+
         /// <summary>Reserves the stage's own storage for a layout that <see cref="TryPrepare"/> already accepted.</summary>
         /// <remarks>
         /// Every part is positive, so an override allocates and returns. Validation stays in <see cref="TryPrepare"/>.

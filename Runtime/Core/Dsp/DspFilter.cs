@@ -231,6 +231,58 @@ namespace WallstopStudios.DxAudio
             }
         }
 
+        public override bool TrySetParameter(string parameterKey, float value)
+        {
+            if (string.IsNullOrEmpty(parameterKey) || !AudioMath.IsFinite(value))
+            {
+                return false;
+            }
+
+            if (string.Equals(parameterKey, "frequencyHz", StringComparison.Ordinal))
+            {
+                FrequencyHz = value;
+                return true;
+            }
+
+            if (string.Equals(parameterKey, "quality", StringComparison.Ordinal))
+            {
+                Quality = value;
+                return true;
+            }
+
+            if (string.Equals(parameterKey, "peakDecibels", StringComparison.Ordinal))
+            {
+                PeakDecibels = value;
+                return true;
+            }
+
+            return false;
+        }
+
+        public override bool TryGetParameter(string parameterKey, out float value)
+        {
+            if (string.Equals(parameterKey, "frequencyHz", StringComparison.Ordinal))
+            {
+                value = _frequencyHz;
+                return true;
+            }
+
+            if (string.Equals(parameterKey, "quality", StringComparison.Ordinal))
+            {
+                value = _quality;
+                return true;
+            }
+
+            if (string.Equals(parameterKey, "peakDecibels", StringComparison.Ordinal))
+            {
+                value = _peakDecibels;
+                return true;
+            }
+
+            value = 0f;
+            return false;
+        }
+
         protected override void PrepareCore(int sampleRate, int maxBlockSize, int channels)
         {
             _sampleRate = sampleRate;

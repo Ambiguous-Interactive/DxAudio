@@ -117,6 +117,34 @@ namespace WallstopStudios.DxAudio
             }
         }
 
+        public override bool TrySetParameter(string parameterKey, float value)
+        {
+            if (string.IsNullOrEmpty(parameterKey) || !AudioMath.IsFinite(value))
+            {
+                return false;
+            }
+
+            if (string.Equals(parameterKey, "gain", StringComparison.Ordinal))
+            {
+                Gain = value;
+                return true;
+            }
+
+            return base.TrySetParameter(parameterKey, value);
+        }
+
+        public override bool TryGetParameter(string parameterKey, out float value)
+        {
+            if (string.Equals(parameterKey, "gain", StringComparison.Ordinal))
+            {
+                value = _gain;
+                return true;
+            }
+
+            value = 0f;
+            return false;
+        }
+
         protected override void PrepareCore(int sampleRate, int maxBlockSize, int channels)
         {
             _channels = channels;

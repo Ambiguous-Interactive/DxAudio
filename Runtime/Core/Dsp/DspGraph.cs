@@ -34,6 +34,8 @@ namespace WallstopStudios.DxAudio
         /// </remarks>
         public const int MaximumPreparedBytes = 2 * 1024 * 1024;
 
+        private static readonly string[] DefaultNodePaths = { "0", "1", "2", "3", "4", "5", "6", "7", "8", "9", "10", "11", "12", "13", "14", "15" };
+
         /// <summary>How many nodes the graph holds.</summary>
         public int NodeCount { get; private set; }
 
@@ -49,8 +51,25 @@ namespace WallstopStudios.DxAudio
         /// <summary>How many bytes <see cref="TryPrepare"/> reserved; zero until prepared.</summary>
         public int PreparedBytes { get; private set; }
 
+        /// <summary>Prepared sample rate in hertz; zero until prepared.</summary>
+        public int SampleRate { get; private set; }
+
+        /// <summary>Prepared interleaved channel count; zero until prepared.</summary>
+        public int Channels => IsPrepared ? _channels : 0;
+
+        /// <summary>Prepared maximum block length in frames; zero until prepared.</summary>
+        public int MaxBlockSize => IsPrepared ? _blockFrames : 0;
+
+        /// <summary>Prepared external input node index, or -1 for a source-only graph or an unprepared graph.</summary>
+        public int InputNode => IsPrepared ? _input : -1;
+
+        /// <summary>Prepared output node index, or -1 until prepared.</summary>
+        public int OutputNode => IsPrepared ? _output : -1;
+
         private readonly DspChain[] _chains = new DspChain[MaximumNodes];
         private readonly DspSource[] _sources = new DspSource[MaximumNodes];
+        private readonly string[] _nodePaths = new string[MaximumNodes];
+        private readonly ulong[] _nodeInstances = new ulong[MaximumNodes];
         private readonly int[] _edgeFrom = new int[MaximumEdges];
         private readonly int[] _edgeTo = new int[MaximumEdges];
         private readonly int[] _edgeDelayFrames = new int[MaximumEdges];
@@ -102,7 +121,17 @@ namespace WallstopStudios.DxAudio
         /// </returns>
         public bool TryAddNode(DspChain chain, out int node)
         {
-            if (chain == null || MaximumNodes <= NodeCount)
+            return TryAddNode(chain, null, out node, 0UL);
+        }
+
+        /// <summary>Adds a node with an explicit path and instance index that runs <paramref name="chain"/>, and answers its index.</summary>
+        /// <returns>
+        /// <see langword="false"/> for a null chain, a chain or non-empty path the graph already holds, or a graph
+        /// already at <see cref="MaximumNodes"/>.
+        /// </returns>
+        public bool TryAddNode(DspChain chain, string path, out int node, ulong instanceIndex = 0UL)
+        {
+            if (chain == null || MaximumNodes <= NodeCount || ConflictsWithExistingPath(path, NodeCount))
             {
                 node = -1;
                 return false;
@@ -120,6 +149,8 @@ namespace WallstopStudios.DxAudio
             int added = NodeCount;
             _chains[added] = chain;
             _sources[added] = null;
+            _nodePaths[added] = string.IsNullOrEmpty(path) ? null : path;
+            _nodeInstances[added] = instanceIndex;
             ++NodeCount;
             Invalidate();
             node = added;
@@ -137,7 +168,17 @@ namespace WallstopStudios.DxAudio
         /// </returns>
         public bool TryAddSource(DspSource source, out int node)
         {
-            if (source == null || MaximumNodes <= NodeCount)
+            return TryAddSource(source, null, out node, 0UL);
+        }
+
+        /// <summary>Adds a root source node with an explicit path and instance index, and answers its index.</summary>
+        /// <returns>
+        /// <see langword="false"/> for a null source, a source or non-empty path the graph already holds, or a graph
+        /// already at <see cref="MaximumNodes"/>.
+        /// </returns>
+        public bool TryAddSource(DspSource source, string path, out int node, ulong instanceIndex = 0UL)
+        {
+            if (source == null || MaximumNodes <= NodeCount || ConflictsWithExistingPath(path, NodeCount))
             {
                 node = -1;
                 return false;
@@ -155,10 +196,92 @@ namespace WallstopStudios.DxAudio
             int added = NodeCount;
             _chains[added] = null;
             _sources[added] = source;
+            _nodePaths[added] = string.IsNullOrEmpty(path) ? null : path;
+            _nodeInstances[added] = instanceIndex;
             ++NodeCount;
             Invalidate();
             node = added;
             return true;
+        }
+
+        /// <summary>Updates the path and instance index metadata on an existing node.</summary>
+        public bool TrySetNodePath(int node, string path, ulong instanceIndex = 0UL)
+        {
+            if (node < 0 || NodeCount <= node || ConflictsWithExistingPath(path, node))
+            {
+                return false;
+            }
+
+            _nodePaths[node] = string.IsNullOrEmpty(path) ? null : path;
+            _nodeInstances[node] = instanceIndex;
+            return true;
+        }
+
+        /// <summary>Returns the node's explicit path, or its deterministic index path when unnamed.</summary>
+        public string GetNodePath(int node)
+        {
+            if (node < 0 || NodeCount <= node)
+            {
+                return string.Empty;
+            }
+
+            return _nodePaths[node] ?? DefaultNodePaths[node];
+        }
+
+        /// <summary>Returns the node's instance index used for per-instance seed derivation.</summary>
+        public ulong GetNodeInstanceIndex(int node)
+        {
+            if (node < 0 || NodeCount <= node)
+            {
+                return 0UL;
+            }
+
+            return _nodeInstances[node];
+        }
+
+        /// <summary>Finds a node by its explicit or default index path using ordinal comparison.</summary>
+        public bool TryFindNode(string path, out int node)
+        {
+            if (!string.IsNullOrEmpty(path))
+            {
+                for (int index = 0; index < NodeCount; ++index)
+                {
+                    if (string.Equals(GetNodePath(index), path, StringComparison.Ordinal))
+                    {
+                        node = index;
+                        return true;
+                    }
+                }
+            }
+
+            node = -1;
+            return false;
+        }
+
+        /// <summary>Returns the <see cref="DspSource"/> hosted at <paramref name="node"/>, if any.</summary>
+        public bool TryGetSource(int node, out DspSource source)
+        {
+            if (0 <= node && node < NodeCount && _sources[node] != null)
+            {
+                source = _sources[node];
+                return true;
+            }
+
+            source = null;
+            return false;
+        }
+
+        /// <summary>Returns the <see cref="DspChain"/> hosted at <paramref name="node"/>, if any.</summary>
+        public bool TryGetChain(int node, out DspChain chain)
+        {
+            if (0 <= node && node < NodeCount && _chains[node] != null)
+            {
+                chain = _chains[node];
+                return true;
+            }
+
+            chain = null;
+            return false;
         }
 
         /// <summary>Adds an edge that carries the output of <paramref name="from"/> into <paramref name="to"/>.</summary>
@@ -367,6 +490,7 @@ namespace WallstopStudios.DxAudio
 
             _buffers = buffers;
             _edgeLines = lines;
+            SampleRate = sampleRate;
             _channels = channels;
             _blockFrames = maxBlockSize;
             _input = inputNode;
@@ -510,6 +634,8 @@ namespace WallstopStudios.DxAudio
                     remap[node] = keptNodes;
                     _chains[keptNodes] = _chains[node];
                     _sources[keptNodes] = _sources[node];
+                    _nodePaths[keptNodes] = _nodePaths[node];
+                    _nodeInstances[keptNodes] = _nodeInstances[node];
                     ++keptNodes;
                 }
             }
@@ -532,10 +658,55 @@ namespace WallstopStudios.DxAudio
 
             Array.Clear(_chains, keptNodes, NodeCount - keptNodes);
             Array.Clear(_sources, keptNodes, NodeCount - keptNodes);
+            Array.Clear(_nodePaths, keptNodes, NodeCount - keptNodes);
+            Array.Clear(_nodeInstances, keptNodes, NodeCount - keptNodes);
             NodeCount = keptNodes;
             EdgeCount = keptEdges;
             soloInput = 0 <= inputNode && leadsToSolo[inputNode] ? remap[inputNode] : -1;
             soloOutput = remap[outputNode];
+            return true;
+        }
+
+        internal bool TryFindUniqueSink(out int outputNode)
+        {
+            if (NodeCount <= 0)
+            {
+                outputNode = -1;
+                return false;
+            }
+
+            int sink = -1;
+            for (int node = 0; node < NodeCount; ++node)
+            {
+                bool hasOutgoing = false;
+                for (int edge = 0; edge < EdgeCount; ++edge)
+                {
+                    if (_edgeFrom[edge] == node)
+                    {
+                        hasOutgoing = true;
+                        break;
+                    }
+                }
+
+                if (!hasOutgoing)
+                {
+                    if (0 <= sink)
+                    {
+                        outputNode = -1;
+                        return false;
+                    }
+
+                    sink = node;
+                }
+            }
+
+            if (sink < 0)
+            {
+                outputNode = -1;
+                return false;
+            }
+
+            outputNode = sink;
             return true;
         }
 
@@ -806,10 +977,25 @@ namespace WallstopStudios.DxAudio
             return _reached[target];
         }
 
+        private bool ConflictsWithExistingPath(string path, int targetNode)
+        {
+            string candidate = string.IsNullOrEmpty(path) ? DefaultNodePaths[targetNode] : path;
+            for (int existing = 0; existing < NodeCount; ++existing)
+            {
+                if (existing != targetNode && string.Equals(GetNodePath(existing), candidate, StringComparison.Ordinal))
+                {
+                    return true;
+                }
+            }
+
+            return false;
+        }
+
         /// <summary>Drops every prepared buffer, so the next block passes through until the graph is prepared again.</summary>
         private void Invalidate()
         {
             IsPrepared = false;
+            SampleRate = 0;
             LatencySamples = 0;
             PreparedBytes = 0;
             _buffers = Array.Empty<float[]>();

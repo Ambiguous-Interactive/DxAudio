@@ -746,6 +746,68 @@ namespace WallstopStudios.DxAudio.Tests.Editor
         }
 
         [Test]
+        public void OfflineRendererDoesNotAllocateDuringRenderAndReset()
+        {
+            const int Rate = 48_000;
+            const int BlockFrames = 256;
+            const int Channels = 2;
+            const int TotalFrames = 2_048;
+
+            DspGraph graph = new();
+            DspResonatorBank resonator = new()
+            {
+                RatioSet = DspResonatorRatioSet.Metal,
+                ModeCount = 8,
+                BaseFrequencyHz = 240f,
+                DecaySeconds = 0.35f,
+                Excitation = DspResonatorExcitation.NoiseBurst,
+            };
+            DspNoise noise = new() { Color = DspNoiseColor.Pink, Gain = 0.2f };
+            DspPolyBlepOscillator oscillator = new()
+            {
+                Waveform = DspWaveform.Saw,
+                FrequencyHz = 220f,
+                Gain = 0.2f,
+            };
+            Assert.That(graph.TryAddSource(resonator, "hit", out int hitNode), Is.True);
+            Assert.That(graph.TryAddSource(noise, "bed", out int noiseNode), Is.True);
+            Assert.That(graph.TryAddSource(oscillator, "osc", out int oscNode), Is.True);
+            DspChain filterChain = new();
+            filterChain.Add(new DspFilter { Mode = DspFilterMode.LowPass, FrequencyHz = 1_200f });
+            Assert.That(graph.TryAddNode(filterChain, "filter", out int filterNode), Is.True);
+            Assert.That(graph.TryAddEdge(hitNode, filterNode), Is.True);
+            Assert.That(graph.TryAddEdge(noiseNode, filterNode), Is.True);
+            Assert.That(graph.TryAddEdge(oscNode, filterNode), Is.True);
+
+            DspRenderer renderer = new();
+            Assert.That(renderer.TryPrepare(graph, Rate, BlockFrames, Channels, 42UL, TotalFrames), Is.True);
+            Assert.That(renderer.TryScheduleParameter(0L, "hit", "trigger", 0.9f), Is.True);
+            Assert.That(renderer.TryScheduleParameter(37L, "filter", "frequencyHz", 4_200f), Is.True);
+            Assert.That(renderer.TryScheduleParameter(513L, "osc", "frequencyHz", 440f), Is.True);
+            Assert.That(renderer.TryScheduleParameter(1_025L, "bed", "gain", 0.05f), Is.True);
+
+            float[] chunk = new float[113 * Channels];
+
+            void RenderPass()
+            {
+                renderer.Reset();
+                while (!renderer.IsComplete)
+                {
+                    _ = renderer.Render(113, chunk, 0);
+                }
+            }
+
+            Action run = RenderPass;
+            for (int warmup = 0; warmup < 8; ++warmup)
+            {
+                run();
+            }
+
+            long allocations = AllocationEvents(run, 128);
+            Assert.That(allocations, Is.Zero, $"DspRenderer allocated {allocations} times over 128 render-and-reset passes.");
+        }
+
+        [Test]
         public void TheProfilerSeesASingleTransientAllocation()
         {
             Action allocate = static () => GC.KeepAlive(new byte[16]);
