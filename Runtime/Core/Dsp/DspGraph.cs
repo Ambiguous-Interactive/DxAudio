@@ -318,7 +318,14 @@ namespace WallstopStudios.DxAudio
                     }
                 }
 
-                _age[node] = arrival + NodeLatency(node);
+                int nodeLatency = NodeLatency(node);
+                if (nodeLatency < 0 || int.MaxValue < (long)arrival + nodeLatency)
+                {
+                    error = $"Node {node} latency overflows int range.";
+                    return false;
+                }
+
+                _age[node] = arrival + nodeLatency;
             }
 
             for (int edge = 0; edge < EdgeCount; ++edge)

@@ -70,7 +70,11 @@ namespace WallstopStudios.DxAudio
             }
         }
 
-        /// <summary>Fundamental frequency in hertz.</summary>
+        /// <summary>
+        /// Requested fundamental frequency in hertz, preserved across <see cref="DspSource.TryPrepare"/> calls.
+        /// <see cref="Process"/> caps the rendered fundamental at <c>0.45 * sampleRate</c> so the oscillator stays
+        /// below Nyquist at any sample rate.
+        /// </summary>
         public float FrequencyHz
         {
             get => _frequencyHz;
@@ -259,7 +263,11 @@ namespace WallstopStudios.DxAudio
         {
             _sampleRate = sampleRate;
             _channels = channels;
-            _history = new double[HistoryCapacity];
+            if (_history.Length != HistoryCapacity)
+            {
+                _history = new double[HistoryCapacity];
+            }
+
             Reset();
         }
     }

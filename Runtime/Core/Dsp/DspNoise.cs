@@ -109,7 +109,7 @@ namespace WallstopStudios.DxAudio
 
         public override void Reset()
         {
-            _rng = new SfxXoshiro256StarStar(Seed);
+            _rng.Reset(Seed);
             int stateLength = _state.Length;
             if (0 < stateLength)
             {
@@ -121,13 +121,18 @@ namespace WallstopStudios.DxAudio
         {
             _channels = channels;
             _dcBlockerPole = Math.Exp((-2d * Math.PI * DcBlockerCutoffHz) / sampleRate);
-            _state = new double[checked(channels * StateStride)];
+            int requiredState = checked(channels * StateStride);
+            if (_state.Length != requiredState)
+            {
+                _state = new double[requiredState];
+            }
+
             Reset();
         }
 
         protected override void OnSeedChanged(ulong seed)
         {
-            _rng = new SfxXoshiro256StarStar(seed);
+            _rng.Reset(seed);
         }
     }
 }

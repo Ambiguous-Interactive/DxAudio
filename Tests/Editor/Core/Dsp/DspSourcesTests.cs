@@ -54,11 +54,28 @@ namespace WallstopStudios.DxAudio.Tests.Editor
 
         private static IEnumerable<TestCaseData> ResonatorRatioCases()
         {
-            yield return new TestCaseData(DspResonatorRatioSet.Harmonic, 8, 220f).SetName("Resonator.Harmonic.8Modes");
-            yield return new TestCaseData(DspResonatorRatioSet.Stretched, 10, 220f).SetName("Resonator.Stretched.10Modes");
-            yield return new TestCaseData(DspResonatorRatioSet.Metal, 12, 300f).SetName("Resonator.Metal.12Modes");
-            yield return new TestCaseData(DspResonatorRatioSet.Wood, 8, 260f).SetName("Resonator.Wood.8Modes");
-            yield return new TestCaseData(DspResonatorRatioSet.Glass, 12, 340f).SetName("Resonator.Glass.12Modes");
+            yield return new TestCaseData(DspResonatorRatioSet.Harmonic, 8, 220f, new float[] { 1f, 2f, 3f, 4f, 5f, 6f, 7f, 8f }).SetName("Resonator.Harmonic.8Modes");
+            yield return new TestCaseData(
+                DspResonatorRatioSet.Stretched,
+                10,
+                220f,
+                new float[] { 1.000000f, 2.044505f, 3.174902f, 4.427189f, 5.830952f, 7.409453f, 9.180414f, 11.157061f, 13.349157f, 15.763883f }
+            ).SetName("Resonator.Stretched.10Modes");
+            yield return new TestCaseData(
+                DspResonatorRatioSet.Metal,
+                12,
+                300f,
+                new float[] { 1.00f, 1.59f, 2.14f, 2.30f, 2.65f, 2.92f, 3.16f, 3.50f, 3.60f, 4.06f, 4.15f, 4.60f }
+            ).SetName("Resonator.Metal.12Modes");
+            yield return new TestCaseData(DspResonatorRatioSet.Wood, 8, 260f, new float[] { 1.00f, 1.47f, 2.09f, 2.56f, 3.18f, 3.84f, 4.52f, 5.21f }).SetName(
+                "Resonator.Wood.8Modes"
+            );
+            yield return new TestCaseData(
+                DspResonatorRatioSet.Glass,
+                12,
+                340f,
+                new float[] { 1.00f, 2.00f, 2.81f, 3.89f, 4.98f, 6.12f, 7.34f, 8.61f, 9.92f, 11.28f, 12.69f, 14.14f }
+            ).SetName("Resonator.Glass.12Modes");
         }
 
         private static IEnumerable<TestCaseData> ResonatorDecayCases()
@@ -223,13 +240,19 @@ namespace WallstopStudios.DxAudio.Tests.Editor
                 buffer[index] = 7.5f;
             }
 
-            // Invalid shapes leave the buffer untouched.
+            float[] snapshot = (float[])buffer.Clone();
+
+            // Invalid shapes leave the entire buffer untouched after each rejected call.
             noise.Process(null, 0, 16, 2);
+            Assert.That(buffer, Is.EqualTo(snapshot));
             noise.Process(buffer, -1, 16, 2);
+            Assert.That(buffer, Is.EqualTo(snapshot));
             noise.Process(buffer, 0, 15, 2);
+            Assert.That(buffer, Is.EqualTo(snapshot));
             noise.Process(buffer, 0, 16, 1);
+            Assert.That(buffer, Is.EqualTo(snapshot));
             noise.Process(buffer, 248, 16, 2);
-            Assert.That(buffer[0], Is.EqualTo(7.5f));
+            Assert.That(buffer, Is.EqualTo(snapshot));
 
             // Valid call overwrites rather than adding onto sentinel values.
             noise.Process(buffer, 0, buffer.Length, 2);
@@ -463,7 +486,7 @@ namespace WallstopStudios.DxAudio.Tests.Editor
         }
 
         [TestCaseSource(nameof(ResonatorRatioCases))]
-        public void ResonatorBankProducesPartialsWithinOnePercentOfAuthoredRatios(DspResonatorRatioSet ratioSet, int modeCount, float baseFrequencyHz)
+        public void ResonatorBankProducesPartialsWithinOnePercentOfAuthoredRatios(DspResonatorRatioSet ratioSet, int modeCount, float baseFrequencyHz, float[] expectedRatios)
         {
             DspResonatorBank bank = new()
             {
@@ -486,13 +509,14 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             Assert.That(Math.Abs(level.DcOffset), Is.LessThan(0.01f), $"DC={level.DcOffset:F5}");
             Assert.That(level.Peak, Is.GreaterThan(0.05f));
 
-            float[] ratios = new float[modeCount];
-            int copied = bank.CopyModeRatios(ratios);
+            float[] reportedRatios = new float[modeCount];
+            int copied = bank.CopyModeRatios(reportedRatios);
             Assert.That(copied, Is.EqualTo(modeCount));
 
             for (int mode = 0; mode < modeCount; ++mode)
             {
-                double expectedHz = baseFrequencyHz * ratios[mode];
+                Assert.That(reportedRatios[mode], Is.EqualTo(expectedRatios[mode]).Within(1e-4f));
+                double expectedHz = baseFrequencyHz * expectedRatios[mode];
                 if (SampleRate * 0.42d <= expectedHz)
                 {
                     continue;
@@ -507,7 +531,7 @@ namespace WallstopStudios.DxAudio.Tests.Editor
                         continue;
                     }
 
-                    double neighborHz = baseFrequencyHz * ratios[other];
+                    double neighborHz = baseFrequencyHz * expectedRatios[other];
                     double halfGapFraction = (0.45d * Math.Abs(neighborHz - expectedHz)) / expectedHz;
                     if (0.005d < halfGapFraction && halfGapFraction < searchHalfFraction)
                     {
@@ -539,7 +563,23 @@ namespace WallstopStudios.DxAudio.Tests.Editor
 
             bank.Trigger(0, 0.9f);
             int threeT60Frames = (int)Math.Ceiling(((decaySeconds * 3.0d) + 0.005d) * SampleRate);
-            float[] fullCapture = RenderBlocks(bank, threeT60Frames + 1024, 512, 1);
+            int totalFrames = threeT60Frames + 1024;
+            float[] fullCapture = new float[totalFrames];
+            int stopBlockStart = -1;
+            bool wasActive = bank.IsActive;
+            int rendered = 0;
+            while (rendered < totalFrames)
+            {
+                int chunk = Math.Min(64, totalFrames - rendered);
+                bank.Process(fullCapture, rendered, chunk, 1);
+                if (wasActive && !bank.IsActive)
+                {
+                    stopBlockStart = rendered;
+                    wasActive = false;
+                }
+
+                rendered += chunk;
+            }
 
             int ringFrames = Math.Min(fullCapture.Length, Math.Max(256, (int)Math.Ceiling((decaySeconds * 2.5d) * SampleRate)));
             AudioLevelSummary ringLevel = AudioMeasure.MeasureLevel(fullCapture, 0, ringFrames, 1);
@@ -548,10 +588,22 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             Assert.That(AudioMeasure.TryMeasureT60Seconds(fullCapture, 0, ringFrames, SampleRate, out float measuredT60, channels: 1), Is.True);
             Assert.That(Math.Abs(measuredT60 - decaySeconds) / decaySeconds, Is.LessThan(0.20f), $"measured T60 {measuredT60:F4}s vs authored {decaySeconds:F4}s");
 
-            // Check that the cutoff around 3 * T60 has no audible step discontinuity and the tail is silent.
-            int preCutoffStart = Math.Max(0, threeT60Frames - 128);
-            AudioLevelSummary preCutoff = AudioMeasure.MeasureLevel(fullCapture, preCutoffStart, 128, 1);
-            Assert.That(preCutoff.Peak, Is.LessThan(1e-4f), $"level immediately before 3*T60 cutoff was {preCutoff.Peak:E3}");
+            // Check the exact active-to-inactive transition for click-free decay into silence.
+            Assert.That(stopBlockStart, Is.GreaterThanOrEqualTo(0), "bank must transition to inactive during capture");
+            Assert.That(stopBlockStart, Is.LessThanOrEqualTo(threeT60Frames), "bank must finish by 3*T60");
+            int transitionSearchEnd = Math.Min(fullCapture.Length - 1, stopBlockStart + 64);
+            int lastNonZero = -1;
+            for (int frame = transitionSearchEnd; 0 <= frame; --frame)
+            {
+                if (fullCapture[frame] != 0f)
+                {
+                    lastNonZero = frame;
+                    break;
+                }
+            }
+
+            Assert.That(lastNonZero, Is.GreaterThanOrEqualTo(0));
+            Assert.That(Math.Abs(fullCapture[lastNonZero]), Is.LessThan(1e-4f), $"sample right before silence cutoff was {fullCapture[lastNonZero]:E3}");
 
             AudioLevelSummary tailLevel = AudioMeasure.MeasureLevel(fullCapture, threeT60Frames, 1024, 1);
             Assert.That(tailLevel.Peak, Is.LessThanOrEqualTo(1e-5f), $"tail peak {tailLevel.Peak:E3} after 3*T60");
@@ -600,7 +652,8 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             double foundPartial = FindPeakFrequencyNear(hard, SampleRate, expectedPartial, 0.04d);
             Assert.That(Math.Abs(foundPartial - expectedPartial) / expectedPartial, Is.LessThan(0.01d));
 
-            // Oversized or invalid custom ratio arrays are refused without overwriting valid state.
+            // Oversized, non-finite, or overflow-extrapolated tables are refused while preserving installed ratios.
+            float[] readBack = new float[8];
             float[] tooMany = new float[DspResonatorBank.MaximumModeCount + 1];
             int tooManyLength = tooMany.Length;
             for (int index = 0; index < tooManyLength; ++index)
@@ -609,13 +662,21 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             }
 
             Assert.That(bank.TrySetCustomRatios(tooMany), Is.False);
+            Assert.That(bank.CopyModeRatios(readBack), Is.EqualTo(8));
+            Assert.That(readBack, Is.EqualTo(customRatios));
+
             Assert.That(bank.TrySetCustomRatios(new float[] { 1f, float.NaN }), Is.False);
+            Assert.That(bank.CopyModeRatios(readBack), Is.EqualTo(8));
+            Assert.That(readBack, Is.EqualTo(customRatios));
+
+            Assert.That(bank.TrySetCustomRatios(new float[] { float.MaxValue }), Is.False);
+            Assert.That(bank.CopyModeRatios(readBack), Is.EqualTo(8));
+            Assert.That(readBack, Is.EqualTo(customRatios));
         }
 
         [Test]
-        public void SetGateStereoSlicesExtremePulseWidthsAndResonatorOffsetRetriggerWorkCleanly()
+        public void EnvelopeSetGateHoldAndStereoSlicePreserveSurroundingSamples()
         {
-            // SetGate rising-edge and hold semantics + stereo offset slice preservation.
             DspAdEnvelope envelope = new()
             {
                 Curve = DspEnvelopeCurve.Linear,
@@ -642,24 +703,27 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             }
 
             Assert.That(envelope.IsActive, Is.False);
+        }
 
-            // Extreme PulseWidth bounds stay <= -50 dB alias floor at 1973 Hz.
-            float[] extremeWidths = { DspPolyBlepOscillator.MinimumPulseWidth, DspPolyBlepOscillator.MaximumPulseWidth };
-            foreach (float width in extremeWidths)
+        [TestCase(DspPolyBlepOscillator.MinimumPulseWidth)]
+        [TestCase(DspPolyBlepOscillator.MaximumPulseWidth)]
+        public void PolyBlepOscillatorMeetsAliasFloorAtExtremePulseWidths(float pulseWidth)
+        {
+            DspPolyBlepOscillator osc = new()
             {
-                DspPolyBlepOscillator osc = new()
-                {
-                    Waveform = DspWaveform.Pulse,
-                    FrequencyHz = 1973f,
-                    PulseWidth = width,
-                };
-                Assert.That(osc.TryPrepare(SampleRate, 512, 2), Is.True);
-                float[] stereo = RenderBlocks(osc, 16_384, 512, 2);
-                Assert.That(AudioMeasure.TryMeasureAliasFloorDecibels(stereo, SampleRate, 1973f, 12_000f, out float aliasDb, channels: 2), Is.True);
-                Assert.That(aliasDb, Is.LessThanOrEqualTo(-50f), $"PulseWidth={width} measured {aliasDb:F2} dB");
-            }
+                Waveform = DspWaveform.Pulse,
+                FrequencyHz = 1973f,
+                PulseWidth = pulseWidth,
+            };
+            Assert.That(osc.TryPrepare(SampleRate, 512, 2), Is.True);
+            float[] stereo = RenderBlocks(osc, 16_384, 512, 2);
+            Assert.That(AudioMeasure.TryMeasureAliasFloorDecibels(stereo, SampleRate, 1973f, 12_000f, out float aliasDb, channels: 2), Is.True);
+            Assert.That(aliasDb, Is.LessThanOrEqualTo(-50f), $"PulseWidth={pulseWidth} measured {aliasDb:F2} dB");
+        }
 
-            // Resonator non-zero Trigger(sampleOffset), retrigger-while-active, and NaN/Infinity clamping.
+        [Test]
+        public void ResonatorBankHandlesOffsetRetriggerLiveEditsAndOutOfBandModesWithoutClicks()
+        {
             DspResonatorBank bank = new()
             {
                 BaseFrequencyHz = float.NaN,
@@ -690,6 +754,104 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             AudioLevelSummary retriggered = AudioMeasure.MeasureLevel(blockWithOffset, 2);
             Assert.That(retriggered.HasNonFinite, Is.False);
             Assert.That(retriggered.Peak, Is.GreaterThan(0.01f));
+
+            // Shortening DecaySeconds mid-ring decays smoothly rather than hard-stopping at frame 2400.
+            DspResonatorBank liveDecay = new()
+            {
+                ModeCount = 1,
+                BaseFrequencyHz = 220f,
+                DecaySeconds = 0.5f,
+                Excitation = DspResonatorExcitation.Click,
+            };
+            Assert.That(liveDecay.TryPrepare(SampleRate, 256, 1), Is.True);
+            liveDecay.Trigger(0, 1f);
+            float[] beforeEdit = RenderBlocks(liveDecay, 2_400, 200, 1);
+            liveDecay.DecaySeconds = 0.01f;
+            float[] afterEdit = RenderBlocks(liveDecay, 256, 256, 1);
+            Assert.That(liveDecay.IsActive, Is.True, "shortening DecaySeconds must not abruptly silence a sounding tail");
+            Assert.That(Math.Abs(afterEdit[0]), Is.GreaterThan(0.01f), "tail continues smoothly after shortening DecaySeconds");
+            int beforeLength = beforeEdit.Length;
+            float boundaryStep = Math.Abs(afterEdit[0] - beforeEdit[beforeLength - 1]);
+            float prevStep = Math.Abs(beforeEdit[beforeLength - 1] - beforeEdit[beforeLength - 2]);
+            Assert.That(boundaryStep, Is.LessThan(Math.Max(0.05f, prevStep * 4f)), "no sudden drop to zero at DecaySeconds edit");
+
+            // Pushing a sounding mode out of band clears its history instead of emitting a reversed-sign click.
+            DspResonatorBank outOfBand = new()
+            {
+                ModeCount = 1,
+                BaseFrequencyHz = 220f,
+                DecaySeconds = 0.5f,
+                Excitation = DspResonatorExcitation.Click,
+            };
+            Assert.That(outOfBand.TryPrepare(SampleRate, 64, 1), Is.True);
+            outOfBand.Trigger(0, 1f);
+            float[] initial = new float[8];
+            outOfBand.Process(initial, 0, initial.Length, 1);
+            Assert.That(outOfBand.TrySetCustomRatios(new float[] { 100f }), Is.True);
+            float[] muted = new float[8];
+            outOfBand.Process(muted, 0, muted.Length, 1);
+            Assert.That(AudioMeasure.MeasureLevel(muted, 1).Peak, Is.Zero, "out-of-band mode history must be cleared");
+
+            // Switching Excitation mid-strike finishes the running noise burst cleanly.
+            DspResonatorBank midStrike = new()
+            {
+                ModeCount = 4,
+                BaseFrequencyHz = 220f,
+                DecaySeconds = 0.2f,
+                Excitation = DspResonatorExcitation.NoiseBurst,
+                ExcitationDurationSeconds = 0.01f,
+            };
+            midStrike.SetSeed(99UL);
+            Assert.That(midStrike.TryPrepare(SampleRate, 64, 1), Is.True);
+            midStrike.Trigger(0, 1f);
+            float[] burstFirst = new float[64];
+            midStrike.Process(burstFirst, 0, burstFirst.Length, 1);
+            midStrike.Excitation = DspResonatorExcitation.Click;
+            float[] burstSecond = new float[64];
+            midStrike.Process(burstSecond, 0, burstSecond.Length, 1);
+
+            DspResonatorBank reference = new()
+            {
+                ModeCount = 4,
+                BaseFrequencyHz = 220f,
+                DecaySeconds = 0.2f,
+                Excitation = DspResonatorExcitation.NoiseBurst,
+                ExcitationDurationSeconds = 0.01f,
+            };
+            reference.SetSeed(99UL);
+            Assert.That(reference.TryPrepare(SampleRate, 64, 1), Is.True);
+            reference.Trigger(0, 1f);
+            float[] refFirst = new float[64];
+            float[] refSecond = new float[64];
+            reference.Process(refFirst, 0, refFirst.Length, 1);
+            reference.Process(refSecond, 0, refSecond.Length, 1);
+            Assert.That(burstSecond, Is.EqualTo(refSecond), "active strike keeps its captured excitation shape");
+        }
+
+        [Test]
+        public void RandomGeneratorsResetInPlaceWithoutReallocating()
+        {
+            SfxXoshiro256StarStar rng = new(42UL);
+            ulong first = rng.NextUInt64();
+            ulong second = rng.NextUInt64();
+            rng.Reset();
+            Assert.That(rng.NextUInt64(), Is.EqualTo(first));
+            Assert.That(rng.NextUInt64(), Is.EqualTo(second));
+
+            rng.Reset(99UL);
+            Assert.That(rng.Seed, Is.EqualTo(99UL));
+            Assert.That(rng.NextUInt64(), Is.EqualTo(new SfxXoshiro256StarStar(99UL).NextUInt64()));
+
+            SfxRandomStream stream = new(42UL);
+            double firstGaussian = stream.NextGaussian(0d, 1d);
+            double firstUniform = stream.NextDouble();
+            stream.Reset();
+            Assert.That(stream.NextGaussian(0d, 1d), Is.EqualTo(firstGaussian));
+            Assert.That(stream.NextDouble(), Is.EqualTo(firstUniform));
+
+            stream.Reset(100UL);
+            Assert.That(stream.Seed, Is.EqualTo(100UL));
+            Assert.That(stream.NextDouble(), Is.EqualTo(new SfxRandomStream(100UL).NextDouble()));
         }
     }
 }

@@ -196,11 +196,10 @@ namespace WallstopStudios.DxAudio
         private float _pendingVelocity = DefaultVelocity;
         private int _excitationTotalFrames;
         private int _excitationIndex;
+        private DspResonatorExcitation _activeExcitation = DspResonatorExcitation.NoiseBurst;
         private double _excitationLevel;
         private double _excitationLpAlpha;
         private double _excitationLpState;
-        private int _framesSinceExcitation;
-        private int _maxRingFrames;
 
         public DspResonatorBank()
         {
@@ -208,7 +207,7 @@ namespace WallstopStudios.DxAudio
         }
 
         /// <summary>Installs custom positive partial ratios (1 to 16) and overrides <see cref="RatioSet"/>.</summary>
-        /// <returns><see langword="false"/> when <paramref name="ratios"/> is empty, exceeds 16 entries, or contains non-positive or non-finite values.</returns>
+        /// <returns><see langword="false"/> when <paramref name="ratios"/> is empty, exceeds 16 entries, contains non-positive or non-finite values, or would extrapolate past <see cref="float.MaxValue"/>.</returns>
         public bool TrySetCustomRatios(float[] ratios)
         {
             if (ratios == null)
@@ -228,6 +227,12 @@ namespace WallstopStudios.DxAudio
                 {
                     return false;
                 }
+            }
+
+            double maxExtrapolated = ratios[count - 1] * (1d + (0.25d * (MaximumModeCount - count)));
+            if (float.MaxValue < maxExtrapolated)
+            {
+                return false;
             }
 
             Array.Copy(ratios, 0, _customRatios, 0, count);
@@ -326,7 +331,7 @@ namespace WallstopStudios.DxAudio
                 double rawExcitation = 0d;
                 if (_excitationIndex < _excitationTotalFrames)
                 {
-                    if (_excitation == DspResonatorExcitation.Click)
+                    if (_activeExcitation == DspResonatorExcitation.Click)
                     {
                         rawExcitation = _excitationIndex == 0 ? _excitationLevel : 0d;
                     }
@@ -338,10 +343,6 @@ namespace WallstopStudios.DxAudio
                     }
 
                     ++_excitationIndex;
-                }
-                else
-                {
-                    ++_framesSinceExcitation;
                 }
 
                 // Velocity-tracked 1-pole low-pass shapes excitation brightness.
@@ -378,7 +379,7 @@ namespace WallstopStudios.DxAudio
                     buffer[frameOffset + channel] = sample;
                 }
 
-                if (_excitationTotalFrames <= _excitationIndex && (_maxRingFrames <= _framesSinceExcitation || maxEnergy < SilenceEnergyThreshold))
+                if (_excitationTotalFrames <= _excitationIndex && maxEnergy < SilenceEnergyThreshold)
                 {
                     SilenceResonators();
                 }
@@ -387,7 +388,7 @@ namespace WallstopStudios.DxAudio
 
         public override void Reset()
         {
-            _rng = new SfxXoshiro256StarStar(Seed);
+            _rng.Reset(Seed);
             _pendingTriggerFrames = -1;
             _pendingVelocity = _velocity;
             SilenceResonators();
@@ -404,7 +405,7 @@ namespace WallstopStudios.DxAudio
 
         protected override void OnSeedChanged(ulong seed)
         {
-            _rng = new SfxXoshiro256StarStar(seed);
+            _rng.Reset(seed);
         }
 
         private void StartStrike(float velocity)
@@ -415,8 +416,8 @@ namespace WallstopStudios.DxAudio
             }
 
             _active = true;
-            _framesSinceExcitation = 0;
             _excitationIndex = 0;
+            _activeExcitation = _excitation;
 
             double cutoffHz = MinimumVelocityCutoffHz * Math.Pow(VelocityCutoffRatio, velocity);
             double nyquistLimit = _sampleRate * 0.45d;
@@ -426,7 +427,7 @@ namespace WallstopStudios.DxAudio
             }
 
             _excitationLpAlpha = 1d - Math.Exp((-2d * Math.PI * cutoffHz) / _sampleRate);
-            if (_excitation == DspResonatorExcitation.Click)
+            if (_activeExcitation == DspResonatorExcitation.Click)
             {
                 _excitationTotalFrames = 1;
                 _excitationLevel = velocity;
@@ -446,7 +447,6 @@ namespace WallstopStudios.DxAudio
             _excitationTotalFrames = 0;
             _excitationIndex = 0;
             _excitationLpState = 0d;
-            _framesSinceExcitation = 0;
             _active = false;
         }
 
@@ -460,7 +460,6 @@ namespace WallstopStudios.DxAudio
 
             int modeCount = _modeCount;
             double maxModeHz = _sampleRate * 0.45d;
-            double longestT60 = 0d;
             double weightSum = 0d;
             double tiltExponent = _brightnessTilt - 0.5d;
             double spreadDenominator = Math.Max(1, modeCount - 1);
@@ -475,15 +474,13 @@ namespace WallstopStudios.DxAudio
                     _modeB[mode] = 0d;
                     _modeGain[mode] = 0d;
                     _modeEnergyScale[mode] = 0d;
+                    _modeX[mode] = 0d;
+                    _modeY[mode] = 0d;
                     continue;
                 }
 
                 double normalizedIndex = mode / spreadDenominator;
                 double t60 = _decaySeconds / (1d + (3d * _dampingSpread * normalizedIndex));
-                if (longestT60 < t60)
-                {
-                    longestT60 = t60;
-                }
 
                 double decayCoeff = Math.Exp(LogThousandth / (t60 * _sampleRate));
                 double omega = (2d * Math.PI * frequencyHz) / _sampleRate;
@@ -516,9 +513,6 @@ namespace WallstopStudios.DxAudio
                 _modeX[mode] = 0d;
                 _modeY[mode] = 0d;
             }
-
-            double maxRingFrames = Math.Ceiling(longestT60 * 3d * _sampleRate);
-            _maxRingFrames = maxRingFrames <= 1d ? 1 : (int.MaxValue <= maxRingFrames ? int.MaxValue : (int)maxRingFrames);
         }
 
         private float GetRatio(int mode)

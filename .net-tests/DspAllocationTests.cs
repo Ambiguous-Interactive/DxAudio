@@ -296,6 +296,22 @@ namespace WallstopStudios.DxAudio.Tests
 
             Assert.That(control, Is.GreaterThanOrEqualTo(32L), "the allocation probe must detect a planted array");
             Assert.That(allocated, Is.Zero, $"2000 blocks across all R3 sources and source graph allocated {allocated} bytes");
+
+            // Re-preparing with an unchanged channel count reuses pre-existing internal buffers without reallocating.
+            long reprepareBefore = GC.GetAllocatedBytesForCurrentThread();
+            bool reprepareOk = true;
+            for (int pass = 0; pass < 128; ++pass)
+            {
+                bool noiseReady = pinkNoise.TryPrepare(SampleRate, BlockFrames, Channels);
+                bool oscReady = oscillator.TryPrepare(SampleRate, BlockFrames, Channels);
+                bool resReady = resonator.TryPrepare(SampleRate, BlockFrames, Channels);
+                bool envReady = envelope.TryPrepare(SampleRate, BlockFrames, Channels);
+                reprepareOk = reprepareOk && noiseReady && oscReady && resReady && envReady;
+            }
+
+            long reprepareAllocated = GC.GetAllocatedBytesForCurrentThread() - reprepareBefore;
+            Assert.That(reprepareOk, Is.True);
+            Assert.That(reprepareAllocated, Is.Zero, $"re-preparing with unchanged layout allocated {reprepareAllocated} bytes");
         }
     }
 }

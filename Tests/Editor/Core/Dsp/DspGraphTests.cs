@@ -733,6 +733,21 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             Assert.That(mixedBlock[0], Is.EqualTo(0.4f).Within(1e-6f));
         }
 
+        [Test]
+        public void CumulativeLatencyOverflowIsRefusedCleanly()
+        {
+            DspGraph graph = new();
+            ImpulseSource hugeLatency = new(latencySamples: int.MaxValue, amplitude: 1f);
+            Assert.That(graph.TryAddSource(hugeLatency, out int sourceNode), Is.True);
+            int outputNode = AddNode(graph, ChainOf(new DelayEffect(1)));
+            Assert.That(graph.TryAddEdge(sourceNode, outputNode), Is.True);
+
+            Assert.That(graph.TryPrepare(SampleRate, 64, 1, -1, outputNode, out string error), Is.False);
+            Assert.That(error, Does.Contain(outputNode.ToString()));
+            Assert.That(graph.IsPrepared, Is.False);
+            Assert.That(graph.LatencySamples, Is.Zero);
+        }
+
         /// <summary>Emits a single impulse delayed by <see cref="LatencySamples"/> when triggered.</summary>
         private sealed class ImpulseSource : DspSource
         {
