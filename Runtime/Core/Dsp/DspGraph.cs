@@ -227,8 +227,14 @@ namespace WallstopStudios.DxAudio
                 return false;
             }
 
-            _nodePaths[node] = string.IsNullOrWhiteSpace(path) ? null : path;
-            _nodeInstances[node] = instanceIndex;
+            string normalizedPath = string.IsNullOrWhiteSpace(path) ? null : path;
+            if (!string.Equals(_nodePaths[node], normalizedPath, StringComparison.Ordinal) || _nodeInstances[node] != instanceIndex)
+            {
+                _nodePaths[node] = normalizedPath;
+                _nodeInstances[node] = instanceIndex;
+                ++StructureVersion;
+            }
+
             return true;
         }
 

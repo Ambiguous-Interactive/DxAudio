@@ -757,6 +757,17 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             Assert.That(renderer.Render(32, output, 32), Is.Zero);
             Assert.That(renderer.RenderedFrames, Is.EqualTo(32));
             Assert.That(renderer.TryScheduleParameter(64L, "src", "level", 0.9f), Is.False);
+
+            // Renaming a node path or instance index after prepare must also invalidate the renderer so stale seeds are never reused.
+            DspGraph renameGraph = new();
+            Assert.That(renameGraph.TryAddSource(new DspNoise(), "a", out int noiseNode), Is.True);
+            DspRenderer renameRenderer = new();
+            Assert.That(renameRenderer.TryPrepare(renameGraph, SampleRate, 64, 1, 77UL, 128), Is.True);
+            Assert.That(renameRenderer.IsPrepared, Is.True);
+            Assert.That(renameGraph.TrySetNodePath(noiseNode, "b", 1UL), Is.True);
+            Assert.That(renameRenderer.IsPrepared, Is.False);
+            Assert.That(renameRenderer.Render(64, output, 0), Is.Zero);
+            Assert.That(renameRenderer.TryScheduleParameter(0L, "b", "gain", 0.5f), Is.False);
         }
 
         [Test]
