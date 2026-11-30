@@ -611,6 +611,55 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             Assert.That(graph.GetNodeInstanceIndex(newOut), Is.EqualTo(3UL));
         }
 
+        [Test]
+        public void TrySoloPreservesUnnamedNodePathsAndAvoidsCollisionWithExplicitZeroPath()
+        {
+            DspGraph graph = new();
+            Assert.That(graph.TryAddSource(new ConstantSource(), "a", out int dropped), Is.True);
+            Assert.That(graph.TryAddSource(new ConstantSource(), out int unnamed), Is.True);
+            Assert.That(graph.TryAddNode(new DspChain(), "0", out int explicitZero), Is.True);
+            Assert.That(graph.TryAddEdge(dropped, explicitZero), Is.True);
+            Assert.That(graph.TryAddEdge(unnamed, explicitZero), Is.True);
+
+            Assert.That(graph.TrySolo(-1, explicitZero, unnamed, out int soloInput, out int soloOutput), Is.True);
+            Assert.That(soloInput, Is.EqualTo(-1));
+            Assert.That(graph.NodeCount, Is.EqualTo(2));
+            Assert.That(graph.TryFindNode("1", out int foundUnnamed), Is.True);
+            Assert.That(graph.TryFindNode("0", out int foundZero), Is.True);
+            Assert.That(foundUnnamed, Is.Not.EqualTo(foundZero));
+            Assert.That(foundZero, Is.EqualTo(soloOutput));
+        }
+
+        [Test]
+        public void MixedUnindexedAndIndexedChainKeysRestoreOriginalBaselineOnReset()
+        {
+            const int TotalFrames = 256;
+            DspGraph graph = new();
+            DspPolyBlepOscillator osc = new() { Waveform = DspWaveform.Saw, FrequencyHz = 220f };
+            Assert.That(graph.TryAddSource(osc, "osc", out int oscNode), Is.True);
+
+            DspChain chain = new();
+            chain.Add(new GainEffect { Gain = 0.8f });
+            chain.Add(new DspFilter { Mode = DspFilterMode.LowPass, FrequencyHz = 1_000f });
+            Assert.That(graph.TryAddNode(chain, "fx", out int fxNode), Is.True);
+            Assert.That(graph.TryAddEdge(oscNode, fxNode), Is.True);
+
+            DspRenderer renderer = new();
+            Assert.That(renderer.TryPrepare(graph, SampleRate, 64, 1, 7UL, TotalFrames), Is.True);
+
+            // Schedule unindexed key before rendering, render past frame 10, then schedule indexed key for the same effect.
+            Assert.That(renderer.TryScheduleParameter(10L, "fx", "frequencyHz", 4_000f), Is.True);
+            float[] firstPass = new float[TotalFrames];
+            Assert.That(renderer.Render(64, firstPass, 0), Is.EqualTo(64));
+            Assert.That(renderer.TryScheduleParameter(100L, "fx", "1.frequencyHz", 2_000f), Is.True);
+            Assert.That(renderer.Render(TotalFrames - 64, firstPass, 64), Is.EqualTo(TotalFrames - 64));
+
+            renderer.Reset();
+            float[] resetPass = RenderAllInChunks(renderer, TotalFrames, 1, 64);
+
+            Assert.That(ToExactBytes(resetPass), Is.EqualTo(ToExactBytes(firstPass)));
+        }
+
         private sealed class ConstantSource : DspSource
         {
             public override string DisplayName => "Constant";

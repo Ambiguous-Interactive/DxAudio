@@ -212,5 +212,25 @@ namespace WallstopStudios.DxAudio
             value = 0f;
             return false;
         }
+
+        /// <summary>Finds the zero-based index of the first effect in this chain that exposes <paramref name="parameterKey"/>.</summary>
+        internal bool TryFindParameterEffect(string parameterKey, out int effectIndex)
+        {
+            if (!string.IsNullOrEmpty(parameterKey))
+            {
+                int count = _effects.Count;
+                for (int index = 0; index < count; ++index)
+                {
+                    if (_effects[index].TryGetParameter(parameterKey, out _))
+                    {
+                        effectIndex = index;
+                        return true;
+                    }
+                }
+            }
+
+            effectIndex = -1;
+            return false;
+        }
     }
 }

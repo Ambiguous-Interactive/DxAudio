@@ -447,7 +447,7 @@ namespace WallstopStudios.DxAudio
                 return true;
             }
 
-            return false;
+            return base.TrySetParameter(parameterKey, value);
         }
 
         public override bool TryGetParameter(string parameterKey, out float value)

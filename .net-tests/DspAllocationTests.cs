@@ -388,6 +388,39 @@ namespace WallstopStudios.DxAudio.Tests
             Assert.That(renderedTotal, Is.EqualTo(128L * TotalFrames));
             Assert.That(control, Is.GreaterThanOrEqualTo(32L), "the allocation probe must detect a planted array");
             Assert.That(allocated, Is.Zero, $"128 full render-and-reset passes allocated {allocated} bytes");
+
+            // Also verify the 5-argument external-input Render overload allocates nothing once prepared.
+            DspGraph inputGraph = new();
+            DspChain inputChain = new();
+            inputChain.Add(new DspFilter { Mode = DspFilterMode.LowPass, FrequencyHz = 1_000f });
+            Assert.That(inputGraph.TryAddNode(inputChain, "in", out int inNode), Is.True);
+            DspRenderer inputRenderer = new();
+            Assert.That(inputRenderer.TryPrepare(inputGraph, inNode, inNode, SampleRate, BlockFrames, Channels, 9UL, TotalFrames, out _), Is.True);
+            Assert.That(inputRenderer.TryScheduleParameter(200L, "in", "frequencyHz", 4_000f), Is.True);
+            float[] sourceChunk = new float[113 * Channels];
+            for (int warmup = 0; warmup < 8; ++warmup)
+            {
+                inputRenderer.Reset();
+                while (!inputRenderer.IsComplete)
+                {
+                    _ = inputRenderer.Render(113, sourceChunk, 0, chunk, 0);
+                }
+            }
+
+            long inputBefore = GC.GetAllocatedBytesForCurrentThread();
+            long inputRenderedTotal = 0L;
+            for (int pass = 0; pass < 128; ++pass)
+            {
+                inputRenderer.Reset();
+                while (!inputRenderer.IsComplete)
+                {
+                    inputRenderedTotal += inputRenderer.Render(113, sourceChunk, 0, chunk, 0);
+                }
+            }
+
+            long inputAllocated = GC.GetAllocatedBytesForCurrentThread() - inputBefore;
+            Assert.That(inputRenderedTotal, Is.EqualTo(128L * TotalFrames));
+            Assert.That(inputAllocated, Is.Zero, $"128 external-input render-and-reset passes allocated {inputAllocated} bytes");
         }
     }
 }

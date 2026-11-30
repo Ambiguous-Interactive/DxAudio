@@ -805,6 +805,33 @@ namespace WallstopStudios.DxAudio.Tests.Editor
 
             long allocations = AllocationEvents(run, 128);
             Assert.That(allocations, Is.Zero, $"DspRenderer allocated {allocations} times over 128 render-and-reset passes.");
+
+            DspGraph inputGraph = new();
+            DspChain inputChain = new();
+            inputChain.Add(new DspFilter { Mode = DspFilterMode.LowPass, FrequencyHz = 1_000f });
+            Assert.That(inputGraph.TryAddNode(inputChain, "in", out int inNode), Is.True);
+            DspRenderer inputRenderer = new();
+            Assert.That(inputRenderer.TryPrepare(inputGraph, inNode, inNode, Rate, BlockFrames, Channels, 9UL, TotalFrames, out _), Is.True);
+            Assert.That(inputRenderer.TryScheduleParameter(200L, "in", "frequencyHz", 4_000f), Is.True);
+            float[] sourceChunk = new float[113 * Channels];
+
+            void RenderInputPass()
+            {
+                inputRenderer.Reset();
+                while (!inputRenderer.IsComplete)
+                {
+                    _ = inputRenderer.Render(113, sourceChunk, 0, chunk, 0);
+                }
+            }
+
+            Action runInput = RenderInputPass;
+            for (int warmup = 0; warmup < 8; ++warmup)
+            {
+                runInput();
+            }
+
+            long inputAllocations = AllocationEvents(runInput, 128);
+            Assert.That(inputAllocations, Is.Zero, $"DspRenderer external-input Render allocated {inputAllocations} times over 128 passes.");
         }
 
         [Test]

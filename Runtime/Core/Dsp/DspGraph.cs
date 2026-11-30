@@ -1,6 +1,7 @@
 namespace WallstopStudios.DxAudio
 {
     using System;
+    using System.Globalization;
 
     /// <summary>A signal graph: an external input and/or internal <see cref="DspSource"/> roots fan out into parallel branches that sum into one output.</summary>
     /// <remarks>
@@ -34,7 +35,7 @@ namespace WallstopStudios.DxAudio
         /// </remarks>
         public const int MaximumPreparedBytes = 2 * 1024 * 1024;
 
-        private static readonly string[] DefaultNodePaths = { "0", "1", "2", "3", "4", "5", "6", "7", "8", "9", "10", "11", "12", "13", "14", "15" };
+        private static readonly string[] DefaultNodePaths = CreateDefaultNodePaths();
 
         /// <summary>How many nodes the graph holds.</summary>
         public int NodeCount { get; private set; }
@@ -89,6 +90,17 @@ namespace WallstopStudios.DxAudio
         {
             _buffers = Array.Empty<float[]>();
             _edgeLines = Array.Empty<float[]>();
+        }
+
+        private static string[] CreateDefaultNodePaths()
+        {
+            string[] paths = new string[MaximumNodes];
+            for (int index = 0; index < MaximumNodes; ++index)
+            {
+                paths[index] = index.ToString(CultureInfo.InvariantCulture);
+            }
+
+            return paths;
         }
 
         /// <summary>The delay of <paramref name="node"/> from the graph's input, in samples.</summary>
@@ -634,7 +646,7 @@ namespace WallstopStudios.DxAudio
                     remap[node] = keptNodes;
                     _chains[keptNodes] = _chains[node];
                     _sources[keptNodes] = _sources[node];
-                    _nodePaths[keptNodes] = _nodePaths[node];
+                    _nodePaths[keptNodes] = GetNodePath(node);
                     _nodeInstances[keptNodes] = _nodeInstances[node];
                     ++keptNodes;
                 }

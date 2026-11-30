@@ -72,7 +72,6 @@ namespace WallstopStudios.DxAudio
         private ScheduledEvent[] _events = Array.Empty<ScheduledEvent>();
         private int _eventCount;
         private int _eventIndex;
-        private long _nextSequence;
         private ParameterBaseline[] _baselines = Array.Empty<ParameterBaseline>();
         private int _baselineCount;
 
@@ -130,7 +129,9 @@ namespace WallstopStudios.DxAudio
         /// <summary>Prepares the renderer for <paramref name="graph"/>, deriving deterministic per-node source seeds.</summary>
         /// <remarks>
         /// Uses <paramref name="graph"/>'s prepared input and output nodes when <see cref="DspGraph.IsPrepared"/> is
-        /// <see langword="true"/>; otherwise resolves the unique sink of a source-rooted graph.
+        /// <see langword="true"/>; otherwise resolves the unique sink of a source-rooted graph. Preparation clears any
+        /// previous timeline and starts a fresh baseline snapshot, so call <see cref="Reset"/> before re-preparing the
+        /// same graph if prior parameter events mutated node knobs that should revert first.
         /// </remarks>
         public bool TryPrepare(DspGraph graph, int sampleRate, int blockFrames, int channels, ulong seed, long totalFrames)
         {
@@ -294,6 +295,11 @@ namespace WallstopStudios.DxAudio
                 {
                     return false;
                 }
+
+                if (effectIndex < 0 && chain.TryFindParameterEffect(resolvedKey, out int canonicalEffectIndex))
+                {
+                    effectIndex = canonicalEffectIndex;
+                }
             }
 
             CaptureBaselineIfFirstTouch(nodeIndex, effectIndex, resolvedKey);
@@ -302,17 +308,15 @@ namespace WallstopStudios.DxAudio
             ScheduledEvent item = new ScheduledEvent
             {
                 Frame = frame,
-                Sequence = _nextSequence,
                 NodeIndex = nodeIndex,
                 EffectIndex = effectIndex,
                 ParameterKey = resolvedKey,
                 Value = value,
             };
-            ++_nextSequence;
 
             /*
-                Keep events sorted by (Frame, Sequence). Since _graphCursorFrame <= frame and every applied event has
-                Frame < _graphCursorFrame, insertion always lands at or after _eventIndex.
+                Keep events sorted by frame while preserving insertion order for ties. Since _graphCursorFrame <= frame
+                and every applied event has Frame < _graphCursorFrame, insertion always lands at or after _eventIndex.
             */
             int insertAt = _eventCount;
             while (_eventIndex < insertAt && item.Frame < _events[insertAt - 1].Frame)
@@ -336,7 +340,6 @@ namespace WallstopStudios.DxAudio
 
             _eventCount = 0;
             _eventIndex = 0;
-            _nextSequence = 0L;
         }
 
         /// <summary>
@@ -423,7 +426,8 @@ namespace WallstopStudios.DxAudio
         /// Renders up to <paramref name="maxFrames"/> interleaved frames for an input-driven graph by feeding
         /// <paramref name="source"/> starting at <paramref name="sourceOffset"/> into the graph's input node and writing
         /// output into <paramref name="destination"/> starting at <paramref name="destinationOffset"/>. Allocates nothing
-        /// once prepared.
+        /// once prepared. Do not mix this overload with zero-input <see cref="Render(int, float[], int)"/> mid-block
+        /// without calling <see cref="Reset"/> first.
         /// </summary>
         public int Render(int maxFrames, float[] source, int sourceOffset, float[] destination, int destinationOffset)
         {
@@ -447,11 +451,10 @@ namespace WallstopStudios.DxAudio
             }
 
             int writtenFrames = 0;
-            while (writtenFrames < framesToWrite && 0 < _bufferedCount)
+            if (0 < _bufferedCount)
             {
-                int needed = framesToWrite - writtenFrames;
-                int copyFrames = _bufferedCount < needed ? _bufferedCount : needed;
-                Array.Copy(_blockBuffer, _bufferedOffset * channels, destination, destinationOffset + (writtenFrames * channels), copyFrames * channels);
+                int copyFrames = _bufferedCount < framesToWrite ? _bufferedCount : framesToWrite;
+                Array.Copy(_blockBuffer, _bufferedOffset * channels, destination, destinationOffset, copyFrames * channels);
                 _bufferedOffset += copyFrames;
                 _bufferedCount -= copyFrames;
                 writtenFrames += copyFrames;
@@ -708,7 +711,6 @@ namespace WallstopStudios.DxAudio
         private struct ScheduledEvent
         {
             public long Frame;
-            public long Sequence;
             public int NodeIndex;
             public int EffectIndex;
             public string ParameterKey;
