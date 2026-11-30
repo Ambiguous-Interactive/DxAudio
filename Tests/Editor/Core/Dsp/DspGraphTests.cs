@@ -675,6 +675,64 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             Assert.That(NonZeroCount(block), Is.EqualTo(1));
         }
 
+        [Test]
+        public void AnIncomingEdgeIntoTheExternalInputNodeIsRefusedInPrepareAndSolo()
+        {
+            DspGraph graph = new();
+            DspPolyBlepOscillator source = new() { Waveform = DspWaveform.Saw, FrequencyHz = 440f };
+            Assert.That(graph.TryAddSource(source, out int sourceNode), Is.True);
+            int input = AddNode(graph, new DspChain());
+            int output = AddNode(graph, new DspChain());
+            Assert.That(graph.TryAddEdge(sourceNode, input), Is.True);
+            Assert.That(graph.TryAddEdge(input, output), Is.True);
+
+            Assert.That(graph.TryPrepare(SampleRate, 64, 1, input, output, out string error), Is.False);
+            Assert.That(error, Does.Contain(input.ToString()), "refusal must name the input node with incoming edges");
+            Assert.That(graph.TrySolo(input, output, output, out _, out _), Is.False);
+        }
+
+        [Test]
+        public void TrySoloSupportsSourceOnlyAndMixedGraphs()
+        {
+            // Source-only graph: two parallel sources into one output; soloing one keeps only that source.
+            DspGraph sourceOnly = new();
+            ImpulseSource firstSource = new(latencySamples: 0, amplitude: 0.3f);
+            ImpulseSource secondSource = new(latencySamples: 0, amplitude: 0.7f);
+            Assert.That(sourceOnly.TryAddSource(firstSource, out int first), Is.True);
+            Assert.That(sourceOnly.TryAddSource(secondSource, out int second), Is.True);
+            int output = AddNode(sourceOnly, new DspChain());
+            Assert.That(sourceOnly.TryAddEdge(first, output), Is.True);
+            Assert.That(sourceOnly.TryAddEdge(second, output), Is.True);
+
+            Assert.That(sourceOnly.TrySolo(-1, output, first, out int soloInput, out int soloOutput), Is.True);
+            Assert.That(soloInput, Is.EqualTo(-1));
+            Assert.That(sourceOnly.TryPrepare(SampleRate, 64, 1, soloInput, soloOutput, out string error), Is.True, error);
+
+            firstSource.Trigger(0);
+            secondSource.Trigger(0);
+            float[] block = new float[64];
+            sourceOnly.Process(block, 0, block.Length, 1);
+            Assert.That(block[0], Is.EqualTo(0.3f).Within(1e-6f), "only the soloed source reaches output");
+
+            // Mixed graph: external input + source into output; soloing the source drops the external input.
+            DspGraph mixed = new();
+            int extInput = AddNode(mixed, new DspChain());
+            ImpulseSource mixedSource = new(latencySamples: 0, amplitude: 0.4f);
+            Assert.That(mixed.TryAddSource(mixedSource, out int srcNode), Is.True);
+            int mixedOut = AddNode(mixed, new DspChain());
+            Assert.That(mixed.TryAddEdge(extInput, mixedOut), Is.True);
+            Assert.That(mixed.TryAddEdge(srcNode, mixedOut), Is.True);
+
+            Assert.That(mixed.TrySolo(extInput, mixedOut, srcNode, out int mixedSoloIn, out int mixedSoloOut), Is.True);
+            Assert.That(mixedSoloIn, Is.EqualTo(-1), "soloing a source drops the external input root");
+            Assert.That(mixed.TryPrepare(SampleRate, 64, 1, mixedSoloIn, mixedSoloOut, out string mixedErr), Is.True, mixedErr);
+
+            mixedSource.Trigger(0);
+            float[] mixedBlock = Impulse(64, 1, 0, 0.6f);
+            mixed.Process(mixedBlock, 0, mixedBlock.Length, 1);
+            Assert.That(mixedBlock[0], Is.EqualTo(0.4f).Within(1e-6f));
+        }
+
         /// <summary>Emits a single impulse delayed by <see cref="LatencySamples"/> when triggered.</summary>
         private sealed class ImpulseSource : DspSource
         {

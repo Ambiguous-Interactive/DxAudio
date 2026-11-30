@@ -29,8 +29,6 @@ namespace WallstopStudios.DxAudio
 
         private const double StretchedInharmonicity = 0.015d;
         private const double SilenceEnergyThreshold = 1e-14d;
-        private const double SilenceDcThreshold = 1e-6d;
-        private const double DcBlockerCutoffHz = 10d;
         private const double MinimumVelocityCutoffHz = 400d;
         private const double VelocityCutoffRatio = 25d;
         private static readonly double LogThousandth = Math.Log(0.001d);
@@ -185,6 +183,7 @@ namespace WallstopStudios.DxAudio
         private readonly double[] _modeA = new double[MaximumModeCount];
         private readonly double[] _modeB = new double[MaximumModeCount];
         private readonly double[] _modeGain = new double[MaximumModeCount];
+        private readonly double[] _modeEnergyScale = new double[MaximumModeCount];
         private readonly double[] _modeX = new double[MaximumModeCount];
         private readonly double[] _modeY = new double[MaximumModeCount];
 
@@ -200,9 +199,6 @@ namespace WallstopStudios.DxAudio
         private double _excitationLevel;
         private double _excitationLpAlpha;
         private double _excitationLpState;
-        private double _dcPole;
-        private double _dcPrevIn;
-        private double _dcPrevOut;
         private int _framesSinceExcitation;
         private int _maxRingFrames;
 
@@ -211,29 +207,30 @@ namespace WallstopStudios.DxAudio
             _rng = new SfxXoshiro256StarStar(0UL);
         }
 
-        /// <summary>Installs custom positive partial ratios (up to 16) and overrides <see cref="RatioSet"/>.</summary>
-        /// <returns><see langword="false"/> when <paramref name="ratios"/> is empty or contains non-positive or non-finite values.</returns>
+        /// <summary>Installs custom positive partial ratios (1 to 16) and overrides <see cref="RatioSet"/>.</summary>
+        /// <returns><see langword="false"/> when <paramref name="ratios"/> is empty, exceeds 16 entries, or contains non-positive or non-finite values.</returns>
         public bool TrySetCustomRatios(float[] ratios)
         {
-            if (ratios == null || ratios.Length == 0)
+            if (ratios == null)
             {
                 return false;
             }
 
-            int count = Math.Min(ratios.Length, MaximumModeCount);
-            for (int index = 0; index < count; ++index)
+            int count = ratios.Length;
+            if (count == 0 || MaximumModeCount < count)
             {
-                if (!AudioMath.IsFinite(ratios[index]) || ratios[index] <= 0f)
+                return false;
+            }
+
+            foreach (float ratio in ratios)
+            {
+                if (!AudioMath.IsFinite(ratio) || ratio <= 0f)
                 {
                     return false;
                 }
             }
 
-            for (int index = 0; index < count; ++index)
-            {
-                _customRatios[index] = ratios[index];
-            }
-
+            Array.Copy(ratios, 0, _customRatios, 0, count);
             _customRatioCount = count;
             _useCustomRatios = true;
             _coefficientsDirty = true;
@@ -299,9 +296,9 @@ namespace WallstopStudios.DxAudio
             double[] modeA = _modeA;
             double[] modeB = _modeB;
             double[] modeGain = _modeGain;
+            double[] modeEnergyScale = _modeEnergyScale;
             double[] modeX = _modeX;
             double[] modeY = _modeY;
-            double dcPole = _dcPole;
 
             for (int frame = 0; frame < frames; ++frame)
             {
@@ -363,30 +360,25 @@ namespace WallstopStudios.DxAudio
                     double nextY = (b * x) + (a * y);
                     modeX[mode] = nextX;
                     modeY[mode] = nextY;
-                    sum += nextY;
 
-                    double energy = (nextX * nextX) + (nextY * nextY);
+                    // First-difference output places an exact zero at DC without introducing a slow blocker pole.
+                    sum += nextY - y;
+
+                    double energy = ((nextX * nextX) + (nextY * nextY)) * modeEnergyScale[mode];
                     if (maxEnergy < energy)
                     {
                         maxEnergy = energy;
                     }
                 }
 
-                double dcOut = sum - _dcPrevIn + (dcPole * _dcPrevOut);
-                _dcPrevIn = sum;
-                _dcPrevOut = dcOut;
-
-                float sample = (float)dcOut;
+                float sample = (float)sum;
                 int frameOffset = offset + (frame * channels);
                 for (int channel = 0; channel < channels; ++channel)
                 {
                     buffer[frameOffset + channel] = sample;
                 }
 
-                if (
-                    _excitationTotalFrames <= _excitationIndex
-                    && (_maxRingFrames <= _framesSinceExcitation || (maxEnergy < SilenceEnergyThreshold && Math.Abs(dcOut) < SilenceDcThreshold))
-                )
+                if (_excitationTotalFrames <= _excitationIndex && (_maxRingFrames <= _framesSinceExcitation || maxEnergy < SilenceEnergyThreshold))
                 {
                     SilenceResonators();
                 }
@@ -405,7 +397,6 @@ namespace WallstopStudios.DxAudio
         {
             _sampleRate = sampleRate;
             _channels = channels;
-            _dcPole = Math.Exp((-2d * Math.PI * DcBlockerCutoffHz) / sampleRate);
             _coefficientsDirty = true;
             RebuildCoefficients();
             Reset();
@@ -455,8 +446,6 @@ namespace WallstopStudios.DxAudio
             _excitationTotalFrames = 0;
             _excitationIndex = 0;
             _excitationLpState = 0d;
-            _dcPrevIn = 0d;
-            _dcPrevOut = 0d;
             _framesSinceExcitation = 0;
             _active = false;
         }
@@ -485,6 +474,7 @@ namespace WallstopStudios.DxAudio
                     _modeA[mode] = 0d;
                     _modeB[mode] = 0d;
                     _modeGain[mode] = 0d;
+                    _modeEnergyScale[mode] = 0d;
                     continue;
                 }
 
@@ -500,8 +490,11 @@ namespace WallstopStudios.DxAudio
                 _modeA[mode] = decayCoeff * Math.Cos(omega);
                 _modeB[mode] = decayCoeff * Math.Sin(omega);
 
+                // Normalize by |1 - exp(-j*omega)| = 2*sin(omega/2) so first-difference output preserves spectral tilt.
+                double diffGain = 2d * Math.Sin(0.5d * omega);
+                _modeEnergyScale[mode] = diffGain * diffGain;
                 double weight = Math.Pow(ratio, tiltExponent);
-                _modeGain[mode] = weight;
+                _modeGain[mode] = weight / diffGain;
                 weightSum += weight;
             }
 
@@ -519,11 +512,13 @@ namespace WallstopStudios.DxAudio
                 _modeA[mode] = 0d;
                 _modeB[mode] = 0d;
                 _modeGain[mode] = 0d;
+                _modeEnergyScale[mode] = 0d;
                 _modeX[mode] = 0d;
                 _modeY[mode] = 0d;
             }
 
-            _maxRingFrames = Math.Max(1, (int)Math.Ceiling(longestT60 * 3d * _sampleRate));
+            double maxRingFrames = Math.Ceiling(longestT60 * 3d * _sampleRate);
+            _maxRingFrames = maxRingFrames <= 1d ? 1 : (int.MaxValue <= maxRingFrames ? int.MaxValue : (int)maxRingFrames);
         }
 
         private float GetRatio(int mode)

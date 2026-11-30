@@ -2,12 +2,12 @@ namespace WallstopStudios.DxAudio
 {
     using System;
 
-    /// <summary>A signal graph: one input fans out into branches, and the branches sum into one output.</summary>
+    /// <summary>A signal graph: an external input and/or internal <see cref="DspSource"/> roots fan out into parallel branches that sum into one output.</summary>
     /// <remarks>
-    /// A chain runs stages in series. A graph runs chains in parallel instead: a node holds a <see cref="DspChain"/>,
-    /// an edge carries a node's output into a later node, and a node that takes several edges sums them. A node with
-    /// several outgoing edges feeds every one, which is the fan-out, and a node with several incoming edges sums them,
-    /// which is the fan-in.
+    /// A chain runs stages in series. A graph runs stages in parallel instead: each node holds either a
+    /// <see cref="DspChain"/> or a root <see cref="DspSource"/>, an edge carries a node's output into a later chain
+    /// node, and a node that takes several edges sums them. A node with several outgoing edges feeds every one
+    /// (fan-out), and a node with several incoming edges sums them (fan-in).
     ///
     /// Branches report their own delay, so two branches that reach the same node would arrive out of step. The graph
     /// delays the shorter branch on the edge that joins them, which keeps every path aligned, and reports the longest
@@ -258,6 +258,12 @@ namespace WallstopStudios.DxAudio
                 return false;
             }
 
+            if (0 <= inputNode && HasIncomingEdge(inputNode))
+            {
+                error = $"Input node {inputNode} cannot have incoming edges.";
+                return false;
+            }
+
             if (inputNode < 0 && !HasAnySource())
             {
                 error = "Graph has no input node and no source nodes.";
@@ -471,6 +477,7 @@ namespace WallstopStudios.DxAudio
                 || NodeCount <= outputNode
                 || NodeCount <= soloNode
                 || (0 <= inputNode && _sources[inputNode] != null)
+                || (0 <= inputNode && HasIncomingEdge(inputNode))
                 || (inputNode < 0 && !HasAnySource())
                 || !OrderNodes()
                 || !AllOnThePath(inputNode, outputNode, out _)
@@ -716,6 +723,19 @@ namespace WallstopStudios.DxAudio
 
             error = string.Empty;
             return true;
+        }
+
+        private bool HasIncomingEdge(int node)
+        {
+            for (int edge = 0; edge < EdgeCount; ++edge)
+            {
+                if (_edgeTo[edge] == node)
+                {
+                    return true;
+                }
+            }
+
+            return false;
         }
 
         private bool HasAnySource()
