@@ -894,6 +894,75 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             Assert.That(AudioMeasure.TryMeasureLoopSeam(extreme, out AudioLoopSeam extremeSeam), Is.True);
             Assert.That(float.IsNaN(extremeSeam.Percentile99Step), Is.False);
             Assert.That(float.IsNaN(extremeSeam.Ratio), Is.False);
+
+            // Subnormal stereo comparison must select the higher-ratio channel in double before narrowing to float.
+            float[] subnormalStereo = new float[102 * 2];
+            for (int frame = 0; frame < 101; ++frame)
+            {
+                bool odd = (frame & 1) != 0;
+                subnormalStereo[frame * 2] = odd ? 2f * float.Epsilon : 0f;
+                subnormalStereo[(frame * 2) + 1] = odd ? float.Epsilon : 0f;
+            }
+
+            subnormalStereo[101 * 2] = 1f;
+            subnormalStereo[(101 * 2) + 1] = 1f;
+            Assert.That(AudioMeasure.TryMeasureLoopSeam(subnormalStereo, out AudioLoopSeam subnormalSeam, channels: 2), Is.True);
+            Assert.That(subnormalSeam.Percentile99Step, Is.EqualTo(float.Epsilon).Within(float.Epsilon * 0.5f));
+        }
+
+        [Test]
+        public void NyquistEndpointsHarmonicFoldingAndPitchWorkBoundsBehaveCorrectly()
+        {
+            // Band energy includes the Nyquist bin when lowHz == Nyquist.
+            float[] nyquistAlt = new float[4096];
+            for (int index = 0, length = nyquistAlt.Length; index < length; ++index)
+            {
+                nyquistAlt[index] = (index & 1) == 0 ? 1f : -1f;
+            }
+
+            // Band energy includes the Nyquist bin when lowHz == Nyquist (Blackman-Harris center bin holds ~49.9% of lobe power).
+            Assert.That(AudioMeasure.TryMeasureBandEnergyFraction(nyquistAlt, SampleRate, 24_000f, 24_001f, out float nyquistFraction), Is.True);
+            Assert.That(nyquistFraction, Is.EqualTo(0.499f).Within(0.02f));
+
+            // Alias cutoff at exact Nyquist measures a non-harmonic Nyquist component.
+            float[] withNyquistAlias = GenerateSine(1875f, 1f, 4096);
+            for (int index = 0, length = withNyquistAlias.Length; index < length; ++index)
+            {
+                withNyquistAlias[index] += (index & 1) == 0 ? 0.1f : -0.1f;
+            }
+
+            Assert.That(AudioMeasure.TryMeasureAliasFloorDecibels(withNyquistAlias, SampleRate, 1875f, 24_000f, out float nyquistAliasDb), Is.True);
+            Assert.That(nyquistAliasDb, Is.GreaterThan(-30f));
+
+            // A 3rd harmonic folded across Nyquist (24001.5 -> 23998.5 Hz) stays unmasked; 16384 frames averages a full beat cycle.
+            float[] foldedHarmonic = GenerateSine(8000.5f, 1f, 16_384);
+            double foldedStep = 2d * Math.PI * 23_998.5d / SampleRate;
+            for (int index = 0, length = foldedHarmonic.Length; index < length; ++index)
+            {
+                foldedHarmonic[index] += (float)(0.1d * Math.Sin(foldedStep * index));
+            }
+
+            Assert.That(AudioMeasure.TryMeasureAliasFloorDecibels(foldedHarmonic, SampleRate, 8000.5f, out float foldedAliasDb), Is.True);
+            Assert.That(foldedAliasDb, Is.EqualTo(-20f).Within(1.5f));
+
+            // Exact integer period (zero raw difference) is not perturbed out of bounds by asymmetric neighbors.
+            float[] impulseTrain = new float[26];
+            impulseTrain[1] = 1f;
+            impulseTrain[13] = 1f;
+            impulseTrain[25] = 1f;
+            Assert.That(AudioMeasure.TryMeasurePitchHz(impulseTrain, SampleRate, out float impulsePitch), Is.True);
+            Assert.That(impulsePitch, Is.EqualTo(4000f).Within(1e-3f));
+
+            // An unpitched dipole of +/-float.MaxValue must not overflow diff subtraction into Infinity and fake a pitch.
+            float[] extremeDipole = new float[512];
+            extremeDipole[0] = float.MaxValue;
+            extremeDipole[1] = -float.MaxValue;
+            Assert.That(AudioMeasure.TryMeasurePitchHz(extremeDipole, SampleRate, out _), Is.False);
+
+            // Pathological infrasonic minimumHz over a 10-second buffer is rejected immediately by the work budget.
+            float[] tenSeconds = new float[SampleRate * 10];
+            tenSeconds[0] = 1f;
+            Assert.That(AudioMeasure.TryMeasurePitchHz(tenSeconds, SampleRate, out _, minimumHz: 0.1f, maximumHz: 1000f), Is.False);
         }
     }
 }

@@ -18,6 +18,7 @@ namespace WallstopStudios.DxAudio
         private const int MinimumFftSize = 16;
         private const int MaximumAliasFftSize = 16_384;
         private const int StackChannelLimit = 16;
+        private const long MaximumPitchComparisons = 32_000_000L;
         private const double FlatnessRelativeFloor = 1e-30d;
         private const double YinPrimaryThreshold = 0.20d;
         private const double YinFallbackThreshold = 0.25d;
@@ -35,7 +36,7 @@ namespace WallstopStudios.DxAudio
 
         /// <summary>
         /// Measures RMS, peak, signed worst-channel DC offset, crest factor, and non-finite presence in one pass.
-        /// Allocates nothing for buffers up to 16 channels.
+        /// Allocates nothing for any channel count.
         /// </summary>
         public static AudioLevelSummary MeasureLevel(float[] samples, int channels = 1)
         {
@@ -44,7 +45,7 @@ namespace WallstopStudios.DxAudio
 
         /// <summary>
         /// Measures RMS, peak, signed worst-channel DC offset, crest factor, and non-finite presence across a slice
-        /// of <paramref name="samples"/>. Allocates nothing for buffers up to 16 channels.
+        /// of <paramref name="samples"/>. Allocates nothing for any channel count.
         /// </summary>
         public static AudioLevelSummary MeasureLevel(float[] samples, int offset, int count, int channels = 1)
         {
@@ -53,56 +54,101 @@ namespace WallstopStudios.DxAudio
                 return default;
             }
 
-            Span<double> channelSums = channels <= StackChannelLimit ? stackalloc double[channels] : new double[channels];
-            Span<int> channelCounts = channels <= StackChannelLimit ? stackalloc int[channels] : new int[channels];
-
             bool hasNonFinite = false;
             double sumSquares = 0d;
             double peak = 0d;
             int finiteSampleCount = 0;
+            double dcOffset = 0d;
+            double worstDcMagnitude = 0d;
 
-            for (int frame = 0; frame < frameCount; ++frame)
+            if (channels <= StackChannelLimit)
             {
-                int frameOffset = offset + (frame * channels);
+                Span<double> channelSums = stackalloc double[channels];
+                Span<int> channelCounts = stackalloc int[channels];
+                channelSums.Clear();
+                channelCounts.Clear();
+
+                for (int frame = 0; frame < frameCount; ++frame)
+                {
+                    int frameOffset = offset + (frame * channels);
+                    for (int channel = 0; channel < channels; ++channel)
+                    {
+                        float sample = samples[frameOffset + channel];
+                        if (!AudioMath.IsFinite(sample))
+                        {
+                            hasNonFinite = true;
+                            continue;
+                        }
+
+                        double value = sample;
+                        double magnitude = Math.Abs(value);
+                        if (peak < magnitude)
+                        {
+                            peak = magnitude;
+                        }
+
+                        sumSquares += value * value;
+                        channelSums[channel] += value;
+                        ++channelCounts[channel];
+                        ++finiteSampleCount;
+                    }
+                }
+
                 for (int channel = 0; channel < channels; ++channel)
                 {
-                    float sample = samples[frameOffset + channel];
-                    if (!AudioMath.IsFinite(sample))
+                    int channelCount = channelCounts[channel];
+                    if (channelCount <= 0)
                     {
-                        hasNonFinite = true;
                         continue;
                     }
 
-                    double value = sample;
-                    double magnitude = Math.Abs(value);
-                    if (peak < magnitude)
+                    double mean = channelSums[channel] / channelCount;
+                    double magnitude = Math.Abs(mean);
+                    if (worstDcMagnitude < magnitude)
                     {
-                        peak = magnitude;
+                        worstDcMagnitude = magnitude;
+                        dcOffset = mean;
                     }
-
-                    sumSquares += value * value;
-                    channelSums[channel] += value;
-                    ++channelCounts[channel];
-                    ++finiteSampleCount;
                 }
             }
-
-            double dcOffset = 0d;
-            double worstDcMagnitude = 0d;
-            for (int channel = 0; channel < channels; ++channel)
+            else
             {
-                int channelCount = channelCounts[channel];
-                if (channelCount <= 0)
+                for (int channel = 0; channel < channels; ++channel)
                 {
-                    continue;
-                }
+                    double channelSum = 0d;
+                    int channelCount = 0;
+                    for (int frame = 0; frame < frameCount; ++frame)
+                    {
+                        float sample = samples[offset + (frame * channels) + channel];
+                        if (!AudioMath.IsFinite(sample))
+                        {
+                            hasNonFinite = true;
+                            continue;
+                        }
 
-                double mean = channelSums[channel] / channelCount;
-                double magnitude = Math.Abs(mean);
-                if (worstDcMagnitude < magnitude)
-                {
-                    worstDcMagnitude = magnitude;
-                    dcOffset = mean;
+                        double value = sample;
+                        double magnitude = Math.Abs(value);
+                        if (peak < magnitude)
+                        {
+                            peak = magnitude;
+                        }
+
+                        sumSquares += value * value;
+                        channelSum += value;
+                        ++channelCount;
+                        ++finiteSampleCount;
+                    }
+
+                    if (0 < channelCount)
+                    {
+                        double mean = channelSum / channelCount;
+                        double magnitude = Math.Abs(mean);
+                        if (worstDcMagnitude < magnitude)
+                        {
+                            worstDcMagnitude = magnitude;
+                            dcOffset = mean;
+                        }
+                    }
                 }
             }
 
@@ -225,7 +271,7 @@ namespace WallstopStudios.DxAudio
                 return false;
             }
 
-            if (sampleRate <= 0 || sampleRate * 0.5f <= lowHz)
+            if (sampleRate <= 0 || sampleRate * 0.5f < lowHz)
             {
                 fraction = 0f;
                 return false;
@@ -393,7 +439,7 @@ namespace WallstopStudios.DxAudio
             }
 
             double nyquistHz = sampleRate * 0.5d;
-            if (nyquistHz <= fundamentalHz || nyquistHz <= minFrequencyHz)
+            if (nyquistHz <= fundamentalHz || nyquistHz < minFrequencyHz)
             {
                 aliasFloorDecibels = 0f;
                 return false;
@@ -460,7 +506,8 @@ namespace WallstopStudios.DxAudio
             for (int bin = startBin; bin <= nyquistBin; ++bin)
             {
                 double nearestHarmonic = Math.Round(bin / fundamentalBin);
-                bool isHarmonic = 1d <= nearestHarmonic && Math.Abs(bin - (nearestHarmonic * fundamentalBin)) <= guardHalfBins;
+                double harmonicBin = nearestHarmonic * fundamentalBin;
+                bool isHarmonic = 1d <= nearestHarmonic && harmonicBin <= nyquistBin && Math.Abs(bin - harmonicBin) <= guardHalfBins;
                 if (!isHarmonic)
                 {
                     aliasEnergy += power[bin];
@@ -678,7 +725,8 @@ namespace WallstopStudios.DxAudio
 
         /// <summary>
         /// Estimates the fundamental frequency in hertz using the YIN cumulative mean normalized difference function
-        /// with parabolic lag interpolation. Returns <see langword="false"/> for noise, DC, or silent buffers.
+        /// with parabolic lag interpolation. Returns <see langword="false"/> for noise, DC, silent buffers, or search
+        /// ranges exceeding the bounded comparison budget.
         /// </summary>
         public static bool TryMeasurePitchHz(float[] samples, int sampleRate, out float pitchHz, int channels = 1, float minimumHz = 50f, float maximumHz = 4000f)
         {
@@ -738,7 +786,7 @@ namespace WallstopStudios.DxAudio
 
             int evalMaxLag = Math.Min(halfFrames, maxLag + 1);
             int windowFrames = Math.Min(frameCount - evalMaxLag, Math.Max(evalMaxLag, 2048));
-            if (windowFrames <= 0)
+            if (windowFrames <= 0 || MaximumPitchComparisons < (long)evalMaxLag * windowFrames * channels)
             {
                 pitchHz = 0f;
                 return false;
@@ -760,7 +808,7 @@ namespace WallstopStudios.DxAudio
                     int secondBase = offset + ((startFrame + frame + lag) * channels);
                     for (int channel = 0; channel < channels; ++channel)
                     {
-                        double delta = samples[firstBase + channel] - samples[secondBase + channel];
+                        double delta = (double)samples[firstBase + channel] - samples[secondBase + channel];
                         diffSum += delta * delta;
                     }
                 }
@@ -811,9 +859,9 @@ namespace WallstopStudios.DxAudio
                 }
             }
 
-            // Parabolic interpolation on the raw difference function removes the cumulative-mean bias at short lags.
+            // Parabolic interpolation on raw diff removes cumulative-mean bias; skip exact zero minima to preserve integer periods.
             double refinedLag = bestLag;
-            if (1 < bestLag && bestLag < evalMaxLag)
+            if (1 < bestLag && bestLag < evalMaxLag && 0d < diff[bestLag])
             {
                 double left = diff[bestLag - 1];
                 double center = diff[bestLag];
@@ -940,7 +988,10 @@ namespace WallstopStudios.DxAudio
 
             int stepCount = frameCount - 1;
             double[] steps = new double[stepCount];
-            AudioLoopSeam worst = default;
+            double worstSeamStep = 0d;
+            double worstPercentile99 = 0d;
+            double worstMaxStep = 0d;
+            double worstRatio = 0d;
             bool hasWorst = false;
 
             for (int channel = 0; channel < channels; ++channel)
@@ -967,21 +1018,23 @@ namespace WallstopStudios.DxAudio
                 Array.Sort(steps);
                 double percentile99 = LinearPercentile(steps, 0.99d);
                 double ratio = 0d < percentile99 ? seamStep / percentile99 : (0d < seamStep ? double.PositiveInfinity : 0d);
-                AudioLoopSeam candidate = new((float)seamStep, (float)percentile99, (float)maxStep, (float)ratio);
 
                 if (
                     !hasWorst
-                    || worst.Ratio < candidate.Ratio
-                    || (worst.Ratio.Equals(candidate.Ratio) && worst.SeamStep < candidate.SeamStep)
-                    || (worst.Ratio.Equals(candidate.Ratio) && worst.SeamStep.Equals(candidate.SeamStep) && worst.MaxOrdinaryStep < candidate.MaxOrdinaryStep)
+                    || worstRatio < ratio
+                    || (worstRatio.Equals(ratio) && worstSeamStep < seamStep)
+                    || (worstRatio.Equals(ratio) && worstSeamStep.Equals(seamStep) && worstMaxStep < maxStep)
                 )
                 {
-                    worst = candidate;
+                    worstSeamStep = seamStep;
+                    worstPercentile99 = percentile99;
+                    worstMaxStep = maxStep;
+                    worstRatio = ratio;
                     hasWorst = true;
                 }
             }
 
-            seam = worst;
+            seam = new AudioLoopSeam((float)worstSeamStep, (float)worstPercentile99, (float)worstMaxStep, (float)worstRatio);
             return true;
         }
 
