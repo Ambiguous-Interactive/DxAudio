@@ -105,6 +105,13 @@ namespace WallstopStudios.DxAudio
         private int _historyPosition;
         private double _phase;
 
+        public DspPolyBlepOscillator()
+        {
+            RegisterParameter("frequencyHz", () => _frequencyHz, value => FrequencyHz = value);
+            RegisterParameter("pulseWidth", () => _pulseWidth, value => PulseWidth = value);
+            RegisterParameter("gain", () => _gain, value => Gain = value);
+        }
+
         private static double EvaluateWaveform(DspWaveform waveform, double phase, double dt, double pulseWidth, double pulseDc, double pulseNorm)
         {
             switch (waveform)

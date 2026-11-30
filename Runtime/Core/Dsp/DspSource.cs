@@ -1,5 +1,7 @@
 namespace WallstopStudios.DxAudio
 {
+    using System;
+
     /// <summary>One signal generator: produces samples in place with no audio input.</summary>
     /// <remarks>
     /// Mirrors <see cref="DspEffect"/> so effects and sources share the same preparation, layout, and reset rules.
@@ -26,6 +28,12 @@ namespace WallstopStudios.DxAudio
         public ulong Seed => _seed;
 
         private ulong _seed;
+        private DspParameterTable _parameters;
+
+        protected DspSource()
+        {
+            RegisterWriteOnlyParameter("trigger", HandleDefaultTrigger);
+        }
 
         /// <summary>Reserves whatever storage the source needs before it renders audio.</summary>
         /// <returns><see langword="false"/> when any layout dimension is not positive.</returns>
@@ -66,10 +74,66 @@ namespace WallstopStudios.DxAudio
             OnSeedChanged(seed);
         }
 
+        /// <summary>Whether this source recognizes <paramref name="parameterKey"/> for parameter updates.</summary>
+        public virtual bool SupportsParameter(string parameterKey)
+        {
+            if (string.IsNullOrWhiteSpace(parameterKey))
+            {
+                return false;
+            }
+
+            return (_parameters != null && _parameters.Contains(parameterKey)) || TryGetParameter(parameterKey, out _);
+        }
+
+        /// <summary>Updates one named scalar parameter or fires a <c>trigger</c> event without allocating.</summary>
+        /// <returns><see langword="false"/> when <paramref name="parameterKey"/> is unrecognized or <paramref name="value"/> is non-finite.</returns>
+        public virtual bool TrySetParameter(string parameterKey, float value)
+        {
+            return _parameters != null && _parameters.TrySet(parameterKey, value);
+        }
+
+        /// <summary>Reads one named scalar parameter without allocating.</summary>
+        /// <returns><see langword="false"/> when <paramref name="parameterKey"/> is unrecognized or write-only.</returns>
+        public virtual bool TryGetParameter(string parameterKey, out float value)
+        {
+            if (_parameters != null && _parameters.TryGet(parameterKey, out value))
+            {
+                return true;
+            }
+
+            value = 0f;
+            return false;
+        }
+
+        /// <summary>Registers a readable and writable scalar parameter key once during construction.</summary>
+        protected void RegisterParameter(string parameterKey, Func<float> getter, Action<float> setter)
+        {
+            if (_parameters == null)
+            {
+                _parameters = new DspParameterTable();
+            }
+
+            _parameters.Register(parameterKey, getter, setter);
+        }
+
+        /// <summary>Registers a write-only parameter key (such as an edge trigger) once during construction.</summary>
+        protected void RegisterWriteOnlyParameter(string parameterKey, Action<float> setter)
+        {
+            RegisterParameter(parameterKey, null, setter);
+        }
+
         /// <summary>Reserves the source's own storage for a layout that <see cref="TryPrepare"/> already accepted.</summary>
         protected abstract void PrepareCore(int sampleRate, int maxBlockSize, int channels);
 
         /// <summary>Notifies a subclass that <see cref="Seed"/> changed so it can re-seed its generator.</summary>
         protected virtual void OnSeedChanged(ulong seed) { }
+
+        private void HandleDefaultTrigger(float value)
+        {
+            if (0f < value)
+            {
+                Trigger(0);
+            }
+        }
     }
 }

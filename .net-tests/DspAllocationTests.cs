@@ -313,5 +313,134 @@ namespace WallstopStudios.DxAudio.Tests
             Assert.That(reprepareOk, Is.True);
             Assert.That(reprepareAllocated, Is.Zero, $"re-preparing with unchanged layout allocated {reprepareAllocated} bytes");
         }
+
+        [Test]
+        public void OfflineRendererAllocatesNothingDuringRenderAndReset()
+        {
+            const int TotalFrames = 2_048;
+
+            DspGraph graph = new();
+            DspResonatorBank resonator = new()
+            {
+                RatioSet = DspResonatorRatioSet.Metal,
+                ModeCount = 8,
+                BaseFrequencyHz = 240f,
+                DecaySeconds = 0.35f,
+                Excitation = DspResonatorExcitation.NoiseBurst,
+            };
+            DspNoise noise = new() { Color = DspNoiseColor.Pink, Gain = 0.2f };
+            DspPolyBlepOscillator oscillator = new()
+            {
+                Waveform = DspWaveform.Saw,
+                FrequencyHz = 220f,
+                Gain = 0.2f,
+            };
+            Assert.That(graph.TryAddSource(resonator, "hit", out int hitNode), Is.True);
+            Assert.That(graph.TryAddSource(noise, "bed", out int noiseNode), Is.True);
+            Assert.That(graph.TryAddSource(oscillator, "osc", out int oscNode), Is.True);
+            DspChain filterChain = new();
+            filterChain.Add(new DspFilter { Mode = DspFilterMode.LowPass, FrequencyHz = 1_200f });
+            Assert.That(graph.TryAddNode(filterChain, "filter", out int filterNode), Is.True);
+            Assert.That(graph.TryAddEdge(hitNode, filterNode), Is.True);
+            Assert.That(graph.TryAddEdge(noiseNode, filterNode), Is.True);
+            Assert.That(graph.TryAddEdge(oscNode, filterNode), Is.True);
+
+            DspRenderer renderer = new();
+            Assert.That(renderer.TryPrepare(graph, SampleRate, BlockFrames, Channels, 42UL, TotalFrames), Is.True);
+            Assert.That(renderer.TryScheduleParameter(0L, "hit", "trigger", 0.9f), Is.True);
+            Assert.That(renderer.TryScheduleParameter(37L, "filter", "frequencyHz", 4_200f), Is.True);
+            Assert.That(renderer.TryScheduleParameter(513L, "osc", "frequencyHz", 440f), Is.True);
+            Assert.That(renderer.TryScheduleParameter(1_025L, "bed", "gain", 0.05f), Is.True);
+
+            float[] chunk = new float[113 * Channels];
+
+            // Warm up full render + reset passes before measuring.
+            for (int warmup = 0; warmup < 8; ++warmup)
+            {
+                renderer.Reset();
+                while (!renderer.IsComplete)
+                {
+                    int wrote = renderer.Render(113, chunk, 0);
+                    Assert.That(0 < wrote, Is.True, "warmup Render must make progress");
+                }
+            }
+
+            GC.Collect(2, GCCollectionMode.Forced, blocking: true);
+            GC.WaitForPendingFinalizers();
+            GC.Collect(2, GCCollectionMode.Forced, blocking: true);
+
+            long before = GC.GetAllocatedBytesForCurrentThread();
+            long renderedTotal = 0L;
+            bool stalled = false;
+            for (int pass = 0; pass < 128 && !stalled; ++pass)
+            {
+                renderer.Reset();
+                while (!renderer.IsComplete)
+                {
+                    int wrote = renderer.Render(113, chunk, 0);
+                    if (wrote <= 0)
+                    {
+                        stalled = true;
+                        break;
+                    }
+
+                    renderedTotal += wrote;
+                }
+            }
+
+            long allocated = GC.GetAllocatedBytesForCurrentThread() - before;
+
+            long controlBefore = GC.GetAllocatedBytesForCurrentThread();
+            GC.KeepAlive(new byte[32]);
+            long control = GC.GetAllocatedBytesForCurrentThread() - controlBefore;
+
+            Assert.That(stalled, Is.False, "measured Render stalled before completion");
+            Assert.That(renderedTotal, Is.EqualTo(128L * TotalFrames));
+            Assert.That(control, Is.GreaterThanOrEqualTo(32L), "the allocation probe must detect a planted array");
+            Assert.That(allocated, Is.Zero, $"128 full render-and-reset passes allocated {allocated} bytes");
+
+            // Also verify the 5-argument external-input Render overload allocates nothing once prepared.
+            DspGraph inputGraph = new();
+            DspChain inputChain = new();
+            inputChain.Add(new DspFilter { Mode = DspFilterMode.LowPass, FrequencyHz = 1_000f });
+            Assert.That(inputGraph.TryAddNode(inputChain, "in", out int inNode), Is.True);
+            DspRenderer inputRenderer = new();
+            Assert.That(inputRenderer.TryPrepare(inputGraph, inNode, inNode, SampleRate, BlockFrames, Channels, 9UL, TotalFrames, out _), Is.True);
+            Assert.That(inputRenderer.TryScheduleParameter(200L, "in", "frequencyHz", 4_000f), Is.True);
+            float[] sourceChunk = new float[113 * Channels];
+            for (int warmup = 0; warmup < 8; ++warmup)
+            {
+                inputRenderer.Reset();
+                while (!inputRenderer.IsComplete)
+                {
+                    int wrote = inputRenderer.Render(113, sourceChunk, 0, chunk, 0);
+                    Assert.That(0 < wrote, Is.True, "warmup external-input Render must make progress");
+                }
+            }
+
+            long inputBefore = GC.GetAllocatedBytesForCurrentThread();
+            long inputRenderedTotal = 0L;
+            bool inputStalled = false;
+            for (int pass = 0; pass < 128 && !inputStalled; ++pass)
+            {
+                inputRenderer.Reset();
+                while (!inputRenderer.IsComplete)
+                {
+                    int wrote = inputRenderer.Render(113, sourceChunk, 0, chunk, 0);
+                    if (wrote <= 0)
+                    {
+                        inputStalled = true;
+                        break;
+                    }
+
+                    inputRenderedTotal += wrote;
+                }
+            }
+
+            long inputAllocated = GC.GetAllocatedBytesForCurrentThread() - inputBefore;
+            Assert.That(inputStalled, Is.False, "measured external-input Render stalled before completion");
+            Assert.That(inputRenderedTotal, Is.EqualTo(128L * TotalFrames));
+            Assert.That(inputAllocated, Is.Zero, $"128 external-input render-and-reset passes allocated {inputAllocated} bytes");
+        }
     }
 }

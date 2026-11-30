@@ -1,5 +1,7 @@
 namespace WallstopStudios.DxAudio
 {
+    using System;
+
     /// <summary>One stage of a signal chain: samples in, shaped samples out.</summary>
     /// <remarks>
     /// Buffers are interleaved, so a stereo block reads left, right, left, right. Effects shape the buffer in
@@ -26,6 +28,8 @@ namespace WallstopStudios.DxAudio
         /// A diagnostic reading, taken from the main thread. An effect that does not turn a signal down answers zero.
         /// </remarks>
         public virtual float GainReductionDecibels => 0f;
+
+        private DspParameterTable _parameters;
 
         /// <summary>Reserves whatever the effect needs before it processes audio.</summary>
         /// <remarks>
@@ -56,6 +60,54 @@ namespace WallstopStudios.DxAudio
 
         /// <summary>Clears delay lines, envelopes and holds, so a reused voice starts silent.</summary>
         public virtual void Reset() { }
+
+        /// <summary>Whether this effect recognizes <paramref name="parameterKey"/> for parameter updates.</summary>
+        public virtual bool SupportsParameter(string parameterKey)
+        {
+            if (string.IsNullOrWhiteSpace(parameterKey))
+            {
+                return false;
+            }
+
+            return (_parameters != null && _parameters.Contains(parameterKey)) || TryGetParameter(parameterKey, out _);
+        }
+
+        /// <summary>Updates one named scalar parameter without allocating.</summary>
+        /// <returns><see langword="false"/> when <paramref name="parameterKey"/> is unrecognized or <paramref name="value"/> is non-finite.</returns>
+        public virtual bool TrySetParameter(string parameterKey, float value)
+        {
+            return _parameters != null && _parameters.TrySet(parameterKey, value);
+        }
+
+        /// <summary>Reads one named scalar parameter without allocating.</summary>
+        /// <returns><see langword="false"/> when <paramref name="parameterKey"/> is unrecognized.</returns>
+        public virtual bool TryGetParameter(string parameterKey, out float value)
+        {
+            if (_parameters != null && _parameters.TryGet(parameterKey, out value))
+            {
+                return true;
+            }
+
+            value = 0f;
+            return false;
+        }
+
+        /// <summary>Registers a readable and writable scalar parameter key once during construction.</summary>
+        protected void RegisterParameter(string parameterKey, Func<float> getter, Action<float> setter)
+        {
+            if (_parameters == null)
+            {
+                _parameters = new DspParameterTable();
+            }
+
+            _parameters.Register(parameterKey, getter, setter);
+        }
+
+        /// <summary>Registers a write-only parameter key once during construction.</summary>
+        protected void RegisterWriteOnlyParameter(string parameterKey, Action<float> setter)
+        {
+            RegisterParameter(parameterKey, null, setter);
+        }
 
         /// <summary>Reserves the stage's own storage for a layout that <see cref="TryPrepare"/> already accepted.</summary>
         /// <remarks>

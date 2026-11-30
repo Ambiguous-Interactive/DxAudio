@@ -50,6 +50,7 @@ namespace WallstopStudios.DxAudio
         public DspNoise()
         {
             _rng = new SfxXoshiro256StarStar(0UL);
+            RegisterParameter("gain", () => _gain, value => Gain = value);
         }
 
         public override void Process(float[] buffer, int offset, int count, int channels)

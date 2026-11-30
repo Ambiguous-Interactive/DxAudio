@@ -79,6 +79,12 @@ namespace WallstopStudios.DxAudio
         private bool _completedThisBlock;
         private int _completionSampleOffset = -1;
 
+        public DspAdEnvelope()
+        {
+            RegisterParameter("attackSeconds", () => _attackSeconds, value => AttackSeconds = value);
+            RegisterParameter("decaySeconds", () => _decaySeconds, value => DecaySeconds = value);
+        }
+
         /// <summary>Updates the block-level gate state, triggering on a rising edge.</summary>
         public void SetGate(bool isHigh)
         {

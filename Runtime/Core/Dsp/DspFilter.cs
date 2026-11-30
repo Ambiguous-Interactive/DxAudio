@@ -135,6 +135,9 @@ namespace WallstopStudios.DxAudio
             _smoothingCoefficient = 1f;
             _integratorOne = Array.Empty<float>();
             _integratorTwo = Array.Empty<float>();
+            RegisterParameter("frequencyHz", () => _frequencyHz, value => FrequencyHz = value);
+            RegisterParameter("quality", () => _quality, value => Quality = value);
+            RegisterParameter("peakDecibels", () => _peakDecibels, value => PeakDecibels = value);
         }
 
         private static float Shape(DspFilterMode mode, float input, float band, float low, float damping, float peakGain)

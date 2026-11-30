@@ -204,6 +204,13 @@ namespace WallstopStudios.DxAudio
         public DspResonatorBank()
         {
             _rng = new SfxXoshiro256StarStar(0UL);
+            RegisterParameter("baseFrequencyHz", () => _baseFrequencyHz, value => BaseFrequencyHz = value);
+            RegisterParameter("decaySeconds", () => _decaySeconds, value => DecaySeconds = value);
+            RegisterParameter("brightnessTilt", () => _brightnessTilt, value => BrightnessTilt = value);
+            RegisterParameter("dampingSpread", () => _dampingSpread, value => DampingSpread = value);
+            RegisterParameter("excitationDurationSeconds", () => _excitationDurationSeconds, value => ExcitationDurationSeconds = value);
+            RegisterParameter("velocity", () => _velocity, value => Velocity = value);
+            RegisterWriteOnlyParameter("trigger", HandleTriggerParameter);
         }
 
         /// <summary>Installs custom positive partial ratios (1 to 16) and overrides <see cref="RatioSet"/>.</summary>
@@ -406,6 +413,14 @@ namespace WallstopStudios.DxAudio
         protected override void OnSeedChanged(ulong seed)
         {
             _rng.Reset(seed);
+        }
+
+        private void HandleTriggerParameter(float value)
+        {
+            if (0f < value)
+            {
+                Trigger(0, value);
+            }
         }
 
         private void StartStrike(float velocity)
