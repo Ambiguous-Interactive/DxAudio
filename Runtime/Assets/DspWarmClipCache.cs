@@ -6,14 +6,19 @@ namespace WallstopStudios.DxAudio
 
     /// <summary>
     /// Byte-budgeted LRU cache of warm-up rendered <see cref="AudioClip"/> instances keyed by <see cref="SfxRenderRecipe"/>
-    /// content. Cache hits allocate nothing so warmed synthetic cues keep <see cref="SfxPlayer.Play(SfxCue)"/> allocation-free.
+    /// content. Cache hits and repeated invalid-recipe lookups allocate nothing so warmed synthetic cues keep
+    /// <see cref="SfxPlayer.Play(SfxCue)"/> allocation-free.
     /// </summary>
     public sealed class DspWarmClipCache
     {
         /// <summary>Default byte budget for cached synthetic clips (64 MiB).</summary>
         public const long DefaultBudgetBytes = DspWarmCache<int, object>.DefaultBudgetBytes;
 
-        /// <summary>Maximum PCM bytes retained before least-recently-used clips are evicted and destroyed.</summary>
+        private const int MaximumFailedEntries = 256;
+
+        private static readonly Action<AudioClip> DestroyClipAction = DestroyClip;
+
+        /// <summary>Maximum PCM bytes retained before least-recently-used clips are evicted.</summary>
         public long BudgetBytes => _cache.BudgetBytes;
 
         /// <summary>Total PCM bytes currently retained across cached clips.</summary>
@@ -25,11 +30,19 @@ namespace WallstopStudios.DxAudio
         /// <summary>Total clips evicted due to budget pressure over this cache's lifetime.</summary>
         public int EvictionCount => _cache.EvictionCount;
 
+        /// <summary>Number of evicted clips deferred from destruction because an active voice still references them.</summary>
+        public int RetiredCount => _retiredClips.Count;
+
         private readonly DspWarmCache<RecipeKey, AudioClip> _cache;
+        private readonly Dictionary<RecipeKey, string> _failedErrors = new();
+        private readonly List<AudioClip> _retiredClips = new();
+        private readonly Action<AudioClip> _onEvict;
+        private Func<AudioClip, bool> _isClipInUse;
 
         public DspWarmClipCache(long budgetBytes = DefaultBudgetBytes)
         {
             _cache = new DspWarmCache<RecipeKey, AudioClip>(budgetBytes);
+            _onEvict = HandleEvictedClip;
         }
 
         private static void DestroyClip(AudioClip clip)
@@ -52,7 +65,14 @@ namespace WallstopStudios.DxAudio
         /// <summary>Updates <see cref="BudgetBytes"/> and evicts least-recently-used clips above the new budget.</summary>
         public void SetBudgetBytes(long budgetBytes)
         {
-            _cache.SetBudgetBytes(budgetBytes, DestroyClip);
+            long previous = _cache.BudgetBytes;
+            _cache.SetBudgetBytes(budgetBytes, _onEvict);
+            if (previous < _cache.BudgetBytes)
+            {
+                _failedErrors.Clear();
+            }
+
+            FlushRetiredClips();
         }
 
         /// <summary>Looks up a previously rendered clip for <paramref name="recipe"/> without allocating.</summary>
@@ -106,27 +126,42 @@ namespace WallstopStudios.DxAudio
                 return false;
             }
 
+            RecipeKey lookupKey = RecipeKey.ForLookup(recipe);
+            if (_failedErrors.TryGetValue(lookupKey, out string cachedError))
+            {
+                clip = null;
+                error = cachedError;
+                return false;
+            }
+
+            FlushRetiredClips();
+
             long estimatedBytes = recipe.EstimatedPcmBytes;
             if (_cache.BudgetBytes < estimatedBytes)
             {
+                string budgetError = $"Rendered clip ({estimatedBytes} B) exceeds the warm clip cache budget ({_cache.BudgetBytes} B).";
+                RecordFailure(recipe, budgetError);
                 clip = null;
-                error = $"Rendered clip ({estimatedBytes} B) exceeds the warm clip cache budget ({_cache.BudgetBytes} B).";
+                error = budgetError;
                 return false;
             }
 
             if (!DspClipSink.TryRender(recipe, out AudioClip rendered, out string renderError))
             {
+                RecordFailure(recipe, renderError);
                 clip = null;
                 error = renderError;
                 return false;
             }
 
             RecipeKey storedKey = RecipeKey.CreateStored(recipe);
-            if (!_cache.TryPut(in storedKey, rendered, estimatedBytes, DestroyClip))
+            if (!_cache.TryPut(in storedKey, rendered, estimatedBytes, _onEvict))
             {
                 DestroyClip(rendered);
+                const string CacheRejectedError = "Warm clip cache rejected the rendered clip.";
+                RecordFailure(recipe, CacheRejectedError);
                 clip = null;
-                error = "Warm clip cache rejected the rendered clip.";
+                error = CacheRejectedError;
                 return false;
             }
 
@@ -141,10 +176,83 @@ namespace WallstopStudios.DxAudio
             return TryGetOrRender(recipe, out _, out _);
         }
 
-        /// <summary>Destroys and removes every cached clip from this cache.</summary>
+        /// <summary>Destroys any evicted clips that are no longer referenced by a live voice without allocating.</summary>
+        public void FlushRetiredClips()
+        {
+            for (int index = _retiredClips.Count - 1; 0 <= index; --index)
+            {
+                AudioClip retired = _retiredClips[index];
+                if (retired == null)
+                {
+                    RemoveRetiredAtSwapBack(index);
+                    continue;
+                }
+
+                if (_isClipInUse != null && _isClipInUse(retired))
+                {
+                    continue;
+                }
+
+                RemoveRetiredAtSwapBack(index);
+                DestroyClip(retired);
+            }
+        }
+
+        /// <summary>Destroys and removes every cached and retired clip from this cache.</summary>
         public void Clear()
         {
-            _cache.Clear(DestroyClip);
+            _cache.Clear(DestroyClipAction);
+            for (int index = 0; index < _retiredClips.Count; ++index)
+            {
+                DestroyClip(_retiredClips[index]);
+            }
+
+            _retiredClips.Clear();
+            _failedErrors.Clear();
+        }
+
+        internal void SetClipInUsePredicate(Func<AudioClip, bool> predicate)
+        {
+            _isClipInUse = predicate;
+        }
+
+        private void HandleEvictedClip(AudioClip clip)
+        {
+            if (clip == null)
+            {
+                return;
+            }
+
+            if (_isClipInUse != null && _isClipInUse(clip))
+            {
+                _retiredClips.Add(clip);
+                return;
+            }
+
+            DestroyClip(clip);
+        }
+
+        private void RemoveRetiredAtSwapBack(int index)
+        {
+            int last = _retiredClips.Count - 1;
+            if (index < last)
+            {
+                _retiredClips[index] = _retiredClips[last];
+            }
+
+            _retiredClips.RemoveAt(last);
+        }
+
+        private void RecordFailure(SfxRenderRecipe recipe, string error)
+        {
+            if (_failedErrors.Count < MaximumFailedEntries)
+            {
+                RecipeKey storedKey = RecipeKey.CreateStored(recipe);
+                _failedErrors[storedKey] = error;
+            }
+
+            string graphName = recipe.Graph != null && !string.IsNullOrWhiteSpace(recipe.Graph.name) ? recipe.Graph.name : "unnamed graph";
+            Debug.LogWarning($"DxAudio failed to render synthetic take from '{graphName}': {error}");
         }
 
         private readonly struct RecipeKey : IEquatable<RecipeKey>

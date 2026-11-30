@@ -402,11 +402,12 @@ namespace WallstopStudios.DxAudio
                 }
             }
 
+            string origin = 0 <= input ? "the input" : "a root";
             for (int index = 0; index < _nodes.Count; ++index)
             {
                 if (!reached[index] || !reaches[index])
                 {
-                    report(index, -1, $"The node \"{_nodes[index].Name}\" is off the path from the input to the output, so it would never run.");
+                    report(index, -1, $"The node \"{_nodes[index].Name}\" is off the path from {origin} to the output, so it would never run.");
                 }
             }
         }

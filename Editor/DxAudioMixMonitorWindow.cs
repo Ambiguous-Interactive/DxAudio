@@ -144,6 +144,21 @@ namespace WallstopStudios.DxAudio.Editor
                     string trackName = string.IsNullOrWhiteSpace(current.name) ? current.Context : current.name;
                     return DxAudioAudioCapabilities.FormatUnsupportedPerBlockDspMessage("Track", trackName);
                 }
+
+                MusicLibrary musicLibrary = music.Library;
+                if (musicLibrary != null)
+                {
+                    IReadOnlyList<MusicTrack> tracks = musicLibrary.Tracks;
+                    for (int index = 0; index < tracks.Count; ++index)
+                    {
+                        MusicTrack track = tracks[index];
+                        if (track != null && (track.Chain != null || track.Graph != null))
+                        {
+                            string trackName = string.IsNullOrWhiteSpace(track.name) ? track.Context : track.name;
+                            return DxAudioAudioCapabilities.FormatUnsupportedPerBlockDspMessage("Track", trackName);
+                        }
+                    }
+                }
             }
 
             if (masterBus != null && masterBus.Chain != null)

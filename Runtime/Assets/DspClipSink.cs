@@ -149,6 +149,16 @@ namespace WallstopStudios.DxAudio
                 return false;
             }
 
+            if (!recipe.IsEnabled)
+            {
+                renderer = null;
+                frameCount = 0;
+                channels = 0;
+                sampleRate = 0;
+                error = "Render recipe is disabled.";
+                return false;
+            }
+
             if (recipe.Graph == null)
             {
                 renderer = null;

@@ -44,11 +44,11 @@ namespace WallstopStudios.DxAudio
             _brightness = new LegacyRandom(seed ^ 0x3BE9C9);
         }
 
-        internal void Warm(SfxCue cue)
+        internal bool Warm(SfxCue cue)
         {
             if (cue == null)
             {
-                return;
+                return false;
             }
 
             IReadOnlyList<SfxVariant> variants = cue.Variants;
@@ -58,14 +58,30 @@ namespace WallstopStudios.DxAudio
                 BagFor(cue).Reserve(variantCount);
             }
 
+            bool allReady = true;
             for (int index = 0; index < variantCount; ++index)
             {
                 SfxVariant variant = variants[index];
-                if (variant != null && variant.Clip == null && variant.HasRecipe && variant.Recipe.CanRender)
+                if (variant != null && variant.Clip == null && variant.HasRecipe)
                 {
-                    _ = _warmClips.Warm(variant.Recipe);
+                    if (!variant.Recipe.CanRender || !_warmClips.Warm(variant.Recipe))
+                    {
+                        allReady = false;
+                    }
                 }
             }
+
+            return allReady;
+        }
+
+        internal void SetClipInUsePredicate(Func<AudioClip, bool> predicate)
+        {
+            _warmClips.SetClipInUsePredicate(predicate);
+        }
+
+        internal void FlushRetiredWarmClips()
+        {
+            _warmClips.FlushRetiredClips();
         }
 
         internal void ClearWarmClips()

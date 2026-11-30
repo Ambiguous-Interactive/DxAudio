@@ -284,6 +284,7 @@ namespace WallstopStudios.DxAudio.Editor
             }
 
             Stop();
+            ReleaseWarmClips();
             _asset = asset is DspChainAsset or DspGraphAsset or SfxCue ? asset : null;
             _bypassedGraphNodes.Clear();
             _graphSoloToggle = null;
@@ -467,9 +468,6 @@ namespace WallstopStudios.DxAudio.Editor
                 Object.DestroyImmediate(_tone);
             }
 
-            _resolver.ClearWarmClips();
-            _compareResolver.ClearWarmClips();
-
             if (_enabledSceneAudio != null)
             {
                 _enabledSceneAudio.audioPlay = false;
@@ -503,7 +501,7 @@ namespace WallstopStudios.DxAudio.Editor
 
         private void Subscribe()
         {
-            AssemblyReloadEvents.beforeAssemblyReload += Stop;
+            AssemblyReloadEvents.beforeAssemblyReload += OnBeforeAssemblyReload;
             EditorApplication.playModeStateChanged += ModeChanged;
             EditorApplication.projectChanged += QueueRecheck;
             Undo.undoRedoPerformed += QueueRecheck;
@@ -512,17 +510,36 @@ namespace WallstopStudios.DxAudio.Editor
 
         private void Unsubscribe()
         {
-            AssemblyReloadEvents.beforeAssemblyReload -= Stop;
+            AssemblyReloadEvents.beforeAssemblyReload -= OnBeforeAssemblyReload;
             EditorApplication.playModeStateChanged -= ModeChanged;
             EditorApplication.projectChanged -= QueueRecheck;
             Undo.undoRedoPerformed -= QueueRecheck;
             AudioSettings.OnAudioConfigurationChanged -= DeviceChanged;
             Stop();
+            ReleaseWarmClips();
+        }
+
+        private void OnBeforeAssemblyReload()
+        {
+            Stop();
+            ReleaseWarmClips();
+        }
+
+        private void ReleaseWarmClips()
+        {
+            _resolver.ClearWarmClips();
+            _compareResolver.ClearWarmClips();
+            _lastClip = null;
+            _shownClip = null;
         }
 
         private void ModeChanged(PlayModeStateChange change)
         {
             Stop();
+            if (change == PlayModeStateChange.ExitingEditMode || change == PlayModeStateChange.ExitingPlayMode)
+            {
+                ReleaseWarmClips();
+            }
         }
 
         private void DeviceChanged(bool deviceWasChanged)
@@ -1014,6 +1031,7 @@ namespace WallstopStudios.DxAudio.Editor
 
             private readonly AudioClip[] _clips;
             private readonly float[] _trims;
+            private readonly int[] _recipeHashes;
             private readonly bool _loop;
 
             internal Comparison(SfxCue cue)
@@ -1025,6 +1043,7 @@ namespace WallstopStudios.DxAudio.Editor
                 _loop = cue.IsLooping;
                 _clips = new AudioClip[cue.Variants.Count];
                 _trims = new float[_clips.Length];
+                _recipeHashes = new int[_clips.Length];
                 Gains = new float[cue.PlayableVariantCount];
                 int playable = 0;
                 for (int index = 0; index < _clips.Length; ++index)
@@ -1032,11 +1051,39 @@ namespace WallstopStudios.DxAudio.Editor
                     SfxVariant take = cue.Variants[index];
                     _clips[index] = take?.Clip;
                     _trims[index] = take?.StartTimeSeconds ?? 0f;
+                    _recipeHashes[index] = RecipeHash(take?.Recipe);
                     if (take != null && take.IsPlayable)
                     {
                         Gains[playable++] = take.Gain;
                     }
                 }
+            }
+
+            private static int RecipeHash(SfxRenderRecipe recipe)
+            {
+                if (recipe == null || !recipe.IsConfigured)
+                {
+                    return 0;
+                }
+
+                HashCode hash = new();
+                hash.Add(recipe.IsEnabled);
+                hash.Add(recipe.Graph != null ? recipe.Graph.GetInstanceID() : 0);
+                hash.Add(recipe.Graph != null ? EditorUtility.GetDirtyCount(recipe.Graph) : 0);
+                hash.Add(recipe.Seed);
+                hash.Add(recipe.LengthSeconds);
+                hash.Add(recipe.ResolvedSampleRate);
+                hash.Add(recipe.ResolvedChannels);
+                hash.Add(recipe.AttenuationDecibels);
+                IReadOnlyList<SfxRenderKnob> knobs = recipe.Knobs;
+                int count = knobs != null ? knobs.Count : 0;
+                hash.Add(count);
+                for (int index = 0; index < count; ++index)
+                {
+                    hash.Add(knobs[index]);
+                }
+
+                return hash.ToHashCode();
             }
 
             internal bool Matches(SfxCue cue)
@@ -1049,7 +1096,7 @@ namespace WallstopStudios.DxAudio.Editor
                 for (int index = 0; index < _clips.Length; ++index)
                 {
                     SfxVariant take = cue.Variants[index];
-                    if (_clips[index] != take?.Clip || !_trims[index].Equals(take?.StartTimeSeconds ?? 0f))
+                    if (_clips[index] != take?.Clip || !_trims[index].Equals(take?.StartTimeSeconds ?? 0f) || _recipeHashes[index] != RecipeHash(take?.Recipe))
                     {
                         return false;
                     }

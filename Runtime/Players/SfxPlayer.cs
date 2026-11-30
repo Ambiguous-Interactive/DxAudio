@@ -211,6 +211,9 @@ namespace WallstopStudios.DxAudio
         /// <summary>Number of rendered synthetic clips currently cached by this player.</summary>
         public int WarmClipCacheCount => _playback.WarmClips.Count;
 
+        /// <summary>Number of evicted synthetic clips deferred from destruction while a live voice plays them.</summary>
+        public int WarmClipCacheRetiredCount => _playback.WarmClips.RetiredCount;
+
         private float EffectiveVolume =>
 #if UNITY_EDITOR
             _volume * _auditionGain;
@@ -262,6 +265,7 @@ namespace WallstopStudios.DxAudio
         private int _droppedLoopLimit;
         private int _droppedWrongPlayMethod;
         private bool _subscribedLibraryUnload;
+        private Func<AudioClip, bool> _clipInUsePredicate;
 
         private static void DestroyVoice(GameObject voice)
         {
@@ -349,15 +353,20 @@ namespace WallstopStudios.DxAudio
                 voice.loop = false;
             }
 
+            if (0 < _playback.WarmClips.RetiredCount)
+            {
+                _playback.FlushRetiredWarmClips();
+            }
+
             return true;
         }
 
-        /// <summary>Prepares shuffle storage and effects for a reference cue before it plays.</summary>
+        /// <summary>Prepares shuffle storage, synthetic clips, and effects for a reference cue before it plays.</summary>
         /// <remarks>
         /// The pool prepares every cue its library lists. Call this for cues held by reference to move their first-use
         /// preparation out of the play call.
         /// </remarks>
-        /// <returns><see langword="false" /> when the player has no voices to prepare.</returns>
+        /// <returns><see langword="false" /> when the player has no voices to prepare or a synthetic take fails to render.</returns>
         public bool Warm(SfxCue cue)
         {
             if (cue == null || _voices.Length == 0)
@@ -365,7 +374,7 @@ namespace WallstopStudios.DxAudio
                 return false;
             }
 
-            _playback.Warm(cue);
+            bool warmed = _playback.Warm(cue);
             foreach (AudioFilterHost host in _hosts)
             {
                 if (host != null)
@@ -375,7 +384,7 @@ namespace WallstopStudios.DxAudio
                 }
             }
 
-            return true;
+            return warmed;
         }
 
         /// <summary>Stops every voice, loops included, and forgets every rate limit and take.</summary>
@@ -399,6 +408,10 @@ namespace WallstopStudios.DxAudio
 
             _throttle.Clear();
             _playback.ClearHistory();
+            if (0 < _playback.WarmClips.RetiredCount)
+            {
+                _playback.FlushRetiredWarmClips();
+            }
         }
 
         /// <summary>Releases every hold whose voice or clip is gone, so it stops counting against the limit.</summary>
@@ -533,12 +546,17 @@ namespace WallstopStudios.DxAudio
 
             CueDropped = null;
             DestroyVoices();
+            _playback.SetClipInUsePredicate(null);
             _playback.ClearWarmClips();
         }
 
         private void Update()
         {
             ReclaimLostHolds();
+            if (0 < _playback.WarmClips.RetiredCount)
+            {
+                _playback.FlushRetiredWarmClips();
+            }
         }
 
         private bool TryResolve(string key, out SfxCue cue)
@@ -789,11 +807,36 @@ namespace WallstopStudios.DxAudio
 
         private void EnsureLibraryUnloadSubscription()
         {
+            if (_clipInUsePredicate == null)
+            {
+                _clipInUsePredicate = IsClipBoundToLiveVoice;
+                _playback.SetClipInUsePredicate(_clipInUsePredicate);
+            }
+
             if (!_subscribedLibraryUnload)
             {
                 SfxLibrary.LibraryUnloaded += HandleLibraryUnloaded;
                 _subscribedLibraryUnload = true;
             }
+        }
+
+        private bool IsClipBoundToLiveVoice(AudioClip clip)
+        {
+            if (clip == null)
+            {
+                return false;
+            }
+
+            for (int index = 0; index < _voices.Length; ++index)
+            {
+                AudioSource voice = _voices[index];
+                if (voice != null && voice.clip == clip && (voice.isPlaying || _held[index] || _voicePaused[index]))
+                {
+                    return true;
+                }
+            }
+
+            return false;
         }
 
         private void HandleLibraryUnloaded(SfxLibrary unloaded)

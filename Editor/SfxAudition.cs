@@ -46,10 +46,16 @@ namespace WallstopStudios.DxAudio.Editor
                 clip = ownedSynthetic;
             }
 
-            DestroySyntheticPreviewClip();
+            AudioClip previousSynthetic = _previewSyntheticClip;
             _previewSyntheticClip = ownedSynthetic;
             float startSeconds = cue.IsLooping ? 0f : AudioClipStart.Clamped(clip, variant.StartTimeSeconds);
-            return PlayClip(cue, clip, cue.Volume * variant.Gain, startSeconds);
+            AudioSource source = PlayClip(cue, clip, cue.Volume * variant.Gain, startSeconds);
+            if (previousSynthetic != null && !ReferenceEquals(previousSynthetic, ownedSynthetic))
+            {
+                Object.DestroyImmediate(previousSynthetic);
+            }
+
+            return source;
         }
 
         /// <summary>Stops the preview source, if one exists.</summary>
@@ -84,7 +90,20 @@ namespace WallstopStudios.DxAudio.Editor
 
         internal static AudioSource Play(MusicTrack track)
         {
-            return track == null || track.Clip == null ? null : PlayClip(track, track.Clip, track.VolumeScale, track.StartTimeSeconds);
+            if (track == null || track.Clip == null)
+            {
+                return null;
+            }
+
+            AudioClip previousSynthetic = _previewSyntheticClip;
+            _previewSyntheticClip = null;
+            AudioSource source = PlayClip(track, track.Clip, track.VolumeScale, track.StartTimeSeconds);
+            if (previousSynthetic != null)
+            {
+                Object.DestroyImmediate(previousSynthetic);
+            }
+
+            return source;
         }
 
         internal static void DestroyPreview(Object owner)

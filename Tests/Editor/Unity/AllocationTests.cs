@@ -1,9 +1,11 @@
 namespace WallstopStudios.DxAudio.Tests.Editor
 {
     using System;
+    using System.Text.RegularExpressions;
     using NUnit.Framework;
     using Unity.Profiling;
     using UnityEngine;
+    using UnityEngine.TestTools;
     using WallstopStudios.DxAudio.Editor;
     using Stopwatch = System.Diagnostics.Stopwatch;
 
@@ -931,6 +933,63 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             Assert.That(started, Is.EqualTo(Plays), "Every warmed synthetic Play must succeed.");
             Assert.That(hadClip, Is.True, "Every synthetic Play must assign a rendered AudioClip.");
             Assert.That(allocations, Is.Zero, $"Warmed synthetic Play allocated {allocations} times over {Plays:N0} plays.");
+
+            // Reference cue warmed via SfxPlayer.Warm(cue) and an invalid-recipe cue must also allocate zero on Play.
+            SfxCue referenceCue = made.Track(
+                SfxCue.Create(
+                    new[] { SfxVariant.FromRecipe(new SfxRenderRecipe(graph, seed: 303UL, lengthSeconds: 0.1f, sampleRate: 16_000, channels: 1)) },
+                    minimumIntervalSeconds: 0f
+                )
+            );
+            Assert.That(player.Warm(referenceCue), Is.True);
+            int referenceStarted = 0;
+            void PlayReference()
+            {
+                if (player.Play(referenceCue))
+                {
+                    ++referenceStarted;
+                }
+
+                voice.Stop();
+            }
+
+            Action playReference = PlayReference;
+            for (int warmup = 0; warmup < 16; ++warmup)
+            {
+                playReference();
+            }
+
+            referenceStarted = 0;
+            long refAllocations = AllocationEvents(playReference, Plays);
+            Assert.That(referenceStarted, Is.EqualTo(Plays));
+            Assert.That(refAllocations, Is.Zero, $"Warmed reference synthetic Play allocated {refAllocations} times.");
+
+            SfxCue invalidCue = made.Track(
+                SfxCue.Create(
+                    new[] { SfxVariant.FromRecipe(new SfxRenderRecipe(graph, seed: 404UL, lengthSeconds: 0.1f, knobs: new[] { new SfxRenderKnob("hit", "missingKnob", 1f) })) },
+                    minimumIntervalSeconds: 0f
+                )
+            );
+            LogAssert.Expect(LogType.Warning, new Regex("missingKnob"));
+            Assert.That(player.Warm(invalidCue), Is.False);
+            int invalidStarted = 0;
+            void PlayInvalid()
+            {
+                if (player.Play(invalidCue))
+                {
+                    ++invalidStarted;
+                }
+            }
+
+            Action playInvalid = PlayInvalid;
+            for (int warmup = 0; warmup < 16; ++warmup)
+            {
+                playInvalid();
+            }
+
+            long invalidAllocations = AllocationEvents(playInvalid, Plays);
+            Assert.That(invalidStarted, Is.Zero);
+            Assert.That(invalidAllocations, Is.Zero, $"Playing a failed synthetic cue allocated {invalidAllocations} times.");
         }
 
         [Test]

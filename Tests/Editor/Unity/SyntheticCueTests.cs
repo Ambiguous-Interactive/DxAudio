@@ -5,6 +5,7 @@ namespace WallstopStudios.DxAudio.Tests.Editor
     using NUnit.Framework;
     using UnityEditor;
     using UnityEngine;
+    using UnityEngine.UIElements;
     using WallstopStudios.DxAudio.Editor;
     using static WallstopStudios.DxAudio.Editor.DxAudioValidation;
 
@@ -175,6 +176,78 @@ namespace WallstopStudios.DxAudio.Tests.Editor
         }
 
         [Test]
+        public void DisablingARecipeDisablesSynthesisEvenWhenAGraphIsAssigned()
+        {
+            using MadeObjects made = new();
+            DspGraphAsset graph = CreateImpactGraph(made);
+            SfxVariant variant = SfxVariant.FromRecipe(new SfxRenderRecipe(graph, seed: 4UL, lengthSeconds: 0.2f));
+            SfxCue cue = made.Track(SfxCue.Create(new[] { variant }));
+            Assert.That(variant.HasRecipe, Is.True);
+            Assert.That(variant.IsPlayable, Is.True);
+
+            SerializedObject serialized = new(cue);
+            serialized.FindProperty("_variants").GetArrayElementAtIndex(0).FindPropertyRelative("_recipe").FindPropertyRelative("_enabled").boolValue = false;
+            serialized.ApplyModifiedPropertiesWithoutUndo();
+
+            Assert.That(variant.HasRecipe, Is.False);
+            Assert.That(variant.Recipe.CanRender, Is.False);
+            Assert.That(variant.IsPlayable, Is.False);
+            Assert.That(DspClipSink.TryValidate(variant.Recipe, out string error), Is.False);
+            Assert.That(error, Does.Contain("disabled"));
+        }
+
+        [Test]
+        public void WarmClipCacheEvictsLeastRecentlyUsedAndProtectsHeldLoopVoices()
+        {
+            using MadeObjects made = new();
+            DspGraphAsset graph = CreateImpactGraph(made);
+            SfxRenderRecipe recipeA = new(graph, seed: 1UL, lengthSeconds: 0.1f, sampleRate: 16_000, channels: 1);
+            SfxRenderRecipe recipeB = new(graph, seed: 2UL, lengthSeconds: 0.1f, sampleRate: 16_000, channels: 1);
+            SfxRenderRecipe recipeC = new(graph, seed: 3UL, lengthSeconds: 0.1f, sampleRate: 16_000, channels: 1);
+            long oneClipBytes = recipeA.EstimatedPcmBytes;
+
+            DspWarmClipCache standalone = new(budgetBytes: oneClipBytes * 2L);
+            try
+            {
+                Assert.That(standalone.Warm(recipeA), Is.True);
+                Assert.That(standalone.Warm(recipeB), Is.True);
+                Assert.That(standalone.TryGetCached(recipeA, out AudioClip cachedA), Is.True);
+                Assert.That(cachedA != null, Is.True);
+                Assert.That(standalone.Warm(recipeC), Is.True);
+                Assert.That(standalone.TryGetCached(recipeA, out _), Is.True, "most recently touched clip must remain cached");
+                Assert.That(standalone.TryGetCached(recipeB, out _), Is.False, "least recently used clip must be evicted");
+                Assert.That(standalone.TryGetCached(recipeC, out _), Is.True);
+                Assert.That(standalone.EvictionCount, Is.EqualTo(1));
+            }
+            finally
+            {
+                standalone.Clear();
+            }
+
+            SfxCue loopCue = made.Track(SfxCue.Create(new[] { SfxVariant.FromRecipe(recipeA) }, key: "loop", loop: true, minimumIntervalSeconds: 0f));
+            SfxCue otherCue = made.Track(SfxCue.Create(new[] { SfxVariant.FromRecipe(recipeB) }, key: "other", minimumIntervalSeconds: 0f));
+            SfxPlayer player = made.Track(new GameObject("loop protection player")).AddComponent<SfxPlayer>();
+            player.Library = made.Track(SfxLibrary.Create(new[] { loopCue }, voiceCount: 2, loopingVoiceLimit: 1));
+            player.WarmClipCacheBudgetBytes = oneClipBytes;
+
+            Assert.That(player.TryPlayLooping(loopCue, out SfxLoopHandle handle), Is.True);
+            AudioSource loopVoice = player.GetComponentInChildren<AudioSource>();
+            Assert.That(loopVoice != null && loopVoice.clip != null, Is.True);
+            Assert.That(player.HeldVoiceCount, Is.EqualTo(1));
+
+            // Warming another cue evicts recipeA from the cache, but the held loop's clip must stay alive until stopped.
+            Assert.That(player.Warm(otherCue), Is.True);
+            Assert.That(player.WarmClipCacheRetiredCount, Is.EqualTo(1));
+            player.ReclaimLostHolds();
+            Assert.That(player.HeldVoiceCount, Is.EqualTo(1));
+            Assert.That(loopVoice.clip != null, Is.True);
+
+            Assert.That(player.StopLoop(handle), Is.True);
+            Assert.That(player.HeldVoiceCount, Is.Zero);
+            Assert.That(player.WarmClipCacheRetiredCount, Is.Zero, "stopping the loop must flush and destroy the retired clip");
+        }
+
+        [Test]
         public void SfxPlayerWarmsSyntheticCuesEvictsOverBudgetAndClearsOnLibraryUnload()
         {
             using MadeObjects made = new();
@@ -298,6 +371,9 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             {
                 SfxAudition.DestroyPreview();
             }
+
+            VisualElement takesView = SfxCueEditor.BuildTakes(cue);
+            Assert.That(takesView.Q<Button>(SfxCueEditor.AuditionName) != null, Is.True);
         }
     }
 }

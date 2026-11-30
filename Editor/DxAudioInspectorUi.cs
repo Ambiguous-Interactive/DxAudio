@@ -162,9 +162,16 @@ namespace WallstopStudios.DxAudio.Editor
             }
         }
 
-        /// <summary>What a node runs, as one line: its chain, or that it is a junction.</summary>
+        /// <summary>What a node runs, as one line: its source, its chain, or that it is a junction.</summary>
         private static string Describe(DspGraphNode node)
         {
+            DspSourceAsset source = node.Source;
+            if (source != null)
+            {
+                string sourceName = string.IsNullOrEmpty(source.name) ? source.GetType().Name : source.name;
+                return $"{sourceName}, {source.Describe()}";
+            }
+
             DspChainAsset chain = node.Chain;
             if (chain == null)
             {

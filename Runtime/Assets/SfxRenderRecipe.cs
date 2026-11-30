@@ -39,8 +39,8 @@ namespace WallstopStudios.DxAudio
         /// <summary>Whether this recipe was explicitly enabled on its variant.</summary>
         public bool IsEnabled => _enabled;
 
-        /// <summary>Whether this recipe carries authored synthesis intent (either enabled or assigned a graph).</summary>
-        public bool IsConfigured => _enabled || _graph != null;
+        /// <summary>Whether this recipe carries authored synthesis intent.</summary>
+        public bool IsConfigured => _enabled;
 
         /// <summary>Source-rooted graph asset rendered into the clip.</summary>
         public DspGraphAsset Graph => _graph;
@@ -86,8 +86,8 @@ namespace WallstopStudios.DxAudio
             }
         }
 
-        /// <summary>Fast, allocation-free check for whether this recipe has a graph and valid format bounds.</summary>
-        public bool CanRender => _graph != null && HasValidFormat;
+        /// <summary>Fast, allocation-free check for whether this recipe is enabled, has a graph, and has valid format bounds.</summary>
+        public bool CanRender => _enabled && _graph != null && HasValidFormat;
 
         /// <summary>Number of frames produced when rendering this recipe, or zero when the format is invalid.</summary>
         public int TotalFrames
@@ -130,7 +130,7 @@ namespace WallstopStudios.DxAudio
         [Min(0f)]
         [SerializeField]
         [Tooltip("Rendered clip duration in seconds.")]
-        private float _lengthSeconds;
+        private float _lengthSeconds = DefaultLengthSeconds;
 
         [Min(0)]
         [SerializeField]
