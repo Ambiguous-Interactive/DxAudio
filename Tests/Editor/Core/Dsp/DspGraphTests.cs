@@ -572,6 +572,164 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             Assert.That(graph.TryAddNode(null, out _), Is.False, "a null chain is not a node");
         }
 
+        [Test]
+        public void ASourceOnlyGraphPreparesWithoutAnInputNodeAndRendersThroughEffects()
+        {
+            DspGraph graph = new();
+            DspPolyBlepOscillator osc = new() { Waveform = DspWaveform.Saw, FrequencyHz = 440f };
+            Assert.That(graph.TryAddSource(osc, out int sourceNode), Is.True);
+            int outputNode = AddNode(graph, ChainOf(new DelayEffect(0) { Gain = 0.5f }));
+            Assert.That(graph.TryAddEdge(sourceNode, outputNode), Is.True);
+
+            Assert.That(graph.TryPrepare(SampleRate, 256, 1, outputNode, out string error), Is.True, error);
+            Assert.That(error, Is.Empty);
+            Assert.That(graph.LatencySamples, Is.EqualTo(osc.LatencySamples));
+
+            float[] block = new float[256];
+            int blockLength = block.Length;
+            for (int index = 0; index < blockLength; ++index)
+            {
+                block[index] = 9f;
+            }
+
+            graph.Process(block, 0, block.Length, 1);
+            AudioLevelSummary level = AudioMeasure.MeasureLevel(block, 1);
+            Assert.That(level.HasNonFinite, Is.False);
+            Assert.That(level.Peak, Is.LessThan(0.75f), "downstream 0.5 gain attenuates oscillator output and replaces caller buffer");
+            Assert.That(level.Rms, Is.GreaterThan(0.05f));
+        }
+
+        [Test]
+        public void MultipleSourceRootsAlignLatencyAndResetDeterministically()
+        {
+            DspGraph graph = new();
+            ImpulseSource early = new(latencySamples: 0, amplitude: 0.25f);
+            ImpulseSource late = new(latencySamples: 5, amplitude: 0.75f);
+            Assert.That(graph.TryAddSource(early, out int first), Is.True);
+            Assert.That(graph.TryAddSource(late, out int second), Is.True);
+            int output = AddNode(graph, new DspChain());
+            Assert.That(graph.TryAddEdge(first, output), Is.True);
+            Assert.That(graph.TryAddEdge(second, output), Is.True);
+
+            Assert.That(graph.TryPrepare(SampleRate, 64, 1, -1, output, out string error), Is.True, error);
+            Assert.That(graph.LatencySamples, Is.EqualTo(5));
+
+            early.Trigger(0);
+            late.Trigger(0);
+            float[] block = new float[64];
+            graph.Process(block, 0, block.Length, 1);
+
+            Assert.That(block[5], Is.EqualTo(1f).Within(1e-6f), "early source is delayed by 5 frames to align with late source");
+            Assert.That(NonZeroCount(block), Is.EqualTo(1));
+
+            graph.Reset();
+            early.Trigger(0);
+            late.Trigger(0);
+            float[] replay = new float[64];
+            graph.Process(replay, 0, replay.Length, 1);
+            Assert.That(replay, Is.EqualTo(block));
+        }
+
+        [Test]
+        public void SourceGraphRefusesUnreachableNodesEdgesIntoSourcesAndMissingRootsWithNamedErrors()
+        {
+            DspGraph graph = new();
+            DspNoise noise = new();
+            Assert.That(graph.TryAddSource(null, out _), Is.False, "null source is refused");
+            Assert.That(graph.TryAddSource(noise, out int sourceNode), Is.True);
+            Assert.That(graph.TryAddSource(noise, out _), Is.False, "duplicate source instance is refused");
+            int output = AddNode(graph, new DspChain());
+            int stranded = AddNode(graph, new DspChain());
+            Assert.That(graph.TryAddEdge(output, sourceNode), Is.False, "edges cannot target a source node");
+            Assert.That(graph.TryAddEdge(sourceNode, output), Is.True);
+
+            Assert.That(graph.TryPrepare(SampleRate, 64, 1, -1, output, out string unreachableError), Is.False);
+            Assert.That(unreachableError, Does.Contain(stranded.ToString()), "refusal names the unreachable node");
+
+            Assert.That(graph.TryPrepare(SampleRate, 64, 1, sourceNode, output, out string sourceAsInputError), Is.False);
+            Assert.That(sourceAsInputError, Does.Contain(sourceNode.ToString()), "source node cannot also serve as external input");
+
+            DspGraph noRoots = new();
+            int onlyChain = AddNode(noRoots, new DspChain());
+            Assert.That(noRoots.TryPrepare(SampleRate, 64, 1, -1, onlyChain, out string noRootError), Is.False);
+            Assert.That(noRootError, Is.Not.Empty);
+        }
+
+        [Test]
+        public void MixedInputAndSourceRootsSumIntoOneOutput()
+        {
+            DspGraph graph = new();
+            int input = AddNode(graph, new DspChain());
+            ImpulseSource source = new(latencySamples: 0, amplitude: 0.4f);
+            Assert.That(graph.TryAddSource(source, out int sourceNode), Is.True);
+            int output = AddNode(graph, new DspChain());
+            Assert.That(graph.TryAddEdge(input, output), Is.True);
+            Assert.That(graph.TryAddEdge(sourceNode, output), Is.True);
+            Assert.That(graph.TryPrepare(SampleRate, 64, 1, input, output, out string error), Is.True, error);
+
+            source.Trigger(0);
+            float[] block = Impulse(64, 1, 0, 0.6f);
+            graph.Process(block, 0, block.Length, 1);
+
+            Assert.That(block[0], Is.EqualTo(1f).Within(1e-6f));
+            Assert.That(NonZeroCount(block), Is.EqualTo(1));
+        }
+
+        /// <summary>Emits a single impulse delayed by <see cref="LatencySamples"/> when triggered.</summary>
+        private sealed class ImpulseSource : DspSource
+        {
+            public override string DisplayName => "Impulse";
+
+            public override int LatencySamples => _latencySamples;
+
+            public override bool IsActive => 0 <= _countdown;
+
+            private readonly int _latencySamples;
+            private readonly float _amplitude;
+            private int _countdown = -1;
+
+            public ImpulseSource(int latencySamples, float amplitude)
+            {
+                _latencySamples = latencySamples;
+                _amplitude = amplitude;
+            }
+
+            public override void Trigger(int sampleOffset)
+            {
+                _countdown = Math.Max(0, sampleOffset) + _latencySamples;
+            }
+
+            public override void Process(float[] buffer, int offset, int count, int channels)
+            {
+                Array.Clear(buffer, offset, count);
+                int frames = count / channels;
+                if (0 <= _countdown && _countdown < frames)
+                {
+                    int frameOffset = offset + (_countdown * channels);
+                    for (int channel = 0; channel < channels; ++channel)
+                    {
+                        buffer[frameOffset + channel] = _amplitude;
+                    }
+
+                    _countdown = -1;
+                }
+                else if (frames <= _countdown)
+                {
+                    _countdown -= frames;
+                }
+            }
+
+            public override void Reset()
+            {
+                _countdown = -1;
+            }
+
+            protected override void PrepareCore(int sampleRate, int maxBlockSize, int channels)
+            {
+                Reset();
+            }
+        }
+
         /// <summary>Delays the signal by a whole number of frames, so a branch arrives late for real.</summary>
         private sealed class DelayEffect : DspEffect
         {

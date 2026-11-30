@@ -50,6 +50,7 @@ namespace WallstopStudios.DxAudio
         public int PreparedBytes { get; private set; }
 
         private readonly DspChain[] _chains = new DspChain[MaximumNodes];
+        private readonly DspSource[] _sources = new DspSource[MaximumNodes];
         private readonly int[] _edgeFrom = new int[MaximumEdges];
         private readonly int[] _edgeTo = new int[MaximumEdges];
         private readonly int[] _edgeDelayFrames = new int[MaximumEdges];
@@ -118,6 +119,42 @@ namespace WallstopStudios.DxAudio
 
             int added = NodeCount;
             _chains[added] = chain;
+            _sources[added] = null;
+            ++NodeCount;
+            Invalidate();
+            node = added;
+            return true;
+        }
+
+        /// <summary>Adds a root source node that runs <paramref name="source"/>, and answers its index.</summary>
+        /// <remarks>
+        /// A source node generates audio in place and has no incoming audio edges, so it acts as a root alongside or
+        /// instead of an external input node. Each source belongs to at most one node.
+        /// </remarks>
+        /// <returns>
+        /// <see langword="false"/> for a null source, a source the graph already holds, or a graph already at
+        /// <see cref="MaximumNodes"/>.
+        /// </returns>
+        public bool TryAddSource(DspSource source, out int node)
+        {
+            if (source == null || MaximumNodes <= NodeCount)
+            {
+                node = -1;
+                return false;
+            }
+
+            for (int existing = 0; existing < NodeCount; ++existing)
+            {
+                if (ReferenceEquals(_sources[existing], source))
+                {
+                    node = -1;
+                    return false;
+                }
+            }
+
+            int added = NodeCount;
+            _chains[added] = null;
+            _sources[added] = source;
             ++NodeCount;
             Invalidate();
             node = added;
@@ -126,16 +163,16 @@ namespace WallstopStudios.DxAudio
 
         /// <summary>Adds an edge that carries the output of <paramref name="from"/> into <paramref name="to"/>.</summary>
         /// <remarks>
-        /// A node that receives several edges sums them, so adding an edge is also how a fan-in is built. A cycle is
-        /// refused here, at the edge that would close it, and not a block later.
+        /// A node that receives several edges sums them, so adding an edge is also how a fan-in is built. A cycle or
+        /// an edge targeting a source node is refused here, and not a block later.
         /// </remarks>
         /// <returns>
-        /// <see langword="false"/> for an index no node holds, a node joined to itself, an edge the graph already
-        /// holds, a graph already at <see cref="MaximumEdges"/>, or an edge that would close a cycle.
+        /// <see langword="false"/> for an index no node holds, a node joined to itself, a source target, an edge the
+        /// graph already holds, a graph already at <see cref="MaximumEdges"/>, or an edge that would close a cycle.
         /// </returns>
         public bool TryAddEdge(int from, int to)
         {
-            if (from < 0 || to < 0 || NodeCount <= from || NodeCount <= to || from == to || MaximumEdges <= EdgeCount)
+            if (from < 0 || to < 0 || NodeCount <= from || NodeCount <= to || from == to || _sources[to] != null || MaximumEdges <= EdgeCount)
             {
                 return false;
             }
@@ -160,37 +197,82 @@ namespace WallstopStudios.DxAudio
             return true;
         }
 
+        /// <summary>Sizes every buffer, aligns every branch and holds a source-only graph ready to run.</summary>
+        public bool TryPrepare(int sampleRate, int maxBlockSize, int channels, int outputNode)
+        {
+            return TryPrepare(sampleRate, maxBlockSize, channels, -1, outputNode, out _);
+        }
+
+        /// <summary>Sizes every buffer, aligns every branch and holds a source-only graph ready to run, reporting any refusal reason.</summary>
+        public bool TryPrepare(int sampleRate, int maxBlockSize, int channels, int outputNode, out string error)
+        {
+            return TryPrepare(sampleRate, maxBlockSize, channels, -1, outputNode, out error);
+        }
+
         /// <summary>Sizes every buffer, aligns every branch and holds the graph ready to run.</summary>
         /// <remarks>
-        /// The input node receives the caller's block, so an edge into it would be a cycle and
-        /// <see cref="TryAddEdge"/> already refuses one. Every node has to be reachable from the input and able to
-        /// reach the output; a node that fails either test is dead weight and is refused.
+        /// The input node receives the caller's block when non-negative; passing a negative <paramref name="inputNode"/>
+        /// prepares a generator graph rooted at its source nodes. Every node has to be reachable from the input or at
+        /// least one source node and able to reach the output; a node that fails either test is dead weight and is
+        /// refused.
         ///
-        /// The node buffers are budgeted before any chain is prepared, because a chain allocates from the layout too:
-        /// a channel count that cannot fit the graph is refused without the stages spending memory first. The edge
-        /// lines are budgeted once the chains report their delay. A chain's latency is read here, so a stage added to
-        /// a prepared chain afterwards leaves the graph's alignment stale; prepare the graph again after editing.
+        /// The node buffers are budgeted before any stage is prepared, because chains and sources allocate from the
+        /// layout too: a channel count that cannot fit the graph is refused without the stages spending memory first.
+        /// The edge lines are budgeted once every stage reports its delay.
         /// </remarks>
         /// <returns>
-        /// <see langword="false"/> for a layout that is not positive in every part, an index no node holds, a cycle,
-        /// a node off the path, or a graph that would reserve more than <see cref="MaximumPreparedBytes"/>. A refused
-        /// call reserves no graph buffer.
+        /// <see langword="false"/> for a layout that is not positive in every part, an index no node holds, a missing
+        /// root, a cycle, a node off the path, or a graph that would reserve more than <see cref="MaximumPreparedBytes"/>.
+        /// A refused call reserves no graph buffer.
         /// </returns>
         public bool TryPrepare(int sampleRate, int maxBlockSize, int channels, int inputNode, int outputNode)
+        {
+            return TryPrepare(sampleRate, maxBlockSize, channels, inputNode, outputNode, out _);
+        }
+
+        /// <summary>Sizes every buffer, aligns every branch and holds the graph ready to run, naming any refusal reason.</summary>
+        public bool TryPrepare(int sampleRate, int maxBlockSize, int channels, int inputNode, int outputNode, out string error)
         {
             Invalidate();
             if (sampleRate <= 0 || maxBlockSize <= 0 || channels <= 0)
             {
+                error = "Layout dimensions must be positive.";
                 return false;
             }
 
-            if (inputNode < 0 || outputNode < 0 || NodeCount <= inputNode || NodeCount <= outputNode)
+            if (outputNode < 0 || NodeCount <= outputNode)
             {
+                error = $"Output node {outputNode} is out of range.";
                 return false;
             }
 
-            if (!OrderNodes() || !AllOnThePath(inputNode, outputNode))
+            if (NodeCount <= inputNode)
             {
+                error = $"Input node {inputNode} is out of range.";
+                return false;
+            }
+
+            if (0 <= inputNode && _sources[inputNode] != null)
+            {
+                error = $"Node {inputNode} is a source and cannot be used as the input node.";
+                return false;
+            }
+
+            if (inputNode < 0 && !HasAnySource())
+            {
+                error = "Graph has no input node and no source nodes.";
+                return false;
+            }
+
+            if (!OrderNodes())
+            {
+                error = "Graph contains a cycle.";
+                return false;
+            }
+
+            if (!AllOnThePath(inputNode, outputNode, out string pathError))
+            {
+                error = pathError;
                 return false;
             }
 
@@ -198,20 +280,24 @@ namespace WallstopStudios.DxAudio
             long blockSamples = (long)maxBlockSize * channels;
             if (maximumSamples / NodeCount < blockSamples)
             {
+                error = "Node buffers exceed MaximumPreparedBytes.";
                 return false;
             }
 
             long samples = NodeCount * blockSamples;
             for (int node = 0; node < NodeCount; ++node)
             {
-                if (!_chains[node].TryPrepare(sampleRate, maxBlockSize, channels))
+                bool prepared =
+                    _sources[node] != null ? _sources[node].TryPrepare(sampleRate, maxBlockSize, channels) : _chains[node].TryPrepare(sampleRate, maxBlockSize, channels);
+                if (!prepared)
                 {
+                    error = $"Node {node} failed to prepare.";
                     return false;
                 }
             }
 
             /*
-                A node arrives as late as its latest predecessor, then its own chain adds its delay. Every edge then
+                A node arrives as late as its latest predecessor, then its own stage adds its delay. Every edge then
                 waits the difference, so all paths reach the output with the same age.
             */
             for (int index = 0; index < NodeCount; ++index)
@@ -226,15 +312,16 @@ namespace WallstopStudios.DxAudio
                     }
                 }
 
-                _age[node] = arrival + _chains[node].LatencySamples;
+                _age[node] = arrival + NodeLatency(node);
             }
 
             for (int edge = 0; edge < EdgeCount; ++edge)
             {
                 int destination = _edgeTo[edge];
-                int delay = _age[destination] - _chains[destination].LatencySamples - _age[_edgeFrom[edge]];
+                int delay = _age[destination] - NodeLatency(destination) - _age[_edgeFrom[edge]];
                 if (delay < 0)
                 {
+                    error = $"Edge {edge} produced negative alignment delay.";
                     return false;
                 }
 
@@ -247,6 +334,7 @@ namespace WallstopStudios.DxAudio
 
             if (maximumSamples < samples)
             {
+                error = "Prepared buffers exceed MaximumPreparedBytes.";
                 return false;
             }
 
@@ -274,6 +362,7 @@ namespace WallstopStudios.DxAudio
             PreparedBytes = (int)samples * sizeof(float);
             IsPrepared = true;
             Reset();
+            error = string.Empty;
             return true;
         }
 
@@ -286,7 +375,7 @@ namespace WallstopStudios.DxAudio
             Process(buffer, offset, count, channels, null);
         }
 
-        /// <summary>Clears every node buffer and delay line and resets every chain, so a reused graph starts silent.</summary>
+        /// <summary>Clears every node buffer and delay line and resets every stage, so a reused graph starts silent.</summary>
         public void Reset()
         {
             if (!IsPrepared)
@@ -297,7 +386,14 @@ namespace WallstopStudios.DxAudio
             for (int node = 0; node < _buffers.Length; ++node)
             {
                 Array.Clear(_buffers[node], 0, _buffers[node].Length);
-                _chains[node].Reset();
+                if (_sources[node] != null)
+                {
+                    _sources[node].Reset();
+                }
+                else
+                {
+                    _chains[node].Reset();
+                }
             }
 
             for (int edge = 0; edge < _edgeLines.Length; ++edge)
@@ -327,7 +423,11 @@ namespace WallstopStudios.DxAudio
 
             DspGraphSpectrumTap spectrum = meters?.Spectrum;
             int spectrumNode = spectrum?.BeginBlock(meters, count / channels) ?? -1;
-            Array.Copy(buffer, offset, buffers[_input], 0, count);
+            if (0 <= _input)
+            {
+                Array.Copy(buffer, offset, buffers[_input], 0, count);
+            }
+
             for (int index = 0; index < NodeCount; ++index)
             {
                 int node = _order[index];
@@ -335,12 +435,12 @@ namespace WallstopStudios.DxAudio
                 if (node == spectrumNode)
                 {
                     spectrum.CaptureInput(produced, channels);
-                    _chains[node].Process(produced, 0, count, channels);
+                    ProcessNode(node, produced, count, channels);
                     spectrum.CaptureOutput(produced, channels);
                 }
                 else
                 {
-                    _chains[node].Process(produced, 0, count, channels);
+                    ProcessNode(node, produced, count, channels);
                 }
 
                 for (int edge = 0; edge < EdgeCount; ++edge)
@@ -360,19 +460,20 @@ namespace WallstopStudios.DxAudio
             Array.Copy(buffers[_output], 0, buffer, offset, count);
         }
 
-        /// <summary>Keeps only input-to-output paths through one node in a fresh audition graph.</summary>
+        /// <summary>Keeps only root-to-output paths through one node in a fresh audition graph.</summary>
         internal bool TrySolo(int inputNode, int outputNode, int soloNode, out int soloInput, out int soloOutput, DspGraphMeterTap meters = null)
         {
             if (
                 IsPrepared
-                || inputNode < 0
                 || outputNode < 0
                 || soloNode < 0
                 || NodeCount <= inputNode
                 || NodeCount <= outputNode
                 || NodeCount <= soloNode
+                || (0 <= inputNode && _sources[inputNode] != null)
+                || (inputNode < 0 && !HasAnySource())
                 || !OrderNodes()
-                || !AllOnThePath(inputNode, outputNode)
+                || !AllOnThePath(inputNode, outputNode, out _)
             )
             {
                 soloInput = -1;
@@ -394,6 +495,7 @@ namespace WallstopStudios.DxAudio
                 {
                     remap[node] = keptNodes;
                     _chains[keptNodes] = _chains[node];
+                    _sources[keptNodes] = _sources[node];
                     ++keptNodes;
                 }
             }
@@ -415,9 +517,10 @@ namespace WallstopStudios.DxAudio
             }
 
             Array.Clear(_chains, keptNodes, NodeCount - keptNodes);
+            Array.Clear(_sources, keptNodes, NodeCount - keptNodes);
             NodeCount = keptNodes;
             EdgeCount = keptEdges;
-            soloInput = remap[inputNode];
+            soloInput = 0 <= inputNode && leadsToSolo[inputNode] ? remap[inputNode] : -1;
             soloOutput = remap[outputNode];
             return true;
         }
@@ -540,15 +643,19 @@ namespace WallstopStudios.DxAudio
             return ordered == NodeCount;
         }
 
-        /// <summary>Whether every node follows the input and reaches the output.</summary>
-        private bool AllOnThePath(int inputNode, int outputNode)
+        /// <summary>Whether every node follows at least one root (input or source) and reaches the output.</summary>
+        private bool AllOnThePath(int inputNode, int outputNode, out string error)
         {
             for (int node = 0; node < NodeCount; ++node)
             {
-                _reached[node] = false;
+                _reached[node] = _sources[node] != null;
             }
 
-            _reached[inputNode] = true;
+            if (0 <= inputNode)
+            {
+                _reached[inputNode] = true;
+            }
+
             for (int index = 0; index < NodeCount; ++index)
             {
                 int node = _order[index];
@@ -570,6 +677,7 @@ namespace WallstopStudios.DxAudio
             {
                 if (!_reached[node])
                 {
+                    error = $"Node {node} is not reachable from the input or any source.";
                     return false;
                 }
             }
@@ -601,11 +709,43 @@ namespace WallstopStudios.DxAudio
             {
                 if (!_reached[node])
                 {
+                    error = $"Node {node} cannot reach output node {outputNode}.";
                     return false;
                 }
             }
 
+            error = string.Empty;
             return true;
+        }
+
+        private bool HasAnySource()
+        {
+            for (int node = 0; node < NodeCount; ++node)
+            {
+                if (_sources[node] != null)
+                {
+                    return true;
+                }
+            }
+
+            return false;
+        }
+
+        private int NodeLatency(int node)
+        {
+            return _sources[node] != null ? _sources[node].LatencySamples : _chains[node].LatencySamples;
+        }
+
+        private void ProcessNode(int node, float[] produced, int count, int channels)
+        {
+            if (_sources[node] != null)
+            {
+                _sources[node].Process(produced, 0, count, channels);
+            }
+            else
+            {
+                _chains[node].Process(produced, 0, count, channels);
+            }
         }
 
         /// <summary>Whether an edge from <paramref name="start"/> can already reach <paramref name="target"/>.</summary>
