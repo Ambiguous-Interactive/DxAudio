@@ -8,6 +8,7 @@ All notable changes to this package are documented here. The format follows
 
 ### Added
 
+- Add an engine-free acoustic measurement kit for level, crest, spectral shape, alias floor, T60 decay, pitch, attack time, and loop-seam continuity ([#208](https://github.com/Ambiguous-Interactive/DxAudio/issues/208)).
 - Add a budgeted live audio pump and a WebGL Web Audio bridge for gapless, low-latency live synthesis and control on Web builds ([#204](https://github.com/Ambiguous-Interactive/DxAudio/issues/204)).
 - Add engine-free random streams with per-node seed derivation, draw discipline, and allocation-free uniform, exponential, and Gaussian draws for composable synthesis ([#196](https://github.com/Ambiguous-Interactive/DxAudio/issues/196)).
 - Add a Play Mode Mix Monitor to inspect SFX voice history and clip details, and filter drop markers ([#133](https://github.com/Ambiguous-Interactive/DxAudio/issues/133)).
