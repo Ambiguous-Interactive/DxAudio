@@ -293,7 +293,10 @@ namespace WallstopStudios.DxAudio.Tests.Editor
         {
             float[] misaligned = new float[5];
 
-            AudioLevelSummary empty = AudioMeasure.MeasureLevel(ReadOnlySpan<float>.Empty);
+            AudioLevelSummary nullBuffer = AudioMeasure.MeasureLevel(null);
+            Assert.That(nullBuffer.FrameCount, Is.Zero);
+
+            AudioLevelSummary empty = AudioMeasure.MeasureLevel(Array.Empty<float>());
             Assert.That(empty.FrameCount, Is.Zero);
 
             AudioLevelSummary badChannels = AudioMeasure.MeasureLevel(misaligned, channels: 0);
@@ -302,9 +305,30 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             AudioLevelSummary oddStereo = AudioMeasure.MeasureLevel(misaligned, channels: 2);
             Assert.That(oddStereo.FrameCount, Is.Zero);
 
+            AudioLevelSummary badSlice = AudioMeasure.MeasureLevel(misaligned, offset: 3, count: 4);
+            Assert.That(badSlice.FrameCount, Is.Zero);
+
+            AudioLevelSummary overflowSlice = AudioMeasure.MeasureLevel(misaligned, offset: int.MaxValue, count: 2);
+            Assert.That(overflowSlice.FrameCount, Is.Zero);
+
+            Assert.That(AudioMeasure.TryMeasureSpectralCentroid(null, SampleRate, out _), Is.False);
             Assert.That(AudioMeasure.TryMeasureSpectralCentroid(misaligned, SampleRate, out _, channels: 2), Is.False);
             Assert.That(AudioMeasure.TryMeasureSpectralCentroid(new float[64], 0, out _), Is.False);
             Assert.That(AudioMeasure.TryMeasureLoopSeam(new float[1], out _), Is.False);
+
+            // Valid slice isolates the inner sine window from outer silence/poison.
+            float[] padded = new float[10_000];
+            padded[0] = float.NaN;
+            padded[padded.Length - 1] = float.PositiveInfinity;
+            float[] innerSine = GenerateSine(1000f, 0.5f, 4096);
+            Array.Copy(innerSine, 0, padded, 1000, innerSine.Length);
+
+            AudioLevelSummary sliceLevel = AudioMeasure.MeasureLevel(padded, offset: 1000, count: innerSine.Length);
+            Assert.That(sliceLevel.HasNonFinite, Is.False);
+            Assert.That(sliceLevel.Peak, Is.EqualTo(0.5f).Within(1e-3f));
+
+            Assert.That(AudioMeasure.TryMeasureSpectralCentroid(padded, offset: 1000, count: innerSine.Length, SampleRate, out float sliceCentroid), Is.True);
+            Assert.That(sliceCentroid, Is.EqualTo(1000f).Within(10f));
         }
 
         [TestCase(220f, TestName = "Spectral centroid of 220 Hz sine matches frequency")]

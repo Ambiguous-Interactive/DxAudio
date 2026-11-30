@@ -37,9 +37,18 @@ namespace WallstopStudios.DxAudio
         /// Measures RMS, peak, signed worst-channel DC offset, crest factor, and non-finite presence in one pass.
         /// Allocates nothing for buffers up to 16 channels.
         /// </summary>
-        public static AudioLevelSummary MeasureLevel(ReadOnlySpan<float> samples, int channels = 1)
+        public static AudioLevelSummary MeasureLevel(float[] samples, int channels = 1)
         {
-            if (!TryGetFrameCount(samples, channels, out int frameCount))
+            return MeasureLevel(samples, 0, samples != null ? samples.Length : 0, channels);
+        }
+
+        /// <summary>
+        /// Measures RMS, peak, signed worst-channel DC offset, crest factor, and non-finite presence across a slice
+        /// of <paramref name="samples"/>. Allocates nothing for buffers up to 16 channels.
+        /// </summary>
+        public static AudioLevelSummary MeasureLevel(float[] samples, int offset, int count, int channels = 1)
+        {
+            if (!TryGetFrameCount(samples, offset, count, channels, out int frameCount))
             {
                 return default;
             }
@@ -54,7 +63,7 @@ namespace WallstopStudios.DxAudio
 
             for (int frame = 0; frame < frameCount; ++frame)
             {
-                int frameOffset = frame * channels;
+                int frameOffset = offset + (frame * channels);
                 for (int channel = 0; channel < channels; ++channel)
                 {
                     float sample = samples[frameOffset + channel];
@@ -82,13 +91,13 @@ namespace WallstopStudios.DxAudio
             double worstDcMagnitude = 0d;
             for (int channel = 0; channel < channels; ++channel)
             {
-                int count = channelCounts[channel];
-                if (count <= 0)
+                int channelCount = channelCounts[channel];
+                if (channelCount <= 0)
                 {
                     continue;
                 }
 
-                double mean = channelSums[channel] / count;
+                double mean = channelSums[channel] / channelCount;
                 double magnitude = Math.Abs(mean);
                 if (worstDcMagnitude < magnitude)
                 {
@@ -110,9 +119,15 @@ namespace WallstopStudios.DxAudio
         }
 
         /// <summary>Measures the magnitude-weighted spectral centroid in hertz, excluding DC.</summary>
-        public static bool TryMeasureSpectralCentroid(ReadOnlySpan<float> samples, int sampleRate, out float centroidHz, int channels = 1)
+        public static bool TryMeasureSpectralCentroid(float[] samples, int sampleRate, out float centroidHz, int channels = 1)
         {
-            if (!TryComputePowerSpectrum(samples, sampleRate, channels, DefaultFftSize, out double[] power, out int fftSize, out _))
+            return TryMeasureSpectralCentroid(samples, 0, samples != null ? samples.Length : 0, sampleRate, out centroidHz, channels);
+        }
+
+        /// <summary>Measures the magnitude-weighted spectral centroid in hertz across a slice, excluding DC.</summary>
+        public static bool TryMeasureSpectralCentroid(float[] samples, int offset, int count, int sampleRate, out float centroidHz, int channels = 1)
+        {
+            if (!TryComputePowerSpectrum(samples, offset, count, sampleRate, channels, DefaultFftSize, out double[] power, out int fftSize, out _))
             {
                 centroidHz = 0f;
                 return false;
@@ -147,9 +162,15 @@ namespace WallstopStudios.DxAudio
         }
 
         /// <summary>Measures Wiener spectral flatness in [0, 1] across AC bins (near 0 for tonal, near 1 for white noise).</summary>
-        public static bool TryMeasureSpectralFlatness(ReadOnlySpan<float> samples, int sampleRate, out float flatness, int channels = 1)
+        public static bool TryMeasureSpectralFlatness(float[] samples, int sampleRate, out float flatness, int channels = 1)
         {
-            if (!TryComputePowerSpectrum(samples, sampleRate, channels, DefaultFftSize, out double[] power, out int fftSize, out _))
+            return TryMeasureSpectralFlatness(samples, 0, samples != null ? samples.Length : 0, sampleRate, out flatness, channels);
+        }
+
+        /// <summary>Measures Wiener spectral flatness in [0, 1] across AC bins of a slice.</summary>
+        public static bool TryMeasureSpectralFlatness(float[] samples, int offset, int count, int sampleRate, out float flatness, int channels = 1)
+        {
+            if (!TryComputePowerSpectrum(samples, offset, count, sampleRate, channels, DefaultFftSize, out double[] power, out int fftSize, out _))
             {
                 flatness = 0f;
                 return false;
@@ -190,7 +211,13 @@ namespace WallstopStudios.DxAudio
         }
 
         /// <summary>Measures the fraction of AC spectral energy falling inside [<paramref name="lowHz"/>, <paramref name="highHz"/>].</summary>
-        public static bool TryMeasureBandEnergyFraction(ReadOnlySpan<float> samples, int sampleRate, float lowHz, float highHz, out float fraction, int channels = 1)
+        public static bool TryMeasureBandEnergyFraction(float[] samples, int sampleRate, float lowHz, float highHz, out float fraction, int channels = 1)
+        {
+            return TryMeasureBandEnergyFraction(samples, 0, samples != null ? samples.Length : 0, sampleRate, lowHz, highHz, out fraction, channels);
+        }
+
+        /// <summary>Measures the fraction of AC spectral energy falling inside [<paramref name="lowHz"/>, <paramref name="highHz"/>] for a slice.</summary>
+        public static bool TryMeasureBandEnergyFraction(float[] samples, int offset, int count, int sampleRate, float lowHz, float highHz, out float fraction, int channels = 1)
         {
             if (!AudioMath.IsFinite(lowHz) || !AudioMath.IsFinite(highHz) || lowHz < 0f || !(lowHz < highHz))
             {
@@ -204,7 +231,7 @@ namespace WallstopStudios.DxAudio
                 return false;
             }
 
-            if (!TryComputePowerSpectrum(samples, sampleRate, channels, DefaultFftSize, out double[] power, out int fftSize, out _))
+            if (!TryComputePowerSpectrum(samples, offset, count, sampleRate, channels, DefaultFftSize, out double[] power, out int fftSize, out _))
             {
                 fraction = 0f;
                 return false;
@@ -239,8 +266,19 @@ namespace WallstopStudios.DxAudio
         /// Measures the spectral slope in decibels per octave across [<paramref name="lowHz"/>, <paramref name="highHz"/>]
         /// using equal-width third-octave power bands.
         /// </summary>
+        public static bool TryMeasureSpectralSlopeDecibelsPerOctave(float[] samples, int sampleRate, float lowHz, float highHz, out float slopeDecibelsPerOctave, int channels = 1)
+        {
+            return TryMeasureSpectralSlopeDecibelsPerOctave(samples, 0, samples != null ? samples.Length : 0, sampleRate, lowHz, highHz, out slopeDecibelsPerOctave, channels);
+        }
+
+        /// <summary>
+        /// Measures the spectral slope in decibels per octave across [<paramref name="lowHz"/>, <paramref name="highHz"/>]
+        /// for a slice, using equal-width third-octave power bands.
+        /// </summary>
         public static bool TryMeasureSpectralSlopeDecibelsPerOctave(
-            ReadOnlySpan<float> samples,
+            float[] samples,
+            int offset,
+            int count,
             int sampleRate,
             float lowHz,
             float highHz,
@@ -260,7 +298,7 @@ namespace WallstopStudios.DxAudio
                 return false;
             }
 
-            if (!TryComputePowerSpectrum(samples, sampleRate, channels, DefaultFftSize, out double[] power, out int fftSize, out _))
+            if (!TryComputePowerSpectrum(samples, offset, count, sampleRate, channels, DefaultFftSize, out double[] power, out int fftSize, out _))
             {
                 slopeDecibelsPerOctave = 0f;
                 return false;
@@ -285,14 +323,14 @@ namespace WallstopStudios.DxAudio
                 if (firstBin <= lastBin)
                 {
                     double sum = 0d;
-                    int count = 0;
+                    int binHits = 0;
                     for (int bin = firstBin; bin <= lastBin; ++bin)
                     {
                         sum += power[bin];
-                        ++count;
+                        ++binHits;
                     }
 
-                    double meanPower = sum / count;
+                    double meanPower = sum / binHits;
                     if (0d < meanPower)
                     {
                         double centerHz = Math.Sqrt(bandLow * bandHigh);
@@ -319,17 +357,28 @@ namespace WallstopStudios.DxAudio
         /// Measures total non-harmonic (aliased) energy across the full AC spectrum relative to the fundamental, in decibels.
         /// True harmonics <c>k * fundamentalHz</c> and DC are excluded.
         /// </summary>
-        public static bool TryMeasureAliasFloorDecibels(ReadOnlySpan<float> samples, int sampleRate, float fundamentalHz, out float aliasFloorDecibels, int channels = 1)
+        public static bool TryMeasureAliasFloorDecibels(float[] samples, int sampleRate, float fundamentalHz, out float aliasFloorDecibels, int channels = 1)
         {
-            return TryMeasureAliasFloorDecibels(samples, sampleRate, fundamentalHz, 0f, out aliasFloorDecibels, channels);
+            return TryMeasureAliasFloorDecibels(samples, 0, samples != null ? samples.Length : 0, sampleRate, fundamentalHz, 0f, out aliasFloorDecibels, channels);
         }
 
         /// <summary>
         /// Measures total non-harmonic (aliased) energy at or above <paramref name="minFrequencyHz"/> relative to the
         /// fundamental, in decibels. True harmonics <c>k * fundamentalHz</c> and DC are excluded.
         /// </summary>
+        public static bool TryMeasureAliasFloorDecibels(float[] samples, int sampleRate, float fundamentalHz, float minFrequencyHz, out float aliasFloorDecibels, int channels = 1)
+        {
+            return TryMeasureAliasFloorDecibels(samples, 0, samples != null ? samples.Length : 0, sampleRate, fundamentalHz, minFrequencyHz, out aliasFloorDecibels, channels);
+        }
+
+        /// <summary>
+        /// Measures total non-harmonic (aliased) energy at or above <paramref name="minFrequencyHz"/> across a slice
+        /// relative to the fundamental, in decibels. True harmonics <c>k * fundamentalHz</c> and DC are excluded.
+        /// </summary>
         public static bool TryMeasureAliasFloorDecibels(
-            ReadOnlySpan<float> samples,
+            float[] samples,
+            int offset,
+            int count,
             int sampleRate,
             float fundamentalHz,
             float minFrequencyHz,
@@ -350,7 +399,7 @@ namespace WallstopStudios.DxAudio
                 return false;
             }
 
-            if (!TryGetFrameCount(samples, channels, out int frameCount))
+            if (!TryGetFrameCount(samples, offset, count, channels, out int frameCount))
             {
                 aliasFloorDecibels = 0f;
                 return false;
@@ -367,7 +416,7 @@ namespace WallstopStudios.DxAudio
                 targetFftSize = Math.Max(DefaultFftSize, Math.Min(desired, maxFromFrames));
             }
 
-            if (!TryComputePowerSpectrum(samples, sampleRate, channels, targetFftSize, out double[] power, out int fftSize, out int windowLength))
+            if (!TryComputePowerSpectrum(samples, offset, count, sampleRate, channels, targetFftSize, out double[] power, out int fftSize, out int windowLength))
             {
                 aliasFloorDecibels = 0f;
                 return false;
@@ -433,15 +482,24 @@ namespace WallstopStudios.DxAudio
         /// Estimates the 60 dB decay time (T60) in seconds using Schroeder backward integration (or smoothed log-RMS
         /// regression for short partial captures). Returns <see langword="false"/> for steady, silent, or non-exponential signals.
         /// </summary>
-        public static bool TryMeasureT60Seconds(ReadOnlySpan<float> samples, int sampleRate, out float t60Seconds, int channels = 1)
+        public static bool TryMeasureT60Seconds(float[] samples, int sampleRate, out float t60Seconds, int channels = 1)
         {
-            if (sampleRate <= 0 || !TryGetFrameCount(samples, channels, out int frameCount) || frameCount < 8)
+            return TryMeasureT60Seconds(samples, 0, samples != null ? samples.Length : 0, sampleRate, out t60Seconds, channels);
+        }
+
+        /// <summary>
+        /// Estimates the 60 dB decay time (T60) in seconds across a slice using Schroeder backward integration (or
+        /// smoothed log-RMS regression for short partial captures).
+        /// </summary>
+        public static bool TryMeasureT60Seconds(float[] samples, int offset, int count, int sampleRate, out float t60Seconds, int channels = 1)
+        {
+            if (sampleRate <= 0 || !TryGetFrameCount(samples, offset, count, channels, out int frameCount) || frameCount < 8)
             {
                 t60Seconds = 0f;
                 return false;
             }
 
-            if (!AreAllSamplesFinite(samples))
+            if (!AreAllSamplesFinite(samples, offset, count))
             {
                 t60Seconds = 0f;
                 return false;
@@ -465,7 +523,7 @@ namespace WallstopStudios.DxAudio
                 double energy = 0d;
                 for (int frameOffset = 0; frameOffset < hopFrames; ++frameOffset)
                 {
-                    int sampleBase = (frameStart + frameOffset) * channels;
+                    int sampleBase = offset + ((frameStart + frameOffset) * channels);
                     for (int channel = 0; channel < channels; ++channel)
                     {
                         double value = samples[sampleBase + channel];
@@ -622,7 +680,25 @@ namespace WallstopStudios.DxAudio
         /// Estimates the fundamental frequency in hertz using the YIN cumulative mean normalized difference function
         /// with parabolic lag interpolation. Returns <see langword="false"/> for noise, DC, or silent buffers.
         /// </summary>
-        public static bool TryMeasurePitchHz(ReadOnlySpan<float> samples, int sampleRate, out float pitchHz, int channels = 1, float minimumHz = 50f, float maximumHz = 4000f)
+        public static bool TryMeasurePitchHz(float[] samples, int sampleRate, out float pitchHz, int channels = 1, float minimumHz = 50f, float maximumHz = 4000f)
+        {
+            return TryMeasurePitchHz(samples, 0, samples != null ? samples.Length : 0, sampleRate, out pitchHz, channels, minimumHz, maximumHz);
+        }
+
+        /// <summary>
+        /// Estimates the fundamental frequency in hertz across a slice using the YIN cumulative mean normalized
+        /// difference function with parabolic lag interpolation.
+        /// </summary>
+        public static bool TryMeasurePitchHz(
+            float[] samples,
+            int offset,
+            int count,
+            int sampleRate,
+            out float pitchHz,
+            int channels = 1,
+            float minimumHz = 50f,
+            float maximumHz = 4000f
+        )
         {
             if (
                 sampleRate <= 0
@@ -637,7 +713,7 @@ namespace WallstopStudios.DxAudio
                 return false;
             }
 
-            if (!TryGetFrameCount(samples, channels, out int frameCount) || !AreAllSamplesFinite(samples))
+            if (!TryGetFrameCount(samples, offset, count, channels, out int frameCount) || !AreAllSamplesFinite(samples, offset, count))
             {
                 pitchHz = 0f;
                 return false;
@@ -668,7 +744,7 @@ namespace WallstopStudios.DxAudio
                 return false;
             }
 
-            int startFrame = FindPeakEnergyWindowStart(samples, frameCount, channels, windowFrames + evalMaxLag);
+            int startFrame = FindPeakEnergyWindowStart(samples, offset, frameCount, channels, windowFrames + evalMaxLag);
 
             double[] diff = new double[evalMaxLag + 1];
             double[] cmndf = new double[evalMaxLag + 1];
@@ -680,8 +756,8 @@ namespace WallstopStudios.DxAudio
                 double diffSum = 0d;
                 for (int frame = 0; frame < windowFrames; ++frame)
                 {
-                    int firstBase = (startFrame + frame) * channels;
-                    int secondBase = (startFrame + frame + lag) * channels;
+                    int firstBase = offset + ((startFrame + frame) * channels);
+                    int secondBase = offset + ((startFrame + frame + lag) * channels);
                     for (int channel = 0; channel < channels; ++channel)
                     {
                         double delta = samples[firstBase + channel] - samples[secondBase + channel];
@@ -745,10 +821,10 @@ namespace WallstopStudios.DxAudio
                 double denominator = left - (2d * center) + right;
                 if (0d < denominator)
                 {
-                    double offset = 0.5d * (left - right) / denominator;
-                    if (-1d <= offset && offset <= 1d)
+                    double lagOffset = 0.5d * (left - right) / denominator;
+                    if (-1d <= lagOffset && lagOffset <= 1d)
                     {
-                        refinedLag = bestLag + offset;
+                        refinedLag = bestLag + lagOffset;
                     }
                 }
             }
@@ -768,14 +844,31 @@ namespace WallstopStudios.DxAudio
         /// Measures the time in seconds from frame zero until the buffer first reaches
         /// <paramref name="thresholdFraction"/> of its peak magnitude. Allocates nothing.
         /// </summary>
-        public static bool TryMeasureAttackSeconds(ReadOnlySpan<float> samples, int sampleRate, out float attackSeconds, int channels = 1, float thresholdFraction = 0.9f)
+        public static bool TryMeasureAttackSeconds(float[] samples, int sampleRate, out float attackSeconds, int channels = 1, float thresholdFraction = 0.9f)
+        {
+            return TryMeasureAttackSeconds(samples, 0, samples != null ? samples.Length : 0, sampleRate, out attackSeconds, channels, thresholdFraction);
+        }
+
+        /// <summary>
+        /// Measures the time in seconds from the start of a slice until it first reaches
+        /// <paramref name="thresholdFraction"/> of its peak magnitude. Allocates nothing.
+        /// </summary>
+        public static bool TryMeasureAttackSeconds(
+            float[] samples,
+            int offset,
+            int count,
+            int sampleRate,
+            out float attackSeconds,
+            int channels = 1,
+            float thresholdFraction = 0.9f
+        )
         {
             if (
                 sampleRate <= 0
                 || !AudioMath.IsFinite(thresholdFraction)
                 || thresholdFraction <= 0f
                 || 1f < thresholdFraction
-                || !TryGetFrameCount(samples, channels, out int frameCount)
+                || !TryGetFrameCount(samples, offset, count, channels, out int frameCount)
             )
             {
                 attackSeconds = 0f;
@@ -783,8 +876,8 @@ namespace WallstopStudios.DxAudio
             }
 
             float peak = 0f;
-            int totalSamples = frameCount * channels;
-            for (int index = 0; index < totalSamples; ++index)
+            int end = offset + count;
+            for (int index = offset; index < end; ++index)
             {
                 float sample = samples[index];
                 if (!AudioMath.IsFinite(sample))
@@ -809,7 +902,7 @@ namespace WallstopStudios.DxAudio
             double target = (double)peak * thresholdFraction;
             for (int frame = 0; frame < frameCount; ++frame)
             {
-                int frameOffset = frame * channels;
+                int frameOffset = offset + (frame * channels);
                 for (int channel = 0; channel < channels; ++channel)
                 {
                     if (target <= Math.Abs((double)samples[frameOffset + channel]))
@@ -828,9 +921,18 @@ namespace WallstopStudios.DxAudio
         /// Measures the loop-seam jump <c>|x[last] - x[first]|</c> against the 99th percentile of ordinary interior
         /// steps. For multi-channel buffers, reports the channel with the highest seam-to-ordinary ratio.
         /// </summary>
-        public static bool TryMeasureLoopSeam(ReadOnlySpan<float> samples, out AudioLoopSeam seam, int channels = 1)
+        public static bool TryMeasureLoopSeam(float[] samples, out AudioLoopSeam seam, int channels = 1)
         {
-            if (!TryGetFrameCount(samples, channels, out int frameCount) || frameCount < 2 || !AreAllSamplesFinite(samples))
+            return TryMeasureLoopSeam(samples, 0, samples != null ? samples.Length : 0, out seam, channels);
+        }
+
+        /// <summary>
+        /// Measures the loop-seam jump across a slice against the 99th percentile of ordinary interior steps.
+        /// For multi-channel buffers, reports the channel with the highest seam-to-ordinary ratio.
+        /// </summary>
+        public static bool TryMeasureLoopSeam(float[] samples, int offset, int count, out AudioLoopSeam seam, int channels = 1)
+        {
+            if (!TryGetFrameCount(samples, offset, count, channels, out int frameCount) || frameCount < 2 || !AreAllSamplesFinite(samples, offset, count))
             {
                 seam = default;
                 return false;
@@ -843,15 +945,15 @@ namespace WallstopStudios.DxAudio
 
             for (int channel = 0; channel < channels; ++channel)
             {
-                double first = samples[channel];
-                double last = samples[((frameCount - 1) * channels) + channel];
+                double first = samples[offset + channel];
+                double last = samples[offset + ((frameCount - 1) * channels) + channel];
                 double seamStep = Math.Abs(last - first);
 
                 double previous = first;
                 double maxStep = 0d;
                 for (int frame = 1; frame < frameCount; ++frame)
                 {
-                    double current = samples[(frame * channels) + channel];
+                    double current = samples[offset + (frame * channels) + channel];
                     double delta = Math.Abs(current - previous);
                     steps[frame - 1] = delta;
                     if (maxStep < delta)
@@ -883,22 +985,22 @@ namespace WallstopStudios.DxAudio
             return true;
         }
 
-        private static bool TryGetFrameCount(ReadOnlySpan<float> samples, int channels, out int frameCount)
+        private static bool TryGetFrameCount(float[] samples, int offset, int count, int channels, out int frameCount)
         {
-            int sampleCount = samples.Length;
-            if (channels <= 0 || sampleCount <= 0 || sampleCount % channels != 0)
+            if (samples == null || channels <= 0 || offset < 0 || count <= 0 || samples.Length - offset < count || count % channels != 0)
             {
                 frameCount = 0;
                 return false;
             }
 
-            frameCount = sampleCount / channels;
+            frameCount = count / channels;
             return true;
         }
 
-        private static bool AreAllSamplesFinite(ReadOnlySpan<float> samples)
+        private static bool AreAllSamplesFinite(float[] samples, int offset, int count)
         {
-            for (int index = 0, length = samples.Length; index < length; ++index)
+            int end = offset + count;
+            for (int index = offset; index < end; ++index)
             {
                 if (!AudioMath.IsFinite(samples[index]))
                 {
@@ -910,7 +1012,9 @@ namespace WallstopStudios.DxAudio
         }
 
         private static bool TryComputePowerSpectrum(
-            ReadOnlySpan<float> samples,
+            float[] samples,
+            int offset,
+            int count,
             int sampleRate,
             int channels,
             int maxFftSize,
@@ -919,7 +1023,7 @@ namespace WallstopStudios.DxAudio
             out int windowLength
         )
         {
-            if (sampleRate <= 0 || !TryGetFrameCount(samples, channels, out int frameCount) || frameCount < MinimumFftSize)
+            if (sampleRate <= 0 || !TryGetFrameCount(samples, offset, count, channels, out int frameCount) || frameCount < MinimumFftSize)
             {
                 power = null;
                 fftSize = 0;
@@ -927,7 +1031,7 @@ namespace WallstopStudios.DxAudio
                 return false;
             }
 
-            if (!AreAllSamplesFinite(samples))
+            if (!AreAllSamplesFinite(samples, offset, count))
             {
                 power = null;
                 fftSize = 0;
@@ -960,14 +1064,14 @@ namespace WallstopStudios.DxAudio
             int maxStart = frameCount - length;
             while (start <= maxStart)
             {
-                AccumulateSegment(samples, channels, start, length, window, real, imag, accumulated);
+                AccumulateSegment(samples, offset, channels, start, length, window, real, imag, accumulated);
                 ++segmentCount;
                 start += hop;
             }
 
             if (0 < maxStart && (segmentCount == 0 || start - hop != maxStart))
             {
-                AccumulateSegment(samples, channels, maxStart, length, window, real, imag, accumulated);
+                AccumulateSegment(samples, offset, channels, maxStart, length, window, real, imag, accumulated);
                 ++segmentCount;
             }
 
@@ -988,7 +1092,8 @@ namespace WallstopStudios.DxAudio
         }
 
         private static void AccumulateSegment(
-            ReadOnlySpan<float> samples,
+            float[] samples,
+            int offset,
             int channels,
             int frameStart,
             int windowLength,
@@ -1005,7 +1110,7 @@ namespace WallstopStudios.DxAudio
                 double mean = 0d;
                 for (int index = 0; index < windowLength; ++index)
                 {
-                    mean += samples[((frameStart + index) * channels) + channel];
+                    mean += samples[offset + ((frameStart + index) * channels) + channel];
                 }
 
                 mean /= windowLength;
@@ -1014,7 +1119,7 @@ namespace WallstopStudios.DxAudio
                 double acEnergy = 0d;
                 for (int index = 0; index < windowLength; ++index)
                 {
-                    double centered = samples[((frameStart + index) * channels) + channel] - mean;
+                    double centered = samples[offset + ((frameStart + index) * channels) + channel] - mean;
                     acEnergy += centered * centered;
                     real[index] = centered * window[index];
                     imag[index] = 0d;
@@ -1091,9 +1196,9 @@ namespace WallstopStudios.DxAudio
                 {
                     double wReal = 1d;
                     double wImag = 0d;
-                    for (int offset = 0; offset < half; ++offset)
+                    for (int binOffset = 0; binOffset < half; ++binOffset)
                     {
-                        int lower = start + offset;
+                        int lower = start + binOffset;
                         int upper = lower + half;
 
                         double oddReal = (real[upper] * wReal) - (imag[upper] * wImag);
@@ -1165,7 +1270,7 @@ namespace WallstopStudios.DxAudio
             return output;
         }
 
-        private static int FindPeakEnergyWindowStart(ReadOnlySpan<float> samples, int frameCount, int channels, int spanFrames)
+        private static int FindPeakEnergyWindowStart(float[] samples, int offset, int frameCount, int channels, int spanFrames)
         {
             if (frameCount <= spanFrames)
             {
@@ -1179,7 +1284,7 @@ namespace WallstopStudios.DxAudio
 
             for (int start = 0; start <= maxStart; start += hop)
             {
-                double energy = WindowEnergy(samples, start, spanFrames, channels);
+                double energy = WindowEnergy(samples, offset, start, spanFrames, channels);
                 if (bestEnergy < energy)
                 {
                     bestEnergy = energy;
@@ -1189,7 +1294,7 @@ namespace WallstopStudios.DxAudio
 
             if (bestStart != maxStart)
             {
-                double tailEnergy = WindowEnergy(samples, maxStart, spanFrames, channels);
+                double tailEnergy = WindowEnergy(samples, offset, maxStart, spanFrames, channels);
                 if (bestEnergy < tailEnergy)
                 {
                     bestStart = maxStart;
@@ -1199,10 +1304,10 @@ namespace WallstopStudios.DxAudio
             return bestStart;
         }
 
-        private static double WindowEnergy(ReadOnlySpan<float> samples, int startFrame, int spanFrames, int channels)
+        private static double WindowEnergy(float[] samples, int offset, int startFrame, int spanFrames, int channels)
         {
             double energy = 0d;
-            int startSample = startFrame * channels;
+            int startSample = offset + (startFrame * channels);
             int endSample = startSample + (spanFrames * channels);
             for (int index = startSample; index < endSample; ++index)
             {
