@@ -119,8 +119,8 @@ Each synthesis step keeps these design contract points, and each has a test:
 4. **No allocation, lock or log** on the audio path once warmed.
 
 The random foundation for invariant 2 is [product decisions](./product-decisions.md#composable-synthesis-four-sinks-clip-first)
-and the `SfxRandom*` types in `Runtime/Core`. Acoustic measurement lives in the DSP Core kit once
-step R2 lands.
+and the `SfxRandom*` types in `Runtime/Core`. Acoustic measurement lives in `AudioMeasure` under
+`Runtime/Core/Dsp/` (step R2, issue #208).
 
 ## Spec documents
 
