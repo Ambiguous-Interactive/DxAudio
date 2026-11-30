@@ -18,7 +18,7 @@ namespace WallstopStudios.DxAudio
         /// <summary>The seed this generator was constructed with.</summary>
         public ulong Seed => _seed;
 
-        private readonly ulong _seed;
+        private ulong _seed;
         private ulong _s0;
         private ulong _s1;
         private ulong _s2;
@@ -48,6 +48,19 @@ namespace WallstopStudios.DxAudio
             state += SfxRandomSeeds.Gamma;
             ulong s3 = SfxRandomSeeds.Mix64(state);
             return (s0, s1, s2, s3);
+        }
+
+        /// <summary>Resets the state words back to the start of the current <see cref="Seed"/> in place.</summary>
+        public void Reset()
+        {
+            (_s0, _s1, _s2, _s3) = Expand(_seed);
+        }
+
+        /// <summary>Re-seeds the generator to <paramref name="seed"/> and resets the state words in place.</summary>
+        public void Reset(ulong seed)
+        {
+            _seed = seed;
+            (_s0, _s1, _s2, _s3) = Expand(seed);
         }
 
         /// <summary>Returns the next 64 pseudorandom value and advances the state.</summary>

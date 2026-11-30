@@ -30,9 +30,17 @@ def capture(command: list[str], cwd: Path = ROOT) -> str:
     return subprocess.check_output(command, cwd=cwd, text=True).strip()  # noqa: S603 - argv only
 
 
+CORE_HELPERS = (
+    "AudioMath.cs",
+    "SfxRandomSeeds.cs",
+    "SfxRandomStreamState.cs",
+    "SfxXoshiro256StarStar.cs",
+)
+
+
 def build(runtime: Path, output: Path, refs: Path, compiler: Path) -> None:
     sources = [
-        runtime / "AudioMath.cs",
+        *(runtime / name for name in CORE_HELPERS if (runtime / name).is_file()),
         *sorted((runtime / "Dsp").glob("*.cs")),
         WORKLOAD,
         HERE / "Program.cs",
@@ -99,10 +107,11 @@ def check(base: str, mono: str, refs: Path, work: Path) -> int:
     reference = work / "reference"
     (reference / RUNTIME / "Dsp").mkdir(parents=True)
     with tarfile.open(fileobj=BytesIO(archive), mode="r:") as source:
+        core_helper_paths = {RUNTIME / name for name in CORE_HELPERS}
         for entry in source:
             path = Path(entry.name)
             if entry.isfile() and (
-                path == RUNTIME / "AudioMath.cs"
+                path in core_helper_paths
                 or (path.parent == RUNTIME / "Dsp" and path.suffix == ".cs")
             ):
                 data = source.extractfile(entry)

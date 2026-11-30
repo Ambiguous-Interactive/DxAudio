@@ -660,6 +660,92 @@ namespace WallstopStudios.DxAudio.Tests.Editor
         }
 
         [Test]
+        public void ImpactSourcesAndSourceGraphDoNotAllocatePerBlock()
+        {
+            const int Rate = 48_000;
+            const int Frames = 256;
+            const int Channels = 2;
+
+            DspAdEnvelope envelope = new()
+            {
+                Curve = DspEnvelopeCurve.Exponential,
+                AttackSeconds = 0.005f,
+                DecaySeconds = 0.25f,
+            };
+            DspNoise whiteNoise = new() { Color = DspNoiseColor.White };
+            whiteNoise.SetSeed(1UL);
+            DspNoise pinkNoise = new() { Color = DspNoiseColor.Pink };
+            pinkNoise.SetSeed(2UL);
+            DspPolyBlepOscillator oscillator = new()
+            {
+                Waveform = DspWaveform.Saw,
+                FrequencyHz = 440f,
+                PulseWidth = 0.3f,
+            };
+            DspResonatorBank resonator = new()
+            {
+                RatioSet = DspResonatorRatioSet.Metal,
+                ModeCount = DspResonatorBank.MaximumModeCount,
+                BaseFrequencyHz = 260f,
+                DecaySeconds = 0.5f,
+                Excitation = DspResonatorExcitation.NoiseBurst,
+            };
+            resonator.SetSeed(3UL);
+
+            Assert.That(envelope.TryPrepare(Rate, Frames, Channels), Is.True);
+            Assert.That(whiteNoise.TryPrepare(Rate, Frames, Channels), Is.True);
+            Assert.That(pinkNoise.TryPrepare(Rate, Frames, Channels), Is.True);
+            Assert.That(oscillator.TryPrepare(Rate, Frames, Channels), Is.True);
+            Assert.That(resonator.TryPrepare(Rate, Frames, Channels), Is.True);
+
+            DspGraph sourceGraph = new();
+            DspResonatorBank graphResonator = new() { ModeCount = 12, RatioSet = DspResonatorRatioSet.Stretched };
+            graphResonator.SetSeed(4UL);
+            DspNoise graphNoise = new() { Color = DspNoiseColor.Pink };
+            graphNoise.SetSeed(5UL);
+            Assert.That(sourceGraph.TryAddSource(graphResonator, out int resNode), Is.True);
+            Assert.That(sourceGraph.TryAddSource(graphNoise, out int noiseNode), Is.True);
+            DspChain outputChain = new();
+            outputChain.Add(new DspFilter { Mode = DspFilterMode.LowPass, FrequencyHz = 4_000f });
+            Assert.That(sourceGraph.TryAddNode(outputChain, out int outNode), Is.True);
+            Assert.That(sourceGraph.TryAddEdge(resNode, outNode), Is.True);
+            Assert.That(sourceGraph.TryAddEdge(noiseNode, outNode), Is.True);
+            Assert.That(sourceGraph.TryPrepare(Rate, Frames, Channels, outNode), Is.True);
+
+            float[] block = new float[Frames * Channels];
+            DspWaveform[] waveforms = { DspWaveform.Saw, DspWaveform.Square, DspWaveform.Triangle, DspWaveform.Pulse };
+            int step = 0;
+
+            void Render()
+            {
+                if (step % 64 == 0)
+                {
+                    envelope.Trigger(0);
+                    resonator.Trigger(0, 0.8f);
+                    graphResonator.Trigger(0, 0.8f);
+                }
+
+                envelope.Process(block, 0, block.Length, Channels);
+                whiteNoise.Process(block, 0, block.Length, Channels);
+                pinkNoise.Process(block, 0, block.Length, Channels);
+                oscillator.Waveform = waveforms[step % waveforms.Length];
+                oscillator.Process(block, 0, block.Length, Channels);
+                resonator.Process(block, 0, block.Length, Channels);
+                sourceGraph.Process(block, 0, block.Length, Channels);
+                ++step;
+            }
+
+            Action render = Render;
+            for (int warmup = 0; warmup < 32; ++warmup)
+            {
+                render();
+            }
+
+            long allocations = AllocationEvents(render, 2_000);
+            Assert.That(allocations, Is.Zero, $"Impact sources and source graph allocated {allocations} times over 2,000 blocks.");
+        }
+
+        [Test]
         public void TheProfilerSeesASingleTransientAllocation()
         {
             Action allocate = static () => GC.KeepAlive(new byte[16]);

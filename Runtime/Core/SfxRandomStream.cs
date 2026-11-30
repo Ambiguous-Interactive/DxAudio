@@ -126,6 +126,20 @@ namespace WallstopStudios.DxAudio
             _spareGaussian = state.SpareGaussian;
         }
 
+        /// <summary>Resets this stream back to the start of its current <see cref="Seed"/> without allocating.</summary>
+        public void Reset()
+        {
+            _generator.Reset();
+            _spareGaussian = double.NaN;
+        }
+
+        /// <summary>Re-seeds and resets this stream to <paramref name="seed"/> without allocating.</summary>
+        public void Reset(ulong seed)
+        {
+            _generator.Reset(seed);
+            _spareGaussian = double.NaN;
+        }
+
         /// <summary>
         /// Derives a child seed from this stream's full current position — the four words and any pending spare —
         /// so the same position always forks to the same stream and the fork never follows its parent's state.
