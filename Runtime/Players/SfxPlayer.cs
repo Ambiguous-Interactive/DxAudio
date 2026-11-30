@@ -59,12 +59,14 @@ namespace WallstopStudios.DxAudio
             get => _library;
             set
             {
-                if (!ReferenceEquals(_library, value))
+                bool libraryChanged = !ReferenceEquals(_library, value);
+                if (libraryChanged)
                 {
                     _playback.ClearShuffleBags();
                 }
+
                 _library = value;
-                BuildVoices();
+                BuildVoices(clearWarmClips: libraryChanged);
             }
         }
 
@@ -196,6 +198,19 @@ namespace WallstopStudios.DxAudio
         /// <summary>Every cue this player dropped, counted by reason. Reading it allocates nothing.</summary>
         public SfxDropCounts DropCounts => new(_droppedNotPlayable, _droppedThrottled, _droppedNoVoice, _droppedLoopLimit, _droppedWrongPlayMethod);
 
+        /// <summary>Maximum PCM bytes retained by this player's warm synthetic clip cache.</summary>
+        public long WarmClipCacheBudgetBytes
+        {
+            get => _playback.WarmClips.BudgetBytes;
+            set => _playback.WarmClips.SetBudgetBytes(value);
+        }
+
+        /// <summary>Total PCM bytes currently retained by this player's warm synthetic clip cache.</summary>
+        public long WarmClipCacheUsedBytes => _playback.WarmClips.UsedBytes;
+
+        /// <summary>Number of rendered synthetic clips currently cached by this player.</summary>
+        public int WarmClipCacheCount => _playback.WarmClips.Count;
+
         private float EffectiveVolume =>
 #if UNITY_EDITOR
             _volume * _auditionGain;
@@ -246,6 +261,7 @@ namespace WallstopStudios.DxAudio
         private int _droppedNoVoice;
         private int _droppedLoopLimit;
         private int _droppedWrongPlayMethod;
+        private bool _subscribedLibraryUnload;
 
         private static void DestroyVoice(GameObject voice)
         {
@@ -495,16 +511,29 @@ namespace WallstopStudios.DxAudio
 
         private void Awake()
         {
+            EnsureLibraryUnloadSubscription();
             if (_library != null && _voices.Length == 0)
             {
                 BuildVoices();
             }
         }
 
+        private void OnEnable()
+        {
+            EnsureLibraryUnloadSubscription();
+        }
+
         private void OnDestroy()
         {
+            if (_subscribedLibraryUnload)
+            {
+                SfxLibrary.LibraryUnloaded -= HandleLibraryUnloaded;
+                _subscribedLibraryUnload = false;
+            }
+
             CueDropped = null;
             DestroyVoices();
+            _playback.ClearWarmClips();
         }
 
         private void Update()
@@ -634,7 +663,7 @@ namespace WallstopStudios.DxAudio
         private void Configure(int index, SfxCue cue, SfxPlayback play, Vector3? position)
         {
             AudioSource voice = _voices[index];
-            voice.clip = play.Variant.Clip;
+            voice.clip = play.Clip;
             voice.time = play.StartSeconds;
             float gain = AudioMath.Clamp01(play.Volume);
             _voiceGains[index] = gain;
@@ -758,9 +787,31 @@ namespace WallstopStudios.DxAudio
             return _library != null && _library.DrawSeed != 0 ? _library.DrawSeed : Environment.TickCount;
         }
 
-        private void BuildVoices()
+        private void EnsureLibraryUnloadSubscription()
         {
+            if (!_subscribedLibraryUnload)
+            {
+                SfxLibrary.LibraryUnloaded += HandleLibraryUnloaded;
+                _subscribedLibraryUnload = true;
+            }
+        }
+
+        private void HandleLibraryUnloaded(SfxLibrary unloaded)
+        {
+            if (ReferenceEquals(unloaded, _library))
+            {
+                _playback.ClearWarmClips();
+            }
+        }
+
+        private void BuildVoices(bool clearWarmClips = false)
+        {
+            EnsureLibraryUnloadSubscription();
             DestroyVoices();
+            if (clearWarmClips)
+            {
+                _playback.ClearWarmClips();
+            }
             int count = _library != null ? _library.VoiceCount : 0;
             _voices = new AudioSource[count];
             _voiceGains = new float[count];

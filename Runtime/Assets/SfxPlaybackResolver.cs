@@ -2,12 +2,16 @@ namespace WallstopStudios.DxAudio
 {
     using System;
     using System.Collections.Generic;
+    using UnityEngine;
 
-    /// <summary>Owns the random streams and take history for one player or audition session.</summary>
+    /// <summary>Owns the random streams, take history, and warm synthetic clip cache for one player or audition session.</summary>
     internal sealed class SfxPlaybackResolver
     {
+        internal DspWarmClipCache WarmClips => _warmClips;
+
         private readonly SfxSelection<SfxCue> _selection = new();
         private readonly Dictionary<SfxCue, SfxShuffleBag> _bags = new();
+        private readonly DspWarmClipCache _warmClips = new();
         private ISfxRandom _takeAndPitch;
         private ISfxRandom _level;
         private ISfxRandom _brightness;
@@ -42,10 +46,31 @@ namespace WallstopStudios.DxAudio
 
         internal void Warm(SfxCue cue)
         {
-            if (cue != null && cue.Variation.UseShuffle)
+            if (cue == null)
             {
-                BagFor(cue).Reserve(cue.Variants.Count);
+                return;
             }
+
+            IReadOnlyList<SfxVariant> variants = cue.Variants;
+            int variantCount = variants.Count;
+            if (cue.Variation.UseShuffle)
+            {
+                BagFor(cue).Reserve(variantCount);
+            }
+
+            for (int index = 0; index < variantCount; ++index)
+            {
+                SfxVariant variant = variants[index];
+                if (variant != null && variant.Clip == null && variant.HasRecipe && variant.Recipe.CanRender)
+                {
+                    _ = _warmClips.Warm(variant.Recipe);
+                }
+            }
+        }
+
+        internal void ClearWarmClips()
+        {
+            _warmClips.Clear();
         }
 
         internal void ClearHistory()
@@ -109,11 +134,22 @@ namespace WallstopStudios.DxAudio
                 return false;
             }
 
+            AudioClip clip = variant.Clip;
+            if (clip == null)
+            {
+                if (!variant.HasRecipe || !_warmClips.TryGetOrRender(variant.Recipe, out clip))
+                {
+                    play = default;
+                    return false;
+                }
+            }
+
+            float startSeconds = cue.IsLooping ? 0f : AudioClipStart.Clamped(clip, variant.StartTimeSeconds);
             float pitch = variation.Pitch(legacyJitter, Draw(_takeAndPitch));
             float baseVolume = cueVolume * (takeGains == null ? variant.Gain : takeGains[index]);
             float volume = variation.Volume(baseVolume, Draw(_level), out float decibels);
             float cutoff = variation.UseLowPass ? variation.LowPassHertz(Draw(_brightness)) : 0f;
-            play = new SfxPlayback(variant, cue.PlaybackStartSecondsFor(variant), pitch, baseVolume, volume, decibels, cutoff, followed);
+            play = new SfxPlayback(variant, clip, startSeconds, pitch, baseVolume, volume, decibels, cutoff, followed);
             return true;
         }
 

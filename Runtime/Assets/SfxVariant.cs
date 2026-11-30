@@ -14,17 +14,26 @@ namespace WallstopStudios.DxAudio
     {
         public AudioClip Clip => _clip;
 
+        /// <summary>Optional procedural render recipe used when <see cref="Clip"/> is not assigned.</summary>
+        public SfxRenderRecipe Recipe => _recipe;
+
+        /// <summary>Whether this take carries a configured procedural render recipe.</summary>
+        public bool HasRecipe => _recipe != null && _recipe.IsConfigured;
+
         /// <summary>The authored offset, before it is clamped against the clip.</summary>
         public float StartTimeSeconds => _startTimeSeconds;
 
         /// <summary>Level reduction applied before per-play variation, in decibels.</summary>
         public float AttenuationDecibels => SafeLevel(_attenuationDecibels);
 
-        /// <summary>Whether this slot holds a clip at all. An empty inspector slot does not.</summary>
-        public bool IsPlayable => _clip != null;
+        /// <summary>Whether this slot holds a clip or a renderable recipe. An empty inspector slot does not.</summary>
+        public bool IsPlayable => _clip != null || (_recipe != null && _recipe.CanRender);
 
         /// <summary>Where playback begins, clamped so it never starts at or past the clip's end.</summary>
-        public float PlaybackStartSeconds => AudioClipStart.Clamped(_clip, _startTimeSeconds);
+        public float PlaybackStartSeconds =>
+            _clip != null
+                ? AudioClipStart.Clamped(_clip, _startTimeSeconds)
+                : (_recipe != null && _recipe.CanRender ? AudioClipStart.Clamped(_recipe.LengthSeconds, _startTimeSeconds) : 0f);
 
         internal float Gain
         {
@@ -51,6 +60,10 @@ namespace WallstopStudios.DxAudio
         [Tooltip("Level reduction for this recording before cue variation.")]
         private float _attenuationDecibels;
 
+        [SerializeField]
+        [Tooltip("Optional render recipe used to synthesize this take into a warm-up AudioClip when Clip is empty.")]
+        private SfxRenderRecipe _recipe;
+
         public SfxVariant() { }
 
         public SfxVariant(AudioClip clip, float startTimeSeconds = 0f)
@@ -61,6 +74,17 @@ namespace WallstopStudios.DxAudio
             _clip = clip;
             _startTimeSeconds = startTimeSeconds;
             _attenuationDecibels = SafeLevel(attenuationDecibels);
+        }
+
+        /// <summary>Builds a synthetic take driven by <paramref name="recipe"/>.</summary>
+        public static SfxVariant FromRecipe(SfxRenderRecipe recipe, float startTimeSeconds = 0f, float attenuationDecibels = 0f)
+        {
+            return new SfxVariant
+            {
+                _recipe = recipe,
+                _startTimeSeconds = startTimeSeconds,
+                _attenuationDecibels = SafeLevel(attenuationDecibels),
+            };
         }
 
         private static float SafeLevel(float decibels)

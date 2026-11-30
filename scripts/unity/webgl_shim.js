@@ -43,6 +43,7 @@
             processors: 0,
             worklets: 0,
             played: { dry: false, shaped: false },
+            synthetic: null,
             live: null,
             done: false,
             errors: [],
@@ -51,6 +52,20 @@
         var eventLimit = 8192;
         var liveStarts = [];
         var liveContext = null;
+
+        function ensureSyntheticReport() {
+            if (report.synthetic) {
+                return report.synthetic;
+            }
+            report.synthetic = {
+                played: false,
+                supportsPerBlockDsp: null,
+                warmClips: 0,
+                started: 0,
+                peakRms: 0.0,
+            };
+            return report.synthetic;
+        }
 
         function ensureLiveReport() {
             if (report.live) {
@@ -304,6 +319,13 @@
                 note(entry);
                 report.started += 1;
                 noteRms(rms);
+                if (phase === "synthetic") {
+                    var synthEntry = ensureSyntheticReport();
+                    synthEntry.started += 1;
+                    if (rms > synthEntry.peakRms) {
+                        synthEntry.peakRms = rms;
+                    }
+                }
                 if (phase === "live") {
                     if (liveContext === null && context) {
                         liveContext = context;
@@ -369,6 +391,13 @@
                             duration: buffer.duration,
                             channels: buffer.numberOfChannels,
                         });
+                        if (report.phase === "synthetic") {
+                            var synthProc = ensureSyntheticReport();
+                            synthProc.started += 1;
+                            if (rms > synthProc.peakRms) {
+                                synthProc.peakRms = rms;
+                            }
+                        }
                         noteRms(rms);
                     });
                 };
@@ -420,8 +449,20 @@
                     var parsed = parseMarkerJson(text);
                     if (parsed && parsed.event === "phase" && typeof parsed.name === "string") {
                         report.phase = parsed.name;
+                        if (parsed.name === "synthetic") {
+                            ensureSyntheticReport();
+                        }
                         if (parsed.name === "live") {
                             ensureLiveReport();
+                        }
+                    } else if (parsed && parsed.event === "played" && parsed.cue === "synthetic") {
+                        var synthSummary = ensureSyntheticReport();
+                        synthSummary.played = parsed.ok === true;
+                        if (typeof parsed.supportsPerBlockDsp === "boolean") {
+                            synthSummary.supportsPerBlockDsp = parsed.supportsPerBlockDsp;
+                        }
+                        if (typeof parsed.warmClips === "number") {
+                            synthSummary.warmClips = parsed.warmClips;
                         }
                     } else if (parsed && parsed.event === "live-param-change") {
                         var liveTarget = ensureLiveReport();

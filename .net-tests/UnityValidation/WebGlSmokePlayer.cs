@@ -25,6 +25,11 @@ namespace WallstopStudios.DxAudio.Validation
         private AudioClip _shapedClip;
         private SfxCue _dryCue;
         private SfxCue _shapedCue;
+        private DspPolyBlepOscillatorAsset _syntheticSource;
+        private DspFilterAsset _syntheticFilter;
+        private DspChainAsset _syntheticChain;
+        private DspGraphAsset _syntheticGraph;
+        private SfxCue _syntheticCue;
         private SfxLibrary _library;
 
         private static AudioClip MakeTone(string name, float frequencyHz, float amplitude, float seconds)
@@ -104,7 +109,21 @@ namespace WallstopStudios.DxAudio.Validation
             );
             _dryCue = SfxCue.Create(new[] { new SfxVariant(_clip) }, key: "smoke-dry", volume: 0.8f, minimumIntervalSeconds: 0f);
             _shapedCue = SfxCue.CreateWithGraph(new[] { new SfxVariant(_shapedClip) }, graph, key: "smoke-shaped", volume: 0.8f, minimumIntervalSeconds: 0f, chain: chain);
-            _library = SfxLibrary.Create(new[] { _dryCue, _shapedCue }, voiceCount: 4, loopingVoiceLimit: 0);
+            _syntheticSource = DspPolyBlepOscillatorAsset.Create(DspWaveform.Saw, frequencyHz: 330f, pulseWidth: 0.5f, gain: 0.5f);
+            _syntheticFilter = DspFilterAsset.Create(DspFilterMode.LowPass, frequencyHz: 2_400f);
+            _syntheticChain = DspChainAsset.Create(new DspEffectAsset[] { _syntheticFilter });
+            _syntheticGraph = DspGraphAsset.CreateSourceGraph(
+                new[] { DspGraphNode.ForSource("osc", _syntheticSource), new DspGraphNode("out", _syntheticChain) },
+                new[] { new DspGraphEdge("osc", "out") },
+                "out"
+            );
+            _syntheticCue = SfxCue.Create(
+                new[] { SfxVariant.FromRecipe(new SfxRenderRecipe(_syntheticGraph, seed: 7UL, lengthSeconds: 0.6f, sampleRate: SampleRate, channels: 1)) },
+                key: "smoke-synthetic",
+                volume: 0.8f,
+                minimumIntervalSeconds: 0f
+            );
+            _library = SfxLibrary.Create(new[] { _dryCue, _shapedCue, _syntheticCue }, voiceCount: 4, loopingVoiceLimit: 0);
             player.Library = _library;
         }
 
@@ -126,6 +145,14 @@ namespace WallstopStudios.DxAudio.Validation
             yield return new WaitForSeconds(GapSeconds);
             bool shaped = player.Play(_shapedCue);
             Debug.Log($"{LogPrefix} {{\"event\":\"played\",\"cue\":\"shaped\",\"ok\":{(shaped ? "true" : "false")}}}");
+            yield return new WaitForSeconds(GapSeconds);
+
+            Debug.Log($"{LogPrefix} {{\"event\":\"phase\",\"name\":\"synthetic\"}}");
+            bool synthetic = player.Play(_syntheticCue);
+            bool perBlockDsp = DxAudioAudioCapabilities.SupportsPerBlockDsp;
+            Debug.Log(
+                $"{LogPrefix} {{\"event\":\"played\",\"cue\":\"synthetic\",\"ok\":{(synthetic ? "true" : "false")},\"supportsPerBlockDsp\":{(perBlockDsp ? "true" : "false")},\"warmClips\":{player.WarmClipCacheCount}}}"
+            );
             yield return new WaitForSeconds(GapSeconds);
 
             yield return RunLiveControl();
@@ -214,6 +241,11 @@ namespace WallstopStudios.DxAudio.Validation
             DestroyRuntimeObject(_library);
             DestroyRuntimeObject(_dryCue);
             DestroyRuntimeObject(_shapedCue);
+            DestroyRuntimeObject(_syntheticCue);
+            DestroyRuntimeObject(_syntheticGraph);
+            DestroyRuntimeObject(_syntheticChain);
+            DestroyRuntimeObject(_syntheticFilter);
+            DestroyRuntimeObject(_syntheticSource);
             DestroyRuntimeObject(_clip);
             DestroyRuntimeObject(_shapedClip);
         }

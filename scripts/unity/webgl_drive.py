@@ -397,6 +397,41 @@ def evaluate_live_report(live: Mapping[str, object]) -> list[Finding]:
     return findings
 
 
+def evaluate_synthetic_report(synthetic: Mapping[str, object]) -> list[Finding]:
+    """Judge the R5 warmed synthetic cue phase on WebGL."""
+    findings: list[Finding] = []
+    if synthetic.get("played") is not True:
+        findings.append(_fail("the WebGL synthetic cue did not report ok:true"))
+    if synthetic.get("supportsPerBlockDsp") is not False:
+        findings.append(
+            _fail(
+                "DxAudioAudioCapabilities.SupportsPerBlockDsp did not report false on WebGL "
+                f"(got {synthetic.get('supportsPerBlockDsp')!r})"
+            )
+        )
+    warm_clips = _coerce_int(synthetic.get("warmClips"))
+    if warm_clips < 1:
+        findings.append(
+            _fail(f"the WebGL synthetic cue warmed {warm_clips} clip(s); expected at least 1")
+        )
+    peak_rms = _coerce_float(synthetic.get("peakRms"))
+    if peak_rms < SILENT_RMS:
+        findings.append(
+            _fail(
+                f"the WebGL synthetic cue measured silent "
+                f"(peak RMS {peak_rms:.4f} under {SILENT_RMS})"
+            )
+        )
+    if not findings:
+        findings.append(
+            _note(
+                f"WebGL synthetic cue passed: {warm_clips} warm clip(s), "
+                f"peak RMS {peak_rms:.4f}, SupportsPerBlockDsp=false"
+            )
+        )
+    return findings
+
+
 def evaluate_report(report: Mapping[str, object]) -> list[Finding]:
     """Judge one shim report against the lane's contract and record the red finding."""
     findings: list[Finding] = []
@@ -488,6 +523,17 @@ def evaluate_report(report: Mapping[str, object]) -> list[Finding]:
                 f"the shim dropped {dropped} event(s) at its record cap; the report is partial"
             )
         )
+    if "synthetic" in report:
+        synthetic = _as_mapping(report.get("synthetic"))
+        if synthetic is None:
+            findings.append(
+                _fail(
+                    "the WebGL smoke player never entered the synthetic-cue phase "
+                    "(synthetic is null)"
+                )
+            )
+        else:
+            findings.extend(evaluate_synthetic_report(synthetic))
     if "live" in report:
         live = _as_mapping(report.get("live"))
         if live is None:
@@ -1047,6 +1093,15 @@ def _print_measurement(report: Mapping[str, object]) -> None:
             f"({measurement.dry_events} block(s)), shaped RMS {measurement.shaped_rms:.4f} "
             f"({measurement.shaped_events} block(s)), ratio {measurement.ratio:.3f} "
             f"(expected {EXPECTED_RATIO}, band {INERT_BAND[0]:.2f}-{INERT_BAND[1]:.2f}).",
+            flush=True,
+        )
+    synthetic = _as_mapping(report.get("synthetic"))
+    if synthetic is not None:
+        print(
+            f"WebGL synthetic cue: played={synthetic.get('played')}, "
+            f"warmClips={_coerce_int(synthetic.get('warmClips'))}, "
+            f"peak RMS {_coerce_float(synthetic.get('peakRms')):.4f}, "
+            f"SupportsPerBlockDsp={synthetic.get('supportsPerBlockDsp')}.",
             flush=True,
         )
     live = _as_mapping(report.get("live"))

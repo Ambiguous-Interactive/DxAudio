@@ -101,6 +101,59 @@ namespace WallstopStudios.DxAudio.Editor
             return string.IsNullOrEmpty(name) ? "Unnamed duck" : name;
         }
 
+        internal static string BuildWebCapabilityWarning(SfxPlayer sfx, MusicPlayer music, AudioMixBus masterBus, bool targetIsWebGl)
+        {
+            if (DxAudioAudioCapabilities.SupportsPerBlockDspForPlatform(targetIsWebGl))
+            {
+                return string.Empty;
+            }
+
+            if (sfx != null)
+            {
+                if (sfx.BusChain != null)
+                {
+                    return DxAudioAudioCapabilities.FormatUnsupportedPerBlockDspMessage("SFX Player", sfx.name);
+                }
+
+                SfxLibrary library = sfx.Library;
+                if (library != null)
+                {
+                    IReadOnlyList<SfxCue> cues = library.Cues;
+                    for (int index = 0; index < cues.Count; ++index)
+                    {
+                        SfxCue cue = cues[index];
+                        if (cue != null && (cue.Chain != null || cue.Graph != null))
+                        {
+                            string cueName = string.IsNullOrWhiteSpace(cue.name) ? cue.Key : cue.name;
+                            return DxAudioAudioCapabilities.FormatUnsupportedPerBlockDspMessage("Cue", cueName);
+                        }
+                    }
+                }
+            }
+
+            if (music != null)
+            {
+                if (music.BusChain != null)
+                {
+                    return DxAudioAudioCapabilities.FormatUnsupportedPerBlockDspMessage("Music Player", music.name);
+                }
+
+                MusicTrack current = music.Current;
+                if (current != null && (current.Chain != null || current.Graph != null))
+                {
+                    string trackName = string.IsNullOrWhiteSpace(current.name) ? current.Context : current.name;
+                    return DxAudioAudioCapabilities.FormatUnsupportedPerBlockDspMessage("Track", trackName);
+                }
+            }
+
+            if (masterBus != null && masterBus.Chain != null)
+            {
+                return DxAudioAudioCapabilities.FormatUnsupportedPerBlockDspMessage("Listener Bus", masterBus.name);
+            }
+
+            return string.Empty;
+        }
+
         [MenuItem("Tools/Wallstop Studios/DxAudio/Mix Monitor")]
         private static void Open()
         {
@@ -666,6 +719,17 @@ namespace WallstopStudios.DxAudio.Editor
             if (_player == null && _music == null && _masterBus == null && !Capture.Paused)
             {
                 EditorGUILayout.HelpBox("Select an SFX or Music Player from the scene.", MessageType.Info);
+            }
+
+            string webWarning = BuildWebCapabilityWarning(
+                _player,
+                _music,
+                _masterBus,
+                EditorUserBuildSettings.activeBuildTarget == BuildTarget.WebGL || !DxAudioAudioCapabilities.SupportsPerBlockDsp
+            );
+            if (!string.IsNullOrEmpty(webWarning))
+            {
+                EditorGUILayout.HelpBox(webWarning, MessageType.Warning);
             }
 
             DrawTransport();

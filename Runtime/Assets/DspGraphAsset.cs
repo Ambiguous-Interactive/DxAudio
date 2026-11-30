@@ -45,6 +45,24 @@ namespace WallstopStudios.DxAudio
         /// <summary>How many edges the graph holds.</summary>
         public int EdgeCount => _edges.Count;
 
+        /// <summary>Whether at least one node in this graph holds a <see cref="DspSourceAsset"/> root.</summary>
+        public bool HasSourceNodes
+        {
+            get
+            {
+                for (int index = 0; index < _nodes.Count; ++index)
+                {
+                    DspGraphNode node = _nodes[index];
+                    if (node != null && node.IsSource)
+                    {
+                        return true;
+                    }
+                }
+
+                return false;
+            }
+        }
+
         [SerializeField]
         [Tooltip("The nodes the signal can pass through. Each one runs a chain, or passes its input on when its chain is empty.")]
         private List<DspGraphNode> _nodes = new();
@@ -70,6 +88,12 @@ namespace WallstopStudios.DxAudio
             asset._inputNode = inputNode ?? string.Empty;
             asset._outputNode = outputNode ?? string.Empty;
             return asset;
+        }
+
+        /// <summary>Builds a source-rooted synthesis graph asset with no external audio input.</summary>
+        public static DspGraphAsset CreateSourceGraph(IEnumerable<DspGraphNode> nodes, IEnumerable<DspGraphEdge> edges, string outputNode)
+        {
+            return Create(nodes, edges, string.Empty, outputNode);
         }
 
         /// <summary>The position of the node named <paramref name="name" />, or -1 when no node holds that name.</summary>
@@ -171,14 +195,34 @@ namespace WallstopStudios.DxAudio
                 {
                     Add(index, -1, $"More than one node is named \"{node.Name}\", so an edge to it is ambiguous.");
                 }
+
+                if (node.Chain != null && node.Source != null)
+                {
+                    Add(index, -1, $"Node \"{node.Name}\" assigns both a chain and a source; assign only one.");
+                }
             }
 
-            if (IndexOfNode(_inputNode) < 0)
+            bool hasSources = HasSourceNodes;
+            bool hasInputName = !string.IsNullOrWhiteSpace(_inputNode);
+            int input = IndexOfNode(_inputNode);
+            if (!hasInputName)
             {
-                Add(-1, -1, string.IsNullOrWhiteSpace(_inputNode) ? "The graph has no input node." : $"The input node \"{_inputNode}\" is no node in this graph.");
+                if (!hasSources)
+                {
+                    Add(-1, -1, "The graph has no input node.");
+                }
+            }
+            else if (input < 0)
+            {
+                Add(-1, -1, $"The input node \"{_inputNode}\" is no node in this graph.");
+            }
+            else if (_nodes[input] != null && _nodes[input].IsSource)
+            {
+                Add(input, -1, $"The input node \"{_inputNode}\" is a source node and cannot accept external input.");
             }
 
-            if (IndexOfNode(_outputNode) < 0)
+            int output = IndexOfNode(_outputNode);
+            if (output < 0)
             {
                 Add(-1, -1, string.IsNullOrWhiteSpace(_outputNode) ? "The graph has no output node." : $"The output node \"{_outputNode}\" is no node in this graph.");
             }
@@ -208,6 +252,15 @@ namespace WallstopStudios.DxAudio
                 {
                     Add(-1, index, $"An edge joins \"{edge.From}\" to itself.");
                 }
+
+                if (0 <= to && _nodes[to] != null && _nodes[to].IsSource)
+                {
+                    Add(to, index, $"An edge targets source node \"{edge.To}\", which has no audio input.");
+                }
+                else if (0 <= input && to == input)
+                {
+                    Add(input, index, $"An edge targets the input node \"{edge.To}\", which cannot take incoming edges.");
+                }
             }
 
             if (!found)
@@ -217,7 +270,7 @@ namespace WallstopStudios.DxAudio
 
             if (!found)
             {
-                AddPathProblems(Add, IndexOfNode(_inputNode), IndexOfNode(_outputNode));
+                AddPathProblems(Add, input, output);
             }
 
             return found ? null : PrepareForFindings(Add);
@@ -232,9 +285,11 @@ namespace WallstopStudios.DxAudio
                 return false;
             }
 
+            bool hasSources = HasSourceNodes;
+            bool hasInputName = !string.IsNullOrWhiteSpace(_inputNode);
             int input = IndexOfNode(_inputNode);
             int output = IndexOfNode(_outputNode);
-            if (input < 0 || output < 0)
+            if (output < 0 || (hasInputName && (input < 0 || (_nodes[input] != null && _nodes[input].IsSource))) || (!hasInputName && !hasSources))
             {
                 graph = null;
                 return false;
@@ -244,17 +299,30 @@ namespace WallstopStudios.DxAudio
             for (int index = 0; index < _nodes.Count; ++index)
             {
                 DspGraphNode node = _nodes[index];
-                if (node == null || HasEarlierNodeNamed(index, node.Name))
+                if (node == null || HasEarlierNodeNamed(index, node.Name) || (node.Chain != null && node.Source != null))
                 {
                     graph = null;
                     return false;
                 }
 
-                DspChain chain = bypassedNodes?.Contains(node.Name) == true ? new DspChain() : node.CreateChain();
-                if (!built.TryAddNode(chain, out int placed) || placed != index)
+                string path = string.IsNullOrWhiteSpace(node.Name) ? null : node.Name;
+                if (node.IsSource)
                 {
-                    graph = null;
-                    return false;
+                    DspSource source = node.CreateSource();
+                    if (source == null || !built.TryAddSource(source, path, out int placed) || placed != index)
+                    {
+                        graph = null;
+                        return false;
+                    }
+                }
+                else
+                {
+                    DspChain chain = bypassedNodes?.Contains(node.Name) == true ? new DspChain() : node.CreateChain();
+                    if (!built.TryAddNode(chain, path, out int placed) || placed != index)
+                    {
+                        graph = null;
+                        return false;
+                    }
                 }
             }
 
@@ -289,7 +357,7 @@ namespace WallstopStudios.DxAudio
             }
         }
 
-        /// <summary>Adds one problem per node that the input cannot reach or that cannot reach the output.</summary>
+        /// <summary>Adds one problem per node that no root can reach or that cannot reach the output.</summary>
         /// <remarks>
         /// The graph prepares only a layout where every node lies on the path, so an orphan node refuses the whole graph
         /// and the voice plays unshaped. This names the node, because the prepared graph does not.
@@ -298,7 +366,19 @@ namespace WallstopStudios.DxAudio
         {
             bool[] reached = new bool[_nodes.Count];
             bool[] reaches = new bool[_nodes.Count];
-            reached[input] = true;
+            if (0 <= input)
+            {
+                reached[input] = true;
+            }
+
+            for (int index = 0; index < _nodes.Count; ++index)
+            {
+                if (_nodes[index] != null && _nodes[index].IsSource)
+                {
+                    reached[index] = true;
+                }
+            }
+
             reaches[output] = true;
             bool grew = true;
             while (grew)

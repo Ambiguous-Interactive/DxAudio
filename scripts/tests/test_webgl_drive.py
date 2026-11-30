@@ -327,6 +327,34 @@ class EvaluateReportTests(unittest.TestCase):
         assert "fail" in self._findings(_report(live={**base, "p95CpuMs": None}))
         assert "fail" in self._findings(_report(live=None))
 
+    def test_synthetic_report_passes_when_warm_clip_is_audible_and_capability_is_false(
+        self,
+    ) -> None:
+        synthetic: dict[str, object] = {
+            "played": True,
+            "supportsPerBlockDsp": False,
+            "warmClips": 1,
+            "started": 4,
+            "peakRms": 0.24,
+        }
+        report = _report(synthetic=synthetic)
+        assert "fail" not in self._findings(report)
+        assert any("synthetic cue passed" in message for message in self._messages(report))
+
+    def test_synthetic_report_fails_on_silent_or_wrong_capability(self) -> None:
+        base: dict[str, object] = {
+            "played": True,
+            "supportsPerBlockDsp": False,
+            "warmClips": 1,
+            "started": 4,
+            "peakRms": 0.24,
+        }
+        assert "fail" in self._findings(_report(synthetic={**base, "played": False}))
+        assert "fail" in self._findings(_report(synthetic={**base, "supportsPerBlockDsp": True}))
+        assert "fail" in self._findings(_report(synthetic={**base, "warmClips": 0}))
+        assert "fail" in self._findings(_report(synthetic={**base, "peakRms": 0.0001}))
+        assert "fail" in self._findings(_report(synthetic=None))
+
 
 class BrowserDiscoveryTests(unittest.TestCase):
     def setUp(self) -> None:

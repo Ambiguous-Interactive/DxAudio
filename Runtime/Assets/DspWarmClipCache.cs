@@ -1,0 +1,289 @@
+namespace WallstopStudios.DxAudio
+{
+    using System;
+    using System.Collections.Generic;
+    using UnityEngine;
+
+    /// <summary>
+    /// Byte-budgeted LRU cache of warm-up rendered <see cref="AudioClip"/> instances keyed by <see cref="SfxRenderRecipe"/>
+    /// content. Cache hits allocate nothing so warmed synthetic cues keep <see cref="SfxPlayer.Play(SfxCue)"/> allocation-free.
+    /// </summary>
+    public sealed class DspWarmClipCache
+    {
+        /// <summary>Default byte budget for cached synthetic clips (64 MiB).</summary>
+        public const long DefaultBudgetBytes = DspWarmCache<int, object>.DefaultBudgetBytes;
+
+        /// <summary>Maximum PCM bytes retained before least-recently-used clips are evicted and destroyed.</summary>
+        public long BudgetBytes => _cache.BudgetBytes;
+
+        /// <summary>Total PCM bytes currently retained across cached clips.</summary>
+        public long UsedBytes => _cache.UsedBytes;
+
+        /// <summary>Number of cached clips currently retained.</summary>
+        public int Count => _cache.Count;
+
+        /// <summary>Total clips evicted due to budget pressure over this cache's lifetime.</summary>
+        public int EvictionCount => _cache.EvictionCount;
+
+        private readonly DspWarmCache<RecipeKey, AudioClip> _cache;
+
+        public DspWarmClipCache(long budgetBytes = DefaultBudgetBytes)
+        {
+            _cache = new DspWarmCache<RecipeKey, AudioClip>(budgetBytes);
+        }
+
+        private static void DestroyClip(AudioClip clip)
+        {
+            if (clip == null)
+            {
+                return;
+            }
+
+            if (Application.isPlaying)
+            {
+                UnityEngine.Object.Destroy(clip);
+            }
+            else
+            {
+                UnityEngine.Object.DestroyImmediate(clip);
+            }
+        }
+
+        /// <summary>Updates <see cref="BudgetBytes"/> and evicts least-recently-used clips above the new budget.</summary>
+        public void SetBudgetBytes(long budgetBytes)
+        {
+            _cache.SetBudgetBytes(budgetBytes, DestroyClip);
+        }
+
+        /// <summary>Looks up a previously rendered clip for <paramref name="recipe"/> without allocating.</summary>
+        public bool TryGetCached(SfxRenderRecipe recipe, out AudioClip clip)
+        {
+            if (recipe == null || !recipe.CanRender)
+            {
+                clip = null;
+                return false;
+            }
+
+            RecipeKey key = RecipeKey.ForLookup(recipe);
+            if (!_cache.TryGet(in key, out AudioClip cached))
+            {
+                clip = null;
+                return false;
+            }
+
+            if (cached == null)
+            {
+                _ = _cache.Remove(in key);
+                clip = null;
+                return false;
+            }
+
+            clip = cached;
+            return true;
+        }
+
+        /// <summary>Returns the cached clip for <paramref name="recipe"/>, rendering and caching it on a miss.</summary>
+        public bool TryGetOrRender(SfxRenderRecipe recipe, out AudioClip clip)
+        {
+            return TryGetOrRender(recipe, out clip, out _);
+        }
+
+        /// <summary>Returns the cached clip for <paramref name="recipe"/>, rendering and caching it on a miss with diagnostics.</summary>
+        public bool TryGetOrRender(SfxRenderRecipe recipe, out AudioClip clip, out string error)
+        {
+            if (TryGetCached(recipe, out AudioClip cached))
+            {
+                clip = cached;
+                error = string.Empty;
+                return true;
+            }
+
+            if (recipe == null || !recipe.CanRender)
+            {
+                _ = DspClipSink.TryValidate(recipe, out string validationError);
+                clip = null;
+                error = validationError;
+                return false;
+            }
+
+            long estimatedBytes = recipe.EstimatedPcmBytes;
+            if (_cache.BudgetBytes < estimatedBytes)
+            {
+                clip = null;
+                error = $"Rendered clip ({estimatedBytes} B) exceeds the warm clip cache budget ({_cache.BudgetBytes} B).";
+                return false;
+            }
+
+            if (!DspClipSink.TryRender(recipe, out AudioClip rendered, out string renderError))
+            {
+                clip = null;
+                error = renderError;
+                return false;
+            }
+
+            RecipeKey storedKey = RecipeKey.CreateStored(recipe);
+            if (!_cache.TryPut(in storedKey, rendered, estimatedBytes, DestroyClip))
+            {
+                DestroyClip(rendered);
+                clip = null;
+                error = "Warm clip cache rejected the rendered clip.";
+                return false;
+            }
+
+            clip = rendered;
+            error = string.Empty;
+            return true;
+        }
+
+        /// <summary>Pre-renders and caches <paramref name="recipe"/> ahead of playback.</summary>
+        public bool Warm(SfxRenderRecipe recipe)
+        {
+            return TryGetOrRender(recipe, out _, out _);
+        }
+
+        /// <summary>Destroys and removes every cached clip from this cache.</summary>
+        public void Clear()
+        {
+            _cache.Clear(DestroyClip);
+        }
+
+        private readonly struct RecipeKey : IEquatable<RecipeKey>
+        {
+            private int KnobCount => _storedKnobs != null ? _storedKnobs.Length : (_lookupKnobs != null ? _lookupKnobs.Count : 0);
+
+            private readonly int _graphId;
+            private readonly DspGraphAsset _graph;
+            private readonly ulong _seed;
+            private readonly int _totalFrames;
+            private readonly int _sampleRate;
+            private readonly int _channels;
+            private readonly float _attenuationDecibels;
+            private readonly List<SfxRenderKnob> _lookupKnobs;
+            private readonly SfxRenderKnob[] _storedKnobs;
+            private readonly int _hash;
+
+            private RecipeKey(
+                int graphId,
+                DspGraphAsset graph,
+                ulong seed,
+                int totalFrames,
+                int sampleRate,
+                int channels,
+                float attenuationDecibels,
+                List<SfxRenderKnob> lookupKnobs,
+                SfxRenderKnob[] storedKnobs,
+                int hash
+            )
+            {
+                _graphId = graphId;
+                _graph = graph;
+                _seed = seed;
+                _totalFrames = totalFrames;
+                _sampleRate = sampleRate;
+                _channels = channels;
+                _attenuationDecibels = attenuationDecibels;
+                _lookupKnobs = lookupKnobs;
+                _storedKnobs = storedKnobs;
+                _hash = hash;
+            }
+
+            internal static RecipeKey ForLookup(SfxRenderRecipe recipe)
+            {
+                int graphId = recipe.Graph != null ? recipe.Graph.GetInstanceID() : 0;
+                int frames = recipe.TotalFrames;
+                int rate = recipe.ResolvedSampleRate;
+                int channels = recipe.ResolvedChannels;
+                float attenuation = recipe.AttenuationDecibels;
+                List<SfxRenderKnob> knobs = recipe.KnobsList;
+                int hash = ComputeHash(graphId, recipe.Seed, frames, rate, channels, attenuation, knobs);
+                return new RecipeKey(graphId, recipe.Graph, recipe.Seed, frames, rate, channels, attenuation, knobs, null, hash);
+            }
+
+            internal static RecipeKey CreateStored(SfxRenderRecipe recipe)
+            {
+                int graphId = recipe.Graph != null ? recipe.Graph.GetInstanceID() : 0;
+                int frames = recipe.TotalFrames;
+                int rate = recipe.ResolvedSampleRate;
+                int channels = recipe.ResolvedChannels;
+                float attenuation = recipe.AttenuationDecibels;
+                List<SfxRenderKnob> knobs = recipe.KnobsList;
+                int count = knobs != null ? knobs.Count : 0;
+                SfxRenderKnob[] stored = count == 0 ? Array.Empty<SfxRenderKnob>() : new SfxRenderKnob[count];
+                for (int index = 0; index < count; ++index)
+                {
+                    stored[index] = knobs[index];
+                }
+
+                int hash = ComputeHash(graphId, recipe.Seed, frames, rate, channels, attenuation, knobs);
+                return new RecipeKey(graphId, recipe.Graph, recipe.Seed, frames, rate, channels, attenuation, null, stored, hash);
+            }
+
+            private static int ComputeHash(int graphId, ulong seed, int frames, int rate, int channels, float attenuation, List<SfxRenderKnob> knobs)
+            {
+                HashCode hash = new();
+                hash.Add(graphId);
+                hash.Add(seed);
+                hash.Add(frames);
+                hash.Add(rate);
+                hash.Add(channels);
+                hash.Add(attenuation);
+                int count = knobs != null ? knobs.Count : 0;
+                hash.Add(count);
+                for (int index = 0; index < count; ++index)
+                {
+                    hash.Add(knobs[index]);
+                }
+
+                return hash.ToHashCode();
+            }
+
+            public bool Equals(RecipeKey other)
+            {
+                if (
+                    _hash != other._hash
+                    || _graphId != other._graphId
+                    || _seed != other._seed
+                    || _totalFrames != other._totalFrames
+                    || _sampleRate != other._sampleRate
+                    || _channels != other._channels
+                    || !_attenuationDecibels.Equals(other._attenuationDecibels)
+                    || _graph != other._graph
+                )
+                {
+                    return false;
+                }
+
+                int count = KnobCount;
+                if (count != other.KnobCount)
+                {
+                    return false;
+                }
+
+                for (int index = 0; index < count; ++index)
+                {
+                    if (!GetKnob(index).Equals(other.GetKnob(index)))
+                    {
+                        return false;
+                    }
+                }
+
+                return true;
+            }
+
+            public override bool Equals(object obj)
+            {
+                return obj is RecipeKey other && Equals(other);
+            }
+
+            public override int GetHashCode()
+            {
+                return _hash;
+            }
+
+            private SfxRenderKnob GetKnob(int index)
+            {
+                return _storedKnobs != null ? _storedKnobs[index] : _lookupKnobs[index];
+            }
+        }
+    }
+}

@@ -851,6 +851,89 @@ namespace WallstopStudios.DxAudio.Tests.Editor
         }
 
         [Test]
+        public void ASyntheticCuePlaysWithZeroAllocationsAtPlay()
+        {
+            using MadeObjects made = new();
+            DspResonatorBankAsset resonator = made.Track(
+                DspResonatorBankAsset.Create(modeCount: 6, baseFrequencyHz: 260f, ratioSet: DspResonatorRatioSet.Metal, decaySeconds: 0.25f)
+            );
+            DspFilterAsset filter = made.Track(DspFilterAsset.Create(DspFilterMode.LowPass, frequencyHz: 3_600f));
+            DspChainAsset chain = made.Track(DspChainAsset.Create(new DspEffectAsset[] { filter }));
+            DspGraphAsset graph = made.Track(
+                DspGraphAsset.CreateSourceGraph(new[] { DspGraphNode.ForSource("hit", resonator), new DspGraphNode("out", chain) }, new[] { new DspGraphEdge("hit", "out") }, "out")
+            );
+            SfxRenderRecipe firstRecipe = new(
+                graph,
+                seed: 101UL,
+                lengthSeconds: 0.1f,
+                knobs: new[] { new SfxRenderKnob("hit", "baseFrequencyHz", 240f) },
+                sampleRate: 16_000,
+                channels: 1
+            );
+            SfxRenderRecipe secondRecipe = new(
+                graph,
+                seed: 202UL,
+                lengthSeconds: 0.1f,
+                knobs: new[] { new SfxRenderKnob("hit", "baseFrequencyHz", 320f) },
+                sampleRate: 16_000,
+                channels: 1
+            );
+            SfxVariation variation = new(true, -50f, 50f, -1.5f, 0f)
+            {
+                UseShuffle = true,
+                UseLowPass = true,
+                MinimumLowPassHertz = 3_000f,
+                MaximumLowPassHertz = 10_000f,
+            };
+            SfxCue cue = made.Track(
+                SfxCue.CreateWithVariation(
+                    new[] { SfxVariant.FromRecipe(firstRecipe, startTimeSeconds: 0.01f), SfxVariant.FromRecipe(secondRecipe) },
+                    variation,
+                    key: "synth-hit",
+                    minimumIntervalSeconds: 0f
+                )
+            );
+            SfxPlayer player = SfxPlayer(made, SfxLibrary.Create(new[] { cue }, voiceCount: 1, drawSeed: 42));
+            Assert.That(player.WarmClipCacheCount, Is.EqualTo(2), "BuildVoices must pre-render both synthetic takes before Play");
+
+            AudioSource voice = player.GetComponentInChildren<AudioSource>();
+            Assert.That(voice != null, Is.True, "The synthetic cue must use a pooled voice.");
+
+            int started = 0;
+            bool hadClip = true;
+            void PlaySynthetic()
+            {
+                if (player.Play("synth-hit"))
+                {
+                    ++started;
+                    if (voice.clip == null)
+                    {
+                        hadClip = false;
+                    }
+                }
+
+                voice.Stop();
+            }
+
+            Action play = PlaySynthetic;
+            for (int warmup = 0; warmup < 64; ++warmup)
+            {
+                play();
+            }
+
+            Assert.That(started, Is.EqualTo(64));
+            Assert.That(hadClip, Is.True);
+
+            const int Plays = 1_000;
+            started = 0;
+            long allocations = AllocationEvents(play, Plays);
+
+            Assert.That(started, Is.EqualTo(Plays), "Every warmed synthetic Play must succeed.");
+            Assert.That(hadClip, Is.True, "Every synthetic Play must assign a rendered AudioClip.");
+            Assert.That(allocations, Is.Zero, $"Warmed synthetic Play allocated {allocations} times over {Plays:N0} plays.");
+        }
+
+        [Test]
         public void TheProfilerSeesASingleTransientAllocation()
         {
             Action allocate = static () => GC.KeepAlive(new byte[16]);

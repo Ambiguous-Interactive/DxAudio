@@ -467,6 +467,9 @@ namespace WallstopStudios.DxAudio.Editor
                 Object.DestroyImmediate(_tone);
             }
 
+            _resolver.ClearWarmClips();
+            _compareResolver.ClearWarmClips();
+
             if (_enabledSceneAudio != null)
             {
                 _enabledSceneAudio.audioPlay = false;
@@ -641,7 +644,7 @@ namespace WallstopStudios.DxAudio.Editor
                 --_seriesRemaining;
             }
 
-            AudioClip clip = playback.Variant.Clip;
+            AudioClip clip = playback.Clip;
             if (PlayTake(cue, clip, playback, loop, bypass: false) && _comparison == null)
             {
                 _lastClip = clip;
@@ -1029,7 +1032,7 @@ namespace WallstopStudios.DxAudio.Editor
                     SfxVariant take = cue.Variants[index];
                     _clips[index] = take?.Clip;
                     _trims[index] = take?.StartTimeSeconds ?? 0f;
-                    if (_clips[index] != null)
+                    if (take != null && take.IsPlayable)
                     {
                         Gains[playable++] = take.Gain;
                     }
