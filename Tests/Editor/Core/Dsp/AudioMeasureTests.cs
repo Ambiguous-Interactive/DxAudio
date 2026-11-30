@@ -272,6 +272,10 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             Assert.That(centroid, Is.Zero);
             Assert.That(AudioMeasure.TryMeasureSpectralFlatness(signal, SampleRate, out float flatness), Is.False);
             Assert.That(flatness, Is.Zero);
+            Assert.That(AudioMeasure.TryMeasureBandEnergyFraction(signal, SampleRate, 100f, 1000f, out float bandFraction), Is.False);
+            Assert.That(bandFraction, Is.Zero);
+            Assert.That(AudioMeasure.TryMeasureSpectralSlopeDecibelsPerOctave(signal, SampleRate, 100f, 10_000f, out float slope), Is.False);
+            Assert.That(slope, Is.Zero);
             Assert.That(AudioMeasure.TryMeasureAliasFloorDecibels(signal, SampleRate, 440f, out float aliasDb), Is.False);
             Assert.That(aliasDb, Is.Zero);
             Assert.That(AudioMeasure.TryMeasureT60Seconds(signal, SampleRate, out float t60), Is.False);
@@ -750,9 +754,18 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             Assert.That(wideSummary.DcOffset, Is.EqualTo(-0.5f).Within(1e-6f));
 
             AudioLevelSummary same = AudioMeasure.MeasureLevel(wide, channels);
+            AudioLevelSummary different = AudioMeasure.MeasureLevel(new float[channels * frames], channels);
             Assert.That(wideSummary.Equals(same), Is.True);
             Assert.That(wideSummary.Equals((object)same), Is.True);
             Assert.That(wideSummary.GetHashCode(), Is.EqualTo(same.GetHashCode()));
+            Assert.That(wideSummary.Equals(different), Is.False);
+
+            float[] allNonFinite = { float.NaN, float.PositiveInfinity, float.NegativeInfinity, float.NaN };
+            AudioLevelSummary poisonSummary = AudioMeasure.MeasureLevel(allNonFinite);
+            Assert.That(poisonSummary.HasNonFinite, Is.True);
+            Assert.That(poisonSummary.Rms, Is.Zero);
+            Assert.That(poisonSummary.Peak, Is.Zero);
+            Assert.That(poisonSummary.DcOffset, Is.Zero);
 
             AudioLoopSeam seamA = new(0.1f, 0.2f, 0.3f, 0.5f);
             AudioLoopSeam seamB = new(0.1f, 0.2f, 0.3f, 0.5f);
@@ -761,6 +774,102 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             Assert.That(seamA.Equals((object)seamB), Is.True);
             Assert.That(seamA.GetHashCode(), Is.EqualTo(seamB.GetHashCode()));
             Assert.That(seamA.Equals(seamC), Is.False);
+        }
+
+        [Test]
+        public void AliasFloorHandlesZeroPaddedShortBuffersAndLowFundamentalsAccurately()
+        {
+            // Zero-padded non-power-of-two buffers widen the Blackman-Harris main lobe proportionally to fftSize / windowLength.
+            float[] shortSine = GenerateSine(1000f, 1f, 2050);
+            Assert.That(AudioMeasure.TryMeasureAliasFloorDecibels(shortSine, SampleRate, 1000f, out float shortSineAlias), Is.True);
+            Assert.That(shortSineAlias, Is.LessThan(-80f));
+
+            float[] shortSaw = GenerateBandlimitedSawtooth(1733f, 2100);
+            Assert.That(AudioMeasure.TryMeasureAliasFloorDecibels(shortSaw, SampleRate, 1733f, out float shortSawAlias), Is.True);
+            Assert.That(shortSawAlias, Is.LessThan(-75f));
+
+            // Low fundamentals grow the FFT window up to 16384 when enough frames exist.
+            float[] bassSine = GenerateSine(65.41f, 1f, 16_384);
+            Assert.That(AudioMeasure.TryMeasureAliasFloorDecibels(bassSine, SampleRate, 65.41f, out float bassSineAlias), Is.True);
+            Assert.That(bassSineAlias, Is.LessThan(-80f));
+
+            float[] bassSaw = GenerateBandlimitedSawtooth(65.41f, 16_384);
+            Assert.That(AudioMeasure.TryMeasureAliasFloorDecibels(bassSaw, SampleRate, 65.41f, out float bassSawAlias), Is.True);
+            Assert.That(bassSawAlias, Is.LessThan(-75f));
+
+            float highCutoff = Math.Min(20f * 65.41f, SampleRate * 0.25f);
+            Assert.That(AudioMeasure.TryMeasureAliasFloorDecibels(bassSaw, SampleRate, 65.41f, highCutoff, out float bassHighAlias), Is.True);
+            Assert.That(bassHighAlias, Is.LessThan(-75f));
+
+            // A 4096-frame 65.41 Hz buffer cannot separate adjacent harmonics without overlapping main lobes, so it refuses cleanly.
+            float[] tooShortBass = GenerateSine(65.41f, 1f, 4096);
+            Assert.That(AudioMeasure.TryMeasureAliasFloorDecibels(tooShortBass, SampleRate, 65.41f, out _), Is.False);
+            Assert.That(AudioMeasure.TryMeasureAliasFloorDecibels(bassSine, SampleRate, 1e-6f, out _), Is.False);
+        }
+
+        [TestCase(48_000, 3850f, TestName = "Pitch measures 3850 Hz near upper bound at 48 kHz")]
+        [TestCase(48_000, 3900f, TestName = "Pitch measures 3900 Hz near upper bound at 48 kHz")]
+        [TestCase(48_000, 3950f, TestName = "Pitch measures 3950 Hz near upper bound at 48 kHz")]
+        [TestCase(44_100, 3850f, TestName = "Pitch measures 3850 Hz near upper bound at 44.1 kHz")]
+        [TestCase(44_100, 3900f, TestName = "Pitch measures 3900 Hz near upper bound at 44.1 kHz")]
+        [TestCase(44_100, 3950f, TestName = "Pitch measures 3950 Hz near upper bound at 44.1 kHz")]
+        [TestCase(44_100, 3990f, TestName = "Pitch measures 3990 Hz near upper bound at 44.1 kHz")]
+        public void PitchInterpolatesAccuratelyAtTheMinimumLagBoundary(int sampleRate, float expectedHz)
+        {
+            float[] sine = GenerateSine(expectedHz, 0.8f, 8192, sampleRate);
+
+            bool ok = AudioMeasure.TryMeasurePitchHz(sine, sampleRate, out float measuredHz);
+
+            Assert.That(ok, Is.True);
+            Assert.That(CentsError(measuredHz, expectedHz), Is.LessThan(5d));
+        }
+
+        [Test]
+        public void PitchInterpolatesAtMaximumLagBoundaryAndHandlesTinyBoundsSafely()
+        {
+            // At 48 kHz with minimumHz = 110f, maxLag = 437 (109.84 Hz < 110 Hz); interpolation must recover 110.2 Hz.
+            float[] lowSine = GenerateSine(110.2f, 0.8f, 8192, SampleRate);
+            Assert.That(AudioMeasure.TryMeasurePitchHz(lowSine, SampleRate, out float measuredHz, minimumHz: 110f, maximumHz: 1000f), Is.True);
+            Assert.That(CentsError(measuredHz, 110.2d), Is.LessThan(5d));
+
+            // Extreme tiny frequency bounds must not overflow lag calculations.
+            Assert.That(AudioMeasure.TryMeasurePitchHz(lowSine, SampleRate, out _, minimumHz: 1e-6f, maximumHz: 1e-5f), Is.False);
+        }
+
+        [Test]
+        public void SpectralFlatnessIsScaleInvariantAndSlopeAndLoopSeamHandleEdgeCases()
+        {
+            float[] ultraQuietSine = GenerateSine(1000f, 1e-18f, 4096);
+            Assert.That(AudioMeasure.TryMeasureSpectralFlatness(ultraQuietSine, SampleRate, out float quietFlatness), Is.True);
+            Assert.That(quietFlatness, Is.LessThan(0.01f));
+
+            // Spectral slope refuses silence, DC, and invalid/too-narrow bands.
+            float[] silence = new float[4096];
+            float[] dc = new float[4096];
+            for (int index = 0, length = dc.Length; index < length; ++index)
+            {
+                dc[index] = 0.25f;
+            }
+
+            Assert.That(AudioMeasure.TryMeasureSpectralSlopeDecibelsPerOctave(silence, SampleRate, 100f, 10_000f, out _), Is.False);
+            Assert.That(AudioMeasure.TryMeasureSpectralSlopeDecibelsPerOctave(dc, SampleRate, 100f, 10_000f, out _), Is.False);
+            Assert.That(AudioMeasure.TryMeasureSpectralSlopeDecibelsPerOctave(ultraQuietSine, SampleRate, 1000f, 1050f, out _), Is.False);
+            Assert.That(AudioMeasure.TryMeasureSpectralSlopeDecibelsPerOctave(ultraQuietSine, SampleRate, 0f, 10_000f, out _), Is.False);
+            Assert.That(AudioMeasure.TryMeasureSpectralSlopeDecibelsPerOctave(ultraQuietSine, SampleRate, 100f, 30_000f, out _), Is.False);
+
+            // Loop seam with zero ordinary 99th percentile and non-zero seam reports +Infinity ratio cleanly.
+            float[] stepAtEnd = new float[200];
+            stepAtEnd[stepAtEnd.Length - 1] = 1f;
+            Assert.That(AudioMeasure.TryMeasureLoopSeam(stepAtEnd, out AudioLoopSeam infiniteRatio), Is.True);
+            Assert.That(infiniteRatio.SeamStep, Is.EqualTo(1f).Within(1e-6f));
+            Assert.That(infiniteRatio.Percentile99Step, Is.Zero);
+            Assert.That(float.IsPositiveInfinity(infiniteRatio.Ratio), Is.True);
+
+            // Alternating +/-float.MaxValue must never yield NaN in Percentile99Step or Ratio.
+            float[] extreme = { float.MaxValue, -float.MaxValue, float.MaxValue, -float.MaxValue };
+            Assert.That(AudioMeasure.TryMeasureLoopSeam(extreme, out AudioLoopSeam extremeSeam), Is.True);
+            Assert.That(float.IsNaN(extremeSeam.Percentile99Step), Is.False);
+            Assert.That(float.IsNaN(extremeSeam.Ratio), Is.False);
         }
     }
 }

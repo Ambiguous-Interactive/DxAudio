@@ -12,11 +12,13 @@ namespace WallstopStudios.DxAudio.Tests
         [Test]
         public void MeasureLevelAndAttackAllocateNothingOnMonoAndStereoBuffers()
         {
+            float[] mono = new float[4096];
             float[] stereo = new float[8192];
             double step = 2d * Math.PI * 440d / 48_000d;
             for (int frame = 0; frame < 4096; ++frame)
             {
                 float sample = (float)Math.Sin(step * frame);
+                mono[frame] = sample;
                 stereo[frame * 2] = sample;
                 stereo[(frame * 2) + 1] = sample * 0.5f;
             }
@@ -24,6 +26,8 @@ namespace WallstopStudios.DxAudio.Tests
             // Warm up JIT before sampling heap growth.
             for (int warmup = 0; warmup < 32; ++warmup)
             {
+                AudioMeasure.MeasureLevel(mono, channels: 1);
+                AudioMeasure.TryMeasureAttackSeconds(mono, 48_000, out _, channels: 1);
                 AudioMeasure.MeasureLevel(stereo, channels: 2);
                 AudioMeasure.TryMeasureAttackSeconds(stereo, 48_000, out _, channels: 2);
             }
@@ -35,9 +39,11 @@ namespace WallstopStudios.DxAudio.Tests
             long before = GC.GetAllocatedBytesForCurrentThread();
             for (int iteration = 0; iteration < 2_000; ++iteration)
             {
-                AudioLevelSummary level = AudioMeasure.MeasureLevel(stereo, channels: 2);
-                bool hasAttack = AudioMeasure.TryMeasureAttackSeconds(stereo, 48_000, out float attack, channels: 2);
-                if (level.FrameCount < 0 || !hasAttack || attack < 0f)
+                AudioLevelSummary monoLevel = AudioMeasure.MeasureLevel(mono, channels: 1);
+                bool hasMonoAttack = AudioMeasure.TryMeasureAttackSeconds(mono, 48_000, out float monoAttack, channels: 1);
+                AudioLevelSummary stereoLevel = AudioMeasure.MeasureLevel(stereo, channels: 2);
+                bool hasStereoAttack = AudioMeasure.TryMeasureAttackSeconds(stereo, 48_000, out float stereoAttack, channels: 2);
+                if (monoLevel.FrameCount < 0 || !hasMonoAttack || monoAttack < 0f || stereoLevel.FrameCount < 0 || !hasStereoAttack || stereoAttack < 0f)
                 {
                     Assert.Fail("Unexpected measurement failure during allocation probe.");
                 }

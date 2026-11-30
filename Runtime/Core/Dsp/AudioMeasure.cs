@@ -16,8 +16,9 @@ namespace WallstopStudios.DxAudio
         public const int DefaultFftSize = 4096;
 
         private const int MinimumFftSize = 16;
+        private const int MaximumAliasFftSize = 16_384;
         private const int StackChannelLimit = 16;
-        private const double FlatnessFloor = 1e-30d;
+        private const double FlatnessRelativeFloor = 1e-30d;
         private const double YinPrimaryThreshold = 0.20d;
         private const double YinFallbackThreshold = 0.25d;
         private const double T60MinimumEnvelopeDropDecibels = 10d;
@@ -101,8 +102,9 @@ namespace WallstopStudios.DxAudio
             float peakFloat = (float)peak;
             float rmsDb = 0d < rms ? (float)(20d * Math.Log10(rms)) : float.NegativeInfinity;
             float peakDb = 0d < peak ? (float)(20d * Math.Log10(peak)) : float.NegativeInfinity;
-            float crestFactor = 0d < rms ? (float)(peak / rms) : 0f;
-            float crestDb = 0d < rms && 0d < peak ? (float)(20d * Math.Log10(peak / rms)) : 0f;
+            double crestRatio = 0d < rms ? (peak < rms ? 1d : peak / rms) : 0d;
+            float crestFactor = (float)crestRatio;
+            float crestDb = 0d < rms && 0d < peak ? (float)(20d * Math.Log10(crestRatio)) : 0f;
 
             return new AudioLevelSummary(frameCount, channels, hasNonFinite, rmsFloat, rmsDb, peakFloat, peakDb, (float)dcOffset, crestFactor, crestDb);
         }
@@ -110,7 +112,7 @@ namespace WallstopStudios.DxAudio
         /// <summary>Measures the magnitude-weighted spectral centroid in hertz, excluding DC.</summary>
         public static bool TryMeasureSpectralCentroid(ReadOnlySpan<float> samples, int sampleRate, out float centroidHz, int channels = 1)
         {
-            if (!TryComputePowerSpectrum(samples, sampleRate, channels, out double[] power, out int fftSize))
+            if (!TryComputePowerSpectrum(samples, sampleRate, channels, DefaultFftSize, out double[] power, out int fftSize, out _))
             {
                 centroidHz = 0f;
                 return false;
@@ -147,7 +149,7 @@ namespace WallstopStudios.DxAudio
         /// <summary>Measures Wiener spectral flatness in [0, 1] across AC bins (near 0 for tonal, near 1 for white noise).</summary>
         public static bool TryMeasureSpectralFlatness(ReadOnlySpan<float> samples, int sampleRate, out float flatness, int channels = 1)
         {
-            if (!TryComputePowerSpectrum(samples, sampleRate, channels, out double[] power, out int fftSize))
+            if (!TryComputePowerSpectrum(samples, sampleRate, channels, DefaultFftSize, out double[] power, out int fftSize, out _))
             {
                 flatness = 0f;
                 return false;
@@ -155,12 +157,9 @@ namespace WallstopStudios.DxAudio
 
             int nyquistBin = fftSize / 2;
             double arithmeticSum = 0d;
-            double logSum = 0d;
             for (int bin = 1; bin <= nyquistBin; ++bin)
             {
-                double value = power[bin];
-                arithmeticSum += value;
-                logSum += Math.Log(value < FlatnessFloor ? FlatnessFloor : value);
+                arithmeticSum += power[bin];
             }
 
             if (arithmeticSum <= 0d)
@@ -170,6 +169,14 @@ namespace WallstopStudios.DxAudio
             }
 
             double arithmeticMean = arithmeticSum / nyquistBin;
+            double floor = arithmeticMean * FlatnessRelativeFloor;
+            double logSum = 0d;
+            for (int bin = 1; bin <= nyquistBin; ++bin)
+            {
+                double value = power[bin];
+                logSum += Math.Log(value < floor ? floor : value);
+            }
+
             double geometricMean = Math.Exp(logSum / nyquistBin);
             double ratio = geometricMean / arithmeticMean;
             if (!AudioMath.IsFinite(ratio))
@@ -197,7 +204,7 @@ namespace WallstopStudios.DxAudio
                 return false;
             }
 
-            if (!TryComputePowerSpectrum(samples, sampleRate, channels, out double[] power, out int fftSize))
+            if (!TryComputePowerSpectrum(samples, sampleRate, channels, DefaultFftSize, out double[] power, out int fftSize, out _))
             {
                 fraction = 0f;
                 return false;
@@ -253,7 +260,7 @@ namespace WallstopStudios.DxAudio
                 return false;
             }
 
-            if (!TryComputePowerSpectrum(samples, sampleRate, channels, out double[] power, out int fftSize))
+            if (!TryComputePowerSpectrum(samples, sampleRate, channels, DefaultFftSize, out double[] power, out int fftSize, out _))
             {
                 slopeDecibelsPerOctave = 0f;
                 return false;
@@ -343,7 +350,24 @@ namespace WallstopStudios.DxAudio
                 return false;
             }
 
-            if (!TryComputePowerSpectrum(samples, sampleRate, channels, out double[] power, out int fftSize))
+            if (!TryGetFrameCount(samples, channels, out int frameCount))
+            {
+                aliasFloorDecibels = 0f;
+                return false;
+            }
+
+            // Grow the FFT window up to MaximumAliasFftSize when needed so low fundamentals clear two full main lobes.
+            int targetFftSize = DefaultFftSize;
+            double requiredBinsDouble = (2.5d * BlackmanHarrisLobeHalfBins * sampleRate) / fundamentalHz;
+            int requiredBins = MaximumAliasFftSize < requiredBinsDouble ? MaximumAliasFftSize : (int)Math.Ceiling(requiredBinsDouble);
+            if (DefaultFftSize < requiredBins && DefaultFftSize < frameCount)
+            {
+                int desired = NextPowerOfTwo(requiredBins, MaximumAliasFftSize);
+                int maxFromFrames = LargestPowerOfTwoAtMost(Math.Min(frameCount, MaximumAliasFftSize));
+                targetFftSize = Math.Max(DefaultFftSize, Math.Min(desired, maxFromFrames));
+            }
+
+            if (!TryComputePowerSpectrum(samples, sampleRate, channels, targetFftSize, out double[] power, out int fftSize, out int windowLength))
             {
                 aliasFloorDecibels = 0f;
                 return false;
@@ -352,13 +376,15 @@ namespace WallstopStudios.DxAudio
             double binHz = sampleRate / (double)fftSize;
             int nyquistBin = fftSize / 2;
             double fundamentalBin = fundamentalHz / binHz;
-            if (fundamentalBin <= 2d)
+            // Zero-padding widens the 4-term Blackman-Harris main lobe proportionally to fftSize / windowLength.
+            double lobeHalfBins = BlackmanHarrisLobeHalfBins * (fftSize / (double)windowLength);
+            if (fundamentalBin <= 2d * lobeHalfBins)
             {
                 aliasFloorDecibels = 0f;
                 return false;
             }
 
-            double guardHalfBins = Math.Min(BlackmanHarrisLobeHalfBins, fundamentalBin * 0.4d);
+            double guardHalfBins = lobeHalfBins;
             int fundStart = Math.Max(1, (int)Math.Floor(fundamentalBin - guardHalfBins));
             int fundEnd = Math.Min(nyquistBin, (int)Math.Ceiling(fundamentalBin + guardHalfBins));
             double fundamentalEnergy = 0d;
@@ -617,22 +643,39 @@ namespace WallstopStudios.DxAudio
                 return false;
             }
 
-            int minLag = Math.Max(2, (int)Math.Floor(sampleRate / (double)maximumHz));
-            int maxLag = Math.Min(frameCount / 2, (int)Math.Ceiling(sampleRate / (double)minimumHz));
+            int halfFrames = frameCount / 2;
+            double minLagDouble = sampleRate / (double)maximumHz;
+            if (halfFrames <= minLagDouble)
+            {
+                pitchHz = 0f;
+                return false;
+            }
+
+            int minLag = Math.Max(2, (int)Math.Floor(minLagDouble));
+            double maxLagDouble = sampleRate / (double)minimumHz;
+            int maxLag = halfFrames < maxLagDouble ? halfFrames : (int)Math.Ceiling(maxLagDouble);
             if (maxLag <= minLag)
             {
                 pitchHz = 0f;
                 return false;
             }
 
-            int windowFrames = Math.Min(frameCount - maxLag, Math.Max(maxLag, 2048));
-            int startFrame = FindPeakEnergyWindowStart(samples, frameCount, channels, windowFrames + maxLag);
+            int evalMaxLag = Math.Min(halfFrames, maxLag + 1);
+            int windowFrames = Math.Min(frameCount - evalMaxLag, Math.Max(evalMaxLag, 2048));
+            if (windowFrames <= 0)
+            {
+                pitchHz = 0f;
+                return false;
+            }
 
-            double[] cmndf = new double[maxLag + 1];
+            int startFrame = FindPeakEnergyWindowStart(samples, frameCount, channels, windowFrames + evalMaxLag);
+
+            double[] diff = new double[evalMaxLag + 1];
+            double[] cmndf = new double[evalMaxLag + 1];
             cmndf[0] = 1d;
             double runningSum = 0d;
 
-            for (int lag = 1; lag <= maxLag; ++lag)
+            for (int lag = 1; lag <= evalMaxLag; ++lag)
             {
                 double diffSum = 0d;
                 for (int frame = 0; frame < windowFrames; ++frame)
@@ -646,6 +689,7 @@ namespace WallstopStudios.DxAudio
                     }
                 }
 
+                diff[lag] = diffSum;
                 runningSum += diffSum;
                 cmndf[lag] = 0d < runningSum ? (diffSum * lag) / runningSum : 1d;
             }
@@ -691,12 +735,13 @@ namespace WallstopStudios.DxAudio
                 }
             }
 
+            // Parabolic interpolation on the raw difference function removes the cumulative-mean bias at short lags.
             double refinedLag = bestLag;
-            if (minLag < bestLag && bestLag < maxLag)
+            if (1 < bestLag && bestLag < evalMaxLag)
             {
-                double left = cmndf[bestLag - 1];
-                double center = cmndf[bestLag];
-                double right = cmndf[bestLag + 1];
+                double left = diff[bestLag - 1];
+                double center = diff[bestLag];
+                double right = diff[bestLag + 1];
                 double denominator = left - (2d * center) + right;
                 if (0d < denominator)
                 {
@@ -761,21 +806,21 @@ namespace WallstopStudios.DxAudio
                 return false;
             }
 
-            float target = peak * thresholdFraction;
+            double target = (double)peak * thresholdFraction;
             for (int frame = 0; frame < frameCount; ++frame)
             {
                 int frameOffset = frame * channels;
                 for (int channel = 0; channel < channels; ++channel)
                 {
-                    if (target <= Math.Abs(samples[frameOffset + channel]))
+                    if (target <= Math.Abs((double)samples[frameOffset + channel]))
                     {
-                        attackSeconds = frame / (float)sampleRate;
+                        attackSeconds = (float)(frame / (double)sampleRate);
                         return true;
                     }
                 }
             }
 
-            attackSeconds = (frameCount - 1) / (float)sampleRate;
+            attackSeconds = (float)((frameCount - 1) / (double)sampleRate);
             return true;
         }
 
@@ -792,22 +837,22 @@ namespace WallstopStudios.DxAudio
             }
 
             int stepCount = frameCount - 1;
-            float[] steps = new float[stepCount];
+            double[] steps = new double[stepCount];
             AudioLoopSeam worst = default;
             bool hasWorst = false;
 
             for (int channel = 0; channel < channels; ++channel)
             {
-                float first = samples[channel];
-                float last = samples[((frameCount - 1) * channels) + channel];
-                float seamStep = Math.Abs(last - first);
+                double first = samples[channel];
+                double last = samples[((frameCount - 1) * channels) + channel];
+                double seamStep = Math.Abs(last - first);
 
-                float previous = first;
-                float maxStep = 0f;
+                double previous = first;
+                double maxStep = 0d;
                 for (int frame = 1; frame < frameCount; ++frame)
                 {
-                    float current = samples[(frame * channels) + channel];
-                    float delta = Math.Abs(current - previous);
+                    double current = samples[(frame * channels) + channel];
+                    double delta = Math.Abs(current - previous);
                     steps[frame - 1] = delta;
                     if (maxStep < delta)
                     {
@@ -818,9 +863,9 @@ namespace WallstopStudios.DxAudio
                 }
 
                 Array.Sort(steps);
-                float percentile99 = LinearPercentile(steps, 0.99d);
-                float ratio = 0f < percentile99 ? seamStep / percentile99 : (0f < seamStep ? float.PositiveInfinity : 0f);
-                AudioLoopSeam candidate = new(seamStep, percentile99, maxStep, ratio);
+                double percentile99 = LinearPercentile(steps, 0.99d);
+                double ratio = 0d < percentile99 ? seamStep / percentile99 : (0d < seamStep ? double.PositiveInfinity : 0d);
+                AudioLoopSeam candidate = new((float)seamStep, (float)percentile99, (float)maxStep, (float)ratio);
 
                 if (
                     !hasWorst
@@ -864,12 +909,21 @@ namespace WallstopStudios.DxAudio
             return true;
         }
 
-        private static bool TryComputePowerSpectrum(ReadOnlySpan<float> samples, int sampleRate, int channels, out double[] power, out int fftSize)
+        private static bool TryComputePowerSpectrum(
+            ReadOnlySpan<float> samples,
+            int sampleRate,
+            int channels,
+            int maxFftSize,
+            out double[] power,
+            out int fftSize,
+            out int windowLength
+        )
         {
             if (sampleRate <= 0 || !TryGetFrameCount(samples, channels, out int frameCount) || frameCount < MinimumFftSize)
             {
                 power = null;
                 fftSize = 0;
+                windowLength = 0;
                 return false;
             }
 
@@ -877,42 +931,43 @@ namespace WallstopStudios.DxAudio
             {
                 power = null;
                 fftSize = 0;
+                windowLength = 0;
                 return false;
             }
 
-            int windowLength;
+            int length;
             int size;
-            if (frameCount < DefaultFftSize)
+            if (frameCount < maxFftSize)
             {
-                windowLength = frameCount;
-                size = NextPowerOfTwo(frameCount);
+                length = frameCount;
+                size = NextPowerOfTwo(frameCount, maxFftSize);
             }
             else
             {
-                windowLength = DefaultFftSize;
-                size = DefaultFftSize;
+                length = maxFftSize;
+                size = maxFftSize;
             }
 
-            double[] window = BuildBlackmanHarrisWindow(windowLength);
+            double[] window = BuildBlackmanHarrisWindow(length);
             double[] real = new double[size];
             double[] imag = new double[size];
             int binCount = (size / 2) + 1;
             double[] accumulated = new double[binCount];
 
-            int hop = Math.Max(1, windowLength / 2);
+            int hop = Math.Max(1, length / 2);
             int segmentCount = 0;
             int start = 0;
-            while (start + windowLength <= frameCount)
+            int maxStart = frameCount - length;
+            while (start <= maxStart)
             {
-                AccumulateSegment(samples, channels, start, windowLength, window, real, imag, accumulated);
+                AccumulateSegment(samples, channels, start, length, window, real, imag, accumulated);
                 ++segmentCount;
                 start += hop;
             }
 
-            int tailStart = frameCount - windowLength;
-            if (0 < tailStart && (segmentCount == 0 || start - hop != tailStart))
+            if (0 < maxStart && (segmentCount == 0 || start - hop != maxStart))
             {
-                AccumulateSegment(samples, channels, tailStart, windowLength, window, real, imag, accumulated);
+                AccumulateSegment(samples, channels, maxStart, length, window, real, imag, accumulated);
                 ++segmentCount;
             }
 
@@ -928,6 +983,7 @@ namespace WallstopStudios.DxAudio
 
             power = accumulated;
             fftSize = size;
+            windowLength = length;
             return true;
         }
 
@@ -1059,10 +1115,21 @@ namespace WallstopStudios.DxAudio
             }
         }
 
-        private static int NextPowerOfTwo(int value)
+        private static int NextPowerOfTwo(int value, int maximum)
         {
             int power = MinimumFftSize;
-            while (power < value && power < DefaultFftSize)
+            while (power < value && power < maximum)
+            {
+                power <<= 1;
+            }
+
+            return power;
+        }
+
+        private static int LargestPowerOfTwoAtMost(int value)
+        {
+            int power = MinimumFftSize;
+            while ((power << 1) <= value)
             {
                 power <<= 1;
             }
@@ -1199,12 +1266,12 @@ namespace WallstopStudios.DxAudio
             return true;
         }
 
-        private static float LinearPercentile(float[] sorted, double percentile)
+        private static double LinearPercentile(double[] sorted, double percentile)
         {
             int length = sorted.Length;
             if (length == 0)
             {
-                return 0f;
+                return 0d;
             }
 
             if (length == 1)
@@ -1215,8 +1282,15 @@ namespace WallstopStudios.DxAudio
             double position = percentile * (length - 1);
             int lower = (int)Math.Floor(position);
             int upper = Math.Min(length - 1, lower + 1);
+            double lowerValue = sorted[lower];
+            double upperValue = sorted[upper];
+            if (lowerValue.Equals(upperValue))
+            {
+                return lowerValue;
+            }
+
             double fraction = position - lower;
-            return (float)(sorted[lower] + ((sorted[upper] - sorted[lower]) * fraction));
+            return lowerValue + ((upperValue - lowerValue) * fraction);
         }
     }
 }
