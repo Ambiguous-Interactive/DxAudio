@@ -354,6 +354,9 @@ class EvaluateReportTests(unittest.TestCase):
         assert "fail" in self._findings(_report(synthetic={**base, "warmClips": 0}))
         assert "fail" in self._findings(_report(synthetic={**base, "peakRms": 0.0001}))
         assert "fail" in self._findings(_report(synthetic=None))
+        assert "fail" in self._findings(
+            _report(events=[], contexts=[], processors=0, worklets=0, synthetic=None)
+        )
 
 
 class BrowserDiscoveryTests(unittest.TestCase):

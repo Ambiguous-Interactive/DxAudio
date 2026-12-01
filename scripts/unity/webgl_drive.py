@@ -466,6 +466,17 @@ def evaluate_report(report: Mapping[str, object]) -> list[Finding]:
                     "API-level markers and the headless output stays unverified (spec 01 fallback)"
                 )
             )
+        if "synthetic" in report:
+            synthetic = _as_mapping(report.get("synthetic"))
+            if synthetic is None:
+                findings.append(
+                    _fail(
+                        "the WebGL smoke player never entered the synthetic-cue phase "
+                        "(synthetic is null)"
+                    )
+                )
+            else:
+                findings.extend(evaluate_synthetic_report(synthetic))
         return findings
     # The silence verdict reads the output-side events only: a build could
     # create loud clip buffers it never schedules, and input RMS must not

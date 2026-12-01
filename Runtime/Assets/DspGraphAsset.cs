@@ -50,9 +50,8 @@ namespace WallstopStudios.DxAudio
         {
             get
             {
-                for (int index = 0; index < _nodes.Count; ++index)
+                foreach (DspGraphNode node in _nodes)
                 {
-                    DspGraphNode node = _nodes[index];
                     if (node != null && node.IsSource)
                     {
                         return true;

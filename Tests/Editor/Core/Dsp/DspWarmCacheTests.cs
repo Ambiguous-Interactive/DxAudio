@@ -94,6 +94,59 @@ namespace WallstopStudios.DxAudio.Tests.Editor
         }
 
         [Test]
+        public void ReplacementCommitsBeforeCallbacksAndBudgetShrinkCompletesAcrossCallbackErrors()
+        {
+            DspWarmCache<int, string> cache = new(budgetBytes: 200L);
+            Assert.That(cache.TryPut(1, "old-a", 100L), Is.True);
+            Assert.That(cache.TryPut(2, "b", 100L), Is.True);
+
+            string observedDuringCallback = null;
+            List<string> notifications = new();
+            Assert.That(
+                cache.TryPut(
+                    1,
+                    "new-a",
+                    150L,
+                    evicted =>
+                    {
+                        notifications.Add(evicted);
+                        if (cache.TryGet(1, out string current))
+                        {
+                            observedDuringCallback = current;
+                        }
+                    }
+                ),
+                Is.True
+            );
+            Assert.That(observedDuringCallback, Is.EqualTo("new-a"));
+            Assert.That(notifications, Is.EqualTo(new[] { "b", "old-a" }));
+
+            cache.Clear();
+            Assert.That(cache.TryPut(1, "x", 1L), Is.True);
+            Assert.That(cache.TryPut(2, "y", 1L), Is.True);
+            Assert.That(cache.TryPut(3, "z", 1L), Is.True);
+
+            List<string> shrinkNotifications = new();
+            Assert.Throws<InvalidOperationException>(() =>
+                cache.SetBudgetBytes(
+                    0L,
+                    evicted =>
+                    {
+                        shrinkNotifications.Add(evicted);
+                        if (string.Equals(evicted, "x", StringComparison.Ordinal))
+                        {
+                            throw new InvalidOperationException("boom");
+                        }
+                    }
+                )
+            );
+
+            Assert.That(cache.Count, Is.Zero);
+            Assert.That(cache.UsedBytes, Is.Zero);
+            Assert.That(shrinkNotifications, Is.EqualTo(new[] { "x", "y", "z" }));
+        }
+
+        [Test]
         public void RemoveReleasesOnlyTheTargetEntry()
         {
             DspWarmCache<int, string> cache = new(budgetBytes: 256L);

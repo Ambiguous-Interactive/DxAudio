@@ -148,10 +148,11 @@ namespace WallstopStudios.DxAudio.Validation
             yield return new WaitForSeconds(GapSeconds);
 
             Debug.Log($"{LogPrefix} {{\"event\":\"phase\",\"name\":\"synthetic\"}}");
+            int warmClipsBeforePlay = player.WarmClipCacheCount;
             bool synthetic = player.Play(_syntheticCue);
             bool perBlockDsp = DxAudioAudioCapabilities.SupportsPerBlockDsp;
             Debug.Log(
-                $"{LogPrefix} {{\"event\":\"played\",\"cue\":\"synthetic\",\"ok\":{(synthetic ? "true" : "false")},\"supportsPerBlockDsp\":{(perBlockDsp ? "true" : "false")},\"warmClips\":{player.WarmClipCacheCount}}}"
+                $"{LogPrefix} {{\"event\":\"played\",\"cue\":\"synthetic\",\"ok\":{(synthetic ? "true" : "false")},\"supportsPerBlockDsp\":{(perBlockDsp ? "true" : "false")},\"warmClips\":{warmClipsBeforePlay}}}"
             );
             yield return new WaitForSeconds(GapSeconds);
 

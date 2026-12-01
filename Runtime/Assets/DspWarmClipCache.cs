@@ -118,11 +118,31 @@ namespace WallstopStudios.DxAudio
                 return true;
             }
 
-            if (recipe == null || !recipe.CanRender)
+            if (recipe == null)
             {
-                _ = DspClipSink.TryValidate(recipe, out string validationError);
                 clip = null;
-                error = validationError;
+                error = "Render recipe is missing.";
+                return false;
+            }
+
+            if (!recipe.IsEnabled)
+            {
+                clip = null;
+                error = "Render recipe is disabled.";
+                return false;
+            }
+
+            if (recipe.Graph == null)
+            {
+                clip = null;
+                error = "Render recipe has no graph asset assigned.";
+                return false;
+            }
+
+            if (!recipe.HasValidFormat)
+            {
+                clip = null;
+                error = "Render recipe format is out of range.";
                 return false;
             }
 
@@ -219,9 +239,9 @@ namespace WallstopStudios.DxAudio
             }
 
             _cache.Clear(DestroyClipAction);
-            for (int index = 0; index < _retiredClips.Count; ++index)
+            foreach (AudioClip retired in _retiredClips)
             {
-                DestroyClip(_retiredClips[index]);
+                DestroyClip(retired);
             }
 
             _retiredClips.Clear();
@@ -318,7 +338,7 @@ namespace WallstopStudios.DxAudio
             internal static RecipeKey ForLookup(SfxRenderRecipe recipe)
             {
                 DspGraphAsset graph = recipe.Graph;
-                int graphId = graph != null ? graph.GetInstanceID() : 0;
+                int graphId = graph != null ? graph.GetHashCode() : 0;
                 int graphContentVersion = ComputeGraphContentVersion(graph);
                 int frames = recipe.TotalFrames;
                 int rate = recipe.ResolvedSampleRate;
@@ -332,7 +352,7 @@ namespace WallstopStudios.DxAudio
             internal static RecipeKey CreateStored(SfxRenderRecipe recipe)
             {
                 DspGraphAsset graph = recipe.Graph;
-                int graphId = graph != null ? graph.GetInstanceID() : 0;
+                int graphId = graph != null ? graph.GetHashCode() : 0;
                 int graphContentVersion = ComputeGraphContentVersion(graph);
                 int frames = recipe.TotalFrames;
                 int rate = recipe.ResolvedSampleRate;
@@ -374,14 +394,14 @@ namespace WallstopStudios.DxAudio
                     DspSourceAsset source = node.Source;
                     if (source != null)
                     {
-                        version.Add(source.GetInstanceID());
+                        version.Add(source.GetHashCode());
                         version.Add(UnityEditor.EditorUtility.GetDirtyCount(source));
                     }
 
                     DspChainAsset chain = node.Chain;
                     if (chain != null)
                     {
-                        version.Add(chain.GetInstanceID());
+                        version.Add(chain.GetHashCode());
                         version.Add(UnityEditor.EditorUtility.GetDirtyCount(chain));
                         IReadOnlyList<DspEffectAsset> effects = chain.Effects;
                         int effectCount = effects.Count;
@@ -390,7 +410,7 @@ namespace WallstopStudios.DxAudio
                             DspEffectAsset effect = effects[effectIndex];
                             if (effect != null)
                             {
-                                version.Add(effect.GetInstanceID());
+                                version.Add(effect.GetHashCode());
                                 version.Add(UnityEditor.EditorUtility.GetDirtyCount(effect));
                             }
                         }
@@ -413,11 +433,17 @@ namespace WallstopStudios.DxAudio
                 hash.Add(rate);
                 hash.Add(channels);
                 hash.Add(attenuation);
-                int count = knobs != null ? knobs.Count : 0;
-                hash.Add(count);
-                for (int index = 0; index < count; ++index)
+                if (knobs != null)
                 {
-                    hash.Add(knobs[index]);
+                    hash.Add(knobs.Count);
+                    foreach (SfxRenderKnob knob in knobs)
+                    {
+                        hash.Add(knob);
+                    }
+                }
+                else
+                {
+                    hash.Add(0);
                 }
 
                 return hash.ToHashCode();

@@ -249,10 +249,8 @@ namespace WallstopStudios.DxAudio
             List<SfxRenderKnob> knobs = recipe.KnobsList;
             if (knobs != null)
             {
-                int knobCount = knobs.Count;
-                for (int index = 0; index < knobCount; ++index)
+                foreach (SfxRenderKnob knob in knobs)
                 {
-                    SfxRenderKnob knob = knobs[index];
                     if (!built.TryScheduleParameter(0L, knob.NodePath, knob.ParameterKey, knob.Value))
                     {
                         renderer = null;
@@ -288,7 +286,16 @@ namespace WallstopStudios.DxAudio
                 float triggerValue = hasVelocityOverride[nodeIndex] ? velocityOverrides[nodeIndex] : (source.TryGetParameter("velocity", out float velocity) ? velocity : 1f);
                 if (0f < triggerValue)
                 {
-                    _ = built.TryScheduleParameter(0L, graph.GetNodePath(nodeIndex), "trigger", triggerValue);
+                    string sourcePath = graph.GetNodePath(nodeIndex);
+                    if (!built.TryScheduleParameter(0L, sourcePath, "trigger", triggerValue))
+                    {
+                        renderer = null;
+                        frameCount = 0;
+                        channels = 0;
+                        sampleRate = 0;
+                        error = $"Render recipe could not schedule automatic frame-zero trigger for source '{sourcePath}'.";
+                        return false;
+                    }
                 }
             }
 

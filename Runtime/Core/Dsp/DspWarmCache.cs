@@ -2,6 +2,7 @@ namespace WallstopStudios.DxAudio
 {
     using System;
     using System.Collections.Generic;
+    using System.Runtime.ExceptionServices;
 
     /// <summary>
     /// Engine-free, byte-budgeted least-recently-used cache whose hits allocate nothing and whose evictions reuse
@@ -30,6 +31,7 @@ namespace WallstopStudios.DxAudio
 
         private readonly Dictionary<TKey, int> _slots = new();
         private Entry[] _entries = Array.Empty<Entry>();
+        private TValue[] _pendingCallbacks = Array.Empty<TValue>();
         private long _budgetBytes;
         private int _allocatedSlots;
         private int _freeHead = -1;
@@ -39,6 +41,42 @@ namespace WallstopStudios.DxAudio
         public DspWarmCache(long budgetBytes = DefaultBudgetBytes)
         {
             _budgetBytes = budgetBytes < 0L ? 0L : budgetBytes;
+        }
+
+        private static void DispatchCallbacks(TValue[] values, int count, Action<TValue> onEvict)
+        {
+            if (count <= 0)
+            {
+                return;
+            }
+
+            ExceptionDispatchInfo firstError = null;
+            try
+            {
+                if (onEvict != null)
+                {
+                    for (int index = 0; index < count; ++index)
+                    {
+                        try
+                        {
+                            onEvict(values[index]);
+                        }
+                        catch (Exception ex)
+                        {
+                            if (firstError == null)
+                            {
+                                firstError = ExceptionDispatchInfo.Capture(ex);
+                            }
+                        }
+                    }
+                }
+            }
+            finally
+            {
+                Array.Clear(values, 0, count);
+            }
+
+            firstError?.Throw();
         }
 
         /// <summary>Looks up <paramref name="key"/> without allocating and promotes a hit to most-recently-used.</summary>
@@ -58,6 +96,7 @@ namespace WallstopStudios.DxAudio
         /// <summary>
         /// Inserts or replaces <paramref name="key"/>, evicting least-recently-used entries as needed to stay within
         /// <see cref="BudgetBytes"/>. Refuses negative sizes, null values, or entries larger than the total budget.
+        /// State updates commit before any <paramref name="onEvict"/> callback runs.
         /// </summary>
         public bool TryPut(in TKey key, TValue value, long sizeBytes, Action<TValue> onEvict = null)
         {
@@ -66,6 +105,7 @@ namespace WallstopStudios.DxAudio
                 return false;
             }
 
+            int pendingCount = 0;
             if (_slots.TryGetValue(key, out int existingSlot))
             {
                 TValue previous = _entries[existingSlot].Value;
@@ -73,10 +113,8 @@ namespace WallstopStudios.DxAudio
                 Unlink(existingSlot);
                 UsedBytes -= previousSize;
                 --Count;
-                _entries[existingSlot].Value = null;
-                _entries[existingSlot].SizeBytes = 0L;
 
-                EvictUntilRoomFor(sizeBytes, onEvict);
+                pendingCount = CollectEvictions(sizeBytes, onEvict != null, 0);
 
                 _entries[existingSlot].Key = key;
                 _entries[existingSlot].Value = value;
@@ -85,15 +123,16 @@ namespace WallstopStudios.DxAudio
                 UsedBytes += sizeBytes;
                 ++Count;
 
-                if (!ReferenceEquals(previous, value))
+                if (onEvict != null && !ReferenceEquals(previous, value))
                 {
-                    onEvict?.Invoke(previous);
+                    pendingCount = AppendPendingCallback(previous, pendingCount);
                 }
 
+                DispatchCallbacks(_pendingCallbacks, pendingCount, onEvict);
                 return true;
             }
 
-            EvictUntilRoomFor(sizeBytes, onEvict);
+            pendingCount = CollectEvictions(sizeBytes, onEvict != null, 0);
 
             int slot = AllocateSlot();
             _entries[slot].Key = key;
@@ -103,6 +142,8 @@ namespace WallstopStudios.DxAudio
             LinkAtHead(slot);
             UsedBytes += sizeBytes;
             ++Count;
+
+            DispatchCallbacks(_pendingCallbacks, pendingCount, onEvict);
             return true;
         }
 
@@ -123,27 +164,59 @@ namespace WallstopStudios.DxAudio
         public void SetBudgetBytes(long budgetBytes, Action<TValue> onEvict = null)
         {
             _budgetBytes = budgetBytes < 0L ? 0L : budgetBytes;
-            EvictUntilRoomFor(0L, onEvict);
+            int pendingCount = CollectEvictions(0L, onEvict != null, 0);
+            DispatchCallbacks(_pendingCallbacks, pendingCount, onEvict);
         }
 
         /// <summary>Removes every entry from the cache and invokes <paramref name="onEvict"/> for each released value.</summary>
         public void Clear(Action<TValue> onEvict = null)
         {
+            int pendingCount = 0;
+            bool collect = onEvict != null;
             while (0 <= _tail)
             {
                 TValue released = ReleaseSlot(_tail);
-                onEvict?.Invoke(released);
+                if (collect)
+                {
+                    pendingCount = AppendPendingCallback(released, pendingCount);
+                }
             }
+
+            DispatchCallbacks(_pendingCallbacks, pendingCount, onEvict);
         }
 
-        private void EvictUntilRoomFor(long incomingBytes, Action<TValue> onEvict)
+        private int CollectEvictions(long incomingBytes, bool collectCallbacks, int pendingCount)
         {
             while (0 <= _tail && _budgetBytes - UsedBytes < incomingBytes)
             {
                 TValue evicted = ReleaseSlot(_tail);
                 ++EvictionCount;
-                onEvict?.Invoke(evicted);
+                if (collectCallbacks)
+                {
+                    pendingCount = AppendPendingCallback(evicted, pendingCount);
+                }
             }
+
+            return pendingCount;
+        }
+
+        private int AppendPendingCallback(TValue value, int count)
+        {
+            int currentLength = _pendingCallbacks.Length;
+            if (currentLength <= count)
+            {
+                int nextCapacity = currentLength == 0 ? InitialSlotCapacity : currentLength * 2;
+                TValue[] grown = new TValue[nextCapacity];
+                if (0 < count)
+                {
+                    Array.Copy(_pendingCallbacks, 0, grown, 0, count);
+                }
+
+                _pendingCallbacks = grown;
+            }
+
+            _pendingCallbacks[count] = value;
+            return count + 1;
         }
 
         private TValue ReleaseSlot(int slot)

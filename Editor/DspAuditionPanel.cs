@@ -1068,7 +1068,7 @@ namespace WallstopStudios.DxAudio.Editor
 
                 HashCode hash = new();
                 hash.Add(recipe.IsEnabled);
-                hash.Add(recipe.Graph != null ? recipe.Graph.GetInstanceID() : 0);
+                hash.Add(recipe.Graph != null ? recipe.Graph.GetHashCode() : 0);
                 hash.Add(recipe.Graph != null ? EditorUtility.GetDirtyCount(recipe.Graph) : 0);
                 hash.Add(recipe.Seed);
                 hash.Add(recipe.LengthSeconds);
