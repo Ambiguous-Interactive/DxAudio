@@ -29,19 +29,27 @@ namespace WallstopStudios.DxAudio
         /// <summary>Number of entries evicted due to budget pressure over this cache's lifetime.</summary>
         public int EvictionCount { get; private set; }
 
-        private readonly Dictionary<TKey, int> _slots = new();
-        private Entry[] _entries = Array.Empty<Entry>();
-        private TValue[] _pendingCallbacks = Array.Empty<TValue>();
+        private readonly Dictionary<TKey, int> _slots;
+        private Entry[] _entries;
+        private TValue[] _pendingCallbacks;
         private int _pendingCount;
         private long _budgetBytes;
         private int _allocatedSlots;
-        private int _freeHead = -1;
-        private int _head = -1;
-        private int _tail = -1;
+        private int _freeHead;
+        private int _head;
+        private int _tail;
 
         public DspWarmCache(long budgetBytes = DefaultBudgetBytes)
         {
+            _slots = new Dictionary<TKey, int>();
+            _entries = Array.Empty<Entry>();
+            _pendingCallbacks = Array.Empty<TValue>();
+            _pendingCount = 0;
             _budgetBytes = budgetBytes < 0L ? 0L : budgetBytes;
+            _allocatedSlots = 0;
+            _freeHead = -1;
+            _head = -1;
+            _tail = -1;
         }
 
         /// <summary>Looks up <paramref name="key"/> without allocating and promotes a hit to most-recently-used.</summary>

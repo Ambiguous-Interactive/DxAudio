@@ -34,15 +34,18 @@ namespace WallstopStudios.DxAudio
         public int RetiredCount => _retiredClips.Count;
 
         private readonly DspWarmCache<RecipeKey, AudioClip> _cache;
-        private readonly DspWarmCache<RecipeKey, string> _failedErrors = new(MaximumFailedEntries);
-        private readonly List<AudioClip> _retiredClips = new();
+        private readonly DspWarmCache<RecipeKey, string> _failedErrors;
+        private readonly List<AudioClip> _retiredClips;
         private readonly Action<AudioClip> _onEvict;
         private Func<AudioClip, bool> _isClipInUse;
 
         public DspWarmClipCache(long budgetBytes = DefaultBudgetBytes)
         {
             _cache = new DspWarmCache<RecipeKey, AudioClip>(budgetBytes);
+            _failedErrors = new DspWarmCache<RecipeKey, string>(MaximumFailedEntries);
+            _retiredClips = new List<AudioClip>();
             _onEvict = HandleEvictedClip;
+            _isClipInUse = null;
         }
 
         internal static int ComputeGraphContentVersion(DspGraphAsset graph)

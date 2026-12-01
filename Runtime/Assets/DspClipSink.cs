@@ -257,12 +257,9 @@ namespace WallstopStudios.DxAudio
                 Span<float> velocityOverrides =
                     nodeCount <= stackNodeThreshold ? stackalloc float[nodeCount] : (rentedVelocities = ArrayPool<float>.Shared.Rent(nodeCount)).AsSpan(0, nodeCount);
 
-                if (rentedTriggered != null)
-                {
-                    explicitlyTriggered.Clear();
-                    hasVelocityOverride.Clear();
-                    velocityOverrides.Clear();
-                }
+                explicitlyTriggered.Clear();
+                hasVelocityOverride.Clear();
+                velocityOverrides.Clear();
 
                 List<SfxRenderKnob> knobs = recipe.KnobsList;
                 if (knobs != null)

@@ -204,11 +204,22 @@ namespace WallstopStudios.DxAudio.Tests.Editor
                 Assert.That(cache.TryGet(in active, out _), Is.True);
             }
 
+#if !UNITY_5_3_OR_NEWER
+            long before = GC.GetAllocatedBytesForCurrentThread();
+#endif
+            int hits = 0;
             for (int lookup = 0; lookup < 1_000; ++lookup)
             {
-                Assert.That(cache.TryGet(in active, out string value), Is.True);
-                Assert.That(value, Is.EqualTo("clip"));
+                if (cache.TryGet(in active, out string value) && string.Equals(value, "clip", StringComparison.Ordinal))
+                {
+                    ++hits;
+                }
             }
+#if !UNITY_5_3_OR_NEWER
+            long allocated = GC.GetAllocatedBytesForCurrentThread() - before;
+            Assert.That(allocated, Is.Zero, $"1,000 cache hits allocated {allocated} bytes");
+#endif
+            Assert.That(hits, Is.EqualTo(1_000));
         }
 
         [TestCase(false, true, TestName = "Non-WebGL platforms support per-block managed DSP")]
