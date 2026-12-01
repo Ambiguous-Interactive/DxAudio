@@ -1,5 +1,6 @@
 namespace WallstopStudios.DxAudio.Tests.Editor
 {
+    using System;
     using System.Collections.Generic;
     using System.Text;
     using NUnit.Framework;
@@ -486,11 +487,11 @@ namespace WallstopStudios.DxAudio.Tests.Editor
                 float damping = 0f;
                 foreach (SfxRenderKnob knob in recipe.Knobs)
                 {
-                    if (knob.ParameterKey == "frequencyHz")
+                    if (string.Equals(knob.ParameterKey, "frequencyHz", StringComparison.Ordinal))
                     {
                         freq = knob.Value;
                     }
-                    else if (knob.ParameterKey == "damping")
+                    else if (string.Equals(knob.ParameterKey, "damping", StringComparison.Ordinal))
                     {
                         damping = knob.Value;
                     }
@@ -526,7 +527,7 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             SfxCue cue = made.Track(SfxCue.CreateWithVariation(variants, cueVariation, key: "pluck-multi", minimumIntervalSeconds: 0f));
             SfxLibrary library = made.Track(SfxLibrary.Create(new[] { cue }, voiceCount: 4));
             SfxPlayer player = made.Track(new GameObject("PluckPlayer")).AddComponent<SfxPlayer>();
-            player.UseLibrary(library);
+            player.Library = library;
             Assert.That(player.Warm(cue), Is.True);
 
             HashSet<AudioClip> playedClips = new();
