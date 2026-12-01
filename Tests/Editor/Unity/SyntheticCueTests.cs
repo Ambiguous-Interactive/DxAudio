@@ -139,7 +139,7 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             float peak = 0f;
             bool differsBySeed = false;
             float expectedScale = AudioMath.DecibelsToLinear(-6f);
-            for (int index = 0; index < pcmA.Length; ++index)
+            for (int index = 0, sampleCount = pcmA.Length; index < sampleCount; ++index)
             {
                 float abs = Mathf.Abs(pcmA[index]);
                 if (peak < abs)
