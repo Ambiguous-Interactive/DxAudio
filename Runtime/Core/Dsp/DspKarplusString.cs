@@ -396,8 +396,7 @@ namespace WallstopStudios.DxAudio
             double clampedFrequency = Math.Min(_frequencyHz, _sampleRate * 0.45d);
             double omega = (2d * Math.PI * clampedFrequency) / _sampleRate;
 
-            // In-loop 1-pole low-pass: y[n] = (1 - a) * x[n] + a * y[n - 1], with a in [0, 0.5].
-            // Cap a when needed so the fundamental still achieves the authored DecaySeconds without exceeding MaximumLoopGain.
+            // In-loop 1-pole low-pass capped at 15% of the per-period loss budget so fundamental T60 holds even at 4 kHz with full damping.
             double cosOmega = Math.Cos(omega);
             double sinOmega = Math.Sin(omega);
             double targetPerPeriod = Math.Exp(LogThousandth / (_decaySeconds * clampedFrequency));
