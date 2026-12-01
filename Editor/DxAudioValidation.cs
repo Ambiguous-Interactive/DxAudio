@@ -17,16 +17,34 @@ namespace WallstopStudios.DxAudio.Editor
             return library == null ? new List<string> { "There is no SFX library to check." } : Messages(Find(library));
         }
 
+        /// <summary>Every problem with a sound library and its members for <paramref name="target"/>.</summary>
+        public static List<string> Validate(SfxLibrary library, BuildTarget target)
+        {
+            return library == null ? new List<string> { "There is no SFX library to check." } : Messages(Find(library, target == BuildTarget.WebGL));
+        }
+
         /// <summary>Every problem with a music library and its members.</summary>
         public static List<string> Validate(MusicLibrary library)
         {
             return library == null ? new List<string> { "There is no music library to check." } : Messages(Find(library));
         }
 
+        /// <summary>Every problem with a music library and its members for <paramref name="target"/>.</summary>
+        public static List<string> Validate(MusicLibrary library, BuildTarget target)
+        {
+            return library == null ? new List<string> { "There is no music library to check." } : Messages(Find(library, target == BuildTarget.WebGL));
+        }
+
         /// <summary>Every problem with one cue, for the cue inspector.</summary>
         public static List<string> Validate(SfxCue cue)
         {
             return cue == null ? new List<string> { "There is no cue to check." } : Messages(Find(cue));
+        }
+
+        /// <summary>Every problem with one cue for <paramref name="target"/>.</summary>
+        public static List<string> Validate(SfxCue cue, BuildTarget target)
+        {
+            return cue == null ? new List<string> { "There is no cue to check." } : Messages(Find(cue, target == BuildTarget.WebGL));
         }
 
         /// <summary>Throws if a project library has an active error. Use as a Unity batchmode execute method.</summary>
@@ -72,6 +90,11 @@ namespace WallstopStudios.DxAudio.Editor
 
         internal static List<Finding> Find(SfxLibrary library)
         {
+            return Find(library, IsWebGlBuildTarget());
+        }
+
+        internal static List<Finding> Find(SfxLibrary library, bool targetIsWebGl)
+        {
             List<Finding> findings = new();
             Dictionary<string, SfxCue> firstByKey = new(StringComparer.Ordinal);
             IReadOnlyList<SfxCue> cues = library.Cues;
@@ -85,7 +108,7 @@ namespace WallstopStudios.DxAudio.Editor
                 }
 
                 string name = MemberName(cue, index);
-                AddCue(findings, cue, name);
+                AddCue(findings, cue, name, targetIsWebGl);
                 if (string.IsNullOrWhiteSpace(cue.Key))
                 {
                     findings.Add(new Finding(Rule.NoLookup, cue, $"{name} has no key, so nothing can look it up in this library."));
@@ -113,6 +136,11 @@ namespace WallstopStudios.DxAudio.Editor
 
         internal static List<Finding> Find(MusicLibrary library)
         {
+            return Find(library, IsWebGlBuildTarget());
+        }
+
+        internal static List<Finding> Find(MusicLibrary library, bool targetIsWebGl)
+        {
             List<Finding> findings = new();
             Dictionary<string, MusicTrack> firstByContext = new(StringComparer.Ordinal);
             IReadOnlyList<MusicTrack> tracks = library.Tracks;
@@ -126,7 +154,7 @@ namespace WallstopStudios.DxAudio.Editor
                 }
 
                 string name = MemberName(track, index);
-                AddTrack(findings, track, name, track.Clip);
+                AddTrack(findings, track, name, track.Clip, targetIsWebGl);
                 if (string.IsNullOrWhiteSpace(track.Context))
                 {
                     findings.Add(new Finding(Rule.NoLookup, track, $"{name} names no context, so no lookup reaches it."));
@@ -153,15 +181,25 @@ namespace WallstopStudios.DxAudio.Editor
 
         internal static List<Finding> Find(SfxCue cue)
         {
+            return Find(cue, IsWebGlBuildTarget());
+        }
+
+        internal static List<Finding> Find(SfxCue cue, bool targetIsWebGl)
+        {
             List<Finding> findings = new();
-            AddCue(findings, cue, "This cue");
+            AddCue(findings, cue, "This cue", targetIsWebGl);
             return findings;
         }
 
         internal static List<Finding> Find(MusicTrack track, AudioClip clip)
         {
+            return Find(track, clip, IsWebGlBuildTarget());
+        }
+
+        internal static List<Finding> Find(MusicTrack track, AudioClip clip, bool targetIsWebGl)
+        {
             List<Finding> findings = new();
-            AddTrack(findings, track, "This track", clip);
+            AddTrack(findings, track, "This track", clip, targetIsWebGl);
             return findings;
         }
 
@@ -207,6 +245,7 @@ namespace WallstopStudios.DxAudio.Editor
                 case Rule.NoTrackClip:
                 case Rule.InvalidVariation:
                 case Rule.MissingChainEffect:
+                case Rule.InvalidRenderRecipe:
                 case Rule.UnplayableDrop:
                     return Severity.Error;
                 case Rule.LoopOffset:
@@ -233,6 +272,8 @@ namespace WallstopStudios.DxAudio.Editor
                 Rule.LoopOffset => "Loop ignores take start offsets",
                 Rule.MissingChainEffect => "Chain slot is missing its effect",
                 Rule.InvalidGraph => "Graph has a signal path or preparation problem",
+                Rule.InvalidRenderRecipe => "Take render recipe is missing its graph or cannot render",
+                Rule.WebUnsupportedDsp => "Chain or graph does not run on Web builds",
                 Rule.UnplayableDrop => "Drop: NotPlayable or WrongPlayMethod",
                 Rule.CapacityDrop => "Drop: NoVoice or LoopLimit",
                 Rule.ThrottledDrop => "Drop: Throttled",
@@ -265,11 +306,26 @@ namespace WallstopStudios.DxAudio.Editor
             return true;
         }
 
-        private static void AddCue(List<Finding> findings, SfxCue cue, string name)
+        private static bool IsWebGlBuildTarget()
+        {
+            return EditorUserBuildSettings.activeBuildTarget == BuildTarget.WebGL || !DxAudioAudioCapabilities.SupportsPerBlockDsp;
+        }
+
+        private static void AddCue(List<Finding> findings, SfxCue cue, string name, bool targetIsWebGl)
         {
             if (!cue.IsPlayable)
             {
-                findings.Add(new Finding(Rule.NoPlayableTake, cue, $"{name} has no playable take; no take has a clip."));
+                findings.Add(new Finding(Rule.NoPlayableTake, cue, $"{name} has no playable take; no take has a clip or a valid render recipe."));
+            }
+
+            IReadOnlyList<SfxVariant> variants = cue.Variants;
+            for (int index = 0; index < variants.Count; ++index)
+            {
+                SfxVariant variant = variants[index];
+                if (variant != null && variant.Clip == null && variant.HasRecipe && !DspClipSink.TryValidate(variant.Recipe, out string recipeError))
+                {
+                    findings.Add(new Finding(Rule.InvalidRenderRecipe, cue, $"{name} take {index + 1}: {recipeError}", index));
+                }
             }
 
             if (cue.Variation.HasInvalidBounds)
@@ -287,11 +343,17 @@ namespace WallstopStudios.DxAudio.Editor
                 findings.Add(new Finding(Rule.LoopOffset, cue, $"{name} loops, so its take start offsets are ignored; a loop restarts at zero."));
             }
 
+            if (!DxAudioAudioCapabilities.SupportsPerBlockDspForPlatform(targetIsWebGl) && (cue.Chain != null || cue.Graph != null))
+            {
+                string cueName = string.IsNullOrWhiteSpace(cue.name) ? cue.Key : cue.name;
+                findings.Add(new Finding(Rule.WebUnsupportedDsp, cue, DxAudioAudioCapabilities.FormatUnsupportedPerBlockDspMessage("Cue", cueName)));
+            }
+
             AddGraph(findings, cue.Graph, name);
             AddChain(findings, cue.Chain);
         }
 
-        private static void AddTrack(List<Finding> findings, MusicTrack track, string name, AudioClip clip)
+        private static void AddTrack(List<Finding> findings, MusicTrack track, string name, AudioClip clip, bool targetIsWebGl)
         {
             if (clip == null)
             {
@@ -300,6 +362,12 @@ namespace WallstopStudios.DxAudio.Editor
             else if (MusicClipImport.TryGetAppliedLoadType(clip, out MusicClipLoadType applied) && applied != track.ResolvedClipLoadType)
             {
                 findings.Add(new Finding(Rule.ClipLoadType, track, $"{name} asks for a {track.ResolvedClipLoadType} clip, but the clip is imported as {applied}."));
+            }
+
+            if (!DxAudioAudioCapabilities.SupportsPerBlockDspForPlatform(targetIsWebGl) && (track.Chain != null || track.Graph != null))
+            {
+                string trackName = string.IsNullOrWhiteSpace(track.name) ? track.Context : track.name;
+                findings.Add(new Finding(Rule.WebUnsupportedDsp, track, DxAudioAudioCapabilities.FormatUnsupportedPerBlockDspMessage("Track", trackName)));
             }
 
             AddGraph(findings, track.Graph, name);
@@ -403,6 +471,8 @@ namespace WallstopStudios.DxAudio.Editor
             LoopOffset = 110,
             MissingChainEffect = 201,
             InvalidGraph = 202,
+            InvalidRenderRecipe = 203,
+            WebUnsupportedDsp = 204,
             UnplayableDrop = 301,
             CapacityDrop = 302,
             ThrottledDrop = 303,

@@ -86,6 +86,7 @@ namespace WallstopStudios.DxAudio.Editor
             {
                 case DxAudioValidation.Rule.NoPlayableTake:
                 case DxAudioValidation.Rule.LoopOffset:
+                case DxAudioValidation.Rule.InvalidRenderRecipe:
                     DxAudioInspectorUi.FocusProperty(fields, "_variants");
                     break;
                 case DxAudioValidation.Rule.InvalidVariation:
@@ -138,8 +139,20 @@ namespace WallstopStudios.DxAudio.Editor
             AudioClip clip = variant.Clip;
             if (clip == null)
             {
+                if (variant.HasRecipe && variant.Recipe != null && variant.Recipe.CanRender)
+                {
+                    VisualElement syntheticRow = DxAudioInspectorUi.Row();
+                    float syntheticStart = cue.PlaybackStartSecondsFor(variant);
+                    string graphName = variant.Recipe.Graph != null && !string.IsNullOrWhiteSpace(variant.Recipe.Graph.name) ? variant.Recipe.Graph.name : "synthetic graph";
+                    DxAudioInspectorUi.AddText(syntheticRow, $"Take {index + 1}: {graphName} (synthetic), starts {syntheticStart:0.###}s of {variant.Recipe.LengthSeconds:0.###}s");
+                    Button syntheticAudition = new Button(() => SfxAudition.Play(cue, variant)) { text = "Audition", name = AuditionName };
+                    syntheticAudition.style.width = 80f;
+                    syntheticRow.Add(syntheticAudition);
+                    return syntheticRow;
+                }
+
                 VisualElement silent = DxAudioInspectorUi.Row();
-                DxAudioInspectorUi.AddText(silent, $"Take {index + 1}: no clip");
+                DxAudioInspectorUi.AddText(silent, variant.HasRecipe ? $"Take {index + 1}: invalid recipe" : $"Take {index + 1}: no clip");
                 return silent;
             }
 

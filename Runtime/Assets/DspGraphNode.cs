@@ -16,8 +16,14 @@ namespace WallstopStudios.DxAudio
         /// <summary>The node's identity, which edges name.</summary>
         public string Name => _name;
 
-        /// <summary>The chain this node runs, or null for a junction.</summary>
+        /// <summary>The chain this node runs, or null for a junction or source node.</summary>
         public DspChainAsset Chain => _chain;
+
+        /// <summary>The signal generator this node runs, or null for a chain or junction node.</summary>
+        public DspSourceAsset Source => _source;
+
+        /// <summary>Whether this node generates audio from a <see cref="DspSourceAsset"/> root.</summary>
+        public bool IsSource => _source != null;
 
         [SerializeField]
         [Tooltip("The name edges use. It must be unique in the graph, and a rename needs every edge updated.")]
@@ -26,6 +32,10 @@ namespace WallstopStudios.DxAudio
         [SerializeField]
         [Tooltip("The chain this node runs. Empty makes it a junction that passes its input on untouched.")]
         private DspChainAsset _chain;
+
+        [SerializeField]
+        [Tooltip("Optional signal generator for a source-rooted node. Assign either a chain or a source, never both.")]
+        private DspSourceAsset _source;
 
 #if UNITY_EDITOR
         internal bool HasEditorPosition => _hasEditorPosition;
@@ -50,6 +60,12 @@ namespace WallstopStudios.DxAudio
             _chain = chain;
         }
 
+        /// <summary>Builds a source-rooted node carrying <paramref name="source"/>.</summary>
+        public static DspGraphNode ForSource(string name, DspSourceAsset source)
+        {
+            return new DspGraphNode { _name = name ?? string.Empty, _source = source };
+        }
+
         /// <summary>Builds this node's own chain, or an empty one for a junction.</summary>
         /// <remarks>
         /// Two nodes never share the returned chain: a chain holds delay lines and envelopes, and a graph that ran one
@@ -58,6 +74,12 @@ namespace WallstopStudios.DxAudio
         public DspChain CreateChain()
         {
             return _chain != null ? _chain.CreateChain() : new DspChain();
+        }
+
+        /// <summary>Builds a fresh <see cref="DspSource"/> from <see cref="Source"/>, or null when this node is not a source.</summary>
+        public DspSource CreateSource()
+        {
+            return _source != null ? _source.CreateSource() : null;
         }
     }
 }

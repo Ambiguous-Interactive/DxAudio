@@ -31,10 +31,16 @@ namespace WallstopStudios.DxAudio.Editor
             SerializedProperty clip = property.FindPropertyRelative("_clip");
             SerializedProperty trim = property.FindPropertyRelative("_startTimeSeconds");
             SerializedProperty level = property.FindPropertyRelative("_attenuationDecibels");
+            SerializedProperty recipe = property.FindPropertyRelative("_recipe");
             VisualElement row = new();
             row.Add(new PropertyField(clip, "Clip"));
             row.Add(new PropertyField(trim, "Trim (seconds)"));
             row.Add(new PropertyField(level, "Take Level (dB)"));
+            if (recipe != null)
+            {
+                row.Add(new PropertyField(recipe, "Render Recipe"));
+            }
+
             SerializedObject asset = property.serializedObject;
             if (!asset.isEditingMultipleObjects && asset.targetObject is SfxCue cue && TryGetTakeIndex(property.propertyPath, out int index))
             {
@@ -49,9 +55,24 @@ namespace WallstopStudios.DxAudio.Editor
                 {
                     SfxVariant take = Take(cue, index);
                     AudioClip audio = take?.Clip;
-                    bool playable = audio != null;
+                    bool playable = take != null && take.IsPlayable;
                     audition.SetEnabled(playable);
-                    start.text = playable ? $"Starts at {cue.PlaybackStartSecondsFor(take):0.###} s of {audio.length:0.###} s" : "Assign a clip to audition.";
+                    if (audio != null)
+                    {
+                        start.text = $"Starts at {cue.PlaybackStartSecondsFor(take):0.###} s of {audio.length:0.###} s";
+                    }
+                    else if (playable && take.Recipe != null)
+                    {
+                        start.text = $"Synthetic {take.Recipe.LengthSeconds:0.###} s, starts at {cue.PlaybackStartSecondsFor(take):0.###} s";
+                    }
+                    else if (take != null && take.HasRecipe)
+                    {
+                        start.text = "Assign a valid source graph to audition.";
+                    }
+                    else
+                    {
+                        start.text = "Assign a clip or render recipe to audition.";
+                    }
                 }
 
                 row.TrackSerializedObjectValue(asset, _ => Refresh());

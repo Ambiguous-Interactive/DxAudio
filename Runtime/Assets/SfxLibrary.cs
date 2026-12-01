@@ -13,6 +13,8 @@ namespace WallstopStudios.DxAudio
     [CreateAssetMenu(fileName = "SfxLibrary", menuName = "Wallstop Studios/DxAudio/Sfx Library")]
     public sealed class SfxLibrary : ScriptableObject
     {
+        internal static event Action<SfxLibrary> LibraryUnloaded;
+
         private static event Action IndexesStale;
 
         public AudioMixerGroup MixerGroup => _mixerGroup;
@@ -101,6 +103,7 @@ namespace WallstopStudios.DxAudio
         private void OnDisable()
         {
             IndexesStale -= ForgetIndex;
+            LibraryUnloaded?.Invoke(this);
         }
 
         private void OnValidate()

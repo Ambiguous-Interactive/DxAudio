@@ -122,8 +122,11 @@ The random foundation for invariant 2 is [product decisions](./product-decisions
 and the `SfxRandom*` types in `Runtime/Core`. Acoustic measurement lives in `AudioMeasure` under
 `Runtime/Core/Dsp/` (step R2, issue #208), the `DspSource` contract plus impact sources
 (`DspAdEnvelope`, `DspNoise`, `DspPolyBlepOscillator`, `DspResonatorBank`) and source-rooted `DspGraph`
-live alongside it (step R3, issue #210), and the deterministic offline renderer (`DspRenderer` and
-`DspParameterEvent`) sits in `Runtime/Core/Dsp/` (step R4, issue #212).
+live alongside it (step R3, issue #210), the deterministic offline renderer (`DspRenderer` and
+`DspParameterEvent`) sits in `Runtime/Core/Dsp/` (step R4, issue #212), and the warm-up clip sink,
+synthetic cue recipe (`SfxRenderRecipe`, `DspClipSink`, `DspWarmClipCache`, `DspSourceAsset`), and Web
+capability report (`DxAudioAudioCapabilities`) live across `Runtime/Core`, `Runtime/Assets`, `Runtime/Players`,
+and `Editor/` (step R5, issue #214).
 
 ## Spec documents
 

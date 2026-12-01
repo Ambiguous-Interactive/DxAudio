@@ -14,6 +14,7 @@ namespace WallstopStudios.DxAudio.Editor
         private const string PreviewName = "DxAudio Preview Source";
 
         private static AudioSource _previewSource;
+        private static AudioClip _previewSyntheticClip;
         private static Object _previewOwner;
         private static SceneView _enabledSceneAudio;
         private static double _releaseCheckAfter;
@@ -25,15 +26,36 @@ namespace WallstopStudios.DxAudio.Editor
         }
 
         /// <summary>Plays <paramref name="variant" /> with its authored trim and level at original pitch.</summary>
-        /// <returns>The preview source, or null when the take has no clip to play.</returns>
+        /// <returns>The preview source, or null when the take has no clip or valid render recipe to play.</returns>
         public static AudioSource Play(SfxCue cue, SfxVariant variant)
         {
-            if (cue == null || variant == null || variant.Clip == null)
+            if (cue == null || variant == null)
             {
                 return null;
             }
 
-            return PlayClip(cue, variant.Clip, cue.Volume * variant.Gain, cue.PlaybackStartSecondsFor(variant));
+            AudioClip clip = variant.Clip;
+            AudioClip ownedSynthetic = null;
+            if (clip == null)
+            {
+                if (!variant.HasRecipe || !DspClipSink.TryRender(variant.Recipe, out ownedSynthetic, out _))
+                {
+                    return null;
+                }
+
+                clip = ownedSynthetic;
+            }
+
+            AudioClip previousSynthetic = _previewSyntheticClip;
+            _previewSyntheticClip = ownedSynthetic;
+            float startSeconds = cue.IsLooping ? 0f : AudioClipStart.Clamped(clip, variant.StartTimeSeconds);
+            AudioSource source = PlayClip(cue, clip, cue.Volume * variant.Gain, startSeconds);
+            if (previousSynthetic != null && !ReferenceEquals(previousSynthetic, ownedSynthetic))
+            {
+                Object.DestroyImmediate(previousSynthetic);
+            }
+
+            return source;
         }
 
         /// <summary>Stops the preview source, if one exists.</summary>
@@ -57,6 +79,7 @@ namespace WallstopStudios.DxAudio.Editor
                 _previewSource = null;
             }
 
+            DestroySyntheticPreviewClip();
             _previewOwner = null;
         }
 
@@ -67,7 +90,20 @@ namespace WallstopStudios.DxAudio.Editor
 
         internal static AudioSource Play(MusicTrack track)
         {
-            return track == null || track.Clip == null ? null : PlayClip(track, track.Clip, track.VolumeScale, track.StartTimeSeconds);
+            if (track == null || track.Clip == null)
+            {
+                return null;
+            }
+
+            AudioClip previousSynthetic = _previewSyntheticClip;
+            _previewSyntheticClip = null;
+            AudioSource source = PlayClip(track, track.Clip, track.VolumeScale, track.StartTimeSeconds);
+            if (previousSynthetic != null)
+            {
+                Object.DestroyImmediate(previousSynthetic);
+            }
+
+            return source;
         }
 
         internal static void DestroyPreview(Object owner)
@@ -75,6 +111,15 @@ namespace WallstopStudios.DxAudio.Editor
             if (owner != null && _previewOwner == owner)
             {
                 DestroyPreview();
+            }
+        }
+
+        private static void DestroySyntheticPreviewClip()
+        {
+            if (_previewSyntheticClip != null)
+            {
+                Object.DestroyImmediate(_previewSyntheticClip);
+                _previewSyntheticClip = null;
             }
         }
 
@@ -124,7 +169,7 @@ namespace WallstopStudios.DxAudio.Editor
 
         private static void OnPlayModeChanged(PlayModeStateChange change)
         {
-            if (change == PlayModeStateChange.ExitingEditMode || change == PlayModeStateChange.ExitingPlayMode)
+            if (change.IsExitingMode())
             {
                 DestroyPreview();
             }

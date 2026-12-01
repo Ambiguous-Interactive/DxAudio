@@ -1,6 +1,7 @@
 namespace WallstopStudios.DxAudio
 {
     using System;
+    using System.Collections.Generic;
     using System.Text;
     using UnityEngine;
 
@@ -79,6 +80,72 @@ namespace WallstopStudios.DxAudio
         private string _text = string.Empty;
         private Vector2 _scroll;
 
+        internal static void AppendCapabilityDiagnostics(StringBuilder text, SfxPlayer sfx, MusicPlayer music, bool supportsPerBlockDsp)
+        {
+            if (text == null || supportsPerBlockDsp)
+            {
+                return;
+            }
+
+            if (sfx != null)
+            {
+                if (sfx.BusChain != null)
+                {
+                    _ = text.Append("Capabilities: ").AppendLine(DxAudioAudioCapabilities.FormatUnsupportedPerBlockDspMessage("SFX Player", sfx.name));
+                    return;
+                }
+
+                SfxLibrary library = sfx.Library;
+                if (library != null)
+                {
+                    IReadOnlyList<SfxCue> cues = library.Cues;
+                    for (int index = 0; index < cues.Count; ++index)
+                    {
+                        SfxCue cue = cues[index];
+                        if (cue != null && (cue.Chain != null || cue.Graph != null))
+                        {
+                            string cueName = string.IsNullOrWhiteSpace(cue.name) ? cue.Key : cue.name;
+                            _ = text.Append("Capabilities: ").AppendLine(DxAudioAudioCapabilities.FormatUnsupportedPerBlockDspMessage("Cue", cueName));
+                            return;
+                        }
+                    }
+                }
+            }
+
+            if (music != null)
+            {
+                if (music.BusChain != null)
+                {
+                    _ = text.Append("Capabilities: ").AppendLine(DxAudioAudioCapabilities.FormatUnsupportedPerBlockDspMessage("Music Player", music.name));
+                    return;
+                }
+
+                MusicTrack current = music.Current;
+                if (current != null && (current.Chain != null || current.Graph != null))
+                {
+                    string trackName = string.IsNullOrWhiteSpace(current.name) ? current.Context : current.name;
+                    _ = text.Append("Capabilities: ").AppendLine(DxAudioAudioCapabilities.FormatUnsupportedPerBlockDspMessage("Track", trackName));
+                    return;
+                }
+
+                MusicLibrary musicLibrary = music.Library;
+                if (musicLibrary != null)
+                {
+                    IReadOnlyList<MusicTrack> tracks = musicLibrary.Tracks;
+                    for (int index = 0; index < tracks.Count; ++index)
+                    {
+                        MusicTrack track = tracks[index];
+                        if (track != null && (track.Chain != null || track.Graph != null))
+                        {
+                            string trackName = string.IsNullOrWhiteSpace(track.name) ? track.Context : track.name;
+                            _ = text.Append("Capabilities: ").AppendLine(DxAudioAudioCapabilities.FormatUnsupportedPerBlockDspMessage("Track", trackName));
+                            return;
+                        }
+                    }
+                }
+            }
+        }
+
         private static void AppendDropCount(StringBuilder text, SfxDropCounts counts, SfxDropReason reason, ref bool first)
         {
             int count = counts[reason];
@@ -111,6 +178,7 @@ namespace WallstopStudios.DxAudio
             _builder.Clear();
             AppendSfx(_builder);
             AppendMusic(_builder);
+            AppendCapabilityDiagnostics(_builder, _sfx, _music, DxAudioAudioCapabilities.SupportsPerBlockDsp);
             _text = _builder.ToString();
         }
 
