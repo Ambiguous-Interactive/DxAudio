@@ -442,7 +442,7 @@ namespace WallstopStudios.DxAudio
             double excitationHpHz = Math.Min(400d, clampedFrequency * 0.5d);
             double hpOmega = (2d * Math.PI * excitationHpHz) / _sampleRate;
             _excitationHpAlpha = 1d / (1d + hpOmega);
-            UpdateExcitationFilter(_velocity);
+            UpdateExcitationFilter(_active ? (float)_excitationLevel : _velocity);
             _coefficientsDirty = false;
         }
 

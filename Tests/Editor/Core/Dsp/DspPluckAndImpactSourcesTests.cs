@@ -572,5 +572,69 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             float softPeak = AudioMeasure.MeasureLevel(softSamples).Peak;
             Assert.That(softPeak, Is.EqualTo(dryPeak * 0.25f).Within(0.01f));
         }
+
+        [Test]
+        public void ParticleResonantPeakTracksBaseFrequencyAndRespondsToMidStreamUpdates()
+        {
+            DspParticle particle = new()
+            {
+                BaseFrequencyHz = 1_500f,
+                SpreadSemitones = 0f,
+                RandomRateHz = 0.1f,
+                DensityHz = 180f,
+                Resonance = 20f,
+                Gain = 1f,
+            };
+            particle.SetSeed(777UL);
+            Assert.That(particle.TryPrepare(SampleRate, 256, 1), Is.True);
+
+            const int fftSize = 8_192;
+            float[] first = RenderBlocks(particle, fftSize, 256, 1);
+            double[] firstMags = ComputeMagnitudeSpectrum(first, 0, fftSize);
+            double binHz = (double)SampleRate / fftSize;
+            int firstPeakBin = FindLocalPeakBin(firstMags, (int)Math.Round(1_500d / binHz), 10);
+            double firstPeakHz = firstPeakBin * binHz;
+            Assert.That(Math.Abs(firstPeakHz - 1_500d) / 1_500d, Is.LessThanOrEqualTo(0.05d), $"Expected peak near 1500 Hz, got {firstPeakHz:0.#} Hz");
+
+            // Raising BaseFrequencyHz mid-stream must retune the SVF immediately without waiting for the 10s hop timer.
+            Assert.That(particle.TrySetParameter("baseFrequencyHz", 3_000f), Is.True);
+            Assert.That(particle.CurrentFrequencyHz, Is.EqualTo(3_000f).Within(1e-3f));
+            _ = RenderBlocks(particle, 1_024, 256, 1);
+            float[] second = RenderBlocks(particle, fftSize, 256, 1);
+            double[] secondMags = ComputeMagnitudeSpectrum(second, 0, fftSize);
+            int secondPeakBin = FindLocalPeakBin(secondMags, (int)Math.Round(3_000d / binHz), 12);
+            double secondPeakHz = secondPeakBin * binHz;
+            Assert.That(Math.Abs(secondPeakHz - 3_000d) / 3_000d, Is.LessThanOrEqualTo(0.05d), $"Expected peak near 3000 Hz, got {secondPeakHz:0.#} Hz");
+
+            // Raising RandomRateHz from 0.1 Hz to 50 Hz with nonzero spread must clamp the hop countdown and hop promptly.
+            particle.SpreadSemitones = 12f;
+            particle.RandomRateHz = 50f;
+            _ = RenderBlocks(particle, 2_048, 256, 1);
+            Assert.That(Math.Abs(particle.CurrentFrequencyHz - 3_000f), Is.GreaterThan(1f), "Particle should hop promptly after raising RandomRateHz.");
+        }
+
+        [Test]
+        public void FmBellIndexDecaysFasterThanCarrierAndTerminatesCleanly()
+        {
+            DspFmBell bell = new()
+            {
+                BaseFrequencyHz = 600f,
+                ModulatorRatio = 2.5f,
+                ModulationIndex = 5f,
+                DecaySeconds = 0.6f,
+                IndexDecaySeconds = 0.08f,
+                Velocity = 1f,
+            };
+            Assert.That(bell.TryPrepare(SampleRate, 256, 1), Is.True);
+            bell.Trigger(0);
+
+            int totalFrames = SampleRate * 2;
+            float[] samples = RenderBlocks(bell, totalFrames, 256, 1);
+            Assert.That(bell.IsActive, Is.False, "FM bell should terminate cleanly after carrier decays below silence floor.");
+
+            Assert.That(AudioMeasure.TryMeasureSpectralCentroid(samples, 0, 4_096, SampleRate, out float earlyCentroid), Is.True);
+            Assert.That(AudioMeasure.TryMeasureSpectralCentroid(samples, SampleRate / 4, 4_096, SampleRate, out float lateCentroid), Is.True);
+            Assert.That(lateCentroid < earlyCentroid, Is.True, $"Expected mellowing tail centroid ({lateCentroid:0.#} Hz) below strike ({earlyCentroid:0.#} Hz).");
+        }
     }
 }

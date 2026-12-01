@@ -58,8 +58,22 @@ namespace WallstopStudios.DxAudio
                 float clamped = AudioMath.ClampFinite(value, MinimumBaseFrequencyHz, MaximumBaseFrequencyHz, DefaultBaseFrequencyHz);
                 if (clamped != _baseFrequencyHz)
                 {
+                    float previousBase = _baseFrequencyHz;
                     _baseFrequencyHz = clamped;
-                    UpdateFilterCoefficients(_currentFrequencyHz);
+                    double ratio = 0f < previousBase ? clamped / (double)previousBase : 1d;
+                    double rescaled = _currentFrequencyHz * ratio;
+                    double nyquistCap = 0 < _sampleRate ? _sampleRate * 0.45d : MaximumBaseFrequencyHz;
+                    if (rescaled < MinimumFilterHz)
+                    {
+                        rescaled = MinimumFilterHz;
+                    }
+                    else if (nyquistCap < rescaled)
+                    {
+                        rescaled = nyquistCap;
+                    }
+
+                    _currentFrequencyHz = (float)rescaled;
+                    UpdateFilterCoefficients(rescaled);
                 }
             }
         }
@@ -84,6 +98,10 @@ namespace WallstopStudios.DxAudio
                     if (0 < _sampleRate)
                     {
                         _hopIntervalSamples = _sampleRate / (double)_randomRateHz;
+                        if (_hopIntervalSamples < _samplesUntilNextHop)
+                        {
+                            _samplesUntilNextHop = _hopIntervalSamples;
+                        }
                     }
                 }
             }

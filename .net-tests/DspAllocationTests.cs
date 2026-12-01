@@ -598,6 +598,11 @@ namespace WallstopStudios.DxAudio.Tests
                     pluck.Trigger(0);
                     bell.Trigger(0);
                     thud.Trigger(0);
+                    pluck.TrySetParameter("damping", 0.25f);
+                    bell.TrySetParameter("modulationIndex", 3f);
+                    thud.TrySetParameter("clickAmount", 0.2f);
+                    dust.TrySetParameter("densityHz", 80f);
+                    particle.TrySetParameter("baseFrequencyHz", 1_000f);
                 }
 
                 foreach (DspSource source in sources)
