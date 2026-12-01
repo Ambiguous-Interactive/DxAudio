@@ -34,7 +34,7 @@ namespace WallstopStudios.DxAudio
         public int RetiredCount => _retiredClips.Count;
 
         private readonly DspWarmCache<RecipeKey, AudioClip> _cache;
-        private readonly Dictionary<RecipeKey, string> _failedErrors = new();
+        private readonly DspWarmCache<RecipeKey, string> _failedErrors = new(MaximumFailedEntries);
         private readonly List<AudioClip> _retiredClips = new();
         private readonly Action<AudioClip> _onEvict;
         private Func<AudioClip, bool> _isClipInUse;
@@ -43,6 +43,59 @@ namespace WallstopStudios.DxAudio
         {
             _cache = new DspWarmCache<RecipeKey, AudioClip>(budgetBytes);
             _onEvict = HandleEvictedClip;
+        }
+
+        internal static int ComputeGraphContentVersion(DspGraphAsset graph)
+        {
+#if UNITY_EDITOR
+            if (graph == null)
+            {
+                return 0;
+            }
+
+            HashCode version = new();
+            version.Add(UnityEditor.EditorUtility.GetDirtyCount(graph));
+            IReadOnlyList<DspGraphNode> nodes = graph.Nodes;
+            int nodeCount = nodes.Count;
+            version.Add(nodeCount);
+            for (int index = 0; index < nodeCount; ++index)
+            {
+                DspGraphNode node = nodes[index];
+                if (node == null)
+                {
+                    continue;
+                }
+
+                DspSourceAsset source = node.Source;
+                if (source != null)
+                {
+                    version.Add(source.GetHashCode());
+                    version.Add(UnityEditor.EditorUtility.GetDirtyCount(source));
+                }
+
+                DspChainAsset chain = node.Chain;
+                if (chain != null)
+                {
+                    version.Add(chain.GetHashCode());
+                    version.Add(UnityEditor.EditorUtility.GetDirtyCount(chain));
+                    IReadOnlyList<DspEffectAsset> effects = chain.Effects;
+                    int effectCount = effects.Count;
+                    for (int effectIndex = 0; effectIndex < effectCount; ++effectIndex)
+                    {
+                        DspEffectAsset effect = effects[effectIndex];
+                        if (effect != null)
+                        {
+                            version.Add(effect.GetHashCode());
+                            version.Add(UnityEditor.EditorUtility.GetDirtyCount(effect));
+                        }
+                    }
+                }
+            }
+
+            return version.ToHashCode();
+#else
+            return 0;
+#endif
         }
 
         private static void DestroyClip(AudioClip clip)
@@ -147,7 +200,7 @@ namespace WallstopStudios.DxAudio
             }
 
             RecipeKey lookupKey = RecipeKey.ForLookup(recipe);
-            if (_failedErrors.TryGetValue(lookupKey, out string cachedError))
+            if (_failedErrors.TryGet(in lookupKey, out string cachedError))
             {
                 clip = null;
                 error = cachedError;
@@ -282,11 +335,8 @@ namespace WallstopStudios.DxAudio
 
         private void RecordFailure(SfxRenderRecipe recipe, string error)
         {
-            if (_failedErrors.Count < MaximumFailedEntries)
-            {
-                RecipeKey storedKey = RecipeKey.CreateStored(recipe);
-                _failedErrors[storedKey] = error;
-            }
+            RecipeKey storedKey = RecipeKey.CreateStored(recipe);
+            _ = _failedErrors.TryPut(in storedKey, error, 1L);
 
             string graphName = recipe.Graph != null && !string.IsNullOrWhiteSpace(recipe.Graph.name) ? recipe.Graph.name : "unnamed graph";
             Debug.LogWarning($"DxAudio failed to render synthetic take from '{graphName}': {error}");
@@ -339,7 +389,7 @@ namespace WallstopStudios.DxAudio
             {
                 DspGraphAsset graph = recipe.Graph;
                 int graphId = graph != null ? graph.GetHashCode() : 0;
-                int graphContentVersion = ComputeGraphContentVersion(graph);
+                int graphContentVersion = DspWarmClipCache.ComputeGraphContentVersion(graph);
                 int frames = recipe.TotalFrames;
                 int rate = recipe.ResolvedSampleRate;
                 int channels = recipe.ResolvedChannels;
@@ -353,7 +403,7 @@ namespace WallstopStudios.DxAudio
             {
                 DspGraphAsset graph = recipe.Graph;
                 int graphId = graph != null ? graph.GetHashCode() : 0;
-                int graphContentVersion = ComputeGraphContentVersion(graph);
+                int graphContentVersion = DspWarmClipCache.ComputeGraphContentVersion(graph);
                 int frames = recipe.TotalFrames;
                 int rate = recipe.ResolvedSampleRate;
                 int channels = recipe.ResolvedChannels;
@@ -368,59 +418,6 @@ namespace WallstopStudios.DxAudio
 
                 int hash = ComputeHash(graphId, graphContentVersion, recipe.Seed, frames, rate, channels, attenuation, knobs);
                 return new RecipeKey(graphId, graphContentVersion, graph, recipe.Seed, frames, rate, channels, attenuation, null, stored, hash);
-            }
-
-            private static int ComputeGraphContentVersion(DspGraphAsset graph)
-            {
-#if UNITY_EDITOR
-                if (graph == null)
-                {
-                    return 0;
-                }
-
-                HashCode version = new();
-                version.Add(UnityEditor.EditorUtility.GetDirtyCount(graph));
-                IReadOnlyList<DspGraphNode> nodes = graph.Nodes;
-                int nodeCount = nodes.Count;
-                version.Add(nodeCount);
-                for (int index = 0; index < nodeCount; ++index)
-                {
-                    DspGraphNode node = nodes[index];
-                    if (node == null)
-                    {
-                        continue;
-                    }
-
-                    DspSourceAsset source = node.Source;
-                    if (source != null)
-                    {
-                        version.Add(source.GetHashCode());
-                        version.Add(UnityEditor.EditorUtility.GetDirtyCount(source));
-                    }
-
-                    DspChainAsset chain = node.Chain;
-                    if (chain != null)
-                    {
-                        version.Add(chain.GetHashCode());
-                        version.Add(UnityEditor.EditorUtility.GetDirtyCount(chain));
-                        IReadOnlyList<DspEffectAsset> effects = chain.Effects;
-                        int effectCount = effects.Count;
-                        for (int effectIndex = 0; effectIndex < effectCount; ++effectIndex)
-                        {
-                            DspEffectAsset effect = effects[effectIndex];
-                            if (effect != null)
-                            {
-                                version.Add(effect.GetHashCode());
-                                version.Add(UnityEditor.EditorUtility.GetDirtyCount(effect));
-                            }
-                        }
-                    }
-                }
-
-                return version.ToHashCode();
-#else
-                return 0;
-#endif
             }
 
             private static int ComputeHash(int graphId, int graphContentVersion, ulong seed, int frames, int rate, int channels, float attenuation, List<SfxRenderKnob> knobs)

@@ -144,6 +144,26 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             Assert.That(cache.Count, Is.Zero);
             Assert.That(cache.UsedBytes, Is.Zero);
             Assert.That(shrinkNotifications, Is.EqualTo(new[] { "x", "y", "z" }));
+
+            // Reentrant cache mutations inside an eviction callback must not corrupt the outer callback slice.
+            cache.SetBudgetBytes(2L);
+            Assert.That(cache.TryPut(1, "outer-a", 1L), Is.True);
+            Assert.That(cache.TryPut(2, "outer-b", 1L), Is.True);
+            List<string> reentrantNotifications = new();
+            cache.SetBudgetBytes(
+                0L,
+                evicted =>
+                {
+                    reentrantNotifications.Add(evicted);
+                    if (string.Equals(evicted, "outer-a", StringComparison.Ordinal))
+                    {
+                        cache.SetBudgetBytes(1L);
+                        Assert.That(cache.TryPut(3, "inner", 1L), Is.True);
+                        cache.Clear(innerEvicted => reentrantNotifications.Add(innerEvicted));
+                    }
+                }
+            );
+            Assert.That(reentrantNotifications, Is.EqualTo(new[] { "outer-a", "inner", "outer-b" }));
         }
 
         [Test]
