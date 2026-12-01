@@ -77,7 +77,7 @@ namespace WallstopStudios.DxAudio
                 case DspWaveform.Pulse:
                     return "pulse";
                 default:
-                    return "saw";
+                    return "unset";
             }
         }
 

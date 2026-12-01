@@ -139,7 +139,7 @@ namespace WallstopStudios.DxAudio
                 case DspResonatorRatioSet.Glass:
                     return "glass";
                 default:
-                    return "metal";
+                    return "unset";
             }
         }
 

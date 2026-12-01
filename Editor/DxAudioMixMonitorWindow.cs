@@ -118,10 +118,8 @@ namespace WallstopStudios.DxAudio.Editor
                 SfxLibrary library = sfx.Library;
                 if (library != null)
                 {
-                    IReadOnlyList<SfxCue> cues = library.Cues;
-                    for (int index = 0; index < cues.Count; ++index)
+                    foreach (SfxCue cue in library.Cues.AsDxAudioEnumerable())
                     {
-                        SfxCue cue = cues[index];
                         if (cue != null && (cue.Chain != null || cue.Graph != null))
                         {
                             string cueName = string.IsNullOrWhiteSpace(cue.name) ? cue.Key : cue.name;
@@ -148,10 +146,8 @@ namespace WallstopStudios.DxAudio.Editor
                 MusicLibrary musicLibrary = music.Library;
                 if (musicLibrary != null)
                 {
-                    IReadOnlyList<MusicTrack> tracks = musicLibrary.Tracks;
-                    for (int index = 0; index < tracks.Count; ++index)
+                    foreach (MusicTrack track in musicLibrary.Tracks.AsDxAudioEnumerable())
                     {
-                        MusicTrack track = tracks[index];
                         if (track != null && (track.Chain != null || track.Graph != null))
                         {
                             string trackName = string.IsNullOrWhiteSpace(track.name) ? track.Context : track.name;

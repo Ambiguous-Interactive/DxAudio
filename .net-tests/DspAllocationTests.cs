@@ -1,6 +1,7 @@
 namespace WallstopStudios.DxAudio.Tests
 {
     using System;
+    using System.Collections.Generic;
     using System.Diagnostics;
     using NUnit.Framework;
     using WallstopStudios.DxAudio.Editor;
@@ -483,6 +484,68 @@ namespace WallstopStudios.DxAudio.Tests
             Assert.That(hits, Is.EqualTo(Blocks * 2));
             Assert.That(control, Is.GreaterThanOrEqualTo(32L), "the allocation probe must detect a planted array");
             Assert.That(allocated, Is.Zero, $"{Blocks * 2} warm cache hits allocated {allocated} bytes");
+        }
+
+        [Test]
+        public void AsDxAudioEnumerableAllocatesNothingAcrossListArrayAndFallback()
+        {
+            IReadOnlyList<int> list = new List<int> { 1, 2, 3, 4 };
+            IReadOnlyList<int> array = new[] { 5, 6, 7, 8 };
+            IReadOnlyList<int> custom = new System.Collections.ObjectModel.ReadOnlyCollection<int>(new[] { 9, 10, 11, 12 });
+
+            int warmupSum = 0;
+            for (int iteration = 0; iteration < 16; ++iteration)
+            {
+                foreach (int value in list.AsDxAudioEnumerable())
+                {
+                    warmupSum += value;
+                }
+
+                foreach (int value in array.AsDxAudioEnumerable())
+                {
+                    warmupSum += value;
+                }
+
+                foreach (int value in custom.AsDxAudioEnumerable())
+                {
+                    warmupSum += value;
+                }
+            }
+
+            GC.Collect(2, GCCollectionMode.Forced, blocking: true);
+            GC.WaitForPendingFinalizers();
+            GC.Collect(2, GCCollectionMode.Forced, blocking: true);
+
+            long before = GC.GetAllocatedBytesForCurrentThread();
+            int total = 0;
+            for (int iteration = 0; iteration < Blocks; ++iteration)
+            {
+                foreach (int value in list.AsDxAudioEnumerable())
+                {
+                    total += value;
+                }
+
+                foreach (int value in array.AsDxAudioEnumerable())
+                {
+                    total += value;
+                }
+
+                foreach (int value in custom.AsDxAudioEnumerable())
+                {
+                    total += value;
+                }
+            }
+
+            long allocated = GC.GetAllocatedBytesForCurrentThread() - before;
+
+            long controlBefore = GC.GetAllocatedBytesForCurrentThread();
+            GC.KeepAlive(new byte[32]);
+            long control = GC.GetAllocatedBytesForCurrentThread() - controlBefore;
+
+            Assert.That(warmupSum, Is.EqualTo(16 * 78));
+            Assert.That(total, Is.EqualTo(Blocks * 78));
+            Assert.That(control, Is.GreaterThanOrEqualTo(32L), "the allocation probe must detect a planted array");
+            Assert.That(allocated, Is.Zero, $"AsDxAudioEnumerable allocated {allocated} bytes across {Blocks} iterations");
         }
 
         private readonly struct WarmKey : IEquatable<WarmKey>

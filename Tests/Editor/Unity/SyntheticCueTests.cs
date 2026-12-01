@@ -375,5 +375,39 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             VisualElement takesView = SfxCueEditor.BuildTakes(cue);
             Assert.That(takesView.Q<Button>(SfxCueEditor.AuditionName) != null, Is.True);
         }
+
+        [Test]
+        public void PlayModeStateChangeIsExitingModeMatchesTransitionStates()
+        {
+            Assert.That(PlayModeStateChange.ExitingEditMode.IsExitingMode(), Is.True);
+            Assert.That(PlayModeStateChange.ExitingPlayMode.IsExitingMode(), Is.True);
+            Assert.That(PlayModeStateChange.EnteredEditMode.IsExitingMode(), Is.False);
+            Assert.That(PlayModeStateChange.EnteredPlayMode.IsExitingMode(), Is.False);
+        }
+
+        [Test]
+        public void SourceAssetDescriptionsReportUnsetForUnknownEnums()
+        {
+            using MadeObjects made = new();
+            DspPolyBlepOscillatorAsset osc = made.Track(ScriptableObject.CreateInstance<DspPolyBlepOscillatorAsset>());
+            DspResonatorBankAsset resonator = made.Track(ScriptableObject.CreateInstance<DspResonatorBankAsset>());
+            DspNoiseAsset noise = made.Track(ScriptableObject.CreateInstance<DspNoiseAsset>());
+
+            SerializedObject oscSerialized = new(osc);
+            oscSerialized.FindProperty("_waveform").intValue = 0;
+            oscSerialized.ApplyModifiedPropertiesWithoutUndo();
+
+            SerializedObject resonatorSerialized = new(resonator);
+            resonatorSerialized.FindProperty("_ratioSet").intValue = 0;
+            resonatorSerialized.ApplyModifiedPropertiesWithoutUndo();
+
+            SerializedObject noiseSerialized = new(noise);
+            noiseSerialized.FindProperty("_color").intValue = 0;
+            noiseSerialized.ApplyModifiedPropertiesWithoutUndo();
+
+            Assert.That(osc.Describe(), Does.StartWith("unset "));
+            Assert.That(resonator.Describe(), Does.StartWith("unset "));
+            Assert.That(noise.Describe(), Does.StartWith("unset "));
+        }
     }
 }

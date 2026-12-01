@@ -32,7 +32,20 @@ namespace WallstopStudios.DxAudio
 
         public override string Describe()
         {
-            string color = _color == DspNoiseColor.Pink ? "pink" : "white";
+            string color;
+            switch (_color)
+            {
+                case DspNoiseColor.White:
+                    color = "white";
+                    break;
+                case DspNoiseColor.Pink:
+                    color = "pink";
+                    break;
+                default:
+                    color = "unset";
+                    break;
+            }
+
             return $"{color} noise, gain {_gain:0.##}";
         }
 

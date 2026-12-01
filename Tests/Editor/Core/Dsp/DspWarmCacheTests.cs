@@ -231,6 +231,72 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             Assert.That(unnamed, Does.StartWith("Track has a chain or graph"));
         }
 
+        [Test]
+        public void AsDxAudioEnumerableCoversListArrayFallbackAndNull()
+        {
+            IReadOnlyList<int> list = new List<int> { 1, 2, 3 };
+            IReadOnlyList<int> array = new[] { 4, 5, 6 };
+            IReadOnlyList<int> custom = new ReadOnlyRange(7, 3);
+            IReadOnlyList<int> missing = null;
+
+            int listSum = 0;
+            foreach (int value in list.AsDxAudioEnumerable())
+            {
+                listSum += value;
+            }
+
+            int arraySum = 0;
+            foreach (int value in array.AsDxAudioEnumerable())
+            {
+                arraySum += value;
+            }
+
+            int customSum = 0;
+            foreach (int value in custom.AsDxAudioEnumerable())
+            {
+                customSum += value;
+            }
+
+            int nullCount = 0;
+            foreach (int _ in missing.AsDxAudioEnumerable())
+            {
+                ++nullCount;
+            }
+
+            Assert.That(listSum, Is.EqualTo(6));
+            Assert.That(arraySum, Is.EqualTo(15));
+            Assert.That(customSum, Is.EqualTo(24));
+            Assert.That(nullCount, Is.Zero);
+        }
+
+        private sealed class ReadOnlyRange : IReadOnlyList<int>
+        {
+            public int Count { get; }
+
+            public int this[int index] => _start + index;
+
+            private readonly int _start;
+
+            public ReadOnlyRange(int start, int count)
+            {
+                _start = start;
+                Count = count;
+            }
+
+            public IEnumerator<int> GetEnumerator()
+            {
+                for (int index = 0; index < Count; ++index)
+                {
+                    yield return _start + index;
+                }
+            }
+
+            System.Collections.IEnumerator System.Collections.IEnumerable.GetEnumerator()
+            {
+                return GetEnumerator();
+            }
+        }
+
         private readonly struct CacheProbeKey : IEquatable<CacheProbeKey>
         {
             public readonly int Id;

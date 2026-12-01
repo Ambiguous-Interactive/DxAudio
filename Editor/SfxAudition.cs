@@ -169,7 +169,7 @@ namespace WallstopStudios.DxAudio.Editor
 
         private static void OnPlayModeChanged(PlayModeStateChange change)
         {
-            if (change == PlayModeStateChange.ExitingEditMode || change == PlayModeStateChange.ExitingPlayMode)
+            if (change.IsExitingMode())
             {
                 DestroyPreview();
             }

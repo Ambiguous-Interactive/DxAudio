@@ -1,6 +1,8 @@
 namespace WallstopStudios.DxAudio.Validation
 {
+    using System;
     using System.Collections;
+    using System.Collections.Generic;
     using UnityEngine;
 #if UNITY_WEBGL && !UNITY_EDITOR
     using System.Globalization;
@@ -21,16 +23,10 @@ namespace WallstopStudios.DxAudio.Validation
         private const float GapSeconds = 1.2f;
         private const string LogPrefix = "dxaudio-web-smoke";
 
-        private AudioClip _clip;
-        private AudioClip _shapedClip;
+        private readonly RuntimeObjectScope _ownedObjects = new();
         private SfxCue _dryCue;
         private SfxCue _shapedCue;
-        private DspPolyBlepOscillatorAsset _syntheticSource;
-        private DspFilterAsset _syntheticFilter;
-        private DspChainAsset _syntheticChain;
-        private DspGraphAsset _syntheticGraph;
         private SfxCue _syntheticCue;
-        private SfxLibrary _library;
 
         private static AudioClip MakeTone(string name, float frequencyHz, float amplitude, float seconds)
         {
@@ -68,22 +64,6 @@ namespace WallstopStudios.DxAudio.Validation
         }
 #endif
 
-        private static void DestroyRuntimeObject(UnityEngine.Object target)
-        {
-            if (target == null)
-            {
-                return;
-            }
-
-            if (Application.isPlaying)
-            {
-                Destroy(target);
-                return;
-            }
-
-            DestroyImmediate(target);
-        }
-
         private void Awake()
         {
             SfxPlayer player = GetComponent<SfxPlayer>();
@@ -93,38 +73,45 @@ namespace WallstopStudios.DxAudio.Validation
                 return;
             }
 
-            _clip = MakeTone("SmokeTone", 440f, 0.5f, 0.8f);
-            _shapedClip = MakeTone("SmokeToneShaped", 440f, 0.25f, 0.8f);
-            DspChainAsset chain = DspChainAsset.Create(new DspEffectAsset[] { DspBitCrusherAsset.Create(bits: 1), DspDistortionAsset.Create(drive: 20f) });
-            DspGraphAsset graph = DspGraphAsset.Create(
-                new[]
-                {
-                    new DspGraphNode("in", null),
-                    new DspGraphNode("branch", DspChainAsset.Create(new DspEffectAsset[] { DspBitCrusherAsset.Create(bits: 1) })),
-                    new DspGraphNode("out", null),
-                },
-                new[] { new DspGraphEdge("in", "branch"), new DspGraphEdge("branch", "out") },
-                "in",
-                "out"
+            AudioClip clip = _ownedObjects.Track(MakeTone("SmokeTone", 440f, 0.5f, 0.8f));
+            AudioClip shapedClip = _ownedObjects.Track(MakeTone("SmokeToneShaped", 440f, 0.25f, 0.8f));
+            DspBitCrusherAsset chainCrusher = _ownedObjects.Track(DspBitCrusherAsset.Create(bits: 1));
+            DspDistortionAsset chainDistortion = _ownedObjects.Track(DspDistortionAsset.Create(drive: 20f));
+            DspChainAsset chain = _ownedObjects.Track(DspChainAsset.Create(new DspEffectAsset[] { chainCrusher, chainDistortion }));
+            DspBitCrusherAsset branchCrusher = _ownedObjects.Track(DspBitCrusherAsset.Create(bits: 1));
+            DspChainAsset branchChain = _ownedObjects.Track(DspChainAsset.Create(new DspEffectAsset[] { branchCrusher }));
+            DspGraphAsset graph = _ownedObjects.Track(
+                DspGraphAsset.Create(
+                    new[] { new DspGraphNode("in", null), new DspGraphNode("branch", branchChain), new DspGraphNode("out", null) },
+                    new[] { new DspGraphEdge("in", "branch"), new DspGraphEdge("branch", "out") },
+                    "in",
+                    "out"
+                )
             );
-            _dryCue = SfxCue.Create(new[] { new SfxVariant(_clip) }, key: "smoke-dry", volume: 0.8f, minimumIntervalSeconds: 0f);
-            _shapedCue = SfxCue.CreateWithGraph(new[] { new SfxVariant(_shapedClip) }, graph, key: "smoke-shaped", volume: 0.8f, minimumIntervalSeconds: 0f, chain: chain);
-            _syntheticSource = DspPolyBlepOscillatorAsset.Create(DspWaveform.Saw, frequencyHz: 330f, pulseWidth: 0.5f, gain: 0.5f);
-            _syntheticFilter = DspFilterAsset.Create(DspFilterMode.LowPass, frequencyHz: 2_400f);
-            _syntheticChain = DspChainAsset.Create(new DspEffectAsset[] { _syntheticFilter });
-            _syntheticGraph = DspGraphAsset.CreateSourceGraph(
-                new[] { DspGraphNode.ForSource("osc", _syntheticSource), new DspGraphNode("out", _syntheticChain) },
-                new[] { new DspGraphEdge("osc", "out") },
-                "out"
+            _dryCue = _ownedObjects.Track(SfxCue.Create(new[] { new SfxVariant(clip) }, key: "smoke-dry", volume: 0.8f, minimumIntervalSeconds: 0f));
+            _shapedCue = _ownedObjects.Track(
+                SfxCue.CreateWithGraph(new[] { new SfxVariant(shapedClip) }, graph, key: "smoke-shaped", volume: 0.8f, minimumIntervalSeconds: 0f, chain: chain)
             );
-            _syntheticCue = SfxCue.Create(
-                new[] { SfxVariant.FromRecipe(new SfxRenderRecipe(_syntheticGraph, seed: 7UL, lengthSeconds: 0.6f, sampleRate: SampleRate, channels: 1)) },
-                key: "smoke-synthetic",
-                volume: 0.8f,
-                minimumIntervalSeconds: 0f
+            DspPolyBlepOscillatorAsset syntheticSource = _ownedObjects.Track(DspPolyBlepOscillatorAsset.Create(DspWaveform.Saw, frequencyHz: 330f, pulseWidth: 0.5f, gain: 0.5f));
+            DspFilterAsset syntheticFilter = _ownedObjects.Track(DspFilterAsset.Create(DspFilterMode.LowPass, frequencyHz: 2_400f));
+            DspChainAsset syntheticChain = _ownedObjects.Track(DspChainAsset.Create(new DspEffectAsset[] { syntheticFilter }));
+            DspGraphAsset syntheticGraph = _ownedObjects.Track(
+                DspGraphAsset.CreateSourceGraph(
+                    new[] { DspGraphNode.ForSource("osc", syntheticSource), new DspGraphNode("out", syntheticChain) },
+                    new[] { new DspGraphEdge("osc", "out") },
+                    "out"
+                )
             );
-            _library = SfxLibrary.Create(new[] { _dryCue, _shapedCue, _syntheticCue }, voiceCount: 4, loopingVoiceLimit: 0);
-            player.Library = _library;
+            _syntheticCue = _ownedObjects.Track(
+                SfxCue.Create(
+                    new[] { SfxVariant.FromRecipe(new SfxRenderRecipe(syntheticGraph, seed: 7UL, lengthSeconds: 0.6f, sampleRate: SampleRate, channels: 1)) },
+                    key: "smoke-synthetic",
+                    volume: 0.8f,
+                    minimumIntervalSeconds: 0f
+                )
+            );
+            SfxLibrary library = _ownedObjects.Track(SfxLibrary.Create(new[] { _dryCue, _shapedCue, _syntheticCue }, voiceCount: 4, loopingVoiceLimit: 0));
+            player.Library = library;
         }
 
         private void Start()
@@ -239,16 +226,46 @@ namespace WallstopStudios.DxAudio.Validation
 
         private void OnDestroy()
         {
-            DestroyRuntimeObject(_library);
-            DestroyRuntimeObject(_dryCue);
-            DestroyRuntimeObject(_shapedCue);
-            DestroyRuntimeObject(_syntheticCue);
-            DestroyRuntimeObject(_syntheticGraph);
-            DestroyRuntimeObject(_syntheticChain);
-            DestroyRuntimeObject(_syntheticFilter);
-            DestroyRuntimeObject(_syntheticSource);
-            DestroyRuntimeObject(_clip);
-            DestroyRuntimeObject(_shapedClip);
+            _ownedObjects.Dispose();
+        }
+
+        private sealed class RuntimeObjectScope : IDisposable
+        {
+            private readonly List<UnityEngine.Object> _tracked = new();
+
+            public T Track<T>(T target)
+                where T : UnityEngine.Object
+            {
+                if (target != null)
+                {
+                    _tracked.Add(target);
+                }
+
+                return target;
+            }
+
+            public void Dispose()
+            {
+                for (int index = _tracked.Count - 1; 0 <= index; --index)
+                {
+                    UnityEngine.Object target = _tracked[index];
+                    if (target == null)
+                    {
+                        continue;
+                    }
+
+                    if (Application.isPlaying)
+                    {
+                        Destroy(target);
+                    }
+                    else
+                    {
+                        DestroyImmediate(target);
+                    }
+                }
+
+                _tracked.Clear();
+            }
         }
 
 #if UNITY_WEBGL && !UNITY_EDITOR

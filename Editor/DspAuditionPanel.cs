@@ -510,11 +510,11 @@ namespace WallstopStudios.DxAudio.Editor
 
         private void Unsubscribe()
         {
-            AssemblyReloadEvents.beforeAssemblyReload -= OnBeforeAssemblyReload;
-            EditorApplication.playModeStateChanged -= ModeChanged;
-            EditorApplication.projectChanged -= QueueRecheck;
-            Undo.undoRedoPerformed -= QueueRecheck;
             AudioSettings.OnAudioConfigurationChanged -= DeviceChanged;
+            Undo.undoRedoPerformed -= QueueRecheck;
+            EditorApplication.projectChanged -= QueueRecheck;
+            EditorApplication.playModeStateChanged -= ModeChanged;
+            AssemblyReloadEvents.beforeAssemblyReload -= OnBeforeAssemblyReload;
             Stop();
             ReleaseWarmClips();
         }
@@ -536,7 +536,7 @@ namespace WallstopStudios.DxAudio.Editor
         private void ModeChanged(PlayModeStateChange change)
         {
             Stop();
-            if (change == PlayModeStateChange.ExitingEditMode || change == PlayModeStateChange.ExitingPlayMode)
+            if (change.IsExitingMode())
             {
                 ReleaseWarmClips();
             }
@@ -1066,10 +1066,11 @@ namespace WallstopStudios.DxAudio.Editor
                     return 0;
                 }
 
+                DspGraphAsset graph = recipe.Graph;
                 HashCode hash = new();
                 hash.Add(recipe.IsEnabled);
-                hash.Add(recipe.Graph != null ? recipe.Graph.GetHashCode() : 0);
-                hash.Add(DspWarmClipCache.ComputeGraphContentVersion(recipe.Graph));
+                hash.Add(graph != null ? graph.GetHashCode() : 0);
+                hash.Add(DspWarmClipCache.ComputeGraphContentVersion(graph));
                 hash.Add(recipe.Seed);
                 hash.Add(recipe.LengthSeconds);
                 hash.Add(recipe.ResolvedSampleRate);
