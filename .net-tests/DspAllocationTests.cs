@@ -548,6 +548,96 @@ namespace WallstopStudios.DxAudio.Tests
             Assert.That(allocated, Is.Zero, $"AsDxAudioEnumerable allocated {allocated} bytes across {Blocks} iterations");
         }
 
+        [Test]
+        public void AllR6SourcesAllocateNothingPerBlockAndOnUnchangedReprepare()
+        {
+            DspKarplusString pluck = new() { FrequencyHz = 330f, DecaySeconds = 0.8f };
+            DspFmBell bell = new()
+            {
+                BaseFrequencyHz = 440f,
+                ModulatorRatio = 1.4f,
+                ModulationIndex = 3f,
+                DecaySeconds = 0.6f,
+            };
+            DspThud thud = new()
+            {
+                StartFrequencyHz = 220f,
+                FrequencyHz = 55f,
+                PitchDecaySeconds = 0.05f,
+                DecaySeconds = 0.3f,
+            };
+            DspDust dust = new() { DensityHz = 80f, Gain = 0.8f };
+            DspParticle particle = new()
+            {
+                BaseFrequencyHz = 1_000f,
+                SpreadSemitones = 8f,
+                RandomRateHz = 10f,
+                DensityHz = 40f,
+            };
+
+            DspSource[] sources = { pluck, bell, thud, dust, particle };
+            float[] block = new float[BlockFrames * Channels];
+            foreach (DspSource source in sources)
+            {
+                source.SetSeed(123UL);
+                Assert.That(source.TryPrepare(SampleRate, BlockFrames, Channels), Is.True);
+                source.Trigger(0);
+                source.Process(block, 0, block.Length, Channels);
+            }
+
+            GC.Collect(2, GCCollectionMode.Forced, blocking: true);
+            GC.WaitForPendingFinalizers();
+            GC.Collect(2, GCCollectionMode.Forced, blocking: true);
+
+            const int MeasuredBlocks = 2_000;
+            long before = GC.GetAllocatedBytesForCurrentThread();
+            for (int iteration = 0; iteration < MeasuredBlocks; ++iteration)
+            {
+                if (iteration % 256 == 0)
+                {
+                    pluck.Trigger(0);
+                    bell.Trigger(0);
+                    thud.Trigger(0);
+                    pluck.TrySetParameter("damping", 0.25f);
+                    bell.TrySetParameter("modulationIndex", 3f);
+                    thud.TrySetParameter("clickAmount", 0.2f);
+                    dust.TrySetParameter("densityHz", 80f);
+                    particle.TrySetParameter("baseFrequencyHz", 1_000f);
+                }
+
+                foreach (DspSource source in sources)
+                {
+                    source.Process(block, 0, block.Length, Channels);
+                }
+            }
+
+            long processAllocated = GC.GetAllocatedBytesForCurrentThread() - before;
+
+            bool allPrepared = true;
+            long reprepareBefore = GC.GetAllocatedBytesForCurrentThread();
+            for (int iteration = 0; iteration < 128; ++iteration)
+            {
+                foreach (DspSource source in sources)
+                {
+                    if (!source.TryPrepare(SampleRate, BlockFrames, Channels))
+                    {
+                        allPrepared = false;
+                    }
+                }
+            }
+
+            long reprepareAllocated = GC.GetAllocatedBytesForCurrentThread() - reprepareBefore;
+            Assert.That(allPrepared, Is.True);
+
+            long controlBefore = GC.GetAllocatedBytesForCurrentThread();
+            GC.KeepAlive(new byte[32]);
+            long control = GC.GetAllocatedBytesForCurrentThread() - controlBefore;
+
+            Assert.That(control, Is.GreaterThanOrEqualTo(32L), "the allocation probe must detect a planted array");
+            Assert.That(processAllocated, Is.Zero, $"R6 sources allocated {processAllocated} bytes across {MeasuredBlocks} blocks");
+            Assert.That(reprepareAllocated, Is.Zero, $"R6 unchanged re-prepare allocated {reprepareAllocated} bytes");
+        }
+
         private readonly struct WarmKey : IEquatable<WarmKey>
         {
             public readonly int Id;

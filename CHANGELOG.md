@@ -8,6 +8,7 @@ All notable changes to this package are documented here. The format follows
 
 ### Added
 
+- Add Karplus-Strong string, FM bell, pitch-envelope thud, dust, and particle DSP sources, matching source assets, and per-cue parameter variation ranges for multi-variant synthetic cues ([#216](https://github.com/Ambiguous-Interactive/DxAudio/issues/216)).
 - Add warm-up clip synthesis, synthetic cue takes, source-rooted DSP graph assets, an LRU warm clip cache, and Web per-block DSP capability diagnostics ([#214](https://github.com/Ambiguous-Interactive/DxAudio/issues/214)).
 - Add an engine-free offline DSP renderer with deterministic per-node seed derivation, resumable block rendering, and sample-accurate parameter events ([#212](https://github.com/Ambiguous-Interactive/DxAudio/issues/212)).
 - Add engine-free impact DSP sources (AD envelope, white and pink noise, PolyBLEP oscillator, and modal resonator bank) and allow signal graphs to start from source roots without an external input ([#210](https://github.com/Ambiguous-Interactive/DxAudio/issues/210)).

@@ -1,5 +1,6 @@
 namespace WallstopStudios.DxAudio.Tests.Editor
 {
+    using System;
     using System.Collections.Generic;
     using System.Text;
     using NUnit.Framework;
@@ -408,6 +409,139 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             Assert.That(osc.Describe(), Does.StartWith("unset "));
             Assert.That(resonator.Describe(), Does.StartWith("unset "));
             Assert.That(noise.Describe(), Does.StartWith("unset "));
+        }
+
+        [Test]
+        public void R6SourceAssetsBuildConfiguredSourcesAndDescribeTheirSettings()
+        {
+            using MadeObjects made = new();
+            DspKarplusStringAsset pluck = made.Track(DspKarplusStringAsset.Create(330f, 1.4f, 0.8f, 0.3f, 0.005f, 0.9f, 0.95f));
+            DspFmBellAsset bell = made.Track(DspFmBellAsset.Create(520f, 1.41f, 3.5f, 1.8f, 0.4f, 0.85f));
+            DspThudAsset thud = made.Track(DspThudAsset.Create(50f, 210f, 0.07f, 0.4f, 0.35f, 0.004f, 0.8f));
+            DspDustAsset dust = made.Track(DspDustAsset.Create(25f, 0.7f, bipolar: false));
+            DspParticleAsset particle = made.Track(DspParticleAsset.Create(18f, 1_400f, 9f, 12f, 15f, 0.9f));
+
+            DspKarplusString builtPluck = pluck.CreateSource() as DspKarplusString;
+            DspFmBell builtBell = bell.CreateSource() as DspFmBell;
+            DspThud builtThud = thud.CreateSource() as DspThud;
+            DspDust builtDust = dust.CreateSource() as DspDust;
+            DspParticle builtParticle = particle.CreateSource() as DspParticle;
+
+            Assert.That(builtPluck != null, Is.True);
+            Assert.That(builtPluck.FrequencyHz, Is.EqualTo(330f).Within(1e-4f));
+            Assert.That(builtPluck.DecaySeconds, Is.EqualTo(1.4f).Within(1e-4f));
+            Assert.That(builtPluck.Damping, Is.EqualTo(0.3f).Within(1e-5f));
+            Assert.That(builtPluck.Feedback, Is.EqualTo(0.95f).Within(1e-5f));
+            Assert.That(pluck.Describe(), Does.Contain("string"));
+
+            Assert.That(builtBell != null, Is.True);
+            Assert.That(builtBell.BaseFrequencyHz, Is.EqualTo(520f).Within(1e-4f));
+            Assert.That(builtBell.ModulatorRatio, Is.EqualTo(1.41f).Within(1e-4f));
+            Assert.That(builtBell.ModulationIndex, Is.EqualTo(3.5f).Within(1e-4f));
+            Assert.That(bell.Describe(), Does.Contain("FM bell"));
+
+            Assert.That(builtThud != null, Is.True);
+            Assert.That(builtThud.FrequencyHz, Is.EqualTo(50f).Within(1e-4f));
+            Assert.That(builtThud.StartFrequencyHz, Is.EqualTo(210f).Within(1e-4f));
+            Assert.That(builtThud.ClickAmount, Is.EqualTo(0.35f).Within(1e-5f));
+            Assert.That(thud.Describe(), Does.Contain("thud"));
+
+            Assert.That(builtDust != null, Is.True);
+            Assert.That(builtDust.DensityHz, Is.EqualTo(25f).Within(1e-4f));
+            Assert.That(builtDust.Bipolar, Is.False);
+            Assert.That(dust.Describe(), Does.Contain("unipolar"));
+
+            Assert.That(builtParticle != null, Is.True);
+            Assert.That(builtParticle.BaseFrequencyHz, Is.EqualTo(1_400f).Within(1e-4f));
+            Assert.That(builtParticle.SpreadSemitones, Is.EqualTo(9f).Within(1e-4f));
+            Assert.That(builtParticle.Resonance, Is.EqualTo(15f).Within(1e-4f));
+            Assert.That(particle.Describe(), Does.Contain("particle"));
+        }
+
+        [Test]
+        public void PerCueVariationRangesDeriveSeveralDistinctDeterministicVariants()
+        {
+            using MadeObjects made = new();
+            DspKarplusStringAsset pluck = made.Track(DspKarplusStringAsset.Create(frequencyHz: 220f, decaySeconds: 0.4f));
+            DspGraphAsset graph = made.Track(DspGraphAsset.CreateSourceGraph(new[] { DspGraphNode.ForSource("pluck", pluck) }, null, "pluck"));
+            SfxRenderRecipe baseRecipe = new(graph, seed: 707UL, lengthSeconds: 0.15f, sampleRate: 16_000, channels: 1);
+
+            SfxRenderKnobRange[] ranges = { new("pluck", "frequencyHz", 190f, 330f), new("pluck", "damping", 0.1f, 0.6f) };
+            SfxRenderKnobRange[] reversedRanges = { ranges[1], ranges[0] };
+
+            SfxVariant[] variants = SfxVariant.FromRecipeVariations(baseRecipe, 4, ranges);
+            SfxVariant[] repeated = SfxVariant.FromRecipeVariations(baseRecipe, 4, reversedRanges);
+            Assert.That(variants.Length, Is.EqualTo(4));
+
+            HashSet<ulong> seenSeeds = new();
+            List<float[]> renderedPcm = new();
+            for (int index = 0; index < variants.Length; ++index)
+            {
+                SfxRenderRecipe recipe = variants[index].Recipe;
+                SfxRenderRecipe other = repeated[index].Recipe;
+                Assert.That(recipe != null, Is.True);
+                Assert.That(recipe.Seed, Is.EqualTo(other.Seed));
+                Assert.That(seenSeeds.Add(recipe.Seed), Is.True, "Each derived variant must carry a distinct seed.");
+
+                float freq = 0f;
+                float damping = 0f;
+                foreach (SfxRenderKnob knob in recipe.Knobs)
+                {
+                    if (string.Equals(knob.ParameterKey, "frequencyHz", StringComparison.Ordinal))
+                    {
+                        freq = knob.Value;
+                    }
+                    else if (string.Equals(knob.ParameterKey, "damping", StringComparison.Ordinal))
+                    {
+                        damping = knob.Value;
+                    }
+                }
+
+                Assert.That(190f <= freq && freq <= 330f, Is.True, $"Sampled frequency {freq} outside [190, 330].");
+                Assert.That(0.1f <= damping && damping <= 0.6f, Is.True, $"Sampled damping {damping} outside [0.1, 0.6].");
+
+                Assert.That(DspClipSink.TryRenderPcm(recipe, out float[] pcm, out _, out _, out _, out string error), Is.True, error);
+                Assert.That(DspClipSink.TryRenderPcm(other, out float[] otherPcm, out _, out _, out _, out string otherError), Is.True, otherError);
+                Assert.That(otherPcm, Is.EqualTo(pcm), "Reordering variation ranges must not change rendered audio.");
+                Assert.That(0.01f < AudioMeasure.MeasureLevel(pcm).Peak, Is.True);
+                renderedPcm.Add(pcm);
+            }
+
+            // Confirm at least two variants differ acoustically.
+            bool foundDifference = false;
+            for (int sampleIndex = 0; sampleIndex < renderedPcm[0].Length; ++sampleIndex)
+            {
+                if (1e-4f < Mathf.Abs(renderedPcm[0][sampleIndex] - renderedPcm[1][sampleIndex]))
+                {
+                    foundDifference = true;
+                    break;
+                }
+            }
+
+            Assert.That(foundDifference, Is.True, "Distinct variants must produce distinct waveforms.");
+
+            SfxVariation cueVariation = new(usePitchCents: true, minimumPitchCents: -25f, maximumPitchCents: 25f, minimumLevelDecibels: -3f, maximumLevelDecibels: 0f)
+            {
+                UseShuffle = true,
+            };
+            SfxCue cue = made.Track(SfxCue.CreateWithVariation(variants, cueVariation, key: "pluck-multi", minimumIntervalSeconds: 0f));
+            SfxLibrary library = made.Track(SfxLibrary.Create(new[] { cue }, voiceCount: 4));
+            SfxPlayer player = made.Track(new GameObject("PluckPlayer")).AddComponent<SfxPlayer>();
+            player.Library = library;
+            Assert.That(player.Warm(cue), Is.True);
+
+            HashSet<AudioClip> playedClips = new();
+            for (int play = 0; play < 4; ++play)
+            {
+                Assert.That(player.Play("pluck-multi"), Is.True);
+                AudioSource voice = player.GetMonitorSource(play);
+                if (voice != null && voice.clip != null)
+                {
+                    playedClips.Add(voice.clip);
+                }
+            }
+
+            Assert.That(playedClips.Count, Is.EqualTo(4), "Shuffle playback across 4 rendered variants should visit all 4 clips.");
         }
     }
 }

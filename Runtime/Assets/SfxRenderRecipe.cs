@@ -173,6 +173,29 @@ namespace WallstopStudios.DxAudio
             _knobs = knobs == null ? new List<SfxRenderKnob>() : new List<SfxRenderKnob>(knobs);
         }
 
+        internal static SfxRenderRecipe CreateWithOwnedKnobs(
+            DspGraphAsset graph,
+            ulong seed,
+            float lengthSeconds,
+            List<SfxRenderKnob> ownedKnobs,
+            float attenuationDecibels,
+            int sampleRate,
+            int channels
+        )
+        {
+            return new SfxRenderRecipe
+            {
+                _enabled = true,
+                _graph = graph,
+                _seed = seed,
+                _lengthSeconds = lengthSeconds,
+                _sampleRate = sampleRate,
+                _channels = channels,
+                _attenuationDecibels = SafeAttenuation(attenuationDecibels),
+                _knobs = ownedKnobs ?? new List<SfxRenderKnob>(),
+            };
+        }
+
         private static float SafeAttenuation(float decibels)
         {
             return AudioMath.IsFinite(decibels) ? AudioMath.Clamp(decibels, SfxVariation.MinimumLevelDecibels, 0f) : 0f;
