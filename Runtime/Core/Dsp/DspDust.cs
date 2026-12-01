@@ -87,7 +87,7 @@ namespace WallstopStudios.DxAudio
                 return;
             }
 
-            if (_densityHz <= 0f || _gain <= 0f)
+            if (_densityHz <= 0f)
             {
                 Array.Clear(buffer, offset, count);
                 return;
