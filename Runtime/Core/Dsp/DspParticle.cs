@@ -58,22 +58,8 @@ namespace WallstopStudios.DxAudio
                 float clamped = AudioMath.ClampFinite(value, MinimumBaseFrequencyHz, MaximumBaseFrequencyHz, DefaultBaseFrequencyHz);
                 if (clamped != _baseFrequencyHz)
                 {
-                    float previousBase = _baseFrequencyHz;
                     _baseFrequencyHz = clamped;
-                    double ratio = 0f < previousBase ? clamped / (double)previousBase : 1d;
-                    double rescaled = _currentFrequencyHz * ratio;
-                    double nyquistCap = 0 < _sampleRate ? _sampleRate * 0.45d : MaximumBaseFrequencyHz;
-                    if (rescaled < MinimumFilterHz)
-                    {
-                        rescaled = MinimumFilterHz;
-                    }
-                    else if (nyquistCap < rescaled)
-                    {
-                        rescaled = nyquistCap;
-                    }
-
-                    _currentFrequencyHz = (float)rescaled;
-                    UpdateFilterCoefficients(rescaled);
+                    ApplyCurrentFrequency();
                 }
             }
         }
@@ -139,6 +125,7 @@ namespace WallstopStudios.DxAudio
         private float _resonance = DefaultResonance;
         private float _gain = DefaultGain;
         private float _currentFrequencyHz = DefaultBaseFrequencyHz;
+        private double _currentOffsetSemitones;
 
         private SfxXoshiro256StarStar _rng;
         private int _sampleRate;
@@ -171,12 +158,13 @@ namespace WallstopStudios.DxAudio
             _svfIc2Eq = 0d;
             _samplesUntilNextImpulse = 0d;
             _impulseScheduleDirty = true;
+            _currentOffsetSemitones = 0d;
             _currentFrequencyHz = _baseFrequencyHz;
             if (0 < _sampleRate)
             {
                 _hopIntervalSamples = _sampleRate / (double)_randomRateHz;
                 _samplesUntilNextHop = 0d;
-                UpdateFilterCoefficients(_currentFrequencyHz);
+                ApplyCurrentFrequency();
             }
         }
 
@@ -187,7 +175,8 @@ namespace WallstopStudios.DxAudio
                 return;
             }
 
-            if (offset < 0 || buffer.Length < offset + count || count % channels != 0)
+            int bufferLength = buffer.Length;
+            if (offset < 0 || bufferLength < offset || bufferLength - offset < count || count % channels != 0)
             {
                 return;
             }
@@ -267,9 +256,14 @@ namespace WallstopStudios.DxAudio
 
         private void HopFrequency()
         {
-            double semitones = ((_rng.NextDouble() * 2d) - 1d) * _spreadSemitones;
-            double candidate = _baseFrequencyHz * Math.Pow(2d, semitones / 12d);
-            double nyquistCap = _sampleRate * 0.45d;
+            _currentOffsetSemitones = ((_rng.NextDouble() * 2d) - 1d) * _spreadSemitones;
+            ApplyCurrentFrequency();
+        }
+
+        private void ApplyCurrentFrequency()
+        {
+            double candidate = _baseFrequencyHz * Math.Pow(2d, _currentOffsetSemitones / 12d);
+            double nyquistCap = 0 < _sampleRate ? _sampleRate * 0.45d : MaximumBaseFrequencyHz;
             if (candidate < MinimumFilterHz)
             {
                 candidate = MinimumFilterHz;

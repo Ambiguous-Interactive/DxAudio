@@ -156,8 +156,8 @@ namespace WallstopStudios.DxAudio
 
         private static void UpsertKnob(List<SfxRenderKnob> knobs, SfxRenderKnob updated)
         {
-            int count = knobs.Count;
-            for (int index = 0; index < count; ++index)
+            bool replaced = false;
+            for (int index = 0; index < knobs.Count; )
             {
                 SfxRenderKnob existing = knobs[index];
                 if (
@@ -165,12 +165,27 @@ namespace WallstopStudios.DxAudio
                     && string.Equals(existing.ParameterKey, updated.ParameterKey, StringComparison.Ordinal)
                 )
                 {
-                    knobs[index] = updated;
-                    return;
+                    if (!replaced)
+                    {
+                        knobs[index] = updated;
+                        replaced = true;
+                        ++index;
+                    }
+                    else
+                    {
+                        knobs.RemoveAt(index);
+                    }
+                }
+                else
+                {
+                    ++index;
                 }
             }
 
-            knobs.Add(updated);
+            if (!replaced)
+            {
+                knobs.Add(updated);
+            }
         }
 
         private static float SafeLevel(float decibels)

@@ -27,6 +27,7 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             yield return new TestCaseData(220f, 0.35f, 0.15f).SetName("KarplusString.T60.220Hz.0.35s");
             yield return new TestCaseData(440f, 0.80f, 0.20f).SetName("KarplusString.T60.440Hz.0.80s");
             yield return new TestCaseData(880f, 1.20f, 0.25f).SetName("KarplusString.T60.880Hz.1.20s");
+            yield return new TestCaseData(4_000f, 1.20f, 1.00f).SetName("KarplusString.T60.4000Hz.1.20s.FullDamping");
         }
 
         private static IEnumerable<TestCaseData> FmBellSidebandCases()
@@ -343,7 +344,7 @@ namespace WallstopStudios.DxAudio.Tests.Editor
                 }
 
                 double measuredHz = 1d / period;
-                double expectedHz = thud.EvaluateFrequencyAt((float)midpoint);
+                double expectedHz = endHz + ((startHz - endHz) * Math.Exp((Math.Log(0.01d) * midpoint) / pitchDecaySeconds));
                 double relativeError = Math.Abs(measuredHz - expectedHz) / expectedHz;
                 Assert.That(
                     relativeError,
@@ -363,7 +364,7 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             {
                 DensityHz = densityHz,
                 Gain = 1f,
-                Bipolar = true,
+                Bipolar = false,
             };
             dust.SetSeed(seed);
             Assert.That(dust.TryPrepare(SampleRate, 256, 1), Is.True);
@@ -372,18 +373,15 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             int totalFrames = SampleRate * durationSeconds;
             float[] samples = RenderBlocks(dust, totalFrames, 256, 1);
 
-            int events = 0;
+            double events = 0d;
             for (int index = 0; index < totalFrames; ++index)
             {
-                if (0.5f < Math.Abs(samples[index]))
-                {
-                    ++events;
-                }
+                events += samples[index];
             }
 
             double expected = densityHz * durationSeconds;
             double relativeError = Math.Abs(events - expected) / expected;
-            Assert.That(relativeError, Is.LessThanOrEqualTo(0.05d), $"Expected ~{expected:0} events, observed {events} (err {relativeError * 100d:0.0}%)");
+            Assert.That(relativeError, Is.LessThanOrEqualTo(0.05d), $"Expected ~{expected:0} events, observed {events:0} (err {relativeError * 100d:0.0}%)");
         }
 
         [Test]
@@ -592,8 +590,11 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             float[] first = RenderBlocks(particle, fftSize, 256, 1);
             double[] firstMags = ComputeMagnitudeSpectrum(first, 0, fftSize);
             double binHz = (double)SampleRate / fftSize;
-            int firstPeakBin = FindLocalPeakBin(firstMags, (int)Math.Round(1_500d / binHz), 10);
+            int wideCenter = (int)Math.Round(2_500d / binHz);
+            int wideHalf = (int)Math.Round(2_000d / binHz);
+            int firstPeakBin = FindLocalPeakBin(firstMags, wideCenter, wideHalf);
             double firstPeakHz = firstPeakBin * binHz;
+            Assert.That(0.1d < firstMags[firstPeakBin], Is.True, "Expected nontrivial resonant peak magnitude at 1500 Hz.");
             Assert.That(Math.Abs(firstPeakHz - 1_500d) / 1_500d, Is.LessThanOrEqualTo(0.05d), $"Expected peak near 1500 Hz, got {firstPeakHz:0.#} Hz");
 
             // Raising BaseFrequencyHz mid-stream must retune the SVF immediately without waiting for the 10s hop timer.
@@ -602,8 +603,9 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             _ = RenderBlocks(particle, 1_024, 256, 1);
             float[] second = RenderBlocks(particle, fftSize, 256, 1);
             double[] secondMags = ComputeMagnitudeSpectrum(second, 0, fftSize);
-            int secondPeakBin = FindLocalPeakBin(secondMags, (int)Math.Round(3_000d / binHz), 12);
+            int secondPeakBin = FindLocalPeakBin(secondMags, wideCenter, wideHalf);
             double secondPeakHz = secondPeakBin * binHz;
+            Assert.That(0.1d < secondMags[secondPeakBin], Is.True, "Expected nontrivial resonant peak magnitude at 3000 Hz.");
             Assert.That(Math.Abs(secondPeakHz - 3_000d) / 3_000d, Is.LessThanOrEqualTo(0.05d), $"Expected peak near 3000 Hz, got {secondPeakHz:0.#} Hz");
 
             // Raising RandomRateHz from 0.1 Hz to 50 Hz with nonzero spread must clamp the hop countdown and hop promptly.

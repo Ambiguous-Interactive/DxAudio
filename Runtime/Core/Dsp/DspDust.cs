@@ -81,7 +81,8 @@ namespace WallstopStudios.DxAudio
                 return;
             }
 
-            if (offset < 0 || buffer.Length < offset + count || count % channels != 0)
+            int bufferLength = buffer.Length;
+            if (offset < 0 || bufferLength < offset || bufferLength - offset < count || count % channels != 0)
             {
                 return;
             }

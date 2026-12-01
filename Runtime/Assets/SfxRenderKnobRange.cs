@@ -59,10 +59,10 @@ namespace WallstopStudios.DxAudio
                 return 0f;
             }
 
-            float lower = Math.Min(_minimumValue, _maximumValue);
-            float upper = Math.Max(_minimumValue, _maximumValue);
-            float clampedDraw = AudioMath.ClampFinite(unitRandom, 0f, 1f, 0f);
-            return AudioMath.Lerp(lower, upper, clampedDraw);
+            double lower = Math.Min(_minimumValue, _maximumValue);
+            double upper = Math.Max(_minimumValue, _maximumValue);
+            double clampedDraw = AudioMath.ClampFinite(unitRandom, 0f, 1f, 0f);
+            return (float)((lower * (1d - clampedDraw)) + (upper * clampedDraw));
         }
 
         public bool Equals(SfxRenderKnobRange other)

@@ -51,7 +51,7 @@ namespace WallstopStudios.DxAudio
             }
         }
 
-        /// <summary>Modulator-to-carrier frequency ratio.</summary>
+        /// <summary>Modulator-to-carrier frequency ratio (modulator frequency is capped at <c>0.48 * sampleRate</c>).</summary>
         public float ModulatorRatio
         {
             get => _modulatorRatio;
@@ -172,7 +172,8 @@ namespace WallstopStudios.DxAudio
                 return;
             }
 
-            if (offset < 0 || buffer.Length < offset + count || count % channels != 0)
+            int bufferLength = buffer.Length;
+            if (offset < 0 || bufferLength < offset || bufferLength - offset < count || count % channels != 0)
             {
                 return;
             }

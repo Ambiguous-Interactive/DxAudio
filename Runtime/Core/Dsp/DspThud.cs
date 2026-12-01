@@ -195,7 +195,8 @@ namespace WallstopStudios.DxAudio
                 return;
             }
 
-            if (offset < 0 || buffer.Length < offset + count || count % channels != 0)
+            int bufferLength = buffer.Length;
+            if (offset < 0 || bufferLength < offset || bufferLength - offset < count || count % channels != 0)
             {
                 return;
             }
@@ -305,9 +306,9 @@ namespace WallstopStudios.DxAudio
             _phase = 0d;
             _pitchOffsetHz = _startFrequencyHz - _frequencyHz;
             _amplitudeEnvelope = velocity;
-            _clickLevel = _clickAmount * velocity;
+            _clickLevel = (double)_clickAmount * velocity;
             _clickIndex = 0;
-            _clickTotalFrames = 0f < _clickAmount ? Math.Max(1, (int)Math.Round(_clickDurationSeconds * _sampleRate)) : 0;
+            _clickTotalFrames = 0d < _clickLevel ? Math.Max(1, (int)Math.Round(_clickDurationSeconds * _sampleRate)) : 0;
             _clickHpPrevInput = 0d;
             _clickHpState = 0d;
             _active = true;

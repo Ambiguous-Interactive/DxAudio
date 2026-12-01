@@ -172,6 +172,12 @@ namespace WallstopStudios.DxAudio
             RegisterWriteOnlyParameter("trigger", HandleTriggerParameter);
         }
 
+        private static double LowPassMagnitude(double alpha, double cosOmega)
+        {
+            double denominator = Math.Sqrt(Math.Max(1e-12d, 1d - (2d * alpha * cosOmega) + (alpha * alpha)));
+            return (1d - alpha) / denominator;
+        }
+
         public override void Trigger(int sampleOffset)
         {
             Trigger(sampleOffset, _velocity);
@@ -215,7 +221,8 @@ namespace WallstopStudios.DxAudio
                 return;
             }
 
-            if (offset < 0 || buffer.Length < offset + count || count % channels != 0)
+            int bufferLength = buffer.Length;
+            if (offset < 0 || bufferLength < offset || bufferLength - offset < count || count % channels != 0)
             {
                 return;
             }
@@ -256,7 +263,7 @@ namespace WallstopStudios.DxAudio
                     if (_excitationIndex < _excitationTotalFrames)
                     {
                         double white = (_rng.NextDouble() * 2d) - 1d;
-                        double window = 1 < _excitationTotalFrames ? 0.5d * (1d - Math.Cos((2d * Math.PI * _excitationIndex) / (_excitationTotalFrames - 1))) : 1d;
+                        double window = 0.5d * (1d - Math.Cos((2d * Math.PI * (_excitationIndex + 0.5d)) / _excitationTotalFrames));
                         double raw = white * window * _excitationLevel;
                         _excitationLpState += _excitationLpAlpha * (raw - _excitationLpState);
                         _excitationHpState = _excitationHpAlpha * (_excitationHpState + _excitationLpState - _excitationHpPrevInput);
@@ -390,11 +397,36 @@ namespace WallstopStudios.DxAudio
             double omega = (2d * Math.PI * clampedFrequency) / _sampleRate;
 
             // In-loop 1-pole low-pass: y[n] = (1 - a) * x[n] + a * y[n - 1], with a in [0, 0.5].
-            _loopLpAlpha = _damping * 0.5d;
+            // Cap a when needed so the fundamental still achieves the authored DecaySeconds without exceeding MaximumLoopGain.
             double cosOmega = Math.Cos(omega);
             double sinOmega = Math.Sin(omega);
-            double lpDenominator = Math.Sqrt(Math.Max(1e-12d, 1d - (2d * _loopLpAlpha * cosOmega) + (_loopLpAlpha * _loopLpAlpha)));
-            double lpMagnitude = (1d - _loopLpAlpha) / lpDenominator;
+            double targetPerPeriod = Math.Exp(LogThousandth / (_decaySeconds * clampedFrequency));
+            double minimumLpMagnitude = Math.Pow(targetPerPeriod, 0.15d);
+            double requestedAlpha = _damping * 0.5d;
+            double alpha = requestedAlpha;
+            double lpMagnitude = LowPassMagnitude(alpha, cosOmega);
+            if (lpMagnitude < minimumLpMagnitude && 0d < alpha)
+            {
+                double lo = 0d;
+                double hi = alpha;
+                for (int step = 0; step < 16; ++step)
+                {
+                    double mid = 0.5d * (lo + hi);
+                    if (minimumLpMagnitude <= LowPassMagnitude(mid, cosOmega))
+                    {
+                        lo = mid;
+                    }
+                    else
+                    {
+                        hi = mid;
+                    }
+                }
+
+                alpha = lo;
+                lpMagnitude = LowPassMagnitude(alpha, cosOmega);
+            }
+
+            _loopLpAlpha = alpha;
             double lpPhaseDelay = 0d < _loopLpAlpha ? Math.Atan2(_loopLpAlpha * sinOmega, 1d - (_loopLpAlpha * cosOmega)) / omega : 0d;
 
             double periodSamples = _sampleRate / clampedFrequency;
@@ -429,7 +461,6 @@ namespace WallstopStudios.DxAudio
             _allpassCoefficient = (1d - fraction) / (1d + fraction);
 
             // Calibrate loop gain so the fundamental decays by 60 dB in DecaySeconds.
-            double targetPerPeriod = Math.Exp(LogThousandth / (_decaySeconds * clampedFrequency));
             double compensated = lpMagnitude < 1e-6d ? 0d : targetPerPeriod / lpMagnitude;
             if (MaximumLoopGain < compensated)
             {
