@@ -123,10 +123,12 @@ and the `SfxRandom*` types in `Runtime/Core`. Acoustic measurement lives in `Aud
 `Runtime/Core/Dsp/` (step R2, issue #208), the `DspSource` contract plus impact sources
 (`DspAdEnvelope`, `DspNoise`, `DspPolyBlepOscillator`, `DspResonatorBank`) and source-rooted `DspGraph`
 live alongside it (step R3, issue #210), the deterministic offline renderer (`DspRenderer` and
-`DspParameterEvent`) sits in `Runtime/Core/Dsp/` (step R4, issue #212), and the warm-up clip sink,
-synthetic cue recipe (`SfxRenderRecipe`, `DspClipSink`, `DspWarmClipCache`, `DspSourceAsset`), and Web
-capability report (`DxAudioAudioCapabilities`) live across `Runtime/Core`, `Runtime/Assets`, `Runtime/Players`,
-and `Editor/` (step R5, issue #214).
+`DspParameterEvent`) sits in `Runtime/Core/Dsp/` (step R4, issue #212), the warm-up clip sink, synthetic cue recipe (`SfxRenderRecipe`,
+`DspClipSink`, `DspWarmClipCache`, `DspSourceAsset`), and Web capability report (`DxAudioAudioCapabilities`) live
+across `Runtime/Core`, `Runtime/Assets`, `Runtime/Players`, and `Editor/` (step R5, issue #214), and the pluck and
+remaining impact sources (`DspKarplusString`, `DspFmBell`, `DspThud`, `DspDust`, `DspParticle`), matching source
+assets, and per-cue variation ranges (`SfxRenderKnobRange`, `SfxVariant.FromRecipeVariations`) live in
+`Runtime/Core/Dsp/` and `Runtime/Assets/` (step R6, issue #216).
 
 ## Spec documents
 

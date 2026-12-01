@@ -1,6 +1,7 @@
 namespace WallstopStudios.DxAudio
 {
     using System;
+    using System.Collections.Generic;
     using UnityEngine;
 
     /// <summary>One of the interchangeable takes a cue may play, and where in it playback begins.</summary>
@@ -85,6 +86,91 @@ namespace WallstopStudios.DxAudio
                 _startTimeSeconds = startTimeSeconds,
                 _attenuationDecibels = SafeLevel(attenuationDecibels),
             };
+        }
+
+        /// <summary>
+        /// Derives <paramref name="variantCount"/> deterministic synthetic takes from <paramref name="baseRecipe"/> by
+        /// sampling each valid entry in <paramref name="variationRanges"/> with an independent per-variant, per-parameter
+        /// seed.
+        /// </summary>
+        public static SfxVariant[] FromRecipeVariations(
+            SfxRenderRecipe baseRecipe,
+            int variantCount,
+            IReadOnlyList<SfxRenderKnobRange> variationRanges = null,
+            float startTimeSeconds = 0f,
+            float attenuationDecibels = 0f
+        )
+        {
+            if (baseRecipe == null || variantCount <= 0)
+            {
+                return Array.Empty<SfxVariant>();
+            }
+
+            SfxVariant[] variants = new SfxVariant[variantCount];
+            ulong variantTag = SfxRandomSeeds.Fnv1a64("variant");
+            List<SfxRenderKnob> baseKnobs = baseRecipe.KnobsList;
+            int baseKnobCount = baseKnobs != null ? baseKnobs.Count : 0;
+
+            for (int variantIndex = 0; variantIndex < variantCount; ++variantIndex)
+            {
+                ulong variantSeed = SfxRandomSeeds.Derive(baseRecipe.Seed, variantTag, (ulong)variantIndex);
+                List<SfxRenderKnob> knobs = new(baseKnobCount);
+                if (baseKnobs != null)
+                {
+                    foreach (SfxRenderKnob knob in baseKnobs)
+                    {
+                        knobs.Add(knob);
+                    }
+                }
+
+                if (variationRanges != null)
+                {
+                    foreach (SfxRenderKnobRange range in variationRanges.AsDxAudioEnumerable())
+                    {
+                        if (!range.IsValid)
+                        {
+                            continue;
+                        }
+
+                        ulong rangeSeed = SfxRandomSeeds.Derive(variantSeed, SfxRandomSeeds.Fnv1a64(range.NodePath), SfxRandomSeeds.Fnv1a64(range.ParameterKey));
+                        SfxXoshiro256StarStar rng = new(rangeSeed);
+                        float sampled = range.Sample((float)rng.NextDouble());
+                        UpsertKnob(knobs, new SfxRenderKnob(range.NodePath, range.ParameterKey, sampled));
+                    }
+                }
+
+                SfxRenderRecipe derived = new(
+                    baseRecipe.Graph,
+                    variantSeed,
+                    baseRecipe.LengthSeconds,
+                    knobs,
+                    baseRecipe.AttenuationDecibels,
+                    baseRecipe.SampleRate,
+                    baseRecipe.Channels
+                );
+                variants[variantIndex] = FromRecipe(derived, startTimeSeconds, attenuationDecibels);
+            }
+
+            return variants;
+        }
+
+        private static void UpsertKnob(List<SfxRenderKnob> knobs, SfxRenderKnob updated)
+        {
+            int count = knobs.Count;
+            for (int index = 0; index < count; ++index)
+            {
+                SfxRenderKnob existing = knobs[index];
+                if (
+                    string.Equals(existing.NodePath, updated.NodePath, StringComparison.Ordinal)
+                    && string.Equals(existing.ParameterKey, updated.ParameterKey, StringComparison.Ordinal)
+                )
+                {
+                    knobs[index] = updated;
+                    return;
+                }
+            }
+
+            knobs.Add(updated);
         }
 
         private static float SafeLevel(float decibels)

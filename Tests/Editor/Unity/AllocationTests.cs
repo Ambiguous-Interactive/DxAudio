@@ -993,6 +993,96 @@ namespace WallstopStudios.DxAudio.Tests.Editor
         }
 
         [Test]
+        public void R6SourcesAndMultiVariantSyntheticCueAllocateNothingOnHotPath()
+        {
+            const int sampleRate = 48_000;
+            const int blockFrames = 256;
+            const int channels = 2;
+            float[] block = new float[blockFrames * channels];
+
+            DspKarplusString pluck = new() { FrequencyHz = 330f, DecaySeconds = 0.8f };
+            DspFmBell bell = new()
+            {
+                BaseFrequencyHz = 440f,
+                ModulatorRatio = 1.4f,
+                ModulationIndex = 3f,
+                DecaySeconds = 0.6f,
+            };
+            DspThud thud = new()
+            {
+                StartFrequencyHz = 220f,
+                FrequencyHz = 55f,
+                PitchDecaySeconds = 0.05f,
+                DecaySeconds = 0.3f,
+            };
+            DspDust dust = new() { DensityHz = 80f, Gain = 0.8f };
+            DspParticle particle = new()
+            {
+                BaseFrequencyHz = 1_000f,
+                SpreadSemitones = 8f,
+                RandomRateHz = 10f,
+                DensityHz = 40f,
+            };
+
+            DspSource[] sources = { pluck, bell, thud, dust, particle };
+            foreach (DspSource source in sources)
+            {
+                source.SetSeed(88UL);
+                Assert.That(source.TryPrepare(sampleRate, blockFrames, channels), Is.True);
+                source.Trigger(0);
+            }
+
+            void RunSources()
+            {
+                foreach (DspSource source in sources)
+                {
+                    source.Process(block, 0, block.Length, channels);
+                }
+            }
+
+            Action processSources = RunSources;
+            for (int warmup = 0; warmup < 16; ++warmup)
+            {
+                processSources();
+            }
+
+            long sourceAllocations = AllocationEvents(processSources, 500);
+            Assert.That(sourceAllocations, Is.Zero, $"R6 sources allocated {sourceAllocations} times across 500 blocks.");
+
+            using MadeObjects made = new();
+            DspKarplusStringAsset pluckAsset = made.Track(DspKarplusStringAsset.Create(frequencyHz: 260f, decaySeconds: 0.3f));
+            DspGraphAsset graph = made.Track(DspGraphAsset.CreateSourceGraph(new[] { DspGraphNode.ForSource("pluck", pluckAsset) }, null, "pluck"));
+            SfxRenderRecipe baseRecipe = new(graph, seed: 505UL, lengthSeconds: 0.1f, sampleRate: 16_000, channels: 1);
+            SfxVariant[] variants = SfxVariant.FromRecipeVariations(baseRecipe, 4, new[] { new SfxRenderKnobRange("pluck", "frequencyHz", 200f, 340f) });
+            SfxCue cue = made.Track(SfxCue.Create(variants, key: "multi-pluck", minimumIntervalSeconds: 0f));
+            SfxPlayer player = SfxPlayer(made, SfxLibrary.Create(new[] { cue }, voiceCount: 1));
+            AudioSource voice = player.GetComponentInChildren<AudioSource>();
+            Assert.That(voice != null, Is.True);
+
+            int started = 0;
+            void PlayMulti()
+            {
+                if (player.Play("multi-pluck"))
+                {
+                    ++started;
+                }
+
+                voice.Stop();
+            }
+
+            Action play = PlayMulti;
+            for (int warmup = 0; warmup < 32; ++warmup)
+            {
+                play();
+            }
+
+            started = 0;
+            long playAllocations = AllocationEvents(play, 1_000);
+            Assert.That(started, Is.EqualTo(1_000));
+            Assert.That(playAllocations, Is.Zero, $"Multi-variant synthetic Play allocated {playAllocations} times.");
+        }
+
+        [Test]
         public void TheProfilerSeesASingleTransientAllocation()
         {
             Action allocate = static () => GC.KeepAlive(new byte[16]);

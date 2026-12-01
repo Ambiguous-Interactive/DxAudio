@@ -1,0 +1,284 @@
+namespace WallstopStudios.DxAudio
+{
+    using System;
+
+    /// <summary>Stochastic resonant bandpass texture driven by Poisson impulses and random centre-frequency hops.</summary>
+    /// <remarks>
+    /// Feeds Poisson impulses at <see cref="DensityHz"/> through a topology-preserving-transform (TPT) two-pole state
+    /// variable bandpass filter whose centre frequency hops uniformly within <c>±SpreadSemitones</c> around
+    /// <see cref="BaseFrequencyHz"/> at rate <see cref="RandomRateHz"/>.
+    /// </remarks>
+    public sealed class DspParticle : DspSource
+    {
+        public const float MinimumDensityHz = 0f;
+        public const float MaximumDensityHz = 500f;
+        public const float DefaultDensityHz = 12f;
+        public const float MinimumBaseFrequencyHz = 40f;
+        public const float MaximumBaseFrequencyHz = 12_000f;
+        public const float DefaultBaseFrequencyHz = 1_000f;
+        public const float MinimumSpreadSemitones = 0f;
+        public const float MaximumSpreadSemitones = 36f;
+        public const float DefaultSpreadSemitones = 12f;
+        public const float MinimumRandomRateHz = 0.1f;
+        public const float MaximumRandomRateHz = 200f;
+        public const float DefaultRandomRateHz = 8f;
+        public const float MinimumResonance = 1f;
+        public const float MaximumResonance = 40f;
+        public const float DefaultResonance = 12f;
+        public const float MinimumGain = 0f;
+        public const float MaximumGain = 2f;
+        public const float DefaultGain = 1f;
+
+        private const double MinimumUniform = 1e-12d;
+        private const double MinimumFilterHz = 20d;
+
+        public override string DisplayName => "Particle";
+
+        /// <summary>Mean Poisson impulse rate in events per second.</summary>
+        public float DensityHz
+        {
+            get => _densityHz;
+            set
+            {
+                float clamped = AudioMath.ClampFinite(value, MinimumDensityHz, MaximumDensityHz, DefaultDensityHz);
+                if (clamped != _densityHz)
+                {
+                    _densityHz = clamped;
+                    _impulseScheduleDirty = true;
+                }
+            }
+        }
+
+        /// <summary>Centre frequency around which the bandpass filter hops, in hertz.</summary>
+        public float BaseFrequencyHz
+        {
+            get => _baseFrequencyHz;
+            set
+            {
+                float clamped = AudioMath.ClampFinite(value, MinimumBaseFrequencyHz, MaximumBaseFrequencyHz, DefaultBaseFrequencyHz);
+                if (clamped != _baseFrequencyHz)
+                {
+                    _baseFrequencyHz = clamped;
+                    UpdateFilterCoefficients(_currentFrequencyHz);
+                }
+            }
+        }
+
+        /// <summary>Maximum pitch hop distance on either side of <see cref="BaseFrequencyHz"/>, in semitones.</summary>
+        public float SpreadSemitones
+        {
+            get => _spreadSemitones;
+            set => _spreadSemitones = AudioMath.ClampFinite(value, MinimumSpreadSemitones, MaximumSpreadSemitones, DefaultSpreadSemitones);
+        }
+
+        /// <summary>Rate at which the bandpass centre frequency hops to a new random pitch, in hertz.</summary>
+        public float RandomRateHz
+        {
+            get => _randomRateHz;
+            set
+            {
+                float clamped = AudioMath.ClampFinite(value, MinimumRandomRateHz, MaximumRandomRateHz, DefaultRandomRateHz);
+                if (clamped != _randomRateHz)
+                {
+                    _randomRateHz = clamped;
+                    if (0 < _sampleRate)
+                    {
+                        _hopIntervalSamples = _sampleRate / (double)_randomRateHz;
+                    }
+                }
+            }
+        }
+
+        /// <summary>Bandpass resonance Q factor in [1, 40].</summary>
+        public float Resonance
+        {
+            get => _resonance;
+            set
+            {
+                float clamped = AudioMath.ClampFinite(value, MinimumResonance, MaximumResonance, DefaultResonance);
+                if (clamped != _resonance)
+                {
+                    _resonance = clamped;
+                    UpdateFilterCoefficients(_currentFrequencyHz);
+                }
+            }
+        }
+
+        /// <summary>Output gain scale in [0, 2].</summary>
+        public float Gain
+        {
+            get => _gain;
+            set => _gain = AudioMath.ClampFinite(value, MinimumGain, MaximumGain, DefaultGain);
+        }
+
+        /// <summary>Most recently chosen bandpass centre frequency in hertz.</summary>
+        public float CurrentFrequencyHz => _currentFrequencyHz;
+
+        private float _densityHz = DefaultDensityHz;
+        private float _baseFrequencyHz = DefaultBaseFrequencyHz;
+        private float _spreadSemitones = DefaultSpreadSemitones;
+        private float _randomRateHz = DefaultRandomRateHz;
+        private float _resonance = DefaultResonance;
+        private float _gain = DefaultGain;
+        private float _currentFrequencyHz = DefaultBaseFrequencyHz;
+
+        private SfxXoshiro256StarStar _rng;
+        private int _sampleRate;
+        private int _channels;
+        private double _samplesUntilNextImpulse;
+        private double _samplesUntilNextHop;
+        private double _hopIntervalSamples;
+        private bool _impulseScheduleDirty = true;
+        private double _svfA1;
+        private double _svfA2;
+        private double _svfA3;
+        private double _svfIc1Eq;
+        private double _svfIc2Eq;
+
+        public DspParticle()
+        {
+            _rng = new SfxXoshiro256StarStar(0UL);
+            RegisterParameter("densityHz", () => _densityHz, value => DensityHz = value);
+            RegisterParameter("baseFrequencyHz", () => _baseFrequencyHz, value => BaseFrequencyHz = value);
+            RegisterParameter("spreadSemitones", () => _spreadSemitones, value => SpreadSemitones = value);
+            RegisterParameter("randomRateHz", () => _randomRateHz, value => RandomRateHz = value);
+            RegisterParameter("resonance", () => _resonance, value => Resonance = value);
+            RegisterParameter("gain", () => _gain, value => Gain = value);
+        }
+
+        public override void Reset()
+        {
+            _rng.Reset(Seed);
+            _svfIc1Eq = 0d;
+            _svfIc2Eq = 0d;
+            _samplesUntilNextImpulse = 0d;
+            _impulseScheduleDirty = true;
+            _currentFrequencyHz = _baseFrequencyHz;
+            if (0 < _sampleRate)
+            {
+                _hopIntervalSamples = _sampleRate / (double)_randomRateHz;
+                _samplesUntilNextHop = 0d;
+                UpdateFilterCoefficients(_currentFrequencyHz);
+            }
+        }
+
+        public override void Process(float[] buffer, int offset, int count, int channels)
+        {
+            if (buffer == null || count <= 0 || channels <= 0 || channels != _channels || _sampleRate <= 0)
+            {
+                return;
+            }
+
+            if (offset < 0 || buffer.Length < offset + count || count % channels != 0)
+            {
+                return;
+            }
+
+            if (_impulseScheduleDirty && 0f < _densityHz)
+            {
+                _samplesUntilNextImpulse = DrawImpulseIntervalSamples();
+                _impulseScheduleDirty = false;
+            }
+
+            int frames = count / channels;
+            for (int frame = 0; frame < frames; ++frame)
+            {
+                _samplesUntilNextHop -= 1d;
+                if (_samplesUntilNextHop <= 0d)
+                {
+                    HopFrequency();
+                    _samplesUntilNextHop += _hopIntervalSamples;
+                    if (_samplesUntilNextHop <= 0d)
+                    {
+                        _samplesUntilNextHop = _hopIntervalSamples;
+                    }
+                }
+
+                double impulse = 0d;
+                if (0f < _densityHz)
+                {
+                    _samplesUntilNextImpulse -= 1d;
+                    while (_samplesUntilNextImpulse <= 0d)
+                    {
+                        double sign = 0.5d <= _rng.NextDouble() ? 1d : -1d;
+                        impulse += sign;
+                        _samplesUntilNextImpulse += DrawImpulseIntervalSamples();
+                    }
+                }
+
+                // TPT SVF bandpass (Cytomic form): unconditionally stable across instantaneous cutoff jumps.
+                double v3 = impulse - _svfIc2Eq;
+                double v1 = (_svfA1 * _svfIc1Eq) + (_svfA2 * v3);
+                double v2 = _svfIc2Eq + (_svfA2 * _svfIc1Eq) + (_svfA3 * v3);
+                _svfIc1Eq = (2d * v1) - _svfIc1Eq;
+                _svfIc2Eq = (2d * v2) - _svfIc2Eq;
+
+                float output = (float)(v1 * _gain);
+                int frameOffset = offset + (frame * channels);
+                for (int channel = 0; channel < channels; ++channel)
+                {
+                    buffer[frameOffset + channel] = output;
+                }
+            }
+        }
+
+        protected override void PrepareCore(int sampleRate, int maxBlockSize, int channels)
+        {
+            _sampleRate = sampleRate;
+            _channels = channels;
+            Reset();
+        }
+
+        protected override void OnSeedChanged(ulong seed)
+        {
+            _rng.Reset(seed);
+            _impulseScheduleDirty = true;
+            _samplesUntilNextHop = 0d;
+        }
+
+        private double DrawImpulseIntervalSamples()
+        {
+            double u = 1d - _rng.NextDouble();
+            if (u < MinimumUniform)
+            {
+                u = MinimumUniform;
+            }
+
+            return (-Math.Log(u) / _densityHz) * _sampleRate;
+        }
+
+        private void HopFrequency()
+        {
+            double semitones = ((_rng.NextDouble() * 2d) - 1d) * _spreadSemitones;
+            double candidate = _baseFrequencyHz * Math.Pow(2d, semitones / 12d);
+            double nyquistCap = _sampleRate * 0.45d;
+            if (candidate < MinimumFilterHz)
+            {
+                candidate = MinimumFilterHz;
+            }
+            else if (nyquistCap < candidate)
+            {
+                candidate = nyquistCap;
+            }
+
+            _currentFrequencyHz = (float)candidate;
+            UpdateFilterCoefficients(candidate);
+        }
+
+        private void UpdateFilterCoefficients(double frequencyHz)
+        {
+            if (_sampleRate <= 0)
+            {
+                return;
+            }
+
+            double nyquistCap = _sampleRate * 0.45d;
+            double clamped = frequencyHz < MinimumFilterHz ? MinimumFilterHz : (nyquistCap < frequencyHz ? nyquistCap : frequencyHz);
+            double g = Math.Tan((Math.PI * clamped) / _sampleRate);
+            double k = 1d / _resonance;
+            _svfA1 = 1d / (1d + (g * (g + k)));
+            _svfA2 = g * _svfA1;
+            _svfA3 = g * _svfA2;
+        }
+    }
+}
