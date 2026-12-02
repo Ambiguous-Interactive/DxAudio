@@ -1,6 +1,7 @@
 namespace WallstopStudios.DxAudio
 {
     using System;
+    using System.Buffers;
     using System.IO;
 
     /// <summary>Engine-free RIFF/WAVE linear PCM encoder and decoder for 16-bit and 24-bit baked clips.</summary>
@@ -15,23 +16,41 @@ namespace WallstopStudios.DxAudio
         private const int Pcm24MaxValue = 8_388_607;
         private const int WriteChunkSamples = 4_096;
 
-        /// <summary>Encodes interleaved float PCM into a RIFF/WAVE byte array.</summary>
+        /// <summary>Encodes interleaved float PCM into a RIFF/WAVE byte array in a single exact-sized allocation.</summary>
         public static bool TryWriteBytes(float[] interleavedSamples, int frameCount, int channels, int sampleRate, DspWavBitDepth bitDepth, out byte[] wavBytes, out string error)
         {
-            using MemoryStream stream = new();
-            if (!TryWrite(stream, interleavedSamples, frameCount, channels, sampleRate, bitDepth, out string writeError))
+            if (
+                !TryValidateWriteLayout(
+                    interleavedSamples,
+                    frameCount,
+                    channels,
+                    sampleRate,
+                    bitDepth,
+                    out int bytesPerSample,
+                    out int sampleTotal,
+                    out long dataByteCount,
+                    out long padByte,
+                    out int blockAlign,
+                    out uint byteRate,
+                    out string validationError
+                )
+            )
             {
                 wavBytes = null;
-                error = writeError;
+                error = validationError;
                 return false;
             }
 
-            wavBytes = stream.ToArray();
+            byte[] result = new byte[HeaderBytes + dataByteCount + padByte];
+            WriteHeader(result, channels, sampleRate, bytesPerSample, blockAlign, byteRate, dataByteCount, padByte);
+            EncodeSamples(interleavedSamples, 0, sampleTotal, bitDepth, result, HeaderBytes);
+
+            wavBytes = result;
             error = string.Empty;
             return true;
         }
 
-        /// <summary>Encodes interleaved float PCM as a RIFF/WAVE file into <paramref name="output"/>.</summary>
+        /// <summary>Encodes interleaved float PCM as a RIFF/WAVE file into <paramref name="output"/> using pooled scratch buffers.</summary>
         public static bool TryWrite(Stream output, float[] interleavedSamples, int frameCount, int channels, int sampleRate, DspWavBitDepth bitDepth, out string error)
         {
             if (output == null)
@@ -40,149 +59,54 @@ namespace WallstopStudios.DxAudio
                 return false;
             }
 
-            if (interleavedSamples == null)
+            if (
+                !TryValidateWriteLayout(
+                    interleavedSamples,
+                    frameCount,
+                    channels,
+                    sampleRate,
+                    bitDepth,
+                    out int bytesPerSample,
+                    out int sampleTotal,
+                    out long dataByteCount,
+                    out long padByte,
+                    out int blockAlign,
+                    out uint byteRate,
+                    out string validationError
+                )
+            )
             {
-                error = "WAV source sample buffer is null.";
+                error = validationError;
                 return false;
             }
 
-            if (frameCount <= 0)
-            {
-                error = "WAV frame count must be positive.";
-                return false;
-            }
-
-            if (channels <= 0 || ushort.MaxValue < channels)
-            {
-                error = "WAV channel count must be between 1 and 65535.";
-                return false;
-            }
-
-            if (sampleRate <= 0)
-            {
-                error = "WAV sample rate must be positive.";
-                return false;
-            }
-
-            int bytesPerSample;
-            switch (bitDepth)
-            {
-                case DspWavBitDepth.Pcm16:
-                    bytesPerSample = 2;
-                    break;
-                case DspWavBitDepth.Pcm24:
-                    bytesPerSample = 3;
-                    break;
-                default:
-                    error = $"Unsupported WAV bit depth '{(int)bitDepth}'. Choose Pcm16 or Pcm24.";
-                    return false;
-            }
-
-            long totalSamples = (long)frameCount * channels;
-            if (interleavedSamples.Length < totalSamples)
-            {
-                error = $"WAV sample buffer holds {interleavedSamples.Length} sample(s), fewer than required {totalSamples}.";
-                return false;
-            }
-
-            long dataByteCount = totalSamples * bytesPerSample;
-            long padByte = dataByteCount & 1L;
-            long maxDataBytes = (long)int.MaxValue - HeaderBytes - padByte;
-            if (dataByteCount <= 0L || maxDataBytes < dataByteCount)
-            {
-                error = "WAV payload size exceeds the 32-bit RIFF size limit.";
-                return false;
-            }
-
-            int blockAlign = channels * bytesPerSample;
-            if (ushort.MaxValue < blockAlign)
-            {
-                error = "WAV block align exceeds 16-bit header capacity.";
-                return false;
-            }
-
-            long byteRateLong = (long)sampleRate * blockAlign;
-            if (uint.MaxValue < byteRateLong)
-            {
-                error = "WAV byte rate exceeds 32-bit header capacity.";
-                return false;
-            }
-
-            byte[] header = new byte[HeaderBytes];
-            WriteAscii4(header, 0, 'R', 'I', 'F', 'F');
-            WriteUInt32LittleEndian(header, 4, (uint)(36L + dataByteCount + padByte));
-            WriteAscii4(header, 8, 'W', 'A', 'V', 'E');
-            WriteAscii4(header, 12, 'f', 'm', 't', ' ');
-            WriteUInt32LittleEndian(header, 16, FormatChunkSize);
-            WriteUInt16LittleEndian(header, 20, LinearPcmFormatTag);
-            WriteUInt16LittleEndian(header, 22, (ushort)channels);
-            WriteUInt32LittleEndian(header, 24, (uint)sampleRate);
-            WriteUInt32LittleEndian(header, 28, (uint)byteRateLong);
-            WriteUInt16LittleEndian(header, 32, (ushort)blockAlign);
-            WriteUInt16LittleEndian(header, 34, (ushort)(bytesPerSample * 8));
-            WriteAscii4(header, 36, 'd', 'a', 't', 'a');
-            WriteUInt32LittleEndian(header, 40, (uint)dataByteCount);
-            output.Write(header, 0, HeaderBytes);
-
-            int sampleTotal = (int)totalSamples;
             int chunkSamples = sampleTotal < WriteChunkSamples ? sampleTotal : WriteChunkSamples;
-            byte[] scratch = new byte[chunkSamples * bytesPerSample];
-            int cursor = 0;
-            while (cursor < sampleTotal)
+            int chunkBytes = chunkSamples * bytesPerSample;
+            int bufferSize = HeaderBytes < chunkBytes ? chunkBytes : HeaderBytes;
+            byte[] scratch = ArrayPool<byte>.Shared.Rent(bufferSize);
+            try
             {
-                int remaining = sampleTotal - cursor;
-                int batch = remaining < chunkSamples ? remaining : chunkSamples;
-                int byteOffset = 0;
+                WriteHeader(scratch, channels, sampleRate, bytesPerSample, blockAlign, byteRate, dataByteCount, padByte);
+                output.Write(scratch, 0, HeaderBytes);
 
-                if (bitDepth == DspWavBitDepth.Pcm16)
+                int cursor = 0;
+                while (cursor < sampleTotal)
                 {
-                    for (int index = 0; index < batch; ++index)
-                    {
-                        float sample = SanitizeSample(interleavedSamples[cursor + index]);
-                        int quantized = (int)Math.Round(sample * Pcm16Scale, MidpointRounding.AwayFromZero);
-                        if (quantized < short.MinValue)
-                        {
-                            quantized = short.MinValue;
-                        }
-                        else if (short.MaxValue < quantized)
-                        {
-                            quantized = short.MaxValue;
-                        }
-
-                        scratch[byteOffset] = (byte)(quantized & 0xFF);
-                        scratch[byteOffset + 1] = (byte)((quantized >> 8) & 0xFF);
-                        byteOffset += 2;
-                    }
-                }
-                else
-                {
-                    for (int index = 0; index < batch; ++index)
-                    {
-                        float sample = SanitizeSample(interleavedSamples[cursor + index]);
-                        int quantized = (int)Math.Round(sample * Pcm24Scale, MidpointRounding.AwayFromZero);
-                        if (quantized < Pcm24MinValue)
-                        {
-                            quantized = Pcm24MinValue;
-                        }
-                        else if (Pcm24MaxValue < quantized)
-                        {
-                            quantized = Pcm24MaxValue;
-                        }
-
-                        scratch[byteOffset] = (byte)(quantized & 0xFF);
-                        scratch[byteOffset + 1] = (byte)((quantized >> 8) & 0xFF);
-                        scratch[byteOffset + 2] = (byte)((quantized >> 16) & 0xFF);
-                        byteOffset += 3;
-                    }
+                    int remaining = sampleTotal - cursor;
+                    int batch = remaining < chunkSamples ? remaining : chunkSamples;
+                    int writtenBytes = EncodeSamples(interleavedSamples, cursor, batch, bitDepth, scratch, 0);
+                    output.Write(scratch, 0, writtenBytes);
+                    cursor += batch;
                 }
 
-                output.Write(scratch, 0, byteOffset);
-                cursor += batch;
+                if (padByte == 1L)
+                {
+                    output.WriteByte(0);
+                }
             }
-
-            if (padByte == 1L)
+            finally
             {
-                output.WriteByte(0);
+                ArrayPool<byte>.Shared.Return(scratch);
             }
 
             error = string.Empty;
@@ -424,6 +348,218 @@ namespace WallstopStudios.DxAudio
             bitDepth = parsedDepth;
             error = string.Empty;
             return true;
+        }
+
+        private static bool TryValidateWriteLayout(
+            float[] interleavedSamples,
+            int frameCount,
+            int channels,
+            int sampleRate,
+            DspWavBitDepth bitDepth,
+            out int bytesPerSample,
+            out int sampleTotal,
+            out long dataByteCount,
+            out long padByte,
+            out int blockAlign,
+            out uint byteRate,
+            out string error
+        )
+        {
+            if (interleavedSamples == null)
+            {
+                bytesPerSample = 0;
+                sampleTotal = 0;
+                dataByteCount = 0L;
+                padByte = 0L;
+                blockAlign = 0;
+                byteRate = 0U;
+                error = "WAV source sample buffer is null.";
+                return false;
+            }
+
+            if (frameCount <= 0)
+            {
+                bytesPerSample = 0;
+                sampleTotal = 0;
+                dataByteCount = 0L;
+                padByte = 0L;
+                blockAlign = 0;
+                byteRate = 0U;
+                error = "WAV frame count must be positive.";
+                return false;
+            }
+
+            if (channels <= 0 || ushort.MaxValue < channels)
+            {
+                bytesPerSample = 0;
+                sampleTotal = 0;
+                dataByteCount = 0L;
+                padByte = 0L;
+                blockAlign = 0;
+                byteRate = 0U;
+                error = "WAV channel count must be between 1 and 65535.";
+                return false;
+            }
+
+            if (sampleRate <= 0)
+            {
+                bytesPerSample = 0;
+                sampleTotal = 0;
+                dataByteCount = 0L;
+                padByte = 0L;
+                blockAlign = 0;
+                byteRate = 0U;
+                error = "WAV sample rate must be positive.";
+                return false;
+            }
+
+            int resolvedBytesPerSample;
+            switch (bitDepth)
+            {
+                case DspWavBitDepth.Pcm16:
+                    resolvedBytesPerSample = 2;
+                    break;
+                case DspWavBitDepth.Pcm24:
+                    resolvedBytesPerSample = 3;
+                    break;
+                default:
+                    bytesPerSample = 0;
+                    sampleTotal = 0;
+                    dataByteCount = 0L;
+                    padByte = 0L;
+                    blockAlign = 0;
+                    byteRate = 0U;
+                    error = $"Unsupported WAV bit depth '{(int)bitDepth}'. Choose Pcm16 or Pcm24.";
+                    return false;
+            }
+
+            long totalSamples = (long)frameCount * channels;
+            if (interleavedSamples.Length < totalSamples)
+            {
+                bytesPerSample = 0;
+                sampleTotal = 0;
+                dataByteCount = 0L;
+                padByte = 0L;
+                blockAlign = 0;
+                byteRate = 0U;
+                error = $"WAV sample buffer holds {interleavedSamples.Length} sample(s), fewer than required {totalSamples}.";
+                return false;
+            }
+
+            long resolvedDataBytes = totalSamples * resolvedBytesPerSample;
+            long resolvedPadByte = resolvedDataBytes & 1L;
+            long maxDataBytes = (long)int.MaxValue - HeaderBytes - resolvedPadByte;
+            if (resolvedDataBytes <= 0L || maxDataBytes < resolvedDataBytes)
+            {
+                bytesPerSample = 0;
+                sampleTotal = 0;
+                dataByteCount = 0L;
+                padByte = 0L;
+                blockAlign = 0;
+                byteRate = 0U;
+                error = "WAV payload size exceeds the 32-bit RIFF size limit.";
+                return false;
+            }
+
+            int resolvedBlockAlign = channels * resolvedBytesPerSample;
+            if (ushort.MaxValue < resolvedBlockAlign)
+            {
+                bytesPerSample = 0;
+                sampleTotal = 0;
+                dataByteCount = 0L;
+                padByte = 0L;
+                blockAlign = 0;
+                byteRate = 0U;
+                error = "WAV block align exceeds 16-bit header capacity.";
+                return false;
+            }
+
+            long byteRateLong = (long)sampleRate * resolvedBlockAlign;
+            if (uint.MaxValue < byteRateLong)
+            {
+                bytesPerSample = 0;
+                sampleTotal = 0;
+                dataByteCount = 0L;
+                padByte = 0L;
+                blockAlign = 0;
+                byteRate = 0U;
+                error = "WAV byte rate exceeds 32-bit header capacity.";
+                return false;
+            }
+
+            bytesPerSample = resolvedBytesPerSample;
+            sampleTotal = (int)totalSamples;
+            dataByteCount = resolvedDataBytes;
+            padByte = resolvedPadByte;
+            blockAlign = resolvedBlockAlign;
+            byteRate = (uint)byteRateLong;
+            error = string.Empty;
+            return true;
+        }
+
+        private static void WriteHeader(byte[] destination, int channels, int sampleRate, int bytesPerSample, int blockAlign, uint byteRate, long dataByteCount, long padByte)
+        {
+            WriteAscii4(destination, 0, 'R', 'I', 'F', 'F');
+            WriteUInt32LittleEndian(destination, 4, (uint)(36L + dataByteCount + padByte));
+            WriteAscii4(destination, 8, 'W', 'A', 'V', 'E');
+            WriteAscii4(destination, 12, 'f', 'm', 't', ' ');
+            WriteUInt32LittleEndian(destination, 16, FormatChunkSize);
+            WriteUInt16LittleEndian(destination, 20, LinearPcmFormatTag);
+            WriteUInt16LittleEndian(destination, 22, (ushort)channels);
+            WriteUInt32LittleEndian(destination, 24, (uint)sampleRate);
+            WriteUInt32LittleEndian(destination, 28, byteRate);
+            WriteUInt16LittleEndian(destination, 32, (ushort)blockAlign);
+            WriteUInt16LittleEndian(destination, 34, (ushort)(bytesPerSample * 8));
+            WriteAscii4(destination, 36, 'd', 'a', 't', 'a');
+            WriteUInt32LittleEndian(destination, 40, (uint)dataByteCount);
+        }
+
+        private static int EncodeSamples(float[] source, int sourceOffset, int sampleCount, DspWavBitDepth bitDepth, byte[] destination, int destinationOffset)
+        {
+            int byteOffset = destinationOffset;
+            if (bitDepth == DspWavBitDepth.Pcm16)
+            {
+                for (int index = 0; index < sampleCount; ++index)
+                {
+                    float sample = SanitizeSample(source[sourceOffset + index]);
+                    int quantized = (int)Math.Round(sample * Pcm16Scale, MidpointRounding.AwayFromZero);
+                    if (quantized < short.MinValue)
+                    {
+                        quantized = short.MinValue;
+                    }
+                    else if (short.MaxValue < quantized)
+                    {
+                        quantized = short.MaxValue;
+                    }
+
+                    destination[byteOffset] = (byte)(quantized & 0xFF);
+                    destination[byteOffset + 1] = (byte)((quantized >> 8) & 0xFF);
+                    byteOffset += 2;
+                }
+            }
+            else
+            {
+                for (int index = 0; index < sampleCount; ++index)
+                {
+                    float sample = SanitizeSample(source[sourceOffset + index]);
+                    int quantized = (int)Math.Round(sample * Pcm24Scale, MidpointRounding.AwayFromZero);
+                    if (quantized < Pcm24MinValue)
+                    {
+                        quantized = Pcm24MinValue;
+                    }
+                    else if (Pcm24MaxValue < quantized)
+                    {
+                        quantized = Pcm24MaxValue;
+                    }
+
+                    destination[byteOffset] = (byte)(quantized & 0xFF);
+                    destination[byteOffset + 1] = (byte)((quantized >> 8) & 0xFF);
+                    destination[byteOffset + 2] = (byte)((quantized >> 16) & 0xFF);
+                    byteOffset += 3;
+                }
+            }
+
+            return byteOffset - destinationOffset;
         }
 
         private static float SanitizeSample(float sample)
