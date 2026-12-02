@@ -86,6 +86,7 @@ namespace WallstopStudios.DxAudio
         private readonly bool[] _edgeTargetWriteOnly = new bool[MaximumEdges];
         private readonly bool[] _edgeLastTriggerHigh = new bool[MaximumEdges];
         private readonly float[] _edgeBaselineValue = new float[MaximumEdges];
+        private readonly float[] _edgeLastAppliedValue = new float[MaximumEdges];
         private readonly bool[] _edgeHasBaseline = new bool[MaximumEdges];
         private readonly bool[] _edgeBaselineDirty = new bool[MaximumEdges];
         private readonly int[] _edgeDelayFrames = new int[MaximumEdges];
@@ -120,6 +121,21 @@ namespace WallstopStudios.DxAudio
             }
 
             return paths;
+        }
+
+        private static int CountMatchingChainEffects(DspChain chain, string parameterKey)
+        {
+            int matches = 0;
+            int count = chain.Count;
+            for (int i = 0; i < count; ++i)
+            {
+                if (chain[i].TryGetParameterDescriptor(parameterKey, out _))
+                {
+                    ++matches;
+                }
+            }
+
+            return matches;
         }
 
         /// <summary>The delay of <paramref name="node"/> from the graph's input, in samples.</summary>
@@ -366,6 +382,7 @@ namespace WallstopStudios.DxAudio
             _edgeTargetWriteOnly[added] = false;
             _edgeLastTriggerHigh[added] = false;
             _edgeBaselineValue[added] = 0f;
+            _edgeLastAppliedValue[added] = 0f;
             _edgeHasBaseline[added] = false;
             _edgeBaselineDirty[added] = false;
             ++EdgeCount;
@@ -410,6 +427,11 @@ namespace WallstopStudios.DxAudio
                 return false;
             }
 
+            if (targetEffectIndex < 0 && _chains[to] != null && 1 < CountMatchingChainEffects(_chains[to], parameterKey))
+            {
+                return false;
+            }
+
             for (int edge = 0; edge < EdgeCount; ++edge)
             {
                 bool sameOrOverlappingTarget = _edgeTargetEffectIndex[edge] == targetEffectIndex || _edgeTargetEffectIndex[edge] < 0 || targetEffectIndex < 0;
@@ -440,6 +462,7 @@ namespace WallstopStudios.DxAudio
             _edgeTargetWriteOnly[added] = descriptor.IsWriteOnly;
             _edgeLastTriggerHigh[added] = false;
             _edgeBaselineValue[added] = 0f;
+            _edgeLastAppliedValue[added] = 0f;
             _edgeHasBaseline[added] = false;
             _edgeBaselineDirty[added] = false;
             ++EdgeCount;
@@ -500,14 +523,10 @@ namespace WallstopStudios.DxAudio
 
             for (int edge = 0; edge < EdgeCount; ++edge)
             {
-                if (
-                    _edgeKind[edge] == DspPortKind.Control
-                    && _edgeTo[edge] == node
-                    && _edgeTargetEffectIndex[edge] == targetEffectIndex
-                    && string.Equals(_edgeTargetKey[edge], parameterKey, StringComparison.Ordinal)
-                )
+                bool matchesTarget = _edgeTargetEffectIndex[edge] == targetEffectIndex || (0 <= targetEffectIndex && _edgeTargetEffectIndex[edge] < 0);
+                if (_edgeKind[edge] == DspPortKind.Control && _edgeTo[edge] == node && matchesTarget && string.Equals(_edgeTargetKey[edge], parameterKey, StringComparison.Ordinal))
                 {
-                    float resolvedKnob = _edgeHasBaseline[edge] && _edgeBaselineDirty[edge] ? _edgeBaselineValue[edge] : knobValue;
+                    float resolvedKnob = _edgeHasBaseline[edge] && _edgeBaselineDirty[edge] && knobValue.Equals(_edgeLastAppliedValue[edge]) ? _edgeBaselineValue[edge] : knobValue;
                     socket = new DspModulationSocket(descriptor, resolvedKnob, _edgeFrom[edge], _edgeAttenuator[edge], _edgeOffset[edge]);
                     return true;
                 }
@@ -723,6 +742,7 @@ namespace WallstopStudios.DxAudio
                     else if (TryReadNodeParameter(_edgeTo[edge], _edgeTargetEffectIndex[edge], _edgeTargetKey[edge], out float baseline))
                     {
                         _edgeBaselineValue[edge] = baseline;
+                        _edgeLastAppliedValue[edge] = baseline;
                         _edgeHasBaseline[edge] = true;
                     }
                 }
@@ -910,6 +930,7 @@ namespace WallstopStudios.DxAudio
                     _edgeTargetWriteOnly[keptEdges] = _edgeTargetWriteOnly[edge];
                     _edgeLastTriggerHigh[keptEdges] = false;
                     _edgeBaselineValue[keptEdges] = 0f;
+                    _edgeLastAppliedValue[keptEdges] = 0f;
                     _edgeHasBaseline[keptEdges] = false;
                     _edgeBaselineDirty[keptEdges] = false;
                     ++keptEdges;
@@ -922,6 +943,7 @@ namespace WallstopStudios.DxAudio
             Array.Clear(_nodeInstances, keptNodes, NodeCount - keptNodes);
             Array.Clear(_edgeTargetKey, keptEdges, EdgeCount - keptEdges);
             Array.Clear(_edgeBaselineValue, keptEdges, EdgeCount - keptEdges);
+            Array.Clear(_edgeLastAppliedValue, keptEdges, EdgeCount - keptEdges);
             Array.Clear(_edgeHasBaseline, keptEdges, EdgeCount - keptEdges);
             Array.Clear(_edgeBaselineDirty, keptEdges, EdgeCount - keptEdges);
             NodeCount = keptNodes;
@@ -1218,6 +1240,12 @@ namespace WallstopStudios.DxAudio
                         return false;
                     }
 
+                    if (_edgeTargetEffectIndex[edge] < 0 && _chains[to] != null && 1 < CountMatchingChainEffects(_chains[to], _edgeTargetKey[edge]))
+                    {
+                        error = $"Modulation edge {edge} target '{_edgeTargetKey[edge]}' on chain node {to} matches multiple effects; specify targetEffectIndex.";
+                        return false;
+                    }
+
                     _edgeTargetWriteOnly[edge] = descriptor.IsWriteOnly;
                 }
                 else
@@ -1443,22 +1471,34 @@ namespace WallstopStudios.DxAudio
 
         private void ApplyModulatedParameterValue(int node, int edge, float value)
         {
+            if (_edgeHasBaseline[edge] && !_edgeBaselineDirty[edge] && TryReadNodeParameter(node, _edgeTargetEffectIndex[edge], _edgeTargetKey[edge], out float currentKnob))
+            {
+                _edgeBaselineValue[edge] = currentKnob;
+            }
+
+            bool applied;
             if (_sources[node] != null)
             {
-                if (_sources[node].TrySetParameter(_edgeTargetKey[edge], value) && _edgeHasBaseline[edge])
-                {
-                    _edgeBaselineDirty[edge] = true;
-                }
+                applied = _sources[node].TrySetParameter(_edgeTargetKey[edge], value);
             }
             else
             {
                 int effectIndex = _edgeTargetEffectIndex[edge];
-                bool applied =
-                    0 <= effectIndex ? _chains[node].TrySetParameter(effectIndex, _edgeTargetKey[edge], value) : _chains[node].TrySetParameter(_edgeTargetKey[edge], value);
-                if (applied && _edgeHasBaseline[edge])
+                applied = 0 <= effectIndex ? _chains[node].TrySetParameter(effectIndex, _edgeTargetKey[edge], value) : _chains[node].TrySetParameter(_edgeTargetKey[edge], value);
+            }
+
+            if (applied && _edgeHasBaseline[edge])
+            {
+                if (TryReadNodeParameter(node, _edgeTargetEffectIndex[edge], _edgeTargetKey[edge], out float appliedValue))
                 {
-                    _edgeBaselineDirty[edge] = true;
+                    _edgeLastAppliedValue[edge] = appliedValue;
                 }
+                else
+                {
+                    _edgeLastAppliedValue[edge] = value;
+                }
+
+                _edgeBaselineDirty[edge] = true;
             }
         }
 
@@ -1474,7 +1514,12 @@ namespace WallstopStudios.DxAudio
                 int node = _edgeTo[edge];
                 if (0 <= node && node < NodeCount)
                 {
-                    if (_sources[node] != null)
+                    if (TryReadNodeParameter(node, _edgeTargetEffectIndex[edge], _edgeTargetKey[edge], out float currentValue) && !currentValue.Equals(_edgeLastAppliedValue[edge]))
+                    {
+                        // Caller edited the knob after Process(); preserve their latest value as the new baseline.
+                        _edgeBaselineValue[edge] = currentValue;
+                    }
+                    else if (_sources[node] != null)
                     {
                         _ = _sources[node].TrySetParameter(_edgeTargetKey[edge], _edgeBaselineValue[edge]);
                     }
@@ -1576,6 +1621,7 @@ namespace WallstopStudios.DxAudio
             Array.Clear(_edgeHasBaseline, 0, _edgeHasBaseline.Length);
             Array.Clear(_edgeBaselineDirty, 0, _edgeBaselineDirty.Length);
             Array.Clear(_edgeBaselineValue, 0, _edgeBaselineValue.Length);
+            Array.Clear(_edgeLastAppliedValue, 0, _edgeLastAppliedValue.Length);
             IsPrepared = false;
             ++StructureVersion;
             SampleRate = 0;

@@ -564,6 +564,31 @@ namespace WallstopStudios.DxAudio.Tests
             graph.Reset();
             Assert.That(filter.FrequencyHz, Is.EqualTo(850f).Within(1e-3f));
 
+            // Indexed socket query on effect 0 reflects the unindexed wire and saved baseline.
+            Assert.That(graph.TryGetModulationSocket(filterNode, "frequencyHz", out DspModulationSocket indexedSocket, 0), Is.True);
+            Assert.That(indexedSocket.IsWired, Is.True);
+            Assert.That(indexedSocket.KnobValue, Is.EqualTo(850f).Within(1e-3f));
+
+            // Explicit knob edit after Process() is preserved by Reset() instead of reverting to stale 850 Hz.
+            graph.Process(block, 0, block.Length, 1);
+            filter.FrequencyHz = 2_000f;
+            graph.Reset();
+            Assert.That(filter.FrequencyHz, Is.EqualTo(2_000f).Within(1e-3f));
+
+            // Multi-filter chain refuses ambiguous unindexed modulation and requires targetEffectIndex.
+            DspGraph multiGraph = new();
+            DspNoise multiNoise = new();
+            DspLfo multiLfo = new();
+            DspChain multiChain = new();
+            multiChain.Add(new DspFilter { FrequencyHz = 1_000f });
+            multiChain.Add(new DspFilter { FrequencyHz = 4_000f });
+            Assert.That(multiGraph.TryAddSource(multiNoise, "noise", out int mNoise), Is.True);
+            Assert.That(multiGraph.TryAddSource(multiLfo, "lfo", out int mLfo), Is.True);
+            Assert.That(multiGraph.TryAddNode(multiChain, "filters", out int mFilters), Is.True);
+            Assert.That(multiGraph.TryAddEdge(mNoise, mFilters), Is.True);
+            Assert.That(multiGraph.TryAddModulationEdge(mLfo, mFilters, "frequencyHz", 500f, 1_000f), Is.False);
+            Assert.That(multiGraph.TryAddModulationEdge(mLfo, mFilters, "frequencyHz", 500f, 1_000f, 0), Is.True);
+
             // Soloing the filter node on a fresh graph keeps its incoming LFO modulation wire.
             DspGraph soloGraph = new();
             DspNoise soloNoise = new() { Color = DspNoiseColor.White };

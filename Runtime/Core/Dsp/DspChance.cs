@@ -248,7 +248,7 @@ namespace WallstopStudios.DxAudio
             {
                 _consecutiveMisses = 0;
             }
-            else
+            else if (_consecutiveMisses < int.MaxValue)
             {
                 ++_consecutiveMisses;
             }
@@ -340,7 +340,7 @@ namespace WallstopStudios.DxAudio
                     }
 
                     EnsurePrdCurrent();
-                    double prd = _prdIncrement * (_consecutiveMisses + 1);
+                    double prd = _prdIncrement * (_consecutiveMisses + 1d);
                     return 1d < prd ? 1d : prd;
                 default:
                     return 0d;
