@@ -141,7 +141,7 @@ namespace WallstopStudios.DxAudio.Editor
                 DspGraphNode node = nodes[index];
                 VisualElement row = Row();
                 AddText(row, node == null ? $"Node {index + 1}: empty" : $"Node \"{node.Name}\": {Describe(node)}");
-                if (graph != null && graph.TryGetNodeLatency(index, out int latency))
+                if (graph != null && node != null && graph.TryFindNode(node.Name, out int flatIndex) && graph.TryGetNodeLatency(flatIndex, out int latency))
                 {
                     AddText(row, $"{latency} samples");
                 }
@@ -162,9 +162,16 @@ namespace WallstopStudios.DxAudio.Editor
             }
         }
 
-        /// <summary>What a node runs, as one line: its source, its chain, or that it is a junction.</summary>
+        /// <summary>What a node runs, as one line: its module, its source, its chain, or that it is a junction.</summary>
         private static string Describe(DspGraphNode node)
         {
+            DspGraphAsset module = node.Module;
+            if (module != null)
+            {
+                string moduleName = string.IsNullOrEmpty(module.name) ? "unnamed module" : module.name;
+                return $"module \"{moduleName}\", {module.NodeCount} nodes";
+            }
+
             DspSourceAsset source = node.Source;
             if (source != null)
             {

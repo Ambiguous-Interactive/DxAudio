@@ -192,13 +192,56 @@ namespace WallstopStudios.DxAudio.Editor
             {
                 return 0;
             }
+
+            HashSet<DspGraphAsset> visited = new();
+            return GraphHashRecursive(graph, visited);
+        }
+
+        private static int GraphHashRecursive(DspGraphAsset graph, HashSet<DspGraphAsset> visited)
+        {
+            if (graph == null)
+            {
+                return 0;
+            }
             unchecked
             {
-                int hash = (graph.GetHashCode() * 397 ^ (graph.InputNode?.GetHashCode() ?? 0)) * 397 ^ (graph.OutputNode?.GetHashCode() ?? 0);
+                int hash = graph.GetHashCode();
+                if (!visited.Add(graph))
+                {
+                    return hash;
+                }
+
+                hash = (hash * 397 ^ (graph.InputNode?.GetHashCode() ?? 0)) * 397 ^ (graph.OutputNode?.GetHashCode() ?? 0);
                 foreach (DspGraphNode node in graph.Nodes)
                 {
                     hash = hash * 397 ^ (node?.Name?.GetHashCode() ?? 0);
-                    hash = hash * 397 ^ ChainHash(node?.Chain);
+                    if (node != null)
+                    {
+                        hash = hash * 397 ^ ChainHash(node.Chain);
+                        if (node.Source != null)
+                        {
+                            hash = (hash * 397 ^ node.Source.GetHashCode()) * 397 ^ EditorUtility.GetDirtyCount(node.Source);
+                        }
+
+                        if (node.Module != null)
+                        {
+                            hash = hash * 397 ^ GraphHashRecursive(node.Module, visited);
+                        }
+
+                        IReadOnlyList<DspKnobValue> knobs = node.KnobValues;
+                        int knobCount = knobs.Count;
+                        for (int index = 0; index < knobCount; ++index)
+                        {
+                            hash = hash * 397 ^ knobs[index].GetHashCode();
+                        }
+                    }
+                }
+
+                IReadOnlyList<DspExposedKnob> exposedKnobs = graph.ExposedKnobs;
+                int exposedCount = exposedKnobs.Count;
+                for (int index = 0; index < exposedCount; ++index)
+                {
+                    hash = hash * 397 ^ exposedKnobs[index].GetHashCode();
                 }
 
                 foreach (DspGraphEdge edge in graph.Edges)
@@ -270,8 +313,15 @@ namespace WallstopStudios.DxAudio.Editor
 
         private static bool CanSoloGraphNode(DspGraphAsset graph, string nodeName)
         {
-            return graph != null
-                && 0 <= graph.IndexOfNode(nodeName)
+            if (graph == null)
+            {
+                return false;
+            }
+
+            int index = graph.IndexOfNode(nodeName);
+            return 0 <= index
+                && graph.Nodes[index] != null
+                && !graph.Nodes[index].IsModule
                 && !string.Equals(nodeName, graph.InputNode, StringComparison.Ordinal)
                 && !string.Equals(nodeName, graph.OutputNode, StringComparison.Ordinal);
         }

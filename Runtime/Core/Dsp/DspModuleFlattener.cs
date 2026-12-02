@@ -378,6 +378,12 @@ namespace WallstopStudios.DxAudio
 
                 if (edge.Kind == DspPortKind.Control)
                 {
+                    if (toBinding.IsModule)
+                    {
+                        report(isRoot ? toLocal : -1, topEdge, $"A modulation edge targets module \"{edge.To}\", which cannot be modulated directly.");
+                        continue;
+                    }
+
                     int fromFlat = fromBinding.OutputNode;
                     int toFlat = toBinding.IsSource ? toBinding.OutputNode : toBinding.InputNode;
                     if (fromFlat < 0 || toFlat < 0)

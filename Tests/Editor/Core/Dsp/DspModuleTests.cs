@@ -523,5 +523,88 @@ namespace WallstopStudios.DxAudio.Tests
             Assert.That(failResult.Problems.Count, Is.GreaterThan(0));
             Assert.That(failResult.Problems[0], Does.Contain($"{DspGraph.MaximumNodes}"));
         }
+
+        [Test]
+        public void ModulationEdgeTargetingModuleIsRefused()
+        {
+            DspModuleDefinition voice = CreateVoiceModule("Voice", 220f, 1_400f);
+            DspModuleDefinition root = new(
+                "Root",
+                new[] { DspModuleNodeDefinition.ForSource("lfo", () => new DspLfo()), DspModuleNodeDefinition.ForModule("v", voice) },
+                new[] { DspModuleEdgeDefinition.ForModulation("lfo", "v", "frequencyHz", 100f, 220f) },
+                string.Empty,
+                "v"
+            );
+
+            Assert.That(DspModuleFlattener.TryFlatten(root, out DspGraph graph, out DspModuleFlattenResult result), Is.False);
+            Assert.That(graph == null, Is.True);
+            Assert.That(result.Problems.Count, Is.GreaterThan(0));
+            Assert.That(result.Problems[0], Does.Contain("v"));
+        }
+
+        [Test]
+        public void TwoSiblingInstancesInSameGraphOwnStateAndDeriveDistinctSeeds()
+        {
+            DspModuleDefinition rain = new(
+                "Rain",
+                new[] { DspModuleNodeDefinition.ForSource("noise", () => new DspNoise()) },
+                Array.Empty<DspModuleEdgeDefinition>(),
+                string.Empty,
+                "noise"
+            );
+
+            DspModuleDefinition shared = new(
+                "Shared",
+                new[] { DspModuleNodeDefinition.ForModule("rainA", rain), DspModuleNodeDefinition.ForModule("rainB", rain), DspModuleNodeDefinition.ForJunction("mix") },
+                new[] { DspModuleEdgeDefinition.ForAudio("rainA", "mix"), DspModuleEdgeDefinition.ForAudio("rainB", "mix") },
+                string.Empty,
+                "mix"
+            );
+
+            Assert.That(DspModuleFlattener.TryFlatten(shared, out DspGraph graph, out DspModuleFlattenResult result), Is.True);
+            Assert.That(result.TryResolvePath("rainA/noise", out int aIndex), Is.True);
+            Assert.That(result.TryResolvePath("rainB/noise", out int bIndex), Is.True);
+            Assert.That(graph.TryGetSource(aIndex, out DspSource sourceA), Is.True);
+            Assert.That(graph.TryGetSource(bIndex, out DspSource sourceB), Is.True);
+            Assert.That(sourceA, Is.Not.SameAs(sourceB));
+
+            DspRenderer renderer = new();
+            Assert.That(renderer.TryPrepare(graph, result.InputNode, result.OutputNode, SampleRate, BlockFrames, 1, 777UL, 256, out string error), Is.True, error);
+            Assert.That(sourceA.Seed, Is.Not.EqualTo(sourceB.Seed));
+        }
+
+        [Test]
+        public void DuplicateKnobOverrideAndInvalidExposedKnobsAreRefused()
+        {
+            DspModuleDefinition voice = CreateVoiceModule("Voice", 220f, 1_400f);
+
+            DspModuleDefinition duplicateOverride = new(
+                "DupOverride",
+                new[] { DspModuleNodeDefinition.ForModule("v", voice, new[] { new DspKnobValue("pitch", 300f), new DspKnobValue("pitch", 400f) }) },
+                Array.Empty<DspModuleEdgeDefinition>(),
+                string.Empty,
+                "v"
+            );
+
+            Assert.That(DspModuleFlattener.TryFlatten(duplicateOverride, out _, out DspModuleFlattenResult dupResult), Is.False);
+            Assert.That(dupResult.Problems[0], Does.Contain("pitch"));
+
+            DspModuleDefinition invalidExposed = new(
+                "InvalidExposed",
+                new[] { DspModuleNodeDefinition.ForSource("osc", () => new DspPolyBlepOscillator()) },
+                Array.Empty<DspModuleEdgeDefinition>(),
+                string.Empty,
+                "osc",
+                new[]
+                {
+                    new DspExposedKnob("badBounds", "osc", "frequencyHz", 100f, 200f, 50f),
+                    new DspExposedKnob("missingNode", "ghost", "frequencyHz", 100f, 20f, 500f),
+                    new DspExposedKnob("missingParam", "osc", "noSuchParam", 100f, 20f, 500f),
+                }
+            );
+
+            IReadOnlyList<string> problems = DspModuleFlattener.FindProblems(invalidExposed);
+            Assert.That(problems.Count, Is.EqualTo(3));
+        }
     }
 }
