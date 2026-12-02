@@ -348,8 +348,7 @@ namespace WallstopStudios.DxAudio
         private static DspStepSequencer CreateSequencer(string pattern)
         {
             DspStepSequencer sequencer = new() { OutputMode = DspStepSequencerOutputMode.Gate, GatePulseFrames = 1 };
-            _ = sequencer.TrySetPattern(pattern);
-            return sequencer;
+            return sequencer.TrySetPattern(pattern) ? sequencer : null;
         }
     }
 }

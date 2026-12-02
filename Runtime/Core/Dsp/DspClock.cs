@@ -213,7 +213,7 @@ namespace WallstopStudios.DxAudio
         private double ComputeIntervalSamples()
         {
             double interval = 0f < _secondsPerPulse ? _sampleRate * (double)_secondsPerPulse : (_sampleRate * 60d) / ((double)_bpm * _division);
-            return interval < 1d ? 1d : interval;
+            return interval < 2d ? 2d : interval;
         }
     }
 }

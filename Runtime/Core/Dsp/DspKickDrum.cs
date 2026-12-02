@@ -339,6 +339,7 @@ namespace WallstopStudios.DxAudio
             _clickTotalFrames = 0d < _clickLevel ? Math.Max(1, (int)Math.Round(ClickDurationSeconds * _sampleRate)) : 0;
             _clickHpPrevInput = 0d;
             _clickHpState = 0d;
+            _rng.Reset(Seed);
             _active = true;
         }
 

@@ -456,7 +456,9 @@ namespace WallstopStudios.DxAudio.Tests
                 graph.Process(buffer, 0, buffer.Length, 2);
             }
 
+#if !UNITY_5_3_OR_NEWER
             long allocated = 0L;
+#endif
             for (int block = 0; block < 400; ++block)
             {
                 Array.Clear(buffer, 0, buffer.Length);

@@ -205,14 +205,15 @@ namespace WallstopStudios.DxAudio
 
                     if (child.LoopLength.IsLooped)
                     {
+                        DspLoopLength effectiveChildLoop = ResolveEffectiveChildLoopLength(child, node.KnobValues);
                         if (!module.LoopLength.IsLooped)
                         {
                             context.Report(topNode, -1, $"Graph \"{module.Name}\" contains looped module \"{fullPath}\" but does not declare a loop length.");
                         }
                         else if (
                             module.LoopLength.TryGetDurationSeconds(out double parentSeconds)
-                            && child.LoopLength.TryGetDurationSeconds(out double childSeconds)
-                            && !DspLoopLength.IsWholeMultiple(module.LoopLength, child.LoopLength)
+                            && effectiveChildLoop.TryGetDurationSeconds(out double childSeconds)
+                            && !DspLoopLength.IsWholeMultiple(module.LoopLength, effectiveChildLoop)
                         )
                         {
                             context.Report(
@@ -789,6 +790,35 @@ namespace WallstopStudios.DxAudio
             }
 
             return false;
+        }
+
+        private static DspLoopLength ResolveEffectiveChildLoopLength(DspModuleDefinition child, IReadOnlyList<DspKnobValue> knobValues)
+        {
+            DspLoopLength declared = child.LoopLength;
+            if (!declared.HasMusicalLength || knobValues == null || knobValues.Count == 0)
+            {
+                return declared;
+            }
+
+            IReadOnlyList<DspExposedKnob> exposedKnobs = child.ExposedKnobs;
+            int valueCount = knobValues.Count;
+            for (int index = 0; index < valueCount; ++index)
+            {
+                DspKnobValue knobValue = knobValues[index];
+                int exposedIndex = FindExposedKnobIndex(exposedKnobs, knobValue.Knob);
+                if (exposedIndex < 0)
+                {
+                    continue;
+                }
+
+                DspExposedKnob exposed = exposedKnobs[exposedIndex];
+                if (string.Equals(exposed.ParameterKey, "bpm", StringComparison.Ordinal) && exposed.Contains(knobValue.Value))
+                {
+                    return DspLoopLength.FromBars(declared.Bars, knobValue.Value, declared.StepsPerBeat, declared.BeatsPerBar);
+                }
+            }
+
+            return declared;
         }
 
         private static int FindExposedKnobIndex(IReadOnlyList<DspExposedKnob> knobs, string name)

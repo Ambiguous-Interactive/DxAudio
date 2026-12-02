@@ -271,14 +271,19 @@ namespace WallstopStudios.DxAudio
             long resolvedWarmupFrames = 0L;
             if (recipe.Graph.LoopLength.IsLooped)
             {
-                if (!recipe.Graph.LoopLength.TryGetLoopFrames(rate, out long declaredLoopFrames) || long.MaxValue - frames < declaredLoopFrames)
+                long maxWarmupFrames = (long)Math.Round((double)SfxRenderRecipe.MaximumLengthSeconds * rate, MidpointRounding.AwayFromZero);
+                if (
+                    !recipe.Graph.LoopLength.TryGetLoopFrames(rate, out long declaredLoopFrames)
+                    || maxWarmupFrames < declaredLoopFrames
+                    || long.MaxValue - frames < declaredLoopFrames
+                )
                 {
                     renderer = null;
                     frameCount = 0;
                     warmupFrames = 0L;
                     channels = 0;
                     sampleRate = 0;
-                    error = "Render recipe graph declares an invalid or overflowing loop length.";
+                    error = $"Render recipe graph declares an invalid or oversized loop length (max warm-up is {SfxRenderRecipe.MaximumLengthSeconds:0.#} s).";
                     return false;
                 }
 
@@ -338,6 +343,16 @@ namespace WallstopStudios.DxAudio
                             if (string.Equals(knob.ParameterKey, "trigger", StringComparison.Ordinal))
                             {
                                 explicitlyTriggered[nodeIndex] = true;
+                                if (0L < resolvedWarmupFrames && !built.TryScheduleParameter(resolvedWarmupFrames, knob.NodePath, knob.ParameterKey, knob.Value))
+                                {
+                                    renderer = null;
+                                    frameCount = 0;
+                                    warmupFrames = 0L;
+                                    channels = 0;
+                                    sampleRate = 0;
+                                    error = $"Render recipe could not schedule loop-start trigger for '{knob.NodePath}'.";
+                                    return false;
+                                }
                             }
                             else if (string.Equals(knob.ParameterKey, "velocity", StringComparison.Ordinal))
                             {
@@ -359,7 +374,10 @@ namespace WallstopStudios.DxAudio
                     if (0f < triggerValue)
                     {
                         string sourcePath = graph.GetNodePath(nodeIndex);
-                        if (!built.TryScheduleParameter(0L, sourcePath, "trigger", triggerValue))
+                        if (
+                            !built.TryScheduleParameter(0L, sourcePath, "trigger", triggerValue)
+                            || (0L < resolvedWarmupFrames && !built.TryScheduleParameter(resolvedWarmupFrames, sourcePath, "trigger", triggerValue))
+                        )
                         {
                             renderer = null;
                             frameCount = 0;

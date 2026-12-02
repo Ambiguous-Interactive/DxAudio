@@ -282,6 +282,7 @@ namespace WallstopStudios.DxAudio
             _attackIndex = 0;
             _svfIc1Eq = 0d;
             _svfIc2Eq = 0d;
+            _rng.Reset(Seed);
             _active = true;
         }
 
