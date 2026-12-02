@@ -159,10 +159,25 @@ namespace WallstopStudios.DxAudio
             }
 
             RingSegment segment = _producerSegment;
-            if (segment == null || Volatile.Read(ref segment.HasCut) != 0)
+            if (segment == null)
             {
                 bufferedSeconds = -1d;
                 return false;
+            }
+
+            if (Volatile.Read(ref segment.HasCut) != 0)
+            {
+                RingSegment fresh = FindRetiredSegment();
+                if (fresh == null)
+                {
+                    bufferedSeconds = MeasureBufferedFrames() / (double)SampleRate;
+                    return false;
+                }
+
+                fresh.ResetForReuse();
+                Volatile.Write(ref segment.NextSegment, fresh);
+                _producerSegment = fresh;
+                segment = fresh;
             }
 
             int read = Volatile.Read(ref segment.ReadCursor);

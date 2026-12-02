@@ -445,6 +445,9 @@ namespace WallstopStudios.DxAudio.Tests
             _ = stereoSink.ReadBlock(drained, 256, 2);
             // After draining the 3 prior kept segments (~48 frames each), the stopped tail segment emits silence.
             Assert.That(stereoSink.BufferedSeconds, Is.EqualTo(0d));
+            // Once segments have retired, TryPush automatically recovers onto a clean segment.
+            Assert.That(stereoSink.TryPush(stereoIn, 64, out double recoveredBuffered), Is.True);
+            Assert.That(recoveredBuffered, Is.GreaterThan(0d));
 
             // Concurrent Close/TryOpen vs ReadBlock must never throw on the audio thread.
             int stopFlag = 0;
