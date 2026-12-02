@@ -72,6 +72,7 @@ namespace WallstopStudios.DxAudio.Editor
             if (0 < PendingWebSwaps.Count)
             {
                 PersistPendingSwaps(PendingWebSwaps);
+                EditorApplication.delayCall += RecoverPendingSwapsIfNotBuilding;
             }
 
             int bakedCount = 0;
