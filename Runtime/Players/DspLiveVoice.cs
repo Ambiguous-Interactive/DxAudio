@@ -106,9 +106,11 @@ namespace WallstopStudios.DxAudio
         private readonly DspLiveGraphProducer _producer = new();
         private DspLiveParameterChannel _channel;
         private DspGraph _preparedGraph;
+        private AudioSource _audioSource;
         private long _preparedTotalFrames = long.MaxValue;
         private int _isPlaying;
         private bool _pendingFlush;
+        private bool _startedAudioSource;
 
         /// <summary>Prepares the live voice from a <see cref="DspGraphAsset"/> using the current device layout.</summary>
         public bool TryPrepare(DspGraphAsset asset, ulong seed, long totalFrames = long.MaxValue)
@@ -245,6 +247,17 @@ namespace WallstopStudios.DxAudio
 
             _ = Pump();
             Volatile.Write(ref _isPlaying, 1);
+            if (_audioSource == null)
+            {
+                _audioSource = GetComponent<AudioSource>();
+            }
+
+            if (_audioSource != null && !_audioSource.isPlaying && _audioSource.enabled && _audioSource.gameObject.activeInHierarchy)
+            {
+                _audioSource.Play();
+                _startedAudioSource = true;
+            }
+
             return true;
         }
 
@@ -252,6 +265,12 @@ namespace WallstopStudios.DxAudio
         public void StopLive()
         {
             Volatile.Write(ref _isPlaying, 0);
+            if (_startedAudioSource && _audioSource != null)
+            {
+                _audioSource.Stop();
+            }
+
+            _startedAudioSource = false;
             _pendingFlush = false;
             _sink.Stop();
             _pump.Reset();
