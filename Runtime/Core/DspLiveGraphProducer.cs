@@ -141,16 +141,12 @@ namespace WallstopStudios.DxAudio
         /// </remarks>
         public void Render(float[] interleavedBuffer, int frameCount, int channels, long startFrame)
         {
-            if (interleavedBuffer == null || frameCount <= 0 || channels <= 0)
+            if (interleavedBuffer == null || frameCount <= 0 || channels <= 0 || interleavedBuffer.Length / channels < frameCount)
             {
                 return;
             }
 
             int requiredSamples = frameCount * channels;
-            if (interleavedBuffer.Length < requiredSamples)
-            {
-                return;
-            }
 
             if (!IsPrepared || channels != _renderer.Channels)
             {

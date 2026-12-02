@@ -464,7 +464,7 @@ namespace WallstopStudios.DxAudio.Tests
             Assert.That(stereoSink.TryPush(secondSeg, 2_400, out _), Is.True);
             // Second flush with 0.005s (240 frames) must trim the first segment too, never stacking > 240 frames.
             Assert.That(stereoSink.TryFlushAfter(0.005d, out _), Is.True);
-            Assert.That(stereoSink.BufferedSeconds, Is.LessThanOrEqualTo(0.006d));
+            Assert.That(stereoSink.BufferedSeconds, Is.LessThanOrEqualTo((240d / 48_000d) + 1e-9d));
 
             // Stop() clears predecessor segments too so freshly pushed audio is heard immediately.
             stereoSink.Stop();
@@ -497,22 +497,27 @@ namespace WallstopStudios.DxAudio.Tests
                 }
             });
             reader.Start();
-
-            for (int cycle = 0; cycle < 80; ++cycle)
+            try
             {
-                int ch = (cycle & 1) == 0 ? 2 : 1;
-                Assert.That(stereoSink.TryOpen(48_000, ch, 0.1d + ((cycle & 3) * 0.05d)), Is.True);
-                _ = stereoSink.TryPush(ch == 2 ? stereoIn : monoIn, 64, out _);
-                if ((cycle & 3) == 0)
+                for (int cycle = 0; cycle < 80; ++cycle)
                 {
-                    stereoSink.Close();
-                }
+                    int ch = (cycle & 1) == 0 ? 2 : 1;
+                    Assert.That(stereoSink.TryOpen(48_000, ch, 0.1d + ((cycle & 3) * 0.05d)), Is.True);
+                    _ = stereoSink.TryPush(ch == 2 ? stereoIn : monoIn, 64, out _);
+                    if ((cycle & 3) == 0)
+                    {
+                        stereoSink.Close();
+                    }
 
-                Thread.Yield();
+                    Thread.Yield();
+                }
+            }
+            finally
+            {
+                Volatile.Write(ref stopFlag, 1);
+                Assert.That(reader.Join(TimeSpan.FromSeconds(5)), Is.True);
             }
 
-            Volatile.Write(ref stopFlag, 1);
-            reader.Join(TimeSpan.FromSeconds(5));
             Assert.That(exceptions, Is.EqualTo(0), caughtException != null ? caughtException.ToString() : string.Empty);
         }
 
@@ -587,20 +592,25 @@ namespace WallstopStudios.DxAudio.Tests
                 }
             });
             consumer.Start();
-
-            for (int step = 0; step < 300; ++step)
+            try
             {
-                _ = sink.TryPush(ones, 256, out _);
-                if ((step % 25) == 10)
+                for (int step = 0; step < 300; ++step)
                 {
-                    _ = sink.TryFlushAfter(0.010d, out _);
-                }
+                    _ = sink.TryPush(ones, 256, out _);
+                    if ((step % 25) == 10)
+                    {
+                        _ = sink.TryFlushAfter(0.010d, out _);
+                    }
 
-                Thread.Yield();
+                    Thread.Yield();
+                }
+            }
+            finally
+            {
+                Volatile.Write(ref stopFlag, 1);
+                Assert.That(consumer.Join(TimeSpan.FromSeconds(5)), Is.True);
             }
 
-            Volatile.Write(ref stopFlag, 1);
-            consumer.Join(TimeSpan.FromSeconds(5));
             Assert.That(badSamples, Is.EqualTo(0));
         }
 

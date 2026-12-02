@@ -29,6 +29,9 @@ namespace WallstopStudios.DxAudio
         /// <summary>Fixed upper bound on distinct parameters tracked simultaneously.</summary>
         public int Capacity { get; }
 
+        /// <summary>Number of distinct parameter slots currently bound in this channel.</summary>
+        public int BoundCount => Volatile.Read(ref _boundCount);
+
         /// <summary>Number of slots currently carrying an unread parameter target.</summary>
         public int PendingCount
         {
@@ -218,6 +221,21 @@ namespace WallstopStudios.DxAudio
             parameterKey = string.Empty;
             value = 0f;
             return false;
+        }
+
+        /// <summary>Reads the immutable <c>(nodePath, parameterKey)</c> identity bound at <paramref name="slotIndex"/>.</summary>
+        public bool TryGetBoundSlot(int slotIndex, out string nodePath, out string parameterKey)
+        {
+            if (slotIndex < 0 || Volatile.Read(ref _boundCount) <= slotIndex)
+            {
+                nodePath = string.Empty;
+                parameterKey = string.Empty;
+                return false;
+            }
+
+            nodePath = _nodePaths[slotIndex];
+            parameterKey = _parameterKeys[slotIndex];
+            return true;
         }
 
         /// <summary>Clears all pending flags and resets diagnostic counters without releasing bound slots.</summary>

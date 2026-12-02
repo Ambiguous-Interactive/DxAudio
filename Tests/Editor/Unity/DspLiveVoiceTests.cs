@@ -29,9 +29,13 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             Assert.That(0 < sampleRate, Is.True);
             Assert.That(1 <= channels && channels <= 2, Is.True);
 
-            Assert.That(graphAsset.TryCreateGraph(out DspGraph offlineGraph, out int inputNode, out int outputNode, out string buildError), Is.True, buildError);
+            Assert.That(graphAsset.TryCreateGraph(out DspGraph offlineGraph, out DspModuleFlattenResult flatten), Is.True);
             DspRenderer offline = new();
-            Assert.That(offline.TryPrepare(offlineGraph, inputNode, outputNode, sampleRate, 256, channels, seed, totalFrames, out string offlineError), Is.True, offlineError);
+            Assert.That(
+                offline.TryPrepare(offlineGraph, flatten.InputNode, flatten.OutputNode, sampleRate, 256, channels, seed, totalFrames, out string offlineError),
+                Is.True,
+                offlineError
+            );
             float[] baked = new float[totalFrames * channels];
             Assert.That(offline.Render(totalFrames, baked, 0), Is.EqualTo(totalFrames));
 

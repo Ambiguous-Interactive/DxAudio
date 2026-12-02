@@ -108,6 +108,7 @@ namespace WallstopStudios.DxAudio
         private DspGraph _preparedGraph;
         private long _preparedTotalFrames = long.MaxValue;
         private int _isPlaying;
+        private bool _pendingFlush;
 
         /// <summary>Prepares the live voice from a <see cref="DspGraphAsset"/> using the current device layout.</summary>
         public bool TryPrepare(DspGraphAsset asset, ulong seed, long totalFrames = long.MaxValue)
@@ -125,18 +126,20 @@ namespace WallstopStudios.DxAudio
                 return false;
             }
 
-            if (!asset.TryCreateGraph(out DspGraph built, out int inputNode, out int outputNode, out error))
+            if (!asset.TryCreateGraph(out DspGraph built, out DspModuleFlattenResult flatten))
             {
                 StopLive();
+                error = flatten != null && 0 < flatten.Problems.Count ? flatten.Problems[0] : "Failed to build DSP graph from asset.";
                 return false;
             }
 
+            bool preserveBindings = _graph != null && _graph == asset;
             _layout.Refresh();
             int sampleRate = _layout.SampleRate;
             int channels = _layout.Channels < 2 ? 1 : 2;
             _graph = asset;
             _seed = seed;
-            return TryPrepareGraphCore(built, inputNode, outputNode, sampleRate, channels, seed, totalFrames, out error);
+            return TryPrepareGraphCore(built, flatten.InputNode, flatten.OutputNode, sampleRate, channels, seed, totalFrames, preserveBindings, out error);
         }
 
         /// <summary>
@@ -171,9 +174,10 @@ namespace WallstopStudios.DxAudio
                 return false;
             }
 
+            bool preserveBindings = _graph == null && ReferenceEquals(graph, _preparedGraph);
             _graph = null;
             _seed = seed;
-            return TryPrepareGraphCore(graph, inputNode, outputNode, sampleRate, channels, seed, totalFrames, out error);
+            return TryPrepareGraphCore(graph, inputNode, outputNode, sampleRate, channels, seed, totalFrames, preserveBindings, out error);
         }
 
         /// <summary>
@@ -248,6 +252,7 @@ namespace WallstopStudios.DxAudio
         public void StopLive()
         {
             Volatile.Write(ref _isPlaying, 0);
+            _pendingFlush = false;
             _sink.Stop();
             _pump.Reset();
             _producer.Reset();
@@ -271,9 +276,15 @@ namespace WallstopStudios.DxAudio
             int applied = _channel != null ? _producer.DrainParameters(_channel) : 0;
             if (0 < applied)
             {
+                _pendingFlush = true;
+            }
+
+            if (_pendingFlush)
+            {
                 long beforeChunks = _pump.ChunksPushed;
                 if (_pump.TryNotifyParameterChanged(_producer, _sink))
                 {
+                    _pendingFlush = false;
                     long delta = _pump.ChunksPushed - beforeChunks;
                     return 0L < delta ? (int)delta : 0;
                 }
@@ -372,9 +383,20 @@ namespace WallstopStudios.DxAudio
             StopLive();
         }
 
-        private bool TryPrepareGraphCore(DspGraph graph, int inputNode, int outputNode, int sampleRate, int channels, ulong seed, long totalFrames, out string error)
+        private bool TryPrepareGraphCore(
+            DspGraph graph,
+            int inputNode,
+            int outputNode,
+            int sampleRate,
+            int channels,
+            ulong seed,
+            long totalFrames,
+            bool preserveBindings,
+            out string error
+        )
         {
             Volatile.Write(ref _isPlaying, 0);
+            _pendingFlush = false;
             int chunkFrames = _chunkFrames;
             if (chunkFrames < LiveAudioPump.MinimumChunkFrames || LiveAudioPump.MaximumChunkFrames < chunkFrames)
             {
@@ -430,14 +452,21 @@ namespace WallstopStudios.DxAudio
             }
 
             int clampedCapacity = Math.Max(DspLiveParameterChannel.MinimumCapacity, Math.Min(DspLiveParameterChannel.MaximumCapacity, _parameterCapacity));
-            bool sameGraph = ReferenceEquals(graph, _preparedGraph);
-            if (_channel == null || !sameGraph || _channel.Capacity != clampedCapacity)
+            if (_channel == null || !preserveBindings || _channel.Capacity != clampedCapacity)
             {
                 _channel = new DspLiveParameterChannel(clampedCapacity);
             }
             else
             {
                 _channel.ClearPending();
+                int boundCount = _channel.BoundCount;
+                for (int slot = 0; slot < boundCount; ++slot)
+                {
+                    if (_channel.TryGetBoundSlot(slot, out string boundPath, out string boundKey))
+                    {
+                        _ = _producer.WarmParameter(boundPath, boundKey);
+                    }
+                }
             }
 
             _preparedGraph = graph;
