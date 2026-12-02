@@ -9,9 +9,11 @@ namespace WallstopStudios.DxAudio
     /// <remarks>
     /// Pre-allocates a fixed number of slots at construction so runtime <see cref="TryWrite(int, float)"/>,
     /// <see cref="TryWrite(string, string, float)"/>, and <see cref="TryReadNext"/> allocate zero bytes and never take
-    /// a lock. Multiple writes to the same <c>(nodePath, parameterKey)</c> before draining overwrite the slot's target
-    /// value in place (latest-wins). Overflow beyond <see cref="Capacity"/> is refused and counted in
-    /// <see cref="DroppedCount"/>.
+    /// a lock. Once a slot is assigned to a <c>(nodePath, parameterKey)</c> pair (either via <see cref="TryBind"/> or
+    /// first write), its identity stays immutable so bound slot handles can never be hijacked and concurrent
+    /// single-producer / single-consumer reads never observe a torn tuple. Multiple writes to the same parameter before
+    /// draining overwrite the slot's target value in place (latest-wins); distinct keys beyond <see cref="Capacity"/>
+    /// are refused and counted in <see cref="DroppedCount"/>.
     /// </remarks>
     public sealed class DspLiveParameterChannel
     {
@@ -49,7 +51,7 @@ namespace WallstopStudios.DxAudio
         /// <summary>Total writes that overwrote an already-pending value for the same parameter.</summary>
         public int CoalescedCount => Volatile.Read(ref _coalescedCount);
 
-        /// <summary>Total distinct parameter writes refused because every slot was already pending.</summary>
+        /// <summary>Total distinct parameter writes refused because all <see cref="Capacity"/> slots are bound to other keys.</summary>
         public int DroppedCount => Volatile.Read(ref _droppedCount);
 
         private readonly string[] _nodePaths;
@@ -82,8 +84,8 @@ namespace WallstopStudios.DxAudio
         }
 
         /// <summary>
-        /// Binds <paramref name="nodePath"/> and <paramref name="parameterKey"/> to a fixed slot index for O(1),
-        /// zero-string-compare updates via <see cref="TryWrite(int, float)"/>.
+        /// Binds <paramref name="nodePath"/> and <paramref name="parameterKey"/> to a fixed, immutable slot index for
+        /// O(1), zero-string-compare updates via <see cref="TryWrite(int, float)"/>.
         /// </summary>
         public bool TryBind(string nodePath, string parameterKey, out int slotIndex)
         {
@@ -137,7 +139,8 @@ namespace WallstopStudios.DxAudio
 
         /// <summary>
         /// Publishes <paramref name="value"/> for <paramref name="nodePath"/> and <paramref name="parameterKey"/>.
-        /// Coalesces in place when already bound; reuses an idle slot if full; drops and counts when every slot is busy.
+        /// Coalesces in place when already bound; allocates a new immutable slot while under <see cref="Capacity"/>;
+        /// drops and counts overflow keys once all slots are bound.
         /// </summary>
         public bool TryWrite(string nodePath, string parameterKey, float value)
         {
@@ -147,7 +150,6 @@ namespace WallstopStudios.DxAudio
             }
 
             int bound = _boundCount;
-            int idleSlot = -1;
             for (int index = 0; index < bound; ++index)
             {
                 if (string.Equals(_nodePaths[index], nodePath, StringComparison.Ordinal) && string.Equals(_parameterKeys[index], parameterKey, StringComparison.Ordinal))
@@ -160,11 +162,6 @@ namespace WallstopStudios.DxAudio
 
                     return true;
                 }
-
-                if (idleSlot < 0 && Volatile.Read(ref _dirty[index]) == 0)
-                {
-                    idleSlot = index;
-                }
             }
 
             if (bound < Capacity)
@@ -174,15 +171,6 @@ namespace WallstopStudios.DxAudio
                 Volatile.Write(ref _values[bound], value);
                 Volatile.Write(ref _dirty[bound], 1);
                 Volatile.Write(ref _boundCount, bound + 1);
-                return true;
-            }
-
-            if (0 <= idleSlot)
-            {
-                _nodePaths[idleSlot] = nodePath;
-                _parameterKeys[idleSlot] = parameterKey;
-                Volatile.Write(ref _values[idleSlot], value);
-                Volatile.Write(ref _dirty[idleSlot], 1);
                 return true;
             }
 

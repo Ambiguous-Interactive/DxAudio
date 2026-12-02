@@ -11,8 +11,9 @@ namespace WallstopStudios.DxAudio
     /// Single-producer (main thread calling <see cref="TryPush"/>, <see cref="TryFlushAfter"/>, and <see cref="Stop"/>)
     /// and single-consumer (audio thread calling <see cref="ReadBlock"/>). Pre-allocates a small fixed pool of ring
     /// segments at <see cref="TryOpen"/> so flush-ahead handoffs never overwrite in-flight PCM, never lock, never spin,
-    /// and never allocate on either thread. All cross-thread atomics use 32-bit values so 32-bit IL2CPP targets stay
-    /// atomic without process-global locks.
+    /// and never allocate on either thread. Each segment carries its own immutable layout so <see cref="Close"/> or
+    /// <see cref="TryOpen"/> never races with an in-flight <see cref="ReadBlock"/>. All cross-thread atomics use 32-bit
+    /// values so 32-bit IL2CPP targets stay atomic without process-global locks.
     /// </remarks>
     public sealed class NativeLiveAudioRingSink : ILiveAudioSink
     {
@@ -61,14 +62,14 @@ namespace WallstopStudios.DxAudio
         private RingSegment[] _segments = Array.Empty<RingSegment>();
         private RingSegment _producerSegment;
         private RingSegment _consumerSegment;
-        private int _capacityMask;
         private int _isOpen;
         private int _underrunCount;
+        private int _openGeneration;
+        private int _consumerGeneration;
         private float _targetVolume = 1f;
         private float _targetPan;
         private float _currentVolume = 1f;
         private float _currentPan;
-        private float _smoothingAlpha = 1f;
         private long _totalPushedFrames;
 
         private static int NextPowerOfTwo(int value)
@@ -89,6 +90,24 @@ namespace WallstopStudios.DxAudio
             rightGain = 0f <= pan ? 1f : 1f + pan;
         }
 
+        private static void CopyUnityFrames(RingSegment segment, int readCursor, float[] destination, int destFrameOffset, int frameCount)
+        {
+            int channels = segment.Channels;
+            int startSlot = readCursor & segment.CapacityMask;
+            int firstFrames = segment.CapacityFrames - startSlot;
+            if (frameCount < firstFrames)
+            {
+                firstFrames = frameCount;
+            }
+
+            Array.Copy(segment.Samples, startSlot * channels, destination, destFrameOffset * channels, firstFrames * channels);
+            int secondFrames = frameCount - firstFrames;
+            if (0 < secondFrames)
+            {
+                Array.Copy(segment.Samples, 0, destination, (destFrameOffset + firstFrames) * channels, secondFrames * channels);
+            }
+        }
+
         /// <summary>Opens the ring sink for <paramref name="sampleRate"/> and <paramref name="channels"/>, pre-allocating its segment pool.</summary>
         public bool TryOpen(int sampleRate, int channels, double capacitySeconds = DefaultCapacitySeconds)
         {
@@ -105,26 +124,25 @@ namespace WallstopStudios.DxAudio
             }
 
             int capacityFrames = NextPowerOfTwo((int)requestedFrames);
+            float smoothingAlpha = AudioMath.OnePoleCoefficient(OutputSmoothingSeconds, sampleRate);
+            int generation = unchecked(_openGeneration + 1);
+            _openGeneration = generation;
+
             RingSegment[] segments = new RingSegment[SegmentPoolSize];
-            int sampleCapacity = capacityFrames * channels;
             for (int index = 0; index < SegmentPoolSize; ++index)
             {
-                segments[index] = new RingSegment(sampleCapacity);
+                segments[index] = new RingSegment(capacityFrames, channels, smoothingAlpha, generation);
                 segments[index].Retired = index == 0 ? 0 : 1;
             }
 
             _segments = segments;
             _producerSegment = segments[0];
-            _consumerSegment = segments[0];
-            _capacityMask = capacityFrames - 1;
+            Volatile.Write(ref _consumerSegment, segments[0]);
             SampleRate = sampleRate;
             Channels = channels;
             CapacityFrames = capacityFrames;
-            _smoothingAlpha = AudioMath.OnePoleCoefficient(OutputSmoothingSeconds, sampleRate);
             Volatile.Write(ref _targetVolume, 1f);
             Volatile.Write(ref _targetPan, 0f);
-            _currentVolume = 1f;
-            _currentPan = 0f;
             _totalPushedFrames = 0L;
             Volatile.Write(ref _underrunCount, 0);
             Volatile.Write(ref _isOpen, 1);
@@ -141,7 +159,7 @@ namespace WallstopStudios.DxAudio
             }
 
             RingSegment segment = _producerSegment;
-            if (segment == null)
+            if (segment == null || Volatile.Read(ref segment.HasCut) != 0)
             {
                 bufferedSeconds = -1d;
                 return false;
@@ -155,16 +173,16 @@ namespace WallstopStudios.DxAudio
                 used = 0;
             }
 
-            int free = CapacityFrames - used;
+            int free = segment.CapacityFrames - used;
             if (free < frameCount)
             {
                 bufferedSeconds = MeasureBufferedFrames() / (double)SampleRate;
                 return false;
             }
 
-            int channels = Channels;
-            int startSlot = write & _capacityMask;
-            int firstFrames = CapacityFrames - startSlot;
+            int channels = segment.Channels;
+            int startSlot = write & segment.CapacityMask;
+            int firstFrames = segment.CapacityFrames - startSlot;
             if (frameCount < firstFrames)
             {
                 firstFrames = frameCount;
@@ -236,15 +254,19 @@ namespace WallstopStudios.DxAudio
                 buffered = 0;
             }
 
-            int keepFrames = (int)Math.Ceiling(keepSeconds * SampleRate);
-            if (keepFrames < 0)
+            double keepFramesDouble = Math.Ceiling(keepSeconds * SampleRate);
+            int keepFrames;
+            if (!AudioMath.IsFinite(keepFramesDouble) || buffered <= keepFramesDouble)
+            {
+                keepFrames = buffered;
+            }
+            else if (keepFramesDouble <= 0d)
             {
                 keepFrames = 0;
             }
-
-            if (buffered < keepFrames)
+            else
             {
-                keepFrames = buffered;
+                keepFrames = (int)keepFramesDouble;
             }
 
             int cutCursor = unchecked(read + keepFrames);
@@ -253,6 +275,7 @@ namespace WallstopStudios.DxAudio
 
             next.ResetForReuse();
             current.CutCursor = cutCursor;
+            Volatile.Write(ref current.HasCut, 1);
             Volatile.Write(ref current.NextSegment, next);
             _producerSegment = next;
 
@@ -262,7 +285,7 @@ namespace WallstopStudios.DxAudio
 
         /// <summary>
         /// Silences playback immediately by sealing the active segment at its current read cursor and switching to a
-        /// clean segment.
+        /// clean segment when one is available.
         /// </summary>
         public void Stop()
         {
@@ -278,26 +301,26 @@ namespace WallstopStudios.DxAudio
                 int read = Volatile.Read(ref current.ReadCursor);
                 next.ResetForReuse();
                 current.CutCursor = read;
+                Volatile.Write(ref current.HasCut, 1);
                 Volatile.Write(ref current.NextSegment, next);
                 _producerSegment = next;
             }
             else if (current != null)
             {
-                // Fallback when all segments are still draining: seal at current read cursor.
                 current.CutCursor = Volatile.Read(ref current.ReadCursor);
+                Volatile.Write(ref current.HasCut, 1);
             }
 
             _totalPushedFrames = 0L;
         }
 
-        /// <summary>Closes the sink and releases its segment references.</summary>
+        /// <summary>Closes the sink and releases its segment references without mutating in-flight segment layouts.</summary>
         public void Close()
         {
             Volatile.Write(ref _isOpen, 0);
             _segments = Array.Empty<RingSegment>();
             _producerSegment = null;
-            _consumerSegment = null;
-            _capacityMask = 0;
+            Volatile.Write(ref _consumerSegment, null);
             SampleRate = 0;
             Channels = 0;
             CapacityFrames = 0;
@@ -330,20 +353,27 @@ namespace WallstopStudios.DxAudio
                 return 0;
             }
 
-            int sourceChannels = Channels;
+            if (_consumerGeneration != segment.Generation)
+            {
+                _consumerGeneration = segment.Generation;
+                _currentVolume = Volatile.Read(ref _targetVolume);
+                _currentPan = Volatile.Read(ref _targetPan);
+            }
+
             float targetVolume = Volatile.Read(ref _targetVolume);
             float targetPan = Volatile.Read(ref _targetPan);
-            bool unityPassThrough = destinationChannels == sourceChannels && targetVolume == 1f && _currentVolume == 1f && targetPan == 0f && _currentPan == 0f;
+            bool unityPassThrough = destinationChannels == segment.Channels && targetVolume == 1f && _currentVolume == 1f && targetPan == 0f && _currentPan == 0f;
 
             int writtenFrames = 0;
             while (writtenFrames < frameCount)
             {
                 RingSegment next = Volatile.Read(ref segment.NextSegment);
+                bool hasCut = next != null || Volatile.Read(ref segment.HasCut) != 0;
                 int write = Volatile.Read(ref segment.WriteCursor);
                 int read = segment.ReadCursor;
 
                 int available;
-                if (next != null)
+                if (hasCut)
                 {
                     int toCut = unchecked(segment.CutCursor - read);
                     int toWrite = unchecked(write - read);
@@ -363,13 +393,13 @@ namespace WallstopStudios.DxAudio
                 {
                     int needed = frameCount - writtenFrames;
                     int take = available < needed ? available : needed;
-                    if (unityPassThrough)
+                    if (unityPassThrough && destinationChannels == segment.Channels)
                     {
-                        CopyUnityFrames(segment.Samples, read, destination, writtenFrames, take, sourceChannels);
+                        CopyUnityFrames(segment, read, destination, writtenFrames, take);
                     }
                     else
                     {
-                        CopyShapedFrames(segment.Samples, read, destination, writtenFrames, take, sourceChannels, destinationChannels, targetVolume, targetPan);
+                        CopyShapedFrames(segment, read, destination, writtenFrames, take, destinationChannels, targetVolume, targetPan);
                     }
 
                     read = unchecked(read + take);
@@ -379,9 +409,10 @@ namespace WallstopStudios.DxAudio
 
                 if (next != null && unchecked(segment.CutCursor - read) <= 0)
                 {
-                    Volatile.Write(ref segment.Retired, 1);
+                    RingSegment previous = segment;
                     segment = next;
                     Volatile.Write(ref _consumerSegment, segment);
+                    Volatile.Write(ref previous.Retired, 1);
                     continue;
                 }
 
@@ -400,39 +431,23 @@ namespace WallstopStudios.DxAudio
             return writtenFrames;
         }
 
-        private void CopyUnityFrames(float[] source, int readCursor, float[] destination, int destFrameOffset, int frameCount, int channels)
-        {
-            int startSlot = readCursor & _capacityMask;
-            int firstFrames = CapacityFrames - startSlot;
-            if (frameCount < firstFrames)
-            {
-                firstFrames = frameCount;
-            }
-
-            Array.Copy(source, startSlot * channels, destination, destFrameOffset * channels, firstFrames * channels);
-            int secondFrames = frameCount - firstFrames;
-            if (0 < secondFrames)
-            {
-                Array.Copy(source, 0, destination, (destFrameOffset + firstFrames) * channels, secondFrames * channels);
-            }
-        }
-
         private void CopyShapedFrames(
-            float[] source,
+            RingSegment segment,
             int readCursor,
             float[] destination,
             int destFrameOffset,
             int frameCount,
-            int sourceChannels,
             int destinationChannels,
             float targetVolume,
             float targetPan
         )
         {
+            float[] source = segment.Samples;
+            int sourceChannels = segment.Channels;
+            int mask = segment.CapacityMask;
+            float alpha = segment.SmoothingAlpha;
             float volume = _currentVolume;
             float pan = _currentPan;
-            float alpha = _smoothingAlpha;
-            int mask = _capacityMask;
 
             for (int frame = 0; frame < frameCount; ++frame)
             {
@@ -516,10 +531,11 @@ namespace WallstopStudios.DxAudio
             while (segment != null && visited < SegmentPoolSize)
             {
                 RingSegment next = Volatile.Read(ref segment.NextSegment);
+                bool hasCut = next != null || Volatile.Read(ref segment.HasCut) != 0;
                 int read = Volatile.Read(ref segment.ReadCursor);
                 int write = Volatile.Read(ref segment.WriteCursor);
                 int frames;
-                if (next != null)
+                if (hasCut)
                 {
                     int toCut = unchecked(segment.CutCursor - read);
                     int toWrite = unchecked(write - read);
@@ -545,15 +561,26 @@ namespace WallstopStudios.DxAudio
         private sealed class RingSegment
         {
             public readonly float[] Samples;
+            public readonly int CapacityFrames;
+            public readonly int CapacityMask;
+            public readonly int Channels;
+            public readonly float SmoothingAlpha;
+            public readonly int Generation;
             public int ReadCursor;
             public int WriteCursor;
             public int CutCursor;
+            public int HasCut;
             public RingSegment NextSegment;
             public int Retired;
 
-            public RingSegment(int sampleCapacity)
+            public RingSegment(int capacityFrames, int channels, float smoothingAlpha, int generation)
             {
-                Samples = new float[sampleCapacity];
+                CapacityFrames = capacityFrames;
+                CapacityMask = capacityFrames - 1;
+                Channels = channels;
+                SmoothingAlpha = smoothingAlpha;
+                Generation = generation;
+                Samples = new float[capacityFrames * channels];
             }
 
             public void ResetForReuse()
@@ -561,6 +588,7 @@ namespace WallstopStudios.DxAudio
                 ReadCursor = 0;
                 WriteCursor = 0;
                 CutCursor = 0;
+                HasCut = 0;
                 NextSegment = null;
                 Retired = 0;
             }

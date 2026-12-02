@@ -268,9 +268,11 @@ namespace WallstopStudios.DxAudio
             if (0 < applied)
             {
                 long beforeChunks = _pump.ChunksPushed;
-                _ = _pump.TryNotifyParameterChanged(_producer, _sink);
-                long delta = _pump.ChunksPushed - beforeChunks;
-                return 0L < delta ? (int)delta : 0;
+                if (_pump.TryNotifyParameterChanged(_producer, _sink))
+                {
+                    long delta = _pump.ChunksPushed - beforeChunks;
+                    return 0L < delta ? (int)delta : 0;
+                }
             }
 
             return _pump.Pump(_producer, _sink);
@@ -338,9 +340,14 @@ namespace WallstopStudios.DxAudio
         private void OnEnable()
         {
             AudioSettings.OnAudioConfigurationChanged += OnAudioConfigurationChanged;
-            if (_playOnEnable && _graph != null && !IsPrepared)
+            if (IsPrepared && !_layout.MatchesDevice())
             {
-                if (TryPrepare(_graph, _seed, long.MaxValue, out _))
+                OnAudioConfigurationChanged(deviceChanged: true);
+            }
+
+            if (_playOnEnable && _graph != null)
+            {
+                if (IsPrepared || TryPrepare(_graph, _seed, _preparedTotalFrames, out _))
                 {
                     _ = StartLive();
                 }

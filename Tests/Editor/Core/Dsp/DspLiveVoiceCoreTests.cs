@@ -246,8 +246,8 @@ namespace WallstopStudios.DxAudio.Tests
             Assert.That(producer.TryPrepare(graph, sampleRate, blockFrames, channels, 42UL, long.MaxValue, out string error), Is.True, error);
 
             DspLiveParameterChannel channel = new(16);
-            Assert.That(channel.TryBind("filter", "frequencyHz", out int cutoffSlot), Is.True);
-            Assert.That(producer.WarmParameter("filter", "frequencyHz"), Is.True);
+            Assert.That(channel.TryBind("filter", "0.frequencyHz", out int cutoffSlot), Is.True);
+            Assert.That(producer.WarmParameter("filter", "0.frequencyHz"), Is.True);
 
             NativeLiveAudioRingSink sink = new();
             Assert.That(sink.TryOpen(sampleRate, channels), Is.True);
@@ -372,12 +372,120 @@ namespace WallstopStudios.DxAudio.Tests
             Assert.That(drained[1].Value, Is.EqualTo(1200f));
             Assert.That(channel.PendingCount, Is.EqualTo(0));
 
-            // After draining, a new distinct key can reuse an idle slot.
-            Assert.That(channel.TryWrite("env", "decaySeconds", 0.5f), Is.True);
-            Assert.That(channel.TryReadNext(out string reusedPath, out string reusedKey, out float reusedValue), Is.True);
-            Assert.That(reusedPath, Is.EqualTo("env"));
-            Assert.That(reusedKey, Is.EqualTo("decaySeconds"));
-            Assert.That(reusedValue, Is.EqualTo(0.5f));
+            // Bound slot identities stay immutable after draining: overflow keys are dropped and never hijack bound slots.
+            Assert.That(channel.TryWrite("env", "decaySeconds", 0.5f), Is.False);
+            Assert.That(channel.DroppedCount, Is.EqualTo(2));
+            Assert.That(channel.TryBind("osc", "frequencyHz", out int oscSlot), Is.True);
+            Assert.That(channel.TryWrite(oscSlot, 880f), Is.True);
+            Assert.That(channel.TryReadNext(out string boundPath, out string boundKey, out float boundValue), Is.True);
+            Assert.That(boundPath, Is.EqualTo("osc"));
+            Assert.That(boundKey, Is.EqualTo("frequencyHz"));
+            Assert.That(boundValue, Is.EqualTo(880f));
+        }
+
+        [Test]
+        public void RingSinkShapesChannelLayoutsHandlesBusyStopLargeKeepAndConcurrentReopen()
+        {
+            // Mono -> stereo upmix and stereo -> 6-channel surround front L/R mapping.
+            NativeLiveAudioRingSink monoSink = new();
+            Assert.That(monoSink.TryOpen(48_000, 1), Is.True);
+            float[] monoIn = new float[64];
+            for (int i = 0; i < 64; ++i)
+            {
+                monoIn[i] = 0.75f;
+            }
+
+            Assert.That(monoSink.TryPush(monoIn, 64, out _), Is.True);
+            float[] stereoOut = new float[64 * 2];
+            Assert.That(monoSink.ReadBlock(stereoOut, 64, 2), Is.EqualTo(64));
+            Assert.That(stereoOut[0], Is.EqualTo(0.75f).Within(1e-5f));
+            Assert.That(stereoOut[1], Is.EqualTo(0.75f).Within(1e-5f));
+
+            NativeLiveAudioRingSink stereoSink = new();
+            Assert.That(stereoSink.TryOpen(48_000, 2), Is.True);
+            float[] stereoIn = new float[64 * 2];
+            for (int i = 0; i < 64; ++i)
+            {
+                stereoIn[i * 2] = 0.25f;
+                stereoIn[(i * 2) + 1] = 0.75f;
+            }
+
+            Assert.That(stereoSink.TryPush(stereoIn, 64, out _), Is.True);
+            float[] surroundOut = new float[64 * 6];
+            Assert.That(stereoSink.ReadBlock(surroundOut, 64, 6), Is.EqualTo(64));
+            Assert.That(surroundOut[0], Is.EqualTo(0.25f).Within(1e-5f));
+            Assert.That(surroundOut[1], Is.EqualTo(0.75f).Within(1e-5f));
+            Assert.That(surroundOut[2], Is.EqualTo(0f));
+            Assert.That(surroundOut[5], Is.EqualTo(0f));
+
+            // Stereo -> mono downmix.
+            Assert.That(stereoSink.TryPush(stereoIn, 64, out _), Is.True);
+            float[] monoOut = new float[64];
+            Assert.That(stereoSink.ReadBlock(monoOut, 64, 1), Is.EqualTo(64));
+            Assert.That(monoOut[0], Is.EqualTo(0.5f).Within(1e-5f));
+
+            // Large keepSeconds must not overflow int and discard buffered frames.
+            Assert.That(stereoSink.TryPush(stereoIn, 64, out _), Is.True);
+            Assert.That(stereoSink.TryFlushAfter(1e9d, out long keptLarge), Is.True);
+            Assert.That(0L < keptLarge, Is.True);
+            Assert.That(stereoSink.BufferedSeconds, Is.GreaterThan(0d));
+
+            // Exhaust all 4 segments with back-to-back flushes, then verify Stop() still silences via HasCut.
+            Assert.That(stereoSink.TryOpen(48_000, 2), Is.True);
+            for (int flush = 0; flush < 3; ++flush)
+            {
+                Assert.That(stereoSink.TryPush(stereoIn, 64, out _), Is.True);
+                Assert.That(stereoSink.TryFlushAfter(0.001d, out _), Is.True);
+            }
+
+            Assert.That(stereoSink.TryPush(stereoIn, 64, out _), Is.True);
+            Assert.That(stereoSink.TryFlushAfter(0.001d, out _), Is.False);
+            stereoSink.Stop();
+            float[] drained = new float[256 * 2];
+            _ = stereoSink.ReadBlock(drained, 256, 2);
+            // After draining the 3 prior kept segments (~48 frames each), the stopped tail segment emits silence.
+            Assert.That(stereoSink.BufferedSeconds, Is.EqualTo(0d));
+
+            // Concurrent Close/TryOpen vs ReadBlock must never throw on the audio thread.
+            int stopFlag = 0;
+            int exceptions = 0;
+            Exception caughtException = null;
+            Thread reader = new Thread(() =>
+            {
+                float[] audioBuf = new float[128 * 2];
+                while (Volatile.Read(ref stopFlag) == 0)
+                {
+                    try
+                    {
+                        _ = stereoSink.ReadBlock(audioBuf, 128, 2);
+                    }
+                    catch (Exception ex)
+                    {
+                        caughtException = ex;
+                        Interlocked.Increment(ref exceptions);
+                    }
+
+                    Thread.Yield();
+                }
+            });
+            reader.Start();
+
+            for (int cycle = 0; cycle < 80; ++cycle)
+            {
+                int ch = (cycle & 1) == 0 ? 2 : 1;
+                Assert.That(stereoSink.TryOpen(48_000, ch, 0.1d + ((cycle & 3) * 0.05d)), Is.True);
+                _ = stereoSink.TryPush(ch == 2 ? stereoIn : monoIn, 64, out _);
+                if ((cycle & 3) == 0)
+                {
+                    stereoSink.Close();
+                }
+
+                Thread.Yield();
+            }
+
+            Volatile.Write(ref stopFlag, 1);
+            reader.Join(TimeSpan.FromSeconds(5));
+            Assert.That(exceptions, Is.EqualTo(0), caughtException != null ? caughtException.ToString() : string.Empty);
         }
 
         [Test]

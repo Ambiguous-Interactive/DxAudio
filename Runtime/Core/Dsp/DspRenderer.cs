@@ -82,6 +82,8 @@ namespace WallstopStudios.DxAudio
         private int _eventIndex;
         private ParameterBaseline[] _baselines = Array.Empty<ParameterBaseline>();
         private int _baselineCount;
+        private ResolvedParameterTarget[] _resolvedTargets = Array.Empty<ResolvedParameterTarget>();
+        private int _resolvedTargetCount;
 
         private static bool TryParseChainKey(string parameterKey, int effectCount, out int effectIndex, out string resolvedKey)
         {
@@ -624,6 +626,18 @@ namespace WallstopStudios.DxAudio
 
         private bool TryResolveAndCaptureTarget(string nodePath, string parameterKey, out int nodeIndex, out int effectIndex, out string resolvedKey)
         {
+            for (int index = 0; index < _resolvedTargetCount; ++index)
+            {
+                ResolvedParameterTarget cached = _resolvedTargets[index];
+                if (string.Equals(cached.NodePath, nodePath, StringComparison.Ordinal) && string.Equals(cached.RawKey, parameterKey, StringComparison.Ordinal))
+                {
+                    nodeIndex = cached.NodeIndex;
+                    effectIndex = cached.EffectIndex;
+                    resolvedKey = cached.ResolvedKey;
+                    return true;
+                }
+            }
+
             if (!_graph.TryFindNode(nodePath, out nodeIndex))
             {
                 effectIndex = -1;
@@ -643,6 +657,7 @@ namespace WallstopStudios.DxAudio
                     return false;
                 }
 
+                CacheResolvedTarget(nodePath, parameterKey, nodeIndex, effectIndex, resolvedKey);
                 return true;
             }
 
@@ -665,6 +680,7 @@ namespace WallstopStudios.DxAudio
                     return false;
                 }
 
+                CacheResolvedTarget(nodePath, parameterKey, nodeIndex, effectIndex, resolvedKey);
                 return true;
             }
 
@@ -672,6 +688,25 @@ namespace WallstopStudios.DxAudio
             effectIndex = -1;
             resolvedKey = string.Empty;
             return false;
+        }
+
+        private void CacheResolvedTarget(string nodePath, string rawKey, int nodeIndex, int effectIndex, string resolvedKey)
+        {
+            if (MaximumParameterBaselines <= _resolvedTargetCount)
+            {
+                return;
+            }
+
+            EnsureResolvedTargetCapacity(_resolvedTargetCount + 1);
+            _resolvedTargets[_resolvedTargetCount] = new ResolvedParameterTarget
+            {
+                NodePath = nodePath,
+                RawKey = rawKey,
+                NodeIndex = nodeIndex,
+                EffectIndex = effectIndex,
+                ResolvedKey = resolvedKey,
+            };
+            ++_resolvedTargetCount;
         }
 
         private bool TrySetNodeParameter(int nodeIndex, int effectIndex, string parameterKey, float value)
@@ -887,6 +922,34 @@ namespace WallstopStudios.DxAudio
             _baselines = grown;
         }
 
+        private void EnsureResolvedTargetCapacity(int required)
+        {
+            int currentLength = _resolvedTargets.Length;
+            if (required <= currentLength)
+            {
+                return;
+            }
+
+            int nextCapacity = currentLength == 0 ? InitialBaselineCapacity : currentLength * 2;
+            if (nextCapacity < required)
+            {
+                nextCapacity = required;
+            }
+
+            if (MaximumParameterBaselines < nextCapacity)
+            {
+                nextCapacity = MaximumParameterBaselines;
+            }
+
+            ResolvedParameterTarget[] grown = new ResolvedParameterTarget[nextCapacity];
+            if (0 < _resolvedTargetCount)
+            {
+                Array.Copy(_resolvedTargets, 0, grown, 0, _resolvedTargetCount);
+            }
+
+            _resolvedTargets = grown;
+        }
+
         private void Invalidate()
         {
             _prepared = false;
@@ -909,6 +972,12 @@ namespace WallstopStudios.DxAudio
             }
 
             _baselineCount = 0;
+            if (0 < _resolvedTargetCount)
+            {
+                Array.Clear(_resolvedTargets, 0, _resolvedTargetCount);
+            }
+
+            _resolvedTargetCount = 0;
         }
 
         private struct ScheduledEvent
@@ -926,6 +995,15 @@ namespace WallstopStudios.DxAudio
             public DspEffect Effect;
             public string ParameterKey;
             public float Value;
+        }
+
+        private struct ResolvedParameterTarget
+        {
+            public string NodePath;
+            public string RawKey;
+            public int NodeIndex;
+            public int EffectIndex;
+            public string ResolvedKey;
         }
     }
 }

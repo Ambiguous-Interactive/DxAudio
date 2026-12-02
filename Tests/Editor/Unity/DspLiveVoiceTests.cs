@@ -145,5 +145,36 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             Assert.That(AudioMeasure.MeasureLevel(block, channels).Peak, Is.EqualTo(0f));
             Assert.That(voice.UnderrunCount, Is.EqualTo(underrunsBeforeStop));
         }
+
+        [Test]
+        public void LiveVoiceReloadsOnAudioConfigurationChangedAndHandlesDisableEnable()
+        {
+            using MadeObjects made = new();
+
+            DspPolyBlepOscillatorAsset oscAsset = made.Track(DspPolyBlepOscillatorAsset.Create(DspWaveform.Saw, 220f, 0.5f, 0.4f));
+            DspGraphNode[] nodes = { DspGraphNode.ForSource("osc", oscAsset), new("out", null) };
+            DspGraphEdge[] edges = { new("osc", "out") };
+            DspGraphAsset graphAsset = made.Track(DspGraphAsset.CreateSourceGraph(nodes, edges, "out"));
+
+            GameObject go = made.Track(new GameObject("LiveVoiceLifecycleTest"));
+            DspLiveVoice voice = go.AddComponent<DspLiveVoice>();
+
+            Assert.That(voice.TryPrepare(graphAsset, 123UL, long.MaxValue, out string error), Is.True, error);
+            Assert.That(voice.StartLive(), Is.True);
+            Assert.That(voice.IsPlaying, Is.True);
+
+            voice.OnAudioConfigurationChanged(deviceChanged: true);
+            Assert.That(voice.IsPrepared, Is.True);
+            Assert.That(voice.IsPlaying, Is.True);
+
+            float[] block = new float[256 * voice.Channels];
+            voice.ProcessBuffer(block, voice.Channels);
+            Assert.That(0.01f < AudioMeasure.MeasureLevel(block, voice.Channels).Peak, Is.True);
+
+            go.SetActive(false);
+            Assert.That(voice.IsPlaying, Is.False);
+            go.SetActive(true);
+            Assert.That(voice.IsPrepared, Is.True);
+        }
     }
 }
