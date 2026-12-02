@@ -8,6 +8,7 @@ All notable changes to this package are documented here. The format follows
 
 ### Added
 
+- Add live native DSP voices (`DspLiveVoice`, `NativeLiveAudioRingSink`, `DspLiveParameterChannel`, and `DspLiveGraphProducer`) streaming render-ahead blocks through `OnAudioFilterRead` with bounded latest-wins parameter control ([#228](https://github.com/Ambiguous-Interactive/DxAudio/issues/228)).
 - Add sample-accurate DSP clock, 16-step sequencer, pitch quantizer, kick/snare/hi-hat drum sources, tail-wrapped loop rendering, and graph loop-length validation ([#225](https://github.com/Ambiguous-Interactive/DxAudio/issues/225)).
 - Add DSP vibes (`DspVibeAsset`, `DspVibeGenerator`, and lofi, atmospheric, and dark factory vibes) for constrained knob randomization with acoustic quality gates and quality-diversity selection ([#222](https://github.com/Ambiguous-Interactive/DxAudio/issues/222)).
 - Add reusable DSP graph modules with exposed knobs, per-instance overrides, cycle- and depth-checked flattening, and measured 64-node / 128-edge graph budgets ([#220](https://github.com/Ambiguous-Interactive/DxAudio/issues/220)).

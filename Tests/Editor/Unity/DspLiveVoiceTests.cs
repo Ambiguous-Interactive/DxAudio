@@ -1,0 +1,149 @@
+namespace WallstopStudios.DxAudio.Tests.Editor
+{
+    using System;
+    using NUnit.Framework;
+    using UnityEngine;
+
+    public sealed class DspLiveVoiceTests
+    {
+        [Test]
+        public void LiveVoiceMatchesOfflineRendererBitForBitFromGraphAsset()
+        {
+            using MadeObjects made = new();
+
+            DspPolyBlepOscillatorAsset oscAsset = made.Track(DspPolyBlepOscillatorAsset.Create(DspWaveform.Saw, 220f, 0.5f, 0.4f));
+            DspGraphNode[] nodes = { DspGraphNode.ForSource("osc", oscAsset), new("out", null) };
+            DspGraphEdge[] edges = { new("osc", "out") };
+            DspGraphAsset graphAsset = made.Track(DspGraphAsset.CreateSourceGraph(nodes, edges, "out"));
+
+            GameObject go = made.Track(new GameObject("LiveVoiceParityTest"));
+            DspLiveVoice voice = go.AddComponent<DspLiveVoice>();
+
+            const ulong seed = 4242UL;
+            const int totalFrames = 4_096;
+            Assert.That(voice.TryPrepare(graphAsset, seed, totalFrames, out string error), Is.True, error);
+            Assert.That(voice.StartLive(), Is.True);
+
+            int sampleRate = voice.SampleRate;
+            int channels = voice.Channels;
+            Assert.That(0 < sampleRate, Is.True);
+            Assert.That(1 <= channels && channels <= 2, Is.True);
+
+            Assert.That(graphAsset.TryCreateGraph(out DspGraph offlineGraph, out int inputNode, out int outputNode, out string buildError), Is.True, buildError);
+            DspRenderer offline = new();
+            Assert.That(offline.TryPrepare(offlineGraph, inputNode, outputNode, sampleRate, 256, channels, seed, totalFrames, out string offlineError), Is.True, offlineError);
+            float[] baked = new float[totalFrames * channels];
+            Assert.That(offline.Render(totalFrames, baked, 0), Is.EqualTo(totalFrames));
+
+            float[] live = new float[totalFrames * channels];
+            const int callbackFrames = 256;
+            float[] block = new float[callbackFrames * channels];
+            int consumed = 0;
+            while (consumed < totalFrames)
+            {
+                _ = voice.Pump();
+                int want = Math.Min(callbackFrames, totalFrames - consumed);
+                if (want == callbackFrames)
+                {
+                    voice.ProcessBuffer(block, channels);
+                    Array.Copy(block, 0, live, consumed * channels, want * channels);
+                }
+                else
+                {
+                    float[] tail = new float[want * channels];
+                    voice.ProcessBuffer(tail, channels);
+                    Array.Copy(tail, 0, live, consumed * channels, want * channels);
+                }
+
+                consumed += want;
+            }
+
+            Assert.That(voice.UnderrunCount, Is.EqualTo(0));
+            int sampleCount = baked.Length;
+            for (int index = 0; index < sampleCount; ++index)
+            {
+                Assert.That(BitConverter.SingleToInt32Bits(live[index]), Is.EqualTo(BitConverter.SingleToInt32Bits(baked[index])));
+            }
+        }
+
+        [Test]
+        public void LiveVoiceAppliesBoundParameterWithinTwoFramesAndAllocatesZeroBytes()
+        {
+            using MadeObjects made = new();
+
+            DspPolyBlepOscillatorAsset oscAsset = made.Track(DspPolyBlepOscillatorAsset.Create(DspWaveform.Saw, 220f, 0.5f, 0.05f));
+            DspGraphNode[] nodes = { DspGraphNode.ForSource("osc", oscAsset), new("out", null) };
+            DspGraphEdge[] edges = { new("osc", "out") };
+            DspGraphAsset graphAsset = made.Track(DspGraphAsset.CreateSourceGraph(nodes, edges, "out"));
+
+            GameObject go = made.Track(new GameObject("LiveVoiceControlTest"));
+            DspLiveVoice voice = go.AddComponent<DspLiveVoice>();
+
+            Assert.That(voice.TryPrepare(graphAsset, 99UL, long.MaxValue, out string error), Is.True, error);
+            Assert.That(voice.TryBindParameter("osc", "gain", out int gainSlot), Is.True);
+            Assert.That(voice.StartLive(), Is.True);
+
+            int sampleRate = voice.SampleRate;
+            int channels = voice.Channels;
+            const int callbackFrames = 256;
+            float[] block = new float[callbackFrames * channels];
+
+            voice.ProcessBuffer(block, channels);
+            Assert.That(AudioMeasure.MeasureLevel(block, channels).Peak, Is.LessThan(0.1f));
+
+            // Push a gain jump and measure latency in frames.
+            Assert.That(voice.TrySetParameter(gainSlot, 0.9f), Is.True);
+            _ = voice.Pump();
+
+            int twoFramesSamples = (int)Math.Floor((2.0d / 60.0d) * sampleRate);
+            int firstChangedFrame = -1;
+            int scannedFrames = 0;
+            while (scannedFrames < sampleRate / 4 && firstChangedFrame < 0)
+            {
+                _ = voice.Pump();
+                voice.ProcessBuffer(block, channels);
+                for (int frame = 0; frame < callbackFrames; ++frame)
+                {
+                    if (0.5f < Math.Abs(block[frame * channels]))
+                    {
+                        firstChangedFrame = scannedFrames + frame;
+                        break;
+                    }
+                }
+
+                scannedFrames += callbackFrames;
+            }
+
+            Assert.That(firstChangedFrame, Is.GreaterThanOrEqualTo(0));
+            Assert.That(firstChangedFrame, Is.LessThanOrEqualTo(twoFramesSamples));
+
+            // Warmed steady-state allocation check: 0 GC.Alloc events across parameter write, Pump, and ProcessBuffer.
+            int step = 0;
+            Action runOne = () =>
+            {
+                if ((step & 7) == 0)
+                {
+                    _ = voice.TrySetParameter(gainSlot, 0.4f + ((step & 15) * 0.03f));
+                }
+
+                _ = voice.Pump();
+                voice.ProcessBuffer(block, channels);
+                ++step;
+            };
+            for (int i = 0; i < 32; ++i)
+            {
+                runOne();
+            }
+
+            long allocationEvents = AllocationTests.AllocationEvents(runOne, 128);
+            Assert.That(allocationEvents, Is.EqualTo(0L));
+
+            // StopLive outputs silence without incrementing UnderrunCount.
+            int underrunsBeforeStop = voice.UnderrunCount;
+            voice.StopLive();
+            voice.ProcessBuffer(block, channels);
+            Assert.That(AudioMeasure.MeasureLevel(block, channels).Peak, Is.EqualTo(0f));
+            Assert.That(voice.UnderrunCount, Is.EqualTo(underrunsBeforeStop));
+        }
+    }
+}

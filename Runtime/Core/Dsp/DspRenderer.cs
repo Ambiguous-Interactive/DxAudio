@@ -296,6 +296,46 @@ namespace WallstopStudios.DxAudio
             return TryScheduleParameter(parameterEvent.Frame, parameterEvent.NodePath, parameterEvent.ParameterKey, parameterEvent.Value);
         }
 
+        /// <summary>
+        /// Pre-captures the baseline state for <paramref name="nodePath"/> and <paramref name="parameterKey"/> so
+        /// subsequent live calls to <see cref="TryApplyParameterNow"/> allocate nothing.
+        /// </summary>
+        public bool TryWarmParameter(string nodePath, string parameterKey)
+        {
+            if (!IsPrepared || string.IsNullOrWhiteSpace(nodePath) || string.IsNullOrWhiteSpace(parameterKey))
+            {
+                return false;
+            }
+
+            return TryResolveAndCaptureTarget(nodePath, parameterKey, out _, out _, out _);
+        }
+
+        /// <summary>
+        /// Immediately applies <paramref name="value"/> to <paramref name="nodePath"/> / <paramref name="parameterKey"/>
+        /// without appending to the scheduled event timeline, keeping long-running live voices bounded and
+        /// allocation-free once warmed via <see cref="TryWarmParameter"/>.
+        /// </summary>
+        public bool TryApplyParameterNow(string nodePath, string parameterKey, float value)
+        {
+            if (!IsPrepared || !AudioMath.IsFinite(value) || string.IsNullOrWhiteSpace(nodePath) || string.IsNullOrWhiteSpace(parameterKey))
+            {
+                return false;
+            }
+
+            if (!TryResolveAndCaptureTarget(nodePath, parameterKey, out int nodeIndex, out int effectIndex, out string resolvedKey))
+            {
+                return false;
+            }
+
+            if (!TrySetNodeParameter(nodeIndex, effectIndex, resolvedKey, value))
+            {
+                return false;
+            }
+
+            ++AppliedEventCount;
+            return true;
+        }
+
         /// <summary>Schedules a sample-accurate parameter update at <paramref name="frame"/>.</summary>
         /// <remarks>
         /// Out-of-order schedules are sorted by <paramref name="frame"/> while preserving insertion order for events on
@@ -317,44 +357,7 @@ namespace WallstopStudios.DxAudio
                 return false;
             }
 
-            if (!_graph.TryFindNode(nodePath, out int nodeIndex))
-            {
-                return false;
-            }
-
-            int effectIndex = -1;
-            string resolvedKey = parameterKey;
-            if (_graph.TryGetSource(nodeIndex, out DspSource source))
-            {
-                if (!source.SupportsParameter(resolvedKey))
-                {
-                    return false;
-                }
-
-                if (!TryCaptureSourceBaseline(source, resolvedKey))
-                {
-                    return false;
-                }
-            }
-            else if (_graph.TryGetChain(nodeIndex, out DspChain chain))
-            {
-                if (!TryParseChainKey(parameterKey, chain.Count, out effectIndex, out resolvedKey))
-                {
-                    return false;
-                }
-
-                bool supported = 0 <= effectIndex ? chain.SupportsParameter(effectIndex, resolvedKey) : chain.SupportsParameter(resolvedKey);
-                if (!supported)
-                {
-                    return false;
-                }
-
-                if (!TryCaptureChainBaselines(chain, effectIndex, resolvedKey))
-                {
-                    return false;
-                }
-            }
-            else
+            if (!TryResolveAndCaptureTarget(nodePath, parameterKey, out int nodeIndex, out int effectIndex, out string resolvedKey))
             {
                 return false;
             }
@@ -617,6 +620,58 @@ namespace WallstopStudios.DxAudio
                     ++AppliedEventCount;
                 }
             }
+        }
+
+        private bool TryResolveAndCaptureTarget(string nodePath, string parameterKey, out int nodeIndex, out int effectIndex, out string resolvedKey)
+        {
+            if (!_graph.TryFindNode(nodePath, out nodeIndex))
+            {
+                effectIndex = -1;
+                resolvedKey = string.Empty;
+                return false;
+            }
+
+            effectIndex = -1;
+            resolvedKey = parameterKey;
+            if (_graph.TryGetSource(nodeIndex, out DspSource source))
+            {
+                if (!source.SupportsParameter(resolvedKey) || !TryCaptureSourceBaseline(source, resolvedKey))
+                {
+                    nodeIndex = -1;
+                    effectIndex = -1;
+                    resolvedKey = string.Empty;
+                    return false;
+                }
+
+                return true;
+            }
+
+            if (_graph.TryGetChain(nodeIndex, out DspChain chain))
+            {
+                if (!TryParseChainKey(parameterKey, chain.Count, out effectIndex, out resolvedKey))
+                {
+                    nodeIndex = -1;
+                    effectIndex = -1;
+                    resolvedKey = string.Empty;
+                    return false;
+                }
+
+                bool supported = 0 <= effectIndex ? chain.SupportsParameter(effectIndex, resolvedKey) : chain.SupportsParameter(resolvedKey);
+                if (!supported || !TryCaptureChainBaselines(chain, effectIndex, resolvedKey))
+                {
+                    nodeIndex = -1;
+                    effectIndex = -1;
+                    resolvedKey = string.Empty;
+                    return false;
+                }
+
+                return true;
+            }
+
+            nodeIndex = -1;
+            effectIndex = -1;
+            resolvedKey = string.Empty;
+            return false;
         }
 
         private bool TrySetNodeParameter(int nodeIndex, int effectIndex, string parameterKey, float value)

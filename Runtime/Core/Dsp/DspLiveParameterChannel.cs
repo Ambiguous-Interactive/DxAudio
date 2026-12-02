@@ -1,0 +1,249 @@
+namespace WallstopStudios.DxAudio
+{
+    using System;
+    using System.Threading;
+
+    /// <summary>
+    /// Bounded, latest-wins parameter event channel for live synthesis voices (PLAN W2).
+    /// </summary>
+    /// <remarks>
+    /// Pre-allocates a fixed number of slots at construction so runtime <see cref="TryWrite(int, float)"/>,
+    /// <see cref="TryWrite(string, string, float)"/>, and <see cref="TryReadNext"/> allocate zero bytes and never take
+    /// a lock. Multiple writes to the same <c>(nodePath, parameterKey)</c> before draining overwrite the slot's target
+    /// value in place (latest-wins). Overflow beyond <see cref="Capacity"/> is refused and counted in
+    /// <see cref="DroppedCount"/>.
+    /// </remarks>
+    public sealed class DspLiveParameterChannel
+    {
+        /// <summary>Default slot capacity when constructing a channel without an explicit bound.</summary>
+        public const int DefaultCapacity = 64;
+
+        /// <summary>Minimum accepted slot capacity.</summary>
+        public const int MinimumCapacity = 1;
+
+        /// <summary>Maximum accepted slot capacity.</summary>
+        public const int MaximumCapacity = 256;
+
+        /// <summary>Fixed upper bound on distinct parameters tracked simultaneously.</summary>
+        public int Capacity { get; }
+
+        /// <summary>Number of slots currently carrying an unread parameter target.</summary>
+        public int PendingCount
+        {
+            get
+            {
+                int pending = 0;
+                int limit = Volatile.Read(ref _boundCount);
+                for (int index = 0; index < limit; ++index)
+                {
+                    if (Volatile.Read(ref _dirty[index]) != 0)
+                    {
+                        ++pending;
+                    }
+                }
+
+                return pending;
+            }
+        }
+
+        /// <summary>Total writes that overwrote an already-pending value for the same parameter.</summary>
+        public int CoalescedCount => Volatile.Read(ref _coalescedCount);
+
+        /// <summary>Total distinct parameter writes refused because every slot was already pending.</summary>
+        public int DroppedCount => Volatile.Read(ref _droppedCount);
+
+        private readonly string[] _nodePaths;
+        private readonly string[] _parameterKeys;
+        private readonly float[] _values;
+        private readonly int[] _dirty;
+        private int _boundCount;
+        private int _readCursor;
+        private int _coalescedCount;
+        private int _droppedCount;
+
+        /// <summary>Creates a bounded latest-wins channel with <paramref name="capacity"/> pre-allocated slots.</summary>
+        public DspLiveParameterChannel(int capacity = DefaultCapacity)
+        {
+            int clamped = capacity;
+            if (clamped < MinimumCapacity)
+            {
+                clamped = MinimumCapacity;
+            }
+            else if (MaximumCapacity < clamped)
+            {
+                clamped = MaximumCapacity;
+            }
+
+            Capacity = clamped;
+            _nodePaths = new string[clamped];
+            _parameterKeys = new string[clamped];
+            _values = new float[clamped];
+            _dirty = new int[clamped];
+        }
+
+        /// <summary>
+        /// Binds <paramref name="nodePath"/> and <paramref name="parameterKey"/> to a fixed slot index for O(1),
+        /// zero-string-compare updates via <see cref="TryWrite(int, float)"/>.
+        /// </summary>
+        public bool TryBind(string nodePath, string parameterKey, out int slotIndex)
+        {
+            if (string.IsNullOrWhiteSpace(nodePath) || string.IsNullOrWhiteSpace(parameterKey))
+            {
+                slotIndex = -1;
+                return false;
+            }
+
+            int bound = _boundCount;
+            for (int index = 0; index < bound; ++index)
+            {
+                if (string.Equals(_nodePaths[index], nodePath, StringComparison.Ordinal) && string.Equals(_parameterKeys[index], parameterKey, StringComparison.Ordinal))
+                {
+                    slotIndex = index;
+                    return true;
+                }
+            }
+
+            if (Capacity <= bound)
+            {
+                slotIndex = -1;
+                return false;
+            }
+
+            _nodePaths[bound] = nodePath;
+            _parameterKeys[bound] = parameterKey;
+            _values[bound] = 0f;
+            Volatile.Write(ref _dirty[bound], 0);
+            Volatile.Write(ref _boundCount, bound + 1);
+            slotIndex = bound;
+            return true;
+        }
+
+        /// <summary>Publishes <paramref name="value"/> to a pre-bound <paramref name="slotIndex"/> (latest-wins).</summary>
+        public bool TryWrite(int slotIndex, float value)
+        {
+            if (slotIndex < 0 || Volatile.Read(ref _boundCount) <= slotIndex || !AudioMath.IsFinite(value))
+            {
+                return false;
+            }
+
+            Volatile.Write(ref _values[slotIndex], value);
+            if (Interlocked.Exchange(ref _dirty[slotIndex], 1) != 0)
+            {
+                Interlocked.Increment(ref _coalescedCount);
+            }
+
+            return true;
+        }
+
+        /// <summary>
+        /// Publishes <paramref name="value"/> for <paramref name="nodePath"/> and <paramref name="parameterKey"/>.
+        /// Coalesces in place when already bound; reuses an idle slot if full; drops and counts when every slot is busy.
+        /// </summary>
+        public bool TryWrite(string nodePath, string parameterKey, float value)
+        {
+            if (string.IsNullOrWhiteSpace(nodePath) || string.IsNullOrWhiteSpace(parameterKey) || !AudioMath.IsFinite(value))
+            {
+                return false;
+            }
+
+            int bound = _boundCount;
+            int idleSlot = -1;
+            for (int index = 0; index < bound; ++index)
+            {
+                if (string.Equals(_nodePaths[index], nodePath, StringComparison.Ordinal) && string.Equals(_parameterKeys[index], parameterKey, StringComparison.Ordinal))
+                {
+                    Volatile.Write(ref _values[index], value);
+                    if (Interlocked.Exchange(ref _dirty[index], 1) != 0)
+                    {
+                        Interlocked.Increment(ref _coalescedCount);
+                    }
+
+                    return true;
+                }
+
+                if (idleSlot < 0 && Volatile.Read(ref _dirty[index]) == 0)
+                {
+                    idleSlot = index;
+                }
+            }
+
+            if (bound < Capacity)
+            {
+                _nodePaths[bound] = nodePath;
+                _parameterKeys[bound] = parameterKey;
+                Volatile.Write(ref _values[bound], value);
+                Volatile.Write(ref _dirty[bound], 1);
+                Volatile.Write(ref _boundCount, bound + 1);
+                return true;
+            }
+
+            if (0 <= idleSlot)
+            {
+                _nodePaths[idleSlot] = nodePath;
+                _parameterKeys[idleSlot] = parameterKey;
+                Volatile.Write(ref _values[idleSlot], value);
+                Volatile.Write(ref _dirty[idleSlot], 1);
+                return true;
+            }
+
+            Interlocked.Increment(ref _droppedCount);
+            return false;
+        }
+
+        /// <summary>Consumes the next pending parameter target, if any, without allocating.</summary>
+        public bool TryReadNext(out string nodePath, out string parameterKey, out float value)
+        {
+            int bound = Volatile.Read(ref _boundCount);
+            if (bound <= 0)
+            {
+                nodePath = string.Empty;
+                parameterKey = string.Empty;
+                value = 0f;
+                return false;
+            }
+
+            int start = _readCursor;
+            if (bound <= start)
+            {
+                start = 0;
+            }
+
+            for (int offset = 0; offset < bound; ++offset)
+            {
+                int index = start + offset;
+                if (bound <= index)
+                {
+                    index -= bound;
+                }
+
+                if (Interlocked.Exchange(ref _dirty[index], 0) != 0)
+                {
+                    nodePath = _nodePaths[index];
+                    parameterKey = _parameterKeys[index];
+                    value = Volatile.Read(ref _values[index]);
+                    _readCursor = index + 1 < bound ? index + 1 : 0;
+                    return true;
+                }
+            }
+
+            nodePath = string.Empty;
+            parameterKey = string.Empty;
+            value = 0f;
+            return false;
+        }
+
+        /// <summary>Clears all pending flags and resets diagnostic counters without releasing bound slots.</summary>
+        public void ClearPending()
+        {
+            int bound = Volatile.Read(ref _boundCount);
+            for (int index = 0; index < bound; ++index)
+            {
+                Volatile.Write(ref _dirty[index], 0);
+            }
+
+            _readCursor = 0;
+            Volatile.Write(ref _coalescedCount, 0);
+            Volatile.Write(ref _droppedCount, 0);
+        }
+    }
+}

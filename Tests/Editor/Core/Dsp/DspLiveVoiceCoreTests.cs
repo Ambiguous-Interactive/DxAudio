@@ -1,0 +1,498 @@
+namespace WallstopStudios.DxAudio.Tests
+{
+    using System;
+    using System.Collections.Generic;
+    using System.Threading;
+    using NUnit.Framework;
+
+    public sealed class DspLiveVoiceCoreTests
+    {
+        public static IEnumerable<TestCaseData> CallbackBlockSizes()
+        {
+            yield return new TestCaseData(128).SetName("Callback128FramesMatchesOfflineBitForBit");
+            yield return new TestCaseData(256).SetName("Callback256FramesMatchesOfflineBitForBit");
+            yield return new TestCaseData(512).SetName("Callback512FramesMatchesOfflineBitForBit");
+            yield return new TestCaseData(1024).SetName("Callback1024FramesMatchesOfflineBitForBit");
+        }
+
+        private static DspGraph BuildOscFilterGraph()
+        {
+            DspGraph graph = new();
+            DspPolyBlepOscillator osc = new();
+            osc.Waveform = DspWaveform.Saw;
+            osc.FrequencyHz = 180f;
+            osc.Gain = 0.4f;
+
+            DspFilter filter = new();
+            filter.Mode = DspFilterMode.LowPass;
+            filter.FrequencyHz = 1_800f;
+            filter.Quality = 1.1f;
+
+            DspChain chain = new();
+            chain.Add(filter);
+
+            Assert.That(graph.TryAddSource(osc, "osc", out int oscNode), Is.True);
+            Assert.That(graph.TryAddNode(chain, "filter", out int filterNode), Is.True);
+            Assert.That(graph.TryAddEdge(oscNode, filterNode), Is.True);
+            Assert.That(graph.TryPrepare(48_000, 512, 2, -1, filterNode, out string error), Is.True, error);
+            return graph;
+        }
+
+        private static float[] RenderLiveNoise(int sampleRate, int channels, int totalFrames, ulong seed)
+        {
+            DspGraph graph = new();
+            DspNoise noise = new();
+            noise.Color = DspNoiseColor.Pink;
+            noise.Gain = 0.5f;
+            Assert.That(graph.TryAddSource(noise, "noise", out int node), Is.True);
+            Assert.That(graph.TryPrepare(sampleRate, 256, channels, -1, node, out string error), Is.True, error);
+
+            DspLiveGraphProducer producer = new();
+            Assert.That(producer.TryPrepare(graph, sampleRate, 256, channels, seed, totalFrames, out string prodError), Is.True, prodError);
+
+            NativeLiveAudioRingSink sink = new();
+            Assert.That(sink.TryOpen(sampleRate, channels), Is.True);
+
+            LiveAudioPump pump = new();
+            Assert.That(pump.TryPrepare(sampleRate, channels, 256, 0.080d), Is.True);
+
+            float[] output = new float[totalFrames * channels];
+            float[] block = new float[256 * channels];
+            int cursor = 0;
+            while (cursor < totalFrames)
+            {
+                _ = pump.Pump(producer, sink, () => 0d);
+                int want = Math.Min(256, totalFrames - cursor);
+                _ = sink.ReadBlock(block, want, channels);
+                Array.Copy(block, 0, output, cursor * channels, want * channels);
+                cursor += want;
+            }
+
+            return output;
+        }
+
+        [TestCaseSource(nameof(CallbackBlockSizes))]
+        public void BakeEqualsLiveBitIdenticalAcrossCallbackBlockSizes(int callbackFrames)
+        {
+            const int sampleRate = 48_000;
+            const int channels = 2;
+            const int totalFrames = 9_600;
+            const ulong seed = 0x51A2_BEEF_9901UL;
+
+            DspGraph offlineGraph = BuildOscFilterGraph();
+            DspRenderer offline = new();
+            Assert.That(offline.TryPrepare(offlineGraph, sampleRate, 256, channels, seed, totalFrames, out string offlineError), Is.True, offlineError);
+            float[] baked = new float[totalFrames * channels];
+            int bakedFrames = offline.Render(totalFrames, baked, 0);
+            Assert.That(bakedFrames, Is.EqualTo(totalFrames));
+
+            DspGraph liveGraph = BuildOscFilterGraph();
+            DspLiveGraphProducer producer = new();
+            Assert.That(producer.TryPrepare(liveGraph, sampleRate, LiveAudioPump.DefaultChunkFrames, channels, seed, totalFrames, out string liveError), Is.True, liveError);
+
+            NativeLiveAudioRingSink sink = new();
+            Assert.That(sink.TryOpen(sampleRate, channels), Is.True);
+
+            LiveAudioPump pump = new();
+            Assert.That(pump.TryPrepare(sampleRate, channels, LiveAudioPump.DefaultChunkFrames, LiveAudioPump.DefaultTargetLeadSeconds), Is.True);
+
+            float[] live = new float[totalFrames * channels];
+            float[] callbackBuffer = new float[callbackFrames * channels];
+            int consumedFrames = 0;
+
+            while (consumedFrames < totalFrames)
+            {
+                _ = pump.Pump(producer, sink, () => 0d);
+                int readFrames = Math.Min(callbackFrames, totalFrames - consumedFrames);
+                int got = sink.ReadBlock(callbackBuffer, readFrames, channels);
+                Assert.That(got, Is.EqualTo(readFrames));
+                Array.Copy(callbackBuffer, 0, live, consumedFrames * channels, readFrames * channels);
+                consumedFrames += readFrames;
+            }
+
+            Assert.That(sink.UnderrunCount, Is.EqualTo(0));
+            int sampleCount = baked.Length;
+            for (int index = 0; index < sampleCount; ++index)
+            {
+                int bakedBits = BitConverter.SingleToInt32Bits(baked[index]);
+                int liveBits = BitConverter.SingleToInt32Bits(live[index]);
+                Assert.That(liveBits, Is.EqualTo(bakedBits), $"Mismatch at sample {index}: baked={baked[index]} live={live[index]}");
+            }
+        }
+
+        [Test]
+        public void SameSeedProducesIdenticalLiveOutputAndDifferentSeedsDiverge()
+        {
+            const int sampleRate = 48_000;
+            const int channels = 1;
+            const int totalFrames = 4_096;
+
+            float[] first = RenderLiveNoise(sampleRate, channels, totalFrames, seed: 12345UL);
+            float[] second = RenderLiveNoise(sampleRate, channels, totalFrames, seed: 12345UL);
+            float[] different = RenderLiveNoise(sampleRate, channels, totalFrames, seed: 99999UL);
+
+            int sampleCount = first.Length;
+            for (int index = 0; index < sampleCount; ++index)
+            {
+                Assert.That(BitConverter.SingleToInt32Bits(second[index]), Is.EqualTo(BitConverter.SingleToInt32Bits(first[index])));
+            }
+
+            bool diverged = false;
+            for (int index = 0; index < sampleCount; ++index)
+            {
+                if (BitConverter.SingleToInt32Bits(different[index]) != BitConverter.SingleToInt32Bits(first[index]))
+                {
+                    diverged = true;
+                    break;
+                }
+            }
+
+            Assert.That(diverged, Is.True);
+        }
+
+        [Test]
+        public void LiveParameterChangeReachesOutputWithinTwoSixtyFpsFrames()
+        {
+            const int sampleRate = 48_000;
+            const int channels = 1;
+            const int blockFrames = 256;
+            const double twoFramesSeconds = 2.0d / 60.0d;
+            int twoFramesSamples = (int)Math.Floor(twoFramesSeconds * sampleRate);
+
+            DspGraph graph = new();
+            DspPolyBlepOscillator osc = new();
+            osc.Waveform = DspWaveform.Saw;
+            osc.FrequencyHz = 220f;
+            osc.Gain = 0.05f;
+            Assert.That(graph.TryAddSource(osc, "osc", out int oscNode), Is.True);
+            Assert.That(graph.TryPrepare(sampleRate, LiveAudioPump.DefaultChunkFrames, channels, -1, oscNode, out string graphError), Is.True, graphError);
+
+            DspLiveGraphProducer producer = new();
+            Assert.That(producer.TryPrepare(graph, sampleRate, blockFrames, channels, 77UL, long.MaxValue, out string prodError), Is.True, prodError);
+
+            DspLiveParameterChannel channel = new(16);
+            Assert.That(channel.TryBind("osc", "gain", out int gainSlot), Is.True);
+            Assert.That(producer.WarmParameter("osc", "gain"), Is.True);
+
+            NativeLiveAudioRingSink sink = new();
+            Assert.That(sink.TryOpen(sampleRate, channels), Is.True);
+
+            LiveAudioPump pump = new();
+            Assert.That(
+                pump.TryPrepare(
+                    sampleRate,
+                    channels,
+                    chunkFrames: blockFrames,
+                    targetLeadSeconds: 0.100d,
+                    frameBudgetMilliseconds: 4.0d,
+                    flushKeepSeconds: LiveAudioPump.DefaultFlushKeepSeconds
+                ),
+                Is.True
+            );
+
+            // Prime steady-state lead (~100 ms buffered ahead).
+            _ = pump.Pump(producer, sink, () => 0d);
+            float[] block = new float[blockFrames];
+            _ = sink.ReadBlock(block, blockFrames, channels);
+            Assert.That(AudioMeasure.MeasureLevel(block, channels).Peak, Is.LessThan(0.1f));
+
+            // Push multiple rapid updates in one frame: latest-wins should apply 0.9f.
+            Assert.That(channel.TryWrite(gainSlot, 0.2f), Is.True);
+            Assert.That(channel.TryWrite(gainSlot, 0.5f), Is.True);
+            Assert.That(channel.TryWrite(gainSlot, 0.9f), Is.True);
+            Assert.That(channel.CoalescedCount, Is.EqualTo(2));
+
+            int applied = producer.DrainParameters(channel);
+            Assert.That(applied, Is.EqualTo(1));
+            Assert.That(pump.TryNotifyParameterChanged(producer, sink, () => 0d), Is.True);
+
+            // Measure exact sample offset until the new gain (> 0.5) appears in the audio callback.
+            int firstChangedSample = -1;
+            int scannedFrames = 0;
+            while (scannedFrames < sampleRate / 4 && firstChangedSample < 0)
+            {
+                _ = pump.Pump(producer, sink, () => 0d);
+                _ = sink.ReadBlock(block, blockFrames, channels);
+                for (int i = 0; i < blockFrames; ++i)
+                {
+                    if (0.5f < Math.Abs(block[i]))
+                    {
+                        firstChangedSample = scannedFrames + i;
+                        break;
+                    }
+                }
+
+                scannedFrames += blockFrames;
+            }
+
+            Assert.That(firstChangedSample, Is.GreaterThanOrEqualTo(0), "Parameter change was never observed in live output.");
+            Assert.That(
+                firstChangedSample,
+                Is.LessThanOrEqualTo(twoFramesSamples),
+                $"Parameter latency {firstChangedSample} frames ({1000.0 * firstChangedSample / sampleRate:F2} ms) exceeded 2-frame budget ({twoFramesSamples} frames)."
+            );
+            Assert.That(sink.UnderrunCount, Is.EqualTo(0));
+        }
+
+        [Test]
+        public void WarmedLiveAudioPathAllocatesZeroBytesAcrossPumpControlAndCallback()
+        {
+            const int sampleRate = 48_000;
+            const int channels = 2;
+            const int blockFrames = 256;
+
+            DspGraph graph = BuildOscFilterGraph();
+            DspLiveGraphProducer producer = new();
+            Assert.That(producer.TryPrepare(graph, sampleRate, blockFrames, channels, 42UL, long.MaxValue, out string error), Is.True, error);
+
+            DspLiveParameterChannel channel = new(16);
+            Assert.That(channel.TryBind("filter", "frequencyHz", out int cutoffSlot), Is.True);
+            Assert.That(producer.WarmParameter("filter", "frequencyHz"), Is.True);
+
+            NativeLiveAudioRingSink sink = new();
+            Assert.That(sink.TryOpen(sampleRate, channels), Is.True);
+
+            LiveAudioPump pump = new();
+            Assert.That(pump.TryPrepare(sampleRate, channels, blockFrames, LiveAudioPump.DefaultTargetLeadSeconds), Is.True);
+
+            float[] callbackBuffer = new float[blockFrames * channels];
+
+            // Warm up all paths using the public zero-delegate overloads.
+            for (int i = 0; i < 64; ++i)
+            {
+                if ((i & 7) == 0)
+                {
+                    _ = channel.TryWrite(cutoffSlot, 1_000f + (i * 10f));
+                    if (0 < producer.DrainParameters(channel))
+                    {
+                        _ = pump.TryNotifyParameterChanged(producer, sink);
+                    }
+                }
+                else
+                {
+                    _ = pump.Pump(producer, sink);
+                }
+
+                _ = sink.ReadBlock(callbackBuffer, blockFrames, channels);
+            }
+
+#if !UNITY_5_3_OR_NEWER
+            _ = GC.GetAllocatedBytesForCurrentThread();
+            long writeAlloc = 0L;
+            long drainAlloc = 0L;
+            long notifyAlloc = 0L;
+            long pumpAlloc = 0L;
+            long readAlloc = 0L;
+#endif
+            for (int i = 0; i < 256; ++i)
+            {
+                if ((i & 7) == 0)
+                {
+#if !UNITY_5_3_OR_NEWER
+                    long t0 = GC.GetAllocatedBytesForCurrentThread();
+#endif
+                    _ = channel.TryWrite(cutoffSlot, 900f + ((i & 31) * 50f));
+#if !UNITY_5_3_OR_NEWER
+                    long t1 = GC.GetAllocatedBytesForCurrentThread();
+#endif
+                    int drained = producer.DrainParameters(channel);
+#if !UNITY_5_3_OR_NEWER
+                    long t2 = GC.GetAllocatedBytesForCurrentThread();
+#endif
+                    if (0 < drained)
+                    {
+                        _ = pump.TryNotifyParameterChanged(producer, sink);
+                    }
+#if !UNITY_5_3_OR_NEWER
+                    long t3 = GC.GetAllocatedBytesForCurrentThread();
+                    writeAlloc += t1 - t0;
+                    drainAlloc += t2 - t1;
+                    notifyAlloc += t3 - t2;
+#endif
+                }
+                else
+                {
+#if !UNITY_5_3_OR_NEWER
+                    long t0 = GC.GetAllocatedBytesForCurrentThread();
+#endif
+                    _ = pump.Pump(producer, sink);
+#if !UNITY_5_3_OR_NEWER
+                    pumpAlloc += GC.GetAllocatedBytesForCurrentThread() - t0;
+#endif
+                }
+
+#if !UNITY_5_3_OR_NEWER
+                long r0 = GC.GetAllocatedBytesForCurrentThread();
+#endif
+                _ = sink.ReadBlock(callbackBuffer, blockFrames, channels);
+#if !UNITY_5_3_OR_NEWER
+                readAlloc += GC.GetAllocatedBytesForCurrentThread() - r0;
+#endif
+            }
+
+#if !UNITY_5_3_OR_NEWER
+            long allocated = writeAlloc + drainAlloc + notifyAlloc + pumpAlloc + readAlloc;
+            Assert.That(allocated, Is.EqualTo(0L), $"Allocations: write={writeAlloc}, drain={drainAlloc}, notify={notifyAlloc}, pump={pumpAlloc}, read={readAlloc}");
+#endif
+            Assert.That(sink.UnderrunCount, Is.EqualTo(0));
+        }
+
+        [Test]
+        public void BoundedLatestWinsChannelCoalescesDuplicatesAndDropsOverflow()
+        {
+            DspLiveParameterChannel channel = new(capacity: 2);
+            Assert.That(channel.Capacity, Is.EqualTo(2));
+
+            Assert.That(channel.TryWrite("osc", "frequencyHz", 220f), Is.True);
+            Assert.That(channel.TryWrite("osc", "frequencyHz", 440f), Is.True);
+            Assert.That(channel.TryWrite("filter", "frequencyHz", 1200f), Is.True);
+            Assert.That(channel.TryWrite("env", "decaySeconds", 0.5f), Is.False);
+            Assert.That(channel.DroppedCount, Is.EqualTo(1));
+            Assert.That(channel.CoalescedCount, Is.EqualTo(1));
+            Assert.That(channel.PendingCount, Is.EqualTo(2));
+
+            // Invalid inputs are refused without incrementing dropped count.
+            Assert.That(channel.TryWrite("", "frequencyHz", 100f), Is.False);
+            Assert.That(channel.TryWrite("osc", " ", 100f), Is.False);
+            Assert.That(channel.TryWrite("osc", "frequencyHz", float.NaN), Is.False);
+            Assert.That(channel.TryWrite("osc", "frequencyHz", float.PositiveInfinity), Is.False);
+
+            List<(string Path, string Key, float Value)> drained = new();
+            while (channel.TryReadNext(out string path, out string key, out float value))
+            {
+                drained.Add((path, key, value));
+            }
+
+            Assert.That(drained.Count, Is.EqualTo(2));
+            Assert.That(drained[0].Path, Is.EqualTo("osc"));
+            Assert.That(drained[0].Key, Is.EqualTo("frequencyHz"));
+            Assert.That(drained[0].Value, Is.EqualTo(440f));
+            Assert.That(drained[1].Path, Is.EqualTo("filter"));
+            Assert.That(drained[1].Key, Is.EqualTo("frequencyHz"));
+            Assert.That(drained[1].Value, Is.EqualTo(1200f));
+            Assert.That(channel.PendingCount, Is.EqualTo(0));
+
+            // After draining, a new distinct key can reuse an idle slot.
+            Assert.That(channel.TryWrite("env", "decaySeconds", 0.5f), Is.True);
+            Assert.That(channel.TryReadNext(out string reusedPath, out string reusedKey, out float reusedValue), Is.True);
+            Assert.That(reusedPath, Is.EqualTo("env"));
+            Assert.That(reusedKey, Is.EqualTo("decaySeconds"));
+            Assert.That(reusedValue, Is.EqualTo(0.5f));
+        }
+
+        [Test]
+        public void RingSinkHandlesUnderrunStopVolumePanAndConcurrentThreadsWithoutCorruptSamples()
+        {
+            NativeLiveAudioRingSink sink = new();
+            Assert.That(sink.TryOpen(0, 2), Is.False);
+            Assert.That(sink.TryOpen(48_000, 0), Is.False);
+            Assert.That(sink.TryOpen(48_000, 3), Is.False);
+            Assert.That(sink.TryOpen(48_000, 2), Is.True);
+
+            // Underrun zero-fills destination and increments UnderrunCount.
+            float[] outBlock = new float[256 * 2];
+            int outLength = outBlock.Length;
+            for (int i = 0; i < outLength; ++i)
+            {
+                outBlock[i] = 99f;
+            }
+
+            int read = sink.ReadBlock(outBlock, 256, 2);
+            Assert.That(read, Is.EqualTo(0));
+            Assert.That(sink.UnderrunCount, Is.EqualTo(1));
+            Assert.That(AudioMeasure.MeasureLevel(outBlock, 2).Peak, Is.EqualTo(0f));
+
+            // Volume and pan apply cleanly.
+            Assert.That(sink.TrySetVolume(0.5f), Is.True);
+            Assert.That(sink.TrySetPan(-1f), Is.True);
+            float[] ones = new float[512 * 2];
+            int onesLength = ones.Length;
+            for (int i = 0; i < onesLength; ++i)
+            {
+                ones[i] = 1f;
+            }
+
+            Assert.That(sink.TryPush(ones, 512, out double buffered), Is.True);
+            Assert.That(buffered, Is.GreaterThan(0d));
+            Assert.That(sink.TryPush(ones, 512, out _), Is.True);
+            Assert.That(sink.TryPush(ones, 512, out _), Is.True);
+            for (int blockIndex = 0; blockIndex < 6; ++blockIndex)
+            {
+                _ = sink.ReadBlock(outBlock, 256, 2);
+            }
+
+            // Hard left pan with volume 0.5: after 1,536 frames (> 6 time constants at 48 kHz), left settles to 0.5 and right to 0.
+            Assert.That(outBlock[outLength - 2], Is.EqualTo(0.5f).Within(0.01f));
+            Assert.That(Math.Abs(outBlock[outLength - 1]), Is.LessThan(0.01f));
+
+            // Concurrent producer/consumer + flush stress test.
+            Assert.That(sink.TrySetVolume(1f), Is.True);
+            Assert.That(sink.TrySetPan(0f), Is.True);
+            sink.Stop();
+            Assert.That(sink.BufferedSeconds, Is.EqualTo(0d));
+
+            int stopFlag = 0;
+            int badSamples = 0;
+            Thread consumer = new Thread(() =>
+            {
+                float[] audioBuf = new float[256 * 2];
+                while (Volatile.Read(ref stopFlag) == 0)
+                {
+                    _ = sink.ReadBlock(audioBuf, 256, 2);
+                    foreach (float sample in audioBuf)
+                    {
+                        if (!AudioMath.IsFinite(sample) || 2f < Math.Abs(sample))
+                        {
+                            Interlocked.Increment(ref badSamples);
+                        }
+                    }
+
+                    Thread.Yield();
+                }
+            });
+            consumer.Start();
+
+            for (int step = 0; step < 300; ++step)
+            {
+                _ = sink.TryPush(ones, 256, out _);
+                if ((step % 25) == 10)
+                {
+                    _ = sink.TryFlushAfter(0.010d, out _);
+                }
+
+                Thread.Yield();
+            }
+
+            Volatile.Write(ref stopFlag, 1);
+            consumer.Join(TimeSpan.FromSeconds(5));
+            Assert.That(badSamples, Is.EqualTo(0));
+        }
+
+        [Test]
+        public void OneShotSourceReportsInactiveOnceEnvelopeCompletes()
+        {
+            const int sampleRate = 48_000;
+            const int channels = 1;
+            const int chunkFrames = 256;
+
+            DspGraph graph = new();
+            DspKickDrum kick = new();
+            kick.DecaySeconds = 0.04f;
+            Assert.That(graph.TryAddSource(kick, "kick", out int kickNode), Is.True);
+            Assert.That(graph.TryPrepare(sampleRate, chunkFrames, channels, -1, kickNode, out string error), Is.True, error);
+
+            DspLiveGraphProducer producer = new();
+            Assert.That(producer.TryPrepare(graph, sampleRate, chunkFrames, channels, 11UL, long.MaxValue, out string prodError), Is.True, prodError);
+            kick.Trigger(0);
+            Assert.That(producer.HasActiveSources, Is.True);
+
+            float[] buffer = new float[chunkFrames];
+            for (int block = 0; block < 40 && producer.HasActiveSources; ++block)
+            {
+                producer.Render(buffer, chunkFrames, channels, block * (long)chunkFrames);
+            }
+
+            Assert.That(producer.HasActiveSources, Is.False);
+        }
+    }
+}
