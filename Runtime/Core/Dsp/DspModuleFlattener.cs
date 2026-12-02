@@ -149,7 +149,11 @@ namespace WallstopStudios.DxAudio
 
                 if (node.HasConflictingPayload)
                 {
-                    context.Report(topNode, -1, $"Node \"{fullPath}\" assigns more than one of chain, source, or module; assign only one.");
+                    string conflictMessage =
+                        node.HasChain && node.IsSource && !node.IsModule
+                            ? $"Node \"{fullPath}\" assigns both a chain and a source; assign only one."
+                            : $"Node \"{fullPath}\" assigns more than one of chain, source, or module; assign only one.";
+                    context.Report(topNode, -1, conflictMessage);
                     continue;
                 }
 
@@ -206,7 +210,7 @@ namespace WallstopStudios.DxAudio
                 {
                     if (DspGraph.MaximumNodes <= context.Built.NodeCount)
                     {
-                        context.Report(topNode, -1, $"Flattened graph exceeds the maximum of {DspGraph.MaximumNodes} nodes at \"{fullPath}\".");
+                        context.Report(topNode, -1, $"The flattened graph plays at most {DspGraph.MaximumNodes} nodes (exceeded at \"{fullPath}\").");
                         continue;
                     }
 
@@ -339,7 +343,7 @@ namespace WallstopStudios.DxAudio
 
                 if (DspGraph.MaximumEdges <= context.Built.EdgeCount)
                 {
-                    context.Report(-1, topEdge, $"Flattened graph exceeds the maximum of {DspGraph.MaximumEdges} edges.");
+                    context.Report(-1, topEdge, $"The flattened graph plays at most {DspGraph.MaximumEdges} edges.");
                     continue;
                 }
 
@@ -410,7 +414,7 @@ namespace WallstopStudios.DxAudio
         {
             if (DspGraph.MaximumNodes <= context.Built.NodeCount)
             {
-                context.Report(topNode, -1, $"Flattened graph exceeds the maximum of {DspGraph.MaximumNodes} nodes at \"{fullPath}\".");
+                context.Report(topNode, -1, $"The flattened graph plays at most {DspGraph.MaximumNodes} nodes (exceeded at \"{fullPath}\").");
                 placed = -1;
                 return false;
             }
