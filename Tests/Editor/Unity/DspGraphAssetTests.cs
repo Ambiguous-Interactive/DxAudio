@@ -433,5 +433,106 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             Assert.That(MusicTrack.SameMusic(sameGraph, otherGraph), Is.False, "a different graph is heard differently");
             Assert.That(MusicTrack.SameMusic(firstChained, secondChained), Is.False, "a different chain is heard differently");
         }
+
+        [Test]
+        public void ModuleAssetRendersBitIdenticallyToPastedAssetThroughClipSink()
+        {
+            using MadeObjects made = new();
+            DspPolyBlepOscillatorAsset osc = made.Track(DspPolyBlepOscillatorAsset.Create(DspWaveform.Saw, 220f));
+            DspFilterAsset filter = made.Track(DspFilterAsset.Create(DspFilterMode.LowPass, 1_400f));
+            DspChainAsset filterChain = made.Track(DspChainAsset.Create(new DspEffectAsset[] { filter }));
+
+            DspGraphAsset voiceModule = made.Track(
+                DspGraphAsset.CreateSourceGraph(
+                    new[] { DspGraphNode.ForSource("osc", osc), new DspGraphNode("filter", filterChain) },
+                    new[] { new DspGraphEdge("osc", "filter") },
+                    "filter",
+                    new[] { new DspExposedKnob("pitch", "osc", "frequencyHz", 220f, 40f, 4_000f) }
+                )
+            );
+            voiceModule.name = "VoiceModule";
+
+            DspGraphAsset rootWithModule = made.Track(
+                DspGraphAsset.CreateSourceGraph(
+                    new[] { DspGraphNode.ForModule("lead", voiceModule), new DspGraphNode("out", null) },
+                    new[] { new DspGraphEdge("lead", "out") },
+                    "out"
+                )
+            );
+
+            DspGraphAsset pasted = made.Track(
+                DspGraphAsset.CreateSourceGraph(
+                    new[] { DspGraphNode.ForSource("lead/osc", osc), new DspGraphNode("lead/filter", filterChain), new DspGraphNode("out", null) },
+                    new[] { new DspGraphEdge("lead/osc", "lead/filter"), new DspGraphEdge("lead/filter", "out") },
+                    "out"
+                )
+            );
+
+            Assert.That(rootWithModule.HasSourceNodes, Is.True);
+            Assert.That(rootWithModule.FindProblems(), Is.Empty);
+
+            SfxRenderRecipe moduleRecipe = new(rootWithModule, seed: 42UL, lengthSeconds: 0.05f);
+            SfxRenderRecipe pastedRecipe = new(pasted, seed: 42UL, lengthSeconds: 0.05f);
+
+            Assert.That(DspClipSink.TryRenderPcm(moduleRecipe, out float[] modulePcm, out _, out _, out _, out string moduleError), Is.True, moduleError);
+            Assert.That(DspClipSink.TryRenderPcm(pastedRecipe, out float[] pastedPcm, out _, out _, out _, out string pastedError), Is.True, pastedError);
+            Assert.That(modulePcm, Is.EqualTo(pastedPcm));
+        }
+
+        [Test]
+        public void ModuleAssetKnobOverrideChangesOnlyTargetedInstance()
+        {
+            using MadeObjects made = new();
+            DspPolyBlepOscillatorAsset osc = made.Track(DspPolyBlepOscillatorAsset.Create(DspWaveform.Sine, 220f));
+            DspGraphAsset voice = made.Track(
+                DspGraphAsset.CreateSourceGraph(
+                    new[] { DspGraphNode.ForSource("osc", osc) },
+                    Array.Empty<DspGraphEdge>(),
+                    "osc",
+                    new[] { new DspExposedKnob("pitch", "osc", "frequencyHz", 220f, 40f, 4_000f) }
+                )
+            );
+
+            DspGraphAsset root = made.Track(
+                DspGraphAsset.CreateSourceGraph(
+                    new[] { DspGraphNode.ForModule("a", voice, new[] { new DspKnobValue("pitch", 440f) }), DspGraphNode.ForModule("b", voice), new DspGraphNode("mix", null) },
+                    new[] { new DspGraphEdge("a", "mix"), new DspGraphEdge("b", "mix") },
+                    "mix"
+                )
+            );
+
+            Assert.That(root.FindProblems(), Is.Empty);
+            Assert.That(root.TryCreateGraph(out DspGraph graph, out DspModuleFlattenResult flatten), Is.True);
+            Assert.That(flatten.TryResolvePath("a/osc", out int aIndex), Is.True);
+            Assert.That(flatten.TryResolvePath("b/osc", out int bIndex), Is.True);
+            Assert.That(graph.TryGetSource(aIndex, out DspSource aSource), Is.True);
+            Assert.That(graph.TryGetSource(bIndex, out DspSource bSource), Is.True);
+            Assert.That(aSource.TryGetParameter("frequencyHz", out float aFreq), Is.True);
+            Assert.That(bSource.TryGetParameter("frequencyHz", out float bFreq), Is.True);
+            Assert.That(aFreq, Is.EqualTo(440f).Within(1e-4f));
+            Assert.That(bFreq, Is.EqualTo(220f).Within(1e-4f));
+        }
+
+        [Test]
+        public void ModuleAssetCycleIsRefusedAndNamesChain()
+        {
+            using MadeObjects made = new();
+            DspGraphAsset self = made.Track(
+                DspGraphAsset.Create(new[] { new DspGraphNode("in", null), new DspGraphNode("sub", null) }, new[] { new DspGraphEdge("in", "sub") }, "in", "sub")
+            );
+            self.name = "SelfCycleGraph";
+
+            SerializedObject serialized = new(self);
+            SerializedProperty nodesProperty = serialized.FindProperty("_nodes");
+            SerializedProperty subModule = nodesProperty.GetArrayElementAtIndex(1).FindPropertyRelative("_module");
+            subModule.objectReferenceValue = self;
+            serialized.ApplyModifiedPropertiesWithoutUndo();
+
+            IReadOnlyList<string> problems = self.FindProblems();
+            Assert.That(problems.Count, Is.GreaterThan(0));
+            Assert.That(problems[0], Does.Contain("SelfCycleGraph"));
+            Assert.That(self.TryCreateGraph(out DspGraph graph), Is.False);
+            Assert.That(graph == null, Is.True);
+        }
     }
 }

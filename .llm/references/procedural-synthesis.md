@@ -131,7 +131,9 @@ assets, and per-cue variation ranges (`SfxRenderKnobRange`, `SfxVariant.FromReci
 `Runtime/Core/Dsp/` and `Runtime/Assets/` (step R6, issue #216), and parameter descriptors, port-kind-validated
 modulation sockets (`DspPortKind`, `DspParameterDescriptor`, `DspModulationSocket`), and control-rate modulation
 sources (`DspDrift`, `DspLfo`, `DspSampleHold`, `DspChance`, `DspPick`) live in `Runtime/Core/Dsp/` (step R7,
-issue #218).
+issue #218), and reusable graph modules with exposed knobs, per-instance overrides, depth/cycle-checked flattening
+(`DspExposedKnob`, `DspKnobValue`, `DspModuleDefinition`, `DspModuleFlattener`), and measured 64-node/128-edge
+graph budgets live in `Runtime/Core/Dsp/` and `Runtime/Assets/` (step R8, issue #220).
 
 ## Spec documents
 

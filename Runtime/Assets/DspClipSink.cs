@@ -216,7 +216,7 @@ namespace WallstopStudios.DxAudio
                 return false;
             }
 
-            if (!recipe.Graph.TryCreateGraph(out DspGraph graph))
+            if (!recipe.Graph.TryCreateGraph(out DspGraph graph, out int inputNode, out int outputNode))
             {
                 IReadOnlyList<string> problems = recipe.Graph.FindProblems();
                 string detail = 0 < problems.Count ? problems[0] : "The graph asset cannot be built.";
@@ -229,8 +229,6 @@ namespace WallstopStudios.DxAudio
             }
 
             int frames = recipe.TotalFrames;
-            int inputNode = recipe.Graph.IndexOfNode(recipe.Graph.InputNode);
-            int outputNode = recipe.Graph.IndexOfNode(recipe.Graph.OutputNode);
             DspRenderer built = new();
             if (!built.TryPrepare(graph, inputNode, outputNode, rate, RenderBlockFrames, channelCount, recipe.Seed, frames, out string prepareError))
             {

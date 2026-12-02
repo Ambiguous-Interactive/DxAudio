@@ -44,18 +44,23 @@ voice is not a mixer and cannot sum another voice's output.
 - `TryPrepare` budgets the node buffers before it prepares a chain, then the edge lines, and refuses a graph over 2 MiB
   by answering `false`; nothing on the prepare path throws. A node owns its chain, because a shared chain would run one
   delay line twice in a block.
-- Bounds are 16 nodes and 32 edges; `PreparedBytes` reports what the graph reserved, so a caller can budget a pool.
+- Bounds are 64 nodes and 128 edges (raised from 16/32 in R8 after measuring flattened multi-module memory and CPU);
+  `PreparedBytes` reports what the graph reserved, so a caller can budget a pool.
 - `Process` allocates nothing once prepared, and a refusal leaves the block untouched rather than half-processed.
 
 ## Measured
 
-| Probe                                                      | Result                               |
-| ---------------------------------------------------------- | ------------------------------------ |
-| Two-branch graph, 10,000 stereo 256-frame blocks           | 0 bytes, 154 ms, about 350x realtime |
-| Shifter and limiter branches, 2,048-frame mono, 48 kHz     | 44,804 bytes, latency 1,201          |
-| Same block, shifter 1,201 and limiter 240 of latency       | one impulse at 1,201, no comb        |
-| Four-node fan-in, 1,024-frame stereo, two limiter branches | 42,880 bytes                         |
-| Same graph, 256-frame stereo / 1,024-frame mono            | 12,160 bytes / 21,440 bytes          |
+| Probe                                                              | Result                                           |
+| ------------------------------------------------------------------ | ------------------------------------------------ |
+| Two-branch graph, 10,000 stereo 256-frame blocks                   | 0 bytes, 154 ms, about 350x realtime             |
+| Shifter and limiter branches, 2,048-frame mono, 48 kHz             | 44,804 bytes, latency 1,201                      |
+| Same block, shifter 1,201 and limiter 240 of latency               | one impulse at 1,201, no comb                    |
+| Four-node fan-in, 1,024-frame stereo, two limiter branches         | 42,880 bytes                                     |
+| Same graph, 256-frame stereo / 1,024-frame mono                    | 12,160 bytes / 21,440 bytes                      |
+| Empty `DspGraph` fixed-array footprint (`16/32` -> `64/128`)       | 3,304 bytes -> 10,552 bytes (+7,248 bytes)       |
+| Flattened 12-node 3-drum module, 256-frame / 1,024-frame stereo    | 24,576 B / 98,304 B (2,048 / 8,192 B per node)   |
+| Flattened 37-node / 36-edge 3-module bed, 256 / 1,024-frame stereo | 75,776 B / 303,104 B (14.5% of 2 MiB guard), 0 B |
+| Flattened 37-node / 36-edge 3-module bed, 5,000 stereo 256 blocks  | 61.34 us/block median (~87x realtime on .NET 10) |
 
 A 0.25 impulse reaches the output once, at the shifter's delay, with twice the amplitude; without the edge delay the
 limiter branch would arrive 961 frames early and the two would not sum. The prepared figure counts four node buffers of

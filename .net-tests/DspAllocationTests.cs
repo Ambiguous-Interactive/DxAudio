@@ -721,6 +721,207 @@ namespace WallstopStudios.DxAudio.Tests
             Assert.That(allocated, Is.Zero, $"R7 modulation hot path allocated {allocated} bytes across {MeasuredBlocks} blocks");
         }
 
+        [Test]
+        public void FlattenedModuleGraphAllocatesNothingOnHotPath()
+        {
+            const int WarmupBlocks = 64;
+            const int MeasuredBlocks = 2_000;
+            const int TimingBlocks = 5_000;
+
+            static DspModuleDefinition CreateThreeDrumModule(string name)
+            {
+                return new DspModuleDefinition(
+                    name,
+                    new[]
+                    {
+                        DspModuleNodeDefinition.ForSource("kickBody", () => new DspThud()),
+                        DspModuleNodeDefinition.ForSource("kickClick", () => new DspNoise()),
+                        DspModuleNodeDefinition.ForChain(
+                            "kickFilter",
+                            () =>
+                            {
+                                DspChain c = new();
+                                c.Add(new DspFilter { Mode = DspFilterMode.LowPass, FrequencyHz = 180f });
+                                return c;
+                            }
+                        ),
+                        DspModuleNodeDefinition.ForJunction("kickMix"),
+                        DspModuleNodeDefinition.ForSource("snareBody", () => new DspThud { StartFrequencyHz = 220f }),
+                        DspModuleNodeDefinition.ForSource("snareWire", () => new DspNoise { Color = DspNoiseColor.Pink }),
+                        DspModuleNodeDefinition.ForChain(
+                            "snareFilter",
+                            () =>
+                            {
+                                DspChain c = new();
+                                c.Add(new DspFilter { Mode = DspFilterMode.BandPass, FrequencyHz = 2_200f });
+                                return c;
+                            }
+                        ),
+                        DspModuleNodeDefinition.ForJunction("snareMix"),
+                        DspModuleNodeDefinition.ForSource("hatNoise", () => new DspNoise()),
+                        DspModuleNodeDefinition.ForChain(
+                            "hatFilter",
+                            () =>
+                            {
+                                DspChain c = new();
+                                c.Add(new DspFilter { Mode = DspFilterMode.HighPass, FrequencyHz = 6_500f });
+                                return c;
+                            }
+                        ),
+                        DspModuleNodeDefinition.ForJunction("kitBus"),
+                        DspModuleNodeDefinition.ForChain(
+                            "kitShape",
+                            () =>
+                            {
+                                DspChain c = new();
+                                c.Add(new DspFilter { Mode = DspFilterMode.LowPass, FrequencyHz = 12_000f });
+                                return c;
+                            }
+                        ),
+                    },
+                    new[]
+                    {
+                        DspModuleEdgeDefinition.ForAudio("kickBody", "kickFilter"),
+                        DspModuleEdgeDefinition.ForAudio("kickFilter", "kickMix"),
+                        DspModuleEdgeDefinition.ForAudio("kickClick", "kickMix"),
+                        DspModuleEdgeDefinition.ForAudio("snareBody", "snareMix"),
+                        DspModuleEdgeDefinition.ForAudio("snareWire", "snareFilter"),
+                        DspModuleEdgeDefinition.ForAudio("snareFilter", "snareMix"),
+                        DspModuleEdgeDefinition.ForAudio("hatNoise", "hatFilter"),
+                        DspModuleEdgeDefinition.ForAudio("kickMix", "kitBus"),
+                        DspModuleEdgeDefinition.ForAudio("snareMix", "kitBus"),
+                        DspModuleEdgeDefinition.ForAudio("hatFilter", "kitBus"),
+                        DspModuleEdgeDefinition.ForAudio("kitBus", "kitShape"),
+                    },
+                    string.Empty,
+                    "kitShape"
+                );
+            }
+
+            long beforeGraph = GC.GetAllocatedBytesForCurrentThread();
+            DspGraph[] emptyGraphs = new DspGraph[64];
+            for (int i = 0; i < 64; ++i)
+            {
+                emptyGraphs[i] = new DspGraph();
+            }
+
+            long emptyGraphBytes = (GC.GetAllocatedBytesForCurrentThread() - beforeGraph) / 64;
+            GC.KeepAlive(emptyGraphs);
+
+            DspModuleDefinition drumModule = CreateThreeDrumModule("Drums");
+            DspModuleDefinition singleRoot = new(
+                "SingleRoot",
+                new[] { DspModuleNodeDefinition.ForModule("drums", drumModule) },
+                Array.Empty<DspModuleEdgeDefinition>(),
+                string.Empty,
+                "drums"
+            );
+
+            Assert.That(DspModuleFlattener.TryFlatten(singleRoot, out DspGraph singleGraph, out DspModuleFlattenResult singleResult), Is.True);
+            Assert.That(singleGraph.TryPrepare(SampleRate, 1_024, Channels, singleResult.InputNode, singleResult.OutputNode), Is.True);
+            int singleBytes1024 = singleGraph.PreparedBytes;
+            Assert.That(singleGraph.TryPrepare(SampleRate, BlockFrames, Channels, singleResult.InputNode, singleResult.OutputNode), Is.True);
+            int singleBytes256 = singleGraph.PreparedBytes;
+
+            float[] block = new float[BlockFrames * Channels];
+            for (int w = 0; w < WarmupBlocks; ++w)
+            {
+                singleGraph.Process(block, 0, block.Length, Channels);
+            }
+
+            System.Diagnostics.Stopwatch sw = System.Diagnostics.Stopwatch.StartNew();
+            for (int pass = 0; pass < TimingBlocks; ++pass)
+            {
+                singleGraph.Process(block, 0, block.Length, Channels);
+            }
+
+            sw.Stop();
+            double singleUsPerBlock = sw.Elapsed.TotalMilliseconds * 1_000.0 / TimingBlocks;
+
+            GC.Collect(2, GCCollectionMode.Forced, blocking: true);
+            GC.WaitForPendingFinalizers();
+            GC.Collect(2, GCCollectionMode.Forced, blocking: true);
+
+            long before = GC.GetAllocatedBytesForCurrentThread();
+            for (int pass = 0; pass < MeasuredBlocks; ++pass)
+            {
+                singleGraph.Process(block, 0, block.Length, Channels);
+            }
+
+            long allocated = GC.GetAllocatedBytesForCurrentThread() - before;
+            long controlBefore = GC.GetAllocatedBytesForCurrentThread();
+            GC.KeepAlive(new byte[32]);
+            long control = GC.GetAllocatedBytesForCurrentThread() - controlBefore;
+
+            TestContext.Progress.WriteLine(
+                $"[Budget {DspGraph.MaximumNodes}/{DspGraph.MaximumEdges}] emptyGraph={emptyGraphBytes} B, "
+                    + $"12-node PreparedBytes(256st)={singleBytes256} B, PreparedBytes(1024st)={singleBytes1024} B, "
+                    + $"12-node cpu={singleUsPerBlock:F2} us/block"
+            );
+
+            DspModuleDefinition bedRoot = new(
+                "BedRoot",
+                new[]
+                {
+                    DspModuleNodeDefinition.ForModule("drumsA", drumModule),
+                    DspModuleNodeDefinition.ForModule("drumsB", drumModule),
+                    DspModuleNodeDefinition.ForModule("drumsC", drumModule),
+                    DspModuleNodeDefinition.ForJunction("master"),
+                },
+                new[]
+                {
+                    DspModuleEdgeDefinition.ForAudio("drumsA", "master"),
+                    DspModuleEdgeDefinition.ForAudio("drumsB", "master"),
+                    DspModuleEdgeDefinition.ForAudio("drumsC", "master"),
+                },
+                string.Empty,
+                "master"
+            );
+
+            Assert.That(DspModuleFlattener.TryFlatten(bedRoot, out DspGraph bedGraph, out DspModuleFlattenResult bedResult), Is.True);
+            Assert.That(bedGraph.NodeCount, Is.EqualTo(37));
+            Assert.That(bedGraph.EdgeCount, Is.EqualTo(36));
+            Assert.That(bedGraph.TryPrepare(SampleRate, 1_024, Channels, bedResult.InputNode, bedResult.OutputNode), Is.True);
+            int bedBytes1024 = bedGraph.PreparedBytes;
+            Assert.That(bedGraph.TryPrepare(SampleRate, BlockFrames, Channels, bedResult.InputNode, bedResult.OutputNode), Is.True);
+            int bedBytes256 = bedGraph.PreparedBytes;
+
+            for (int w = 0; w < WarmupBlocks; ++w)
+            {
+                bedGraph.Process(block, 0, block.Length, Channels);
+            }
+
+            sw.Restart();
+            for (int pass = 0; pass < TimingBlocks; ++pass)
+            {
+                bedGraph.Process(block, 0, block.Length, Channels);
+            }
+
+            sw.Stop();
+            double bedUsPerBlock = sw.Elapsed.TotalMilliseconds * 1_000.0 / TimingBlocks;
+
+            GC.Collect(2, GCCollectionMode.Forced, blocking: true);
+            GC.WaitForPendingFinalizers();
+            GC.Collect(2, GCCollectionMode.Forced, blocking: true);
+
+            long bedBefore = GC.GetAllocatedBytesForCurrentThread();
+            for (int pass = 0; pass < MeasuredBlocks; ++pass)
+            {
+                bedGraph.Process(block, 0, block.Length, Channels);
+            }
+
+            long bedAllocated = GC.GetAllocatedBytesForCurrentThread() - bedBefore;
+
+            TestContext.Progress.WriteLine(
+                $"[Budget {DspGraph.MaximumNodes}/{DspGraph.MaximumEdges}] 37-node/36-edge bed PreparedBytes(256st)={bedBytes256} B, "
+                    + $"PreparedBytes(1024st)={bedBytes1024} B, 37-node cpu={bedUsPerBlock:F2} us/block"
+            );
+
+            Assert.That(control, Is.GreaterThanOrEqualTo(32L), "the allocation probe must detect a planted array");
+            Assert.That(allocated, Is.Zero, $"Flattened 12-node module graph allocated {allocated} bytes across {MeasuredBlocks} blocks");
+            Assert.That(bedAllocated, Is.Zero, $"Flattened 37-node 3-module bed allocated {bedAllocated} bytes across {MeasuredBlocks} blocks");
+        }
+
         private readonly struct WarmKey : IEquatable<WarmKey>
         {
             public readonly int Id;

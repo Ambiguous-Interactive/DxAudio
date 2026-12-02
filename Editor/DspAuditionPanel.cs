@@ -421,17 +421,25 @@ namespace WallstopStudios.DxAudio.Editor
         internal bool TryCreateAuditionGraph(DspGraphAsset graph, out DspGraph built, out int input, out int output, DspGraphMeterTap meters = null)
         {
             bool directAudition = graph == _asset;
-            int start = graph.IndexOfNode(graph.InputNode);
-            int end = graph.IndexOfNode(graph.OutputNode);
-            if (
-                !graph.TryCreateGraph(directAudition ? _bypassedGraphNodes : null, out DspGraph candidate)
-                || (directAudition && _soloedGraphNode != null && !candidate.TrySolo(start, end, graph.IndexOfNode(_soloedGraphNode), out start, out end, meters))
-            )
+            if (!graph.TryCreateGraph(directAudition ? _bypassedGraphNodes : null, out DspGraph candidate, out DspModuleFlattenResult flatten))
             {
                 built = null;
                 input = -1;
                 output = -1;
                 return false;
+            }
+
+            int start = flatten.InputNode;
+            int end = flatten.OutputNode;
+            if (directAudition && _soloedGraphNode != null)
+            {
+                if (!flatten.TryResolvePath(_soloedGraphNode, out int soloNode) || !candidate.TrySolo(start, end, soloNode, out start, out end, meters))
+                {
+                    built = null;
+                    input = -1;
+                    output = -1;
+                    return false;
+                }
             }
 
             built = candidate;
