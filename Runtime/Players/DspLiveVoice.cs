@@ -16,9 +16,13 @@ namespace WallstopStudios.DxAudio
     /// 60 fps frames while keeping the audio callback allocation-free, lock-free, and log-free.
     /// </remarks>
     [DisallowMultipleComponent]
+    [RequireComponent(typeof(AudioSource))]
     [AddComponentMenu("Wallstop Studios/DxAudio/DSP Live Voice")]
     public sealed class DspLiveVoice : MonoBehaviour
     {
+        /// <summary>Upper bound on the parameter flush keep window to preserve the two-frame control latency contract.</summary>
+        public const double MaximumFlushKeepSeconds = 2.0d / 60.0d;
+
         /// <summary>Whether the voice has a prepared graph, producer, pump, and ring sink.</summary>
         public bool IsPrepared => _producer.IsPrepared && _pump.IsPrepared && _sink.IsOpen;
 
@@ -384,9 +388,15 @@ namespace WallstopStudios.DxAudio
             }
 
             double flushKeep = _flushKeepSeconds;
-            if (!AudioMath.IsFinite(flushKeep) || flushKeep < LiveAudioPump.MinimumFlushKeepSeconds || targetLead <= flushKeep)
+            double maxFlushKeep = Math.Min(MaximumFlushKeepSeconds, targetLead * 0.5d);
+            if (maxFlushKeep < LiveAudioPump.MinimumFlushKeepSeconds)
             {
-                flushKeep = Math.Min(LiveAudioPump.DefaultFlushKeepSeconds, targetLead * 0.5d);
+                maxFlushKeep = LiveAudioPump.MinimumFlushKeepSeconds;
+            }
+
+            if (!AudioMath.IsFinite(flushKeep) || flushKeep < LiveAudioPump.MinimumFlushKeepSeconds || maxFlushKeep < flushKeep)
+            {
+                flushKeep = Math.Min(LiveAudioPump.DefaultFlushKeepSeconds, maxFlushKeep);
                 if (flushKeep < LiveAudioPump.MinimumFlushKeepSeconds)
                 {
                     flushKeep = LiveAudioPump.MinimumFlushKeepSeconds;
@@ -419,9 +429,11 @@ namespace WallstopStudios.DxAudio
                 return false;
             }
 
-            if (_channel == null || _channel.Capacity != Math.Max(DspLiveParameterChannel.MinimumCapacity, Math.Min(DspLiveParameterChannel.MaximumCapacity, _parameterCapacity)))
+            int clampedCapacity = Math.Max(DspLiveParameterChannel.MinimumCapacity, Math.Min(DspLiveParameterChannel.MaximumCapacity, _parameterCapacity));
+            bool sameGraph = ReferenceEquals(graph, _preparedGraph);
+            if (_channel == null || !sameGraph || _channel.Capacity != clampedCapacity)
             {
-                _channel = new DspLiveParameterChannel(_parameterCapacity);
+                _channel = new DspLiveParameterChannel(clampedCapacity);
             }
             else
             {

@@ -443,11 +443,36 @@ namespace WallstopStudios.DxAudio.Tests
             stereoSink.Stop();
             float[] drained = new float[256 * 2];
             _ = stereoSink.ReadBlock(drained, 256, 2);
-            // After draining the 3 prior kept segments (~48 frames each), the stopped tail segment emits silence.
+            // After draining the 3 prior kept segments, Stop() cleared every segment in the chain so buffered is 0 immediately.
             Assert.That(stereoSink.BufferedSeconds, Is.EqualTo(0d));
-            // Once segments have retired, TryPush automatically recovers onto a clean segment.
+            // Once segments have retired, TryPush automatically recovers onto a clean segment and plays ONLY new audio.
             Assert.That(stereoSink.TryPush(stereoIn, 64, out double recoveredBuffered), Is.True);
             Assert.That(recoveredBuffered, Is.GreaterThan(0d));
+
+            // Back-to-back flushes enforce keepSeconds from the playback cursor across predecessor segments.
+            Assert.That(stereoSink.TryOpen(48_000, 1), Is.True);
+            float[] firstSeg = new float[2_400];
+            float[] secondSeg = new float[2_400];
+            for (int i = 0; i < 2_400; ++i)
+            {
+                firstSeg[i] = 0.25f;
+                secondSeg[i] = 0.75f;
+            }
+
+            Assert.That(stereoSink.TryPush(firstSeg, 2_400, out _), Is.True);
+            Assert.That(stereoSink.TryFlushAfter(0.030d, out _), Is.True);
+            Assert.That(stereoSink.TryPush(secondSeg, 2_400, out _), Is.True);
+            // Second flush with 0.005s (240 frames) must trim the first segment too, never stacking > 240 frames.
+            Assert.That(stereoSink.TryFlushAfter(0.005d, out _), Is.True);
+            Assert.That(stereoSink.BufferedSeconds, Is.LessThanOrEqualTo(0.006d));
+
+            // Stop() clears predecessor segments too so freshly pushed audio is heard immediately.
+            stereoSink.Stop();
+            Assert.That(stereoSink.BufferedSeconds, Is.EqualTo(0d));
+            Assert.That(stereoSink.TryPush(secondSeg, 64, out _), Is.True);
+            float[] afterStop = new float[64];
+            Assert.That(stereoSink.ReadBlock(afterStop, 64, 1), Is.EqualTo(64));
+            Assert.That(afterStop[0], Is.EqualTo(0.75f).Within(1e-5f));
 
             // Concurrent Close/TryOpen vs ReadBlock must never throw on the audio thread.
             int stopFlag = 0;

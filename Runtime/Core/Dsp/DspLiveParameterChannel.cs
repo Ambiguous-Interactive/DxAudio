@@ -206,10 +206,10 @@ namespace WallstopStudios.DxAudio
 
                 if (Interlocked.Exchange(ref _dirty[index], 0) != 0)
                 {
+                    _readCursor = index + 1 < bound ? index + 1 : 0;
                     nodePath = _nodePaths[index];
                     parameterKey = _parameterKeys[index];
                     value = Volatile.Read(ref _values[index]);
-                    _readCursor = index + 1 < bound ? index + 1 : 0;
                     return true;
                 }
             }

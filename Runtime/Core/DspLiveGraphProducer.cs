@@ -131,7 +131,14 @@ namespace WallstopStudios.DxAudio
             _renderer.Reset();
         }
 
-        /// <inheritdoc />
+        /// <summary>
+        /// Renders <paramref name="frameCount"/> interleaved frames from the stateful prepared <see cref="DspGraph"/>.
+        /// </summary>
+        /// <remarks>
+        /// Live synthesis continues smoothly from the graph's current DSP state when a parameter flush discards queued
+        /// future audio rather than rewinding oscillators or filter memory; offline-vs-live bit-identical parity holds
+        /// across unbroken timelines where no mid-stream flush occurred.
+        /// </remarks>
         public void Render(float[] interleavedBuffer, int frameCount, int channels, long startFrame)
         {
             if (interleavedBuffer == null || frameCount <= 0 || channels <= 0)
