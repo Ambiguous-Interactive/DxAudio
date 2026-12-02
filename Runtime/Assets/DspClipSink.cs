@@ -14,7 +14,7 @@ namespace WallstopStudios.DxAudio
         /// <summary>Validates <paramref name="recipe"/> against its graph and parameter bindings without allocating a clip.</summary>
         public static bool TryValidate(SfxRenderRecipe recipe, out string error)
         {
-            if (!TryPrepareRenderer(recipe, out _, out _, out _, out _, out string prepareError))
+            if (!TryPrepareRenderer(recipe, out _, out _, out _, out _, out _, out string prepareError))
             {
                 error = prepareError;
                 return false;
@@ -27,7 +27,7 @@ namespace WallstopStudios.DxAudio
         /// <summary>Renders <paramref name="recipe"/> into interleaved float PCM samples.</summary>
         public static bool TryRenderPcm(SfxRenderRecipe recipe, out float[] samples, out int frameCount, out int channels, out int sampleRate, out string error)
         {
-            if (!TryPrepareRenderer(recipe, out DspRenderer renderer, out int frames, out int channelCount, out int rate, out string prepareError))
+            if (!TryPrepareRenderer(recipe, out DspRenderer renderer, out int frames, out long warmupFrames, out int channelCount, out int rate, out string prepareError))
             {
                 samples = null;
                 frameCount = 0;
@@ -46,6 +46,29 @@ namespace WallstopStudios.DxAudio
                 sampleRate = 0;
                 error = "Render recipe PCM buffer size exceeds supported limits.";
                 return false;
+            }
+
+            if (0L < warmupFrames)
+            {
+                float[] discard = new float[RenderBlockFrames * channelCount];
+                long skipped = 0L;
+                while (!renderer.IsComplete && skipped < warmupFrames)
+                {
+                    long remainingWarmup = warmupFrames - skipped;
+                    int step = remainingWarmup < RenderBlockFrames ? (int)remainingWarmup : RenderBlockFrames;
+                    int wrote = renderer.Render(step, discard, 0);
+                    if (wrote <= 0)
+                    {
+                        samples = null;
+                        frameCount = 0;
+                        channels = 0;
+                        sampleRate = 0;
+                        error = "DSP renderer stalled during loop warm-up pass.";
+                        return false;
+                    }
+
+                    skipped += wrote;
+                }
             }
 
             float[] pcm = new float[(int)totalSamples];
@@ -138,12 +161,21 @@ namespace WallstopStudios.DxAudio
             return true;
         }
 
-        private static bool TryPrepareRenderer(SfxRenderRecipe recipe, out DspRenderer renderer, out int frameCount, out int channels, out int sampleRate, out string error)
+        private static bool TryPrepareRenderer(
+            SfxRenderRecipe recipe,
+            out DspRenderer renderer,
+            out int frameCount,
+            out long warmupFrames,
+            out int channels,
+            out int sampleRate,
+            out string error
+        )
         {
             if (recipe == null)
             {
                 renderer = null;
                 frameCount = 0;
+                warmupFrames = 0;
                 channels = 0;
                 sampleRate = 0;
                 error = "Render recipe is missing.";
@@ -154,6 +186,7 @@ namespace WallstopStudios.DxAudio
             {
                 renderer = null;
                 frameCount = 0;
+                warmupFrames = 0;
                 channels = 0;
                 sampleRate = 0;
                 error = "Render recipe is disabled.";
@@ -164,6 +197,7 @@ namespace WallstopStudios.DxAudio
             {
                 renderer = null;
                 frameCount = 0;
+                warmupFrames = 0;
                 channels = 0;
                 sampleRate = 0;
                 error = "Render recipe has no graph asset assigned.";
@@ -178,6 +212,7 @@ namespace WallstopStudios.DxAudio
             {
                 renderer = null;
                 frameCount = 0;
+                warmupFrames = 0;
                 channels = 0;
                 sampleRate = 0;
                 error = $"Render recipe length must be between {SfxRenderRecipe.MinimumLengthSeconds:0.###} s and {SfxRenderRecipe.MaximumLengthSeconds:0.#} s.";
@@ -189,6 +224,7 @@ namespace WallstopStudios.DxAudio
             {
                 renderer = null;
                 frameCount = 0;
+                warmupFrames = 0;
                 channels = 0;
                 sampleRate = 0;
                 error = $"Render recipe sample rate must be between {SfxRenderRecipe.MinimumSampleRate} Hz and {SfxRenderRecipe.MaximumSampleRate} Hz.";
@@ -200,6 +236,7 @@ namespace WallstopStudios.DxAudio
             {
                 renderer = null;
                 frameCount = 0;
+                warmupFrames = 0;
                 channels = 0;
                 sampleRate = 0;
                 error = $"Render recipe channel count must be between 1 and {SfxRenderRecipe.MaximumChannels}.";
@@ -210,6 +247,7 @@ namespace WallstopStudios.DxAudio
             {
                 renderer = null;
                 frameCount = 0;
+                warmupFrames = 0;
                 channels = 0;
                 sampleRate = 0;
                 error = "Render recipe graph has no source nodes to synthesize audio.";
@@ -222,6 +260,7 @@ namespace WallstopStudios.DxAudio
                 string detail = 0 < problems.Count ? problems[0] : "The graph asset cannot be built.";
                 renderer = null;
                 frameCount = 0;
+                warmupFrames = 0;
                 channels = 0;
                 sampleRate = 0;
                 error = detail;
@@ -229,11 +268,35 @@ namespace WallstopStudios.DxAudio
             }
 
             int frames = recipe.TotalFrames;
+            long resolvedWarmupFrames = 0L;
+            if (recipe.Graph.LoopLength.IsLooped)
+            {
+                long maxWarmupFrames = (long)Math.Round((double)SfxRenderRecipe.MaximumLengthSeconds * rate, MidpointRounding.AwayFromZero);
+                if (
+                    !recipe.Graph.LoopLength.TryGetLoopFrames(rate, out long declaredLoopFrames)
+                    || maxWarmupFrames < declaredLoopFrames
+                    || long.MaxValue - frames < declaredLoopFrames
+                )
+                {
+                    renderer = null;
+                    frameCount = 0;
+                    warmupFrames = 0L;
+                    channels = 0;
+                    sampleRate = 0;
+                    error = $"Render recipe graph declares an invalid or oversized loop length (max warm-up is {SfxRenderRecipe.MaximumLengthSeconds:0.#} s).";
+                    return false;
+                }
+
+                resolvedWarmupFrames = declaredLoopFrames;
+            }
+
+            long totalRenderFrames = resolvedWarmupFrames + frames;
             DspRenderer built = new();
-            if (!built.TryPrepare(graph, inputNode, outputNode, rate, RenderBlockFrames, channelCount, recipe.Seed, frames, out string prepareError))
+            if (!built.TryPrepare(graph, inputNode, outputNode, rate, RenderBlockFrames, channelCount, recipe.Seed, totalRenderFrames, out string prepareError))
             {
                 renderer = null;
                 frameCount = 0;
+                warmupFrames = 0;
                 channels = 0;
                 sampleRate = 0;
                 error = prepareError;
@@ -268,6 +331,7 @@ namespace WallstopStudios.DxAudio
                         {
                             renderer = null;
                             frameCount = 0;
+                            warmupFrames = 0;
                             channels = 0;
                             sampleRate = 0;
                             error = $"Render recipe knob '{knob.NodePath}.{knob.ParameterKey}' is invalid or unsupported by the graph.";
@@ -279,6 +343,16 @@ namespace WallstopStudios.DxAudio
                             if (string.Equals(knob.ParameterKey, "trigger", StringComparison.Ordinal))
                             {
                                 explicitlyTriggered[nodeIndex] = true;
+                                if (0L < resolvedWarmupFrames && !built.TryScheduleParameter(resolvedWarmupFrames, knob.NodePath, knob.ParameterKey, knob.Value))
+                                {
+                                    renderer = null;
+                                    frameCount = 0;
+                                    warmupFrames = 0L;
+                                    channels = 0;
+                                    sampleRate = 0;
+                                    error = $"Render recipe could not schedule loop-start trigger for '{knob.NodePath}'.";
+                                    return false;
+                                }
                             }
                             else if (string.Equals(knob.ParameterKey, "velocity", StringComparison.Ordinal))
                             {
@@ -291,7 +365,7 @@ namespace WallstopStudios.DxAudio
 
                 for (int nodeIndex = 0; nodeIndex < nodeCount; ++nodeIndex)
                 {
-                    if (explicitlyTriggered[nodeIndex] || !graph.TryGetSource(nodeIndex, out DspSource source))
+                    if (explicitlyTriggered[nodeIndex] || graph.HasIncomingModulation(nodeIndex, "trigger") || !graph.TryGetSource(nodeIndex, out DspSource source))
                     {
                         continue;
                     }
@@ -300,10 +374,14 @@ namespace WallstopStudios.DxAudio
                     if (0f < triggerValue)
                     {
                         string sourcePath = graph.GetNodePath(nodeIndex);
-                        if (!built.TryScheduleParameter(0L, sourcePath, "trigger", triggerValue))
+                        if (
+                            !built.TryScheduleParameter(0L, sourcePath, "trigger", triggerValue)
+                            || (0L < resolvedWarmupFrames && !built.TryScheduleParameter(resolvedWarmupFrames, sourcePath, "trigger", triggerValue))
+                        )
                         {
                             renderer = null;
                             frameCount = 0;
+                            warmupFrames = 0;
                             channels = 0;
                             sampleRate = 0;
                             error = $"Render recipe could not schedule automatic frame-zero trigger for source '{sourcePath}'.";
@@ -332,6 +410,7 @@ namespace WallstopStudios.DxAudio
 
             renderer = built;
             frameCount = frames;
+            warmupFrames = resolvedWarmupFrames;
             channels = channelCount;
             sampleRate = rate;
             error = string.Empty;

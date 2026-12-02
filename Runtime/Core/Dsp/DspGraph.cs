@@ -337,6 +337,25 @@ namespace WallstopStudios.DxAudio
             return false;
         }
 
+        /// <summary>Whether <paramref name="node"/> has an incoming control modulation wire targeting <paramref name="parameterKey"/>.</summary>
+        public bool HasIncomingModulation(int node, string parameterKey)
+        {
+            if (node < 0 || NodeCount <= node || string.IsNullOrWhiteSpace(parameterKey))
+            {
+                return false;
+            }
+
+            for (int edge = 0; edge < EdgeCount; ++edge)
+            {
+                if (_edgeKind[edge] == DspPortKind.Control && _edgeTo[edge] == node && string.Equals(_edgeTargetKey[edge], parameterKey, StringComparison.Ordinal))
+                {
+                    return true;
+                }
+            }
+
+            return false;
+        }
+
         /// <summary>Adds an edge that carries the output of <paramref name="from"/> into <paramref name="to"/>.</summary>
         /// <remarks>
         /// A node that receives several edges sums them, so adding an edge is also how a fan-in is built. A cycle or
@@ -1374,6 +1393,7 @@ namespace WallstopStudios.DxAudio
                                 segmentStart = f;
                             }
 
+                            ApplyContinuousControlEdgesAtFrame(node, f, channels);
                             ApplyRisingTriggerEdgesAtFrame(node, f, channels);
                         }
                         else
