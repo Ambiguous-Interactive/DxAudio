@@ -3,6 +3,7 @@ namespace WallstopStudios.DxAudio.Tests.Editor
     using System.Collections.Generic;
     using NUnit.Framework;
     using UnityEngine;
+    using WallstopStudios.DxAudio.Editor;
 
     public sealed class DspVibeAssetTests
     {
@@ -76,6 +77,10 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             IReadOnlyList<string> problems = badKnobVibe.FindProblems();
             Assert.That(0 < problems.Count, Is.True);
             Assert.That(problems[0], Does.Contain("nonexistent"));
+
+            List<DxAudioValidation.Finding> findings = DxAudioValidation.FindAsset(badKnobVibe);
+            Assert.That(0 < findings.Count, Is.True);
+            Assert.That(findings[0].Message, Does.Contain("nonexistent"));
         }
     }
 }

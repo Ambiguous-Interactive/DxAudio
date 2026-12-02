@@ -195,6 +195,13 @@ namespace WallstopStudios.DxAudio
                 return false;
             }
 
+            if (!candidate.IsAccepted)
+            {
+                variant = null;
+                error = $"Cannot capture rejected candidate (reason: {candidate.Rejection}).";
+                return false;
+            }
+
             Dictionary<string, DspExposedKnob> exposedByName = new(StringComparer.Ordinal);
             IReadOnlyList<DspExposedKnob> exposedKnobs = _template.ExposedKnobs;
             int exposedCount = exposedKnobs.Count;

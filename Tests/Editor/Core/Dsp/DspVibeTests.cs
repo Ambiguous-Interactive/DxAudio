@@ -197,6 +197,15 @@ namespace WallstopStudios.DxAudio.Tests
             DspVibeFeatures nanFeatures = DspVibeGenerator.MeasureFeatures(nonFinite, sampleRate, 1);
             Assert.That(DspVibeGenerator.EvaluateRejection(in nanFeatures, in gate), Is.EqualTo(DspVibeRejectionReason.NonFinite));
 
+            float[] overLoud = new float[frameCount];
+            for (int i = 0; i < frameCount; ++i)
+            {
+                overLoud[i] = (i % 60) < 30 ? 0.95f : -0.95f;
+            }
+
+            DspVibeFeatures overLoudFeatures = DspVibeGenerator.MeasureFeatures(overLoud, sampleRate, 1);
+            Assert.That(DspVibeGenerator.EvaluateRejection(in overLoudFeatures, in gate), Is.EqualTo(DspVibeRejectionReason.OverLoud));
+
             float[] staticSquare = new float[frameCount];
             for (int i = 0; i < frameCount; ++i)
             {
