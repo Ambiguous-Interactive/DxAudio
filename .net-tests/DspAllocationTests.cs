@@ -638,6 +638,89 @@ namespace WallstopStudios.DxAudio.Tests
             Assert.That(reprepareAllocated, Is.Zero, $"R6 unchanged re-prepare allocated {reprepareAllocated} bytes");
         }
 
+        [Test]
+        public void AllR7ModulationSourcesAndModulatedGraphAllocateNothingOnHotPath()
+        {
+            DspDrift drift = new()
+            {
+                Center = 0f,
+                Speed = 1f,
+                MemorySeconds = 0.5f,
+                Octaves = 4,
+                FractalAmount = 0.5f,
+            };
+            DspLfo lfo = new() { Waveform = DspLfoWaveform.Sine, FrequencyHz = 2f };
+            DspSampleHold sampleHold = new() { UseRandomInput = true, RateHz = 8f };
+            DspChance chance = new() { Mode = DspChanceMode.PseudoRandomDistribution, Probability = 0.25f };
+            DspPick pick = new() { Temperature = 1.2f };
+            float[] weights = { 0.5f, 1.2f, 2.0f, 0.8f };
+            float[] values = { 100f, 400f, 1_200f, 3_600f };
+            float[] scratch = new float[weights.Length];
+            Assert.That(pick.TrySetChoices(weights, weights.Length, values), Is.True);
+
+            DspSource[] sources = { drift, lfo, sampleHold, chance, pick };
+            float[] block = new float[BlockFrames * Channels];
+            foreach (DspSource source in sources)
+            {
+                source.SetSeed(99UL);
+                Assert.That(source.TryPrepare(SampleRate, BlockFrames, Channels), Is.True);
+                source.Trigger(0);
+                source.Process(block, 0, block.Length, Channels);
+            }
+
+            DspGraph modulatedGraph = new();
+            DspNoise noise = new() { Color = DspNoiseColor.Pink, Gain = 0.7f };
+            noise.SetSeed(7UL);
+            DspLfo graphLfo = new() { Waveform = DspLfoWaveform.Sine, FrequencyHz = 1.5f };
+            DspChain filterChain = new();
+            filterChain.Add(new DspFilter { Mode = DspFilterMode.LowPass, FrequencyHz = 1_000f });
+            Assert.That(modulatedGraph.TryAddSource(noise, "noise", out int noiseNode), Is.True);
+            Assert.That(modulatedGraph.TryAddSource(graphLfo, "lfo", out int lfoNode), Is.True);
+            Assert.That(modulatedGraph.TryAddNode(filterChain, "filter", out int filterNode), Is.True);
+            Assert.That(modulatedGraph.TryAddEdge(noiseNode, filterNode), Is.True);
+            Assert.That(modulatedGraph.TryAddModulationEdge(lfoNode, filterNode, "frequencyHz", 1_500f, 2_000f), Is.True);
+            Assert.That(modulatedGraph.TryPrepare(SampleRate, BlockFrames, Channels, filterNode), Is.True);
+            modulatedGraph.Process(block, 0, block.Length, Channels);
+
+            SfxXoshiro256StarStar pickRng = new(42UL);
+            GC.Collect(2, GCCollectionMode.Forced, blocking: true);
+            GC.WaitForPendingFinalizers();
+            GC.Collect(2, GCCollectionMode.Forced, blocking: true);
+
+            const int MeasuredBlocks = 2_000;
+            int sinkIndex = 0;
+            long before = GC.GetAllocatedBytesForCurrentThread();
+            for (int iteration = 0; iteration < MeasuredBlocks; ++iteration)
+            {
+                if (iteration % 64 == 0)
+                {
+                    chance.Trigger(0);
+                    pick.Trigger(0);
+                    sampleHold.Trigger(0);
+                    _ = lfo.TrySetParameter("frequencyHz", 2f);
+                    _ = drift.TryGetParameterDescriptor("speed", out _);
+                }
+
+                foreach (DspSource source in sources)
+                {
+                    source.Process(block, 0, block.Length, Channels);
+                }
+
+                modulatedGraph.Process(block, 0, block.Length, Channels);
+                _ = chance.Evaluate();
+                sinkIndex += DspPick.PickIndex(weights, weights.Length, 1.2f, scratch, ref pickRng);
+            }
+
+            long allocated = GC.GetAllocatedBytesForCurrentThread() - before;
+            long controlBefore = GC.GetAllocatedBytesForCurrentThread();
+            GC.KeepAlive(new byte[32]);
+            long control = GC.GetAllocatedBytesForCurrentThread() - controlBefore;
+
+            Assert.That(0 <= sinkIndex, Is.True);
+            Assert.That(control, Is.GreaterThanOrEqualTo(32L), "the allocation probe must detect a planted array");
+            Assert.That(allocated, Is.Zero, $"R7 modulation hot path allocated {allocated} bytes across {MeasuredBlocks} blocks");
+        }
+
         private readonly struct WarmKey : IEquatable<WarmKey>
         {
             public readonly int Id;

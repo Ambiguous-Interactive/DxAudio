@@ -243,5 +243,35 @@ namespace WallstopStudios.DxAudio
             value = 0f;
             return false;
         }
+
+        /// <summary>Reads the descriptor for <paramref name="parameterKey"/> from the first effect in this chain that exposes it.</summary>
+        public bool TryGetParameterDescriptor(string parameterKey, out DspParameterDescriptor descriptor)
+        {
+            if (!string.IsNullOrWhiteSpace(parameterKey))
+            {
+                foreach (DspEffect effect in _effects)
+                {
+                    if (effect.TryGetParameterDescriptor(parameterKey, out descriptor))
+                    {
+                        return true;
+                    }
+                }
+            }
+
+            descriptor = default;
+            return false;
+        }
+
+        /// <summary>Reads the descriptor for <paramref name="parameterKey"/> from the effect at <paramref name="effectIndex"/>.</summary>
+        public bool TryGetParameterDescriptor(int effectIndex, string parameterKey, out DspParameterDescriptor descriptor)
+        {
+            if (0 <= effectIndex && effectIndex < _effects.Count && !string.IsNullOrWhiteSpace(parameterKey))
+            {
+                return _effects[effectIndex].TryGetParameterDescriptor(parameterKey, out descriptor);
+            }
+
+            descriptor = default;
+            return false;
+        }
     }
 }

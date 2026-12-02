@@ -161,15 +161,51 @@ namespace WallstopStudios.DxAudio
 
         public DspKarplusString()
         {
-            _rng = new SfxXoshiro256StarStar(0UL);
-            RegisterParameter("frequencyHz", () => _frequencyHz, value => FrequencyHz = value);
-            RegisterParameter("decaySeconds", () => _decaySeconds, value => DecaySeconds = value);
-            RegisterParameter("brightness", () => _brightness, value => Brightness = value);
-            RegisterParameter("damping", () => _damping, value => Damping = value);
-            RegisterParameter("excitationDurationSeconds", () => _excitationDurationSeconds, value => ExcitationDurationSeconds = value);
-            RegisterParameter("velocity", () => _velocity, value => Velocity = value);
-            RegisterParameter("feedback", () => _feedback, value => Feedback = value);
-            RegisterWriteOnlyParameter("trigger", HandleTriggerParameter);
+            _rng = new SfxXoshiro256StarStar(Seed);
+            RegisterParameter(
+                new DspParameterDescriptor("frequencyHz", "Frequency", MinimumFrequencyHz, MaximumFrequencyHz, DefaultFrequencyHz, DspParameterUnit.Hertz, DspPortKind.Control),
+                () => _frequencyHz,
+                value => FrequencyHz = value
+            );
+            RegisterParameter(
+                new DspParameterDescriptor("decaySeconds", "Decay", MinimumDecaySeconds, MaximumDecaySeconds, DefaultDecaySeconds, DspParameterUnit.Seconds, DspPortKind.Control),
+                () => _decaySeconds,
+                value => DecaySeconds = value
+            );
+            RegisterParameter(
+                new DspParameterDescriptor("brightness", "Brightness", 0f, 1f, DefaultBrightness, DspParameterUnit.None, DspPortKind.Control),
+                () => _brightness,
+                value => Brightness = value
+            );
+            RegisterParameter(
+                new DspParameterDescriptor("damping", "Damping", 0f, 1f, DefaultDamping, DspParameterUnit.None, DspPortKind.Control),
+                () => _damping,
+                value => Damping = value
+            );
+            RegisterParameter(
+                new DspParameterDescriptor(
+                    "excitationDurationSeconds",
+                    "Excitation Duration",
+                    MinimumExcitationSeconds,
+                    MaximumExcitationSeconds,
+                    DefaultExcitationSeconds,
+                    DspParameterUnit.Seconds,
+                    DspPortKind.Control
+                ),
+                () => _excitationDurationSeconds,
+                value => ExcitationDurationSeconds = value
+            );
+            RegisterParameter(
+                new DspParameterDescriptor("velocity", "Velocity", 0f, 1f, DefaultVelocity, DspParameterUnit.None, DspPortKind.Control),
+                () => _velocity,
+                value => Velocity = value
+            );
+            RegisterParameter(
+                new DspParameterDescriptor("feedback", "Feedback", 0f, 1f, DefaultFeedback, DspParameterUnit.None, DspPortKind.Control),
+                () => _feedback,
+                value => Feedback = value
+            );
+            RegisterWriteOnlyParameter(new DspParameterDescriptor("trigger", "Trigger", 0f, 1f, 0f, DspParameterUnit.None, DspPortKind.Control, true), HandleTriggerParameter);
         }
 
         private static double LowPassMagnitude(double alpha, double cosOmega)

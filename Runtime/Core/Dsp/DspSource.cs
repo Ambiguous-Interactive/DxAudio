@@ -15,6 +15,13 @@ namespace WallstopStudios.DxAudio
     /// </remarks>
     public abstract class DspSource
     {
+        /// <summary>
+        /// Deterministic fallback seed used by standalone sources until <see cref="SetSeed"/> or
+        /// <see cref="DspRenderer"/> assigns a per-node derived seed via <see cref="SfxRandomSeeds.NodeSeed"/>.
+        /// <see cref="SfxXoshiro256StarStar"/> expands this through splitmix64, so zero is a full-entropy seed.
+        /// </summary>
+        public const ulong DefaultSeed = 0UL;
+
         /// <summary>The name an inspector or diagnostic shows for this source.</summary>
         public abstract string DisplayName { get; }
 
@@ -24,15 +31,21 @@ namespace WallstopStudios.DxAudio
         /// <summary>Whether this source is still producing audio. Continuous sources stay active; one-shots finish when silent.</summary>
         public virtual bool IsActive => true;
 
+        /// <summary>The signal kind produced by this source's output port.</summary>
+        public virtual DspPortKind OutputKind => DspPortKind.Audio;
+
+        /// <summary>Number of self-describing parameters registered on this source.</summary>
+        public virtual int ParameterCount => _parameters != null ? _parameters.Count : 0;
+
         /// <summary>The deterministic seed assigned to this source.</summary>
         public ulong Seed => _seed;
 
-        private ulong _seed;
+        private ulong _seed = DefaultSeed;
         private DspParameterTable _parameters;
 
         protected DspSource()
         {
-            RegisterWriteOnlyParameter("trigger", HandleDefaultTrigger);
+            RegisterWriteOnlyParameter(new DspParameterDescriptor("trigger", "Trigger", 0f, 1f, 0f, DspParameterUnit.None, DspPortKind.Control, true), HandleDefaultTrigger);
         }
 
         /// <summary>Reserves whatever storage the source needs before it renders audio.</summary>
@@ -105,6 +118,30 @@ namespace WallstopStudios.DxAudio
             return false;
         }
 
+        /// <summary>Reads the descriptor for the parameter at <paramref name="index"/> without allocating.</summary>
+        public virtual bool TryGetParameterDescriptor(int index, out DspParameterDescriptor descriptor)
+        {
+            if (_parameters != null && _parameters.TryGetDescriptor(index, out descriptor))
+            {
+                return true;
+            }
+
+            descriptor = default;
+            return false;
+        }
+
+        /// <summary>Reads the descriptor for <paramref name="parameterKey"/> without allocating.</summary>
+        public virtual bool TryGetParameterDescriptor(string parameterKey, out DspParameterDescriptor descriptor)
+        {
+            if (_parameters != null && _parameters.TryGetDescriptor(parameterKey, out descriptor))
+            {
+                return true;
+            }
+
+            descriptor = default;
+            return false;
+        }
+
         /// <summary>Registers a readable and writable scalar parameter key once during construction.</summary>
         protected void RegisterParameter(string parameterKey, Func<float> getter, Action<float> setter)
         {
@@ -116,10 +153,27 @@ namespace WallstopStudios.DxAudio
             _parameters.Register(parameterKey, getter, setter);
         }
 
+        /// <summary>Registers a self-describing readable and writable scalar parameter once during construction.</summary>
+        protected void RegisterParameter(in DspParameterDescriptor descriptor, Func<float> getter, Action<float> setter)
+        {
+            if (_parameters == null)
+            {
+                _parameters = new DspParameterTable();
+            }
+
+            _parameters.Register(descriptor, getter, setter);
+        }
+
         /// <summary>Registers a write-only parameter key (such as an edge trigger) once during construction.</summary>
         protected void RegisterWriteOnlyParameter(string parameterKey, Action<float> setter)
         {
             RegisterParameter(parameterKey, null, setter);
+        }
+
+        /// <summary>Registers a self-describing write-only parameter once during construction.</summary>
+        protected void RegisterWriteOnlyParameter(in DspParameterDescriptor descriptor, Action<float> setter)
+        {
+            RegisterParameter(descriptor, null, setter);
         }
 
         /// <summary>Reserves the source's own storage for a layout that <see cref="TryPrepare"/> already accepted.</summary>

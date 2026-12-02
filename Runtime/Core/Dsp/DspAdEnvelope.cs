@@ -81,8 +81,24 @@ namespace WallstopStudios.DxAudio
 
         public DspAdEnvelope()
         {
-            RegisterParameter("attackSeconds", () => _attackSeconds, value => AttackSeconds = value);
-            RegisterParameter("decaySeconds", () => _decaySeconds, value => DecaySeconds = value);
+            RegisterParameter(
+                new DspParameterDescriptor(
+                    "attackSeconds",
+                    "Attack",
+                    MinimumAttackSeconds,
+                    MaximumAttackSeconds,
+                    DefaultAttackSeconds,
+                    DspParameterUnit.Seconds,
+                    DspPortKind.Control
+                ),
+                () => _attackSeconds,
+                value => AttackSeconds = value
+            );
+            RegisterParameter(
+                new DspParameterDescriptor("decaySeconds", "Decay", MinimumDecaySeconds, MaximumDecaySeconds, DefaultDecaySeconds, DspParameterUnit.Seconds, DspPortKind.Control),
+                () => _decaySeconds,
+                value => DecaySeconds = value
+            );
         }
 
         /// <summary>Updates the block-level gate state, triggering on a rising edge.</summary>

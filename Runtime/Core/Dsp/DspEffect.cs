@@ -29,6 +29,9 @@ namespace WallstopStudios.DxAudio
         /// </remarks>
         public virtual float GainReductionDecibels => 0f;
 
+        /// <summary>Number of self-describing parameters registered on this effect.</summary>
+        public virtual int ParameterCount => _parameters != null ? _parameters.Count : 0;
+
         private DspParameterTable _parameters;
 
         /// <summary>Reserves whatever the effect needs before it processes audio.</summary>
@@ -92,6 +95,30 @@ namespace WallstopStudios.DxAudio
             return false;
         }
 
+        /// <summary>Reads the descriptor for the parameter at <paramref name="index"/> without allocating.</summary>
+        public virtual bool TryGetParameterDescriptor(int index, out DspParameterDescriptor descriptor)
+        {
+            if (_parameters != null && _parameters.TryGetDescriptor(index, out descriptor))
+            {
+                return true;
+            }
+
+            descriptor = default;
+            return false;
+        }
+
+        /// <summary>Reads the descriptor for <paramref name="parameterKey"/> without allocating.</summary>
+        public virtual bool TryGetParameterDescriptor(string parameterKey, out DspParameterDescriptor descriptor)
+        {
+            if (_parameters != null && _parameters.TryGetDescriptor(parameterKey, out descriptor))
+            {
+                return true;
+            }
+
+            descriptor = default;
+            return false;
+        }
+
         /// <summary>Registers a readable and writable scalar parameter key once during construction.</summary>
         protected void RegisterParameter(string parameterKey, Func<float> getter, Action<float> setter)
         {
@@ -103,10 +130,27 @@ namespace WallstopStudios.DxAudio
             _parameters.Register(parameterKey, getter, setter);
         }
 
+        /// <summary>Registers a self-describing readable and writable scalar parameter once during construction.</summary>
+        protected void RegisterParameter(in DspParameterDescriptor descriptor, Func<float> getter, Action<float> setter)
+        {
+            if (_parameters == null)
+            {
+                _parameters = new DspParameterTable();
+            }
+
+            _parameters.Register(descriptor, getter, setter);
+        }
+
         /// <summary>Registers a write-only parameter key once during construction.</summary>
         protected void RegisterWriteOnlyParameter(string parameterKey, Action<float> setter)
         {
             RegisterParameter(parameterKey, null, setter);
+        }
+
+        /// <summary>Registers a self-describing write-only parameter once during construction.</summary>
+        protected void RegisterWriteOnlyParameter(in DspParameterDescriptor descriptor, Action<float> setter)
+        {
+            RegisterParameter(descriptor, null, setter);
         }
 
         /// <summary>Reserves the stage's own storage for a layout that <see cref="TryPrepare"/> already accepted.</summary>

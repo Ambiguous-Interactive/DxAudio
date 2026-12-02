@@ -138,15 +138,67 @@ namespace WallstopStudios.DxAudio
 
         public DspThud()
         {
-            _rng = new SfxXoshiro256StarStar(0UL);
-            RegisterParameter("frequencyHz", () => _frequencyHz, value => FrequencyHz = value);
-            RegisterParameter("startFrequencyHz", () => _startFrequencyHz, value => StartFrequencyHz = value);
-            RegisterParameter("pitchDecaySeconds", () => _pitchDecaySeconds, value => PitchDecaySeconds = value);
-            RegisterParameter("decaySeconds", () => _decaySeconds, value => DecaySeconds = value);
-            RegisterParameter("clickAmount", () => _clickAmount, value => ClickAmount = value);
-            RegisterParameter("clickDurationSeconds", () => _clickDurationSeconds, value => ClickDurationSeconds = value);
-            RegisterParameter("velocity", () => _velocity, value => Velocity = value);
-            RegisterWriteOnlyParameter("trigger", HandleTriggerParameter);
+            _rng = new SfxXoshiro256StarStar(Seed);
+            RegisterParameter(
+                new DspParameterDescriptor("frequencyHz", "Frequency", MinimumFrequencyHz, MaximumFrequencyHz, DefaultFrequencyHz, DspParameterUnit.Hertz, DspPortKind.Control),
+                () => _frequencyHz,
+                value => FrequencyHz = value
+            );
+            RegisterParameter(
+                new DspParameterDescriptor(
+                    "startFrequencyHz",
+                    "Start Frequency",
+                    MinimumStartFrequencyHz,
+                    MaximumStartFrequencyHz,
+                    DefaultStartFrequencyHz,
+                    DspParameterUnit.Hertz,
+                    DspPortKind.Control
+                ),
+                () => _startFrequencyHz,
+                value => StartFrequencyHz = value
+            );
+            RegisterParameter(
+                new DspParameterDescriptor(
+                    "pitchDecaySeconds",
+                    "Pitch Decay",
+                    MinimumPitchDecaySeconds,
+                    MaximumPitchDecaySeconds,
+                    DefaultPitchDecaySeconds,
+                    DspParameterUnit.Seconds,
+                    DspPortKind.Control
+                ),
+                () => _pitchDecaySeconds,
+                value => PitchDecaySeconds = value
+            );
+            RegisterParameter(
+                new DspParameterDescriptor("decaySeconds", "Decay", MinimumDecaySeconds, MaximumDecaySeconds, DefaultDecaySeconds, DspParameterUnit.Seconds, DspPortKind.Control),
+                () => _decaySeconds,
+                value => DecaySeconds = value
+            );
+            RegisterParameter(
+                new DspParameterDescriptor("clickAmount", "Click Amount", 0f, 1f, DefaultClickAmount, DspParameterUnit.None, DspPortKind.Control),
+                () => _clickAmount,
+                value => ClickAmount = value
+            );
+            RegisterParameter(
+                new DspParameterDescriptor(
+                    "clickDurationSeconds",
+                    "Click Duration",
+                    MinimumClickDurationSeconds,
+                    MaximumClickDurationSeconds,
+                    DefaultClickDurationSeconds,
+                    DspParameterUnit.Seconds,
+                    DspPortKind.Control
+                ),
+                () => _clickDurationSeconds,
+                value => ClickDurationSeconds = value
+            );
+            RegisterParameter(
+                new DspParameterDescriptor("velocity", "Velocity", 0f, 1f, DefaultVelocity, DspParameterUnit.None, DspPortKind.Control),
+                () => _velocity,
+                value => Velocity = value
+            );
+            RegisterWriteOnlyParameter(new DspParameterDescriptor("trigger", "Trigger", 0f, 1f, 0f, DspParameterUnit.None, DspPortKind.Control, true), HandleTriggerParameter);
         }
 
         /// <summary>Evaluates the authored instantaneous body frequency at <paramref name="timeSeconds"/> after trigger.</summary>
