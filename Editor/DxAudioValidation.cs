@@ -83,6 +83,16 @@ namespace WallstopStudios.DxAudio.Editor
                     List<Finding> findings = new();
                     CollectGraph(graph, (_, _, finding) => findings.Add(finding));
                     return findings;
+                case DspVibeAsset vibe:
+                    List<Finding> vibeFindings = new();
+                    IReadOnlyList<string> vibeProblems = vibe.FindProblems();
+                    int vibeProblemCount = vibeProblems.Count;
+                    for (int index = 0; index < vibeProblemCount; ++index)
+                    {
+                        vibeFindings.Add(new Finding(Rule.InvalidGraph, vibe, vibeProblems[index]));
+                    }
+
+                    return vibeFindings;
                 default:
                     return new List<Finding>();
             }
