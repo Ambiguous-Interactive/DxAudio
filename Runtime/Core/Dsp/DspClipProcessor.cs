@@ -74,6 +74,14 @@ namespace WallstopStudios.DxAudio
                 return false;
             }
 
+            long samplesPerBlockLong = (long)blockFrames * channels;
+            if (samplesPerBlockLong <= 0L || int.MaxValue < samplesPerBlockLong)
+            {
+                processedSamples = null;
+                error = $"Clip processing block sample count ({blockFrames} frames x {channels} channels) exceeds supported limits.";
+                return false;
+            }
+
             if (chain != null)
             {
                 if (!chain.TryPrepare(sampleRate, blockFrames, channels))
@@ -111,7 +119,7 @@ namespace WallstopStudios.DxAudio
             float[] output = new float[totalSamples];
             Array.Copy(sourceSamples, 0, output, 0, totalSamples);
 
-            int samplesPerBlock = blockFrames * channels;
+            int samplesPerBlock = (int)samplesPerBlockLong;
             for (int offset = 0; offset < totalSamples; offset += samplesPerBlock)
             {
                 int remaining = totalSamples - offset;

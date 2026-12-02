@@ -119,7 +119,7 @@ namespace WallstopStudios.DxAudio.Tests
                 Assert.That(secondEntry.Action, Is.EqualTo(DspBakeAction.Skipped));
                 Assert.That(secondEntry.HashHex, Is.EqualTo(firstEntry.HashHex));
 
-                // Mutating a filter parameter invalidates the hash and triggers re-bake.
+                // Mutating a filter parameter invalidates the hash and triggers re-bake at the same bit depth.
                 SerializedObject serializedFilter = new(filterAsset);
                 serializedFilter.FindProperty("_frequencyHz").floatValue = 600f;
                 serializedFilter.ApplyModifiedPropertiesWithoutUndo();
@@ -131,7 +131,7 @@ namespace WallstopStudios.DxAudio.Tests
                     out AudioClip thirdClip,
                     out DspBakeLogEntry thirdEntry,
                     out string thirdError,
-                    bitDepth: DspWavBitDepth.Pcm24,
+                    bitDepth: DspWavBitDepth.Pcm16,
                     seed: 7UL,
                     lengthSeconds: 0.25f,
                     sampleRate: 48_000,
@@ -142,7 +142,24 @@ namespace WallstopStudios.DxAudio.Tests
                 Assert.That(thirdEntry.Action, Is.EqualTo(DspBakeAction.Baked));
                 Assert.That(thirdEntry.HashHex, Is.Not.EqualTo(firstEntry.HashHex));
 
-                byte[] wavBytes = File.ReadAllBytes(ToFullPath(thirdEntry.OutputAssetPath));
+                // Switching to 24-bit PCM also invalidates the hash and writes a 24-bit WAV.
+                bool fourthOk = DspAssetBaker.TryBakeGraph(
+                    graph,
+                    out AudioClip fourthClip,
+                    out DspBakeLogEntry fourthEntry,
+                    out string fourthError,
+                    bitDepth: DspWavBitDepth.Pcm24,
+                    seed: 7UL,
+                    lengthSeconds: 0.25f,
+                    sampleRate: 48_000,
+                    channels: 1
+                );
+                Assert.That(fourthOk, Is.True, fourthError);
+                Assert.That(fourthClip != null, Is.True);
+                Assert.That(fourthEntry.Action, Is.EqualTo(DspBakeAction.Baked));
+                Assert.That(fourthEntry.HashHex, Is.Not.EqualTo(thirdEntry.HashHex));
+
+                byte[] wavBytes = File.ReadAllBytes(ToFullPath(fourthEntry.OutputAssetPath));
                 bool readOk = DspWavWriter.TryRead(wavBytes, out _, out int frames, out int channels, out int rate, out DspWavBitDepth depth, out string readError);
                 Assert.That(readOk, Is.True, readError);
                 Assert.That(frames, Is.EqualTo(12_000));
@@ -292,7 +309,8 @@ namespace WallstopStudios.DxAudio.Tests
                 Assert.That(Math.Abs(bakedWebRmsDb - nativeRmsDb), Is.LessThanOrEqualTo(0.1d));
                 Assert.That(Math.Abs(nativeRmsDb - dryRmsDb), Is.GreaterThan(1.0d));
 
-                // Postprocess restores the author's original clip reference on the cue.
+                // Simulate domain reload / failed build recovery: clear in-memory swap list, then restore from persisted file.
+                DxAudioBakeBuildPreprocessor.ClearInMemoryPendingSwapsForTesting();
                 DxAudioBakeBuildPreprocessor.RunPostprocess();
                 Assert.That(cue.Variants[0].Clip == dryClip, Is.True);
             }

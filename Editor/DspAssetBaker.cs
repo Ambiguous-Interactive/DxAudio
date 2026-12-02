@@ -3,6 +3,7 @@ namespace WallstopStudios.DxAudio.Editor
     using System;
     using System.Collections.Generic;
     using System.IO;
+    using System.Threading;
     using UnityEditor;
     using UnityEngine;
 
@@ -242,6 +243,12 @@ namespace WallstopStudios.DxAudio.Editor
                 return false;
             }
 
+            if (swaps == null)
+            {
+                error = "A non-null WebClipSwap list is required to track and restore WebGL clip swaps.";
+                return false;
+            }
+
             if (cue.Chain == null && cue.Graph == null)
             {
                 error = string.Empty;
@@ -437,7 +444,7 @@ namespace WallstopStudios.DxAudio.Editor
         {
             string[] cueGuids = AssetDatabase.FindAssets("t:SfxCue");
             Array.Sort(cueGuids, StringComparer.Ordinal);
-            bool isWebGl = target == BuildTarget.WebGL;
+            bool isWebGl = target == BuildTarget.WebGL && webSwaps != null;
             int guidCount = cueGuids.Length;
 
             for (int index = 0; index < guidCount; ++index)
@@ -633,21 +640,20 @@ namespace WallstopStudios.DxAudio.Editor
             out string error
         )
         {
+            if (!DspWavWriter.TryWriteBytes(pcm, frames, channels, sampleRate, bitDepth, out byte[] wavBytes, out string writeError))
+            {
+                importedClip = null;
+                error = writeError;
+                return false;
+            }
+
             string directory = Path.GetDirectoryName(fullWavPath);
             if (!string.IsNullOrEmpty(directory) && !Directory.Exists(directory))
             {
                 Directory.CreateDirectory(directory);
             }
 
-            using (FileStream stream = new(fullWavPath, FileMode.Create, FileAccess.Write, FileShare.None))
-            {
-                if (!DspWavWriter.TryWrite(stream, pcm, frames, channels, sampleRate, bitDepth, out string writeError))
-                {
-                    importedClip = null;
-                    error = writeError;
-                    return false;
-                }
-            }
+            File.WriteAllBytes(fullWavPath, wavBytes);
 
             AssetDatabase.ImportAsset(wavAssetPath, ImportAssetOptions.ForceSynchronousImport);
             AssetImporter importer = AssetImporter.GetAtPath(wavAssetPath);
@@ -686,30 +692,52 @@ namespace WallstopStudios.DxAudio.Editor
                 return false;
             }
 
-            if (clip.loadState != AudioDataLoadState.Loaded && !clip.LoadAudioData())
+            if (clip.loadType == AudioClipLoadType.Streaming)
             {
                 samples = null;
                 frames = 0;
                 channels = 0;
                 sampleRate = 0;
-                error = $"Could not load PCM data for AudioClip '{clip.name}'.";
+                error = $"AudioClip '{clip.name}' uses Streaming load type; switch to DecompressOnLoad or CompressedInMemory to bake DSP for WebGL.";
                 return false;
+            }
+
+            if (clip.loadState != AudioDataLoadState.Loaded)
+            {
+                clip.LoadAudioData();
+                int waitSteps = 0;
+                while (clip.loadState == AudioDataLoadState.Loading && waitSteps < 400)
+                {
+                    Thread.Sleep(5);
+                    ++waitSteps;
+                }
+
+                if (clip.loadState != AudioDataLoadState.Loaded)
+                {
+                    samples = null;
+                    frames = 0;
+                    channels = 0;
+                    sampleRate = 0;
+                    error = $"Could not load PCM data for AudioClip '{clip.name}' (state: {clip.loadState}, loadInBackground: {clip.loadInBackground}).";
+                    return false;
+                }
             }
 
             int clipFrames = clip.samples;
             int clipChannels = clip.channels;
             int clipRate = clip.frequency;
-            if (clipFrames <= 0 || clipChannels <= 0 || clipRate <= 0)
+            long totalSamplesLong = (long)clipFrames * clipChannels;
+            if (clipFrames <= 0 || clipChannels <= 0 || clipRate <= 0 || int.MaxValue < totalSamplesLong)
             {
                 samples = null;
                 frames = 0;
                 channels = 0;
                 sampleRate = 0;
-                error = $"AudioClip '{clip.name}' has invalid format ({clipFrames} frames, {clipChannels} ch, {clipRate} Hz).";
+                error = $"AudioClip '{clip.name}' has invalid or oversized format ({clipFrames} frames, {clipChannels} ch, {clipRate} Hz).";
                 return false;
             }
 
-            float[] buffer = new float[clipFrames * clipChannels];
+            float[] buffer = new float[(int)totalSamplesLong];
             if (!clip.GetData(buffer, 0))
             {
                 samples = null;

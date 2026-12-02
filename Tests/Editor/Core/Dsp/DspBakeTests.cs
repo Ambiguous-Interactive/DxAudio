@@ -1,7 +1,6 @@
 namespace WallstopStudios.DxAudio.Tests
 {
     using System;
-    using System.IO;
     using NUnit.Framework;
 
     public sealed class DspBakeTests
@@ -24,13 +23,12 @@ namespace WallstopStudios.DxAudio.Tests
             return samples;
         }
 
-        [TestCase(DspWavBitDepth.Pcm16, 1, 48_000, 1e-4f)]
-        [TestCase(DspWavBitDepth.Pcm16, 2, 44_100, 1e-4f)]
-        [TestCase(DspWavBitDepth.Pcm24, 1, 48_000, 1e-6f)]
-        [TestCase(DspWavBitDepth.Pcm24, 2, 48_000, 1e-6f)]
-        public void WavWriterRoundTripsPcm16AndPcm24AcrossChannelLayouts(DspWavBitDepth bitDepth, int channels, int sampleRate, float maxSampleError)
+        [TestCase(DspWavBitDepth.Pcm16, 1, 48_000, 1_024, 1e-4f)]
+        [TestCase(DspWavBitDepth.Pcm16, 2, 44_100, 1_024, 1e-4f)]
+        [TestCase(DspWavBitDepth.Pcm24, 1, 48_000, 1_023, 1e-6f)]
+        [TestCase(DspWavBitDepth.Pcm24, 2, 48_000, 1_024, 1e-6f)]
+        public void WavWriterRoundTripsPcm16AndPcm24AcrossChannelLayouts(DspWavBitDepth bitDepth, int channels, int sampleRate, int frames, float maxSampleError)
         {
-            const int frames = 1_024;
             float[] source = MakeSine(frames, channels, sampleRate, 440f, 0.8f);
 
             bool wrote = DspWavWriter.TryWriteBytes(source, frames, channels, sampleRate, bitDepth, out byte[] wavBytes, out string writeError);
@@ -39,7 +37,9 @@ namespace WallstopStudios.DxAudio.Tests
             Assert.That(wavBytes != null, Is.True);
 
             int bytesPerSample = bitDepth == DspWavBitDepth.Pcm16 ? 2 : 3;
-            Assert.That(wavBytes.Length, Is.EqualTo(44 + (frames * channels * bytesPerSample)));
+            int dataBytes = frames * channels * bytesPerSample;
+            int padByte = dataBytes & 1;
+            Assert.That(wavBytes.Length, Is.EqualTo(44 + dataBytes + padByte));
 
             bool read = DspWavWriter.TryRead(
                 wavBytes,

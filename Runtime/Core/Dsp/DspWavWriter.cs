@@ -86,7 +86,8 @@ namespace WallstopStudios.DxAudio
             }
 
             long dataByteCount = totalSamples * bytesPerSample;
-            long maxDataBytes = (long)int.MaxValue - HeaderBytes;
+            long padByte = dataByteCount & 1L;
+            long maxDataBytes = (long)int.MaxValue - HeaderBytes - padByte;
             if (dataByteCount <= 0L || maxDataBytes < dataByteCount)
             {
                 error = "WAV payload size exceeds the 32-bit RIFF size limit.";
@@ -109,7 +110,7 @@ namespace WallstopStudios.DxAudio
 
             byte[] header = new byte[HeaderBytes];
             WriteAscii4(header, 0, 'R', 'I', 'F', 'F');
-            WriteUInt32LittleEndian(header, 4, (uint)(36L + dataByteCount));
+            WriteUInt32LittleEndian(header, 4, (uint)(36L + dataByteCount + padByte));
             WriteAscii4(header, 8, 'W', 'A', 'V', 'E');
             WriteAscii4(header, 12, 'f', 'm', 't', ' ');
             WriteUInt32LittleEndian(header, 16, FormatChunkSize);
@@ -177,6 +178,11 @@ namespace WallstopStudios.DxAudio
 
                 output.Write(scratch, 0, byteOffset);
                 cursor += batch;
+            }
+
+            if (padByte == 1L)
+            {
+                output.WriteByte(0);
             }
 
             error = string.Empty;
