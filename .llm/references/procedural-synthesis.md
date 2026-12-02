@@ -139,7 +139,9 @@ vibes (`DspVibeDefinition`, `DspVibeGenerator`, `DspFactoryVibes`, and `DspVibeA
 `Runtime/Assets/` (step R10, issue #222), and the sample-accurate clock, 16-step sequencer, pitch quantizer, drum
 sources (`DspClock`, `DspStepSequencer`, `DspQuantizer`, `DspKickDrum`, `DspSnareDrum`, `DspHiHat`), declared loop
 lengths (`DspLoopLength`), and tail-wrapped loop renderer (`DspLoopRenderer`) live in `Runtime/Core/Dsp/` and
-`Runtime/Assets/` (step R11, issue #225).
+`Runtime/Assets/` (step R11, issue #225), and live native synthesis voices (`NativeLiveAudioRingSink`,
+`DspLiveParameterChannel`, `DspLiveGraphProducer`, and `DspLiveVoice`) live in `Runtime/Core/`, `Runtime/Core/Dsp/`,
+and `Runtime/Players/` (step W2, issue #228).
 
 ## Spec documents
 
