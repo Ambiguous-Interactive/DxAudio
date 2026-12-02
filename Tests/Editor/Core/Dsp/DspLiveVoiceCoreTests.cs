@@ -257,8 +257,8 @@ namespace WallstopStudios.DxAudio.Tests
 
             float[] callbackBuffer = new float[blockFrames * channels];
 
-            // Warm up all paths using the public zero-delegate overloads.
-            for (int i = 0; i < 64; ++i)
+            // Warm up all paths (including >= 30 notify calls to clear .NET tiered-JIT promotion) using the public zero-delegate overloads.
+            for (int i = 0; i < 320; ++i)
             {
                 if ((i & 7) == 0)
                 {
