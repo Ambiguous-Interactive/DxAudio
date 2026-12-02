@@ -108,6 +108,63 @@ namespace WallstopStudios.DxAudio
             RegisterWriteOnlyParameter(new DspParameterDescriptor("reset", "Reset", 0f, 1f, 0f, DspParameterUnit.None, DspPortKind.Control, true), HandleResetParameter);
         }
 
+        /// <summary>Validates a space-separated pattern of up to 16 finite step values and reports its step count.</summary>
+        public static bool TryValidatePattern(string pattern, out int stepCount)
+        {
+            if (string.IsNullOrWhiteSpace(pattern))
+            {
+                stepCount = 0;
+                return false;
+            }
+
+            int parsedCount = 0;
+            int length = pattern.Length;
+            int index = 0;
+
+            while (index < length)
+            {
+                while (index < length && char.IsWhiteSpace(pattern[index]))
+                {
+                    ++index;
+                }
+
+                if (length <= index)
+                {
+                    break;
+                }
+
+                int tokenStart = index;
+                while (index < length && !char.IsWhiteSpace(pattern[index]))
+                {
+                    ++index;
+                }
+
+                if (MaximumSteps <= parsedCount)
+                {
+                    stepCount = 0;
+                    return false;
+                }
+
+                string token = pattern.Substring(tokenStart, index - tokenStart);
+                if (!float.TryParse(token, NumberStyles.Float, CultureInfo.InvariantCulture, out float raw) || !AudioMath.IsFinite(raw))
+                {
+                    stepCount = 0;
+                    return false;
+                }
+
+                ++parsedCount;
+            }
+
+            if (parsedCount <= 0)
+            {
+                stepCount = 0;
+                return false;
+            }
+
+            stepCount = parsedCount;
+            return true;
+        }
+
         /// <summary>Parses a space-separated string of up to 16 normalized step values in [0, 1].</summary>
         public bool TrySetPattern(string pattern)
         {

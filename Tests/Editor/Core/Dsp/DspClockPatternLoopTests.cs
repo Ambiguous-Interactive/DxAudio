@@ -363,6 +363,20 @@ namespace WallstopStudios.DxAudio.Tests
             Assert.That(DspLoopRenderer.TryRenderLoop(dryModule, SampleRate, 1, 42UL, out float[] dryLoop2, out string dryErr2, 256, 1), Is.True, dryErr2);
             Assert.That(DspLoopRenderer.TryRenderLoop(dryModule, SampleRate, 1, 42UL, out float[] dryLoop3, out string dryErr3, 256, 2), Is.True, dryErr3);
             Assert.That(dryLoop3, Is.EqualTo(dryLoop2));
+
+            // With stepsPerBeat=2 and default 16-step patterns, declared bars align to 2 bars so the loop finishes a complete pattern cycle.
+            DspModuleDefinition halfRateModule = DspLoopRenderer.CreateDrumPatternModule(
+                bpm: 120f,
+                bars: 1,
+                stepsPerBeat: 2,
+                hatChanceProbability: 1f,
+                reverbMix: 0f,
+                deterministicDrums: true
+            );
+            Assert.That(halfRateModule.LoopLength.Bars, Is.EqualTo(2));
+            Assert.That(DspLoopRenderer.TryRenderLoop(halfRateModule, SampleRate, 1, 42UL, out float[] halfLoop2, out string halfErr2, 256, 1), Is.True, halfErr2);
+            Assert.That(DspLoopRenderer.TryRenderLoop(halfRateModule, SampleRate, 1, 42UL, out float[] halfLoop3, out string halfErr3, 256, 2), Is.True, halfErr3);
+            Assert.That(halfLoop3, Is.EqualTo(halfLoop2));
         }
 
         [Test]

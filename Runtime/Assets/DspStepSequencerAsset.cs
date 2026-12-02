@@ -16,6 +16,9 @@ namespace WallstopStudios.DxAudio
 
         public int GatePulseFrames => _gatePulseFrames;
 
+        /// <summary>Whether <see cref="Pattern"/> parses as 1 to 16 finite step values.</summary>
+        public bool HasValidPattern => DspStepSequencer.TryValidatePattern(_pattern, out _);
+
         [SerializeField]
         [Tooltip("Up to 16 space-separated step values in [0, 1].")]
         private string _pattern = "1 0 0 0";
@@ -72,8 +75,7 @@ namespace WallstopStudios.DxAudio
                 OutputMode = _outputMode,
                 GatePulseFrames = _gatePulseFrames,
             };
-            _ = sequencer.TrySetPattern(_pattern);
-            return sequencer;
+            return sequencer.TrySetPattern(_pattern) ? sequencer : null;
         }
     }
 }

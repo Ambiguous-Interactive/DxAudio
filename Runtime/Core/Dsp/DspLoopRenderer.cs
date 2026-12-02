@@ -293,8 +293,56 @@ namespace WallstopStudios.DxAudio
                 new DspExposedKnob("hatChance", "hatChance", "probability", clampedHatChance, 0f, 1f),
             };
 
-            DspLoopLength loopLength = DspLoopLength.FromBars(clampedBars, clampedBpm, clampedSteps, DspLoopLength.DefaultBeatsPerBar);
+            int ticksPerBar = DspLoopLength.DefaultBeatsPerBar * clampedSteps;
+            int kickSteps = DspStepSequencer.TryValidatePattern(kickPattern, out int parsedKickSteps) ? parsedKickSteps : 4;
+            int snareSteps = DspStepSequencer.TryValidatePattern(snarePattern, out int parsedSnareSteps) ? parsedSnareSteps : 4;
+            int hatSteps = DspStepSequencer.TryValidatePattern(hatPattern, out int parsedHatSteps) ? parsedHatSteps : 4;
+            int cycleSteps = LeastCommonMultiple(kickSteps, LeastCommonMultiple(snareSteps, hatSteps));
+            int effectiveBars = AlignBarsToStepCycle(clampedBars, ticksPerBar, cycleSteps);
+
+            DspLoopLength loopLength = DspLoopLength.FromBars(effectiveBars, clampedBpm, clampedSteps, DspLoopLength.DefaultBeatsPerBar);
             return new DspModuleDefinition("DrumPattern", nodes, edges, string.Empty, "mix", exposedKnobs, null, loopLength);
+        }
+
+        private static int GreatestCommonDivisor(int a, int b)
+        {
+            int x = a < 0 ? -a : a;
+            int y = b < 0 ? -b : b;
+            while (y != 0)
+            {
+                int rem = x % y;
+                x = y;
+                y = rem;
+            }
+
+            return x == 0 ? 1 : x;
+        }
+
+        private static int LeastCommonMultiple(int a, int b)
+        {
+            if (a <= 0 || b <= 0)
+            {
+                return 1;
+            }
+
+            return (a / GreatestCommonDivisor(a, b)) * b;
+        }
+
+        private static int AlignBarsToStepCycle(int requestedBars, int ticksPerBar, int cycleSteps)
+        {
+            if (ticksPerBar <= 0 || cycleSteps <= 0)
+            {
+                return requestedBars;
+            }
+
+            int barStep = cycleSteps / GreatestCommonDivisor(ticksPerBar, cycleSteps);
+            if (barStep <= 1)
+            {
+                return requestedBars;
+            }
+
+            int aligned = ((requestedBars + barStep - 1) / barStep) * barStep;
+            return DspLoopLength.MaximumBars < aligned ? DspLoopLength.MaximumBars : aligned;
         }
 
         private static DspStepSequencer CreateSequencer(string pattern)
