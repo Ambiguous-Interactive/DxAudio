@@ -43,11 +43,7 @@ namespace WallstopStudios.DxAudio.Tests
                 new[] { DspModuleEdgeDefinition.ForAudio("osc", "filter") },
                 string.Empty,
                 "filter",
-                new[]
-                {
-                    new DspExposedKnob("pitch", "osc", "frequencyHz", frequencyHz, 20f, 4_000f),
-                    new DspExposedKnob("cutoff", "filter", "0.frequencyHz", cutoffHz, 40f, 18_000f),
-                }
+                new[] { new DspExposedKnob("pitch", "osc", "frequencyHz", 330f, 20f, 4_000f), new DspExposedKnob("cutoff", "filter", "0.frequencyHz", cutoffHz, 40f, 18_000f) }
             );
         }
 
@@ -224,6 +220,18 @@ namespace WallstopStudios.DxAudio.Tests
         {
             DspModuleDefinition leaf = CreateProcessorModule("Leaf", 1_200f);
 
+            DspModuleDefinition atLimit = BuildChain(DspModuleFlattener.MaximumModuleDepth);
+            Assert.That(DspModuleFlattener.TryFlatten(atLimit, out DspGraph okGraph, out DspModuleFlattenResult okResult), Is.True);
+            Assert.That(okGraph != null, Is.True);
+            Assert.That(okResult.Succeeded, Is.True);
+
+            DspModuleDefinition overLimit = BuildChain(DspModuleFlattener.MaximumModuleDepth + 1);
+            Assert.That(DspModuleFlattener.TryFlatten(overLimit, out DspGraph failGraph, out DspModuleFlattenResult failResult), Is.False);
+            Assert.That(failGraph == null, Is.True);
+            Assert.That(failResult.Problems.Count, Is.GreaterThan(0));
+            Assert.That(failResult.Problems[0], Does.Contain("depth").IgnoreCase);
+            Assert.That(failResult.Problems[0], Does.Contain("m1"));
+
             DspModuleDefinition BuildChain(int depth)
             {
                 DspModuleDefinition current = leaf;
@@ -241,18 +249,6 @@ namespace WallstopStudios.DxAudio.Tests
 
                 return current;
             }
-
-            DspModuleDefinition atLimit = BuildChain(DspModuleFlattener.MaximumModuleDepth);
-            Assert.That(DspModuleFlattener.TryFlatten(atLimit, out DspGraph okGraph, out DspModuleFlattenResult okResult), Is.True);
-            Assert.That(okGraph != null, Is.True);
-            Assert.That(okResult.Succeeded, Is.True);
-
-            DspModuleDefinition overLimit = BuildChain(DspModuleFlattener.MaximumModuleDepth + 1);
-            Assert.That(DspModuleFlattener.TryFlatten(overLimit, out DspGraph failGraph, out DspModuleFlattenResult failResult), Is.False);
-            Assert.That(failGraph == null, Is.True);
-            Assert.That(failResult.Problems.Count, Is.GreaterThan(0));
-            Assert.That(failResult.Problems[0], Does.Contain("depth").IgnoreCase);
-            Assert.That(failResult.Problems[0], Does.Contain("m1"));
         }
 
         [Test]
@@ -434,54 +430,70 @@ namespace WallstopStudios.DxAudio.Tests
         [Test]
         public void ModulationEdgesInsideModuleFlattenAndModulateTarget()
         {
-            DspModuleDefinition modulatedVoice = new(
-                "ModVoice",
-                new[]
-                {
-                    DspModuleNodeDefinition.ForSource("noise", () => new DspNoise()),
-                    DspModuleNodeDefinition.ForSource(
-                        "lfo",
-                        () =>
-                        {
-                            DspLfo lfo = new();
-                            lfo.FrequencyHz = 4f;
-                            return lfo;
-                        }
-                    ),
-                    DspModuleNodeDefinition.ForChain(
-                        "filter",
-                        () =>
-                        {
-                            DspChain chain = new();
-                            DspFilter filter = new();
-                            filter.Mode = DspFilterMode.LowPass;
-                            filter.FrequencyHz = 1_000f;
-                            chain.Add(filter);
-                            return chain;
-                        }
-                    ),
-                },
-                new[] { DspModuleEdgeDefinition.ForAudio("noise", "filter"), DspModuleEdgeDefinition.ForModulation("lfo", "filter", "frequencyHz", 600f, 1_000f, 0) },
-                string.Empty,
-                "filter"
-            );
+            DspModuleDefinition staticRoot = BuildModulatedRoot(0f);
+            DspModuleDefinition modulatedRoot = BuildModulatedRoot(600f);
 
-            DspModuleDefinition root = new("Root", new[] { DspModuleNodeDefinition.ForModule("pad", modulatedVoice) }, Array.Empty<DspModuleEdgeDefinition>(), string.Empty, "pad");
+            Assert.That(DspModuleFlattener.TryFlatten(staticRoot, out DspGraph staticGraph, out DspModuleFlattenResult staticResult), Is.True);
+            Assert.That(DspModuleFlattener.TryFlatten(modulatedRoot, out DspGraph modGraph, out DspModuleFlattenResult modResult), Is.True);
 
-            Assert.That(DspModuleFlattener.TryFlatten(root, out DspGraph graph, out DspModuleFlattenResult result), Is.True);
-            float[] output = RenderGraph(graph, result.InputNode, result.OutputNode, 123UL, RenderFrames);
+            float[] staticOut = RenderGraph(staticGraph, staticResult.InputNode, staticResult.OutputNode, 123UL, RenderFrames);
+            float[] modOut = RenderGraph(modGraph, modResult.InputNode, modResult.OutputNode, 123UL, RenderFrames);
 
-            float peak = 0f;
-            foreach (float sample in output)
+            float maxDiff = 0f;
+            int sampleCount = staticOut.Length;
+            for (int index = 0; index < sampleCount; ++index)
             {
-                float abs = Math.Abs(sample);
-                if (peak < abs)
+                float diff = Math.Abs(staticOut[index] - modOut[index]);
+                if (maxDiff < diff)
                 {
-                    peak = abs;
+                    maxDiff = diff;
                 }
             }
 
-            Assert.That(0.01f < peak, Is.True);
+            Assert.That(0.01f < maxDiff, Is.True, "LFO modulation wire inside module must alter the filtered output");
+
+            static DspModuleDefinition BuildModulatedRoot(float attenuator)
+            {
+                DspModuleDefinition modulatedVoice = new(
+                    "ModVoice",
+                    new[]
+                    {
+                        DspModuleNodeDefinition.ForSource("noise", () => new DspNoise()),
+                        DspModuleNodeDefinition.ForSource(
+                            "lfo",
+                            () =>
+                            {
+                                DspLfo lfo = new();
+                                lfo.FrequencyHz = 4f;
+                                return lfo;
+                            }
+                        ),
+                        DspModuleNodeDefinition.ForChain(
+                            "filter",
+                            () =>
+                            {
+                                DspChain chain = new();
+                                DspFilter filter = new();
+                                filter.Mode = DspFilterMode.LowPass;
+                                filter.FrequencyHz = 1_000f;
+                                chain.Add(filter);
+                                return chain;
+                            }
+                        ),
+                    },
+                    new[] { DspModuleEdgeDefinition.ForAudio("noise", "filter"), DspModuleEdgeDefinition.ForModulation("lfo", "filter", "frequencyHz", attenuator, 1_000f, 0) },
+                    string.Empty,
+                    "filter"
+                );
+
+                return new DspModuleDefinition(
+                    "Root",
+                    new[] { DspModuleNodeDefinition.ForModule("pad", modulatedVoice) },
+                    Array.Empty<DspModuleEdgeDefinition>(),
+                    string.Empty,
+                    "pad"
+                );
+            }
         }
 
         [Test]
@@ -605,6 +617,68 @@ namespace WallstopStudios.DxAudio.Tests
 
             IReadOnlyList<string> problems = DspModuleFlattener.FindProblems(invalidExposed);
             Assert.That(problems.Count, Is.EqualTo(3));
+        }
+
+        [Test]
+        public void BypassingNodeDoesNotFailExposedKnobValidation()
+        {
+            DspModuleDefinition tone = CreateProcessorModule("Tone", 900f);
+            DspModuleDefinition root = new(
+                "Root",
+                new[]
+                {
+                    DspModuleNodeDefinition.ForJunction("in"),
+                    DspModuleNodeDefinition.ForModule("fx", tone, new[] { new DspKnobValue("cutoff", 600f) }),
+                    DspModuleNodeDefinition.ForJunction("out"),
+                },
+                new[] { DspModuleEdgeDefinition.ForAudio("in", "fx"), DspModuleEdgeDefinition.ForAudio("fx", "out") },
+                "in",
+                "out"
+            );
+
+            HashSet<string> bypassed = new(StringComparer.Ordinal) { "fx/tone" };
+            Assert.That(DspModuleFlattener.TryFlatten(root, out DspGraph graph, out DspModuleFlattenResult result, 0UL, bypassed), Is.True);
+            Assert.That(graph != null, Is.True);
+            Assert.That(result.Succeeded, Is.True);
+        }
+
+        [Test]
+        public void KnobTargetCannotResolveOutsideOwningModuleInstance()
+        {
+            DspModuleDefinition badModule = new(
+                "BadModule",
+                new[] { DspModuleNodeDefinition.ForJunction("tone") },
+                Array.Empty<DspModuleEdgeDefinition>(),
+                "tone",
+                "tone",
+                new[] { new DspExposedKnob("pitch", "osc", "frequencyHz", 220f, 40f, 4_000f) }
+            );
+
+            DspModuleDefinition root = new(
+                "Root",
+                new[]
+                {
+                    DspModuleNodeDefinition.ForSource("m/osc", () => new DspPolyBlepOscillator()),
+                    DspModuleNodeDefinition.ForModule("m", badModule, new[] { new DspKnobValue("pitch", 440f) }),
+                    DspModuleNodeDefinition.ForJunction("out"),
+                },
+                new[] { DspModuleEdgeDefinition.ForAudio("m/osc", "m"), DspModuleEdgeDefinition.ForAudio("m", "out") },
+                string.Empty,
+                "out"
+            );
+
+            Assert.That(DspModuleFlattener.TryFlatten(root, out DspGraph graph, out DspModuleFlattenResult result), Is.False);
+            Assert.That(graph == null, Is.True);
+            Assert.That(result.Problems.Count, Is.GreaterThan(0));
+            Assert.That(result.Problems[0], Does.Contain("m/osc"));
+        }
+
+        [Test]
+        public void TypedNodeFactoriesRejectNullPayloads()
+        {
+            Assert.Throws<ArgumentNullException>(() => DspModuleNodeDefinition.ForChain("c", null));
+            Assert.Throws<ArgumentNullException>(() => DspModuleNodeDefinition.ForSource("s", null));
+            Assert.Throws<ArgumentNullException>(() => DspModuleNodeDefinition.ForModule("m", null));
         }
     }
 }

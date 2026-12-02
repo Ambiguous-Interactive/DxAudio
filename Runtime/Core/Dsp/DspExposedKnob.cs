@@ -23,7 +23,7 @@ namespace WallstopStudios.DxAudio
         /// <summary>Parameter key on the target source or chain (prefix with <c>&lt;index&gt;.</c> for one stage in a chain).</summary>
         public string ParameterKey;
 
-        /// <summary>Default scalar value for this knob.</summary>
+        /// <summary>Default scalar value advertised for authoring UI and vibes; unoverridden module instances keep their authored node parameters.</summary>
         public float DefaultValue;
 
         /// <summary>Lowest valid scalar value accepted for this knob.</summary>

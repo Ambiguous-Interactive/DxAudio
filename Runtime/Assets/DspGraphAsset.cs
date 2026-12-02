@@ -27,6 +27,9 @@ namespace WallstopStudios.DxAudio
         /// <summary>The channel count <see cref="FindProblems" /> prepares with when it checks the memory budget.</summary>
         public const int ReferenceChannels = 2;
 
+        [ThreadStatic]
+        private static HashSet<DspGraphAsset> _sourceScanVisited;
+
         /// <summary>The authored nodes, in the order the account lists them.</summary>
         public IReadOnlyList<DspGraphNode> Nodes => _nodes;
 
@@ -49,7 +52,45 @@ namespace WallstopStudios.DxAudio
         public int EdgeCount => _edges.Count;
 
         /// <summary>Whether at least one node in this graph or its referenced modules holds a <see cref="DspSourceAsset"/> root.</summary>
-        public bool HasSourceNodes => HasSourceNodesRecursive(new HashSet<DspGraphAsset>());
+        public bool HasSourceNodes
+        {
+            get
+            {
+                bool hasModules = false;
+                foreach (DspGraphNode node in _nodes)
+                {
+                    if (node == null)
+                    {
+                        continue;
+                    }
+
+                    if (node.IsSource)
+                    {
+                        return true;
+                    }
+
+                    if (node.IsModule)
+                    {
+                        hasModules = true;
+                    }
+                }
+
+                if (!hasModules)
+                {
+                    return false;
+                }
+
+                HashSet<DspGraphAsset> visited = _sourceScanVisited ??= new HashSet<DspGraphAsset>();
+                try
+                {
+                    return HasSourceNodesRecursive(visited);
+                }
+                finally
+                {
+                    visited.Clear();
+                }
+            }
+        }
 
         [SerializeField]
         [Tooltip("The nodes the signal can pass through. Each one runs a chain, generates from a source, references a module, or passes its input on as a junction.")]
@@ -206,11 +247,6 @@ namespace WallstopStudios.DxAudio
         internal DspGraph CollectProblems(Action<int, int, string> report)
         {
             bool found = false;
-            void Add(int node, int edge, string message)
-            {
-                found = true;
-                report(node, edge, message);
-            }
 
             DspModuleDefinition definition = ToModuleDefinition();
             bool flattened = DspModuleFlattener.TryFlatten(definition, Add, out DspGraph built, out DspModuleFlattenResult flatten);
@@ -219,13 +255,19 @@ namespace WallstopStudios.DxAudio
                 return null;
             }
 
-            AddPathProblems(Add, built, flatten.InputNode, flatten.OutputNode);
+            AddPathProblems(Add, built, flatten);
             if (found)
             {
                 return null;
             }
 
             return PrepareForFindings(Add, built, flatten.InputNode, flatten.OutputNode);
+
+            void Add(int node, int edge, string message)
+            {
+                found = true;
+                report(node, edge, message);
+            }
         }
 
         internal bool TryCreateGraph(ISet<string> bypassedNodes, out DspGraph graph)
@@ -257,9 +299,8 @@ namespace WallstopStudios.DxAudio
             DspModuleDefinition definition = new(displayName, nodes, edges, _inputNode, _outputNode, _exposedKnobs, this);
             cache[this] = definition;
 
-            for (int index = 0; index < _nodes.Count; ++index)
+            foreach (DspGraphNode node in _nodes)
             {
-                DspGraphNode node = _nodes[index];
                 if (node == null)
                 {
                     nodes.Add(null);
@@ -272,9 +313,8 @@ namespace WallstopStudios.DxAudio
                 nodes.Add(DspModuleNodeDefinition.CreateRaw(node.Name, chainFactory, sourceFactory, childModule, node.KnobValues));
             }
 
-            for (int index = 0; index < _edges.Count; ++index)
+            foreach (DspGraphEdge edge in _edges)
             {
-                DspGraphEdge edge = _edges[index];
                 edges.Add(edge == null ? null : DspModuleEdgeDefinition.ForAudio(edge.From, edge.To));
             }
 
@@ -288,9 +328,8 @@ namespace WallstopStudios.DxAudio
                 return false;
             }
 
-            for (int index = 0; index < _nodes.Count; ++index)
+            foreach (DspGraphNode node in _nodes)
             {
-                DspGraphNode node = _nodes[index];
                 if (node == null)
                 {
                     continue;
@@ -311,8 +350,10 @@ namespace WallstopStudios.DxAudio
         }
 
         /// <summary>Adds one problem per node that no root can reach or that cannot reach the output.</summary>
-        private void AddPathProblems(Action<int, int, string> report, DspGraph graph, int input, int output)
+        private void AddPathProblems(Action<int, int, string> report, DspGraph graph, DspModuleFlattenResult flatten)
         {
+            int input = flatten.InputNode;
+            int output = flatten.OutputNode;
             int nodeCount = graph.NodeCount;
             bool[] reached = new bool[nodeCount];
             bool[] reaches = new bool[nodeCount];
@@ -366,7 +407,7 @@ namespace WallstopStudios.DxAudio
                 if (!reached[index] || !reaches[index])
                 {
                     string path = graph.GetNodePath(index);
-                    int topIndex = IndexOfNode(path);
+                    int topIndex = flatten.GetTopLevelOwner(index);
                     report(topIndex, -1, $"The node \"{path}\" is off the path from {origin} to the output, so it would never run.");
                 }
             }

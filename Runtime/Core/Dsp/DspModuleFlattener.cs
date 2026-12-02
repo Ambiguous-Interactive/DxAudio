@@ -65,11 +65,6 @@ namespace WallstopStudios.DxAudio
         )
         {
             List<string> problems = new();
-            void Report(int topNode, int topEdge, string message)
-            {
-                problems.Add(message);
-                report?.Invoke(topNode, topEdge, message);
-            }
 
             if (root == null)
             {
@@ -77,63 +72,42 @@ namespace WallstopStudios.DxAudio
                 return (null, new DspModuleFlattenResult(-1, -1, 0, 0, false, Array.Empty<string>(), null, problems));
             }
 
-            DspGraph built = new();
-            List<string> nodePaths = new();
-            Dictionary<string, int> pathToNode = new(StringComparer.Ordinal);
-            List<object> ancestorIdentities = new() { root.Identity };
-            List<string> ancestorNames = new() { root.Name };
-
-            ExpandedModule expanded = FlattenModule(
-                root,
-                string.Empty,
-                0,
-                rootInstanceIndex,
-                bypassedPaths,
-                built,
-                nodePaths,
-                pathToNode,
-                ancestorIdentities,
-                ancestorNames,
-                Report
-            );
+            FlattenContext context = new(root, rootInstanceIndex, bypassedPaths, Report);
+            ExpandedModule expanded = FlattenModule(root, string.Empty, 0, -1, context);
 
             bool succeeded = problems.Count == 0 && 0 <= expanded.OutputNode;
             DspModuleFlattenResult result = new(
                 succeeded ? expanded.InputNode : -1,
                 succeeded ? expanded.OutputNode : -1,
-                built.NodeCount,
-                built.EdgeCount,
+                context.Built.NodeCount,
+                context.Built.EdgeCount,
                 expanded.HasSources,
-                nodePaths,
-                pathToNode,
-                problems
+                context.NodePaths,
+                context.PathToNode,
+                problems,
+                context.TopLevelOwners
             );
 
-            return (succeeded ? built : null, result);
+            return (succeeded ? context.Built : null, result);
+
+            void Report(int topNode, int topEdge, string message)
+            {
+                problems.Add(message);
+                report?.Invoke(topNode, topEdge, message);
+            }
         }
 
-        private static ExpandedModule FlattenModule(
-            DspModuleDefinition module,
-            string pathPrefix,
-            int depth,
-            ulong rootInstanceIndex,
-            ISet<string> bypassedPaths,
-            DspGraph built,
-            List<string> nodePaths,
-            Dictionary<string, int> pathToNode,
-            List<object> ancestorIdentities,
-            List<string> ancestorNames,
-            Action<int, int, string> report
-        )
+        private static ExpandedModule FlattenModule(DspModuleDefinition module, string pathPrefix, int depth, int parentTopLevelOwner, FlattenContext context)
         {
             bool isRoot = depth == 0;
+            int startNodeIndex = context.Built.NodeCount;
             IReadOnlyList<DspModuleNodeDefinition> nodes = module.Nodes;
             IReadOnlyList<DspModuleEdgeDefinition> edges = module.Edges;
 
             if (nodes.Count == 0)
             {
-                report(-1, -1, isRoot ? "The graph holds no nodes, so it cannot play." : $"Module \"{pathPrefix}\" holds no nodes, so it cannot play.");
-                return new ExpandedModule(-1, -1, false);
+                context.Report(-1, -1, isRoot ? "The graph holds no nodes, so it cannot play." : $"Module \"{pathPrefix}\" holds no nodes, so it cannot play.");
+                return new ExpandedModule(-1, -1, false, startNodeIndex, context.Built.NodeCount);
             }
 
             LocalNodeBinding[] bindings = new LocalNodeBinding[nodes.Count];
@@ -147,16 +121,17 @@ namespace WallstopStudios.DxAudio
             for (int index = 0; index < nodes.Count; ++index)
             {
                 int topNode = isRoot ? index : -1;
+                int ownerIndex = isRoot ? index : parentTopLevelOwner;
                 DspModuleNodeDefinition node = nodes[index];
                 if (node == null)
                 {
-                    report(topNode, -1, isRoot ? $"Node {index + 1} is empty." : $"Node {index + 1} in module \"{pathPrefix}\" is empty.");
+                    context.Report(topNode, -1, isRoot ? $"Node {index + 1} is empty." : $"Node {index + 1} in module \"{pathPrefix}\" is empty.");
                     continue;
                 }
 
                 if (string.IsNullOrWhiteSpace(node.Name))
                 {
-                    report(
+                    context.Report(
                         topNode,
                         -1,
                         isRoot ? $"Node {index + 1} has no name, so no edge can reach it." : $"Node {index + 1} in module \"{pathPrefix}\" has no name, so no edge can reach it."
@@ -168,67 +143,56 @@ namespace WallstopStudios.DxAudio
 
                 if (HasEarlierNodeNamed(nodes, index, node.Name))
                 {
-                    report(topNode, -1, $"More than one node is named \"{fullPath}\", so an edge to it is ambiguous.");
+                    context.Report(topNode, -1, $"More than one node is named \"{fullPath}\", so an edge to it is ambiguous.");
                     continue;
                 }
 
                 if (node.HasConflictingPayload)
                 {
-                    report(topNode, -1, $"Node \"{fullPath}\" assigns more than one of chain, source, or module; assign only one.");
+                    context.Report(topNode, -1, $"Node \"{fullPath}\" assigns more than one of chain, source, or module; assign only one.");
                     continue;
                 }
 
                 if (!node.IsModule && 0 < node.KnobValues.Count)
                 {
-                    report(topNode, -1, $"Node \"{fullPath}\" defines knob overrides but is not a module node.");
+                    context.Report(topNode, -1, $"Node \"{fullPath}\" defines knob overrides but is not a module node.");
                 }
 
                 if (node.IsModule)
                 {
                     DspModuleDefinition child = node.Module;
-                    int cycleIndex = FindAncestorIndex(ancestorIdentities, child.Identity);
+                    int cycleIndex = FindAncestorIndex(context.AncestorIdentities, child.Identity);
                     if (0 <= cycleIndex)
                     {
-                        string cycleChain = BuildCycleChain(ancestorNames, cycleIndex, child.Name);
-                        report(topNode, -1, $"Module cycle detected at \"{fullPath}\": {cycleChain}.");
+                        string cycleChain = BuildCycleChain(context.AncestorNames, cycleIndex, child.Name);
+                        context.Report(topNode, -1, $"Module cycle detected at \"{fullPath}\": {cycleChain}.");
                         continue;
                     }
 
                     int nextDepth = depth + 1;
                     if (MaximumModuleDepth < nextDepth)
                     {
-                        report(topNode, -1, $"Module \"{fullPath}\" exceeds the maximum nesting depth of {MaximumModuleDepth}.");
+                        context.Report(topNode, -1, $"Module \"{fullPath}\" exceeds the maximum nesting depth of {MaximumModuleDepth}.");
                         continue;
                     }
 
-                    if (bypassedPaths != null && bypassedPaths.Contains(fullPath) && !string.IsNullOrWhiteSpace(child.InputNode))
+                    if (context.BypassedPaths != null && context.BypassedPaths.Contains(fullPath) && !string.IsNullOrWhiteSpace(child.InputNode))
                     {
-                        if (!TryPlaceChainNode(built, new DspChain(), fullPath, rootInstanceIndex, nodePaths, pathToNode, topNode, report, out int bypassIndex))
+                        if (!TryPlaceChainNode(context, new DspChain(), fullPath, ownerIndex, topNode, true, out int bypassIndex))
                         {
                             continue;
                         }
 
+                        context.BypassedModulePrefixes.Add(fullPath);
                         bindings[index] = new LocalNodeBinding(bypassIndex, bypassIndex, false, true, false);
                         continue;
                     }
 
-                    ancestorIdentities.Add(child.Identity);
-                    ancestorNames.Add(child.Name);
-                    ExpandedModule childExpanded = FlattenModule(
-                        child,
-                        fullPath,
-                        nextDepth,
-                        rootInstanceIndex,
-                        bypassedPaths,
-                        built,
-                        nodePaths,
-                        pathToNode,
-                        ancestorIdentities,
-                        ancestorNames,
-                        report
-                    );
-                    ancestorIdentities.RemoveAt(ancestorIdentities.Count - 1);
-                    ancestorNames.RemoveAt(ancestorNames.Count - 1);
+                    context.AncestorIdentities.Add(child.Identity);
+                    context.AncestorNames.Add(child.Name);
+                    ExpandedModule childExpanded = FlattenModule(child, fullPath, nextDepth, ownerIndex, context);
+                    context.AncestorIdentities.RemoveAt(context.AncestorIdentities.Count - 1);
+                    context.AncestorNames.RemoveAt(context.AncestorNames.Count - 1);
 
                     bindings[index] = new LocalNodeBinding(childExpanded.InputNode, childExpanded.OutputNode, false, true, childExpanded.HasSources);
                     if (childExpanded.HasSources)
@@ -236,44 +200,45 @@ namespace WallstopStudios.DxAudio
                         hasAnySources = true;
                     }
 
-                    ApplyKnobOverrides(child, fullPath, node.KnobValues, built, pathToNode, topNode, report);
+                    ApplyKnobOverrides(child, fullPath, node.KnobValues, childExpanded.StartNodeIndex, childExpanded.EndNodeIndex, topNode, context);
                 }
                 else if (node.IsSource)
                 {
-                    if (DspGraph.MaximumNodes <= built.NodeCount)
+                    if (DspGraph.MaximumNodes <= context.Built.NodeCount)
                     {
-                        report(topNode, -1, $"Flattened graph exceeds the maximum of {DspGraph.MaximumNodes} nodes at \"{fullPath}\".");
+                        context.Report(topNode, -1, $"Flattened graph exceeds the maximum of {DspGraph.MaximumNodes} nodes at \"{fullPath}\".");
                         continue;
                     }
 
                     DspSource source = node.SourceFactory();
                     if (source == null)
                     {
-                        report(topNode, -1, $"Source node \"{fullPath}\" failed to create a source instance.");
+                        context.Report(topNode, -1, $"Source node \"{fullPath}\" failed to create a source instance.");
                         continue;
                     }
 
-                    if (pathToNode.ContainsKey(fullPath) || !built.TryAddSource(source, fullPath, out int placed, rootInstanceIndex))
+                    if (context.PathToNode.ContainsKey(fullPath) || !context.Built.TryAddSource(source, fullPath, out int placed, context.RootInstanceIndex))
                     {
-                        report(topNode, -1, $"Could not add source node \"{fullPath}\" (duplicate path or node budget reached).");
+                        context.Report(topNode, -1, $"Could not add source node \"{fullPath}\" (duplicate path or node budget reached).");
                         continue;
                     }
 
-                    nodePaths.Add(fullPath);
-                    pathToNode[fullPath] = placed;
+                    context.NodePaths.Add(fullPath);
+                    context.TopLevelOwners.Add(ownerIndex);
+                    context.PathToNode[fullPath] = placed;
                     bindings[index] = new LocalNodeBinding(-1, placed, true, false, true);
                     hasAnySources = true;
                 }
                 else
                 {
-                    DspChain chain =
-                        bypassedPaths != null && bypassedPaths.Contains(fullPath) ? new DspChain() : (node.ChainFactory != null ? node.ChainFactory() : new DspChain());
+                    bool bypassed = context.BypassedPaths != null && context.BypassedPaths.Contains(fullPath);
+                    DspChain chain = bypassed ? new DspChain() : (node.ChainFactory != null ? node.ChainFactory() : new DspChain());
                     if (chain == null)
                     {
                         chain = new DspChain();
                     }
 
-                    if (!TryPlaceChainNode(built, chain, fullPath, rootInstanceIndex, nodePaths, pathToNode, topNode, report, out int placed))
+                    if (!TryPlaceChainNode(context, chain, fullPath, ownerIndex, topNode, bypassed, out int placed))
                     {
                         continue;
                     }
@@ -282,6 +247,8 @@ namespace WallstopStudios.DxAudio
                 }
             }
 
+            int endNodeIndex = context.Built.NodeCount;
+
             bool hasInputName = !string.IsNullOrWhiteSpace(module.InputNode);
             int localInput = FindNodeIndex(nodes, module.InputNode);
             int resolvedInput = -1;
@@ -289,12 +256,12 @@ namespace WallstopStudios.DxAudio
             {
                 if (!hasAnySources)
                 {
-                    report(-1, -1, isRoot ? "The graph has no input node." : $"Module \"{pathPrefix}\" has no input node and no sources.");
+                    context.Report(-1, -1, isRoot ? "The graph has no input node." : $"Module \"{pathPrefix}\" has no input node and no sources.");
                 }
             }
             else if (localInput < 0)
             {
-                report(
+                context.Report(
                     -1,
                     -1,
                     isRoot ? $"The input node \"{module.InputNode}\" is no node in this graph." : $"The input node \"{module.InputNode}\" is no node in module \"{pathPrefix}\"."
@@ -302,13 +269,13 @@ namespace WallstopStudios.DxAudio
             }
             else if (bindings[localInput].IsSource)
             {
-                report(isRoot ? localInput : -1, -1, $"The input node \"{module.InputNode}\" is a source node and cannot accept external input.");
+                context.Report(isRoot ? localInput : -1, -1, $"The input node \"{module.InputNode}\" is a source node and cannot accept external input.");
             }
             else if (bindings[localInput].InputNode < 0)
             {
                 if (bindings[localInput].IsModule)
                 {
-                    report(isRoot ? localInput : -1, -1, $"The input node \"{module.InputNode}\" is a module with no input node.");
+                    context.Report(isRoot ? localInput : -1, -1, $"The input node \"{module.InputNode}\" is a module with no input node.");
                 }
             }
             else
@@ -327,7 +294,7 @@ namespace WallstopStudios.DxAudio
                             ? $"The output node \"{module.OutputNode}\" is no node in this graph."
                             : $"The output node \"{module.OutputNode}\" is no node in module \"{pathPrefix}\"."
                     );
-                report(-1, -1, message);
+                context.Report(-1, -1, message);
             }
             else
             {
@@ -340,7 +307,7 @@ namespace WallstopStudios.DxAudio
                 DspModuleEdgeDefinition edge = edges[edgeIndex];
                 if (edge == null)
                 {
-                    report(-1, topEdge, isRoot ? $"Edge {edgeIndex + 1} is empty." : $"Edge {edgeIndex + 1} in module \"{pathPrefix}\" is empty.");
+                    context.Report(-1, topEdge, isRoot ? $"Edge {edgeIndex + 1} is empty." : $"Edge {edgeIndex + 1} in module \"{pathPrefix}\" is empty.");
                     continue;
                 }
 
@@ -348,12 +315,12 @@ namespace WallstopStudios.DxAudio
                 int toLocal = FindNodeIndex(nodes, edge.To);
                 if (fromLocal < 0)
                 {
-                    report(-1, topEdge, $"An edge names \"{edge.From}\", which is no node in {(isRoot ? "this graph" : $"module \"{pathPrefix}\"")}.");
+                    context.Report(-1, topEdge, $"An edge names \"{edge.From}\", which is no node in {(isRoot ? "this graph" : $"module \"{pathPrefix}\"")}.");
                 }
 
                 if (toLocal < 0)
                 {
-                    report(-1, topEdge, $"An edge names \"{edge.To}\", which is no node in {(isRoot ? "this graph" : $"module \"{pathPrefix}\"")}.");
+                    context.Report(-1, topEdge, $"An edge names \"{edge.To}\", which is no node in {(isRoot ? "this graph" : $"module \"{pathPrefix}\"")}.");
                 }
 
                 if (fromLocal < 0 || toLocal < 0)
@@ -363,16 +330,16 @@ namespace WallstopStudios.DxAudio
 
                 if (fromLocal == toLocal)
                 {
-                    report(-1, topEdge, $"An edge joins \"{edge.From}\" to itself.");
+                    context.Report(-1, topEdge, $"An edge joins \"{edge.From}\" to itself.");
                     continue;
                 }
 
                 LocalNodeBinding fromBinding = bindings[fromLocal];
                 LocalNodeBinding toBinding = bindings[toLocal];
 
-                if (DspGraph.MaximumEdges <= built.EdgeCount)
+                if (DspGraph.MaximumEdges <= context.Built.EdgeCount)
                 {
-                    report(-1, topEdge, $"Flattened graph exceeds the maximum of {DspGraph.MaximumEdges} edges.");
+                    context.Report(-1, topEdge, $"Flattened graph exceeds the maximum of {DspGraph.MaximumEdges} edges.");
                     continue;
                 }
 
@@ -380,7 +347,7 @@ namespace WallstopStudios.DxAudio
                 {
                     if (toBinding.IsModule)
                     {
-                        report(isRoot ? toLocal : -1, topEdge, $"A modulation edge targets module \"{edge.To}\", which cannot be modulated directly.");
+                        context.Report(isRoot ? toLocal : -1, topEdge, $"A modulation edge targets module \"{edge.To}\", which cannot be modulated directly.");
                         continue;
                     }
 
@@ -391,28 +358,32 @@ namespace WallstopStudios.DxAudio
                         continue;
                     }
 
-                    if (!built.TryAddModulationEdge(fromFlat, toFlat, edge.ParameterKey, edge.Attenuator, edge.Offset, edge.TargetEffectIndex))
+                    if (!context.Built.TryAddModulationEdge(fromFlat, toFlat, edge.ParameterKey, edge.Attenuator, edge.Offset, edge.TargetEffectIndex))
                     {
-                        report(-1, topEdge, $"The modulation edge from \"{edge.From}\" to \"{edge.To}.{edge.ParameterKey}\" is invalid, duplicates a wire, or closes a cycle.");
+                        context.Report(
+                            -1,
+                            topEdge,
+                            $"The modulation edge from \"{edge.From}\" to \"{edge.To}.{edge.ParameterKey}\" is invalid, duplicates a wire, or closes a cycle."
+                        );
                     }
                 }
                 else
                 {
                     if (toBinding.IsSource)
                     {
-                        report(isRoot ? toLocal : -1, topEdge, $"An edge targets source node \"{edge.To}\", which has no audio input.");
+                        context.Report(isRoot ? toLocal : -1, topEdge, $"An edge targets source node \"{edge.To}\", which has no audio input.");
                         continue;
                     }
 
                     if (toBinding.IsModule && toBinding.InputNode < 0)
                     {
-                        report(isRoot ? toLocal : -1, topEdge, $"An edge targets module \"{edge.To}\", which has no input node.");
+                        context.Report(isRoot ? toLocal : -1, topEdge, $"An edge targets module \"{edge.To}\", which has no input node.");
                         continue;
                     }
 
                     if (0 <= localInput && toLocal == localInput)
                     {
-                        report(isRoot ? localInput : -1, topEdge, $"An edge targets the input node \"{edge.To}\", which cannot take incoming edges.");
+                        context.Report(isRoot ? localInput : -1, topEdge, $"An edge targets the input node \"{edge.To}\", which cannot take incoming edges.");
                         continue;
                     }
 
@@ -423,51 +394,47 @@ namespace WallstopStudios.DxAudio
                         continue;
                     }
 
-                    if (!built.TryAddEdge(fromFlat, toFlat))
+                    if (!context.Built.TryAddEdge(fromFlat, toFlat))
                     {
-                        report(-1, topEdge, $"The edge from \"{edge.From}\" to \"{edge.To}\" repeats an edge or closes a cycle.");
+                        context.Report(-1, topEdge, $"The edge from \"{edge.From}\" to \"{edge.To}\" repeats an edge or closes a cycle.");
                     }
                 }
             }
 
-            ValidateExposedKnobs(module, pathPrefix, built, pathToNode, report);
+            ValidateExposedKnobs(module, pathPrefix, startNodeIndex, endNodeIndex, context);
 
-            return new ExpandedModule(resolvedInput, resolvedOutput, hasAnySources);
+            return new ExpandedModule(resolvedInput, resolvedOutput, hasAnySources, startNodeIndex, endNodeIndex);
         }
 
-        private static bool TryPlaceChainNode(
-            DspGraph built,
-            DspChain chain,
-            string fullPath,
-            ulong rootInstanceIndex,
-            List<string> nodePaths,
-            Dictionary<string, int> pathToNode,
-            int topNode,
-            Action<int, int, string> report,
-            out int placed
-        )
+        private static bool TryPlaceChainNode(FlattenContext context, DspChain chain, string fullPath, int ownerIndex, int topNode, bool bypassed, out int placed)
         {
-            if (DspGraph.MaximumNodes <= built.NodeCount)
+            if (DspGraph.MaximumNodes <= context.Built.NodeCount)
             {
-                report(topNode, -1, $"Flattened graph exceeds the maximum of {DspGraph.MaximumNodes} nodes at \"{fullPath}\".");
+                context.Report(topNode, -1, $"Flattened graph exceeds the maximum of {DspGraph.MaximumNodes} nodes at \"{fullPath}\".");
                 placed = -1;
                 return false;
             }
 
-            if (pathToNode.ContainsKey(fullPath) || !built.TryAddNode(chain, fullPath, out int index, rootInstanceIndex))
+            if (context.PathToNode.ContainsKey(fullPath) || !context.Built.TryAddNode(chain, fullPath, out int index, context.RootInstanceIndex))
             {
-                report(topNode, -1, $"Could not add node \"{fullPath}\" (duplicate path or node budget reached).");
+                context.Report(topNode, -1, $"Could not add node \"{fullPath}\" (duplicate path or node budget reached).");
                 placed = -1;
                 return false;
             }
 
-            nodePaths.Add(fullPath);
-            pathToNode[fullPath] = index;
+            context.NodePaths.Add(fullPath);
+            context.TopLevelOwners.Add(ownerIndex);
+            context.PathToNode[fullPath] = index;
+            if (bypassed)
+            {
+                context.BypassedFlatNodes.Add(index);
+            }
+
             placed = index;
             return true;
         }
 
-        private static void ValidateExposedKnobs(DspModuleDefinition module, string pathPrefix, DspGraph built, Dictionary<string, int> pathToNode, Action<int, int, string> report)
+        private static void ValidateExposedKnobs(DspModuleDefinition module, string pathPrefix, int startNodeIndex, int endNodeIndex, FlattenContext context)
         {
             IReadOnlyList<DspExposedKnob> knobs = module.ExposedKnobs;
             for (int index = 0; index < knobs.Count; ++index)
@@ -475,7 +442,7 @@ namespace WallstopStudios.DxAudio
                 DspExposedKnob knob = knobs[index];
                 if (string.IsNullOrWhiteSpace(knob.Name))
                 {
-                    report(-1, -1, $"Exposed knob {index + 1} in \"{module.Name}\" has no name.");
+                    context.Report(-1, -1, $"Exposed knob {index + 1} in \"{module.Name}\" has no name.");
                     continue;
                 }
 
@@ -483,32 +450,42 @@ namespace WallstopStudios.DxAudio
                 {
                     if (string.Equals(knobs[earlier].Name, knob.Name, StringComparison.Ordinal))
                     {
-                        report(-1, -1, $"More than one exposed knob is named \"{knob.Name}\" in \"{module.Name}\".");
+                        context.Report(-1, -1, $"More than one exposed knob is named \"{knob.Name}\" in \"{module.Name}\".");
                         break;
                     }
                 }
 
                 if (!knob.HasValidBounds)
                 {
-                    report(-1, -1, $"Exposed knob \"{knob.Name}\" in \"{module.Name}\" has invalid range or default value.");
+                    context.Report(-1, -1, $"Exposed knob \"{knob.Name}\" in \"{module.Name}\" has invalid range or default value.");
                 }
 
                 if (string.IsNullOrWhiteSpace(knob.NodePath) || string.IsNullOrWhiteSpace(knob.ParameterKey))
                 {
-                    report(-1, -1, $"Exposed knob \"{knob.Name}\" in \"{module.Name}\" must name both a node path and a parameter key.");
+                    context.Report(-1, -1, $"Exposed knob \"{knob.Name}\" in \"{module.Name}\" must name both a node path and a parameter key.");
                     continue;
                 }
 
                 string targetPath = string.IsNullOrEmpty(pathPrefix) ? knob.NodePath : $"{pathPrefix}/{knob.NodePath}";
-                if (!pathToNode.TryGetValue(targetPath, out int targetNode))
+                if (IsUnderBypassedModule(context.BypassedModulePrefixes, targetPath))
                 {
-                    report(-1, -1, $"Exposed knob \"{knob.Name}\" targets node \"{targetPath}\", which does not exist.");
                     continue;
                 }
 
-                if (!HasTargetParameter(built, targetNode, knob.ParameterKey))
+                if (!context.PathToNode.TryGetValue(targetPath, out int targetNode) || targetNode < startNodeIndex || endNodeIndex <= targetNode)
                 {
-                    report(-1, -1, $"Exposed knob \"{knob.Name}\" targets parameter \"{knob.ParameterKey}\" on \"{targetPath}\", which does not exist.");
+                    context.Report(-1, -1, $"Exposed knob \"{knob.Name}\" targets node \"{targetPath}\", which does not exist.");
+                    continue;
+                }
+
+                if (context.BypassedFlatNodes.Contains(targetNode))
+                {
+                    continue;
+                }
+
+                if (!HasTargetParameter(context.Built, targetNode, knob.ParameterKey))
+                {
+                    context.Report(-1, -1, $"Exposed knob \"{knob.Name}\" targets parameter \"{knob.ParameterKey}\" on \"{targetPath}\", which does not exist.");
                 }
             }
         }
@@ -517,10 +494,10 @@ namespace WallstopStudios.DxAudio
             DspModuleDefinition child,
             string instancePath,
             IReadOnlyList<DspKnobValue> knobValues,
-            DspGraph built,
-            Dictionary<string, int> pathToNode,
+            int startNodeIndex,
+            int endNodeIndex,
             int topNode,
-            Action<int, int, string> report
+            FlattenContext context
         )
         {
             if (knobValues == null || knobValues.Count == 0)
@@ -534,7 +511,7 @@ namespace WallstopStudios.DxAudio
                 DspKnobValue knobValue = knobValues[index];
                 if (string.IsNullOrWhiteSpace(knobValue.Knob))
                 {
-                    report(topNode, -1, $"Module node \"{instancePath}\" has a knob override with no knob name.");
+                    context.Report(topNode, -1, $"Module node \"{instancePath}\" has a knob override with no knob name.");
                     continue;
                 }
 
@@ -543,7 +520,7 @@ namespace WallstopStudios.DxAudio
                 {
                     if (string.Equals(knobValues[earlier].Knob, knobValue.Knob, StringComparison.Ordinal))
                     {
-                        report(topNode, -1, $"Module node \"{instancePath}\" overrides knob \"{knobValue.Knob}\" more than once.");
+                        context.Report(topNode, -1, $"Module node \"{instancePath}\" overrides knob \"{knobValue.Knob}\" more than once.");
                         duplicate = true;
                         break;
                     }
@@ -557,14 +534,14 @@ namespace WallstopStudios.DxAudio
                 int exposedIndex = FindExposedKnobIndex(exposedKnobs, knobValue.Knob);
                 if (exposedIndex < 0)
                 {
-                    report(topNode, -1, $"Module node \"{instancePath}\" overrides knob \"{knobValue.Knob}\", which \"{child.Name}\" does not expose.");
+                    context.Report(topNode, -1, $"Module node \"{instancePath}\" overrides knob \"{knobValue.Knob}\", which \"{child.Name}\" does not expose.");
                     continue;
                 }
 
                 DspExposedKnob exposed = exposedKnobs[exposedIndex];
                 if (!exposed.Contains(knobValue.Value))
                 {
-                    report(
+                    context.Report(
                         topNode,
                         -1,
                         $"Module node \"{instancePath}\" sets knob \"{knobValue.Knob}\" to {knobValue.Value}, outside [{exposed.MinimumValue}, {exposed.MaximumValue}]."
@@ -572,17 +549,48 @@ namespace WallstopStudios.DxAudio
                     continue;
                 }
 
-                string targetPath = string.IsNullOrEmpty(instancePath) ? exposed.NodePath : $"{instancePath}/{exposed.NodePath}";
-                if (!pathToNode.TryGetValue(targetPath, out int targetNode))
+                if (string.IsNullOrWhiteSpace(exposed.NodePath) || string.IsNullOrWhiteSpace(exposed.ParameterKey))
                 {
                     continue;
                 }
 
-                if (!TryApplyParameter(built, targetNode, exposed.ParameterKey, knobValue.Value))
+                string targetPath = string.IsNullOrEmpty(instancePath) ? exposed.NodePath : $"{instancePath}/{exposed.NodePath}";
+                if (IsUnderBypassedModule(context.BypassedModulePrefixes, targetPath))
                 {
-                    report(topNode, -1, $"Module node \"{instancePath}\" could not apply knob \"{knobValue.Knob}\" to \"{targetPath}.{exposed.ParameterKey}\".");
+                    continue;
+                }
+
+                if (!context.PathToNode.TryGetValue(targetPath, out int targetNode) || targetNode < startNodeIndex || endNodeIndex <= targetNode)
+                {
+                    continue;
+                }
+
+                if (context.BypassedFlatNodes.Contains(targetNode))
+                {
+                    continue;
+                }
+
+                if (!TryApplyParameter(context.Built, targetNode, exposed.ParameterKey, knobValue.Value))
+                {
+                    context.Report(topNode, -1, $"Module node \"{instancePath}\" could not apply knob \"{knobValue.Knob}\" to \"{targetPath}.{exposed.ParameterKey}\".");
                 }
             }
+        }
+
+        private static bool IsUnderBypassedModule(List<string> bypassedModulePrefixes, string targetPath)
+        {
+            foreach (string prefix in bypassedModulePrefixes)
+            {
+                if (
+                    string.Equals(targetPath, prefix, StringComparison.Ordinal)
+                    || (prefix.Length < targetPath.Length && targetPath.StartsWith(prefix, StringComparison.Ordinal) && targetPath[prefix.Length] == '/')
+                )
+                {
+                    return true;
+                }
+            }
+
+            return false;
         }
 
         private static bool HasTargetParameter(DspGraph graph, int nodeIndex, string parameterKey)
@@ -797,17 +805,45 @@ namespace WallstopStudios.DxAudio
             return builder.ToString();
         }
 
+        private sealed class FlattenContext
+        {
+            public readonly DspGraph Built = new();
+            public readonly List<string> NodePaths = new();
+            public readonly List<int> TopLevelOwners = new();
+            public readonly Dictionary<string, int> PathToNode = new(StringComparer.Ordinal);
+            public readonly HashSet<int> BypassedFlatNodes = new();
+            public readonly List<string> BypassedModulePrefixes = new();
+            public readonly List<object> AncestorIdentities;
+            public readonly List<string> AncestorNames;
+            public readonly ulong RootInstanceIndex;
+            public readonly ISet<string> BypassedPaths;
+            public readonly Action<int, int, string> Report;
+
+            public FlattenContext(DspModuleDefinition root, ulong rootInstanceIndex, ISet<string> bypassedPaths, Action<int, int, string> report)
+            {
+                AncestorIdentities = new List<object> { root.Identity };
+                AncestorNames = new List<string> { root.Name };
+                RootInstanceIndex = rootInstanceIndex;
+                BypassedPaths = bypassedPaths;
+                Report = report;
+            }
+        }
+
         private readonly struct ExpandedModule
         {
             public readonly int InputNode;
             public readonly int OutputNode;
             public readonly bool HasSources;
+            public readonly int StartNodeIndex;
+            public readonly int EndNodeIndex;
 
-            public ExpandedModule(int inputNode, int outputNode, bool hasSources)
+            public ExpandedModule(int inputNode, int outputNode, bool hasSources, int startNodeIndex, int endNodeIndex)
             {
                 InputNode = inputNode;
                 OutputNode = outputNode;
                 HasSources = hasSources;
+                StartNodeIndex = startNodeIndex;
+                EndNodeIndex = endNodeIndex;
             }
         }
 

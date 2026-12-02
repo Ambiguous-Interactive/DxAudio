@@ -31,6 +31,7 @@ namespace WallstopStudios.DxAudio
         public bool Succeeded => Problems.Count == 0;
 
         private readonly Dictionary<string, int> _pathToNode;
+        private readonly IReadOnlyList<int> _topLevelOwners;
 
         internal DspModuleFlattenResult(
             int inputNode,
@@ -40,7 +41,8 @@ namespace WallstopStudios.DxAudio
             bool hasSources,
             IReadOnlyList<string> nodePaths,
             Dictionary<string, int> pathToNode,
-            IReadOnlyList<string> problems
+            IReadOnlyList<string> problems,
+            IReadOnlyList<int> topLevelOwners = null
         )
         {
             InputNode = inputNode;
@@ -51,6 +53,7 @@ namespace WallstopStudios.DxAudio
             NodePaths = nodePaths ?? Array.Empty<string>();
             _pathToNode = pathToNode;
             Problems = problems ?? Array.Empty<string>();
+            _topLevelOwners = topLevelOwners;
         }
 
         /// <summary>Resolves a flattened node path (for example <c>drums/kick/osc</c>) to its node index in the flattened <see cref="DspGraph"/>.</summary>
@@ -64,6 +67,16 @@ namespace WallstopStudios.DxAudio
 
             nodeIndex = -1;
             return false;
+        }
+
+        internal int GetTopLevelOwner(int flattenedNodeIndex)
+        {
+            if (_topLevelOwners != null && 0 <= flattenedNodeIndex && flattenedNodeIndex < _topLevelOwners.Count)
+            {
+                return _topLevelOwners[flattenedNodeIndex];
+            }
+
+            return -1;
         }
     }
 }

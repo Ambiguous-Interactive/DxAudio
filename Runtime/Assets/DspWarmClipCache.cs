@@ -18,6 +18,10 @@ namespace WallstopStudios.DxAudio
 
         private static readonly Action<AudioClip> DestroyClipAction = DestroyClip;
 
+#if UNITY_EDITOR
+        private static readonly HashSet<DspGraphAsset> ContentVersionVisited = new();
+#endif
+
         /// <summary>Maximum PCM bytes retained before least-recently-used clips are evicted.</summary>
         public long BudgetBytes => _cache.BudgetBytes;
 
@@ -57,8 +61,15 @@ namespace WallstopStudios.DxAudio
             }
 
             HashCode version = new();
-            HashSet<DspGraphAsset> visited = new();
-            HashGraphContentVersion(graph, visited, ref version);
+            try
+            {
+                HashGraphContentVersion(graph, ContentVersionVisited, ref version);
+            }
+            finally
+            {
+                ContentVersionVisited.Clear();
+            }
+
             return version.ToHashCode();
 #else
             return 0;

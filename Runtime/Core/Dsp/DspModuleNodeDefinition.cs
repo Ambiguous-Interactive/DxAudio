@@ -73,18 +73,33 @@ namespace WallstopStudios.DxAudio
         /// <summary>Creates a chain node backed by <paramref name="chainFactory"/>.</summary>
         public static DspModuleNodeDefinition ForChain(string name, Func<DspChain> chainFactory)
         {
+            if (chainFactory == null)
+            {
+                throw new ArgumentNullException(nameof(chainFactory));
+            }
+
             return new DspModuleNodeDefinition(name, chainFactory, null, null, null);
         }
 
         /// <summary>Creates a source node backed by <paramref name="sourceFactory"/>.</summary>
         public static DspModuleNodeDefinition ForSource(string name, Func<DspSource> sourceFactory)
         {
+            if (sourceFactory == null)
+            {
+                throw new ArgumentNullException(nameof(sourceFactory));
+            }
+
             return new DspModuleNodeDefinition(name, null, sourceFactory, null, null);
         }
 
         /// <summary>Creates a module reference node with optional per-instance knob overrides.</summary>
         public static DspModuleNodeDefinition ForModule(string name, DspModuleDefinition module, IReadOnlyList<DspKnobValue> knobValues = null)
         {
+            if (module == null)
+            {
+                throw new ArgumentNullException(nameof(module));
+            }
+
             return new DspModuleNodeDefinition(name, null, null, module, knobValues);
         }
 

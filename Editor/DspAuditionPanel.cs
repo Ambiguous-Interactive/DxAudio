@@ -16,6 +16,7 @@ namespace WallstopStudios.DxAudio.Editor
         private const int SeriesLength = 8;
         private const int DefaultSeed = 81;
         private const string PeakCaption = "Peak before monitor";
+        private static readonly HashSet<DspGraphAsset> GraphHashVisited = new();
         private static DspAuditionPanel _playing;
 
         private readonly SfxPlaybackResolver _resolver = new();
@@ -193,64 +194,85 @@ namespace WallstopStudios.DxAudio.Editor
                 return 0;
             }
 
-            HashSet<DspGraphAsset> visited = new();
-            return GraphHashRecursive(graph, visited);
+            HashCode hash = new();
+            try
+            {
+                AddGraphHash(graph, GraphHashVisited, ref hash);
+            }
+            finally
+            {
+                GraphHashVisited.Clear();
+            }
+
+            return hash.ToHashCode();
         }
 
-        private static int GraphHashRecursive(DspGraphAsset graph, HashSet<DspGraphAsset> visited)
+        private static void AddGraphHash(DspGraphAsset graph, HashSet<DspGraphAsset> visited, ref HashCode hash)
         {
             if (graph == null)
             {
-                return 0;
+                return;
             }
-            unchecked
+
+            hash.Add(graph.GetHashCode());
+            if (!visited.Add(graph))
             {
-                int hash = graph.GetHashCode();
-                if (!visited.Add(graph))
+                return;
+            }
+
+            hash.Add(graph.InputNode ?? string.Empty, StringComparer.Ordinal);
+            hash.Add(graph.OutputNode ?? string.Empty, StringComparer.Ordinal);
+
+            IReadOnlyList<DspGraphNode> nodes = graph.Nodes;
+            int nodeCount = nodes.Count;
+            hash.Add(nodeCount);
+            for (int index = 0; index < nodeCount; ++index)
+            {
+                DspGraphNode node = nodes[index];
+                if (node == null)
                 {
-                    return hash;
+                    hash.Add(0);
+                    continue;
                 }
 
-                hash = (hash * 397 ^ (graph.InputNode?.GetHashCode() ?? 0)) * 397 ^ (graph.OutputNode?.GetHashCode() ?? 0);
-                foreach (DspGraphNode node in graph.Nodes)
+                hash.Add(node.Name ?? string.Empty, StringComparer.Ordinal);
+                AddChainHash(node.Chain, ref hash);
+                if (node.Source != null)
                 {
-                    hash = hash * 397 ^ (node?.Name?.GetHashCode() ?? 0);
-                    if (node != null)
-                    {
-                        hash = hash * 397 ^ ChainHash(node.Chain);
-                        if (node.Source != null)
-                        {
-                            hash = (hash * 397 ^ node.Source.GetHashCode()) * 397 ^ EditorUtility.GetDirtyCount(node.Source);
-                        }
-
-                        if (node.Module != null)
-                        {
-                            hash = hash * 397 ^ GraphHashRecursive(node.Module, visited);
-                        }
-
-                        IReadOnlyList<DspKnobValue> knobs = node.KnobValues;
-                        int knobCount = knobs.Count;
-                        for (int index = 0; index < knobCount; ++index)
-                        {
-                            hash = hash * 397 ^ knobs[index].GetHashCode();
-                        }
-                    }
+                    hash.Add(node.Source.GetHashCode());
+                    hash.Add(EditorUtility.GetDirtyCount(node.Source));
                 }
 
-                IReadOnlyList<DspExposedKnob> exposedKnobs = graph.ExposedKnobs;
-                int exposedCount = exposedKnobs.Count;
-                for (int index = 0; index < exposedCount; ++index)
+                if (node.Module != null)
                 {
-                    hash = hash * 397 ^ exposedKnobs[index].GetHashCode();
+                    AddGraphHash(node.Module, visited, ref hash);
                 }
 
-                foreach (DspGraphEdge edge in graph.Edges)
+                IReadOnlyList<DspKnobValue> knobs = node.KnobValues;
+                int knobCount = knobs.Count;
+                hash.Add(knobCount);
+                for (int knobIndex = 0; knobIndex < knobCount; ++knobIndex)
                 {
-                    hash = hash * 397 ^ (edge?.From?.GetHashCode() ?? 0);
-                    hash = hash * 397 ^ (edge?.To?.GetHashCode() ?? 0);
+                    hash.Add(knobs[knobIndex]);
                 }
+            }
 
-                return hash;
+            IReadOnlyList<DspExposedKnob> exposedKnobs = graph.ExposedKnobs;
+            int exposedCount = exposedKnobs.Count;
+            hash.Add(exposedCount);
+            for (int index = 0; index < exposedCount; ++index)
+            {
+                hash.Add(exposedKnobs[index]);
+            }
+
+            IReadOnlyList<DspGraphEdge> edges = graph.Edges;
+            int edgeCount = edges.Count;
+            hash.Add(edgeCount);
+            for (int index = 0; index < edgeCount; ++index)
+            {
+                DspGraphEdge edge = edges[index];
+                hash.Add(edge?.From ?? string.Empty, StringComparer.Ordinal);
+                hash.Add(edge?.To ?? string.Empty, StringComparer.Ordinal);
             }
         }
 
@@ -260,19 +282,32 @@ namespace WallstopStudios.DxAudio.Editor
             {
                 return 0;
             }
-            unchecked
-            {
-                int hash = chain.GetHashCode();
-                foreach (DspEffectAsset effect in chain.Effects)
-                {
-                    hash = hash * 397;
-                    if (effect != null)
-                    {
-                        hash = (hash ^ effect.GetHashCode()) * 397 ^ EditorUtility.GetDirtyCount(effect);
-                    }
-                }
 
-                return hash;
+            HashCode hash = new();
+            AddChainHash(chain, ref hash);
+            return hash.ToHashCode();
+        }
+
+        private static void AddChainHash(DspChainAsset chain, ref HashCode hash)
+        {
+            if (chain == null)
+            {
+                hash.Add(0);
+                return;
+            }
+
+            hash.Add(chain.GetHashCode());
+            IReadOnlyList<DspEffectAsset> effects = chain.Effects;
+            int effectCount = effects.Count;
+            hash.Add(effectCount);
+            for (int index = 0; index < effectCount; ++index)
+            {
+                DspEffectAsset effect = effects[index];
+                if (effect != null)
+                {
+                    hash.Add(effect.GetHashCode());
+                    hash.Add(EditorUtility.GetDirtyCount(effect));
+                }
             }
         }
 
