@@ -1,0 +1,231 @@
+namespace WallstopStudios.DxAudio
+{
+    using System;
+
+    /// <summary>
+    /// Sample-and-hold control generator that latches either <see cref="InputValue"/> or a deterministic uniform draw
+    /// on <see cref="Trigger(int)"/> or an optional internal clock, with optional one-pole slew smoothing.
+    /// </summary>
+    public sealed class DspSampleHold : DspSource
+    {
+        public const float MinimumValueBound = -1_000f;
+        public const float MaximumValueBound = 1_000f;
+        public const float MinimumRateHz = 0f;
+        public const float MaximumRateHz = 100f;
+        public const float MinimumSlewSeconds = 0f;
+        public const float MaximumSlewSeconds = 10f;
+
+        public override string DisplayName => "Sample & Hold";
+
+        public override DspPortKind OutputKind => DspPortKind.Control;
+
+        /// <summary>Most recently latched target value.</summary>
+        public float HeldValue => _heldValue;
+
+        /// <summary>External scalar input latched when <see cref="UseRandomInput"/> is <see langword="false"/>.</summary>
+        public float InputValue
+        {
+            get => _inputValue;
+            set => _inputValue = AudioMath.ClampFinite(value, MinimumValueBound, MaximumValueBound, 0f);
+        }
+
+        /// <summary>Optional internal trigger rate in hertz; zero disables internal clocking.</summary>
+        public float RateHz
+        {
+            get => _rateHz;
+            set => _rateHz = AudioMath.ClampFinite(value, MinimumRateHz, MaximumRateHz, 0f);
+        }
+
+        /// <summary>Lower bound for uniform random samples when <see cref="UseRandomInput"/> is <see langword="true"/>.</summary>
+        public float MinimumValue
+        {
+            get => _minimumValue;
+            set => _minimumValue = AudioMath.ClampFinite(value, MinimumValueBound, MaximumValueBound, -1f);
+        }
+
+        /// <summary>Upper bound for uniform random samples when <see cref="UseRandomInput"/> is <see langword="true"/>.</summary>
+        public float MaximumValue
+        {
+            get => _maximumValue;
+            set => _maximumValue = AudioMath.ClampFinite(value, MinimumValueBound, MaximumValueBound, 1f);
+        }
+
+        /// <summary>When <see langword="true"/>, each trigger draws uniformly from [<see cref="MinimumValue"/>, <see cref="MaximumValue"/>].</summary>
+        public bool UseRandomInput
+        {
+            get => _useRandomInput;
+            set => _useRandomInput = value;
+        }
+
+        /// <summary>Optional one-pole slew time constant in seconds; zero holds crisp steps.</summary>
+        public float SlewSeconds
+        {
+            get => _slewSeconds;
+            set
+            {
+                _slewSeconds = AudioMath.ClampFinite(value, MinimumSlewSeconds, MaximumSlewSeconds, 0f);
+                UpdateSlewCoefficient();
+            }
+        }
+
+        private float _inputValue;
+        private float _rateHz;
+        private float _minimumValue = -1f;
+        private float _maximumValue = 1f;
+        private bool _useRandomInput = true;
+        private float _slewSeconds;
+        private float _heldValue;
+        private float _outputValue;
+        private float _slewCoefficient = 1f;
+        private SfxXoshiro256StarStar _rng;
+        private int _sampleRate;
+        private int _channels;
+        private int _pendingTriggerFrames = -1;
+        private double _clockPhase;
+
+        public DspSampleHold()
+        {
+            _rng = new SfxXoshiro256StarStar(0UL);
+            RegisterParameter(
+                new DspParameterDescriptor("input", "Input", MinimumValueBound, MaximumValueBound, 0f, string.Empty, DspPortKind.Control),
+                () => _inputValue,
+                value => InputValue = value
+            );
+            RegisterParameter(new DspParameterDescriptor("rateHz", "Rate", MinimumRateHz, MaximumRateHz, 0f, "Hz", DspPortKind.Control), () => _rateHz, value => RateHz = value);
+            RegisterParameter(
+                new DspParameterDescriptor("minimumValue", "Minimum", MinimumValueBound, MaximumValueBound, -1f, string.Empty, DspPortKind.Control),
+                () => _minimumValue,
+                value => MinimumValue = value
+            );
+            RegisterParameter(
+                new DspParameterDescriptor("maximumValue", "Maximum", MinimumValueBound, MaximumValueBound, 1f, string.Empty, DspPortKind.Control),
+                () => _maximumValue,
+                value => MaximumValue = value
+            );
+            RegisterParameter(
+                new DspParameterDescriptor("useRandomInput", "Random Input", 0f, 1f, 1f, string.Empty, DspPortKind.Control),
+                () => _useRandomInput ? 1f : 0f,
+                value => UseRandomInput = 0.5f <= value
+            );
+            RegisterParameter(
+                new DspParameterDescriptor("slewSeconds", "Slew", MinimumSlewSeconds, MaximumSlewSeconds, 0f, "s", DspPortKind.Control),
+                () => _slewSeconds,
+                value => SlewSeconds = value
+            );
+        }
+
+        public override void Trigger(int sampleOffset)
+        {
+            _pendingTriggerFrames = sampleOffset < 0 ? 0 : sampleOffset;
+        }
+
+        public override void Reset()
+        {
+            _rng.Reset(Seed);
+            _heldValue = 0f;
+            _outputValue = 0f;
+            _pendingTriggerFrames = -1;
+            _clockPhase = 0d;
+            UpdateSlewCoefficient();
+        }
+
+        public override void Process(float[] buffer, int offset, int count, int channels)
+        {
+            if (buffer == null || _sampleRate <= 0 || channels <= 0 || channels != _channels || offset < 0 || count <= 0 || count % channels != 0 || buffer.Length - count < offset)
+            {
+                return;
+            }
+
+            int frames = count / channels;
+            double clockStep = 0f < _rateHz ? _rateHz / (double)_sampleRate : 0d;
+            float slew = _slewCoefficient;
+
+            for (int frame = 0; frame < frames; ++frame)
+            {
+                bool shouldLatch = false;
+                if (_pendingTriggerFrames == 0)
+                {
+                    shouldLatch = true;
+                    _pendingTriggerFrames = -1;
+                }
+                else if (0 < _pendingTriggerFrames)
+                {
+                    --_pendingTriggerFrames;
+                }
+
+                if (0d < clockStep)
+                {
+                    _clockPhase += clockStep;
+                    if (1d <= _clockPhase)
+                    {
+                        _clockPhase -= Math.Floor(_clockPhase);
+                        shouldLatch = true;
+                    }
+                }
+
+                if (shouldLatch)
+                {
+                    LatchNow();
+                }
+
+                if (1f <= slew)
+                {
+                    _outputValue = _heldValue;
+                }
+                else
+                {
+                    _outputValue += (_heldValue - _outputValue) * slew;
+                }
+
+                int frameStart = offset + (frame * channels);
+                for (int ch = 0; ch < channels; ++ch)
+                {
+                    buffer[frameStart + ch] = _outputValue;
+                }
+            }
+        }
+
+        protected override void PrepareCore(int sampleRate, int maxBlockSize, int channels)
+        {
+            _sampleRate = sampleRate;
+            _channels = channels;
+            Reset();
+        }
+
+        protected override void OnSeedChanged(ulong seed)
+        {
+            _rng.Reset(seed);
+        }
+
+        private void LatchNow()
+        {
+            if (!_useRandomInput)
+            {
+                _heldValue = _inputValue;
+                return;
+            }
+
+            float low = _minimumValue <= _maximumValue ? _minimumValue : _maximumValue;
+            float high = _minimumValue <= _maximumValue ? _maximumValue : _minimumValue;
+            if (low == high)
+            {
+                _heldValue = low;
+                return;
+            }
+
+            double u = _rng.NextDouble();
+            _heldValue = (float)(low + ((high - low) * u));
+        }
+
+        private void UpdateSlewCoefficient()
+        {
+            if (_sampleRate <= 0 || _slewSeconds <= 0f)
+            {
+                _slewCoefficient = 1f;
+                return;
+            }
+
+            _slewCoefficient = AudioMath.OnePoleCoefficient(_slewSeconds, _sampleRate);
+        }
+    }
+}

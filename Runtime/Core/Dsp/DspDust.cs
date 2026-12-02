@@ -62,9 +62,21 @@ namespace WallstopStudios.DxAudio
         public DspDust()
         {
             _rng = new SfxXoshiro256StarStar(0UL);
-            RegisterParameter("densityHz", () => _densityHz, value => DensityHz = value);
-            RegisterParameter("gain", () => _gain, value => Gain = value);
-            RegisterParameter("bipolar", () => _bipolar ? 1f : 0f, value => Bipolar = 0.5f <= value);
+            RegisterParameter(
+                new DspParameterDescriptor("densityHz", "Density", MinimumDensityHz, MaximumDensityHz, DefaultDensityHz, "Hz", DspPortKind.Control),
+                () => _densityHz,
+                value => DensityHz = value
+            );
+            RegisterParameter(
+                new DspParameterDescriptor("gain", "Gain", MinimumGain, MaximumGain, DefaultGain, string.Empty, DspPortKind.Control),
+                () => _gain,
+                value => Gain = value
+            );
+            RegisterParameter(
+                new DspParameterDescriptor("bipolar", "Bipolar", 0f, 1f, 1f, string.Empty, DspPortKind.Control),
+                () => _bipolar ? 1f : 0f,
+                value => Bipolar = 0.5f <= value
+            );
         }
 
         public override void Reset()

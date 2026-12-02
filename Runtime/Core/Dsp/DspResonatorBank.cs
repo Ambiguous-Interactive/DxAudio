@@ -204,13 +204,45 @@ namespace WallstopStudios.DxAudio
         public DspResonatorBank()
         {
             _rng = new SfxXoshiro256StarStar(0UL);
-            RegisterParameter("baseFrequencyHz", () => _baseFrequencyHz, value => BaseFrequencyHz = value);
-            RegisterParameter("decaySeconds", () => _decaySeconds, value => DecaySeconds = value);
-            RegisterParameter("brightnessTilt", () => _brightnessTilt, value => BrightnessTilt = value);
-            RegisterParameter("dampingSpread", () => _dampingSpread, value => DampingSpread = value);
-            RegisterParameter("excitationDurationSeconds", () => _excitationDurationSeconds, value => ExcitationDurationSeconds = value);
-            RegisterParameter("velocity", () => _velocity, value => Velocity = value);
-            RegisterWriteOnlyParameter("trigger", HandleTriggerParameter);
+            RegisterParameter(
+                new DspParameterDescriptor("baseFrequencyHz", "Base Frequency", MinimumBaseFrequencyHz, MaximumBaseFrequencyHz, DefaultBaseFrequencyHz, "Hz", DspPortKind.Control),
+                () => _baseFrequencyHz,
+                value => BaseFrequencyHz = value
+            );
+            RegisterParameter(
+                new DspParameterDescriptor("decaySeconds", "Decay", MinimumDecaySeconds, MaximumDecaySeconds, DefaultDecaySeconds, "s", DspPortKind.Control),
+                () => _decaySeconds,
+                value => DecaySeconds = value
+            );
+            RegisterParameter(
+                new DspParameterDescriptor("brightnessTilt", "Brightness Tilt", -1f, 1f, 0f, string.Empty, DspPortKind.Control),
+                () => _brightnessTilt,
+                value => BrightnessTilt = value
+            );
+            RegisterParameter(
+                new DspParameterDescriptor("dampingSpread", "Damping Spread", 0f, 1f, DefaultDampingSpread, string.Empty, DspPortKind.Control),
+                () => _dampingSpread,
+                value => DampingSpread = value
+            );
+            RegisterParameter(
+                new DspParameterDescriptor(
+                    "excitationDurationSeconds",
+                    "Excitation Duration",
+                    MinimumExcitationSeconds,
+                    MaximumExcitationSeconds,
+                    DefaultExcitationSeconds,
+                    "s",
+                    DspPortKind.Control
+                ),
+                () => _excitationDurationSeconds,
+                value => ExcitationDurationSeconds = value
+            );
+            RegisterParameter(
+                new DspParameterDescriptor("velocity", "Velocity", 0f, 1f, DefaultVelocity, string.Empty, DspPortKind.Control),
+                () => _velocity,
+                value => Velocity = value
+            );
+            RegisterWriteOnlyParameter(new DspParameterDescriptor("trigger", "Trigger", 0f, 1f, 0f, string.Empty, DspPortKind.Control, true), HandleTriggerParameter);
         }
 
         /// <summary>Installs custom positive partial ratios (1 to 16) and overrides <see cref="RatioSet"/>.</summary>

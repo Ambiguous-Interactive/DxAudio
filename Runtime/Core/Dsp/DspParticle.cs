@@ -143,12 +143,36 @@ namespace WallstopStudios.DxAudio
         public DspParticle()
         {
             _rng = new SfxXoshiro256StarStar(0UL);
-            RegisterParameter("densityHz", () => _densityHz, value => DensityHz = value);
-            RegisterParameter("baseFrequencyHz", () => _baseFrequencyHz, value => BaseFrequencyHz = value);
-            RegisterParameter("spreadSemitones", () => _spreadSemitones, value => SpreadSemitones = value);
-            RegisterParameter("randomRateHz", () => _randomRateHz, value => RandomRateHz = value);
-            RegisterParameter("resonance", () => _resonance, value => Resonance = value);
-            RegisterParameter("gain", () => _gain, value => Gain = value);
+            RegisterParameter(
+                new DspParameterDescriptor("densityHz", "Density", MinimumDensityHz, MaximumDensityHz, DefaultDensityHz, "Hz", DspPortKind.Control),
+                () => _densityHz,
+                value => DensityHz = value
+            );
+            RegisterParameter(
+                new DspParameterDescriptor("baseFrequencyHz", "Base Frequency", MinimumBaseFrequencyHz, MaximumBaseFrequencyHz, DefaultBaseFrequencyHz, "Hz", DspPortKind.Control),
+                () => _baseFrequencyHz,
+                value => BaseFrequencyHz = value
+            );
+            RegisterParameter(
+                new DspParameterDescriptor("spreadSemitones", "Spread", MinimumSpreadSemitones, MaximumSpreadSemitones, DefaultSpreadSemitones, "st", DspPortKind.Control),
+                () => _spreadSemitones,
+                value => SpreadSemitones = value
+            );
+            RegisterParameter(
+                new DspParameterDescriptor("randomRateHz", "Random Rate", MinimumRandomRateHz, MaximumRandomRateHz, DefaultRandomRateHz, "Hz", DspPortKind.Control),
+                () => _randomRateHz,
+                value => RandomRateHz = value
+            );
+            RegisterParameter(
+                new DspParameterDescriptor("resonance", "Resonance", MinimumResonance, MaximumResonance, DefaultResonance, string.Empty, DspPortKind.Control),
+                () => _resonance,
+                value => Resonance = value
+            );
+            RegisterParameter(
+                new DspParameterDescriptor("gain", "Gain", MinimumGain, MaximumGain, DefaultGain, string.Empty, DspPortKind.Control),
+                () => _gain,
+                value => Gain = value
+            );
         }
 
         public override void Reset()

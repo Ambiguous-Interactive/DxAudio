@@ -134,13 +134,61 @@ namespace WallstopStudios.DxAudio
 
         public DspFmBell()
         {
-            RegisterParameter("baseFrequencyHz", () => _baseFrequencyHz, value => BaseFrequencyHz = value);
-            RegisterParameter("modulatorRatio", () => _modulatorRatio, value => ModulatorRatio = value);
-            RegisterParameter("modulationIndex", () => _modulationIndex, value => ModulationIndex = value);
-            RegisterParameter("decaySeconds", () => _decaySeconds, value => DecaySeconds = value);
-            RegisterParameter("indexDecaySeconds", () => _indexDecaySeconds, value => IndexDecaySeconds = value);
-            RegisterParameter("velocity", () => _velocity, value => Velocity = value);
-            RegisterWriteOnlyParameter("trigger", HandleTriggerParameter);
+            RegisterParameter(
+                new DspParameterDescriptor("baseFrequencyHz", "Base Frequency", MinimumBaseFrequencyHz, MaximumBaseFrequencyHz, DefaultBaseFrequencyHz, "Hz", DspPortKind.Control),
+                () => _baseFrequencyHz,
+                value => BaseFrequencyHz = value
+            );
+            RegisterParameter(
+                new DspParameterDescriptor(
+                    "modulatorRatio",
+                    "Modulator Ratio",
+                    MinimumModulatorRatio,
+                    MaximumModulatorRatio,
+                    DefaultModulatorRatio,
+                    string.Empty,
+                    DspPortKind.Control
+                ),
+                () => _modulatorRatio,
+                value => ModulatorRatio = value
+            );
+            RegisterParameter(
+                new DspParameterDescriptor(
+                    "modulationIndex",
+                    "Modulation Index",
+                    MinimumModulationIndex,
+                    MaximumModulationIndex,
+                    DefaultModulationIndex,
+                    "rad",
+                    DspPortKind.Control
+                ),
+                () => _modulationIndex,
+                value => ModulationIndex = value
+            );
+            RegisterParameter(
+                new DspParameterDescriptor("decaySeconds", "Decay", MinimumDecaySeconds, MaximumDecaySeconds, DefaultDecaySeconds, "s", DspPortKind.Control),
+                () => _decaySeconds,
+                value => DecaySeconds = value
+            );
+            RegisterParameter(
+                new DspParameterDescriptor(
+                    "indexDecaySeconds",
+                    "Index Decay",
+                    MinimumIndexDecaySeconds,
+                    MaximumIndexDecaySeconds,
+                    DefaultIndexDecaySeconds,
+                    "s",
+                    DspPortKind.Control
+                ),
+                () => _indexDecaySeconds,
+                value => IndexDecaySeconds = value
+            );
+            RegisterParameter(
+                new DspParameterDescriptor("velocity", "Velocity", 0f, 1f, DefaultVelocity, string.Empty, DspPortKind.Control),
+                () => _velocity,
+                value => Velocity = value
+            );
+            RegisterWriteOnlyParameter(new DspParameterDescriptor("trigger", "Trigger", 0f, 1f, 0f, string.Empty, DspPortKind.Control, true), HandleTriggerParameter);
         }
 
         public override void Trigger(int sampleOffset)

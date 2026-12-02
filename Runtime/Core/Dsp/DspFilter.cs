@@ -135,9 +135,21 @@ namespace WallstopStudios.DxAudio
             _smoothingCoefficient = 1f;
             _integratorOne = Array.Empty<float>();
             _integratorTwo = Array.Empty<float>();
-            RegisterParameter("frequencyHz", () => _frequencyHz, value => FrequencyHz = value);
-            RegisterParameter("quality", () => _quality, value => Quality = value);
-            RegisterParameter("peakDecibels", () => _peakDecibels, value => PeakDecibels = value);
+            RegisterParameter(
+                new DspParameterDescriptor("frequencyHz", "Frequency", MinimumFrequencyHz, MaximumFrequencyHz, DefaultFrequencyHz, "Hz", DspPortKind.Control),
+                () => _frequencyHz,
+                value => FrequencyHz = value
+            );
+            RegisterParameter(
+                new DspParameterDescriptor("quality", "Quality", MinimumQuality, MaximumQuality, DefaultQuality, string.Empty, DspPortKind.Control),
+                () => _quality,
+                value => Quality = value
+            );
+            RegisterParameter(
+                new DspParameterDescriptor("peakDecibels", "Peak Gain", MinimumPeakDecibels, MaximumPeakDecibels, 0f, "dB", DspPortKind.Control),
+                () => _peakDecibels,
+                value => PeakDecibels = value
+            );
         }
 
         private static float Shape(DspFilterMode mode, float input, float band, float low, float damping, float peakGain)

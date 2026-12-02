@@ -128,7 +128,10 @@ live alongside it (step R3, issue #210), the deterministic offline renderer (`Ds
 across `Runtime/Core`, `Runtime/Assets`, `Runtime/Players`, and `Editor/` (step R5, issue #214), and the pluck and
 remaining impact sources (`DspKarplusString`, `DspFmBell`, `DspThud`, `DspDust`, `DspParticle`), matching source
 assets, and per-cue variation ranges (`SfxRenderKnobRange`, `SfxVariant.FromRecipeVariations`) live in
-`Runtime/Core/Dsp/` and `Runtime/Assets/` (step R6, issue #216).
+`Runtime/Core/Dsp/` and `Runtime/Assets/` (step R6, issue #216), and parameter descriptors, port-kind-validated
+modulation sockets (`DspPortKind`, `DspParameterDescriptor`, `DspModulationSocket`), and control-rate modulation
+sources (`DspDrift`, `DspLfo`, `DspSampleHold`, `DspChance`, `DspPick`) live in `Runtime/Core/Dsp/` (step R7,
+issue #218).
 
 ## Spec documents
 

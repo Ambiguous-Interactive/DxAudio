@@ -10,6 +10,8 @@ namespace WallstopStudios.DxAudio
     {
         private const int InitialCapacity = 4;
 
+        public int Count => _count;
+
         private Entry[] _entries = Array.Empty<Entry>();
         private int _count;
 
@@ -20,11 +22,47 @@ namespace WallstopStudios.DxAudio
                 return;
             }
 
+            float defaultValue = getter != null ? getter() : 0f;
+            DspParameterDescriptor descriptor = new DspParameterDescriptor(
+                key,
+                key,
+                float.MinValue,
+                float.MaxValue,
+                defaultValue,
+                string.Empty,
+                DspPortKind.Control,
+                getter == null
+            );
+            Register(descriptor, getter, setter);
+        }
+
+        public void Register(in DspParameterDescriptor descriptor, Func<float> getter, Action<float> setter)
+        {
+            string key = descriptor.Key;
+            if (string.IsNullOrWhiteSpace(key) || setter == null)
+            {
+                return;
+            }
+
+            DspParameterDescriptor normalized =
+                getter == null && !descriptor.IsWriteOnly
+                    ? new DspParameterDescriptor(
+                        descriptor.Key,
+                        descriptor.DisplayName,
+                        descriptor.MinimumValue,
+                        descriptor.MaximumValue,
+                        descriptor.DefaultValue,
+                        descriptor.Unit,
+                        descriptor.Kind,
+                        true
+                    )
+                    : descriptor;
+
             for (int index = 0; index < _count; ++index)
             {
                 if (string.Equals(_entries[index].Key, key, StringComparison.Ordinal))
                 {
-                    _entries[index] = new Entry(key, getter, setter);
+                    _entries[index] = new Entry(normalized, getter, setter);
                     return;
                 }
             }
@@ -42,8 +80,38 @@ namespace WallstopStudios.DxAudio
                 _entries = grown;
             }
 
-            _entries[_count] = new Entry(key, getter, setter);
+            _entries[_count] = new Entry(normalized, getter, setter);
             ++_count;
+        }
+
+        public bool TryGetDescriptor(int index, out DspParameterDescriptor descriptor)
+        {
+            if (0 <= index && index < _count)
+            {
+                descriptor = _entries[index].Descriptor;
+                return true;
+            }
+
+            descriptor = default;
+            return false;
+        }
+
+        public bool TryGetDescriptor(string key, out DspParameterDescriptor descriptor)
+        {
+            if (!string.IsNullOrWhiteSpace(key))
+            {
+                for (int index = 0; index < _count; ++index)
+                {
+                    if (string.Equals(_entries[index].Key, key, StringComparison.Ordinal))
+                    {
+                        descriptor = _entries[index].Descriptor;
+                        return true;
+                    }
+                }
+            }
+
+            descriptor = default;
+            return false;
         }
 
         public bool Contains(string key)
@@ -111,12 +179,14 @@ namespace WallstopStudios.DxAudio
         private readonly struct Entry
         {
             public readonly string Key;
+            public readonly DspParameterDescriptor Descriptor;
             public readonly Func<float> Getter;
             public readonly Action<float> Setter;
 
-            public Entry(string key, Func<float> getter, Action<float> setter)
+            public Entry(in DspParameterDescriptor descriptor, Func<float> getter, Action<float> setter)
             {
-                Key = key;
+                Key = descriptor.Key;
+                Descriptor = descriptor;
                 Getter = getter;
                 Setter = setter;
             }
