@@ -377,6 +377,18 @@ namespace WallstopStudios.DxAudio.Tests
             Assert.That(DspLoopRenderer.TryRenderLoop(halfRateModule, SampleRate, 1, 42UL, out float[] halfLoop2, out string halfErr2, 256, 1), Is.True, halfErr2);
             Assert.That(DspLoopRenderer.TryRenderLoop(halfRateModule, SampleRate, 1, 42UL, out float[] halfLoop3, out string halfErr3, 256, 2), Is.True, halfErr3);
             Assert.That(halfLoop3, Is.EqualTo(halfLoop2));
+
+            // Coprime patterns (13, 14, 15 steps) need 1,365 bars > MaximumBars (256) and must be refused rather than silently truncated.
+            DspModuleDefinition oversizedCycle = DspLoopRenderer.CreateDrumPatternModule(
+                bpm: 120f,
+                bars: 1,
+                stepsPerBeat: 4,
+                kickPattern: "1 0 0 0 1 0 0 0 1 0 0 0 0",
+                snarePattern: "0 0 0 0 1 0 0 0 0 0 0 0 1 0",
+                hatPattern: "1 0 1 0 1 0 1 0 1 0 1 0 1 0 1"
+            );
+            Assert.That(oversizedCycle.LoopLength.IsValid, Is.False);
+            Assert.That(DspLoopRenderer.TryRenderLoop(oversizedCycle, SampleRate, 1, 42UL, out _, out _, 256, 1), Is.False);
         }
 
         [Test]

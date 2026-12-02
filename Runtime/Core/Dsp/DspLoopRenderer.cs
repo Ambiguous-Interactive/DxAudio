@@ -341,8 +341,8 @@ namespace WallstopStudios.DxAudio
                 return requestedBars;
             }
 
-            int aligned = ((requestedBars + barStep - 1) / barStep) * barStep;
-            return DspLoopLength.MaximumBars < aligned ? DspLoopLength.MaximumBars : aligned;
+            long aligned = (((long)requestedBars + barStep - 1L) / barStep) * barStep;
+            return int.MaxValue < aligned ? DspLoopLength.MaximumBars + 1 : (int)aligned;
         }
 
         private static DspStepSequencer CreateSequencer(string pattern)
