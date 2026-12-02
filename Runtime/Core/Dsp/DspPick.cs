@@ -46,9 +46,9 @@ namespace WallstopStudios.DxAudio
 
         public DspPick()
         {
-            _rng = new SfxXoshiro256StarStar(0UL);
+            _rng = new SfxXoshiro256StarStar(Seed);
             RegisterParameter(
-                new DspParameterDescriptor("temperature", "Temperature", MinimumTemperature, MaximumTemperature, DefaultTemperature, string.Empty, DspPortKind.Control),
+                new DspParameterDescriptor("temperature", "Temperature", MinimumTemperature, MaximumTemperature, DefaultTemperature, DspParameterUnit.None, DspPortKind.Control),
                 () => _temperature,
                 value => Temperature = value
             );

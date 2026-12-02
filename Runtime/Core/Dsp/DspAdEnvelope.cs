@@ -82,12 +82,20 @@ namespace WallstopStudios.DxAudio
         public DspAdEnvelope()
         {
             RegisterParameter(
-                new DspParameterDescriptor("attackSeconds", "Attack", MinimumAttackSeconds, MaximumAttackSeconds, DefaultAttackSeconds, "s", DspPortKind.Control),
+                new DspParameterDescriptor(
+                    "attackSeconds",
+                    "Attack",
+                    MinimumAttackSeconds,
+                    MaximumAttackSeconds,
+                    DefaultAttackSeconds,
+                    DspParameterUnit.Seconds,
+                    DspPortKind.Control
+                ),
                 () => _attackSeconds,
                 value => AttackSeconds = value
             );
             RegisterParameter(
-                new DspParameterDescriptor("decaySeconds", "Decay", MinimumDecaySeconds, MaximumDecaySeconds, DefaultDecaySeconds, "s", DspPortKind.Control),
+                new DspParameterDescriptor("decaySeconds", "Decay", MinimumDecaySeconds, MaximumDecaySeconds, DefaultDecaySeconds, DspParameterUnit.Seconds, DspPortKind.Control),
                 () => _decaySeconds,
                 value => DecaySeconds = value
             );

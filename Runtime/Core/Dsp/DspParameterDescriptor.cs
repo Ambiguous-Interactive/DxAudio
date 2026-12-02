@@ -4,7 +4,8 @@ namespace WallstopStudios.DxAudio
 
     /// <summary>
     /// Self-describing metadata for one parameter on a <see cref="DspSource"/> or <see cref="DspEffect"/>: key,
-    /// human-readable name, clamped range, default value, unit, port kind, and write-only flag.
+    /// human-readable name, clamped range, default value, strongly typed unit (with custom extension point), port
+    /// kind, and write-only flag.
     /// </summary>
     public readonly struct DspParameterDescriptor : IEquatable<DspParameterDescriptor>
     {
@@ -23,8 +24,14 @@ namespace WallstopStudios.DxAudio
         /// <summary>Default finite value within [<see cref="MinimumValue"/>, <see cref="MaximumValue"/>].</summary>
         public float DefaultValue { get; }
 
-        /// <summary>Display unit string (for example <c>"Hz"</c>, <c>"s"</c>, <c>"dB"</c>, or empty).</summary>
-        public string Unit { get; }
+        /// <summary>Strongly typed physical or musical unit for this parameter.</summary>
+        public DspParameterUnit Unit { get; }
+
+        /// <summary>User-defined unit suffix when <see cref="Unit"/> is <see cref="DspParameterUnit.Custom"/>; empty otherwise.</summary>
+        public string CustomUnit { get; }
+
+        /// <summary>Display suffix derived from <see cref="Unit"/> (or <see cref="CustomUnit"/> when custom).</summary>
+        public string UnitLabel => FormatUnit(Unit, CustomUnit);
 
         /// <summary>Signal kind accepted by this parameter's modulation socket.</summary>
         public DspPortKind Kind { get; }
@@ -38,9 +45,10 @@ namespace WallstopStudios.DxAudio
             float minimumValue,
             float maximumValue,
             float defaultValue,
-            string unit = "",
+            DspParameterUnit unit = DspParameterUnit.None,
             DspPortKind kind = DspPortKind.Control,
-            bool isWriteOnly = false
+            bool isWriteOnly = false,
+            string customUnit = ""
         )
         {
             Key = key ?? string.Empty;
@@ -57,9 +65,54 @@ namespace WallstopStudios.DxAudio
             MinimumValue = min;
             MaximumValue = max;
             DefaultValue = AudioMath.IsFinite(defaultValue) ? AudioMath.Clamp(defaultValue, min, max) : min;
-            Unit = unit ?? string.Empty;
+            Unit = NormalizeUnit(unit);
+            CustomUnit = Unit == DspParameterUnit.Custom ? (customUnit ?? string.Empty) : string.Empty;
             Kind = kind == DspPortKind.Audio ? DspPortKind.Audio : DspPortKind.Control;
             IsWriteOnly = isWriteOnly;
+        }
+
+        private static DspParameterUnit NormalizeUnit(DspParameterUnit unit)
+        {
+            switch (unit)
+            {
+                case DspParameterUnit.None:
+                case DspParameterUnit.Hertz:
+                case DspParameterUnit.Seconds:
+                case DspParameterUnit.Decibels:
+                case DspParameterUnit.Radians:
+                case DspParameterUnit.Semitones:
+                case DspParameterUnit.BeatsPerMinute:
+                case DspParameterUnit.Beats:
+                case DspParameterUnit.Custom:
+                    return unit;
+                default:
+                    return DspParameterUnit.None;
+            }
+        }
+
+        private static string FormatUnit(DspParameterUnit unit, string customUnit)
+        {
+            switch (unit)
+            {
+                case DspParameterUnit.Hertz:
+                    return "Hz";
+                case DspParameterUnit.Seconds:
+                    return "s";
+                case DspParameterUnit.Decibels:
+                    return "dB";
+                case DspParameterUnit.Radians:
+                    return "rad";
+                case DspParameterUnit.Semitones:
+                    return "st";
+                case DspParameterUnit.BeatsPerMinute:
+                    return "BPM";
+                case DspParameterUnit.Beats:
+                    return "beats";
+                case DspParameterUnit.Custom:
+                    return customUnit ?? string.Empty;
+                default:
+                    return string.Empty;
+            }
         }
 
         /// <summary>Clamps <paramref name="value"/> into [<see cref="MinimumValue"/>, <see cref="MaximumValue"/>], returning <see cref="DefaultValue"/> when non-finite.</summary>
@@ -75,7 +128,8 @@ namespace WallstopStudios.DxAudio
                 && MinimumValue.Equals(other.MinimumValue)
                 && MaximumValue.Equals(other.MaximumValue)
                 && DefaultValue.Equals(other.DefaultValue)
-                && string.Equals(Unit, other.Unit, StringComparison.Ordinal)
+                && Unit == other.Unit
+                && string.Equals(CustomUnit, other.CustomUnit, StringComparison.Ordinal)
                 && Kind == other.Kind
                 && IsWriteOnly == other.IsWriteOnly;
         }
@@ -93,7 +147,8 @@ namespace WallstopStudios.DxAudio
             hash.Add(MinimumValue);
             hash.Add(MaximumValue);
             hash.Add(DefaultValue);
-            hash.Add(Unit, StringComparer.Ordinal);
+            hash.Add((int)Unit);
+            hash.Add(CustomUnit, StringComparer.Ordinal);
             hash.Add((int)Kind);
             hash.Add(IsWriteOnly);
             return hash.ToHashCode();

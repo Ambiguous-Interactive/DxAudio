@@ -29,7 +29,7 @@ namespace WallstopStudios.DxAudio
                 float.MinValue,
                 float.MaxValue,
                 defaultValue,
-                string.Empty,
+                DspParameterUnit.None,
                 DspPortKind.Control,
                 getter == null
             );
@@ -54,7 +54,8 @@ namespace WallstopStudios.DxAudio
                         descriptor.DefaultValue,
                         descriptor.Unit,
                         descriptor.Kind,
-                        true
+                        true,
+                        descriptor.CustomUnit
                     )
                     : descriptor;
 

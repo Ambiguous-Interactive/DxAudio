@@ -138,9 +138,9 @@ namespace WallstopStudios.DxAudio
 
         public DspThud()
         {
-            _rng = new SfxXoshiro256StarStar(0UL);
+            _rng = new SfxXoshiro256StarStar(Seed);
             RegisterParameter(
-                new DspParameterDescriptor("frequencyHz", "Frequency", MinimumFrequencyHz, MaximumFrequencyHz, DefaultFrequencyHz, "Hz", DspPortKind.Control),
+                new DspParameterDescriptor("frequencyHz", "Frequency", MinimumFrequencyHz, MaximumFrequencyHz, DefaultFrequencyHz, DspParameterUnit.Hertz, DspPortKind.Control),
                 () => _frequencyHz,
                 value => FrequencyHz = value
             );
@@ -151,7 +151,7 @@ namespace WallstopStudios.DxAudio
                     MinimumStartFrequencyHz,
                     MaximumStartFrequencyHz,
                     DefaultStartFrequencyHz,
-                    "Hz",
+                    DspParameterUnit.Hertz,
                     DspPortKind.Control
                 ),
                 () => _startFrequencyHz,
@@ -164,19 +164,19 @@ namespace WallstopStudios.DxAudio
                     MinimumPitchDecaySeconds,
                     MaximumPitchDecaySeconds,
                     DefaultPitchDecaySeconds,
-                    "s",
+                    DspParameterUnit.Seconds,
                     DspPortKind.Control
                 ),
                 () => _pitchDecaySeconds,
                 value => PitchDecaySeconds = value
             );
             RegisterParameter(
-                new DspParameterDescriptor("decaySeconds", "Decay", MinimumDecaySeconds, MaximumDecaySeconds, DefaultDecaySeconds, "s", DspPortKind.Control),
+                new DspParameterDescriptor("decaySeconds", "Decay", MinimumDecaySeconds, MaximumDecaySeconds, DefaultDecaySeconds, DspParameterUnit.Seconds, DspPortKind.Control),
                 () => _decaySeconds,
                 value => DecaySeconds = value
             );
             RegisterParameter(
-                new DspParameterDescriptor("clickAmount", "Click Amount", 0f, 1f, DefaultClickAmount, string.Empty, DspPortKind.Control),
+                new DspParameterDescriptor("clickAmount", "Click Amount", 0f, 1f, DefaultClickAmount, DspParameterUnit.None, DspPortKind.Control),
                 () => _clickAmount,
                 value => ClickAmount = value
             );
@@ -187,18 +187,18 @@ namespace WallstopStudios.DxAudio
                     MinimumClickDurationSeconds,
                     MaximumClickDurationSeconds,
                     DefaultClickDurationSeconds,
-                    "s",
+                    DspParameterUnit.Seconds,
                     DspPortKind.Control
                 ),
                 () => _clickDurationSeconds,
                 value => ClickDurationSeconds = value
             );
             RegisterParameter(
-                new DspParameterDescriptor("velocity", "Velocity", 0f, 1f, DefaultVelocity, string.Empty, DspPortKind.Control),
+                new DspParameterDescriptor("velocity", "Velocity", 0f, 1f, DefaultVelocity, DspParameterUnit.None, DspPortKind.Control),
                 () => _velocity,
                 value => Velocity = value
             );
-            RegisterWriteOnlyParameter(new DspParameterDescriptor("trigger", "Trigger", 0f, 1f, 0f, string.Empty, DspPortKind.Control, true), HandleTriggerParameter);
+            RegisterWriteOnlyParameter(new DspParameterDescriptor("trigger", "Trigger", 0f, 1f, 0f, DspParameterUnit.None, DspPortKind.Control, true), HandleTriggerParameter);
         }
 
         /// <summary>Evaluates the authored instantaneous body frequency at <paramref name="timeSeconds"/> after trigger.</summary>

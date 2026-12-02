@@ -85,30 +85,34 @@ namespace WallstopStudios.DxAudio
 
         public DspSampleHold()
         {
-            _rng = new SfxXoshiro256StarStar(0UL);
+            _rng = new SfxXoshiro256StarStar(Seed);
             RegisterParameter(
-                new DspParameterDescriptor("input", "Input", MinimumValueBound, MaximumValueBound, 0f, string.Empty, DspPortKind.Control),
+                new DspParameterDescriptor("input", "Input", MinimumValueBound, MaximumValueBound, 0f, DspParameterUnit.None, DspPortKind.Control),
                 () => _inputValue,
                 value => InputValue = value
             );
-            RegisterParameter(new DspParameterDescriptor("rateHz", "Rate", MinimumRateHz, MaximumRateHz, 0f, "Hz", DspPortKind.Control), () => _rateHz, value => RateHz = value);
             RegisterParameter(
-                new DspParameterDescriptor("minimumValue", "Minimum", MinimumValueBound, MaximumValueBound, -1f, string.Empty, DspPortKind.Control),
+                new DspParameterDescriptor("rateHz", "Rate", MinimumRateHz, MaximumRateHz, 0f, DspParameterUnit.Hertz, DspPortKind.Control),
+                () => _rateHz,
+                value => RateHz = value
+            );
+            RegisterParameter(
+                new DspParameterDescriptor("minimumValue", "Minimum", MinimumValueBound, MaximumValueBound, -1f, DspParameterUnit.None, DspPortKind.Control),
                 () => _minimumValue,
                 value => MinimumValue = value
             );
             RegisterParameter(
-                new DspParameterDescriptor("maximumValue", "Maximum", MinimumValueBound, MaximumValueBound, 1f, string.Empty, DspPortKind.Control),
+                new DspParameterDescriptor("maximumValue", "Maximum", MinimumValueBound, MaximumValueBound, 1f, DspParameterUnit.None, DspPortKind.Control),
                 () => _maximumValue,
                 value => MaximumValue = value
             );
             RegisterParameter(
-                new DspParameterDescriptor("useRandomInput", "Random Input", 0f, 1f, 1f, string.Empty, DspPortKind.Control),
+                new DspParameterDescriptor("useRandomInput", "Random Input", 0f, 1f, 1f, DspParameterUnit.None, DspPortKind.Control),
                 () => _useRandomInput ? 1f : 0f,
                 value => UseRandomInput = 0.5f <= value
             );
             RegisterParameter(
-                new DspParameterDescriptor("slewSeconds", "Slew", MinimumSlewSeconds, MaximumSlewSeconds, 0f, "s", DspPortKind.Control),
+                new DspParameterDescriptor("slewSeconds", "Slew", MinimumSlewSeconds, MaximumSlewSeconds, 0f, DspParameterUnit.Seconds, DspPortKind.Control),
                 () => _slewSeconds,
                 value => SlewSeconds = value
             );

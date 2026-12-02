@@ -113,24 +113,24 @@ namespace WallstopStudios.DxAudio
 
         public DspChance()
         {
-            _rng = new SfxXoshiro256StarStar(0UL);
+            _rng = new SfxXoshiro256StarStar(Seed);
             RegisterParameter(
-                new DspParameterDescriptor("probability", "Probability", 0f, 1f, DefaultProbability, string.Empty, DspPortKind.Control),
+                new DspParameterDescriptor("probability", "Probability", 0f, 1f, DefaultProbability, DspParameterUnit.None, DspPortKind.Control),
                 () => _probability,
                 value => Probability = value
             );
             RegisterParameter(
-                new DspParameterDescriptor("pityStep", "Pity Step", 0f, 1f, DefaultPityStep, string.Empty, DspPortKind.Control),
+                new DspParameterDescriptor("pityStep", "Pity Step", 0f, 1f, DefaultPityStep, DspParameterUnit.None, DspPortKind.Control),
                 () => _pityStep,
                 value => PityStep = value
             );
             RegisterParameter(
-                new DspParameterDescriptor("pityMaxMisses", "Pity Guarantee", 0f, MaximumPityMaxMisses, 0f, string.Empty, DspPortKind.Control),
+                new DspParameterDescriptor("pityMaxMisses", "Pity Guarantee", 0f, MaximumPityMaxMisses, 0f, DspParameterUnit.None, DspPortKind.Control),
                 () => _pityMaxMisses,
                 value => PityMaxMisses = (int)Math.Round(AudioMath.ClampFinite(value, 0f, MaximumPityMaxMisses, 0f))
             );
             RegisterParameter(
-                new DspParameterDescriptor("holdResult", "Hold Result", 0f, 1f, 1f, string.Empty, DspPortKind.Control),
+                new DspParameterDescriptor("holdResult", "Hold Result", 0f, 1f, 1f, DspParameterUnit.None, DspPortKind.Control),
                 () => _holdResult ? 1f : 0f,
                 value => HoldResult = 0.5f <= value
             );

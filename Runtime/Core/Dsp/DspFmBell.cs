@@ -135,7 +135,15 @@ namespace WallstopStudios.DxAudio
         public DspFmBell()
         {
             RegisterParameter(
-                new DspParameterDescriptor("baseFrequencyHz", "Base Frequency", MinimumBaseFrequencyHz, MaximumBaseFrequencyHz, DefaultBaseFrequencyHz, "Hz", DspPortKind.Control),
+                new DspParameterDescriptor(
+                    "baseFrequencyHz",
+                    "Base Frequency",
+                    MinimumBaseFrequencyHz,
+                    MaximumBaseFrequencyHz,
+                    DefaultBaseFrequencyHz,
+                    DspParameterUnit.Hertz,
+                    DspPortKind.Control
+                ),
                 () => _baseFrequencyHz,
                 value => BaseFrequencyHz = value
             );
@@ -146,7 +154,7 @@ namespace WallstopStudios.DxAudio
                     MinimumModulatorRatio,
                     MaximumModulatorRatio,
                     DefaultModulatorRatio,
-                    string.Empty,
+                    DspParameterUnit.None,
                     DspPortKind.Control
                 ),
                 () => _modulatorRatio,
@@ -159,14 +167,14 @@ namespace WallstopStudios.DxAudio
                     MinimumModulationIndex,
                     MaximumModulationIndex,
                     DefaultModulationIndex,
-                    "rad",
+                    DspParameterUnit.Radians,
                     DspPortKind.Control
                 ),
                 () => _modulationIndex,
                 value => ModulationIndex = value
             );
             RegisterParameter(
-                new DspParameterDescriptor("decaySeconds", "Decay", MinimumDecaySeconds, MaximumDecaySeconds, DefaultDecaySeconds, "s", DspPortKind.Control),
+                new DspParameterDescriptor("decaySeconds", "Decay", MinimumDecaySeconds, MaximumDecaySeconds, DefaultDecaySeconds, DspParameterUnit.Seconds, DspPortKind.Control),
                 () => _decaySeconds,
                 value => DecaySeconds = value
             );
@@ -177,18 +185,18 @@ namespace WallstopStudios.DxAudio
                     MinimumIndexDecaySeconds,
                     MaximumIndexDecaySeconds,
                     DefaultIndexDecaySeconds,
-                    "s",
+                    DspParameterUnit.Seconds,
                     DspPortKind.Control
                 ),
                 () => _indexDecaySeconds,
                 value => IndexDecaySeconds = value
             );
             RegisterParameter(
-                new DspParameterDescriptor("velocity", "Velocity", 0f, 1f, DefaultVelocity, string.Empty, DspPortKind.Control),
+                new DspParameterDescriptor("velocity", "Velocity", 0f, 1f, DefaultVelocity, DspParameterUnit.None, DspPortKind.Control),
                 () => _velocity,
                 value => Velocity = value
             );
-            RegisterWriteOnlyParameter(new DspParameterDescriptor("trigger", "Trigger", 0f, 1f, 0f, string.Empty, DspPortKind.Control, true), HandleTriggerParameter);
+            RegisterWriteOnlyParameter(new DspParameterDescriptor("trigger", "Trigger", 0f, 1f, 0f, DspParameterUnit.None, DspPortKind.Control, true), HandleTriggerParameter);
         }
 
         public override void Trigger(int sampleOffset)

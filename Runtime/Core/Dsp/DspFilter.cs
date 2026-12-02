@@ -136,17 +136,17 @@ namespace WallstopStudios.DxAudio
             _integratorOne = Array.Empty<float>();
             _integratorTwo = Array.Empty<float>();
             RegisterParameter(
-                new DspParameterDescriptor("frequencyHz", "Frequency", MinimumFrequencyHz, MaximumFrequencyHz, DefaultFrequencyHz, "Hz", DspPortKind.Control),
+                new DspParameterDescriptor("frequencyHz", "Frequency", MinimumFrequencyHz, MaximumFrequencyHz, DefaultFrequencyHz, DspParameterUnit.Hertz, DspPortKind.Control),
                 () => _frequencyHz,
                 value => FrequencyHz = value
             );
             RegisterParameter(
-                new DspParameterDescriptor("quality", "Quality", MinimumQuality, MaximumQuality, DefaultQuality, string.Empty, DspPortKind.Control),
+                new DspParameterDescriptor("quality", "Quality", MinimumQuality, MaximumQuality, DefaultQuality, DspParameterUnit.None, DspPortKind.Control),
                 () => _quality,
                 value => Quality = value
             );
             RegisterParameter(
-                new DspParameterDescriptor("peakDecibels", "Peak Gain", MinimumPeakDecibels, MaximumPeakDecibels, 0f, "dB", DspPortKind.Control),
+                new DspParameterDescriptor("peakDecibels", "Peak Gain", MinimumPeakDecibels, MaximumPeakDecibels, 0f, DspParameterUnit.Decibels, DspPortKind.Control),
                 () => _peakDecibels,
                 value => PeakDecibels = value
             );

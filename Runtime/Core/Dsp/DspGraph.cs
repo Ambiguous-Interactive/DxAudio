@@ -891,13 +891,34 @@ namespace WallstopStudios.DxAudio
 
             Span<bool> leadsToSolo = stackalloc bool[MaximumNodes];
             Span<bool> followsSolo = stackalloc bool[MaximumNodes];
+            Span<bool> keptNode = stackalloc bool[MaximumNodes];
             Span<int> remap = stackalloc int[MaximumNodes];
-            int keptNodes = 0;
             for (int node = 0; node < NodeCount; ++node)
             {
                 leadsToSolo[node] = Reaches(node, soloNode);
                 followsSolo[node] = Reaches(soloNode, node);
-                bool keep = leadsToSolo[node] || followsSolo[node];
+                keptNode[node] = leadsToSolo[node] || followsSolo[node];
+            }
+
+            // Retain control sources (and their transitive control dependencies) driving any kept node.
+            bool addedControl = true;
+            while (addedControl)
+            {
+                addedControl = false;
+                for (int edge = 0; edge < EdgeCount; ++edge)
+                {
+                    if (_edgeKind[edge] == DspPortKind.Control && keptNode[_edgeTo[edge]] && !keptNode[_edgeFrom[edge]])
+                    {
+                        keptNode[_edgeFrom[edge]] = true;
+                        addedControl = true;
+                    }
+                }
+            }
+
+            int keptNodes = 0;
+            for (int node = 0; node < NodeCount; ++node)
+            {
+                bool keep = keptNode[node];
                 meters?.MapNode(node, keep ? keptNodes : -1);
                 if (keep)
                 {
@@ -915,8 +936,8 @@ namespace WallstopStudios.DxAudio
             {
                 int from = _edgeFrom[edge];
                 int to = _edgeTo[edge];
-                // A shortcut from before Solo to after it can join two kept nodes and still miss Solo.
-                bool keep = leadsToSolo[to] || followsSolo[from];
+                // Audio shortcuts from before Solo to after it can join two kept nodes and still miss Solo.
+                bool keep = _edgeKind[edge] == DspPortKind.Control ? keptNode[from] && keptNode[to] : leadsToSolo[to] || followsSolo[from];
                 meters?.MapEdge(edge, keep ? keptEdges : -1);
                 if (keep)
                 {

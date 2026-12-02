@@ -105,32 +105,40 @@ namespace WallstopStudios.DxAudio
         public DspLfo()
         {
             RegisterParameter(
-                new DspParameterDescriptor("frequencyHz", "Frequency", MinimumFrequencyHz, MaximumFrequencyHz, DefaultFrequencyHz, "Hz", DspPortKind.Control),
+                new DspParameterDescriptor("frequencyHz", "Frequency", MinimumFrequencyHz, MaximumFrequencyHz, DefaultFrequencyHz, DspParameterUnit.Hertz, DspPortKind.Control),
                 () => _frequencyHz,
                 value => FrequencyHz = value
             );
             RegisterParameter(
-                new DspParameterDescriptor("tempoSync", "Tempo Sync", 0f, 1f, 0f, string.Empty, DspPortKind.Control),
+                new DspParameterDescriptor("tempoSync", "Tempo Sync", 0f, 1f, 0f, DspParameterUnit.None, DspPortKind.Control),
                 () => _tempoSync ? 1f : 0f,
                 value => TempoSync = 0.5f <= value
             );
             RegisterParameter(
-                new DspParameterDescriptor("tempoBpm", "Tempo", MinimumTempoBpm, MaximumTempoBpm, DefaultTempoBpm, "BPM", DspPortKind.Control),
+                new DspParameterDescriptor("tempoBpm", "Tempo", MinimumTempoBpm, MaximumTempoBpm, DefaultTempoBpm, DspParameterUnit.BeatsPerMinute, DspPortKind.Control),
                 () => _tempoBpm,
                 value => TempoBpm = value
             );
             RegisterParameter(
-                new DspParameterDescriptor("beatsPerCycle", "Beats Per Cycle", MinimumBeatsPerCycle, MaximumBeatsPerCycle, DefaultBeatsPerCycle, "beats", DspPortKind.Control),
+                new DspParameterDescriptor(
+                    "beatsPerCycle",
+                    "Beats Per Cycle",
+                    MinimumBeatsPerCycle,
+                    MaximumBeatsPerCycle,
+                    DefaultBeatsPerCycle,
+                    DspParameterUnit.Beats,
+                    DspPortKind.Control
+                ),
                 () => _beatsPerCycle,
                 value => BeatsPerCycle = value
             );
             RegisterParameter(
-                new DspParameterDescriptor("phaseOffset", "Phase Offset", 0f, 1f, 0f, string.Empty, DspPortKind.Control),
+                new DspParameterDescriptor("phaseOffset", "Phase Offset", 0f, 1f, 0f, DspParameterUnit.None, DspPortKind.Control),
                 () => _phaseOffset,
                 value => PhaseOffset = value
             );
-            RegisterParameter(new DspParameterDescriptor("depth", "Depth", 0f, 1f, DefaultDepth, string.Empty, DspPortKind.Control), () => _depth, value => Depth = value);
-            RegisterParameter(new DspParameterDescriptor("offset", "Offset", -1f, 1f, 0f, string.Empty, DspPortKind.Control), () => _offset, value => Offset = value);
+            RegisterParameter(new DspParameterDescriptor("depth", "Depth", 0f, 1f, DefaultDepth, DspParameterUnit.None, DspPortKind.Control), () => _depth, value => Depth = value);
+            RegisterParameter(new DspParameterDescriptor("offset", "Offset", -1f, 1f, 0f, DspParameterUnit.None, DspPortKind.Control), () => _offset, value => Offset = value);
         }
 
         private static double Evaluate(DspLfoWaveform waveform, double phase)

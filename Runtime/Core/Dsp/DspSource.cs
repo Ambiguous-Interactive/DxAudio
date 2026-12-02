@@ -15,6 +15,13 @@ namespace WallstopStudios.DxAudio
     /// </remarks>
     public abstract class DspSource
     {
+        /// <summary>
+        /// Deterministic fallback seed used by standalone sources until <see cref="SetSeed"/> or
+        /// <see cref="DspRenderer"/> assigns a per-node derived seed via <see cref="SfxRandomSeeds.NodeSeed"/>.
+        /// <see cref="SfxXoshiro256StarStar"/> expands this through splitmix64, so zero is a full-entropy seed.
+        /// </summary>
+        public const ulong DefaultSeed = 0UL;
+
         /// <summary>The name an inspector or diagnostic shows for this source.</summary>
         public abstract string DisplayName { get; }
 
@@ -33,12 +40,12 @@ namespace WallstopStudios.DxAudio
         /// <summary>The deterministic seed assigned to this source.</summary>
         public ulong Seed => _seed;
 
-        private ulong _seed;
+        private ulong _seed = DefaultSeed;
         private DspParameterTable _parameters;
 
         protected DspSource()
         {
-            RegisterWriteOnlyParameter(new DspParameterDescriptor("trigger", "Trigger", 0f, 1f, 0f, string.Empty, DspPortKind.Control, true), HandleDefaultTrigger);
+            RegisterWriteOnlyParameter(new DspParameterDescriptor("trigger", "Trigger", 0f, 1f, 0f, DspParameterUnit.None, DspPortKind.Control, true), HandleDefaultTrigger);
         }
 
         /// <summary>Reserves whatever storage the source needs before it renders audio.</summary>

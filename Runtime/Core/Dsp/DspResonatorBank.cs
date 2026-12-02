@@ -203,24 +203,32 @@ namespace WallstopStudios.DxAudio
 
         public DspResonatorBank()
         {
-            _rng = new SfxXoshiro256StarStar(0UL);
+            _rng = new SfxXoshiro256StarStar(Seed);
             RegisterParameter(
-                new DspParameterDescriptor("baseFrequencyHz", "Base Frequency", MinimumBaseFrequencyHz, MaximumBaseFrequencyHz, DefaultBaseFrequencyHz, "Hz", DspPortKind.Control),
+                new DspParameterDescriptor(
+                    "baseFrequencyHz",
+                    "Base Frequency",
+                    MinimumBaseFrequencyHz,
+                    MaximumBaseFrequencyHz,
+                    DefaultBaseFrequencyHz,
+                    DspParameterUnit.Hertz,
+                    DspPortKind.Control
+                ),
                 () => _baseFrequencyHz,
                 value => BaseFrequencyHz = value
             );
             RegisterParameter(
-                new DspParameterDescriptor("decaySeconds", "Decay", MinimumDecaySeconds, MaximumDecaySeconds, DefaultDecaySeconds, "s", DspPortKind.Control),
+                new DspParameterDescriptor("decaySeconds", "Decay", MinimumDecaySeconds, MaximumDecaySeconds, DefaultDecaySeconds, DspParameterUnit.Seconds, DspPortKind.Control),
                 () => _decaySeconds,
                 value => DecaySeconds = value
             );
             RegisterParameter(
-                new DspParameterDescriptor("brightnessTilt", "Brightness Tilt", -1f, 1f, 0f, string.Empty, DspPortKind.Control),
+                new DspParameterDescriptor("brightnessTilt", "Brightness Tilt", -1f, 1f, 0f, DspParameterUnit.None, DspPortKind.Control),
                 () => _brightnessTilt,
                 value => BrightnessTilt = value
             );
             RegisterParameter(
-                new DspParameterDescriptor("dampingSpread", "Damping Spread", 0f, 1f, DefaultDampingSpread, string.Empty, DspPortKind.Control),
+                new DspParameterDescriptor("dampingSpread", "Damping Spread", 0f, 1f, DefaultDampingSpread, DspParameterUnit.None, DspPortKind.Control),
                 () => _dampingSpread,
                 value => DampingSpread = value
             );
@@ -231,18 +239,18 @@ namespace WallstopStudios.DxAudio
                     MinimumExcitationSeconds,
                     MaximumExcitationSeconds,
                     DefaultExcitationSeconds,
-                    "s",
+                    DspParameterUnit.Seconds,
                     DspPortKind.Control
                 ),
                 () => _excitationDurationSeconds,
                 value => ExcitationDurationSeconds = value
             );
             RegisterParameter(
-                new DspParameterDescriptor("velocity", "Velocity", 0f, 1f, DefaultVelocity, string.Empty, DspPortKind.Control),
+                new DspParameterDescriptor("velocity", "Velocity", 0f, 1f, DefaultVelocity, DspParameterUnit.None, DspPortKind.Control),
                 () => _velocity,
                 value => Velocity = value
             );
-            RegisterWriteOnlyParameter(new DspParameterDescriptor("trigger", "Trigger", 0f, 1f, 0f, string.Empty, DspPortKind.Control, true), HandleTriggerParameter);
+            RegisterWriteOnlyParameter(new DspParameterDescriptor("trigger", "Trigger", 0f, 1f, 0f, DspParameterUnit.None, DspPortKind.Control, true), HandleTriggerParameter);
         }
 
         /// <summary>Installs custom positive partial ratios (1 to 16) and overrides <see cref="RatioSet"/>.</summary>

@@ -40,7 +40,7 @@ namespace WallstopStudios.DxAudio.Tests
                 Is.True,
                 $"{owner}.{descriptor.Key} default in range"
             );
-            Assert.That(descriptor.Unit != null, Is.True, $"{owner}.{descriptor.Key} unit must not be null");
+            Assert.That(descriptor.UnitLabel != null, Is.True, $"{owner}.{descriptor.Key} unit label must not be null");
             Assert.That(descriptor.Kind == DspPortKind.Audio || descriptor.Kind == DspPortKind.Control, Is.True, $"{owner}.{descriptor.Key} kind must be Audio or Control");
         }
 
@@ -91,11 +91,18 @@ namespace WallstopStudios.DxAudio.Tests
             Assert.That(filter.ParameterCount, Is.EqualTo(3));
             Assert.That(filter.TryGetParameterDescriptor("frequencyHz", out DspParameterDescriptor cutoff), Is.True);
             AssertValidDescriptor("Filter", cutoff);
-            Assert.That(cutoff.Unit, Is.EqualTo("Hz"));
+            Assert.That(cutoff.Unit, Is.EqualTo(DspParameterUnit.Hertz));
+            Assert.That(cutoff.UnitLabel, Is.EqualTo("Hz"));
             Assert.That(cutoff.MinimumValue, Is.EqualTo(DspFilter.MinimumFrequencyHz));
             Assert.That(cutoff.MaximumValue, Is.EqualTo(DspFilter.MaximumFrequencyHz));
             Assert.That(cutoff.DefaultValue, Is.EqualTo(DspFilter.DefaultFrequencyHz));
             Assert.That(cutoff.Kind, Is.EqualTo(DspPortKind.Control));
+
+            // Custom unit extension point preserves user-supplied unit suffix.
+            DspParameterDescriptor custom = new("customParam", "Custom", 0f, 100f, 50f, DspParameterUnit.Custom, DspPortKind.Control, false, "%");
+            Assert.That(custom.Unit, Is.EqualTo(DspParameterUnit.Custom));
+            Assert.That(custom.CustomUnit, Is.EqualTo("%"));
+            Assert.That(custom.UnitLabel, Is.EqualTo("%"));
         }
 
         [Test]
@@ -600,7 +607,8 @@ namespace WallstopStudios.DxAudio.Tests
             Assert.That(soloGraph.TryAddNode(soloChain, "filter", out int sFilter), Is.True);
             Assert.That(soloGraph.TryAddEdge(sNoise, sFilter), Is.True);
             Assert.That(soloGraph.TryAddModulationEdge(sLfo, sFilter, "frequencyHz", 500f, 1_000f), Is.True);
-            Assert.That(soloGraph.TrySolo(-1, sFilter, sFilter, out int soloInput, out int soloOutput), Is.True);
+            // Soloing the upstream audio source keeps the LFO modulating its downstream filter.
+            Assert.That(soloGraph.TrySolo(-1, sFilter, sNoise, out int soloInput, out int soloOutput), Is.True);
             Assert.That(soloInput, Is.EqualTo(-1));
             Assert.That(soloGraph.TryPrepare(SampleRate, BlockFrames, 1, soloOutput, out string error), Is.True, error);
             Assert.That(soloGraph.TryGetModulationSocket(soloOutput, "frequencyHz", out DspModulationSocket socket), Is.True);

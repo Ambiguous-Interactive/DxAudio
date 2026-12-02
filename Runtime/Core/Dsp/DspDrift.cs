@@ -118,39 +118,47 @@ namespace WallstopStudios.DxAudio
 
         public DspDrift()
         {
-            _rng = new SfxXoshiro256StarStar(0UL);
+            _rng = new SfxXoshiro256StarStar(Seed);
             RegisterParameter(
-                new DspParameterDescriptor("center", "Center", MinimumCenter, MaximumCenter, DefaultCenter, string.Empty, DspPortKind.Control),
+                new DspParameterDescriptor("center", "Center", MinimumCenter, MaximumCenter, DefaultCenter, DspParameterUnit.None, DspPortKind.Control),
                 () => _center,
                 value => Center = value
             );
             RegisterParameter(
-                new DspParameterDescriptor("speed", "Speed", MinimumSpeed, MaximumSpeed, DefaultSpeed, string.Empty, DspPortKind.Control),
+                new DspParameterDescriptor("speed", "Speed", MinimumSpeed, MaximumSpeed, DefaultSpeed, DspParameterUnit.None, DspPortKind.Control),
                 () => _speed,
                 value => Speed = value
             );
             RegisterParameter(
-                new DspParameterDescriptor("memorySeconds", "Memory", MinimumMemorySeconds, MaximumMemorySeconds, DefaultMemorySeconds, "s", DspPortKind.Control),
+                new DspParameterDescriptor(
+                    "memorySeconds",
+                    "Memory",
+                    MinimumMemorySeconds,
+                    MaximumMemorySeconds,
+                    DefaultMemorySeconds,
+                    DspParameterUnit.Seconds,
+                    DspPortKind.Control
+                ),
                 () => _memorySeconds,
                 value => MemorySeconds = value
             );
             RegisterParameter(
-                new DspParameterDescriptor("octaves", "Octaves", MinimumOctaves, MaximumOctaves, 0f, string.Empty, DspPortKind.Control),
+                new DspParameterDescriptor("octaves", "Octaves", MinimumOctaves, MaximumOctaves, 0f, DspParameterUnit.None, DspPortKind.Control),
                 () => _octaves,
                 value => Octaves = (int)Math.Round(AudioMath.ClampFinite(value, MinimumOctaves, MaximumOctaves, 0f))
             );
             RegisterParameter(
-                new DspParameterDescriptor("lacunarity", "Lacunarity", MinimumLacunarity, MaximumLacunarity, DefaultLacunarity, string.Empty, DspPortKind.Control),
+                new DspParameterDescriptor("lacunarity", "Lacunarity", MinimumLacunarity, MaximumLacunarity, DefaultLacunarity, DspParameterUnit.None, DspPortKind.Control),
                 () => _lacunarity,
                 value => Lacunarity = (int)Math.Round(AudioMath.ClampFinite(value, MinimumLacunarity, MaximumLacunarity, DefaultLacunarity))
             );
             RegisterParameter(
-                new DspParameterDescriptor("persistence", "Persistence", 0f, 1f, DefaultPersistence, string.Empty, DspPortKind.Control),
+                new DspParameterDescriptor("persistence", "Persistence", 0f, 1f, DefaultPersistence, DspParameterUnit.None, DspPortKind.Control),
                 () => _persistence,
                 value => Persistence = value
             );
             RegisterParameter(
-                new DspParameterDescriptor("fractalAmount", "Fractal Amount", MinimumFractalAmount, MaximumFractalAmount, 0f, string.Empty, DspPortKind.Control),
+                new DspParameterDescriptor("fractalAmount", "Fractal Amount", MinimumFractalAmount, MaximumFractalAmount, 0f, DspParameterUnit.None, DspPortKind.Control),
                 () => _fractalAmount,
                 value => FractalAmount = value
             );
@@ -161,7 +169,7 @@ namespace WallstopStudios.DxAudio
                     MinimumLoopPeriodSeconds,
                     MaximumLoopPeriodSeconds,
                     DefaultLoopPeriodSeconds,
-                    "s",
+                    DspParameterUnit.Seconds,
                     DspPortKind.Control
                 ),
                 () => _loopPeriodSeconds,
