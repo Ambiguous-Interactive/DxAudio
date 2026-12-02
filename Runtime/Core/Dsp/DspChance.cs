@@ -17,7 +17,9 @@ namespace WallstopStudios.DxAudio
         public const int MaximumPityMaxMisses = 10_000;
 
         private const int PrdBisectionIterations = 64;
-        private const int PrdMaximumStepGuard = 1_000_000;
+        private const int PrdMaximumStepGuard = 100_000;
+        private const double PrdAsymptoticThreshold = 1e-3d;
+        private const double PrdSurvivalTolerance = 1e-15d;
 
         public override string DisplayName => "Chance";
 
@@ -46,7 +48,7 @@ namespace WallstopStudios.DxAudio
                 if (clamped != _probability)
                 {
                     _probability = clamped;
-                    RecomputePrd();
+                    _prdDirty = true;
                 }
             }
         }
@@ -76,7 +78,14 @@ namespace WallstopStudios.DxAudio
         }
 
         /// <summary>Bisection-solved PRD coefficient <c>C</c> such that attempt <c>n</c> succeeds with <c>min(1, C * p * n)</c>.</summary>
-        public double PrdCoefficient => _prdCoefficient;
+        public double PrdCoefficient
+        {
+            get
+            {
+                EnsurePrdCurrent();
+                return _prdCoefficient;
+            }
+        }
 
         /// <summary>Most recent hit/miss outcome.</summary>
         public bool LastResult => _lastResult;
@@ -94,6 +103,7 @@ namespace WallstopStudios.DxAudio
         private bool _holdResult = true;
         private double _prdIncrement;
         private double _prdCoefficient;
+        private bool _prdDirty = true;
         private SfxXoshiro256StarStar _rng;
         private int _consecutiveMisses;
         private bool _lastResult;
@@ -104,7 +114,6 @@ namespace WallstopStudios.DxAudio
         public DspChance()
         {
             _rng = new SfxXoshiro256StarStar(0UL);
-            RecomputePrd();
             RegisterParameter(
                 new DspParameterDescriptor("probability", "Probability", 0f, 1f, DefaultProbability, string.Empty, DspPortKind.Control),
                 () => _probability,
@@ -118,7 +127,7 @@ namespace WallstopStudios.DxAudio
             RegisterParameter(
                 new DspParameterDescriptor("pityMaxMisses", "Pity Guarantee", 0f, MaximumPityMaxMisses, 0f, string.Empty, DspPortKind.Control),
                 () => _pityMaxMisses,
-                value => PityMaxMisses = (int)Math.Round(value)
+                value => PityMaxMisses = (int)Math.Round(AudioMath.ClampFinite(value, 0f, MaximumPityMaxMisses, 0f))
             );
             RegisterParameter(
                 new DspParameterDescriptor("holdResult", "Hold Result", 0f, 1f, 1f, string.Empty, DspPortKind.Control),
@@ -156,9 +165,15 @@ namespace WallstopStudios.DxAudio
                 return 1d;
             }
 
+            if (probability < PrdAsymptoticThreshold)
+            {
+                // Asymptotic solution of E(k) ~ sqrt(pi / (2 * k)) = 1 / p keeps tiny-p updates O(1).
+                return Math.PI * 0.5d * probability * probability;
+            }
+
             double targetExpectedAttempts = 1d / probability;
             double low = 0d;
-            double high = 1d;
+            double high = probability;
             for (int iteration = 0; iteration < PrdBisectionIterations; ++iteration)
             {
                 double mid = low + ((high - low) * 0.5d);
@@ -190,9 +205,14 @@ namespace WallstopStudios.DxAudio
 
             double expected = 0d;
             double survival = 1d;
-            for (int attempt = 1; attempt <= PrdMaximumStepGuard && 0d < survival; ++attempt)
+            for (int attempt = 1; attempt <= PrdMaximumStepGuard; ++attempt)
             {
                 expected += survival;
+                if (survival <= expected * PrdSurvivalTolerance)
+                {
+                    break;
+                }
+
                 double hitChance = increment * attempt;
                 if (1d <= hitChance)
                 {
@@ -319,6 +339,7 @@ namespace WallstopStudios.DxAudio
                         return 1d;
                     }
 
+                    EnsurePrdCurrent();
                     double prd = _prdIncrement * (_consecutiveMisses + 1);
                     return 1d < prd ? 1d : prd;
                 default:
@@ -326,10 +347,16 @@ namespace WallstopStudios.DxAudio
             }
         }
 
-        private void RecomputePrd()
+        private void EnsurePrdCurrent()
         {
+            if (!_prdDirty)
+            {
+                return;
+            }
+
             _prdIncrement = SolvePrdIncrement(_probability);
             _prdCoefficient = 0f < _probability ? _prdIncrement / _probability : 0d;
+            _prdDirty = false;
         }
     }
 }

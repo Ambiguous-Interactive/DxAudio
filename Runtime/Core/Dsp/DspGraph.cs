@@ -95,7 +95,9 @@ namespace WallstopStudios.DxAudio
         private readonly int[] _incoming = new int[MaximumNodes];
         private readonly bool[] _reached = new bool[MaximumNodes];
         private readonly bool[] _nodeHasControlInputs = new bool[MaximumNodes];
+        private readonly bool[] _nodeHasWriteOnlyControlInputs = new bool[MaximumNodes];
         private bool _hasAnyControlEdge;
+        private int _controlSubBlockOffset;
         private int _channels;
         private int _blockFrames;
         private int _input;
@@ -363,6 +365,9 @@ namespace WallstopStudios.DxAudio
             _edgeOffset[added] = 0f;
             _edgeTargetWriteOnly[added] = false;
             _edgeLastTriggerHigh[added] = false;
+            _edgeBaselineValue[added] = 0f;
+            _edgeHasBaseline[added] = false;
+            _edgeBaselineDirty[added] = false;
             ++EdgeCount;
             Invalidate();
             return true;
@@ -407,10 +412,11 @@ namespace WallstopStudios.DxAudio
 
             for (int edge = 0; edge < EdgeCount; ++edge)
             {
+                bool sameOrOverlappingTarget = _edgeTargetEffectIndex[edge] == targetEffectIndex || _edgeTargetEffectIndex[edge] < 0 || targetEffectIndex < 0;
                 if (
                     _edgeKind[edge] == DspPortKind.Control
                     && _edgeTo[edge] == to
-                    && _edgeTargetEffectIndex[edge] == targetEffectIndex
+                    && sameOrOverlappingTarget
                     && string.Equals(_edgeTargetKey[edge], parameterKey, StringComparison.Ordinal)
                 )
                 {
@@ -433,6 +439,9 @@ namespace WallstopStudios.DxAudio
             _edgeOffset[added] = offset;
             _edgeTargetWriteOnly[added] = descriptor.IsWriteOnly;
             _edgeLastTriggerHigh[added] = false;
+            _edgeBaselineValue[added] = 0f;
+            _edgeHasBaseline[added] = false;
+            _edgeBaselineDirty[added] = false;
             ++EdgeCount;
             Invalidate();
             return true;
@@ -692,9 +701,11 @@ namespace WallstopStudios.DxAudio
             _buffers = buffers;
             _edgeLines = lines;
             _hasAnyControlEdge = false;
+            _controlSubBlockOffset = 0;
             for (int node = 0; node < NodeCount; ++node)
             {
                 _nodeHasControlInputs[node] = false;
+                _nodeHasWriteOnlyControlInputs[node] = false;
             }
 
             for (int edge = 0; edge < EdgeCount; ++edge)
@@ -705,7 +716,11 @@ namespace WallstopStudios.DxAudio
                 {
                     _hasAnyControlEdge = true;
                     _nodeHasControlInputs[_edgeTo[edge]] = true;
-                    if (!_edgeTargetWriteOnly[edge] && TryReadNodeParameter(_edgeTo[edge], _edgeTargetEffectIndex[edge], _edgeTargetKey[edge], out float baseline))
+                    if (_edgeTargetWriteOnly[edge])
+                    {
+                        _nodeHasWriteOnlyControlInputs[_edgeTo[edge]] = true;
+                    }
+                    else if (TryReadNodeParameter(_edgeTo[edge], _edgeTargetEffectIndex[edge], _edgeTargetKey[edge], out float baseline))
                     {
                         _edgeBaselineValue[edge] = baseline;
                         _edgeHasBaseline[edge] = true;
@@ -765,6 +780,8 @@ namespace WallstopStudios.DxAudio
                 _edgePosition[edge] = 0;
                 _edgeLastTriggerHigh[edge] = false;
             }
+
+            _controlSubBlockOffset = 0;
         }
 
         internal void Process(float[] buffer, int offset, int count, int channels, DspGraphMeterTap meters)
@@ -792,6 +809,7 @@ namespace WallstopStudios.DxAudio
                 Array.Copy(buffer, offset, buffers[_input], 0, count);
             }
 
+            int blockStartPhase = _controlSubBlockOffset;
             for (int index = 0; index < NodeCount; ++index)
             {
                 int node = _order[index];
@@ -799,12 +817,12 @@ namespace WallstopStudios.DxAudio
                 if (node == spectrumNode)
                 {
                     spectrum.CaptureInput(produced, channels);
-                    ProcessNodeWithModulation(node, produced, count, channels);
+                    ProcessNodeWithModulation(node, produced, count, channels, blockStartPhase);
                     spectrum.CaptureOutput(produced, channels);
                 }
                 else
                 {
-                    ProcessNodeWithModulation(node, produced, count, channels);
+                    ProcessNodeWithModulation(node, produced, count, channels, blockStartPhase);
                 }
 
                 for (int edge = 0; edge < EdgeCount; ++edge)
@@ -814,6 +832,11 @@ namespace WallstopStudios.DxAudio
                         Carry(edge, produced, count, channels, buffers[_edgeTo[edge]]);
                     }
                 }
+            }
+
+            if (_hasAnyControlEdge)
+            {
+                _controlSubBlockOffset = (blockStartPhase + (count / channels)) % ControlSubBlockFrames;
             }
 
             if (meters != null)
@@ -886,6 +909,9 @@ namespace WallstopStudios.DxAudio
                     _edgeOffset[keptEdges] = _edgeOffset[edge];
                     _edgeTargetWriteOnly[keptEdges] = _edgeTargetWriteOnly[edge];
                     _edgeLastTriggerHigh[keptEdges] = false;
+                    _edgeBaselineValue[keptEdges] = 0f;
+                    _edgeHasBaseline[keptEdges] = false;
+                    _edgeBaselineDirty[keptEdges] = false;
                     ++keptEdges;
                 }
             }
@@ -895,6 +921,9 @@ namespace WallstopStudios.DxAudio
             Array.Clear(_nodePaths, keptNodes, NodeCount - keptNodes);
             Array.Clear(_nodeInstances, keptNodes, NodeCount - keptNodes);
             Array.Clear(_edgeTargetKey, keptEdges, EdgeCount - keptEdges);
+            Array.Clear(_edgeBaselineValue, keptEdges, EdgeCount - keptEdges);
+            Array.Clear(_edgeHasBaseline, keptEdges, EdgeCount - keptEdges);
+            Array.Clear(_edgeBaselineDirty, keptEdges, EdgeCount - keptEdges);
             NodeCount = keptNodes;
             EdgeCount = keptEdges;
             ++StructureVersion;
@@ -1244,7 +1273,7 @@ namespace WallstopStudios.DxAudio
             return _sources[node] != null ? _sources[node].LatencySamples : _chains[node].LatencySamples;
         }
 
-        private void ProcessNodeWithModulation(int node, float[] produced, int count, int channels)
+        private void ProcessNodeWithModulation(int node, float[] produced, int count, int channels, int startPhase)
         {
             if (!_hasAnyControlEdge || !_nodeHasControlInputs[node])
             {
@@ -1254,22 +1283,62 @@ namespace WallstopStudios.DxAudio
 
             int totalFrames = count / channels;
             int frame = 0;
+            int phase = startPhase;
+            bool hasTriggers = _nodeHasWriteOnlyControlInputs[node];
             while (frame < totalFrames)
             {
+                if (phase == 0)
+                {
+                    ApplyContinuousControlEdgesAtFrame(node, frame, channels);
+                }
+
+                int untilBoundary = ControlSubBlockFrames - phase;
                 int remaining = totalFrames - frame;
-                int subFrames = remaining < ControlSubBlockFrames ? remaining : ControlSubBlockFrames;
-                ApplyControlEdgesAtFrame(node, frame, channels);
-                ProcessNode(node, produced, frame * channels, subFrames * channels, channels);
-                frame += subFrames;
+                int subFrames = remaining < untilBoundary ? remaining : untilBoundary;
+                int subEnd = frame + subFrames;
+
+                if (hasTriggers)
+                {
+                    int segmentStart = frame;
+                    for (int f = frame; f < subEnd; ++f)
+                    {
+                        if (HasRisingTriggerEdgeAtFrame(node, f, channels))
+                        {
+                            if (segmentStart < f)
+                            {
+                                ProcessNode(node, produced, segmentStart * channels, (f - segmentStart) * channels, channels);
+                                segmentStart = f;
+                            }
+
+                            ApplyRisingTriggerEdgesAtFrame(node, f, channels);
+                        }
+                        else
+                        {
+                            AdvanceTriggerEdgeStatesAtFrame(node, f, channels);
+                        }
+                    }
+
+                    if (segmentStart < subEnd)
+                    {
+                        ProcessNode(node, produced, segmentStart * channels, (subEnd - segmentStart) * channels, channels);
+                    }
+                }
+                else
+                {
+                    ProcessNode(node, produced, frame * channels, subFrames * channels, channels);
+                }
+
+                phase = (phase + subFrames) % ControlSubBlockFrames;
+                frame = subEnd;
             }
         }
 
-        private void ApplyControlEdgesAtFrame(int node, int frame, int channels)
+        private void ApplyContinuousControlEdgesAtFrame(int node, int frame, int channels)
         {
             int sampleIndex = frame * channels;
             for (int edge = 0; edge < EdgeCount; ++edge)
             {
-                if (_edgeKind[edge] != DspPortKind.Control || _edgeTo[edge] != node)
+                if (_edgeKind[edge] != DspPortKind.Control || _edgeTo[edge] != node || _edgeTargetWriteOnly[edge])
                 {
                     continue;
                 }
@@ -1286,35 +1355,109 @@ namespace WallstopStudios.DxAudio
                     continue;
                 }
 
-                if (_edgeTargetWriteOnly[edge])
-                {
-                    bool high = 0.5f <= value;
-                    bool rising = high && !_edgeLastTriggerHigh[edge];
-                    _edgeLastTriggerHigh[edge] = high;
-                    if (!rising)
-                    {
-                        continue;
-                    }
+                ApplyModulatedParameterValue(node, edge, value);
+            }
+        }
 
-                    value = 1f;
+        private bool HasRisingTriggerEdgeAtFrame(int node, int frame, int channels)
+        {
+            int sampleIndex = frame * channels;
+            for (int edge = 0; edge < EdgeCount; ++edge)
+            {
+                if (_edgeKind[edge] != DspPortKind.Control || _edgeTo[edge] != node || !_edgeTargetWriteOnly[edge])
+                {
+                    continue;
                 }
 
-                if (_sources[node] != null)
+                float controlSample = _buffers[_edgeFrom[edge]][sampleIndex];
+                if (!AudioMath.IsFinite(controlSample))
                 {
-                    if (_sources[node].TrySetParameter(_edgeTargetKey[edge], value) && _edgeHasBaseline[edge])
-                    {
-                        _edgeBaselineDirty[edge] = true;
-                    }
+                    continue;
                 }
-                else
+
+                float value = _edgeOffset[edge] + (controlSample * _edgeAttenuator[edge]);
+                if (AudioMath.IsFinite(value) && 0.5f <= value && !_edgeLastTriggerHigh[edge])
                 {
-                    int effectIndex = _edgeTargetEffectIndex[edge];
-                    bool applied =
-                        0 <= effectIndex ? _chains[node].TrySetParameter(effectIndex, _edgeTargetKey[edge], value) : _chains[node].TrySetParameter(_edgeTargetKey[edge], value);
-                    if (applied && _edgeHasBaseline[edge])
-                    {
-                        _edgeBaselineDirty[edge] = true;
-                    }
+                    return true;
+                }
+            }
+
+            return false;
+        }
+
+        private void ApplyRisingTriggerEdgesAtFrame(int node, int frame, int channels)
+        {
+            int sampleIndex = frame * channels;
+            for (int edge = 0; edge < EdgeCount; ++edge)
+            {
+                if (_edgeKind[edge] != DspPortKind.Control || _edgeTo[edge] != node || !_edgeTargetWriteOnly[edge])
+                {
+                    continue;
+                }
+
+                float controlSample = _buffers[_edgeFrom[edge]][sampleIndex];
+                if (!AudioMath.IsFinite(controlSample))
+                {
+                    continue;
+                }
+
+                float value = _edgeOffset[edge] + (controlSample * _edgeAttenuator[edge]);
+                if (!AudioMath.IsFinite(value))
+                {
+                    continue;
+                }
+
+                bool high = 0.5f <= value;
+                bool rising = high && !_edgeLastTriggerHigh[edge];
+                _edgeLastTriggerHigh[edge] = high;
+                if (rising)
+                {
+                    ApplyModulatedParameterValue(node, edge, value);
+                }
+            }
+        }
+
+        private void AdvanceTriggerEdgeStatesAtFrame(int node, int frame, int channels)
+        {
+            int sampleIndex = frame * channels;
+            for (int edge = 0; edge < EdgeCount; ++edge)
+            {
+                if (_edgeKind[edge] != DspPortKind.Control || _edgeTo[edge] != node || !_edgeTargetWriteOnly[edge])
+                {
+                    continue;
+                }
+
+                float controlSample = _buffers[_edgeFrom[edge]][sampleIndex];
+                if (!AudioMath.IsFinite(controlSample))
+                {
+                    continue;
+                }
+
+                float value = _edgeOffset[edge] + (controlSample * _edgeAttenuator[edge]);
+                if (AudioMath.IsFinite(value))
+                {
+                    _edgeLastTriggerHigh[edge] = 0.5f <= value;
+                }
+            }
+        }
+
+        private void ApplyModulatedParameterValue(int node, int edge, float value)
+        {
+            if (_sources[node] != null)
+            {
+                if (_sources[node].TrySetParameter(_edgeTargetKey[edge], value) && _edgeHasBaseline[edge])
+                {
+                    _edgeBaselineDirty[edge] = true;
+                }
+            }
+            else
+            {
+                int effectIndex = _edgeTargetEffectIndex[edge];
+                bool applied =
+                    0 <= effectIndex ? _chains[node].TrySetParameter(effectIndex, _edgeTargetKey[edge], value) : _chains[node].TrySetParameter(_edgeTargetKey[edge], value);
+                if (applied && _edgeHasBaseline[edge])
+                {
+                    _edgeBaselineDirty[edge] = true;
                 }
             }
         }
@@ -1429,11 +1572,16 @@ namespace WallstopStudios.DxAudio
         /// <summary>Drops every prepared buffer, so the next block passes through until the graph is prepared again.</summary>
         private void Invalidate()
         {
+            RestoreDirtyModulationBaselines();
+            Array.Clear(_edgeHasBaseline, 0, _edgeHasBaseline.Length);
+            Array.Clear(_edgeBaselineDirty, 0, _edgeBaselineDirty.Length);
+            Array.Clear(_edgeBaselineValue, 0, _edgeBaselineValue.Length);
             IsPrepared = false;
             ++StructureVersion;
             SampleRate = 0;
             LatencySamples = 0;
             PreparedBytes = 0;
+            _controlSubBlockOffset = 0;
             _buffers = Array.Empty<float[]>();
             _edgeLines = Array.Empty<float[]>();
         }

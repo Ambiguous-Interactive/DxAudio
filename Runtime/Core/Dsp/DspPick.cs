@@ -98,7 +98,7 @@ namespace WallstopStudios.DxAudio
 
             double invTemperature = 1d / temperature;
             double total = 0d;
-            int lastFinite = bestIndex;
+            int lastPositive = bestIndex;
             for (int i = 0; i < weightCount; ++i)
             {
                 float w = weights[i];
@@ -108,10 +108,13 @@ namespace WallstopStudios.DxAudio
                     continue;
                 }
 
-                double expWeight = Math.Exp((w - maxWeight) * invTemperature);
-                scratch[i] = (float)expWeight;
-                total += expWeight;
-                lastFinite = i;
+                float p = (float)Math.Exp((w - maxWeight) * invTemperature);
+                scratch[i] = p;
+                if (0f < p)
+                {
+                    total += p;
+                    lastPositive = i;
+                }
             }
 
             if (total <= 0d || double.IsNaN(total) || double.IsInfinity(total))
@@ -136,7 +139,7 @@ namespace WallstopStudios.DxAudio
                 }
             }
 
-            return lastFinite;
+            return lastPositive;
         }
 
         /// <summary>Configures candidate weights and optional output values (defaults to index 0, 1, 2, ...).</summary>

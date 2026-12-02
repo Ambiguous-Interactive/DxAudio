@@ -191,11 +191,11 @@ namespace WallstopStudios.DxAudio.Tests
             Assert.That(AudioMeasure.TryMeasureSpectralCentroid(troughSlice, SampleRate, out float troughCentroid), Is.True);
             Assert.That(troughCentroid * 2.0f < peakCentroid, Is.True, $"Expected LFO peak centroid ({peakCentroid:F1} Hz) > 2x trough centroid ({troughCentroid:F1} Hz)");
 
-            // Block-size invariance: rendering at block size 64 must match block size 256 bit-for-bit.
-            float[] renderedSmallBlocks = new float[totalFrames];
-            Assert.That(renderer.TryPrepare(graph, SampleRate, 64, 1, 42UL, totalFrames, out error), Is.True, error);
-            Assert.That(renderer.Render(totalFrames, renderedSmallBlocks, 0), Is.EqualTo(totalFrames));
-            Assert.That(renderedSmallBlocks, Is.EqualTo(rendered));
+            // Block-size invariance: rendering at non-multiple-of-32 block size 113 must match block size 256 bit-for-bit.
+            float[] renderedOddBlocks = new float[totalFrames];
+            Assert.That(renderer.TryPrepare(graph, SampleRate, 113, 1, 42UL, totalFrames, out error), Is.True, error);
+            Assert.That(renderer.Render(totalFrames, renderedOddBlocks, 0), Is.EqualTo(totalFrames));
+            Assert.That(renderedOddBlocks, Is.EqualTo(rendered));
 
             // Step change test (Square LFO): no sample-to-sample jump larger than 3x the 99th-percentile step.
             lfo.Waveform = DspLfoWaveform.Square;
@@ -613,6 +613,60 @@ namespace WallstopStudios.DxAudio.Tests
             Assert.That(pick.SelectedIndex, Is.EqualTo(1));
             Assert.That(pick.SelectedValue, Is.EqualTo(1_600f));
             Assert.That(osc.FrequencyHz, Is.EqualTo(1_600f).Within(1e-3f));
+        }
+
+        [Test]
+        public void OneFrameTriggerPulseMidSubBlockTriggersDownstreamSampleHoldAtExactSample()
+        {
+            DspGraph graph = new();
+            DspChance chance = new()
+            {
+                Mode = DspChanceMode.Plain,
+                Probability = 1f,
+                HoldResult = false,
+            };
+            DspSampleHold sh = new()
+            {
+                UseRandomInput = false,
+                InputValue = 0.625f,
+                SlewSeconds = 0f,
+            };
+            Assert.That(graph.TryAddSource(chance, "chance", out int chanceNode), Is.True);
+            Assert.That(graph.TryAddSource(sh, "sh", out int shNode), Is.True);
+            Assert.That(graph.TryAddModulationEdge(chanceNode, shNode, "trigger", 1f, 0f), Is.True);
+            Assert.That(graph.TryPrepare(SampleRate, BlockFrames, 1, shNode, out string error), Is.True, error);
+
+            float[] block = new float[BlockFrames];
+            chance.Trigger(13);
+            graph.Process(block, 0, block.Length, 1);
+
+            for (int i = 0; i < 13; ++i)
+            {
+                Assert.That(block[i], Is.EqualTo(0f), $"Expected 0 before pulse at frame 13, saw {block[i]} at frame {i}");
+            }
+
+            for (int i = 13; i < BlockFrames; ++i)
+            {
+                Assert.That(block[i], Is.EqualTo(0.625f), $"Expected 0.625 at and after pulse frame 13, saw {block[i]} at frame {i}");
+            }
+        }
+
+        [Test]
+        public void TinyPrdProbabilityAndExtremeSoftmaxWeightsStayBoundedAndExact()
+        {
+            DspChance tiny = new() { Mode = DspChanceMode.PseudoRandomDistribution, Probability = 1e-6f };
+            double coefficient = tiny.PrdCoefficient;
+            Assert.That(0d < coefficient && !double.IsInfinity(coefficient) && !double.IsNaN(coefficient), Is.True);
+
+            float[] extremeWeights = { 100f, 100f, -1_000f };
+            float[] scratch = new float[extremeWeights.Length];
+            SfxXoshiro256StarStar rng = new(1234UL);
+            const int Trials = 10_000;
+            for (int i = 0; i < Trials; ++i)
+            {
+                int chosen = DspPick.PickIndex(extremeWeights, extremeWeights.Length, 1f, scratch, ref rng);
+                Assert.That(chosen == 0 || chosen == 1, Is.True, $"Zero-probability index {chosen} must never be chosen");
+            }
         }
     }
 }

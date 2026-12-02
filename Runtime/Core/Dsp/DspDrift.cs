@@ -112,7 +112,7 @@ namespace WallstopStudios.DxAudio
         private bool _hasSpareGaussian;
         private double _spareGaussian;
         private double _state;
-        private long _sampleIndex;
+        private double _fractalPhase;
         private int _sampleRate;
         private int _channels;
 
@@ -137,12 +137,12 @@ namespace WallstopStudios.DxAudio
             RegisterParameter(
                 new DspParameterDescriptor("octaves", "Octaves", MinimumOctaves, MaximumOctaves, 0f, string.Empty, DspPortKind.Control),
                 () => _octaves,
-                value => Octaves = (int)Math.Round(value)
+                value => Octaves = (int)Math.Round(AudioMath.ClampFinite(value, MinimumOctaves, MaximumOctaves, 0f))
             );
             RegisterParameter(
                 new DspParameterDescriptor("lacunarity", "Lacunarity", MinimumLacunarity, MaximumLacunarity, DefaultLacunarity, string.Empty, DspPortKind.Control),
                 () => _lacunarity,
-                value => Lacunarity = (int)Math.Round(value)
+                value => Lacunarity = (int)Math.Round(AudioMath.ClampFinite(value, MinimumLacunarity, MaximumLacunarity, DefaultLacunarity))
             );
             RegisterParameter(
                 new DspParameterDescriptor("persistence", "Persistence", 0f, 1f, DefaultPersistence, string.Empty, DspPortKind.Control),
@@ -205,7 +205,7 @@ namespace WallstopStudios.DxAudio
             _hasSpareGaussian = false;
             _spareGaussian = 0d;
             _state = _center;
-            _sampleIndex = 0L;
+            _fractalPhase = 0d;
         }
 
         public override void Process(float[] buffer, int offset, int count, int channels)
@@ -229,7 +229,7 @@ namespace WallstopStudios.DxAudio
             int lacunarity = _lacunarity;
             double persistence = _persistence;
             double fractalAmount = _fractalAmount;
-            double loopSamples = _loopPeriodSeconds * _sampleRate;
+            double fractalPhaseStep = dt / _loopPeriodSeconds;
             ulong seed = Seed;
 
             for (int frame = 0; frame < frames; ++frame)
@@ -245,9 +245,9 @@ namespace WallstopStudios.DxAudio
                 }
 
                 double output = _state;
-                if (0 < octaves && 0d < fractalAmount && 0d < loopSamples)
+                if (0 < octaves && 0d < fractalAmount)
                 {
-                    double phase01 = (_sampleIndex % loopSamples) / loopSamples;
+                    double phase01 = _fractalPhase;
                     double fractalSum = 0d;
                     double amplitude = 1d;
                     int period = BaseFractalCycles;
@@ -271,7 +271,11 @@ namespace WallstopStudios.DxAudio
                     buffer[frameStart + ch] = sample;
                 }
 
-                ++_sampleIndex;
+                _fractalPhase += fractalPhaseStep;
+                if (1d <= _fractalPhase)
+                {
+                    _fractalPhase -= Math.Floor(_fractalPhase);
+                }
             }
         }
 
