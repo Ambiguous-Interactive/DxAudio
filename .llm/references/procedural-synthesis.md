@@ -133,7 +133,10 @@ modulation sockets (`DspPortKind`, `DspParameterDescriptor`, `DspModulationSocke
 sources (`DspDrift`, `DspLfo`, `DspSampleHold`, `DspChance`, `DspPick`) live in `Runtime/Core/Dsp/` (step R7,
 issue #218), and reusable graph modules with exposed knobs, per-instance overrides, depth/cycle-checked flattening
 (`DspExposedKnob`, `DspKnobValue`, `DspModuleDefinition`, `DspModuleFlattener`), and measured 64-node/128-edge
-graph budgets live in `Runtime/Core/Dsp/` and `Runtime/Assets/` (step R8, issue #220).
+graph budgets live in `Runtime/Core/Dsp/` and `Runtime/Assets/` (step R8, issue #220), and constrained randomization
+vibes (`DspVibeDefinition`, `DspVibeGenerator`, `DspFactoryVibes`, and `DspVibeAsset`) with acoustic quality gates,
+2D feature gridding, farthest-point diversity selection, and variant capture live in `Runtime/Core/Dsp/` and
+`Runtime/Assets/` (step R10, issue #222).
 
 ## Spec documents
 
