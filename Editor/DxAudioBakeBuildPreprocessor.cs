@@ -19,11 +19,11 @@ namespace WallstopStudios.DxAudio.Editor
     {
         private const string PendingSwapsRelativePath = "Library/DxAudioPendingWebSwaps.txt";
 
-        private static readonly List<DspBakeLogEntry> LastLog = new();
-        private static readonly List<DspAssetBaker.WebClipSwap> PendingWebSwaps = new();
-
         /// <summary>Bake log entries recorded during the most recent build preprocess pass.</summary>
         public static IReadOnlyList<DspBakeLogEntry> LastBuildLog => LastLog;
+
+        private static readonly List<DspBakeLogEntry> LastLog = new();
+        private static readonly List<DspAssetBaker.WebClipSwap> PendingWebSwaps = new();
 
         /// <inheritdoc />
         public int callbackOrder => 0;
@@ -31,23 +31,6 @@ namespace WallstopStudios.DxAudio.Editor
         static DxAudioBakeBuildPreprocessor()
         {
             EditorApplication.delayCall += RecoverPendingSwapsIfNotBuilding;
-        }
-
-        /// <inheritdoc />
-        public void OnPreprocessBuild(BuildReport report)
-        {
-            if (report == null)
-            {
-                return;
-            }
-
-            RunPreprocess(report.summary.platform);
-        }
-
-        /// <inheritdoc />
-        public void OnPostprocessBuild(BuildReport report)
-        {
-            RunPostprocess();
         }
 
         internal static void RunPreprocess(BuildTarget target)
@@ -101,7 +84,7 @@ namespace WallstopStudios.DxAudio.Editor
             RestoreAllPendingSwaps();
         }
 
-        internal static void ClearInMemoryPendingSwapsForTesting()
+        internal static void ResetInMemorySwapCache()
         {
             PendingWebSwaps.Clear();
         }
@@ -193,6 +176,23 @@ namespace WallstopStudios.DxAudio.Editor
             }
 
             return swaps;
+        }
+
+        /// <inheritdoc />
+        public void OnPreprocessBuild(BuildReport report)
+        {
+            if (report == null)
+            {
+                return;
+            }
+
+            RunPreprocess(report.summary.platform);
+        }
+
+        /// <inheritdoc />
+        public void OnPostprocessBuild(BuildReport report)
+        {
+            RunPostprocess();
         }
     }
 }

@@ -310,7 +310,7 @@ namespace WallstopStudios.DxAudio.Tests
                 Assert.That(Math.Abs(nativeRmsDb - dryRmsDb), Is.GreaterThan(1.0d));
 
                 // Simulate domain reload / failed build recovery: clear in-memory swap list, then restore from persisted file.
-                DxAudioBakeBuildPreprocessor.ClearInMemoryPendingSwapsForTesting();
+                DxAudioBakeBuildPreprocessor.ResetInMemorySwapCache();
                 DxAudioBakeBuildPreprocessor.RunPostprocess();
                 Assert.That(cue.Variants[0].Clip == dryClip, Is.True);
             }

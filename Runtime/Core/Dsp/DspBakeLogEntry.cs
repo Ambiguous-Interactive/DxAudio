@@ -40,16 +40,6 @@ namespace WallstopStudios.DxAudio
             Action = action;
         }
 
-        public static bool operator ==(DspBakeLogEntry left, DspBakeLogEntry right)
-        {
-            return left.Equals(right);
-        }
-
-        public static bool operator !=(DspBakeLogEntry left, DspBakeLogEntry right)
-        {
-            return !left.Equals(right);
-        }
-
         public bool Equals(DspBakeLogEntry other)
         {
             return string.Equals(SourceAssetPath, other.SourceAssetPath, StringComparison.Ordinal)

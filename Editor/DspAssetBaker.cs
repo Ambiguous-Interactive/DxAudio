@@ -758,8 +758,8 @@ namespace WallstopStudios.DxAudio.Editor
 
         private static string BuildSiblingWavPath(string sourceAssetPath, string assetName, string suffix)
         {
-            string directory = Path.GetDirectoryName(sourceAssetPath);
-            string normalizedDir = string.IsNullOrEmpty(directory) ? "Assets" : directory.Replace('\\', '/');
+            int lastSlash = sourceAssetPath.LastIndexOf('/');
+            string normalizedDir = 0 < lastSlash ? sourceAssetPath.Substring(0, lastSlash) : "Assets";
             string baseName = string.IsNullOrWhiteSpace(assetName) ? Path.GetFileNameWithoutExtension(sourceAssetPath) : assetName;
             return $"{normalizedDir}/{baseName}{suffix}.wav";
         }
@@ -908,16 +908,6 @@ namespace WallstopStudios.DxAudio.Editor
                 CueAssetPath = cueAssetPath ?? string.Empty;
                 VariantIndex = variantIndex;
                 OriginalClip = originalClip;
-            }
-
-            public static bool operator ==(WebClipSwap left, WebClipSwap right)
-            {
-                return left.Equals(right);
-            }
-
-            public static bool operator !=(WebClipSwap left, WebClipSwap right)
-            {
-                return !left.Equals(right);
             }
 
             public bool Equals(WebClipSwap other)

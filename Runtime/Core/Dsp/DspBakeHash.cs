@@ -97,16 +97,6 @@ namespace WallstopStudios.DxAudio
             return true;
         }
 
-        public static bool operator ==(DspBakeHash left, DspBakeHash right)
-        {
-            return left.Equals(right);
-        }
-
-        public static bool operator !=(DspBakeHash left, DspBakeHash right)
-        {
-            return !left.Equals(right);
-        }
-
         public void AddByte(byte value)
         {
             unchecked
