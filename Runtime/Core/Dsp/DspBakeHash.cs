@@ -175,11 +175,10 @@ namespace WallstopStudios.DxAudio
                 return;
             }
 
-            int length = samples.Length;
-            AddInt32(length);
-            for (int index = 0; index < length; ++index)
+            AddInt32(samples.Length);
+            foreach (float sample in samples)
             {
-                AddSingle(samples[index]);
+                AddSingle(sample);
             }
         }
 

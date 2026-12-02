@@ -218,6 +218,8 @@ namespace WallstopStudios.DxAudio
             bool foundData = false;
             int parsedChannels = 0;
             int parsedRate = 0;
+            uint parsedByteRate = 0U;
+            int parsedBlockAlign = 0;
             int bitsPerSample = 0;
             int dataOffset = 0;
             int dataSize = 0;
@@ -289,6 +291,8 @@ namespace WallstopStudios.DxAudio
                     }
 
                     parsedRate = (int)rateUnsigned;
+                    parsedByteRate = ReadUInt32LittleEndian(wavBytes, payloadStart + 8);
+                    parsedBlockAlign = ReadUInt16LittleEndian(wavBytes, payloadStart + 12);
                     bitsPerSample = ReadUInt16LittleEndian(wavBytes, payloadStart + 14);
                     foundFmt = true;
                 }
@@ -302,7 +306,13 @@ namespace WallstopStudios.DxAudio
                 int paddedSize = (chunkSize & 1) == 1 ? chunkSize + 1 : chunkSize;
                 if (wavBytes.Length - payloadStart < paddedSize)
                 {
-                    break;
+                    samples = null;
+                    frameCount = 0;
+                    channels = 0;
+                    sampleRate = 0;
+                    bitDepth = default;
+                    error = "WAV odd-sized chunk is missing its trailing RIFF pad byte.";
+                    return false;
                 }
 
                 offset = payloadStart + paddedSize;
@@ -354,6 +364,18 @@ namespace WallstopStudios.DxAudio
             }
 
             int blockAlign = parsedChannels * bytesPerSample;
+            long expectedByteRate = (long)parsedRate * blockAlign;
+            if (parsedBlockAlign != blockAlign || parsedByteRate != expectedByteRate)
+            {
+                samples = null;
+                frameCount = 0;
+                channels = 0;
+                sampleRate = 0;
+                bitDepth = default;
+                error = $"WAV fmt header blockAlign ({parsedBlockAlign}) or byteRate ({parsedByteRate}) does not match expected ({blockAlign}, {expectedByteRate}).";
+                return false;
+            }
+
             if (dataSize <= 0 || (dataSize % blockAlign) != 0)
             {
                 samples = null;

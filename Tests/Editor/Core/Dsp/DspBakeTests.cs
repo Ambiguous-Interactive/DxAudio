@@ -61,6 +61,7 @@ namespace WallstopStudios.DxAudio.Tests
             int sourceLength = source.Length;
             for (int index = 0; index < sourceLength; ++index)
             {
+                Assert.That(AudioMath.IsFinite(decoded[index]), Is.True, $"Decoded sample {index} is non-finite.");
                 float diff = MathF.Abs(source[index] - decoded[index]);
                 if (worstError < diff)
                 {

@@ -186,14 +186,14 @@ namespace WallstopStudios.DxAudio.Tests
                 AssetDatabase.CreateAsset(cue, cuePath);
                 AssetDatabase.SaveAssets();
 
-                DxAudioBakeBuildPreprocessor.RunPreprocess(BuildTarget.StandaloneWindows64);
+                DxAudioBakeBuildPreprocessor.RunPreprocess(BuildTarget.StandaloneWindows64, folder);
 
                 DspBakeLogEntry firstEntry = FindLogEntryForSource(DxAudioBakeBuildPreprocessor.LastBuildLog, cuePath);
                 Assert.That(firstEntry.SourceAssetPath, Is.EqualTo(cuePath));
                 Assert.That(firstEntry.Action, Is.EqualTo(DspBakeAction.Baked));
                 Assert.That(cue.Variants[0].Clip != null, Is.True);
 
-                DxAudioBakeBuildPreprocessor.RunPreprocess(BuildTarget.StandaloneWindows64);
+                DxAudioBakeBuildPreprocessor.RunPreprocess(BuildTarget.StandaloneWindows64, folder);
 
                 DspBakeLogEntry secondEntry = FindLogEntryForSource(DxAudioBakeBuildPreprocessor.LastBuildLog, cuePath);
                 Assert.That(secondEntry.SourceAssetPath, Is.EqualTo(cuePath));
@@ -202,8 +202,14 @@ namespace WallstopStudios.DxAudio.Tests
             }
             finally
             {
-                DxAudioBakeBuildPreprocessor.RunPostprocess();
-                DeleteTempAssetFolder(folder);
+                try
+                {
+                    DxAudioBakeBuildPreprocessor.RunPostprocess();
+                }
+                finally
+                {
+                    DeleteTempAssetFolder(folder);
+                }
             }
         }
 
@@ -260,7 +266,7 @@ namespace WallstopStudios.DxAudio.Tests
                 AssetDatabase.CreateAsset(cue, cuePath);
                 AssetDatabase.SaveAssets();
 
-                DxAudioBakeBuildPreprocessor.RunPreprocess(BuildTarget.WebGL);
+                DxAudioBakeBuildPreprocessor.RunPreprocess(BuildTarget.WebGL, folder);
 
                 DspBakeLogEntry webEntry = FindLogEntryForSource(DxAudioBakeBuildPreprocessor.LastBuildLog, cuePath);
                 Assert.That(webEntry.SourceAssetPath, Is.EqualTo(cuePath));
@@ -316,8 +322,14 @@ namespace WallstopStudios.DxAudio.Tests
             }
             finally
             {
-                DxAudioBakeBuildPreprocessor.RunPostprocess();
-                DeleteTempAssetFolder(folder);
+                try
+                {
+                    DxAudioBakeBuildPreprocessor.RunPostprocess();
+                }
+                finally
+                {
+                    DeleteTempAssetFolder(folder);
+                }
             }
         }
     }

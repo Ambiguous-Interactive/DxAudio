@@ -42,13 +42,13 @@ namespace WallstopStudios.DxAudio
 
         public bool Equals(DspBakeLogEntry other)
         {
-            return string.Equals(SourceAssetPath, other.SourceAssetPath, StringComparison.Ordinal)
-                && string.Equals(OutputAssetPath, other.OutputAssetPath, StringComparison.Ordinal)
-                && string.Equals(HashHex, other.HashHex, StringComparison.Ordinal)
+            return Action == other.Action
                 && FrameCount == other.FrameCount
                 && SampleRate == other.SampleRate
                 && Channels == other.Channels
-                && Action == other.Action;
+                && string.Equals(HashHex, other.HashHex, StringComparison.Ordinal)
+                && string.Equals(SourceAssetPath, other.SourceAssetPath, StringComparison.Ordinal)
+                && string.Equals(OutputAssetPath, other.OutputAssetPath, StringComparison.Ordinal);
         }
 
         public override bool Equals(object obj)

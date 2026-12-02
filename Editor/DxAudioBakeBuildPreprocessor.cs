@@ -11,8 +11,9 @@ namespace WallstopStudios.DxAudio.Editor
 
     /// <summary>
     /// Build pipeline hook that bakes synthetic DSP cue variants before every build and bakes clip chain/graph DSP
-    /// into derived WAVs for WebGL builds, persisting pending swap records under <c>Library/</c> so original cue
-    /// references are restored even after a failed build or domain reload.
+    /// into derived WAVs for WebGL builds, persisting pending swap records under <c>Library/</c> before each cue
+    /// asset is saved so original cue references (including subasset identity) are restored even after a crash,
+    /// failed build, or domain reload.
     /// </summary>
     [InitializeOnLoad]
     public sealed class DxAudioBakeBuildPreprocessor : IPreprocessBuildWithReport, IPostprocessBuildWithReport
@@ -33,14 +34,23 @@ namespace WallstopStudios.DxAudio.Editor
             EditorApplication.delayCall += RecoverPendingSwapsIfNotBuilding;
         }
 
-        internal static void RunPreprocess(BuildTarget target)
+        internal static void RunPreprocess(BuildTarget target, string searchFolder = null)
         {
             LastLog.Clear();
             RestoreAllPendingSwaps();
 
             try
             {
-                if (!DspAssetBaker.TryBakeProjectForBuild(target, LastLog, PendingWebSwaps, out string error))
+                if (
+                    !DspAssetBaker.TryBakeProjectForBuild(
+                        target,
+                        LastLog,
+                        PendingWebSwaps,
+                        out string error,
+                        beforeSwapSave: AppendPendingSwapToJournal,
+                        searchFolder: searchFolder
+                    )
+                )
                 {
                     RestoreAllPendingSwaps();
                     throw new BuildFailedException($"DxAudio build-time bake failed: {error}");
@@ -54,7 +64,6 @@ namespace WallstopStudios.DxAudio.Editor
 
             if (0 < PendingWebSwaps.Count)
             {
-                PersistPendingSwaps(PendingWebSwaps);
                 EditorApplication.delayCall += RecoverPendingSwapsIfNotBuilding;
             }
 
@@ -126,7 +135,7 @@ namespace WallstopStudios.DxAudio.Editor
             return Path.GetFullPath(Path.Combine(projectRoot ?? string.Empty, PendingSwapsRelativePath));
         }
 
-        private static void PersistPendingSwaps(IReadOnlyList<DspAssetBaker.WebClipSwap> swaps)
+        private static void AppendPendingSwapToJournal(DspAssetBaker.WebClipSwap swap)
         {
             string filePath = GetPendingSwapsFullPath();
             string directory = Path.GetDirectoryName(filePath);
@@ -135,16 +144,10 @@ namespace WallstopStudios.DxAudio.Editor
                 Directory.CreateDirectory(directory);
             }
 
-            int count = swaps.Count;
-            string[] lines = new string[count];
-            for (int index = 0; index < count; ++index)
-            {
-                DspAssetBaker.WebClipSwap swap = swaps[index];
-                string originalClipPath = swap.OriginalClip != null ? AssetDatabase.GetAssetPath(swap.OriginalClip) : string.Empty;
-                lines[index] = $"{swap.CueAssetPath}\t{swap.VariantIndex.ToString(CultureInfo.InvariantCulture)}\t{originalClipPath}";
-            }
-
-            File.WriteAllLines(filePath, lines);
+            string globalId = swap.OriginalClip != null ? GlobalObjectId.GetGlobalObjectIdSlow(swap.OriginalClip).ToString() : string.Empty;
+            string originalClipPath = swap.OriginalClip != null ? AssetDatabase.GetAssetPath(swap.OriginalClip) : string.Empty;
+            string line = $"{swap.CueAssetPath}\t{swap.VariantIndex.ToString(CultureInfo.InvariantCulture)}\t{globalId}\t{originalClipPath}{Environment.NewLine}";
+            File.AppendAllText(filePath, line);
         }
 
         private static List<DspAssetBaker.WebClipSwap> LoadPersistedSwaps(string filePath)
@@ -161,7 +164,7 @@ namespace WallstopStudios.DxAudio.Editor
                 }
 
                 string[] parts = line.Split('\t');
-                if (parts.Length != 3)
+                if (parts.Length < 3)
                 {
                     continue;
                 }
@@ -171,7 +174,24 @@ namespace WallstopStudios.DxAudio.Editor
                     continue;
                 }
 
-                AudioClip originalClip = string.IsNullOrEmpty(parts[2]) ? null : AssetDatabase.LoadAssetAtPath<AudioClip>(parts[2]);
+                AudioClip originalClip = null;
+                if (4 <= parts.Length)
+                {
+                    if (!string.IsNullOrEmpty(parts[2]) && GlobalObjectId.TryParse(parts[2], out GlobalObjectId globalObjectId))
+                    {
+                        originalClip = GlobalObjectId.GlobalObjectIdentifierToObjectSlow(globalObjectId) as AudioClip;
+                    }
+
+                    if (originalClip == null && !string.IsNullOrEmpty(parts[3]))
+                    {
+                        originalClip = AssetDatabase.LoadAssetAtPath<AudioClip>(parts[3]);
+                    }
+                }
+                else if (!string.IsNullOrEmpty(parts[2]))
+                {
+                    originalClip = AssetDatabase.LoadAssetAtPath<AudioClip>(parts[2]);
+                }
+
                 swaps.Add(new DspAssetBaker.WebClipSwap(parts[0], variantIndex, originalClip));
             }
 

@@ -234,7 +234,8 @@ namespace WallstopStudios.DxAudio.Editor
             List<WebClipSwap> swaps,
             out string error,
             DspWavBitDepth bitDepth = DefaultBitDepth,
-            bool forceRebake = false
+            bool forceRebake = false,
+            Action<WebClipSwap> beforeSwapSave = null
         )
         {
             if (cue == null)
@@ -370,7 +371,9 @@ namespace WallstopStudios.DxAudio.Editor
                         SerializedProperty clipProperty = variantsProperty.GetArrayElementAtIndex(index).FindPropertyRelative("_clip");
                         if (clipProperty != null)
                         {
-                            swaps?.Add(new WebClipSwap(cueAssetPath, index, sourceClip));
+                            WebClipSwap swap = new(cueAssetPath, index, sourceClip);
+                            beforeSwapSave?.Invoke(swap);
+                            swaps.Add(swap);
                             clipProperty.objectReferenceValue = bakedClip;
                             modifiedCue = true;
                         }
@@ -429,9 +432,48 @@ namespace WallstopStudios.DxAudio.Editor
             }
         }
 
+        /// <summary>Bakes synthetic variants for every <see cref="SfxCue"/> asset in the project (or under <paramref name="searchFolder"/>).</summary>
+        public static bool TryBakeProjectSyntheticCues(
+            List<DspBakeLogEntry> log,
+            out string error,
+            DspWavBitDepth bitDepth = DefaultBitDepth,
+            bool forceRebake = false,
+            string searchFolder = null
+        )
+        {
+            string[] cueGuids = string.IsNullOrEmpty(searchFolder) ? AssetDatabase.FindAssets("t:SfxCue") : AssetDatabase.FindAssets("t:SfxCue", new[] { searchFolder });
+            Array.Sort(cueGuids, StringComparer.Ordinal);
+            int guidCount = cueGuids.Length;
+
+            for (int index = 0; index < guidCount; ++index)
+            {
+                string path = AssetDatabase.GUIDToAssetPath(cueGuids[index]);
+                if (string.IsNullOrEmpty(path) || !path.StartsWith("Assets/", StringComparison.Ordinal))
+                {
+                    continue;
+                }
+
+                SfxCue cue = AssetDatabase.LoadAssetAtPath<SfxCue>(path);
+                if (cue == null)
+                {
+                    continue;
+                }
+
+                if (!TryBakeCueSyntheticVariants(cue, log, out string synthError, bitDepth, forceRebake))
+                {
+                    error = synthError;
+                    return false;
+                }
+            }
+
+            error = string.Empty;
+            return true;
+        }
+
         /// <summary>
-        /// Runs the full build-time bake over all <see cref="SfxCue"/> assets in the project for <paramref name="target"/>:
-        /// synthetic variants on all platforms, plus clip chain/graph parity bakes on <see cref="BuildTarget.WebGL"/>.
+        /// Runs the full build-time bake over all <see cref="SfxCue"/> assets in the project (or under <paramref name="searchFolder"/>)
+        /// for <paramref name="target"/>: synthetic variants on all platforms, plus clip chain/graph parity bakes on
+        /// <see cref="BuildTarget.WebGL"/>.
         /// </summary>
         public static bool TryBakeProjectForBuild(
             BuildTarget target,
@@ -439,12 +481,20 @@ namespace WallstopStudios.DxAudio.Editor
             List<WebClipSwap> webSwaps,
             out string error,
             DspWavBitDepth bitDepth = DefaultBitDepth,
-            bool forceRebake = false
+            bool forceRebake = false,
+            Action<WebClipSwap> beforeSwapSave = null,
+            string searchFolder = null
         )
         {
-            string[] cueGuids = AssetDatabase.FindAssets("t:SfxCue");
+            bool isWebGl = target == BuildTarget.WebGL;
+            if (isWebGl && webSwaps == null)
+            {
+                error = "A non-null WebClipSwap list is required when baking a WebGL build.";
+                return false;
+            }
+
+            string[] cueGuids = string.IsNullOrEmpty(searchFolder) ? AssetDatabase.FindAssets("t:SfxCue") : AssetDatabase.FindAssets("t:SfxCue", new[] { searchFolder });
             Array.Sort(cueGuids, StringComparer.Ordinal);
-            bool isWebGl = target == BuildTarget.WebGL && webSwaps != null;
             int guidCount = cueGuids.Length;
 
             for (int index = 0; index < guidCount; ++index)
@@ -469,7 +519,7 @@ namespace WallstopStudios.DxAudio.Editor
 
                 if (isWebGl && (cue.Chain != null || cue.Graph != null))
                 {
-                    if (!TryBakeCueForWeb(cue, log, webSwaps, out string webError, bitDepth, forceRebake))
+                    if (!TryBakeCueForWeb(cue, log, webSwaps, out string webError, bitDepth, forceRebake, beforeSwapSave))
                     {
                         error = webError;
                         return false;
@@ -516,7 +566,7 @@ namespace WallstopStudios.DxAudio.Editor
         private static void BakeAllSyntheticCuesMenu()
         {
             List<DspBakeLogEntry> log = new();
-            if (!TryBakeProjectForBuild(EditorUserBuildSettings.activeBuildTarget, log, webSwaps: null, out string error))
+            if (!TryBakeProjectSyntheticCues(log, out string error))
             {
                 Debug.LogError($"DxAudio project bake failed: {error}");
                 return;
@@ -640,6 +690,17 @@ namespace WallstopStudios.DxAudio.Editor
             out string error
         )
         {
+            if (File.Exists(fullWavPath))
+            {
+                AssetImporter existingImporter = AssetImporter.GetAtPath(wavAssetPath);
+                if (existingImporter == null || !DspBakeHash.TryParseTag(existingImporter.userData, out _))
+                {
+                    importedClip = null;
+                    error = $"Refusing to overwrite existing unowned WAV '{wavAssetPath}' (missing DxAudio bake hash tag).";
+                    return false;
+                }
+            }
+
             if (!DspWavWriter.TryWriteBytes(pcm, frames, channels, sampleRate, bitDepth, out byte[] wavBytes, out string writeError))
             {
                 importedClip = null;
@@ -698,7 +759,7 @@ namespace WallstopStudios.DxAudio.Editor
                 frames = 0;
                 channels = 0;
                 sampleRate = 0;
-                error = $"AudioClip '{clip.name}' uses Streaming load type; switch to DecompressOnLoad or CompressedInMemory to bake DSP for WebGL.";
+                error = $"AudioClip '{clip.name}' uses Streaming load type; switch to DecompressOnLoad to bake DSP for WebGL.";
                 return false;
             }
 
