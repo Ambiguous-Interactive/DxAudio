@@ -39,6 +39,9 @@ namespace WallstopStudios.DxAudio
         /// <summary>The parameters exposed when this graph is referenced as a reusable module.</summary>
         public IReadOnlyList<DspExposedKnob> ExposedKnobs => _exposedKnobs;
 
+        /// <summary>Optional loop length declared by this graph or module.</summary>
+        public DspLoopLength LoopLength => _loopLength;
+
         /// <summary>The name of the node the signal enters.</summary>
         public string InputNode => _inputNode;
 
@@ -112,10 +115,14 @@ namespace WallstopStudios.DxAudio
         [Tooltip("Parameters exposed by this graph when used as a reusable module inside another graph.")]
         private List<DspExposedKnob> _exposedKnobs = new();
 
+        [SerializeField]
+        [Tooltip("Optional loop length declared musically (bars, meter, BPM) or in explicit seconds.")]
+        private DspLoopLength _loopLength;
+
         /// <summary>Builds a graph asset in code, for tests and for games that author audio at runtime.</summary>
         public static DspGraphAsset Create(IEnumerable<DspGraphNode> nodes, IEnumerable<DspGraphEdge> edges, string inputNode, string outputNode)
         {
-            return Create(nodes, edges, inputNode, outputNode, null);
+            return Create(nodes, edges, inputNode, outputNode, null, DspLoopLength.None);
         }
 
         /// <summary>Builds a graph asset in code with exposed module knobs.</summary>
@@ -127,25 +134,51 @@ namespace WallstopStudios.DxAudio
             IEnumerable<DspExposedKnob> exposedKnobs
         )
         {
+            return Create(nodes, edges, inputNode, outputNode, exposedKnobs, DspLoopLength.None);
+        }
+
+        /// <summary>Builds a graph asset in code with exposed module knobs and an optional loop length.</summary>
+        public static DspGraphAsset Create(
+            IEnumerable<DspGraphNode> nodes,
+            IEnumerable<DspGraphEdge> edges,
+            string inputNode,
+            string outputNode,
+            IEnumerable<DspExposedKnob> exposedKnobs,
+            DspLoopLength loopLength
+        )
+        {
             DspGraphAsset asset = CreateInstance<DspGraphAsset>();
             asset._nodes = nodes == null ? new List<DspGraphNode>() : new List<DspGraphNode>(nodes);
             asset._edges = edges == null ? new List<DspGraphEdge>() : new List<DspGraphEdge>(edges);
             asset._inputNode = inputNode ?? string.Empty;
             asset._outputNode = outputNode ?? string.Empty;
             asset._exposedKnobs = exposedKnobs == null ? new List<DspExposedKnob>() : new List<DspExposedKnob>(exposedKnobs);
+            asset._loopLength = loopLength;
             return asset;
         }
 
         /// <summary>Builds a source-rooted synthesis graph asset with no external audio input.</summary>
         public static DspGraphAsset CreateSourceGraph(IEnumerable<DspGraphNode> nodes, IEnumerable<DspGraphEdge> edges, string outputNode)
         {
-            return Create(nodes, edges, string.Empty, outputNode, null);
+            return Create(nodes, edges, string.Empty, outputNode, null, DspLoopLength.None);
         }
 
         /// <summary>Builds a source-rooted synthesis graph asset with exposed module knobs.</summary>
         public static DspGraphAsset CreateSourceGraph(IEnumerable<DspGraphNode> nodes, IEnumerable<DspGraphEdge> edges, string outputNode, IEnumerable<DspExposedKnob> exposedKnobs)
         {
-            return Create(nodes, edges, string.Empty, outputNode, exposedKnobs);
+            return Create(nodes, edges, string.Empty, outputNode, exposedKnobs, DspLoopLength.None);
+        }
+
+        /// <summary>Builds a source-rooted synthesis graph asset with exposed module knobs and a declared loop length.</summary>
+        public static DspGraphAsset CreateSourceGraph(
+            IEnumerable<DspGraphNode> nodes,
+            IEnumerable<DspGraphEdge> edges,
+            string outputNode,
+            IEnumerable<DspExposedKnob> exposedKnobs,
+            DspLoopLength loopLength
+        )
+        {
+            return Create(nodes, edges, string.Empty, outputNode, exposedKnobs, loopLength);
         }
 
         /// <summary>Adds a finding when the graph cannot be prepared at a reference output layout.</summary>
@@ -296,7 +329,7 @@ namespace WallstopStudios.DxAudio
             List<DspModuleNodeDefinition> nodes = new(_nodes.Count);
             List<DspModuleEdgeDefinition> edges = new(_edges.Count);
             string displayName = string.IsNullOrWhiteSpace(name) ? "DspGraphAsset" : name;
-            DspModuleDefinition definition = new(displayName, nodes, edges, _inputNode, _outputNode, _exposedKnobs, this);
+            DspModuleDefinition definition = new(displayName, nodes, edges, _inputNode, _outputNode, _exposedKnobs, this, _loopLength);
             cache[this] = definition;
 
             foreach (DspGraphNode node in _nodes)
@@ -315,7 +348,18 @@ namespace WallstopStudios.DxAudio
 
             foreach (DspGraphEdge edge in _edges)
             {
-                edges.Add(edge == null ? null : DspModuleEdgeDefinition.ForAudio(edge.From, edge.To));
+                if (edge == null)
+                {
+                    edges.Add(null);
+                }
+                else if (edge.IsModulation)
+                {
+                    edges.Add(DspModuleEdgeDefinition.ForModulation(edge.From, edge.To, edge.ParameterKey, edge.Attenuator, edge.Offset, edge.TargetEffectIndex));
+                }
+                else
+                {
+                    edges.Add(DspModuleEdgeDefinition.ForAudio(edge.From, edge.To));
+                }
             }
 
             return definition;

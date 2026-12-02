@@ -27,6 +27,9 @@ namespace WallstopStudios.DxAudio
         /// <summary>Knobs exposed by this module for parent instances to override.</summary>
         public IReadOnlyList<DspExposedKnob> ExposedKnobs { get; }
 
+        /// <summary>Optional loop length declared by this module.</summary>
+        public DspLoopLength LoopLength { get; }
+
         public DspModuleDefinition(
             string name,
             IReadOnlyList<DspModuleNodeDefinition> nodes,
@@ -34,7 +37,8 @@ namespace WallstopStudios.DxAudio
             string inputNode,
             string outputNode,
             IReadOnlyList<DspExposedKnob> exposedKnobs = null,
-            object identity = null
+            object identity = null,
+            DspLoopLength loopLength = default
         )
         {
             Name = string.IsNullOrWhiteSpace(name) ? "Module" : name;
@@ -44,6 +48,7 @@ namespace WallstopStudios.DxAudio
             InputNode = inputNode ?? string.Empty;
             OutputNode = outputNode ?? string.Empty;
             ExposedKnobs = exposedKnobs ?? Array.Empty<DspExposedKnob>();
+            LoopLength = loopLength;
         }
     }
 }

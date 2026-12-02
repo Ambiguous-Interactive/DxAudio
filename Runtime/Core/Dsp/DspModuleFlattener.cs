@@ -110,6 +110,17 @@ namespace WallstopStudios.DxAudio
                 return new ExpandedModule(-1, -1, false, startNodeIndex, context.Built.NodeCount);
             }
 
+            if (!module.LoopLength.IsValid)
+            {
+                context.Report(
+                    -1,
+                    -1,
+                    isRoot
+                        ? "The graph declares an invalid loop length (set either positive bars with valid BPM or positive loop seconds, not both)."
+                        : $"Module \"{pathPrefix}\" declares an invalid loop length."
+                );
+            }
+
             LocalNodeBinding[] bindings = new LocalNodeBinding[nodes.Count];
             for (int index = 0; index < nodes.Count; ++index)
             {
@@ -190,6 +201,26 @@ namespace WallstopStudios.DxAudio
                         context.BypassedModulePrefixes.Add(fullPath);
                         bindings[index] = new LocalNodeBinding(bypassIndex, bypassIndex, false, true, false);
                         continue;
+                    }
+
+                    if (child.LoopLength.IsLooped)
+                    {
+                        if (!module.LoopLength.IsLooped)
+                        {
+                            context.Report(topNode, -1, $"Graph \"{module.Name}\" contains looped module \"{fullPath}\" but does not declare a loop length.");
+                        }
+                        else if (
+                            module.LoopLength.TryGetDurationSeconds(out double parentSeconds)
+                            && child.LoopLength.TryGetDurationSeconds(out double childSeconds)
+                            && !DspLoopLength.IsWholeMultiple(module.LoopLength, child.LoopLength)
+                        )
+                        {
+                            context.Report(
+                                topNode,
+                                -1,
+                                $"Graph \"{module.Name}\" loop length ({parentSeconds:0.###} s) is not a whole multiple of module \"{fullPath}\" ({childSeconds:0.###} s)."
+                            );
+                        }
                     }
 
                     context.AncestorIdentities.Add(child.Identity);

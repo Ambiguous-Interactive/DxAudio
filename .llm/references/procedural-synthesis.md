@@ -136,7 +136,10 @@ issue #218), and reusable graph modules with exposed knobs, per-instance overrid
 graph budgets live in `Runtime/Core/Dsp/` and `Runtime/Assets/` (step R8, issue #220), and constrained randomization
 vibes (`DspVibeDefinition`, `DspVibeGenerator`, `DspFactoryVibes`, and `DspVibeAsset`) with acoustic quality gates,
 2D feature gridding, farthest-point diversity selection, and variant capture live in `Runtime/Core/Dsp/` and
-`Runtime/Assets/` (step R10, issue #222).
+`Runtime/Assets/` (step R10, issue #222), and the sample-accurate clock, 16-step sequencer, pitch quantizer, drum
+sources (`DspClock`, `DspStepSequencer`, `DspQuantizer`, `DspKickDrum`, `DspSnareDrum`, `DspHiHat`), declared loop
+lengths (`DspLoopLength`), and tail-wrapped loop renderer (`DspLoopRenderer`) live in `Runtime/Core/Dsp/` and
+`Runtime/Assets/` (step R11, issue #225).
 
 ## Spec documents
 
