@@ -172,14 +172,13 @@ namespace WallstopStudios.DxAudio
             return DspVibeGenerator.TryGenerate(definition, amount, seed, selectCount, out result, out error, currentValues);
         }
 
-        /// <summary>Captures one generated <paramref name="candidate"/> as a deterministic <see cref="SfxVariant"/> backed by an <see cref="SfxRenderRecipe"/>.</summary>
-        public bool TryCaptureVariant(
-            DspVibeCandidate candidate,
-            out SfxVariant variant,
-            out string error,
-            int sampleRate = SfxRenderRecipe.DefaultSampleRate,
-            int channels = SfxRenderRecipe.DefaultChannels
-        )
+        /// <summary>Captures one accepted <paramref name="candidate"/> as a deterministic <see cref="SfxVariant"/> backed by an <see cref="SfxRenderRecipe"/>.</summary>
+        /// <remarks>
+        /// When <paramref name="sampleRate"/> or <paramref name="channels"/> is zero, the values recorded on
+        /// <paramref name="candidate"/> during generation are preserved so the captured recipe reproduces the exact
+        /// measured candidate. The candidate's evaluated <see cref="DspVibeCandidate.RenderSeconds"/> is likewise preserved.
+        /// </remarks>
+        public bool TryCaptureVariant(DspVibeCandidate candidate, out SfxVariant variant, out string error, int sampleRate = 0, int channels = 0)
         {
             if (_template == null)
             {
@@ -230,7 +229,11 @@ namespace WallstopStudios.DxAudio
                 renderKnobs.Add(new SfxRenderKnob(exposed.NodePath, exposed.ParameterKey, knobValue.Value));
             }
 
-            SfxRenderRecipe recipe = SfxRenderRecipe.CreateWithOwnedKnobs(_template, candidate.Seed, _renderSeconds, renderKnobs, 0f, sampleRate, channels);
+            int resolvedSampleRate = 0 < sampleRate ? sampleRate : (0 < candidate.SampleRate ? candidate.SampleRate : DspVibeDefinition.DefaultSampleRate);
+            int resolvedChannels = 0 < channels ? channels : (0 < candidate.Channels ? candidate.Channels : DspVibeDefinition.DefaultChannels);
+            float resolvedSeconds = 0f < candidate.RenderSeconds ? candidate.RenderSeconds : _renderSeconds;
+
+            SfxRenderRecipe recipe = SfxRenderRecipe.CreateWithOwnedKnobs(_template, candidate.Seed, resolvedSeconds, renderKnobs, 0f, resolvedSampleRate, resolvedChannels);
             if (!DspClipSink.TryValidate(recipe, out string recipeError))
             {
                 variant = null;

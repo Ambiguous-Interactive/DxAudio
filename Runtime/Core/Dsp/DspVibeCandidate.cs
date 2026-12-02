@@ -2,6 +2,7 @@ namespace WallstopStudios.DxAudio
 {
     using System;
     using System.Collections.Generic;
+    using System.Collections.ObjectModel;
 
     /// <summary>One rendered and measured candidate produced by <see cref="DspVibeGenerator"/>.</summary>
     public sealed class DspVibeCandidate
@@ -33,6 +34,15 @@ namespace WallstopStudios.DxAudio
         /// <summary>Assigned Y bucket in the quality-diversity feature grid, or -1 if rejected.</summary>
         public int GridCellY { get; }
 
+        /// <summary>Offline render duration used to evaluate this candidate, in seconds.</summary>
+        public float RenderSeconds { get; }
+
+        /// <summary>Sample rate used to evaluate this candidate, in hertz.</summary>
+        public int SampleRate { get; }
+
+        /// <summary>Channel count used to evaluate this candidate.</summary>
+        public int Channels { get; }
+
         public DspVibeCandidate(
             int candidateIndex,
             ulong seed,
@@ -41,22 +51,73 @@ namespace WallstopStudios.DxAudio
             DspVibeRejectionReason rejection,
             float qualityScore,
             int gridCellX = -1,
-            int gridCellY = -1
+            int gridCellY = -1,
+            float renderSeconds = DspVibeDefinition.DefaultRenderSeconds,
+            int sampleRate = DspVibeDefinition.DefaultSampleRate,
+            int channels = DspVibeDefinition.DefaultChannels
         )
         {
             CandidateIndex = candidateIndex;
             Seed = seed;
-            KnobValues = knobValues ?? Array.Empty<DspKnobValue>();
+            KnobValues = SnapshotKnobs(knobValues);
             Features = features;
             Rejection = rejection;
             QualityScore = qualityScore;
             GridCellX = gridCellX;
             GridCellY = gridCellY;
+            RenderSeconds = renderSeconds;
+            SampleRate = sampleRate;
+            Channels = channels;
+        }
+
+        private DspVibeCandidate(
+            int candidateIndex,
+            ulong seed,
+            IReadOnlyList<DspKnobValue> snapshotKnobs,
+            DspVibeFeatures features,
+            DspVibeRejectionReason rejection,
+            float qualityScore,
+            int gridCellX,
+            int gridCellY,
+            float renderSeconds,
+            int sampleRate,
+            int channels,
+            bool alreadySnapshotted
+        )
+        {
+            CandidateIndex = candidateIndex;
+            Seed = seed;
+            KnobValues = alreadySnapshotted ? snapshotKnobs : SnapshotKnobs(snapshotKnobs);
+            Features = features;
+            Rejection = rejection;
+            QualityScore = qualityScore;
+            GridCellX = gridCellX;
+            GridCellY = gridCellY;
+            RenderSeconds = renderSeconds;
+            SampleRate = sampleRate;
+            Channels = channels;
+        }
+
+        private static IReadOnlyList<DspKnobValue> SnapshotKnobs(IReadOnlyList<DspKnobValue> source)
+        {
+            if (source == null || source.Count == 0)
+            {
+                return Array.Empty<DspKnobValue>();
+            }
+
+            int count = source.Count;
+            DspKnobValue[] copy = new DspKnobValue[count];
+            for (int index = 0; index < count; ++index)
+            {
+                copy[index] = source[index];
+            }
+
+            return new ReadOnlyCollection<DspKnobValue>(copy);
         }
 
         internal DspVibeCandidate WithGridCell(int cellX, int cellY)
         {
-            return new DspVibeCandidate(CandidateIndex, Seed, KnobValues, Features, Rejection, QualityScore, cellX, cellY);
+            return new DspVibeCandidate(CandidateIndex, Seed, KnobValues, Features, Rejection, QualityScore, cellX, cellY, RenderSeconds, SampleRate, Channels, true);
         }
     }
 }

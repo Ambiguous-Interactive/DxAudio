@@ -51,11 +51,14 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             Assert.That(batch.Selected.Count, Is.EqualTo(4));
 
             DspVibeCandidate chosen = batch.Selected[0];
-            bool captured = vibe.TryCaptureVariant(chosen, out SfxVariant variant, out string captureError, sampleRate: DspVibeDefinition.DefaultSampleRate, channels: 1);
+            bool captured = vibe.TryCaptureVariant(chosen, out SfxVariant variant, out string captureError);
             Assert.That(captured, Is.True, captureError);
             Assert.That(variant != null, Is.True);
             Assert.That(variant.RenderRecipe != null, Is.True);
             Assert.That(variant.RenderRecipe.CanRender, Is.True);
+            Assert.That(variant.RenderRecipe.ResolvedSampleRate, Is.EqualTo(chosen.SampleRate));
+            Assert.That(variant.RenderRecipe.ResolvedChannels, Is.EqualTo(chosen.Channels));
+            Assert.That(variant.RenderRecipe.LengthSeconds, Is.EqualTo(chosen.RenderSeconds).Within(1e-6f));
 
             bool rendered = DspClipSink.TryRenderPcm(variant.RenderRecipe, out float[] pcm, out int frames, out int channels, out int sampleRate, out string renderError);
             Assert.That(rendered, Is.True, renderError);

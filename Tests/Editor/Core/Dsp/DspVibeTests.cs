@@ -291,7 +291,14 @@ namespace WallstopStudios.DxAudio.Tests
                     Is.EqualTo(20),
                     $"{vibe.Name} had {result.RejectedCount} rejections (first: {(0 < result.Rejected.Count ? result.Rejected[0].Rejection.ToString() : "none")})"
                 );
-                Assert.That(result.Selected.Count, Is.EqualTo(8), vibe.Name);
+                Assert.That(0 < result.Selected.Count && result.Selected.Count <= 8, Is.True, vibe.Name);
+
+                HashSet<int> occupiedCells = new();
+                foreach (DspVibeCandidate picked in result.Selected)
+                {
+                    int cellKey = (picked.GridCellY * vibe.GridResolution) + picked.GridCellX;
+                    Assert.That(occupiedCells.Add(cellKey), Is.True, $"{vibe.Name} selected duplicate grid cell ({picked.GridCellX}, {picked.GridCellY}).");
+                }
             }
         }
 
@@ -407,6 +414,21 @@ namespace WallstopStudios.DxAudio.Tests
             DspVibeDefinition duplicateRange = new("DupRange", template, new[] { new DspKnobRange("pluck", "pitch", 110f, 220f), new DspKnobRange("pluck", "pitch", 220f, 440f) });
             Assert.That(DspVibeGenerator.TryValidate(duplicateRange, out string dupError), Is.False);
             Assert.That(dupError, Does.Contain("duplicate"));
+
+            DspExposedKnob[] aliasedKnobs = { new("pitchA", "pluck", "frequencyHz", 220f, 80f, 880f), new("pitchB", "pluck", "frequencyHz", 220f, 80f, 880f) };
+            DspModuleDefinition aliasedTemplate = new("Aliased", template.Nodes, template.Edges, template.InputNode, template.OutputNode, aliasedKnobs);
+            DspVibeDefinition aliasedVibe = new(
+                "AliasedVibe",
+                aliasedTemplate,
+                new[] { new DspKnobRange("pluck", "pitchA", 110f, 440f), new DspKnobRange("pluck", "pitchB", 110f, 440f) }
+            );
+            Assert.That(DspVibeGenerator.TryValidate(aliasedVibe, out string aliasError), Is.False);
+            Assert.That(aliasError, Does.Contain("pluck.frequencyHz"));
+
+            DspModuleDefinition sourceless = new("Sourceless", new[] { DspModuleNodeDefinition.ForJunction("io") }, Array.Empty<DspModuleEdgeDefinition>(), "io", "io");
+            DspVibeDefinition sourcelessVibe = new("NoSource", sourceless, Array.Empty<DspKnobRange>());
+            Assert.That(DspVibeGenerator.TryValidate(sourcelessVibe, out string sourceError), Is.False);
+            Assert.That(sourceError, Does.Contain("source"));
         }
 
         [Test]

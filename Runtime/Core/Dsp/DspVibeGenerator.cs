@@ -19,12 +19,24 @@ namespace WallstopStudios.DxAudio
         private const ulong RollAudioSeedDomain = 0x524F4C4C41554434UL;
         private const ulong ExploreAudioSeedDomain = 0x4558504C41554435UL;
 
-        /// <summary>Validates <paramref name="vibe"/> without rendering any audio.</summary>
+        /// <summary>Validates <paramref name="vibe"/>, including template flattening and source presence, without rendering any audio.</summary>
         public static bool TryValidate(DspVibeDefinition vibe, out string error)
         {
             if (!TryBuildKnobPlans(vibe, null, out _, out string planError))
             {
                 error = planError;
+                return false;
+            }
+
+            if (!DspModuleFlattener.TryFlatten(vibe.Template, out _, out DspModuleFlattenResult flattened))
+            {
+                error = 0 < flattened.Problems.Count ? flattened.Problems[0] : "Template graph failed to flatten.";
+                return false;
+            }
+
+            if (!flattened.HasSources)
+            {
+                error = "Vibe template graph must contain at least one source node.";
                 return false;
             }
 
@@ -236,7 +248,21 @@ namespace WallstopStudios.DxAudio
 
                 if (!prepared)
                 {
-                    rejected.Add(new DspVibeCandidate(candidateIndex, candidateSeed, knobValues, default, DspVibeRejectionReason.RenderFailed, float.NegativeInfinity));
+                    rejected.Add(
+                        new DspVibeCandidate(
+                            candidateIndex,
+                            candidateSeed,
+                            knobValues,
+                            default,
+                            DspVibeRejectionReason.RenderFailed,
+                            float.NegativeInfinity,
+                            -1,
+                            -1,
+                            vibe.RenderSeconds,
+                            vibe.SampleRate,
+                            vibe.Channels
+                        )
+                    );
                     continue;
                 }
 
@@ -296,7 +322,21 @@ namespace WallstopStudios.DxAudio
 
                 if (!scheduledAll || !TryRenderIntoBuffer(renderer, pcm, totalFrames, vibe.Channels))
                 {
-                    rejected.Add(new DspVibeCandidate(candidateIndex, candidateSeed, knobValues, default, DspVibeRejectionReason.RenderFailed, float.NegativeInfinity));
+                    rejected.Add(
+                        new DspVibeCandidate(
+                            candidateIndex,
+                            candidateSeed,
+                            knobValues,
+                            default,
+                            DspVibeRejectionReason.RenderFailed,
+                            float.NegativeInfinity,
+                            -1,
+                            -1,
+                            vibe.RenderSeconds,
+                            vibe.SampleRate,
+                            vibe.Channels
+                        )
+                    );
                     continue;
                 }
 
@@ -304,13 +344,41 @@ namespace WallstopStudios.DxAudio
                 DspVibeRejectionReason rejection = EvaluateRejection(in features, in gate);
                 if (rejection != DspVibeRejectionReason.Accepted)
                 {
-                    rejected.Add(new DspVibeCandidate(candidateIndex, candidateSeed, knobValues, features, rejection, float.NegativeInfinity));
+                    rejected.Add(
+                        new DspVibeCandidate(
+                            candidateIndex,
+                            candidateSeed,
+                            knobValues,
+                            features,
+                            rejection,
+                            float.NegativeInfinity,
+                            -1,
+                            -1,
+                            vibe.RenderSeconds,
+                            vibe.SampleRate,
+                            vibe.Channels
+                        )
+                    );
                     continue;
                 }
 
                 DspVibeFeatures referenceFeatures = vibe.ReferenceFeatures;
                 float score = ComputeQualityScore(in features, in gate, vibe.HasReferenceFeatures, in referenceFeatures);
-                accepted.Add(new DspVibeCandidate(candidateIndex, candidateSeed, knobValues, features, DspVibeRejectionReason.Accepted, score));
+                accepted.Add(
+                    new DspVibeCandidate(
+                        candidateIndex,
+                        candidateSeed,
+                        knobValues,
+                        features,
+                        DspVibeRejectionReason.Accepted,
+                        score,
+                        -1,
+                        -1,
+                        vibe.RenderSeconds,
+                        vibe.SampleRate,
+                        vibe.Channels
+                    )
+                );
             }
 
             List<DspVibeCandidate> griddedAccepted = AssignGridCells(accepted, vibe.GridAxisX, vibe.GridAxisY, vibe.GridResolution, out List<DspVibeCandidate> elites);
@@ -355,10 +423,22 @@ namespace WallstopStudios.DxAudio
                 }
                 else if (amount == DspVibeAmount.Mutate)
                 {
-                    float span = plan.MaximumValue - plan.MinimumValue;
-                    float maxDelta = span * MutateFraction;
+                    double span = (double)plan.MaximumValue - plan.MinimumValue;
+                    double maxDelta = span * MutateFraction;
                     double offset = ((rng.NextDouble() * 2.0d) - 1.0d) * maxDelta;
-                    sampled = Clamp((float)(plan.BaselineValue + offset), plan.MinimumValue, plan.MaximumValue);
+                    double nudged = plan.BaselineValue + offset;
+                    if (nudged < plan.MinimumValue)
+                    {
+                        sampled = plan.MinimumValue;
+                    }
+                    else if (plan.MaximumValue < nudged)
+                    {
+                        sampled = plan.MaximumValue;
+                    }
+                    else
+                    {
+                        sampled = (float)nudged;
+                    }
                 }
                 else if (amount == DspVibeAmount.Explore)
                 {
@@ -510,17 +590,11 @@ namespace WallstopStudios.DxAudio
             }
 
             FeatureBounds bounds = ComputeNormalizedBounds(allAccepted);
-            int targetCount = Math.Min(selectCount, allAccepted.Count);
+            int targetCount = Math.Min(selectCount, elites.Count);
             List<DspVibeCandidate> selected = new(targetCount);
             HashSet<int> chosenIndices = new();
 
             AddByFarthestPoint(elites, selected, chosenIndices, targetCount, in bounds);
-
-            if (selected.Count < targetCount && elites.Count < allAccepted.Count)
-            {
-                AddByFarthestPoint(allAccepted, selected, chosenIndices, targetCount, in bounds);
-            }
-
             return selected;
         }
 
@@ -868,11 +942,20 @@ namespace WallstopStudios.DxAudio
             }
 
             KnobPlan[] built = new KnobPlan[orderedNames.Count];
+            HashSet<string> seenTargets = new(StringComparer.Ordinal);
             int writeIndex = 0;
             foreach (string name in orderedNames)
             {
                 if (planByName.TryGetValue(name, out KnobPlan builtPlan))
                 {
+                    string targetKey = $"{builtPlan.Exposed.NodePath}\0{builtPlan.Exposed.ParameterKey}";
+                    if (!seenTargets.Add(targetKey))
+                    {
+                        plans = null;
+                        error = $"Vibe plans multiple exposed knobs targeting \"{builtPlan.Exposed.NodePath}.{builtPlan.Exposed.ParameterKey}\".";
+                        return false;
+                    }
+
                     built[writeIndex++] = builtPlan;
                 }
             }
