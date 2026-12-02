@@ -157,6 +157,16 @@ namespace WallstopStudios.DxAudio.Tests
 
             List<int> rising = FindRisingEdges(gateOut);
             Assert.That(rising, Is.EqualTo(new[] { 0, 4, 12 }));
+
+            sequencer.OutputMode = DspStepSequencerOutputMode.StepIndex;
+            sequencer.Reset();
+            float[] stepOut = new float[16];
+            for (int tick = 0; tick < 4; ++tick)
+            {
+                sequencer.Trigger(0);
+                sequencer.Process(stepOut, tick * 4, 4, 1);
+                Assert.That(stepOut[tick * 4], Is.EqualTo(tick).Within(1e-4f));
+            }
         }
 
         [Test]
@@ -177,6 +187,12 @@ namespace WallstopStudios.DxAudio.Tests
             float[] output = new float[8];
             quantizer.Process(output, 0, 8, 1);
             Assert.That(output[0], Is.EqualTo(16f).Within(1e-4f));
+
+            // Invalid scale containing NaN must fail without mutating the active pentatonic scale.
+            float[] invalidScale = { 1f, 3f, float.NaN };
+            Assert.That(quantizer.TrySetScale(invalidScale, invalidScale.Length), Is.False);
+            Assert.That(quantizer.ScaleCount, Is.EqualTo(pentatonic.Length));
+            Assert.That(quantizer.QuantizedSemitones, Is.EqualTo(16f).Within(1e-4f));
         }
 
         [Test]
@@ -287,6 +303,27 @@ namespace WallstopStudios.DxAudio.Tests
             AudioLevelSummary closedTail = AudioMeasure.MeasureLevel(closedPcm, 4_800, 9_600, 1);
             AudioLevelSummary openTail = AudioMeasure.MeasureLevel(openPcm, 4_800, 9_600, 1);
             Assert.That(closedTail.Rms * 4f < openTail.Rms, Is.True, $"Expected open hat tail RMS ({openTail.Rms}) >> closed ({closedTail.Rms}).");
+
+            // Calling SetSeed after TryPrepare without an explicit Reset must match a hi-hat seeded before TryPrepare.
+            DspHiHat postPrepareSeeded = new()
+            {
+                DecaySeconds = 0.04f,
+                Tone = 0.55f,
+                Accent = 0.85f,
+            };
+            Assert.That(postPrepareSeeded.TryPrepare(SampleRate, 256, 1), Is.True);
+            postPrepareSeeded.SetSeed(303UL);
+            postPrepareSeeded.Trigger(0);
+            float[] postPreparePcm = new float[SampleRate / 2];
+            int postPrepareLength = postPreparePcm.Length;
+            for (int offset = 0; offset < postPrepareLength; offset += 256)
+            {
+                int remaining = postPrepareLength - offset;
+                int step = remaining < 256 ? remaining : 256;
+                postPrepareSeeded.Process(postPreparePcm, offset, step, 1);
+            }
+
+            Assert.That(postPreparePcm, Is.EqualTo(closedPcm));
         }
 
         [Test]

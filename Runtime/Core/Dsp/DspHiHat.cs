@@ -115,14 +115,7 @@ namespace WallstopStudios.DxAudio
 
         public override void Reset()
         {
-            _rng.Reset(Seed);
-            for (int osc = 0; osc < OscillatorCount; ++osc)
-            {
-                double initial = _rng.NextDouble();
-                _seedPhases[osc] = initial;
-                _phases[osc] = initial;
-            }
-
+            RefreshSeedPhases(Seed, true);
             _envelope = 0d;
             _attackIndex = 0;
             _svfIc1Eq = 0d;
@@ -227,7 +220,21 @@ namespace WallstopStudios.DxAudio
 
         protected override void OnSeedChanged(ulong seed)
         {
+            RefreshSeedPhases(seed, !_active);
+        }
+
+        private void RefreshSeedPhases(ulong seed, bool syncActivePhases)
+        {
             _rng.Reset(seed);
+            for (int osc = 0; osc < OscillatorCount; ++osc)
+            {
+                double initial = _rng.NextDouble();
+                _seedPhases[osc] = initial;
+                if (syncActivePhases)
+                {
+                    _phases[osc] = initial;
+                }
+            }
         }
 
         private void HandleTriggerParameter(float value)
@@ -249,6 +256,12 @@ namespace WallstopStudios.DxAudio
             for (int osc = 0; osc < OscillatorCount; ++osc)
             {
                 _phases[osc] = _seedPhases[osc];
+            }
+
+            if (!_active)
+            {
+                _svfIc1Eq = 0d;
+                _svfIc2Eq = 0d;
             }
 
             _envelope = strength;

@@ -120,17 +120,17 @@ namespace WallstopStudios.DxAudio.Tests
                 created.Add(clock);
                 created.Add(kick);
 
-                DspGraphAsset childOneBar = DspGraphAsset.CreateSourceGraph(
+                DspGraphAsset childTwoBars = DspGraphAsset.CreateSourceGraph(
                     new[] { new DspGraphNode("clock", clock), new DspGraphNode("kick", kick), new DspGraphNode("out") },
                     new[] { DspGraphEdge.ForModulation("clock", "kick", "trigger"), new DspGraphEdge("kick", "out") },
                     "out",
                     null,
                     DspLoopLength.FromBars(2, 120f, 4, 4)
                 );
-                created.Add(childOneBar);
+                created.Add(childTwoBars);
 
                 DspGraphAsset validParent = DspGraphAsset.CreateSourceGraph(
-                    new[] { new DspGraphNode("drums", childOneBar), new DspGraphNode("out") },
+                    new[] { new DspGraphNode("drums", childTwoBars), new DspGraphNode("out") },
                     new[] { new DspGraphEdge("drums", "out") },
                     "out",
                     null,
@@ -140,7 +140,7 @@ namespace WallstopStudios.DxAudio.Tests
                 Assert.That(validParent.FindProblems().Count, Is.EqualTo(0));
 
                 DspGraphAsset mismatchParent = DspGraphAsset.CreateSourceGraph(
-                    new[] { new DspGraphNode("drums", childOneBar), new DspGraphNode("out") },
+                    new[] { new DspGraphNode("drums", childTwoBars), new DspGraphNode("out") },
                     new[] { new DspGraphEdge("drums", "out") },
                     "out",
                     null,
@@ -150,7 +150,7 @@ namespace WallstopStudios.DxAudio.Tests
                 Assert.That(0 < mismatchParent.FindProblems().Count, Is.True);
 
                 DspGraphAsset unloopedParent = DspGraphAsset.CreateSourceGraph(
-                    new[] { new DspGraphNode("drums", childOneBar), new DspGraphNode("out") },
+                    new[] { new DspGraphNode("drums", childTwoBars), new DspGraphNode("out") },
                     new[] { new DspGraphEdge("drums", "out") },
                     "out"
                 );

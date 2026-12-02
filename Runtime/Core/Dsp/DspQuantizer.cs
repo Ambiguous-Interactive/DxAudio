@@ -131,20 +131,20 @@ namespace WallstopStudios.DxAudio
                 return false;
             }
 
-            int written = 0;
             for (int i = 0; i < count; ++i)
             {
-                float note = scaleSemitones[i];
-                if (!AudioMath.IsFinite(note))
+                if (!AudioMath.IsFinite(scaleSemitones[i]))
                 {
                     return false;
                 }
-
-                _scale[written] = (float)WrapOctave(note);
-                ++written;
             }
 
-            _scaleCount = written;
+            for (int i = 0; i < count; ++i)
+            {
+                _scale[i] = (float)WrapOctave(scaleSemitones[i]);
+            }
+
+            _scaleCount = count;
             return true;
         }
 

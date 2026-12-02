@@ -27,7 +27,7 @@ namespace WallstopStudios.DxAudio
         /// <summary>Renders <paramref name="recipe"/> into interleaved float PCM samples.</summary>
         public static bool TryRenderPcm(SfxRenderRecipe recipe, out float[] samples, out int frameCount, out int channels, out int sampleRate, out string error)
         {
-            if (!TryPrepareRenderer(recipe, out DspRenderer renderer, out int frames, out int warmupFrames, out int channelCount, out int rate, out string prepareError))
+            if (!TryPrepareRenderer(recipe, out DspRenderer renderer, out int frames, out long warmupFrames, out int channelCount, out int rate, out string prepareError))
             {
                 samples = null;
                 frameCount = 0;
@@ -48,14 +48,14 @@ namespace WallstopStudios.DxAudio
                 return false;
             }
 
-            if (0 < warmupFrames)
+            if (0L < warmupFrames)
             {
                 float[] discard = new float[RenderBlockFrames * channelCount];
-                int skipped = 0;
+                long skipped = 0L;
                 while (!renderer.IsComplete && skipped < warmupFrames)
                 {
-                    int remainingWarmup = warmupFrames - skipped;
-                    int step = remainingWarmup < RenderBlockFrames ? remainingWarmup : RenderBlockFrames;
+                    long remainingWarmup = warmupFrames - skipped;
+                    int step = remainingWarmup < RenderBlockFrames ? (int)remainingWarmup : RenderBlockFrames;
                     int wrote = renderer.Render(step, discard, 0);
                     if (wrote <= 0)
                     {
@@ -165,7 +165,7 @@ namespace WallstopStudios.DxAudio
             SfxRenderRecipe recipe,
             out DspRenderer renderer,
             out int frameCount,
-            out int warmupFrames,
+            out long warmupFrames,
             out int channels,
             out int sampleRate,
             out string error
@@ -268,13 +268,24 @@ namespace WallstopStudios.DxAudio
             }
 
             int frames = recipe.TotalFrames;
-            int resolvedWarmupFrames = 0;
-            if (recipe.Graph.LoopLength.IsLooped && recipe.Graph.LoopLength.TryGetLoopFrames(rate, out long declaredLoopFrames) && declaredLoopFrames <= int.MaxValue)
+            long resolvedWarmupFrames = 0L;
+            if (recipe.Graph.LoopLength.IsLooped)
             {
-                resolvedWarmupFrames = (int)declaredLoopFrames;
+                if (!recipe.Graph.LoopLength.TryGetLoopFrames(rate, out long declaredLoopFrames) || long.MaxValue - frames < declaredLoopFrames)
+                {
+                    renderer = null;
+                    frameCount = 0;
+                    warmupFrames = 0L;
+                    channels = 0;
+                    sampleRate = 0;
+                    error = "Render recipe graph declares an invalid or overflowing loop length.";
+                    return false;
+                }
+
+                resolvedWarmupFrames = declaredLoopFrames;
             }
 
-            long totalRenderFrames = (long)resolvedWarmupFrames + frames;
+            long totalRenderFrames = resolvedWarmupFrames + frames;
             DspRenderer built = new();
             if (!built.TryPrepare(graph, inputNode, outputNode, rate, RenderBlockFrames, channelCount, recipe.Seed, totalRenderFrames, out string prepareError))
             {

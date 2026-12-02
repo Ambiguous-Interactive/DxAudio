@@ -57,14 +57,14 @@ namespace WallstopStudios.DxAudio
                 return false;
             }
 
-            long loopSampleCount = loopFrames * channels;
-            if (loopSampleCount <= 0L || int.MaxValue < loopSampleCount)
+            if (int.MaxValue / channels < loopFrames)
             {
                 loopSamples = null;
                 error = "Loop buffer exceeds supported sample count.";
                 return false;
             }
 
+            int loopSampleCount = (int)(loopFrames * channels);
             long totalLoops = (long)warmupLoops + 1L;
             if (long.MaxValue / totalLoops < loopFrames)
             {
@@ -82,25 +82,28 @@ namespace WallstopStudios.DxAudio
                 return false;
             }
 
-            float[] discard = new float[blockFrames * channels];
             long warmupFrames = loopFrames * warmupLoops;
-            long skipped = 0L;
-            while (skipped < warmupFrames)
+            if (0L < warmupFrames)
             {
-                long remaining = warmupFrames - skipped;
-                int step = remaining < blockFrames ? (int)remaining : blockFrames;
-                int wrote = renderer.Render(step, discard, 0);
-                if (wrote <= 0)
+                float[] discard = new float[blockFrames * channels];
+                long skipped = 0L;
+                while (skipped < warmupFrames)
                 {
-                    loopSamples = null;
-                    error = "Loop renderer stalled during warm-up pass.";
-                    return false;
-                }
+                    long remaining = warmupFrames - skipped;
+                    int step = remaining < blockFrames ? (int)remaining : blockFrames;
+                    int wrote = renderer.Render(step, discard, 0);
+                    if (wrote <= 0)
+                    {
+                        loopSamples = null;
+                        error = "Loop renderer stalled during warm-up pass.";
+                        return false;
+                    }
 
-                skipped += wrote;
+                    skipped += wrote;
+                }
             }
 
-            float[] kept = new float[(int)loopSampleCount];
+            float[] kept = new float[loopSampleCount];
             long captured = 0L;
             while (captured < loopFrames)
             {
