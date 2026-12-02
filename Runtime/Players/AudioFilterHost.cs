@@ -554,8 +554,13 @@ namespace WallstopStudios.DxAudio
                         An asset that cannot be built leaves an unprepared graph, which passes every block through, the
                         same answer a chain that refuses its layout gives. The inspector reports why it was refused.
                     */
-                    DspGraph graph = asset.TryCreateGraph(out DspGraph built) ? built : new DspGraph();
-                    _ = graph.TryPrepare(sampleRate, blockSize, index + 1, asset.IndexOfNode(asset.InputNode), asset.IndexOfNode(asset.OutputNode));
+                    bool created = asset.TryCreateGraph(out DspGraph built, out int inputNode, out int outputNode);
+                    DspGraph graph = created ? built : new DspGraph();
+                    if (created)
+                    {
+                        _ = graph.TryPrepare(sampleRate, blockSize, index + 1, inputNode, outputNode);
+                    }
+
                     _graphs[index] = graph;
                 }
             }

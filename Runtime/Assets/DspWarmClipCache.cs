@@ -18,6 +18,10 @@ namespace WallstopStudios.DxAudio
 
         private static readonly Action<AudioClip> DestroyClipAction = DestroyClip;
 
+#if UNITY_EDITOR
+        private static readonly HashSet<DspGraphAsset> ContentVersionVisited = new();
+#endif
+
         /// <summary>Maximum PCM bytes retained before least-recently-used clips are evicted.</summary>
         public long BudgetBytes => _cache.BudgetBytes;
 
@@ -57,7 +61,45 @@ namespace WallstopStudios.DxAudio
             }
 
             HashCode version = new();
+            try
+            {
+                HashGraphContentVersion(graph, ContentVersionVisited, ref version);
+            }
+            finally
+            {
+                ContentVersionVisited.Clear();
+            }
+
+            return version.ToHashCode();
+#else
+            return 0;
+#endif
+        }
+
+#if UNITY_EDITOR
+        private static void HashGraphContentVersion(DspGraphAsset graph, HashSet<DspGraphAsset> visited, ref HashCode version)
+        {
+            if (graph == null)
+            {
+                return;
+            }
+
+            version.Add(graph.GetHashCode());
+            if (!visited.Add(graph))
+            {
+                return;
+            }
+
             version.Add(UnityEditor.EditorUtility.GetDirtyCount(graph));
+
+            IReadOnlyList<DspExposedKnob> exposedKnobs = graph.ExposedKnobs;
+            int exposedCount = exposedKnobs.Count;
+            version.Add(exposedCount);
+            for (int index = 0; index < exposedCount; ++index)
+            {
+                version.Add(exposedKnobs[index]);
+            }
+
             IReadOnlyList<DspGraphNode> nodes = graph.Nodes;
             int nodeCount = nodes.Count;
             version.Add(nodeCount);
@@ -93,13 +135,23 @@ namespace WallstopStudios.DxAudio
                         }
                     }
                 }
-            }
 
-            return version.ToHashCode();
-#else
-            return 0;
-#endif
+                DspGraphAsset module = node.Module;
+                if (module != null)
+                {
+                    HashGraphContentVersion(module, visited, ref version);
+                }
+
+                IReadOnlyList<DspKnobValue> knobValues = node.KnobValues;
+                int knobCount = knobValues.Count;
+                version.Add(knobCount);
+                for (int knobIndex = 0; knobIndex < knobCount; ++knobIndex)
+                {
+                    version.Add(knobValues[knobIndex]);
+                }
+            }
         }
+#endif
 
         private static void DestroyClip(AudioClip clip)
         {

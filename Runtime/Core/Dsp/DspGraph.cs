@@ -22,16 +22,16 @@ namespace WallstopStudios.DxAudio
     public sealed class DspGraph
     {
         /// <summary>How many nodes one graph holds.</summary>
-        public const int MaximumNodes = 16;
+        public const int MaximumNodes = 64;
 
         /// <summary>How many edges one graph holds, counted in one direction each.</summary>
-        public const int MaximumEdges = 32;
+        public const int MaximumEdges = 128;
 
         /// <summary>The most memory one prepared graph may reserve, in bytes.</summary>
         /// <remarks>
         /// A graph sizes a buffer per node and a delay line per edge that needs one, so its cost grows with every
-        /// block shape. Two mebibytes holds a stereo graph of sixteen nodes and thirty-two edges at any Unity block
-        /// size; a graph that asks for more is refused in <see cref="TryPrepare"/> rather than allocated.
+        /// block shape. Two mebibytes remains the hard memory guard across flattened multi-module graphs; a graph that
+        /// asks for more is refused in <see cref="TryPrepare"/> rather than allocated.
         /// </remarks>
         public const int MaximumPreparedBytes = 2 * 1024 * 1024;
 
@@ -468,6 +468,21 @@ namespace WallstopStudios.DxAudio
             ++EdgeCount;
             Invalidate();
             return true;
+        }
+
+        /// <summary>Returns the endpoints of <paramref name="edge"/>.</summary>
+        public bool TryGetEdge(int edge, out int from, out int to)
+        {
+            if (0 <= edge && edge < EdgeCount)
+            {
+                from = _edgeFrom[edge];
+                to = _edgeTo[edge];
+                return true;
+            }
+
+            from = -1;
+            to = -1;
+            return false;
         }
 
         /// <summary>Returns the signal kind carried by <paramref name="edge"/>.</summary>

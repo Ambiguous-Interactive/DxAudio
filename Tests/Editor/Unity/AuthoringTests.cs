@@ -638,8 +638,8 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             budget.Refresh(graph, prepared);
             Label memory = budget.Q<Label>("DxAudioGraphMemoryBudget");
 
-            Assert.That(budget.Q<Label>("DxAudioGraphNodeBudget").text, Is.EqualTo("Nodes 2/16"));
-            Assert.That(budget.Q<Label>("DxAudioGraphEdgeBudget").text, Is.EqualTo("Edges 1/32"));
+            Assert.That(budget.Q<Label>("DxAudioGraphNodeBudget").text, Is.EqualTo($"Nodes 2/{DspGraph.MaximumNodes}"));
+            Assert.That(budget.Q<Label>("DxAudioGraphEdgeBudget").text, Is.EqualTo($"Edges 1/{DspGraph.MaximumEdges}"));
             Assert.That(memory.text, Does.Contain("16"));
             Assert.That(memory.tooltip, Does.Contain("48 kHz"));
 

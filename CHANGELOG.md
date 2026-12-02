@@ -8,6 +8,7 @@ All notable changes to this package are documented here. The format follows
 
 ### Added
 
+- Add reusable DSP graph modules with exposed knobs, per-instance overrides, cycle- and depth-checked flattening, and measured 64-node / 128-edge graph budgets ([#220](https://github.com/Ambiguous-Interactive/DxAudio/issues/220)).
 - Add parameter descriptors, port-kind-validated modulation sockets, and drift, LFO, sample-and-hold, chance, and softmax pick control sources for DSP graphs ([#218](https://github.com/Ambiguous-Interactive/DxAudio/issues/218)).
 - Add Karplus-Strong string, FM bell, pitch-envelope thud, dust, and particle DSP sources, matching source assets, and per-cue parameter variation ranges for multi-variant synthetic cues ([#216](https://github.com/Ambiguous-Interactive/DxAudio/issues/216)).
 - Add warm-up clip synthesis, synthetic cue takes, source-rooted DSP graph assets, an LRU warm clip cache, and Web per-block DSP capability diagnostics ([#214](https://github.com/Ambiguous-Interactive/DxAudio/issues/214)).
