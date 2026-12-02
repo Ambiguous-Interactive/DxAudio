@@ -175,9 +175,9 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             voice.ProcessBuffer(block, voice.Channels);
             Assert.That(0.01f < AudioMeasure.MeasureLevel(block, voice.Channels).Peak, Is.True);
 
-            go.SetActive(false);
+            voice.OnDisable();
             Assert.That(voice.IsPlaying, Is.False);
-            go.SetActive(true);
+            voice.OnEnable();
             Assert.That(voice.IsPrepared, Is.True);
         }
     }

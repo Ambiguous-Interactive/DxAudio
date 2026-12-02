@@ -371,7 +371,7 @@ namespace WallstopStudios.DxAudio
             }
         }
 
-        private void OnEnable()
+        internal void OnEnable()
         {
             AudioSettings.OnAudioConfigurationChanged += OnAudioConfigurationChanged;
             if (IsPrepared && !_layout.MatchesDevice())
@@ -388,18 +388,18 @@ namespace WallstopStudios.DxAudio
             }
         }
 
+        internal void OnDisable()
+        {
+            AudioSettings.OnAudioConfigurationChanged -= OnAudioConfigurationChanged;
+            StopLive();
+        }
+
         private void Update()
         {
             if (IsPlaying)
             {
                 _ = Pump();
             }
-        }
-
-        private void OnDisable()
-        {
-            AudioSettings.OnAudioConfigurationChanged -= OnAudioConfigurationChanged;
-            StopLive();
         }
 
         private bool TryPrepareGraphCore(
