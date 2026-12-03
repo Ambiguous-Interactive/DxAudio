@@ -1,0 +1,33 @@
+{
+    "name": "WallstopStudios.DxAudio.Tests.Integration.UnityHelpers",
+    "rootNamespace": "WallstopStudios.DxAudio.Tests.Editor",
+    "references": [
+        "UnityEngine.TestRunner",
+        "UnityEditor.TestRunner",
+        "WallstopStudios.DxAudio",
+        "WallstopStudios.DxAudio.Integration.UnityHelpers",
+        "WallstopStudios.UnityHelpers"
+    ],
+    "includePlatforms": [
+        "Editor"
+    ],
+    "excludePlatforms": [],
+    "allowUnsafeCode": false,
+    "overrideReferences": true,
+    "precompiledReferences": [
+        "nunit.framework.dll"
+    ],
+    "autoReferenced": false,
+    "defineConstraints": [
+        "UNITY_INCLUDE_TESTS",
+        "WALLSTOP_UNITY_HELPERS_PRESENT"
+    ],
+    "versionDefines": [
+        {
+            "name": "com.wallstop-studios.unity-helpers",
+            "expression": "",
+            "define": "WALLSTOP_UNITY_HELPERS_PRESENT"
+        }
+    ],
+    "noEngineReferences": false
+}
