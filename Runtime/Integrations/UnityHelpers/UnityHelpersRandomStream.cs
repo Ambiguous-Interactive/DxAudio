@@ -13,9 +13,21 @@ namespace WallstopStudios.DxAudio.Integration
         private double _spareGaussian = double.NaN;
 
         /// <summary>Copies the supplied generator at its current position. The seed describes its origin.</summary>
+        /// <exception cref="ArgumentNullException">The generator is null.</exception>
+        /// <exception cref="ArgumentException"><paramref name="random"/> is a <see cref="UnityRandom"/>.</exception>
         public UnityHelpersRandomStream(IRandom random, ulong seed)
         {
-            _random = (random ?? throw new ArgumentNullException(nameof(random))).Copy();
+            if (random == null)
+            {
+                throw new ArgumentNullException(nameof(random));
+            }
+
+            if (random is UnityRandom)
+            {
+                throw new ArgumentException("Use a generator with independent state, such as PcgRandom.", nameof(random));
+            }
+
+            _random = random.Copy();
             Seed = seed;
         }
 

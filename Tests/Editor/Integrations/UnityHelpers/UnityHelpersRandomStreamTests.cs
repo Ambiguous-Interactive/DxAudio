@@ -1,5 +1,6 @@
 namespace WallstopStudios.DxAudio.Tests.Editor
 {
+    using System;
     using NUnit.Framework;
     using WallstopStudios.DxAudio.Integration;
     using WallstopStudios.UnityHelpers.Core.Random;
@@ -44,6 +45,14 @@ namespace WallstopStudios.DxAudio.Tests.Editor
                 Assert.That(stream.NextGaussian(10d, 2d), Is.EqualTo(expectedGaussian));
                 Assert.That(stream.NextDouble(), Is.EqualTo(expectedUniform));
             }
+        }
+
+        [Test]
+        public void TheAdapterRejectsGeneratorsThatShareUnitysGlobalRandomState()
+        {
+            IRandom shared = new UnityRandom();
+
+            Assert.That(() => new UnityHelpersRandomStream(shared, 42UL), Throws.TypeOf<ArgumentException>().With.Property("ParamName").EqualTo("random"));
         }
 
         [Test]

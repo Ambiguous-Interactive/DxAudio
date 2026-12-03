@@ -194,7 +194,7 @@ jobs:
         shell: pwsh
         run: exit 1
 
-      - name: Run EditMode tests without optional integrations
+      - name: Run EditMode tests without the optional integration
         id: run_editmode_plain
         timeout-minutes: 45
         shell: pwsh
@@ -208,7 +208,7 @@ jobs:
           DXMESSAGING_VERSION: ""
         run: uv run --no-project scripts/unity/unity_validation.py run
 
-      - name: Run EditMode tests with optional integrations
+      - name: Run EditMode tests with the optional integration
         id: run_editmode_integration
         timeout-minutes: 45
         shell: pwsh
@@ -222,7 +222,7 @@ jobs:
           DXMESSAGING_VERSION: "3.3.0"
         run: uv run --no-project scripts/unity/unity_validation.py run --with-unity-helpers
 
-      - name: Report the log tail without optional integrations
+      - name: Report the log tail without the optional integration
         if: ${{ failure() && steps.run_editmode_plain.outcome == 'failure' }}
         timeout-minutes: 2
         shell: pwsh
@@ -234,7 +234,7 @@ jobs:
           UNITY_PASSWORD: ${{ secrets.UNITY_PASSWORD }}
         run: uv run --no-project scripts/unity/unity_validation.py tail
 
-      - name: Report the log tail with optional integrations
+      - name: Report the log tail with the optional integration
         if: ${{ failure() && steps.run_editmode_integration.outcome == 'failure' }}
         timeout-minutes: 2
         shell: pwsh
@@ -246,7 +246,7 @@ jobs:
           UNITY_PASSWORD: ${{ secrets.UNITY_PASSWORD }}
         run: uv run --no-project scripts/unity/unity_validation.py tail
 
-      - name: Verify standalone player scripts with and without DxMessaging
+      - name: Verify standalone player scripts with and without the optional integration
         if: ${{ github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' }}
         timeout-minutes: 25
         shell: pwsh
