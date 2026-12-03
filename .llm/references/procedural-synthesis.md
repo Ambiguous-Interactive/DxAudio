@@ -139,9 +139,11 @@ vibes (`DspVibeDefinition`, `DspVibeGenerator`, `DspFactoryVibes`, and `DspVibeA
 `Runtime/Assets/` (step R10, issue #222), and the sample-accurate clock, 16-step sequencer, pitch quantizer, drum
 sources (`DspClock`, `DspStepSequencer`, `DspQuantizer`, `DspKickDrum`, `DspSnareDrum`, `DspHiHat`), declared loop
 lengths (`DspLoopLength`), and tail-wrapped loop renderer (`DspLoopRenderer`) live in `Runtime/Core/Dsp/` and
-`Runtime/Assets/` (step R11, issue #225), and live native synthesis voices (`NativeLiveAudioRingSink`,
+`Runtime/Assets/` (step R11, issue #225), live native synthesis voices (`NativeLiveAudioRingSink`,
 `DspLiveParameterChannel`, `DspLiveGraphProducer`, and `DspLiveVoice`) live in `Runtime/Core/`, `Runtime/Core/Dsp/`,
-and `Runtime/Players/` (step W2, issue #228).
+and `Runtime/Players/` (step W2, issue #228), and build-time/editor WAV baking with hash-based skip detection and
+WebGL clip chain/graph parity (`DspWavWriter`, `DspBakeHash`, `DspClipProcessor`, `DspAssetBaker`, and
+`DxAudioBakeBuildPreprocessor`) live in `Runtime/Core/Dsp/` and `Editor/` (step R12, issue #230).
 
 ## Spec documents
 
