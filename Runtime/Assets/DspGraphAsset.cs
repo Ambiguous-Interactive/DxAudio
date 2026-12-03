@@ -341,9 +341,10 @@ namespace WallstopStudios.DxAudio
             List<DspModuleEdgeDefinition> edges = new(_edges.Count);
             string displayName = string.IsNullOrWhiteSpace(name) ? "DspGraphAsset" : name;
             DspModuleDefinition definition = new(displayName, nodes, edges, _inputNode, _outputNode, _exposedKnobs, this, _loopLength);
-            if (_initialParameters.Count != 0)
+            int parameterCount = _initialParameters.Count;
+            if (parameterCount != 0)
             {
-                (string, string, float)[] parameters = new (string, string, float)[_initialParameters.Count];
+                (string, string, float)[] parameters = new (string, string, float)[parameterCount];
                 for (int index = 0; index < parameters.Length; ++index)
                 {
                     SfxRenderKnob knob = _initialParameters[index];

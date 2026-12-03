@@ -100,9 +100,8 @@ namespace WallstopStudios.DxAudio.Editor
             HashSet<DspGraphAsset> visited = new();
             Stack<DspGraphAsset> pending = new();
             pending.Push(module);
-            while (pending.Count != 0)
+            while (pending.TryPop(out DspGraphAsset graph))
             {
-                DspGraphAsset graph = pending.Pop();
                 if (graph == _asset)
                 {
                     error = $"Adding \"{module.name}\" would close a module cycle.";

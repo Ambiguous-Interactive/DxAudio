@@ -204,8 +204,9 @@ namespace WallstopStudios.DxAudio.Validation
                 readback.Apply(false);
                 Color32[] pixels = readback.GetPixels32();
                 Color32 first = pixels[0];
+                int pixelCount = pixels.Length;
                 int changed = 0;
-                for (int index = 1; index < pixels.Length; ++index)
+                for (int index = 1; index < pixelCount; ++index)
                 {
                     Color32 pixel = pixels[index];
                     if (Math.Abs(first.r - pixel.r) + Math.Abs(first.g - pixel.g) + Math.Abs(first.b - pixel.b) >= 24)
@@ -214,7 +215,7 @@ namespace WallstopStudios.DxAudio.Validation
                     }
                 }
 
-                if (changed < pixels.Length / 100)
+                if (changed < pixelCount / 100)
                 {
                     throw new InvalidOperationException("The graph canvas rendered a blank image.");
                 }
