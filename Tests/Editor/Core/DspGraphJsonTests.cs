@@ -768,10 +768,9 @@ namespace WallstopStudios.DxAudio.Tests
                 DspGraphJsonError error = errors[index];
                 Assert.That(string.IsNullOrWhiteSpace(error.NodeName), Is.False);
                 Assert.That(string.IsNullOrWhiteSpace(error.Reason), Is.False);
-                string formatted = error.ToString();
                 if (
-                    0 <= formatted.IndexOf(expectedNodeFragment, StringComparison.OrdinalIgnoreCase)
-                    && 0 <= formatted.IndexOf(expectedReasonFragment, StringComparison.OrdinalIgnoreCase)
+                    0 <= error.NodeName.IndexOf(expectedNodeFragment, StringComparison.OrdinalIgnoreCase)
+                    && 0 <= error.Reason.IndexOf(expectedReasonFragment, StringComparison.OrdinalIgnoreCase)
                 )
                 {
                     matched = true;

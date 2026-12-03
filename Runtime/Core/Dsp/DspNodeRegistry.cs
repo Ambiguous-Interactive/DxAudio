@@ -546,9 +546,9 @@ namespace WallstopStudios.DxAudio
             }
 
             char first = value.StringValue[0];
-            if (('0' <= first && first <= '9') || first == '-' || first == '+')
+            if (('0' <= first && first <= '9') || first == '-' || first == '+' || 0 <= value.StringValue.IndexOf(','))
             {
-                errors.Add(new DspGraphJsonError(nodeName, $"Property \"{key}\" must be a named {typeof(TEnum).Name} value, not numeric \"{value.StringValue}\"."));
+                errors.Add(new DspGraphJsonError(nodeName, $"Property \"{key}\" must be a single named {typeof(TEnum).Name} value, not \"{value.StringValue}\"."));
                 return false;
             }
 

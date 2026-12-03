@@ -94,6 +94,13 @@ namespace WallstopStudios.DxAudio.Editor
                 return false;
             }
 
+            if (ReferencesModule(imported, target, out string cycleNode))
+            {
+                DestroyGraphAndSubAssets(imported);
+                errors = new DspGraphJsonError[] { new DspGraphJsonError(cycleNode, $"Importing into \"{target.name}\" would create a circular module reference.") };
+                return false;
+            }
+
             try
             {
                 ApplyImportedAsset(target, imported);
@@ -170,7 +177,14 @@ namespace WallstopStudios.DxAudio.Editor
                 return;
             }
 
-            File.WriteAllText(path, json, new UTF8Encoding(false));
+            try
+            {
+                File.WriteAllText(path, json, new UTF8Encoding(false));
+            }
+            catch (Exception ex) when (ex is IOException || ex is UnauthorizedAccessException)
+            {
+                EditorUtility.DisplayDialog("Export Graph JSON Failed", $"Could not write \"{path}\": {ex.Message}", "OK");
+            }
         }
 
         internal static void ImportWithOpenDialog(DspGraphAsset target)
@@ -186,7 +200,16 @@ namespace WallstopStudios.DxAudio.Editor
                 return;
             }
 
-            string json = File.ReadAllText(path, Encoding.UTF8);
+            string json;
+            try
+            {
+                json = File.ReadAllText(path, Encoding.UTF8);
+            }
+            catch (Exception ex) when (ex is IOException || ex is UnauthorizedAccessException)
+            {
+                EditorUtility.DisplayDialog("Import Graph JSON Failed", $"Could not read \"{path}\": {ex.Message}", "OK");
+                return;
+            }
             if (!TryImportInto(target, json, out IReadOnlyList<DspGraphJsonError> errors))
             {
                 EditorUtility.DisplayDialog("Import Graph JSON Refused", FormatErrors(errors), "OK");
@@ -295,6 +318,17 @@ namespace WallstopStudios.DxAudio.Editor
                     for (int effectIndex = 0; effectIndex < chain.Count; ++effectIndex)
                     {
                         DspEffect effect = chain[effectIndex];
+                        if (effect is DspLimiter limiter && AudioMath.LinearToDecibels(limiter.Ceiling) < -48f)
+                        {
+                            errors.Add(
+                                new DspGraphJsonError(
+                                    node.Name,
+                                    $"Effect[{effectIndex}] DspLimiter ceiling ({AudioMath.LinearToDecibels(limiter.Ceiling):0.##} dB) is below DspLimiterAsset minimum (-48 dB)."
+                                )
+                            );
+                            continue;
+                        }
+
                         DspEffectAsset effectAsset = CreateEffectAsset(effect);
                         if (effectAsset == null)
                         {
@@ -360,6 +394,79 @@ namespace WallstopStudios.DxAudio.Editor
             return graph;
         }
 
+        private static bool ReferencesModule(DspGraphAsset candidate, DspGraphAsset target, out string offendingNode)
+        {
+            HashSet<DspGraphAsset> visited = new();
+            return ReferencesModuleRecursive(candidate, target, visited, out offendingNode);
+        }
+
+        private static bool ReferencesModuleRecursive(DspGraphAsset current, DspGraphAsset target, HashSet<DspGraphAsset> visited, out string offendingNode)
+        {
+            if (current == null || !visited.Add(current))
+            {
+                offendingNode = string.Empty;
+                return false;
+            }
+
+            IReadOnlyList<DspGraphNode> nodes = current.Nodes;
+            for (int index = 0; index < nodes.Count; ++index)
+            {
+                DspGraphNode node = nodes[index];
+                if (node == null || !node.IsModule || node.Module == null)
+                {
+                    continue;
+                }
+
+                if (node.Module == target || ReferencesModuleRecursive(node.Module, target, visited, out _))
+                {
+                    offendingNode = node.Name;
+                    return true;
+                }
+            }
+
+            offendingNode = string.Empty;
+            return false;
+        }
+
+        private static void DestroyGraphAndSubAssets(DspGraphAsset graph)
+        {
+            if (graph == null)
+            {
+                return;
+            }
+
+            IReadOnlyList<DspGraphNode> nodes = graph.Nodes;
+            for (int index = 0; index < nodes.Count; ++index)
+            {
+                DspGraphNode node = nodes[index];
+                if (node == null)
+                {
+                    continue;
+                }
+
+                if (node.Source != null && !AssetDatabase.Contains(node.Source))
+                {
+                    UnityEngine.Object.DestroyImmediate(node.Source);
+                }
+
+                if (node.Chain != null && !AssetDatabase.Contains(node.Chain))
+                {
+                    IReadOnlyList<DspEffectAsset> effects = node.Chain.Effects;
+                    for (int effectIndex = 0; effectIndex < effects.Count; ++effectIndex)
+                    {
+                        if (effects[effectIndex] != null && !AssetDatabase.Contains(effects[effectIndex]))
+                        {
+                            UnityEngine.Object.DestroyImmediate(effects[effectIndex]);
+                        }
+                    }
+
+                    UnityEngine.Object.DestroyImmediate(node.Chain);
+                }
+            }
+
+            UnityEngine.Object.DestroyImmediate(graph);
+        }
+
         private static void ApplyImportedAsset(DspGraphAsset target, DspGraphAsset imported)
         {
             bool isPersisted = AssetDatabase.Contains(target);
@@ -369,7 +476,11 @@ namespace WallstopStudios.DxAudio.Editor
                 AttachSubAssets(target, imported);
             }
 
+            Undo.IncrementCurrentGroup();
+            int undoGroup = Undo.GetCurrentGroup();
+            Undo.SetCurrentGroupName("Import DSP Graph JSON");
             Undo.RecordObject(target, "Import DSP Graph JSON");
+
             using SerializedObject sourceObj = new(imported);
             using SerializedObject targetObj = new(target);
 
@@ -389,11 +500,12 @@ namespace WallstopStudios.DxAudio.Editor
                 {
                     if (oldSubAsset != null)
                     {
-                        UnityEngine.Object.DestroyImmediate(oldSubAsset, true);
+                        Undo.DestroyObjectImmediate(oldSubAsset);
                     }
                 }
             }
 
+            Undo.CollapseUndoOperations(undoGroup);
             EditorUtility.SetDirty(target);
             if (isPersisted)
             {
@@ -404,22 +516,48 @@ namespace WallstopStudios.DxAudio.Editor
         private static List<UnityEngine.Object> CollectOwnedSubAssets(DspGraphAsset target)
         {
             List<UnityEngine.Object> owned = new();
-            string path = AssetDatabase.GetAssetPath(target);
-            if (string.IsNullOrEmpty(path))
+            string targetPath = AssetDatabase.GetAssetPath(target);
+            if (string.IsNullOrEmpty(targetPath))
             {
                 return owned;
             }
 
-            UnityEngine.Object[] allAssets = AssetDatabase.LoadAllAssetsAtPath(path);
-            foreach (UnityEngine.Object obj in allAssets)
+            HashSet<UnityEngine.Object> seen = new();
+            IReadOnlyList<DspGraphNode> nodes = target.Nodes;
+            for (int index = 0; index < nodes.Count; ++index)
             {
-                if (obj != null && obj != target && AssetDatabase.IsSubAsset(obj))
+                DspGraphNode node = nodes[index];
+                if (node == null)
                 {
-                    owned.Add(obj);
+                    continue;
+                }
+
+                AddOwnedSubAsset(node.Source, targetPath, seen, owned);
+                if (node.Chain != null)
+                {
+                    AddOwnedSubAsset(node.Chain, targetPath, seen, owned);
+                    IReadOnlyList<DspEffectAsset> effects = node.Chain.Effects;
+                    for (int effectIndex = 0; effectIndex < effects.Count; ++effectIndex)
+                    {
+                        AddOwnedSubAsset(effects[effectIndex], targetPath, seen, owned);
+                    }
                 }
             }
 
             return owned;
+        }
+
+        private static void AddOwnedSubAsset(UnityEngine.Object candidate, string targetPath, HashSet<UnityEngine.Object> seen, List<UnityEngine.Object> owned)
+        {
+            if (
+                candidate != null
+                && AssetDatabase.IsSubAsset(candidate)
+                && string.Equals(AssetDatabase.GetAssetPath(candidate), targetPath, StringComparison.Ordinal)
+                && seen.Add(candidate)
+            )
+            {
+                owned.Add(candidate);
+            }
         }
 
         private static void AttachSubAssets(DspGraphAsset target, DspGraphAsset imported)

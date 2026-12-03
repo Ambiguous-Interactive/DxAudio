@@ -154,6 +154,12 @@ namespace WallstopStudios.DxAudio
             }
 
             ValidateHeader(root, collected);
+            if (0 < collected.Count)
+            {
+                definition = null;
+                errors = collected;
+                return false;
+            }
 
             string graphName = ReadOptionalString(root, "name", "<root>", "Graph", collected);
             string inputNode = ReadOptionalString(root, "inputNode", "<root>", string.Empty, collected);
