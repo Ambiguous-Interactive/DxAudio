@@ -117,16 +117,22 @@ namespace WallstopStudios.DxAudio.Editor
                 return false;
             }
 
-            if (AssetDatabase.Contains(_asset) && !AssetDatabase.Contains(source))
+            bool attachSubAsset = AssetDatabase.Contains(_asset) && !AssetDatabase.Contains(source);
+            if (attachSubAsset)
             {
                 source.name = name;
-                AssetDatabase.AddObjectToAsset(source, _asset);
             }
 
             return Commit(
                 "Add DSP Source Node",
                 serialized =>
                 {
+                    if (attachSubAsset)
+                    {
+                        AssetDatabase.AddObjectToAsset(source, _asset);
+                        Undo.RegisterCreatedObjectUndo(source, "Add DSP Source Node");
+                    }
+
                     SerializedProperty nodes = serialized.FindProperty("_nodes");
                     SerializedProperty node = Append(nodes);
                     SetNode(node, name, null, null, position);

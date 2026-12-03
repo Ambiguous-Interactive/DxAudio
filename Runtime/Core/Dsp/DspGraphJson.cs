@@ -80,6 +80,12 @@ namespace WallstopStudios.DxAudio
                     continue;
                 }
 
+                if (edge.Kind == DspPortKind.Control && (!AudioMath.IsFinite(edge.Attenuator) || !AudioMath.IsFinite(edge.Offset)))
+                {
+                    collected.Add(new DspGraphJsonError(edge.To, $"Control edge from \"{edge.From}\" to \"{edge.To}\" has a non-finite attenuator or offset."));
+                    continue;
+                }
+
                 edgesArray.Add(ExportEdge(edge));
             }
 
@@ -89,7 +95,14 @@ namespace WallstopStudios.DxAudio
             IReadOnlyList<DspExposedKnob> exposedKnobs = definition.ExposedKnobs;
             for (int index = 0; index < exposedKnobs.Count; ++index)
             {
-                knobsArray.Add(ExportExposedKnob(exposedKnobs[index]));
+                DspExposedKnob knob = exposedKnobs[index];
+                if (!knob.HasValidBounds)
+                {
+                    collected.Add(new DspGraphJsonError(knob.NodePath, $"Exposed knob \"{knob.Name}\" has non-finite or invalid bounds."));
+                    continue;
+                }
+
+                knobsArray.Add(ExportExposedKnob(knob));
             }
 
             root.Set("exposedKnobs", knobsArray);
@@ -101,6 +114,12 @@ namespace WallstopStudios.DxAudio
                 for (int index = 0; index < initialParameters.Count; ++index)
                 {
                     (string nodePath, string parameterKey, float value) = initialParameters[index];
+                    if (!AudioMath.IsFinite(value))
+                    {
+                        collected.Add(new DspGraphJsonError(nodePath, $"Initial parameter \"{parameterKey}\" has a non-finite value."));
+                        continue;
+                    }
+
                     DspJsonValue paramObj = DspJsonValue.Object();
                     paramObj.Set("nodePath", DspJsonValue.FromString(nodePath ?? string.Empty));
                     paramObj.Set("parameterKey", DspJsonValue.FromString(parameterKey ?? string.Empty));
@@ -256,6 +275,12 @@ namespace WallstopStudios.DxAudio
                     for (int index = 0; index < node.KnobValues.Count; ++index)
                     {
                         DspKnobValue kv = node.KnobValues[index];
+                        if (!AudioMath.IsFinite(kv.Value))
+                        {
+                            errors.Add(new DspGraphJsonError(nodeName, $"Module knob \"{kv.Knob}\" has a non-finite value."));
+                            continue;
+                        }
+
                         DspJsonValue kvObj = DspJsonValue.Object();
                         kvObj.Set("knob", DspJsonValue.FromString(kv.Knob ?? string.Empty));
                         kvObj.Set("value", DspJsonValue.FromFloat(kv.Value));

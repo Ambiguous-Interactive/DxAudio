@@ -21,21 +21,25 @@ namespace WallstopStudios.DxAudio
         public const string ModuleTypeId = "module";
 
         /// <summary>All registered node and effect descriptors in canonical order.</summary>
-        public static IReadOnlyList<DspNodeDescriptor> All => AllDescriptors;
+        public static IReadOnlyList<DspNodeDescriptor> All => AllReadOnly;
 
         /// <summary>Registered structural graph node descriptors (<c>junction</c>, <c>chain</c>, <c>module</c>).</summary>
-        public static IReadOnlyList<DspNodeDescriptor> StructuralNodes => StructuralDescriptors;
+        public static IReadOnlyList<DspNodeDescriptor> StructuralNodes => StructuralReadOnly;
 
         /// <summary>Registered audio and control source descriptors.</summary>
-        public static IReadOnlyList<DspNodeDescriptor> SourceNodes => SourceDescriptors;
+        public static IReadOnlyList<DspNodeDescriptor> SourceNodes => SourceReadOnly;
 
         /// <summary>Registered effect stage descriptors for chain nodes.</summary>
-        public static IReadOnlyList<DspNodeDescriptor> EffectNodes => EffectDescriptors;
+        public static IReadOnlyList<DspNodeDescriptor> EffectNodes => EffectReadOnly;
 
         private static readonly DspNodeDescriptor[] AllDescriptors = BuildDescriptors();
         private static readonly DspNodeDescriptor[] StructuralDescriptors = FilterByCategory(AllDescriptors, DspNodeCategory.Structural);
         private static readonly DspNodeDescriptor[] SourceDescriptors = FilterSources(AllDescriptors);
         private static readonly DspNodeDescriptor[] EffectDescriptors = FilterByCategory(AllDescriptors, DspNodeCategory.Effect);
+        private static readonly IReadOnlyList<DspNodeDescriptor> AllReadOnly = Array.AsReadOnly(AllDescriptors);
+        private static readonly IReadOnlyList<DspNodeDescriptor> StructuralReadOnly = Array.AsReadOnly(StructuralDescriptors);
+        private static readonly IReadOnlyList<DspNodeDescriptor> SourceReadOnly = Array.AsReadOnly(SourceDescriptors);
+        private static readonly IReadOnlyList<DspNodeDescriptor> EffectReadOnly = Array.AsReadOnly(EffectDescriptors);
         private static readonly Dictionary<string, DspNodeDescriptor> ByTypeId = BuildByTypeId(AllDescriptors);
         private static readonly Dictionary<Type, DspNodeDescriptor> ByRuntimeType = BuildByRuntimeType(AllDescriptors);
 

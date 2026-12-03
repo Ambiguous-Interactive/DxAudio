@@ -496,9 +496,10 @@ namespace WallstopStudios.DxAudio.Editor
 
             if (previousSubAssets != null)
             {
+                HashSet<UnityEngine.Object> externallyReferenced = CollectExternallyReferencedSubAssets(target, previousSubAssets);
                 foreach (UnityEngine.Object oldSubAsset in previousSubAssets)
                 {
-                    if (oldSubAsset != null)
+                    if (oldSubAsset != null && !externallyReferenced.Contains(oldSubAsset))
                     {
                         Undo.DestroyObjectImmediate(oldSubAsset);
                     }
@@ -511,6 +512,68 @@ namespace WallstopStudios.DxAudio.Editor
             {
                 AssetDatabase.SaveAssets();
             }
+        }
+
+        private static HashSet<UnityEngine.Object> CollectExternallyReferencedSubAssets(DspGraphAsset target, List<UnityEngine.Object> candidates)
+        {
+            HashSet<UnityEngine.Object> referenced = new();
+            if (candidates.Count == 0)
+            {
+                return referenced;
+            }
+
+            HashSet<UnityEngine.Object> candidateSet = new(candidates);
+            string targetPath = AssetDatabase.GetAssetPath(target);
+            string[] graphGuids = AssetDatabase.FindAssets("t:DspGraphAsset");
+            foreach (string guid in graphGuids)
+            {
+                string path = AssetDatabase.GUIDToAssetPath(guid);
+                if (string.IsNullOrEmpty(path) || string.Equals(path, targetPath, StringComparison.Ordinal))
+                {
+                    continue;
+                }
+
+                DspGraphAsset other = AssetDatabase.LoadAssetAtPath<DspGraphAsset>(path);
+                if (other == null || other == target)
+                {
+                    continue;
+                }
+
+                IReadOnlyList<DspGraphNode> nodes = other.Nodes;
+                for (int index = 0; index < nodes.Count; ++index)
+                {
+                    DspGraphNode node = nodes[index];
+                    if (node == null)
+                    {
+                        continue;
+                    }
+
+                    if (node.Source != null && candidateSet.Contains(node.Source))
+                    {
+                        referenced.Add(node.Source);
+                    }
+
+                    if (node.Chain != null)
+                    {
+                        if (candidateSet.Contains(node.Chain))
+                        {
+                            referenced.Add(node.Chain);
+                        }
+
+                        IReadOnlyList<DspEffectAsset> effects = node.Chain.Effects;
+                        for (int effectIndex = 0; effectIndex < effects.Count; ++effectIndex)
+                        {
+                            DspEffectAsset effect = effects[effectIndex];
+                            if (effect != null && candidateSet.Contains(effect))
+                            {
+                                referenced.Add(effect);
+                            }
+                        }
+                    }
+                }
+            }
+
+            return referenced;
         }
 
         private static List<UnityEngine.Object> CollectOwnedSubAssets(DspGraphAsset target)
