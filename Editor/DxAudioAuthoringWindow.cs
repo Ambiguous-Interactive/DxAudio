@@ -29,6 +29,8 @@ namespace WallstopStudios.DxAudio.Editor
         private readonly List<Object> _assets = new();
         private readonly List<Object> _matches = new();
         private readonly Dictionary<Object, List<Finding>> _browserProblems = new();
+        private readonly List<DspGraphAsset> _modulePath = new();
+        private readonly Dictionary<DspGraphAsset, int> _moduleUsage = new();
         private ToolbarSearchField _search;
         private ListView _list;
         private VisualElement _work;
@@ -182,18 +184,18 @@ namespace WallstopStudios.DxAudio.Editor
         private void OnEnable()
         {
             EditorApplication.projectChanged += RefreshAssets;
-            Undo.undoRedoPerformed += RefreshGraph;
+            Undo.undoRedoPerformed += GraphChanged;
             DxAudioProblemSettings.Changed += RefreshGraph;
         }
 
         private void OnDisable()
         {
             EditorApplication.projectChanged -= RefreshAssets;
-            Undo.undoRedoPerformed -= RefreshGraph;
+            Undo.undoRedoPerformed -= GraphChanged;
             DxAudioProblemSettings.Changed -= RefreshGraph;
             if (_edits != null)
             {
-                _edits.Changed -= RefreshGraph;
+                _edits.Changed -= GraphChanged;
             }
 
             _audition?.Stop();
@@ -263,6 +265,7 @@ namespace WallstopStudios.DxAudio.Editor
 
             _assets.Clear();
             _browserProblems.Clear();
+            _moduleUsage.Clear();
             foreach (Type type in AssetTypes)
             {
                 foreach (string guid in AssetDatabase.FindAssets($"t:{type.Name}"))
@@ -334,9 +337,19 @@ namespace WallstopStudios.DxAudio.Editor
 
         private void SetTarget(Object asset)
         {
+            SetTarget(asset, keepModulePath: false);
+        }
+
+        private void SetTarget(Object asset, bool keepModulePath)
+        {
             if (_target == asset)
             {
                 return;
+            }
+
+            if (!keepModulePath)
+            {
+                _modulePath.Clear();
             }
 
             _target = asset;
@@ -351,7 +364,7 @@ namespace WallstopStudios.DxAudio.Editor
         {
             if (_edits != null)
             {
-                _edits.Changed -= RefreshGraph;
+                _edits.Changed -= GraphChanged;
             }
 
             _selectedNode = -1;
@@ -408,10 +421,89 @@ namespace WallstopStudios.DxAudio.Editor
             }
         }
 
+        private void OpenModule(DspGraphAsset module)
+        {
+            if (module == null || module == _graph)
+            {
+                return;
+            }
+
+            int ancestor = _modulePath.IndexOf(module);
+            if (0 <= ancestor)
+            {
+                BackToModule(ancestor);
+                return;
+            }
+
+            _modulePath.Add(_graph);
+            SetTarget(module, keepModulePath: true);
+        }
+
+        private void BackToModule(int index)
+        {
+            DspGraphAsset graph = _modulePath[index];
+            _modulePath.RemoveRange(index, _modulePath.Count - index);
+            SetTarget(graph, keepModulePath: true);
+        }
+
+        private int ModuleUsage(DspGraphAsset module)
+        {
+            if (_moduleUsage.TryGetValue(module, out int count))
+            {
+                return count;
+            }
+
+            foreach (Object asset in _assets)
+            {
+                if (!(asset is DspGraphAsset graph) || graph == null || graph == module)
+                {
+                    continue;
+                }
+
+                foreach (DspGraphNode node in graph.Nodes)
+                {
+                    if (node != null && node.Module == module)
+                    {
+                        ++count;
+                        break;
+                    }
+                }
+            }
+
+            _moduleUsage.Add(module, count);
+            return count;
+        }
+
+        private void GraphChanged()
+        {
+            _moduleUsage.Clear();
+            RefreshGraph();
+        }
+
         private void ShowGraph()
         {
+            if (_modulePath.Count != 0)
+            {
+                Toolbar breadcrumbs = new() { name = "DxAudioModuleBreadcrumbs" };
+                for (int index = 0; index < _modulePath.Count; ++index)
+                {
+                    DspGraphAsset graph = _modulePath[index];
+                    if (graph != null)
+                    {
+                        int parent = index;
+                        breadcrumbs.Add(new ToolbarButton(() => BackToModule(parent)) { text = graph.name });
+                    }
+                }
+
+                breadcrumbs.Add(new Label(_graph.name));
+                breadcrumbs.Add(new ToolbarSpacer { flex = true });
+                int count = ModuleUsage(_graph);
+                breadcrumbs.Add(new Label(count == 1 ? "Used by 1 graph" : $"Used by {count} graphs"));
+                _work.Add(breadcrumbs);
+            }
+
             _edits = new DspGraphEdits(_graph);
-            _edits.Changed += RefreshGraph;
+            _edits.Changed += GraphChanged;
             _budgets = new DspGraphBudgetBar();
             _work.Add(_budgets);
             TwoPaneSplitView split = new(1, 260, TwoPaneSplitViewOrientation.Horizontal);
@@ -422,7 +514,7 @@ namespace WallstopStudios.DxAudio.Editor
             VisualElement graphArea = new();
             graphArea.style.minWidth = 160;
             graphArea.style.minHeight = 0;
-            _canvas = new DspGraphCanvas(_graph, _edits, _audition, SelectNode, SelectEdge, Report);
+            _canvas = new DspGraphCanvas(_graph, _edits, _audition, SelectNode, SelectEdge, Report, OpenModule);
             graphArea.Add(_canvas);
 
             VisualElement strip = new() { name = "DxAudioGraphProblems" };
@@ -632,21 +724,29 @@ namespace WallstopStudios.DxAudio.Editor
                 }
             });
             _details.Add(name);
-            ObjectField chain = new("Chain")
+            DspGraphAsset module = node.Module;
+            if (module != null)
             {
-                objectType = typeof(DspChainAsset),
-                value = node.Chain,
-                allowSceneObjects = false,
-            };
-            chain.RegisterValueChangedCallback(evt =>
+                _details.Add(new Button(() => OpenModule(module)) { text = $"Open {module.name}" });
+            }
+            else if (!node.IsSource)
             {
-                if (!_edits.TrySetChain(index, evt.newValue as DspChainAsset, out string error))
+                ObjectField chain = new("Chain")
                 {
-                    chain.SetValueWithoutNotify(evt.previousValue);
-                    Report(error);
-                }
-            });
-            _details.Add(chain);
+                    objectType = typeof(DspChainAsset),
+                    value = node.Chain,
+                    allowSceneObjects = false,
+                };
+                chain.RegisterValueChangedCallback(evt =>
+                {
+                    if (!_edits.TrySetChain(index, evt.newValue as DspChainAsset, out string error))
+                    {
+                        chain.SetValueWithoutNotify(evt.previousValue);
+                        Report(error);
+                    }
+                });
+                _details.Add(chain);
+            }
 
             if (_edits.Resolve(node.Name) == index)
             {

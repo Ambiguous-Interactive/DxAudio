@@ -14,6 +14,75 @@ namespace WallstopStudios.DxAudio.Tests.Editor
         }
 
         [Test]
+        public void AddingAGraphAsAModuleKeepsItsReferenceAndPositionThroughRedo()
+        {
+            using MadeObjects made = new();
+            DspGraphAsset graph = Graph(made);
+            DspGraphAsset module = Graph(made);
+            module.name = "Effects";
+            DspGraphEdits edits = new(graph);
+            Vector2 drop = new(120f, 45f);
+
+            Assert.That(edits.TryAddModule(module, drop, out string reason), Is.True, reason);
+            Assert.That(graph.Nodes[2].Module == module, Is.True);
+            Assert.That(graph.Nodes[2].EditorPosition, Is.EqualTo(drop));
+            Assert.That(graph.Nodes[2].KnobValues, Is.Empty);
+
+            Undo.PerformUndo();
+            Assert.That(graph.NodeCount, Is.EqualTo(2));
+            Undo.PerformRedo();
+            Assert.That(graph.Nodes[2].Module == module, Is.True);
+            Assert.That(graph.Nodes[2].EditorPosition, Is.EqualTo(drop));
+
+            Assert.That(edits.TryAdd("Junction", null, Vector2.zero, out string addReason), Is.True, addReason);
+            Assert.That(graph.Nodes[3].Module == null, Is.True);
+        }
+
+        [TestCase(false, TestName = "The canvas rejects its own graph as a module")]
+        [TestCase(true, TestName = "The canvas rejects a module that contains its graph")]
+        public void ModuleRecursionDoesNotChangeTheGraph(bool indirect)
+        {
+            using MadeObjects made = new();
+            DspGraphAsset graph = Graph(made);
+            DspGraphAsset module = indirect ? made.Track(DspGraphAsset.Create(new[] { DspGraphNode.ForModule("back", graph) }, null, "back", "back")) : graph;
+            DspGraphEdits edits = new(graph);
+            string original = EditorJsonUtility.ToJson(graph);
+
+            Assert.That(edits.TryAddModule(module, Vector2.zero, out string reason), Is.False);
+            Assert.That(reason, Does.Contain("cycle"));
+            Assert.That(EditorJsonUtility.ToJson(graph), Is.EqualTo(original));
+        }
+
+        [Test]
+        public void AModuleKnobEditOnlyChangesItsOwnOverride()
+        {
+            using MadeObjects made = new();
+            DspGraphAsset module = made.Track(
+                DspGraphAsset.CreateSourceGraph(
+                    new[] { DspGraphNode.ForSource("osc", made.Track(ScriptableObject.CreateInstance<DspPolyBlepOscillatorAsset>())) },
+                    null,
+                    "osc",
+                    new[] { new DspExposedKnob("Pitch", "osc", "frequencyHz", 440f, 100f, 800f) }
+                )
+            );
+            module.name = "Oscillator";
+            DspGraphAsset graph = Graph(made);
+            DspGraphEdits edits = new(graph);
+            Assert.That(edits.TryAddModule(module, Vector2.zero, out string first), Is.True, first);
+            Assert.That(edits.TryAddModule(module, Vector2.one, out string second), Is.True, second);
+            Assert.That(graph.Nodes[2].Name, Is.Not.EqualTo(graph.Nodes[3].Name));
+
+            Assert.That(edits.TrySetModuleKnob(2, "Pitch", 660f, out string reason), Is.True, reason);
+            Assert.That(graph.Nodes[2].KnobValues, Is.EqualTo(new[] { new DspKnobValue("Pitch", 660f) }));
+            Assert.That(graph.Nodes[3].KnobValues, Is.Empty);
+            Assert.That(edits.TrySetModuleKnob(2, "Pitch", 801f, out _), Is.False);
+            Assert.That(graph.Nodes[2].KnobValues[0].Value, Is.EqualTo(660f));
+            Assert.That(edits.TrySetModuleKnob(2, "Pitch", null, out string clear), Is.True, clear);
+            Assert.That(graph.Nodes[2].KnobValues, Is.Empty);
+            Assert.That(module.ExposedKnobs[0].DefaultValue, Is.EqualTo(440f));
+        }
+
+        [Test]
         public void RenamingAnEndpointUpdatesItsReferencesInOneUndo()
         {
             using MadeObjects made = new();
