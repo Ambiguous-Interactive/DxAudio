@@ -299,6 +299,11 @@ namespace WallstopStudios.DxAudio.Editor
                 return false;
             }
 
+            if (!PreservesExternalBindings(path => OwnsPath(previous, path) || OwnsPath(name, path) ? null : path, out error))
+            {
+                return false;
+            }
+
             return Commit(
                 "Rename DSP Node",
                 serialized =>
@@ -419,6 +424,11 @@ namespace WallstopStudios.DxAudio.Editor
                 }
             }
 
+            if (detach.Count != 0 && !PreservesExternalBindings(path => OwnsAnyPath(detach, path) ? null : path, out error))
+            {
+                return false;
+            }
+
             return Commit(
                 "Delete DSP Selection",
                 serialized =>
@@ -494,6 +504,19 @@ namespace WallstopStudios.DxAudio.Editor
             return true;
         }
 
+        private bool OwnsAnyPath(HashSet<string> names, string path)
+        {
+            foreach (string name in names)
+            {
+                if (OwnsPath(name, path))
+                {
+                    return true;
+                }
+            }
+
+            return false;
+        }
+
         private void RenamePaths(SerializedProperty values, string field, string before, string after)
         {
             for (int index = 0; index < values.arraySize; ++index)
@@ -511,13 +534,9 @@ namespace WallstopStudios.DxAudio.Editor
             for (int index = values.arraySize - 1; 0 <= index; --index)
             {
                 string path = values.GetArrayElementAtIndex(index).FindPropertyRelative(field).stringValue;
-                foreach (string name in removed)
+                if (OwnsAnyPath(removed, path))
                 {
-                    if (OwnsPath(name, path))
-                    {
-                        values.DeleteArrayElementAtIndex(index);
-                        break;
-                    }
+                    values.DeleteArrayElementAtIndex(index);
                 }
             }
         }

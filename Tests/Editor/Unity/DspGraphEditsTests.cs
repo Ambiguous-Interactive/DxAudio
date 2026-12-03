@@ -171,7 +171,7 @@ namespace WallstopStudios.DxAudio.Tests.Editor
         }
 
         [Test]
-        public void EncapsulationKeepsPathsUsedByAnotherGraph()
+        public void TopologyEditsKeepPathsUsedByAnotherGraph()
         {
             using MadeObjects made = new();
             DspFilterAsset filter = made.Track(DspFilterAsset.Create(frequencyHz: 440f));
@@ -203,6 +203,12 @@ namespace WallstopStudios.DxAudio.Tests.Editor
                 Assert.That(edits.TryEncapsulate(new[] { 0 }, wrapperPath, Vector2.zero, out _, out string reason), Is.False);
                 Assert.That(reason, Does.Contain("Child/Filter").And.Contain(parent.name));
                 Assert.That(AssetDatabase.LoadMainAssetAtPath(wrapperPath) == null, Is.True);
+
+                Assert.That(edits.TryRename(0, "LowPass", out string renameReason), Is.False);
+                Assert.That(renameReason, Does.Contain("Child/Filter").And.Contain(parent.name));
+                Assert.That(edits.TryDelete(new[] { 0 }, System.Array.Empty<int>(), out string deleteReason), Is.False);
+                Assert.That(deleteReason, Does.Contain("Child/Filter").And.Contain(parent.name));
+                Assert.That(local.Nodes[0].Name, Is.EqualTo("Filter"));
                 Assert.That(parent.FindProblems(), Is.Empty);
             }
             finally

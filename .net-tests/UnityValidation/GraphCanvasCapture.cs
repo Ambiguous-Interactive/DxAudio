@@ -5,6 +5,7 @@ namespace WallstopStudios.DxAudio.Validation
     using System.IO;
     using System.Reflection;
     using UnityEditor;
+    using UnityEditor.UIElements;
     using UnityEngine;
     using UnityEngine.Rendering;
     using UnityEngine.UIElements;
@@ -102,6 +103,7 @@ namespace WallstopStudios.DxAudio.Validation
                 }
                 else
                 {
+                    VerifyKnobFocus(canvas, windowType, window);
                     openModule.Invoke(window, new object[] { module });
                 }
 
@@ -209,6 +211,22 @@ namespace WallstopStudios.DxAudio.Validation
                 maximumMs = milliseconds[Frames - 1],
                 managedBytes = allocated,
             };
+        }
+
+        private static void VerifyKnobFocus(VisualElement canvas, Type windowType, EditorWindow window)
+        {
+            FloatField original = canvas.Q<VisualElement>(className: "dxaudio-graph-knob-row")?.Q<FloatField>()
+                ?? throw new InvalidOperationException("The graph has no module knob.");
+            const float UpdatedCutoff = 2350f;
+            original.Focus();
+            original.value = UpdatedCutoff;
+            Required(windowType, "RefreshGraph").Invoke(window, null);
+            FloatField updated = canvas.Q<VisualElement>(className: "dxaudio-graph-knob-row")?.Q<FloatField>();
+            VisualElement focused = canvas.focusController?.focusedElement as VisualElement;
+            if (updated == null || updated == original || updated.value != UpdatedCutoff || focused == null || (focused != updated && !updated.Contains(focused)))
+            {
+                throw new InvalidOperationException("A module knob lost keyboard focus or its saved value after the graph refreshed twice.");
+            }
         }
 
         private static void WritePng(RenderTexture target, string path, VisualElement canvas, Action<Event> repaint, Action render, Event redraw)

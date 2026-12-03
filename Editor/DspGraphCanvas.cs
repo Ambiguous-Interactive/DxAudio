@@ -230,13 +230,21 @@ namespace WallstopStudios.DxAudio.Editor
             return items.Length == 1 ? items[0] as DspGraphAsset : null;
         }
 
-        private static bool HasKnobFocus(VisualElement control)
-        {
-            return control.focusController?.focusedElement is VisualElement focused && (focused == control || control.Contains(focused));
-        }
-
         internal void Refresh()
         {
+            VisualElement focusedRow = null;
+            bool focusedValue = false;
+            for (VisualElement focused = focusController?.focusedElement as VisualElement; focused != null && focused != this; focused = focused.parent)
+            {
+                if (focused.ClassListContains(KnobRowClass) && _cards.Contains(focused))
+                {
+                    focusedRow = focused;
+                    break;
+                }
+
+                focusedValue = focusedValue || focused is FloatField;
+            }
+
             CancelGesture();
             ClosePicker();
             _selection.RemoveWhere(index => _asset.NodeCount <= index);
@@ -329,6 +337,16 @@ namespace WallstopStudios.DxAudio.Editor
             }
 
             UpdateCards();
+            if (focusedRow?.userData is string focusedName)
+            {
+                int index = _edits.Resolve(focusedName);
+                if (0 <= index)
+                {
+                    VisualElement row = _cards[index].Q<VisualElement>(focusedRow.name, KnobRowClass);
+                    VisualElement control = focusedValue ? row?.Q<FloatField>() : row?.Q<Toggle>();
+                    control?.Focus();
+                }
+            }
         }
 
         internal void DisplayMeters(DspGraphMeterTap tap)
@@ -575,7 +593,7 @@ namespace WallstopStudios.DxAudio.Editor
                     }
                 }
 
-                VisualElement row = new() { name = knob.Name };
+                VisualElement row = new() { name = knob.Name, userData = node.Name };
                 row.AddToClassList(KnobRowClass);
                 row.style.flexDirection = FlexDirection.Row;
                 Toggle active = new() { value = overridden, tooltip = "Override the module's authored value" };
@@ -591,28 +609,18 @@ namespace WallstopStudios.DxAudio.Editor
                 active.SetEnabled(knob.HasValidBounds);
                 active.RegisterValueChangedCallback(evt =>
                 {
-                    bool focused = HasKnobFocus(active);
                     if (!_edits.TrySetModuleKnob(index, knob.Name, evt.newValue ? field.value : null, out string error))
                     {
                         active.SetValueWithoutNotify(evt.previousValue);
                         _report(error);
                     }
-                    else if (focused)
-                    {
-                        FocusModuleKnob<Toggle>(index, knob.Name);
-                    }
                 });
                 field.RegisterValueChangedCallback(evt =>
                 {
-                    bool focused = HasKnobFocus(field);
                     if (!_edits.TrySetModuleKnob(index, knob.Name, evt.newValue, out string error))
                     {
                         field.SetValueWithoutNotify(evt.previousValue);
                         _report(error);
-                    }
-                    else if (focused)
-                    {
-                        FocusModuleKnob<FloatField>(index, knob.Name);
                     }
                 });
                 row.Add(active);
@@ -643,15 +651,6 @@ namespace WallstopStudios.DxAudio.Editor
             }
 
             card.Add(knobs);
-        }
-
-        private void FocusModuleKnob<T>(int index, string name)
-            where T : VisualElement
-        {
-            if (index < _cards.childCount)
-            {
-                _cards[index].Q<VisualElement>(name, KnobRowClass)?.Q<T>()?.Focus();
-            }
         }
 
         private bool IsInsideKnobs(EventBase evt)
