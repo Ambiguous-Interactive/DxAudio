@@ -11,7 +11,8 @@ namespace WallstopStudios.DxAudio.Editor
     {
         private const float NodeWidth = 170f;
         private const float NodeHeight = 68f;
-        private const float KnobRowHeight = 24f;
+        private const float KnobRowHeight = 28f;
+        private const float ModuleControlsPadding = 20f;
         private const string KnobsClass = "dxaudio-graph-knobs";
         private const string ProblemBadgeName = "DxAudioGraphProblemBadge";
         private const float MinimumZoom = 0.12f;
@@ -31,6 +32,7 @@ namespace WallstopStudios.DxAudio.Editor
         private readonly Action<DspGraphAsset> _openModule;
         private readonly DspGraphMinimap _minimap;
         private readonly HashSet<int> _selection = new();
+        private readonly VisualElement _graphLayer = new() { pickingMode = PickingMode.Ignore, usageHints = UsageHints.GroupTransform };
         private readonly VisualElement _levelLabels = new() { pickingMode = PickingMode.Ignore };
         private readonly VisualElement _cards = new() { pickingMode = PickingMode.Ignore };
         private readonly Label _empty = new("Right-click or choose Add Node to start a signal path.") { pickingMode = PickingMode.Ignore };
@@ -102,8 +104,11 @@ namespace WallstopStudios.DxAudio.Editor
                 RegisterCallback<GeometryChangedEvent>(FrameOnOpen);
             }
 
-            Add(_levelLabels);
-            Add(_cards);
+            _graphLayer.StretchToParentSize();
+            _graphLayer.generateVisualContent += Draw;
+            _graphLayer.Add(_levelLabels);
+            _graphLayer.Add(_cards);
+            Add(_graphLayer);
             _empty.AddToClassList("dxaudio-graph-empty");
             _empty.AddToClassList("dxaudio-graph-text");
             Add(_empty);
@@ -114,7 +119,6 @@ namespace WallstopStudios.DxAudio.Editor
             _minimap = new DspGraphMinimap(GraphCardRect, CenterGraph);
             Add(_minimap);
             RegisterCallback<GeometryChangedEvent>(_ => RefreshMinimap());
-            generateVisualContent += Draw;
             RegisterCallback<PointerDownEvent>(PointerDown);
             RegisterCallback<PointerMoveEvent>(PointerMove);
             RegisterCallback<PointerUpEvent>(PointerUp);
@@ -185,7 +189,7 @@ namespace WallstopStudios.DxAudio.Editor
 
         private static VisualElement MakeCard(string title, string subtitle, string ports)
         {
-            VisualElement card = new() { tooltip = $"{title}\n{subtitle}\n{ports}" };
+            VisualElement card = new() { tooltip = $"{title}\n{subtitle}\n{ports}", usageHints = UsageHints.DynamicTransform };
             card.AddToClassList("dxaudio-graph-card");
             foreach (string text in new[] { title, subtitle, ports })
             {
@@ -229,7 +233,12 @@ namespace WallstopStudios.DxAudio.Editor
                 if (0 <= from && 0 <= to)
                 {
                     ++incoming[to];
-                    Label label = new() { name = "DxAudioGraphEdgeMeter", pickingMode = PickingMode.Ignore };
+                    Label label = new()
+                    {
+                        name = "DxAudioGraphEdgeMeter",
+                        pickingMode = PickingMode.Ignore,
+                        usageHints = UsageHints.DynamicTransform,
+                    };
                     label.AddToClassList("dxaudio-graph-edge-meter");
                     _edgeMeters[index] = (label, edge.From, int.MinValue, null);
                     _levelLabels.Add(label);
@@ -241,7 +250,8 @@ namespace WallstopStudios.DxAudio.Editor
             for (int index = 0; index < _asset.NodeCount; ++index)
             {
                 DspGraphAsset module = _asset.Nodes[index]?.Module;
-                _nodeHeights[index] = NodeHeight + (module != null ? KnobRowHeight * module.ExposedKnobs.Count : 0f);
+                int knobs = module != null ? module.ExposedKnobs.Count : 0;
+                _nodeHeights[index] = NodeHeight + (0 < knobs ? ModuleControlsPadding + KnobRowHeight * knobs : 0f);
                 _acceptsInput[index] = module == null || !string.IsNullOrWhiteSpace(module.InputNode);
             }
 
@@ -655,14 +665,25 @@ namespace WallstopStudios.DxAudio.Editor
                 label.style.top = point.y;
             }
 
+            TranslateGraph();
             RefreshMinimap();
-            MarkDirtyRepaint();
+            _graphLayer.MarkDirtyRepaint();
+        }
+
+        private void TranslateGraph()
+        {
+            _graphLayer.style.translate = new Translate(_pan.x, _pan.y);
+        }
+
+        private Rect GraphViewport()
+        {
+            Rect rect = contentRect;
+            return new Rect((rect.position - _pan) / _zoom, rect.size / _zoom);
         }
 
         private void RefreshMinimap()
         {
-            Rect rect = contentRect;
-            _minimap.Refresh(_positions.Length, new Rect((rect.position - _pan) / _zoom, rect.size / _zoom), _input, _output);
+            _minimap.Refresh(_positions.Length, GraphViewport(), _input, _output);
         }
 
         private void CenterGraph(Vector2 point)
@@ -673,7 +694,8 @@ namespace WallstopStudios.DxAudio.Editor
                 Focus();
                 _pan = contentRect.center - point * _zoom;
                 SaveView();
-                UpdateCards();
+                TranslateGraph();
+                _minimap.MoveViewport(GraphViewport());
             }
         }
 
@@ -684,7 +706,7 @@ namespace WallstopStudios.DxAudio.Editor
 
         private Rect CardRect(int index)
         {
-            return new Rect(_positions[index] * _zoom + _pan + DragDelta(index), new Vector2(NodeWidth, _nodeHeights[index]) * _zoom);
+            return new Rect(_positions[index] * _zoom + DragDelta(index), new Vector2(NodeWidth, _nodeHeights[index]) * _zoom);
         }
 
         private Rect GraphCardRect(int index)
@@ -811,8 +833,13 @@ namespace WallstopStudios.DxAudio.Editor
             if (_panning)
             {
                 _pan = _initialPan + _pointer - _down;
+                TranslateGraph();
+                _minimap.MoveViewport(GraphViewport());
+                evt.StopPropagation();
+                return;
             }
-            else if (0 <= _source)
+
+            if (0 <= _source)
             {
                 int target = HitPort(_pointer, output: false);
                 if (target != _target)
@@ -877,7 +904,7 @@ namespace WallstopStudios.DxAudio.Editor
             }
             else if (_boxing && 9f < delta.sqrMagnitude)
             {
-                Rect box = Box(_down, point);
+                Rect box = Box(_down - _pan, point - _pan);
                 int first = -1;
                 for (int index = 0; index < _positions.Length; ++index)
                 {
@@ -1242,6 +1269,7 @@ namespace WallstopStudios.DxAudio.Editor
 
         private int HitNode(Vector2 point)
         {
+            point -= _pan;
             for (int index = _positions.Length - 1; 0 <= index; index--)
             {
                 if (CardRect(index).Contains(point))
@@ -1255,6 +1283,7 @@ namespace WallstopStudios.DxAudio.Editor
 
         private int HitPort(Vector2 point, bool output)
         {
+            point -= _pan;
             for (int index = _positions.Length - 1; 0 <= index; index--)
             {
                 if ((output || _acceptsInput[index]) && (Port(index, output) - point).sqrMagnitude <= 121f)
@@ -1268,6 +1297,7 @@ namespace WallstopStudios.DxAudio.Editor
 
         private int HitEdge(Vector2 point)
         {
+            point -= _pan;
             int result = -1;
             float best = 64f;
             for (int index = 0; index < _links.Length; ++index)
@@ -1313,7 +1343,7 @@ namespace WallstopStudios.DxAudio.Editor
                 _minimap.SetColors(_accent, _wire, style.TryGetValue(TextColor, out Color outline) ? outline : _accent);
             }
 
-            MarkDirtyRepaint();
+            _graphLayer.MarkDirtyRepaint();
         }
 
         private void Draw(MeshGenerationContext context)
@@ -1334,7 +1364,7 @@ namespace WallstopStudios.DxAudio.Editor
 
             if (0 <= _source)
             {
-                Vector2 end = 0 <= _target ? Port(_target, output: false) : _pointer;
+                Vector2 end = 0 <= _target ? Port(_target, output: false) : _pointer - _pan;
                 Color candidate = 0 <= _target && !_validTarget ? _rejected : _accent;
                 DrawWire(context, Port(_source, output: true), end, candidate, 3f);
             }
@@ -1353,7 +1383,7 @@ namespace WallstopStudios.DxAudio.Editor
 
             if (_boxing)
             {
-                DrawRect(context, Box(_down, _pointer), _marquee);
+                DrawRect(context, Box(_down - _pan, _pointer - _pan), _marquee);
             }
         }
     }

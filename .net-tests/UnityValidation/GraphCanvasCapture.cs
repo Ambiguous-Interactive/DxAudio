@@ -16,6 +16,8 @@ namespace WallstopStudios.DxAudio.Validation
         private const int Height = 1080;
         private const int Frames = 300;
         private const BindingFlags InstanceMethods = BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic;
+        private static readonly Vector2 FirstPanPosition = new(493f, 232f);
+        private static readonly Vector2 SecondPanPosition = new(499f, 232f);
 
         public static void Run()
         {
@@ -74,9 +76,10 @@ namespace WallstopStudios.DxAudio.Validation
 
                 frame();
                 Action<Vector2> center = (Action<Vector2>)Required(canvas.GetType(), "CenterGraph", typeof(Vector2)).CreateDelegate(typeof(Action<Vector2>), canvas);
+                VerifyPan(canvas, center, repaint, render, redraw);
                 for (int index = 0; index < 60; ++index)
                 {
-                    center(new Vector2(493f + (index & 1) * 6f, 232f));
+                    center((index & 1) == 0 ? FirstPanPosition : SecondPanPosition);
                     Paint(canvas, repaint, render, redraw);
                 }
 
@@ -90,8 +93,7 @@ namespace WallstopStudios.DxAudio.Validation
                 Sample stationary = Measure(canvas, repaint, render, redraw, null);
                 Sample moving = Measure(canvas, repaint, render, redraw, center);
                 frame();
-                Paint(canvas, repaint, render, redraw);
-                WritePng(target, Path.Combine(output, "overview.png"));
+                WritePng(target, Path.Combine(output, "overview.png"), canvas, repaint, render, redraw);
 
                 MethodInfo openModule = windowType.GetMethod("OpenModule", InstanceMethods, null, new[] { typeof(DspGraphAsset) }, null);
                 if (openModule == null)
@@ -110,8 +112,7 @@ namespace WallstopStudios.DxAudio.Validation
                 }
 
                 Required(canvas.GetType(), "FrameSelection").Invoke(canvas, null);
-                Paint(canvas, repaint, render, redraw);
-                WritePng(target, Path.Combine(output, "module.png"));
+                WritePng(target, Path.Combine(output, "module.png"), canvas, repaint, render, redraw);
 
                 int moduleCount = 0;
                 foreach (DspGraphNode node in graph.Nodes)
@@ -170,6 +171,22 @@ namespace WallstopStudios.DxAudio.Validation
             render();
         }
 
+        private static void VerifyPan(VisualElement canvas, Action<Vector2> center, Action<Event> repaint, Action render, Event redraw)
+        {
+            VisualElement card = canvas.Q<VisualElement>(className: "dxaudio-graph-card") ?? throw new InvalidOperationException("The graph has no node card.");
+            Func<Vector2, int> hit = (Func<Vector2, int>)Required(canvas.GetType(), "HitNode", typeof(Vector2)).CreateDelegate(typeof(Func<Vector2, int>), canvas);
+            center(FirstPanPosition);
+            Paint(canvas, repaint, render, redraw);
+            Vector2 start = card.worldBound.center;
+            center(SecondPanPosition);
+            Paint(canvas, repaint, render, redraw);
+            Vector2 moved = card.worldBound.center;
+            if (start.x <= moved.x || !Mathf.Approximately(start.y, moved.y) || hit(canvas.WorldToLocal(moved)) != 0)
+            {
+                throw new InvalidOperationException("Panning did not move the node card and its hit area together.");
+            }
+        }
+
         private static Sample Measure(VisualElement canvas, Action<Event> repaint, Action render, Event redraw, Action<Vector2> center)
         {
             double[] milliseconds = new double[Frames];
@@ -177,7 +194,7 @@ namespace WallstopStudios.DxAudio.Validation
             for (int index = 0; index < Frames; ++index)
             {
                 long start = Stopwatch.GetTimestamp();
-                center?.Invoke(new Vector2(493f + (index & 1) * 6f, 232f));
+                center?.Invoke((index & 1) == 0 ? FirstPanPosition : SecondPanPosition);
                 Paint(canvas, repaint, render, redraw);
                 milliseconds[index] = (Stopwatch.GetTimestamp() - start) * (1000.0 / Stopwatch.Frequency);
             }
@@ -194,8 +211,11 @@ namespace WallstopStudios.DxAudio.Validation
             };
         }
 
-        private static void WritePng(RenderTexture target, string path)
+        private static void WritePng(RenderTexture target, string path, VisualElement canvas, Action<Event> repaint, Action render, Event redraw)
         {
+            RenderTexture.active = target;
+            GL.Clear(true, true, Color.clear);
+            Paint(canvas, repaint, render, redraw);
             RenderTexture.active = target;
             Texture2D readback = new(target.width, target.height, TextureFormat.RGB24, false);
             try
