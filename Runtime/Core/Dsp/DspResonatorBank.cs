@@ -166,6 +166,8 @@ namespace WallstopStudios.DxAudio
             set => _velocity = AudioMath.ClampFinite(value, 0f, 1f, DefaultVelocity);
         }
 
+        internal bool UsesCustomRatios => _useCustomRatios;
+
         private int _modeCount = DefaultModeCount;
         private float _baseFrequencyHz = DefaultBaseFrequencyHz;
         private DspResonatorRatioSet _ratioSet = DspResonatorRatioSet.Metal;

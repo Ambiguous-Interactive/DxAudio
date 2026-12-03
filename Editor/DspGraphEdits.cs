@@ -85,6 +85,67 @@ namespace WallstopStudios.DxAudio.Editor
             return TryAddNode(name, chain, position, -1, -1, out error);
         }
 
+        internal bool TryAddSource(string name, DspSourceAsset source, Vector2 position, out string error)
+        {
+            if (IsReadOnly())
+            {
+                error = "The graph is read-only.";
+                return false;
+            }
+
+            name = name?.Trim();
+            if (!CanName(name, -1, out error))
+            {
+                return false;
+            }
+
+            if (source == null)
+            {
+                error = "Source asset is missing.";
+                return false;
+            }
+
+            if (DspGraph.MaximumNodes <= _asset.NodeCount)
+            {
+                error = "The graph has reached its node or connection limit.";
+                return false;
+            }
+
+            if (HasReference(name))
+            {
+                error = "Repair the existing references to this name before adding the node.";
+                return false;
+            }
+
+            bool attachSubAsset = AssetDatabase.Contains(_asset) && !AssetDatabase.Contains(source);
+            if (attachSubAsset)
+            {
+                source.name = name;
+            }
+
+            return Commit(
+                "Add DSP Source Node",
+                serialized =>
+                {
+                    if (attachSubAsset)
+                    {
+                        AssetDatabase.AddObjectToAsset(source, _asset);
+                        Undo.RegisterCreatedObjectUndo(source, "Add DSP Source Node");
+                    }
+
+                    SerializedProperty nodes = serialized.FindProperty("_nodes");
+                    SerializedProperty node = Append(nodes);
+                    SetNode(node, name, null, null, position);
+                    node.FindPropertyRelative("_source").objectReferenceValue = source;
+                    if (nodes.arraySize == 1)
+                    {
+                        serialized.FindProperty("_outputNode").stringValue = name;
+                    }
+                },
+                out error
+            );
+        }
+
         internal string NextName(string basename)
         {
             basename = string.IsNullOrWhiteSpace(basename) ? "Node" : basename.Trim();
