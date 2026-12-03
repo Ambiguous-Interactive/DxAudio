@@ -37,71 +37,22 @@ namespace WallstopStudios.DxAudio
 
         public float NextFloat(float min, float max)
         {
-            if (!(min < max) || float.IsInfinity(min) || float.IsInfinity(max))
-            {
-                return min;
-            }
-
-            double span = (double)max - min;
-            double drawn = min + (span * NextDouble());
-            float value = (float)drawn;
-            if (max < value)
-            {
-                return max;
-            }
-
-            if (value < min)
-            {
-                return min;
-            }
-
-            return value;
+            return SfxRandomMath.NextFloat(this, min, max);
         }
 
         public bool NextBoolSparing(double probability)
         {
-            if (double.IsNaN(probability) || probability <= 0d)
-            {
-                return false;
-            }
-
-            if (1d <= probability)
-            {
-                return true;
-            }
-
-            return NextDouble() < probability;
+            return SfxRandomMath.NextBoolSparing(this, probability);
         }
 
         public double NextExponential(double rate)
         {
-            if (!(0d < rate))
-            {
-                return double.NaN;
-            }
-
-            return SfxRandomMath.ExponentialFromUniform(NextDouble(), rate);
+            return SfxRandomMath.NextExponential(this, rate);
         }
 
         public double NextGaussian(double mean, double standardDeviation)
         {
-            if (!(0d < standardDeviation) || double.IsInfinity(standardDeviation))
-            {
-                return mean;
-            }
-
-            if (!double.IsNaN(_spareGaussian))
-            {
-                double spare = _spareGaussian;
-                _spareGaussian = double.NaN;
-                return mean + (standardDeviation * spare);
-            }
-
-            double firstUniform = NextDouble();
-            double secondUniform = NextDouble();
-            SfxRandomMath.GaussianPairFromUniform(firstUniform, secondUniform, 0d, 1d, out double standard, out double spareNext);
-            _spareGaussian = spareNext;
-            return mean + (standardDeviation * standard);
+            return SfxRandomMath.NextGaussian(this, mean, standardDeviation, ref _spareGaussian);
         }
 
         public ISfxRandomStream Fork()

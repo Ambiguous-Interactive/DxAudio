@@ -8,6 +8,7 @@ All notable changes to this package are documented here. The format follows
 
 ### Added
 
+- Add an optional Unity Helpers adapter for DxAudio cue selection and reproducible random streams ([#232](https://github.com/Ambiguous-Interactive/DxAudio/issues/232)).
 - Add build-time and editor DSP WAV baking (`DspWavWriter`, `DspBakeHash`, `DspClipProcessor`, `DspAssetBaker`, and `DxAudioBakeBuildPreprocessor`) with hash-based skip detection and WebGL clip chain/graph parity ([#230](https://github.com/Ambiguous-Interactive/DxAudio/issues/230)).
 - Add live native DSP voices (`DspLiveVoice`, `NativeLiveAudioRingSink`, `DspLiveParameterChannel`, and `DspLiveGraphProducer`) streaming render-ahead blocks through `OnAudioFilterRead` with bounded latest-wins parameter control ([#228](https://github.com/Ambiguous-Interactive/DxAudio/issues/228)).
 - Add sample-accurate DSP clock, 16-step sequencer, pitch quantizer, kick/snare/hi-hat drum sources, tail-wrapped loop rendering, and graph loop-length validation ([#225](https://github.com/Ambiguous-Interactive/DxAudio/issues/225)).

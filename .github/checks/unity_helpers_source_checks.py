@@ -270,7 +270,8 @@ def run_language_fixtures(staged: Path) -> None:
 
 def run_source_checks(root: Path, modules: Path) -> list[str]:
     sys.dont_write_bytecode = True
-    sys.path.insert(0, str(modules))
+    sys.path[:0] = [str(modules), str(Path(__file__).resolve().parents[1] / "scripts")]
+    package_policy = importlib.import_module("package_check")
     sources = importlib.import_module("csharp_sources")
     assembly_definitions = importlib.import_module("lint_asmdef")
     comparisons = importlib.import_module("lint_comparison_direction")
@@ -286,7 +287,7 @@ def run_source_checks(root: Path, modules: Path) -> list[str]:
     files = sources.source_files(root, available_roots)
     if not files:
         raise ValueError("source checks found no C# inputs")
-    assembly_definitions.EXTERNAL_ASSEMBLIES |= {"wallstopstudios.dxmessaging"}
+    assembly_definitions.EXTERNAL_ASSEMBLIES |= {name.lower() for name in package_policy.OPTIONAL_ASSEMBLIES}
     assembly_definitions.SOURCE_ROOTS = tuple(name for name in available_roots if name != ".net-tests")
     if assembly_definitions.check(root) != 0:
         problems.append("upstream assembly definition validation failed")

@@ -2,7 +2,7 @@ name: Unity Tests
 
 # One workflow and one licensed job cover every editor that runs (#62). The job
 # matrix carries the supported editors; each leg runs the suite once per state of
-# the optional DxMessaging integration, so one job proves both. A pull request
+# the optional package integrations, so one job proves both. A pull request
 # and a push validate the newest editor; the nightly schedule and a manual
 # dispatch add the oldest one. The nightly editor is a column of this one
 # licensed job, not a second licensed lane, so the single "Unity CI Success"
@@ -194,7 +194,7 @@ jobs:
         shell: pwsh
         run: exit 1
 
-      - name: Run EditMode tests without the optional integration
+      - name: Run EditMode tests without optional integrations
         id: run_editmode_plain
         timeout-minutes: 45
         shell: pwsh
@@ -208,7 +208,7 @@ jobs:
           DXMESSAGING_VERSION: ""
         run: uv run --no-project scripts/unity/unity_validation.py run
 
-      - name: Run EditMode tests with the optional integration
+      - name: Run EditMode tests with optional integrations
         id: run_editmode_integration
         timeout-minutes: 45
         shell: pwsh
@@ -220,9 +220,9 @@ jobs:
           UNITY_PASSWORD: ${{ secrets.UNITY_PASSWORD }}
           UNITY_TEST_LABEL: integration
           DXMESSAGING_VERSION: "3.3.0"
-        run: uv run --no-project scripts/unity/unity_validation.py run
+        run: uv run --no-project scripts/unity/unity_validation.py run --with-unity-helpers
 
-      - name: Report the log tail without the optional integration
+      - name: Report the log tail without optional integrations
         if: ${{ failure() && steps.run_editmode_plain.outcome == 'failure' }}
         timeout-minutes: 2
         shell: pwsh
@@ -234,7 +234,7 @@ jobs:
           UNITY_PASSWORD: ${{ secrets.UNITY_PASSWORD }}
         run: uv run --no-project scripts/unity/unity_validation.py tail
 
-      - name: Report the log tail with the optional integration
+      - name: Report the log tail with optional integrations
         if: ${{ failure() && steps.run_editmode_integration.outcome == 'failure' }}
         timeout-minutes: 2
         shell: pwsh
@@ -246,7 +246,7 @@ jobs:
           UNITY_PASSWORD: ${{ secrets.UNITY_PASSWORD }}
         run: uv run --no-project scripts/unity/unity_validation.py tail
 
-      - name: Verify standalone player scripts with and without the optional integration
+      - name: Verify standalone player scripts with and without DxMessaging
         if: ${{ github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' }}
         timeout-minutes: 25
         shell: pwsh

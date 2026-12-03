@@ -38,24 +38,25 @@ namespace WallstopStudios.DxAudio.Tests.Editor
         [Test]
         public void AllExpectedAssembliesUseThePinnedAnalyzers()
         {
-            bool integration = !string.IsNullOrEmpty(Environment.GetEnvironmentVariable("DXMESSAGING_VERSION"));
-            (string Name, string Source)[] expected = integration
-                ? new[]
-                {
-                    ("WallstopStudios.DxAudio", "SfxPlayer.cs"),
-                    ("WallstopStudios.DxAudio.Editor", "DspChainAssetEditor.cs"),
-                    ("WallstopStudios.DxAudio.Tests.Editor", "PlayerTests.cs"),
-                    ("WallstopStudios.DxAudio.Samples.Validation", "BasicUsageDemo.cs"),
-                    ("WallstopStudios.DxAudio.Integration.DxMessaging", "SfxPlayerMessagingCore.cs"),
-                    ("WallstopStudios.DxAudio.Tests.Integration.DxMessaging", "SfxPlayerMessagingTests.cs"),
-                }
-                : new[]
-                {
-                    ("WallstopStudios.DxAudio", "SfxPlayer.cs"),
-                    ("WallstopStudios.DxAudio.Editor", "DspChainAssetEditor.cs"),
-                    ("WallstopStudios.DxAudio.Tests.Editor", "PlayerTests.cs"),
-                    ("WallstopStudios.DxAudio.Samples.Validation", "BasicUsageDemo.cs"),
-                };
+            List<(string Name, string Source)> expected = new()
+            {
+                ("WallstopStudios.DxAudio", "SfxPlayer.cs"),
+                ("WallstopStudios.DxAudio.Editor", "DspChainAssetEditor.cs"),
+                ("WallstopStudios.DxAudio.Tests.Editor", "PlayerTests.cs"),
+                ("WallstopStudios.DxAudio.Samples.Validation", "BasicUsageDemo.cs"),
+            };
+            if (!string.IsNullOrEmpty(Environment.GetEnvironmentVariable("DXMESSAGING_VERSION")))
+            {
+                expected.Add(("WallstopStudios.DxAudio.Integration.DxMessaging", "SfxPlayerMessagingCore.cs"));
+                expected.Add(("WallstopStudios.DxAudio.Tests.Integration.DxMessaging", "SfxPlayerMessagingTests.cs"));
+            }
+
+            if (!string.IsNullOrEmpty(Environment.GetEnvironmentVariable("DXAUDIO_WITH_UNITY_HELPERS")))
+            {
+                expected.Add(("WallstopStudios.DxAudio.Integration.UnityHelpers", "UnityHelpersRandomStream.cs"));
+                expected.Add(("WallstopStudios.DxAudio.Tests.Integration.UnityHelpers", "UnityHelpersRandomStreamTests.cs"));
+            }
+
             Assembly[] assemblies = CompilationPipeline.GetAssemblies();
             foreach ((string name, string source) in expected)
             {
