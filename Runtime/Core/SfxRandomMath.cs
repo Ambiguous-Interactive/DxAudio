@@ -51,5 +51,74 @@ namespace WallstopStudios.DxAudio
             firstDraw = mean + (standardDeviation * radius * Math.Cos(angle));
             secondDraw = mean + (standardDeviation * radius * Math.Sin(angle));
         }
+
+        internal static float NextFloat(ISfxRandom random, float min, float max)
+        {
+            if (!(min < max) || float.IsInfinity(min) || float.IsInfinity(max))
+            {
+                return min;
+            }
+
+            double span = (double)max - min;
+            double drawn = min + (span * random.NextDouble());
+            float value = (float)drawn;
+            if (max < value)
+            {
+                return max;
+            }
+
+            if (value < min)
+            {
+                return min;
+            }
+
+            return value;
+        }
+
+        internal static bool NextBoolSparing(ISfxRandom random, double probability)
+        {
+            if (double.IsNaN(probability) || probability <= 0d)
+            {
+                return false;
+            }
+
+            if (1d <= probability)
+            {
+                return true;
+            }
+
+            return random.NextDouble() < probability;
+        }
+
+        internal static double NextExponential(ISfxRandom random, double rate)
+        {
+            if (!(0d < rate))
+            {
+                return double.NaN;
+            }
+
+            return ExponentialFromUniform(random.NextDouble(), rate);
+        }
+
+        internal static double NextGaussian(ISfxRandom random, double mean, double standardDeviation, ref double spareGaussian)
+        {
+            if (!(0d < standardDeviation) || double.IsInfinity(standardDeviation))
+            {
+                return mean;
+            }
+
+            if (!double.IsNaN(spareGaussian))
+            {
+                double spare = spareGaussian;
+                spareGaussian = double.NaN;
+                return mean + (standardDeviation * spare);
+            }
+
+            double firstUniform = random.NextDouble();
+            double secondUniform = random.NextDouble();
+            GaussianPairFromUniform(firstUniform, secondUniform, 0d, 1d, out double standard, out double spareNext);
+            spareGaussian = spareNext;
+            return mean + (standardDeviation * standard);
+        }
     }
 }

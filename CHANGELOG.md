@@ -8,6 +8,10 @@ All notable changes to this package are documented here. The format follows
 
 ### Added
 
+- Add an optional Unity Helpers adapter for DxAudio cue selection and reproducible random streams ([#232](https://github.com/Ambiguous-Interactive/DxAudio/issues/232)).
+- Add build-time and editor DSP WAV baking (`DspWavWriter`, `DspBakeHash`, `DspClipProcessor`, `DspAssetBaker`, and `DxAudioBakeBuildPreprocessor`) with hash-based skip detection and WebGL clip chain/graph parity ([#230](https://github.com/Ambiguous-Interactive/DxAudio/issues/230)).
+- Add live native DSP voices (`DspLiveVoice`, `NativeLiveAudioRingSink`, `DspLiveParameterChannel`, and `DspLiveGraphProducer`) streaming render-ahead blocks through `OnAudioFilterRead` with bounded latest-wins parameter control ([#228](https://github.com/Ambiguous-Interactive/DxAudio/issues/228)).
+- Add sample-accurate DSP clock, 16-step sequencer, pitch quantizer, kick/snare/hi-hat drum sources, tail-wrapped loop rendering, and graph loop-length validation ([#225](https://github.com/Ambiguous-Interactive/DxAudio/issues/225)).
 - Add DSP vibes (`DspVibeAsset`, `DspVibeGenerator`, and lofi, atmospheric, and dark factory vibes) for constrained knob randomization with acoustic quality gates and quality-diversity selection ([#222](https://github.com/Ambiguous-Interactive/DxAudio/issues/222)).
 - Add reusable DSP graph modules with exposed knobs, per-instance overrides, cycle- and depth-checked flattening, and measured 64-node / 128-edge graph budgets ([#220](https://github.com/Ambiguous-Interactive/DxAudio/issues/220)).
 - Add parameter descriptors, port-kind-validated modulation sockets, and drift, LFO, sample-and-hold, chance, and softmax pick control sources for DSP graphs ([#218](https://github.com/Ambiguous-Interactive/DxAudio/issues/218)).

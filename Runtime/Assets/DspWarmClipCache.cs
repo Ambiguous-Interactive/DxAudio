@@ -91,6 +91,7 @@ namespace WallstopStudios.DxAudio
             }
 
             version.Add(UnityEditor.EditorUtility.GetDirtyCount(graph));
+            version.Add(graph.LoopLength);
 
             IReadOnlyList<DspExposedKnob> exposedKnobs = graph.ExposedKnobs;
             int exposedCount = exposedKnobs.Count;

@@ -8,8 +8,8 @@
 This is the typed-Python replacement for the Windows-only validation
 scripts (issue #120). It creates a minimal Unity project that references a
 staged package, runs the EditMode suite, and validates the exact result
-shape. The optional DxMessaging integration is a second state of the same
-job, selected with ``--dxmessaging-version`` and kept apart by ``--label``.
+shape. The optional integrations are enabled with ``--dxmessaging-version``
+and ``--with-unity-helpers`` and kept apart by ``--label``.
 
 The ``tail`` command prints a redacted log tail and the failed NUnit cases
 for a run. It is safe to call from a ``failure()`` step, which a regular
@@ -548,6 +548,43 @@ def _manifest_dependencies(dxmessaging_version: str) -> dict[str, object]:
     return manifest
 
 
+def _stage_unity_helpers(project_path: Path, staged_package: Path) -> dict[str, str]:
+    inventory = Path(__file__).resolve().parents[2] / ".github/checks/unity-helpers-inventory.json"
+    revision = json.loads(inventory.read_text(encoding="utf-8"))["revision"]
+    helper_path = project_path / "UnityHelpers"
+    helper_path.mkdir()
+    commands = (
+        ("init", "--quiet"),
+        (
+            "fetch",
+            "--quiet",
+            "--depth=1",
+            "https://github.com/Ambiguous-Interactive/unity-helpers.git",
+            revision,
+        ),
+        ("-c", "core.longpaths=true", "checkout", "--quiet", "--detach", "FETCH_HEAD"),
+    )
+    for arguments in commands:
+        subprocess.run(("git", *arguments), cwd=helper_path, check=True, timeout=180)  # noqa: S603, S607 - fixed Git operations and inventory pin.
+
+    # Keep a single copy of the diagnostic analyzer in assemblies that reference both packages.
+    analyzer = helper_path / "Runtime/Analyzers/WallstopStudios.UnityHelpers.Analyzers.dll"
+    pinned = staged_package / "Runtime" / analyzer.name
+    if analyzer.read_bytes() != pinned.read_bytes():
+        raise ValidationFailure(
+            "The staged Unity Helpers analyzer does not match the DxAudio analyzer."
+        )
+    analyzer.unlink()
+    analyzer.with_name(analyzer.name + ".meta").unlink()
+
+    upstream_manifest = helper_path / ".github/unity-test-project-modules.json"
+    modules = cast(
+        "dict[str, str]",
+        json.loads(upstream_manifest.read_text(encoding="utf-8"))["modules"],
+    )
+    return {**modules, "com.wallstop-studios.unity-helpers": "file:../UnityHelpers"}
+
+
 def _check_receipt(
     log_path: Path, receipt: str, import_smoke: bool, receipt_kind: str = "player script"
 ) -> None:
@@ -588,9 +625,28 @@ def _validate_webgl_build(build_path: Path) -> None:
         print(f"  | {path.name}: {path.stat().st_size} byte(s)", flush=True)
 
 
+def check_integration_results(root: ET.Element, integration: str, enabled: bool) -> None:
+    name = f"WallstopStudios.DxAudio.Tests.Integration.{integration}"
+    suites = [
+        suite
+        for suite in root.findall(".//test-suite")
+        if suite.get("type") == "Assembly" and suite.get("name") in (name, name + ".dll")
+    ]
+    error = f"The EditMode results do not match the expected {integration} test state."
+    if len(suites) != int(enabled):
+        raise ValidationFailure(error)
+    if enabled:
+        suite = suites[0]
+        reported = suite.get("passed", "")
+        actual = sum(1 for case in suite.findall(".//test-case") if case.get("result") == "Passed")
+        if COUNT_PATTERN.fullmatch(reported) is None or actual <= 0 or int(reported) != actual:
+            raise ValidationFailure(f"{error} The suite must account for its passing test cases.")
+
+
 def _validate_results(
     results_path: Path,
     dxmessaging_version: str,
+    with_unity_helpers: bool,
     docs_path: Path,
     project_path: Path,
     run_label: str,
@@ -608,30 +664,8 @@ def _validate_results(
         ]
         if len(evidence) != 1 or evidence[0].get("result") != "Passed":
             raise ValidationFailure(f"Unity did not report a passing {test} control.")
-    integration_suites = [
-        suite
-        for suite in root.findall(".//test-suite")
-        if suite.get("type") == "Assembly"
-        and suite.get("name")
-        in (
-            "WallstopStudios.DxAudio.Tests.Integration.DxMessaging.dll",
-            "WallstopStudios.DxAudio.Tests.Integration.DxMessaging",
-        )
-    ]
-    expect_integration = bool(dxmessaging_version)
-    if len(integration_suites) != int(expect_integration):
-        raise ValidationFailure(
-            "The EditMode results do not match the expected DxMessaging test state."
-        )
-    if expect_integration:
-        suite = integration_suites[0]
-        reported = suite.get("passed", "")
-        actual = sum(1 for case in suite.findall(".//test-case") if case.get("result") == "Passed")
-        if COUNT_PATTERN.fullmatch(reported) is None or actual <= 0 or int(reported) != actual:
-            raise ValidationFailure(
-                "The EditMode results do not match the expected DxMessaging test state. "
-                "The suite must account for its passing test cases."
-            )
+    check_integration_results(root, "DxMessaging", bool(dxmessaging_version))
+    check_integration_results(root, "UnityHelpers", with_unity_helpers)
     assembly_path = docs_path / "DocSnippets.asmdef"
     try:
         definition = json.loads(assembly_path.read_text(encoding="utf-8"))
@@ -804,6 +838,8 @@ def run(options: argparse.Namespace) -> int:
     manifest = _manifest_dependencies(options.dxmessaging_version)
     player_smoke = options.archive_smoke or options.integration_player_smoke
     import_smoke = bool(options.unity_import_archive)
+    if options.with_unity_helpers and (player_smoke or import_smoke or webgl_mode):
+        raise ValidationFailure("Unity Helpers validation requires EditMode.")
     if webgl_mode and (player_smoke or import_smoke or options.dxmessaging_version):
         raise ValidationFailure(
             "The WebGL build runs on its own: pass --webgl-build without the archive, "
@@ -855,6 +891,9 @@ def run(options: argparse.Namespace) -> int:
         if not isinstance(dependencies, dict):
             raise ValidationFailure("The package manifest has no dependency table.")
         dependencies["com.wallstop-studios.dxaudio"] = "file:../DxAudio"
+        if options.with_unity_helpers:
+            for package, version in _stage_unity_helpers(project_path, staged_package).items():
+                dependencies[package] = version
         dependencies["com.unity.test-framework"] = (
             "1.1.33" if unity_version.startswith("2021.") else "1.4.6"
         )
@@ -905,6 +944,7 @@ def run(options: argparse.Namespace) -> int:
         command = [str(editor_path), *unity_args]
     environment = dict(os.environ)
     environment["DXMESSAGING_VERSION"] = options.dxmessaging_version
+    environment["DXAUDIO_WITH_UNITY_HELPERS"] = "1" if options.with_unity_helpers else ""
     if options.unity_import_archive:
         environment["DXAUDIO_UNITYPACKAGE"] = options.unity_import_archive
     if webgl_mode:
@@ -995,6 +1035,7 @@ def run(options: argparse.Namespace) -> int:
         _validate_results(
             results_path,
             options.dxmessaging_version,
+            options.with_unity_helpers,
             assets_path / "DocSnippets",
             project_path,
             run_label,
@@ -1085,6 +1126,7 @@ def build_parser() -> argparse.ArgumentParser:
     run_parser.add_argument(
         "--dxmessaging-version", default=os.environ.get("DXMESSAGING_VERSION", "")
     )
+    run_parser.add_argument("--with-unity-helpers", action="store_true")
     run_parser.add_argument("--label", default=os.environ.get("UNITY_TEST_LABEL", ""))
     run_parser.add_argument(
         "--consumer-archive", default=os.environ.get("DXAUDIO_CONSUMER_ARCHIVE", "")

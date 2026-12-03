@@ -18,6 +18,21 @@ namespace WallstopStudios.DxAudio
         /// <summary>The name of the node the signal enters.</summary>
         public string To => _to;
 
+        /// <summary>Whether this edge carries a control modulation signal rather than audio.</summary>
+        public bool IsModulation => _isModulation;
+
+        /// <summary>Target parameter key for a control modulation edge, or empty for an audio edge.</summary>
+        public string ParameterKey => _parameterKey ?? string.Empty;
+
+        /// <summary>Multiplier applied to the control signal before adding <see cref="Offset"/>.</summary>
+        public float Attenuator => _attenuator;
+
+        /// <summary>Offset added to the scaled control signal.</summary>
+        public float Offset => _offset;
+
+        /// <summary>Zero-based chain effect index for a modulation target, or -1 to resolve automatically.</summary>
+        public int TargetEffectIndex => _targetEffectIndex;
+
         [SerializeField]
         [Tooltip("The node the signal leaves. Its name must match a node in this graph.")]
         private string _from;
@@ -26,16 +41,53 @@ namespace WallstopStudios.DxAudio
         [Tooltip("The node the signal enters. Its name must match a node in this graph, and it runs after the node it left.")]
         private string _to;
 
+        [SerializeField]
+        [Tooltip("When enabled, routes a control-rate source into a parameter socket instead of summing audio.")]
+        private bool _isModulation;
+
+        [SerializeField]
+        [Tooltip("Target parameter key when IsModulation is enabled.")]
+        private string _parameterKey;
+
+        [SerializeField]
+        [Tooltip("Multiplier applied to the control signal when IsModulation is enabled.")]
+        private float _attenuator = 1f;
+
+        [SerializeField]
+        [Tooltip("Offset added to the scaled control signal when IsModulation is enabled.")]
+        private float _offset;
+
+        [SerializeField]
+        [Tooltip("Optional zero-based effect index inside a chain target, or -1 to resolve automatically.")]
+        private int _targetEffectIndex = -1;
+
         public DspGraphEdge()
         {
             _from = string.Empty;
             _to = string.Empty;
+            _parameterKey = string.Empty;
         }
 
         public DspGraphEdge(string from, string to)
         {
             _from = from ?? string.Empty;
             _to = to ?? string.Empty;
+            _parameterKey = string.Empty;
+        }
+
+        /// <summary>Creates a control modulation edge targeting <paramref name="parameterKey"/> on <paramref name="to"/>.</summary>
+        public static DspGraphEdge ForModulation(string from, string to, string parameterKey, float attenuator = 1f, float offset = 0f, int targetEffectIndex = -1)
+        {
+            return new DspGraphEdge
+            {
+                _from = from ?? string.Empty,
+                _to = to ?? string.Empty,
+                _isModulation = true,
+                _parameterKey = parameterKey ?? string.Empty,
+                _attenuator = attenuator,
+                _offset = offset,
+                _targetEffectIndex = targetEffectIndex,
+            };
         }
     }
 }

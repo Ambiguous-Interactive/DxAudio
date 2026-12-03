@@ -79,6 +79,29 @@ class PackagePolicyTests(unittest.TestCase):
             errors = dependency_problems({"dependencies": {}}, root)
             self.assertTrue(any("test-only assembly Optional" in error for error in errors))
 
+    def test_each_optional_package_requires_its_own_guard(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            runtime = root / "Runtime"
+            runtime.mkdir()
+            adapter = {
+                "name": "Adapter",
+                "overrideReferences": True,
+                "references": ["WallstopStudios.UnityHelpers"],
+                "defineConstraints": ["WALLSTOP_UNITY_HELPERS_PRESENT"],
+                "versionDefines": [{
+                    "name": "com.wallstop-studios.unity-helpers",
+                    "define": "WALLSTOP_UNITY_HELPERS_PRESENT",
+                    "expression": "",
+                }],
+            }
+            path = runtime / "Adapter.asmdef"
+            path.write_text(json.dumps(adapter), encoding="utf-8")
+            self.assertEqual([], dependency_problems({"dependencies": {}}, root))
+            adapter["versionDefines"][0]["name"] = "com.wallstop-studios.dxmessaging"
+            path.write_text(json.dumps(adapter), encoding="utf-8")
+            self.assertTrue(any("without a supported guard" in error for error in dependency_problems({"dependencies": {}}, root)))
+
     def test_archive_contains_every_imported_assembly(self):
         self.assertTrue(any("Runtime/WallstopStudios.DxAudio.asmdef" in error for error in payload_problems(set())))
 

@@ -6,7 +6,7 @@ npm never takes a version back, so everything a bad release could ship is checke
 - the tarball holds the package only, not CI, the .NET test harness or editor settings;
 - every asset and folder in it has its .meta, and every .meta its asset (a package installed from a
   registry is read-only, so Unity ignores an asset without one);
-- every assembly an asmdef references is either local, supplied by Unity for tests, or guarded by the optional DxMessaging package.
+- every assembly an asmdef references is either local, supplied by Unity for tests, or guarded by a supported optional package.
   The runtime dependency map is empty;
 - with --tag, the tag names package.json's version and CHANGELOG.md has a section for it.
 
@@ -41,9 +41,10 @@ ROOT_FILES = ("package.json", "README.md", "CHANGELOG.md", "LICENSE.md")
 NUMERIC_IDENTIFIER = r"(?:0|[1-9][0-9]*)"
 PRERELEASE_IDENTIFIER = rf"(?:{NUMERIC_IDENTIFIER}|[0-9a-z-]*[a-z-][0-9a-z-]*)"
 TAG = re.compile(rf"v{NUMERIC_IDENTIFIER}\.{NUMERIC_IDENTIFIER}\.{NUMERIC_IDENTIFIER}(?:-{PRERELEASE_IDENTIFIER}(?:\.{PRERELEASE_IDENTIFIER})*)?")
-DXMESSAGING = "com.wallstop-studios.dxmessaging"
-DXMESSAGING_ASSEMBLY = "WallstopStudios.DxMessaging"
-DXMESSAGING_DEFINE = "DXMESSAGING_PRESENT"
+OPTIONAL_ASSEMBLIES = {
+    "WallstopStudios.DxMessaging": ("com.wallstop-studios.dxmessaging", "DXMESSAGING_PRESENT"),
+    "WallstopStudios.UnityHelpers": ("com.wallstop-studios.unity-helpers", "WALLSTOP_UNITY_HELPERS_PRESENT"),
+}
 TOOLING_SUFFIXES = frozenset({
     ".rsp", ".ruleset", ".editorconfig", ".globalconfig", ".dll", ".exe", ".pdb",
     ".so", ".dylib", ".bundle", ".a", ".aar", ".jar", ".nupkg",
@@ -181,9 +182,14 @@ def payload_problems(paths: set[str], root: Path = ROOT) -> list[str]:
     return problems
 
 
-def dxmessaging_guarded(asmdef: dict) -> bool:
-    producers = [entry["name"] for entry in asmdef.get("versionDefines", []) if entry["define"] == DXMESSAGING_DEFINE]
-    return producers == [DXMESSAGING] and DXMESSAGING_DEFINE in asmdef.get("defineConstraints", [])
+def optional_guards(asmdef: dict) -> set[str]:
+    constraints = asmdef.get("defineConstraints", [])
+    return {
+        assembly
+        for assembly, (package, symbol) in OPTIONAL_ASSEMBLIES.items()
+        if symbol in constraints
+        and [entry["name"] for entry in asmdef.get("versionDefines", []) if entry["define"] == symbol] == [package]
+    }
 
 
 def dependency_problems(manifest: dict, root: Path = ROOT) -> list[str]:
@@ -209,25 +215,26 @@ def dependency_problems(manifest: dict, root: Path = ROOT) -> list[str]:
     paths = assembly_paths(root, "*.asmdef")
     asmdefs = {path: json.loads(path.read_text(encoding="utf-8")) for path in paths}
     own = {asmdef["name"]: asmdef for asmdef in asmdefs.values()}
+    guards = {name: optional_guards(asmdef) for name, asmdef in own.items()}
     if len(own) != len(asmdefs):
         problems.append("assembly names must be unique")
     for path, asmdef in asmdefs.items():
         where = path.relative_to(root).as_posix()
         constraints = set(asmdef.get("defineConstraints", []))
         is_test = "UNITY_INCLUDE_TESTS" in constraints
-        guarded = dxmessaging_guarded(asmdef)
+        guarded = guards[asmdef["name"]]
         for reference in asmdef.get("references", []):
             if reference in own:
                 target = own[reference]
-                if dxmessaging_guarded(target) and not guarded:
-                    problems.append(f"{where} references optional assembly {reference} without its DxMessaging guard")
+                if not guards[reference] <= guarded:
+                    problems.append(f"{where} references optional assembly {reference} without its package guard")
                 if "UNITY_INCLUDE_TESTS" in target.get("defineConstraints", []) and not is_test:
                     problems.append(f"{where} references test-only assembly {reference}")
                 if target.get("includePlatforms") == ["Editor"] and asmdef.get("includePlatforms") != ["Editor"]:
                     problems.append(f"{where} references Editor-only assembly {reference}")
             elif is_test and reference in TEST_ASSEMBLIES:
                 continue
-            elif reference != DXMESSAGING_ASSEMBLY or not guarded:
+            elif reference not in guarded:
                 problems.append(f"{where} references external assembly {reference} without a supported guard")
         if asmdef.get("allowUnsafeCode", False):
             problems.append(f"{where} enables unsafe code")

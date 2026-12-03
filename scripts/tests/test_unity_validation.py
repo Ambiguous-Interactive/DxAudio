@@ -104,6 +104,26 @@ class NUnitValidationTests(unittest.TestCase):
         root = validation.parse_nunit_result_from_text(_nunit())
         assert validation.assert_passing_nunit_result(root) == 2
 
+    def test_optional_suite_must_match_the_dependency_state(self) -> None:
+        root = validation.parse_nunit_result_from_text(_nunit())
+        validation.check_integration_results(root, "UnityHelpers", False)
+        _expect_validation_failure(
+            lambda: validation.check_integration_results(root, "UnityHelpers", True)
+        )
+
+        suite = '<test-suite type="Assembly" name="WallstopStudios.DxAudio.Tests.Integration.UnityHelpers.dll" passed="1">{}</test-suite>'
+        empty = validation.parse_nunit_result_from_text(_nunit(suites=suite.format("")))
+        _expect_validation_failure(
+            lambda: validation.check_integration_results(empty, "UnityHelpers", True)
+        )
+
+        case = '<test-case fullname="Adapter.ReplaysDraws" result="Passed" duration="1.000"/>'
+        present = validation.parse_nunit_result_from_text(_nunit(suites=suite.format(case)))
+        validation.check_integration_results(present, "UnityHelpers", True)
+        _expect_validation_failure(
+            lambda: validation.check_integration_results(present, "UnityHelpers", False)
+        )
+
     def test_rejects_an_unaccounted_case(self) -> None:
         root = validation.parse_nunit_result_from_text(_nunit(passed=1, total=2))
         _expect_validation_failure(lambda: validation.assert_passing_nunit_result(root))

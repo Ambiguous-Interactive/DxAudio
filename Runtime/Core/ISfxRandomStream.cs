@@ -45,8 +45,8 @@ namespace WallstopStudios.DxAudio
         RandomStreamState Capture();
 
         /// <summary>
-        /// Restores a captured position, so the same future draws come out again. A hand-built all-zero state is
-        /// refused and nothing changes, matching the struct's refusal.
+        /// Restores a compatible position so callers can replay future draws. Native streams ignore an all-zero state.
+        /// An adapter can require a checkpoint from the same generator type.
         /// </summary>
         void Restore(in RandomStreamState state);
     }

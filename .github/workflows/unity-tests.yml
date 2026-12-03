@@ -2,7 +2,7 @@ name: Unity Tests
 
 # One workflow and one licensed job cover every editor that runs (#62). The job
 # matrix carries the supported editors; each leg runs the suite once per state of
-# the optional DxMessaging integration, so one job proves both. A pull request
+# the optional package integrations, so one job proves both. A pull request
 # and a push validate the newest editor; the nightly schedule and a manual
 # dispatch add the oldest one. The nightly editor is a column of this one
 # licensed job, not a second licensed lane, so the single "Unity CI Success"
@@ -220,7 +220,7 @@ jobs:
           UNITY_PASSWORD: ${{ secrets.UNITY_PASSWORD }}
           UNITY_TEST_LABEL: integration
           DXMESSAGING_VERSION: "3.3.0"
-        run: uv run --no-project scripts/unity/unity_validation.py run
+        run: uv run --no-project scripts/unity/unity_validation.py run --with-unity-helpers
 
       - name: Report the log tail without the optional integration
         if: ${{ failure() && steps.run_editmode_plain.outcome == 'failure' }}
