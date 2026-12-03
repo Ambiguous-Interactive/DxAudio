@@ -54,6 +54,32 @@ namespace WallstopStudios.DxAudio.Tests
         }
 
         [Test]
+        public void LocalParametersRetainTheirValueUnderAModuleInstance()
+        {
+            DspModuleDefinition voice = CreateVoiceModule("Voice", 220f, 1_400f);
+            voice.InitialParameters = new[] { ("osc", "frequencyHz", 330f) };
+            DspModuleDefinition root = new(
+                "Root",
+                new[] { DspModuleNodeDefinition.ForModule("voice", voice, new[] { new DspKnobValue("pitch", 440f) }) },
+                null,
+                string.Empty,
+                "voice"
+            );
+
+            Assert.That(DspModuleFlattener.TryFlatten(root, out DspGraph graph, out DspModuleFlattenResult result), Is.True);
+            Assert.That(result.TryResolvePath("voice/osc", out int index), Is.True);
+            Assert.That(graph.TryGetSource(index, out DspSource source), Is.True);
+            Assert.That(source.TryGetParameter("frequencyHz", out float overridden), Is.True);
+            Assert.That(overridden, Is.EqualTo(440f));
+
+            Assert.That(DspModuleFlattener.TryFlatten(voice, out graph, out result), Is.True);
+            Assert.That(result.TryResolvePath("osc", out index), Is.True);
+            Assert.That(graph.TryGetSource(index, out source), Is.True);
+            Assert.That(source.TryGetParameter("frequencyHz", out float local), Is.True);
+            Assert.That(local, Is.EqualTo(330f));
+        }
+
+        [Test]
         public void ModuleRendersBitIdenticallyToPastedContents()
         {
             DspModuleDefinition voice = CreateVoiceModule("Voice", 220f, 1_400f);

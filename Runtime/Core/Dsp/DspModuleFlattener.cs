@@ -437,6 +437,7 @@ namespace WallstopStudios.DxAudio
                 }
             }
 
+            ApplyInitialParameters(module, pathPrefix, startNodeIndex, endNodeIndex, context);
             ValidateExposedKnobs(module, pathPrefix, startNodeIndex, endNodeIndex, context);
 
             return new ExpandedModule(resolvedInput, resolvedOutput, hasAnySources, startNodeIndex, endNodeIndex);
@@ -468,6 +469,27 @@ namespace WallstopStudios.DxAudio
 
             placed = index;
             return true;
+        }
+
+        private static void ApplyInitialParameters(DspModuleDefinition module, string pathPrefix, int start, int end, FlattenContext context)
+        {
+            foreach ((string relativePath, string key, float value) in module.InitialParameters)
+            {
+                string path = string.IsNullOrEmpty(pathPrefix) ? relativePath ?? string.Empty : $"{pathPrefix}/{relativePath}";
+                if (IsUnderBypassedModule(context.BypassedModulePrefixes, path))
+                {
+                    continue;
+                }
+
+                if (!context.PathToNode.TryGetValue(path, out int index) || index < start || end <= index)
+                {
+                    context.Report(-1, -1, $"Initial parameter \"{key}\" targets missing node \"{path}\".");
+                }
+                else if (!context.BypassedFlatNodes.Contains(index) && (string.IsNullOrWhiteSpace(key) || !TryApplyParameter(context.Built, index, key, value)))
+                {
+                    context.Report(-1, -1, $"Could not set initial parameter \"{key}\" on \"{path}\" to {value}.");
+                }
+            }
         }
 
         private static void ValidateExposedKnobs(DspModuleDefinition module, string pathPrefix, int startNodeIndex, int endNodeIndex, FlattenContext context)

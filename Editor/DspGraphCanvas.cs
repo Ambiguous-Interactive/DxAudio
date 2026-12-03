@@ -3,13 +3,20 @@ namespace WallstopStudios.DxAudio.Editor
     using System;
     using System.Collections.Generic;
     using UnityEditor;
+    using UnityEditor.UIElements;
     using UnityEngine;
     using UnityEngine.UIElements;
 
     internal sealed class DspGraphCanvas : VisualElement
     {
+        internal const float VerticalSpacing = 36f;
         private const float NodeWidth = 170f;
         private const float NodeHeight = 68f;
+        private const float KnobRowHeight = 28f;
+        private const float ModuleControlsPadding = 20f;
+        private const string KnobsClass = "dxaudio-graph-knobs";
+        private const string KnobRowClass = "dxaudio-graph-knob-row";
+        private const string ProblemBadgeName = "DxAudioGraphProblemBadge";
         private const float MinimumZoom = 0.12f;
         private const float MaximumZoom = 1.8f;
         private const int WireSegments = 20;
@@ -24,8 +31,10 @@ namespace WallstopStudios.DxAudio.Editor
         private readonly Action<int> _selectNode;
         private readonly Action<int> _selectEdge;
         private readonly Action<string> _report;
+        private readonly Action<DspGraphAsset> _openModule;
         private readonly DspGraphMinimap _minimap;
         private readonly HashSet<int> _selection = new();
+        private readonly VisualElement _graphLayer = new() { pickingMode = PickingMode.Ignore, usageHints = UsageHints.GroupTransform };
         private readonly VisualElement _levelLabels = new() { pickingMode = PickingMode.Ignore };
         private readonly VisualElement _cards = new() { pickingMode = PickingMode.Ignore };
         private readonly Label _empty = new("Right-click or choose Add Node to start a signal path.") { pickingMode = PickingMode.Ignore };
@@ -37,6 +46,8 @@ namespace WallstopStudios.DxAudio.Editor
         private bool _colorsResolved;
         private readonly string _viewKey;
         private Vector2[] _positions = Array.Empty<Vector2>();
+        private float[] _nodeHeights = Array.Empty<float>();
+        private bool[] _acceptsInput = Array.Empty<bool>();
         private (int from, int to)[] _links = Array.Empty<(int, int)>();
         private DspGraphNodeMeter[] _nodeMeters = Array.Empty<DspGraphNodeMeter>();
         private (Label Label, string From, int Decibels, string Status)[] _edgeMeters = Array.Empty<(Label, string, int, string)>();
@@ -58,7 +69,15 @@ namespace WallstopStudios.DxAudio.Editor
         private Vector2 _initialPan;
         private VisualElement _picker;
 
-        internal DspGraphCanvas(DspGraphAsset asset, DspGraphEdits edits, DspAuditionPanel audition, Action<int> selectNode, Action<int> selectEdge, Action<string> report)
+        internal DspGraphCanvas(
+            DspGraphAsset asset,
+            DspGraphEdits edits,
+            DspAuditionPanel audition,
+            Action<int> selectNode,
+            Action<int> selectEdge,
+            Action<string> report,
+            Action<DspGraphAsset> openModule
+        )
         {
             _asset = asset;
             _edits = edits;
@@ -66,13 +85,16 @@ namespace WallstopStudios.DxAudio.Editor
             _selectNode = selectNode;
             _selectEdge = selectEdge;
             _report = report;
+            _openModule = openModule;
             DxAudioEditorTheme.Apply(this);
             AddToClassList("dxaudio-graph");
             RegisterCallback<CustomStyleResolvedEvent>(ResolveColors);
             focusable = true;
-            tooltip = "Middle-drag to pan. Scroll to zoom. Right-click to add a node or insert on a wire.";
-            string guid = AssetDatabase.AssetPathToGUID(AssetDatabase.GetAssetPath(asset));
-            _viewKey = string.IsNullOrEmpty(guid) ? null : "DxAudio.GraphView." + guid;
+            tooltip = "Middle-drag to pan. Scroll to zoom. Drag a graph here to add a module. Right-click for commands.";
+            if (AssetDatabase.TryGetGUIDAndLocalFileIdentifier(asset, out string guid, out long localId))
+            {
+                _viewKey = AssetDatabase.IsMainAsset(asset) ? $"DxAudio.GraphView.{guid}" : $"DxAudio.GraphView.{guid}.{localId}";
+            }
             Vector3 view = _viewKey == null ? Vector3.zero : SessionState.GetVector3(_viewKey, Vector3.zero);
             if (0f < view.z)
             {
@@ -84,8 +106,11 @@ namespace WallstopStudios.DxAudio.Editor
                 RegisterCallback<GeometryChangedEvent>(FrameOnOpen);
             }
 
-            Add(_levelLabels);
-            Add(_cards);
+            _graphLayer.StretchToParentSize();
+            _graphLayer.generateVisualContent += Draw;
+            _graphLayer.Add(_levelLabels);
+            _graphLayer.Add(_cards);
+            Add(_graphLayer);
             _empty.AddToClassList("dxaudio-graph-empty");
             _empty.AddToClassList("dxaudio-graph-text");
             Add(_empty);
@@ -96,15 +121,36 @@ namespace WallstopStudios.DxAudio.Editor
             _minimap = new DspGraphMinimap(GraphCardRect, CenterGraph);
             Add(_minimap);
             RegisterCallback<GeometryChangedEvent>(_ => RefreshMinimap());
-            generateVisualContent += Draw;
             RegisterCallback<PointerDownEvent>(PointerDown);
             RegisterCallback<PointerMoveEvent>(PointerMove);
             RegisterCallback<PointerUpEvent>(PointerUp);
             RegisterCallback<PointerCaptureOutEvent>(_ => CancelGesture());
             RegisterCallback<WheelEvent>(Zoom);
             RegisterCallback<KeyDownEvent>(KeyDown);
+            RegisterCallback<DragUpdatedEvent>(DragUpdated);
+            RegisterCallback<DragPerformEvent>(DragPerformed);
             Refresh();
             schedule.Execute(UpdateMeters).Every(50);
+        }
+
+        internal static float CardHeight(DspGraphNode node)
+        {
+            DspGraphAsset module = node?.Module;
+            if (module == null)
+            {
+                return NodeHeight;
+            }
+
+            int rows = module.ExposedKnobs.Count;
+            foreach (DspKnobValue saved in node.KnobValues)
+            {
+                if (!DspGraphEdits.TryFindExposedKnob(module, saved.Knob, out _))
+                {
+                    ++rows;
+                }
+            }
+
+            return NodeHeight + (0 < rows ? ModuleControlsPadding + KnobRowHeight * rows : 0f);
         }
 
         internal static void WriteRect(MeshWriteData mesh, Rect rect, Color color, ushort first)
@@ -165,7 +211,7 @@ namespace WallstopStudios.DxAudio.Editor
 
         private static VisualElement MakeCard(string title, string subtitle, string ports)
         {
-            VisualElement card = new() { tooltip = $"{title}\n{subtitle}\n{ports}" };
+            VisualElement card = new() { tooltip = $"{title}\n{subtitle}\n{ports}", usageHints = UsageHints.DynamicTransform };
             card.AddToClassList("dxaudio-graph-card");
             foreach (string text in new[] { title, subtitle, ports })
             {
@@ -178,8 +224,27 @@ namespace WallstopStudios.DxAudio.Editor
             return card;
         }
 
+        private static DspGraphAsset DraggedModule()
+        {
+            UnityEngine.Object[] items = DragAndDrop.objectReferences;
+            return items.Length == 1 ? items[0] as DspGraphAsset : null;
+        }
+
         internal void Refresh()
         {
+            VisualElement focusedRow = null;
+            bool focusedValue = false;
+            for (VisualElement focused = focusController?.focusedElement as VisualElement; focused != null && focused != this; focused = focused.parent)
+            {
+                if (focused.ClassListContains(KnobRowClass) && _cards.Contains(focused))
+                {
+                    focusedRow = focused;
+                    break;
+                }
+
+                focusedValue = focusedValue || focused is FloatField;
+            }
+
             CancelGesture();
             ClosePicker();
             _selection.RemoveWhere(index => _asset.NodeCount <= index);
@@ -203,11 +268,26 @@ namespace WallstopStudios.DxAudio.Editor
                 if (0 <= from && 0 <= to)
                 {
                     ++incoming[to];
-                    Label label = new() { name = "DxAudioGraphEdgeMeter", pickingMode = PickingMode.Ignore };
+                    Label label = new()
+                    {
+                        name = "DxAudioGraphEdgeMeter",
+                        pickingMode = PickingMode.Ignore,
+                        usageHints = UsageHints.DynamicTransform,
+                    };
                     label.AddToClassList("dxaudio-graph-edge-meter");
                     _edgeMeters[index] = (label, edge.From, int.MinValue, null);
                     _levelLabels.Add(label);
                 }
+            }
+
+            _nodeHeights = new float[_asset.NodeCount];
+            _acceptsInput = new bool[_asset.NodeCount];
+            for (int index = 0; index < _asset.NodeCount; ++index)
+            {
+                DspGraphNode node = _asset.Nodes[index];
+                DspGraphAsset module = node?.Module;
+                _nodeHeights[index] = CardHeight(node);
+                _acceptsInput[index] = module == null || !string.IsNullOrWhiteSpace(module.InputNode);
             }
 
             _positions = AutomaticPositions();
@@ -233,7 +313,11 @@ namespace WallstopStudios.DxAudio.Editor
 
                 string title = string.IsNullOrWhiteSpace(node?.Name) ? $"Unnamed node {index + 1}" : node.Name;
                 DspChainAsset chain = node?.Chain;
-                string subtitle = chain != null ? chain.name : "Junction";
+                DspGraphAsset module = node?.Module;
+                string subtitle =
+                    module != null ? $"Module {module.name}"
+                    : chain != null ? chain.name
+                    : "Junction";
                 string ports = (index == _input ? "Input     " : "") + (index == _output ? "Output     " : "");
                 if (1 < incoming[index])
                 {
@@ -244,10 +328,25 @@ namespace WallstopStudios.DxAudio.Editor
                 DspGraphNodeMeter meter = new();
                 _nodeMeters[index] = meter;
                 card.Add(meter);
+                if (module != null && NodeHeight < _nodeHeights[index])
+                {
+                    AddModuleKnobs(card, node, index, module);
+                }
+
                 _cards.Add(card);
             }
 
             UpdateCards();
+            if (focusedRow?.userData is string focusedName)
+            {
+                int index = _edits.Resolve(focusedName);
+                if (0 <= index)
+                {
+                    VisualElement row = _cards[index].Q<VisualElement>(focusedRow.name, KnobRowClass);
+                    VisualElement control = focusedValue ? row?.Q<FloatField>() : row?.Q<Toggle>();
+                    control?.Focus();
+                }
+            }
         }
 
         internal void DisplayMeters(DspGraphMeterTap tap)
@@ -301,12 +400,10 @@ namespace WallstopStudios.DxAudio.Editor
                 return;
             }
 
-            if (card.childCount == 5)
-            {
-                card.RemoveAt(4);
-            }
+            card.Q<Image>(ProblemBadgeName)?.RemoveFromHierarchy();
 
             Image badge = DxAudioInspectorUi.ProblemList.Badge(severity);
+            badge.name = ProblemBadgeName;
             badge.style.position = Position.Absolute;
             badge.style.right = 2f;
             badge.style.top = 2f;
@@ -347,7 +444,7 @@ namespace WallstopStudios.DxAudio.Editor
                     continue;
                 }
 
-                Rect card = new(_positions[index], new Vector2(NodeWidth, NodeHeight));
+                Rect card = new(_positions[index], new Vector2(NodeWidth, _nodeHeights[index]));
                 bounds = hasBounds
                     ? Rect.MinMaxRect(Mathf.Min(bounds.xMin, card.xMin), Mathf.Min(bounds.yMin, card.yMin), Mathf.Max(bounds.xMax, card.xMax), Mathf.Max(bounds.yMax, card.yMax))
                     : card;
@@ -466,15 +563,139 @@ namespace WallstopStudios.DxAudio.Editor
                 }
             }
 
-            int[] rows = new int[count];
+            float[] nextY = new float[count];
             Vector2[] positions = new Vector2[count];
             for (int index = 0; index < count; ++index)
             {
                 int column = depth[index];
-                positions[index] = new Vector2(column * 244f, rows[column]++ * 104f);
+                positions[index] = new Vector2(column * 244f, nextY[column]);
+                nextY[column] += _nodeHeights[index] + VerticalSpacing;
             }
 
             return positions;
+        }
+
+        private void AddModuleKnobs(VisualElement card, DspGraphNode node, int index, DspGraphAsset module)
+        {
+            VisualElement knobs = new();
+            knobs.AddToClassList(KnobsClass);
+            foreach (DspExposedKnob knob in module.ExposedKnobs)
+            {
+                float value = knob.DefaultValue;
+                bool overridden = false;
+                foreach (DspKnobValue entry in node.KnobValues)
+                {
+                    if (string.Equals(knob.Name, entry.Knob, StringComparison.Ordinal))
+                    {
+                        value = entry.Value;
+                        overridden = true;
+                        break;
+                    }
+                }
+
+                VisualElement row = new() { name = knob.Name, userData = node.Name };
+                row.AddToClassList(KnobRowClass);
+                row.style.flexDirection = FlexDirection.Row;
+                Toggle active = new() { value = overridden, tooltip = "Override the module's authored value" };
+                FloatField field = new(knob.Name)
+                {
+                    value = value,
+                    isDelayed = true,
+                    tooltip = $"Range: {knob.MinimumValue} to {knob.MaximumValue}",
+                };
+                field.style.flexGrow = 1;
+                field.labelElement.style.minWidth = 48;
+                field.SetEnabled(overridden && knob.HasValidBounds);
+                active.SetEnabled(knob.HasValidBounds);
+                active.RegisterValueChangedCallback(evt =>
+                {
+                    if (!_edits.TrySetModuleKnob(index, knob.Name, evt.newValue ? field.value : null, out string error))
+                    {
+                        active.SetValueWithoutNotify(evt.previousValue);
+                        _report(error);
+                    }
+                });
+                field.RegisterValueChangedCallback(evt =>
+                {
+                    if (!_edits.TrySetModuleKnob(index, knob.Name, evt.newValue, out string error))
+                    {
+                        field.SetValueWithoutNotify(evt.previousValue);
+                        _report(error);
+                    }
+                });
+                row.Add(active);
+                row.Add(field);
+                knobs.Add(row);
+            }
+
+            foreach (DspKnobValue saved in node.KnobValues)
+            {
+                if (DspGraphEdits.TryFindExposedKnob(module, saved.Knob, out _))
+                {
+                    continue;
+                }
+
+                knobs.Add(
+                    new Button(() =>
+                    {
+                        if (!_edits.TrySetModuleKnob(index, saved.Knob, null, out string error))
+                        {
+                            _report(error);
+                        }
+                    })
+                    {
+                        text = string.IsNullOrWhiteSpace(saved.Knob) ? "Remove override" : $"Remove {saved.Knob}",
+                        tooltip = "The module no longer exposes this knob.",
+                    }
+                );
+            }
+
+            card.Add(knobs);
+        }
+
+        private bool IsInsideKnobs(EventBase evt)
+        {
+            for (VisualElement element = evt.target as VisualElement; element != null && element != this; element = element.parent)
+            {
+                if (element.ClassListContains(KnobsClass))
+                {
+                    return true;
+                }
+            }
+
+            return false;
+        }
+
+        private void DragUpdated(DragUpdatedEvent evt)
+        {
+            DspGraphAsset module = DraggedModule();
+            if (module != null)
+            {
+                DragAndDrop.visualMode = _edits.CanAddModule(module, out _) ? DragAndDropVisualMode.Link : DragAndDropVisualMode.Rejected;
+                evt.StopPropagation();
+            }
+        }
+
+        private void DragPerformed(DragPerformEvent evt)
+        {
+            DspGraphAsset module = DraggedModule();
+            if (module == null)
+            {
+                return;
+            }
+
+            Vector2 position = (this.WorldToLocal(evt.mousePosition) - _pan) / _zoom;
+            if (_edits.TryAddModule(module, position, out string error))
+            {
+                DragAndDrop.AcceptDrag();
+                SelectNode(_asset.NodeCount - 1);
+            }
+            else
+            {
+                _report(error);
+            }
+
+            evt.StopPropagation();
         }
 
         private void UpdateCards()
@@ -492,6 +713,10 @@ namespace WallstopStudios.DxAudio.Editor
                 card[0].style.display = _zoom < 0.27f ? DisplayStyle.None : DisplayStyle.Flex;
                 card[1].style.display = _zoom < 0.58f ? DisplayStyle.None : DisplayStyle.Flex;
                 card[2].style.display = _zoom < 0.75f ? DisplayStyle.None : DisplayStyle.Flex;
+                if (4 < card.childCount && card[4].ClassListContains(KnobsClass))
+                {
+                    card[4].style.display = _zoom < 0.75f ? DisplayStyle.None : DisplayStyle.Flex;
+                }
             }
 
             for (int index = 0, count = _edgeMeters.Length; index < count; ++index)
@@ -508,14 +733,25 @@ namespace WallstopStudios.DxAudio.Editor
                 label.style.top = point.y;
             }
 
+            TranslateGraph();
             RefreshMinimap();
-            MarkDirtyRepaint();
+            _graphLayer.MarkDirtyRepaint();
+        }
+
+        private void TranslateGraph()
+        {
+            _graphLayer.style.translate = new Translate(_pan.x, _pan.y);
+        }
+
+        private Rect GraphViewport()
+        {
+            Rect rect = contentRect;
+            return new Rect((rect.position - _pan) / _zoom, rect.size / _zoom);
         }
 
         private void RefreshMinimap()
         {
-            Rect rect = contentRect;
-            _minimap.Refresh(_positions.Length, new Rect((rect.position - _pan) / _zoom, rect.size / _zoom), _input, _output);
+            _minimap.Refresh(_positions.Length, GraphViewport(), _input, _output);
         }
 
         private void CenterGraph(Vector2 point)
@@ -526,7 +762,8 @@ namespace WallstopStudios.DxAudio.Editor
                 Focus();
                 _pan = contentRect.center - point * _zoom;
                 SaveView();
-                UpdateCards();
+                TranslateGraph();
+                _minimap.MoveViewport(GraphViewport());
             }
         }
 
@@ -537,12 +774,12 @@ namespace WallstopStudios.DxAudio.Editor
 
         private Rect CardRect(int index)
         {
-            return new Rect(_positions[index] * _zoom + _pan + DragDelta(index), new Vector2(NodeWidth, NodeHeight) * _zoom);
+            return new Rect(_positions[index] * _zoom + DragDelta(index), new Vector2(NodeWidth, _nodeHeights[index]) * _zoom);
         }
 
         private Rect GraphCardRect(int index)
         {
-            return new Rect(_positions[index] + DragDelta(index) / _zoom, new Vector2(NodeWidth, NodeHeight));
+            return new Rect(_positions[index] + DragDelta(index) / _zoom, new Vector2(NodeWidth, _nodeHeights[index]));
         }
 
         private Vector2 DragDelta(int index)
@@ -553,11 +790,16 @@ namespace WallstopStudios.DxAudio.Editor
         private Vector2 Port(int index, bool output)
         {
             Rect rect = CardRect(index);
-            return new Vector2(output ? rect.xMax + 6f : rect.xMin - 6f, rect.center.y);
+            return new Vector2(output ? rect.xMax + 6f : rect.xMin - 6f, rect.yMin + NodeHeight * _zoom * 0.5f);
         }
 
         private void PointerDown(PointerDownEvent evt)
         {
+            if (IsInsideKnobs(evt))
+            {
+                return;
+            }
+
             if (_picker != null && evt.target is VisualElement target && (target == _picker || _picker.Contains(target)))
             {
                 return;
@@ -572,11 +814,26 @@ namespace WallstopStudios.DxAudio.Editor
             Vector2 point = this.WorldToLocal(evt.position);
             int node = HitNode(point);
             int edge = node < 0 ? HitEdge(point) : -1;
+            if (evt.button == 0 && evt.clickCount == 2 && 0 <= node)
+            {
+                DspGraphAsset module = _asset.Nodes[node]?.Module;
+                if (module != null)
+                {
+                    _openModule(module);
+                    evt.StopPropagation();
+                    return;
+                }
+            }
+
             if (evt.button == 1)
             {
                 if (node < 0)
                 {
                     ShowPicker(point, -1, edge);
+                }
+                else
+                {
+                    ShowNodeMenu(node);
                 }
 
                 evt.StopPropagation();
@@ -644,8 +901,13 @@ namespace WallstopStudios.DxAudio.Editor
             if (_panning)
             {
                 _pan = _initialPan + _pointer - _down;
+                TranslateGraph();
+                _minimap.MoveViewport(GraphViewport());
+                evt.StopPropagation();
+                return;
             }
-            else if (0 <= _source)
+
+            if (0 <= _source)
             {
                 int target = HitPort(_pointer, output: false);
                 if (target != _target)
@@ -710,7 +972,7 @@ namespace WallstopStudios.DxAudio.Editor
             }
             else if (_boxing && 9f < delta.sqrMagnitude)
             {
-                Rect box = Box(_down, point);
+                Rect box = Box(_down - _pan, point - _pan);
                 int first = -1;
                 for (int index = 0; index < _positions.Length; ++index)
                 {
@@ -781,6 +1043,11 @@ namespace WallstopStudios.DxAudio.Editor
 
         private void KeyDown(KeyDownEvent evt)
         {
+            if (IsInsideKnobs(evt))
+            {
+                return;
+            }
+
             if (evt.keyCode == KeyCode.Escape)
             {
                 ClosePicker();
@@ -819,6 +1086,59 @@ namespace WallstopStudios.DxAudio.Editor
             }
 
             evt.StopPropagation();
+        }
+
+        private void ShowNodeMenu(int node)
+        {
+            if (!_selection.Contains(node))
+            {
+                SelectNode(node);
+            }
+
+            GenericMenu menu = new();
+            menu.AddItem(new GUIContent("Encapsulate Selection"), false, EncapsulateSelection);
+            DspGraphAsset module = _asset.Nodes[node]?.Module;
+            if (module != null && _selection.Count == 1)
+            {
+                menu.AddItem(new GUIContent("Open Module"), false, () => _openModule(module));
+                menu.AddItem(new GUIContent("Unpack Module"), false, () =>
+                {
+                    if (_edits.TryUnpack(node, _positions[node], out string error))
+                    {
+                        SelectNode(node);
+                    }
+                    else
+                    {
+                        _report(error);
+                    }
+                });
+            }
+
+            menu.ShowAsContext();
+        }
+
+        private void EncapsulateSelection()
+        {
+            string path = EditorUtility.SaveFilePanelInProject("Create DSP Module", "DSP Module", "asset", "Choose where to save the module.");
+            if (string.IsNullOrEmpty(path))
+            {
+                return;
+            }
+
+            Vector2 center = Vector2.zero;
+            foreach (int index in _selection)
+            {
+                center += _positions[index];
+            }
+
+            if (_edits.TryEncapsulate(_selection, path, center / _selection.Count, out int node, out string error))
+            {
+                SelectNode(node);
+            }
+            else
+            {
+                _report(error);
+            }
         }
 
         private void ShowPicker(Vector2 point, int source, int edge)
@@ -867,7 +1187,7 @@ namespace WallstopStudios.DxAudio.Editor
 
         private void CreateNode(string title, DspChainAsset chain, Vector2 position, int source, int edge)
         {
-            string name = NextName(title.Trim());
+            string name = _edits.NextName(title.Trim());
             bool changed;
             string error;
             if (0 <= edge)
@@ -1006,18 +1326,6 @@ namespace WallstopStudios.DxAudio.Editor
             search.Focus();
         }
 
-        private string NextName(string basename)
-        {
-            string name = basename;
-            int suffix = 2;
-            while (_asset.IndexOfNode(name) != -1)
-            {
-                name = $"{basename} {suffix++}";
-            }
-
-            return name;
-        }
-
         private void ClosePicker()
         {
             if (_picker != null)
@@ -1029,6 +1337,7 @@ namespace WallstopStudios.DxAudio.Editor
 
         private int HitNode(Vector2 point)
         {
+            point -= _pan;
             for (int index = _positions.Length - 1; 0 <= index; index--)
             {
                 if (CardRect(index).Contains(point))
@@ -1042,9 +1351,10 @@ namespace WallstopStudios.DxAudio.Editor
 
         private int HitPort(Vector2 point, bool output)
         {
+            point -= _pan;
             for (int index = _positions.Length - 1; 0 <= index; index--)
             {
-                if ((Port(index, output) - point).sqrMagnitude <= 121f)
+                if ((output || _acceptsInput[index]) && (Port(index, output) - point).sqrMagnitude <= 121f)
                 {
                     return index;
                 }
@@ -1055,6 +1365,7 @@ namespace WallstopStudios.DxAudio.Editor
 
         private int HitEdge(Vector2 point)
         {
+            point -= _pan;
             int result = -1;
             float best = 64f;
             for (int index = 0; index < _links.Length; ++index)
@@ -1100,7 +1411,7 @@ namespace WallstopStudios.DxAudio.Editor
                 _minimap.SetColors(_accent, _wire, style.TryGetValue(TextColor, out Color outline) ? outline : _accent);
             }
 
-            MarkDirtyRepaint();
+            _graphLayer.MarkDirtyRepaint();
         }
 
         private void Draw(MeshGenerationContext context)
@@ -1121,7 +1432,7 @@ namespace WallstopStudios.DxAudio.Editor
 
             if (0 <= _source)
             {
-                Vector2 end = 0 <= _target ? Port(_target, output: false) : _pointer;
+                Vector2 end = 0 <= _target ? Port(_target, output: false) : _pointer - _pan;
                 Color candidate = 0 <= _target && !_validTarget ? _rejected : _accent;
                 DrawWire(context, Port(_source, output: true), end, candidate, 3f);
             }
@@ -1130,13 +1441,17 @@ namespace WallstopStudios.DxAudio.Editor
             {
                 float inputRadius = index == _target ? 6f : 4f;
                 Color inputColor = index == _target ? (_validTarget ? _accent : _rejected) : _wire;
-                DrawRect(context, new Rect(Port(index, output: false) - Vector2.one * inputRadius, Vector2.one * (2f * inputRadius)), inputColor);
+                if (_acceptsInput[index])
+                {
+                    DrawRect(context, new Rect(Port(index, output: false) - Vector2.one * inputRadius, Vector2.one * (2f * inputRadius)), inputColor);
+                }
+
                 DrawRect(context, new Rect(Port(index, output: true) - Vector2.one * 4f, Vector2.one * 8f), _accent);
             }
 
             if (_boxing)
             {
-                DrawRect(context, Box(_down, _pointer), _marquee);
+                DrawRect(context, Box(_down - _pan, _pointer - _pan), _marquee);
             }
         }
     }

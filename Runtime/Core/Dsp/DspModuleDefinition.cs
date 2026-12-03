@@ -30,6 +30,8 @@ namespace WallstopStudios.DxAudio
         /// <summary>Optional loop length declared by this module.</summary>
         public DspLoopLength LoopLength { get; }
 
+        internal IReadOnlyList<(string NodePath, string ParameterKey, float Value)> InitialParameters { get; set; } = Array.Empty<(string, string, float)>();
+
         public DspModuleDefinition(
             string name,
             IReadOnlyList<DspModuleNodeDefinition> nodes,

@@ -898,6 +898,20 @@ namespace WallstopStudios.DxAudio.Editor
             hash.AddSingle(loop.Bpm);
             hash.AddSingle(loop.LoopSeconds);
 
+            IReadOnlyList<SfxRenderKnob> initial = graph.InitialParameters;
+            if (initial.Count != 0)
+            {
+                hash.AddString("initial parameters");
+                hash.AddInt32(initial.Count);
+                for (int index = 0; index < initial.Count; ++index)
+                {
+                    SfxRenderKnob knob = initial[index];
+                    hash.AddString(knob.NodePath);
+                    hash.AddString(knob.ParameterKey);
+                    hash.AddSingle(knob.Value);
+                }
+            }
+
             IReadOnlyList<DspExposedKnob> exposedKnobs = graph.ExposedKnobs;
             int exposedCount = exposedKnobs != null ? exposedKnobs.Count : 0;
             hash.AddInt32(exposedCount);

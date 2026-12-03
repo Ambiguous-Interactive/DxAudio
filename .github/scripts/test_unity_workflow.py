@@ -12,6 +12,12 @@ import yaml
 WORKFLOW = Path(__file__).resolve().parents[1] / "workflows" / "unity-tests.yml"
 FLOOR = "2021.3.45f1"
 MODERN = "6000.5.2f1"
+ARCHIVE_STEP = "Verify standalone player scripts with and without the optional integration"
+CAPTURE_STEPS = {
+    "Checkout graph capture baseline",
+    "Capture graph canvas with batch graphics",
+    "Upload graph canvas evidence",
+}
 
 
 def cadence_problems(workflow: dict) -> list[str]:
@@ -45,8 +51,16 @@ class UnityWorkflowTests(unittest.TestCase):
 
     def test_licensed_job_preserves_its_step_budgets_and_cleanup(self):
         job = self.workflow["jobs"]["unity-tests"]
-        minutes = [int(step.get("timeout-minutes", job["timeout-minutes"])) for step in job["steps"]]
-        self.assertGreater(int(job["timeout-minutes"]), sum(minutes))
+        budget = int(job["timeout-minutes"])
+        steps = {step["name"]: step for step in job["steps"]}
+        capture_if = "${{ inputs.capture_graphics && matrix.unity-version == '6000.5.2f1' }}"
+        for name in ("Checkout graph capture baseline", "Capture graph canvas with batch graphics"):
+            self.assertEqual(steps[name]["if"], capture_if)
+        self.assertIn("!inputs.capture_graphics || matrix.unity-version != '6000.5.2f1'", steps[ARCHIVE_STEP]["if"])
+        self.assertIn("steps.capture_graphics.outcome", steps["Upload graph canvas evidence"]["if"])
+        for excluded in (CAPTURE_STEPS, {ARCHIVE_STEP}):
+            minutes = sum(int(step.get("timeout-minutes", budget)) for step in job["steps"] if step["name"] not in excluded)
+            self.assertGreater(budget, minutes)
 
     def test_required_status_uses_real_job_outcomes(self):
         job = self.workflow["jobs"]["unity-ci-success"]
@@ -55,7 +69,10 @@ class UnityWorkflowTests(unittest.TestCase):
         self.assertCountEqual(["runner-preflight", "unity-tests"], job["needs"])
         steps = self.workflow["jobs"]["unity-tests"]["steps"]
         cleanup = next(index for index, step in enumerate(steps) if step["name"] == "Return Unity license")
-        self.assertEqual("Verify standalone player scripts with and without the optional integration", steps[cleanup - 2]["name"])
+        prior_steps = [step["name"] for step in steps[:cleanup - 1]]
+        self.assertIn(ARCHIVE_STEP, prior_steps)
+        self.assertIn("Capture graph canvas with batch graphics", prior_steps)
+        self.assertIn("Upload graph canvas evidence", [step["name"] for step in steps[cleanup + 1:]])
         late_head = steps[cleanup - 1]
         self.assertEqual("Require current PR head after Unity validation", late_head["name"])
         self.assertEqual("${{ github.event_name == 'pull_request' }}", late_head["if"])

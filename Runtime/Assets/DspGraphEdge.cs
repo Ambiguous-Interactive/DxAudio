@@ -89,5 +89,13 @@ namespace WallstopStudios.DxAudio
                 _targetEffectIndex = targetEffectIndex,
             };
         }
+
+        internal DspGraphEdge CopyTo(string from, string to)
+        {
+            DspGraphEdge copy = (DspGraphEdge)MemberwiseClone();
+            copy._from = from;
+            copy._to = to;
+            return copy;
+        }
     }
 }

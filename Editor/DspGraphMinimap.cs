@@ -77,6 +77,16 @@ namespace WallstopStudios.DxAudio.Editor
             MarkDirtyRepaint();
         }
 
+        internal void MoveViewport(Rect viewport)
+        {
+            Rect previous = VisibleViewport();
+            _viewport = viewport;
+            if (0f < _scale && previous != VisibleViewport())
+            {
+                MarkDirtyRepaint();
+            }
+        }
+
         private void UpdateProjection()
         {
             _scale = 0f;
@@ -108,6 +118,17 @@ namespace WallstopStudios.DxAudio.Editor
             return new Rect(_origin + rect.position * _scale, rect.size * _scale);
         }
 
+        private Rect VisibleViewport()
+        {
+            Rect viewport = Project(_viewport);
+            return Rect.MinMaxRect(
+                Mathf.Max(viewport.xMin, _map.xMin),
+                Mathf.Max(viewport.yMin, _map.yMin),
+                Mathf.Min(viewport.xMax, _map.xMax),
+                Mathf.Min(viewport.yMax, _map.yMax)
+            );
+        }
+
         private void Recenter(PointerDownEvent evt)
         {
             Vector2 point = this.WorldToLocal(evt.position);
@@ -126,13 +147,7 @@ namespace WallstopStudios.DxAudio.Editor
                 return;
             }
 
-            Rect viewport = Project(_viewport);
-            Rect visible = Rect.MinMaxRect(
-                Mathf.Max(viewport.xMin, _map.xMin),
-                Mathf.Max(viewport.yMin, _map.yMin),
-                Mathf.Min(viewport.xMax, _map.xMax),
-                Mathf.Min(viewport.yMax, _map.yMax)
-            );
+            Rect visible = VisibleViewport();
             bool intersects = 0f < visible.width && 0f < visible.height;
             int quads = _count + (intersects ? 4 : 0);
             MeshWriteData mesh = context.Allocate(quads * 4, quads * 6);

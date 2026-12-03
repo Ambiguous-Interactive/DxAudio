@@ -95,6 +95,8 @@ namespace WallstopStudios.DxAudio
             }
         }
 
+        internal IReadOnlyList<SfxRenderKnob> InitialParameters => _initialParameters;
+
         [SerializeField]
         [Tooltip("The nodes the signal can pass through. Each one runs a chain, generates from a source, references a module, or passes its input on as a junction.")]
         private List<DspGraphNode> _nodes = new();
@@ -114,6 +116,10 @@ namespace WallstopStudios.DxAudio
         [SerializeField]
         [Tooltip("Parameters exposed by this graph when used as a reusable module inside another graph.")]
         private List<DspExposedKnob> _exposedKnobs = new();
+
+        [SerializeField]
+        [Tooltip("Initial values for specific node parameters. Unpacking preserves module knob overrides here.")]
+        private List<SfxRenderKnob> _initialParameters = new();
 
         [SerializeField]
         [Tooltip("Optional loop length declared musically (bars, meter, BPM) or in explicit seconds.")]
@@ -314,6 +320,11 @@ namespace WallstopStudios.DxAudio
             return DspModuleFlattener.TryFlatten(definition, out graph, out result, 0UL, bypassedNodes);
         }
 
+        internal void SetInitialParameters(List<SfxRenderKnob> parameters)
+        {
+            _initialParameters = parameters;
+        }
+
         internal DspModuleDefinition ToModuleDefinition()
         {
             return ToModuleDefinition(new Dictionary<DspGraphAsset, DspModuleDefinition>());
@@ -330,6 +341,19 @@ namespace WallstopStudios.DxAudio
             List<DspModuleEdgeDefinition> edges = new(_edges.Count);
             string displayName = string.IsNullOrWhiteSpace(name) ? "DspGraphAsset" : name;
             DspModuleDefinition definition = new(displayName, nodes, edges, _inputNode, _outputNode, _exposedKnobs, this, _loopLength);
+            int parameterCount = _initialParameters.Count;
+            if (parameterCount != 0)
+            {
+                (string, string, float)[] parameters = new (string, string, float)[parameterCount];
+                for (int index = 0; index < parameters.Length; ++index)
+                {
+                    SfxRenderKnob knob = _initialParameters[index];
+                    parameters[index] = (knob.NodePath, knob.ParameterKey, knob.Value);
+                }
+
+                definition.InitialParameters = parameters;
+            }
+
             cache[this] = definition;
 
             foreach (DspGraphNode node in _nodes)

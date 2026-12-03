@@ -5,7 +5,7 @@ namespace WallstopStudios.DxAudio.Editor
     using UnityEditor;
     using UnityEngine;
 
-    internal sealed class DspGraphEdits
+    internal sealed partial class DspGraphEdits
     {
         internal event Action Changed;
         private readonly DspGraphAsset _asset;
@@ -13,6 +13,21 @@ namespace WallstopStudios.DxAudio.Editor
         internal DspGraphEdits(DspGraphAsset asset)
         {
             _asset = asset;
+        }
+
+        internal static bool TryFindExposedKnob(DspGraphAsset module, string name, out DspExposedKnob exposed)
+        {
+            foreach (DspExposedKnob knob in module.ExposedKnobs)
+            {
+                if (string.Equals(knob.Name, name, StringComparison.Ordinal))
+                {
+                    exposed = knob;
+                    return true;
+                }
+            }
+
+            exposed = default;
+            return false;
         }
 
         private static SerializedProperty Append(SerializedProperty array)
@@ -26,6 +41,16 @@ namespace WallstopStudios.DxAudio.Editor
         {
             node.FindPropertyRelative("_hasEditorPosition").boolValue = true;
             node.FindPropertyRelative("_editorPosition").vector2Value = position;
+        }
+
+        private static void SetNode(SerializedProperty node, string name, DspChainAsset chain, DspGraphAsset module, Vector2 position)
+        {
+            node.FindPropertyRelative("_name").stringValue = name;
+            node.FindPropertyRelative("_chain").objectReferenceValue = chain;
+            node.FindPropertyRelative("_source").objectReferenceValue = null;
+            node.FindPropertyRelative("_module").objectReferenceValue = module;
+            node.FindPropertyRelative("_knobValues").ClearArray();
+            SetPosition(node, position);
         }
 
         private static void SetEdge(SerializedProperty edge, string from, string to)
@@ -50,9 +75,150 @@ namespace WallstopStudios.DxAudio.Editor
             }
         }
 
+        private static bool IsPathPrefix(string name, string path)
+        {
+            return !string.IsNullOrEmpty(name) && path != null && (string.Equals(name, path, StringComparison.Ordinal) || path.StartsWith(name + "/", StringComparison.Ordinal));
+        }
+
         internal bool TryAdd(string name, DspChainAsset chain, Vector2 position, out string error)
         {
             return TryAddNode(name, chain, position, -1, -1, out error);
+        }
+
+        internal string NextName(string basename)
+        {
+            basename = string.IsNullOrWhiteSpace(basename) ? "Node" : basename.Trim();
+            string name = basename;
+            int suffix = 2;
+            while (!CanName(name, -1, out _) || HasReference(name))
+            {
+                name = $"{basename} {suffix++}";
+            }
+
+            return name;
+        }
+
+        internal bool CanAddModule(DspGraphAsset module, out string error)
+        {
+            if (module == null || IsReadOnly())
+            {
+                error = module == null ? "Choose a DSP graph asset." : "The graph is read-only.";
+                return false;
+            }
+
+            if (DspGraph.MaximumNodes <= _asset.NodeCount)
+            {
+                error = "The graph has reached its node limit.";
+                return false;
+            }
+
+            HashSet<DspGraphAsset> visited = new();
+            Stack<DspGraphAsset> pending = new();
+            pending.Push(module);
+            while (pending.TryPop(out DspGraphAsset graph))
+            {
+                if (graph == _asset)
+                {
+                    error = $"Adding \"{module.name}\" would close a module cycle.";
+                    return false;
+                }
+
+                if (visited.Add(graph))
+                {
+                    foreach (DspGraphNode node in graph.Nodes)
+                    {
+                        if (node != null && node.Module != null)
+                        {
+                            pending.Push(node.Module);
+                        }
+                    }
+                }
+            }
+
+            error = string.Empty;
+            return true;
+        }
+
+        internal bool TryAddModule(DspGraphAsset module, Vector2 position, out string error)
+        {
+            if (!CanAddModule(module, out error))
+            {
+                return false;
+            }
+
+            string name = NextName(string.IsNullOrWhiteSpace(module.name) ? "Module" : module.name.Trim());
+            return Commit(
+                "Add DSP Module",
+                serialized =>
+                {
+                    SerializedProperty nodes = serialized.FindProperty("_nodes");
+                    SetNode(Append(nodes), name, null, module, position);
+                    if (nodes.arraySize == 1)
+                    {
+                        serialized.FindProperty("_inputNode").stringValue = string.IsNullOrWhiteSpace(module.InputNode) ? string.Empty : name;
+                        serialized.FindProperty("_outputNode").stringValue = name;
+                    }
+                },
+                out error
+            );
+        }
+
+        internal bool TrySetModuleKnob(int index, string name, float? value, out string error)
+        {
+            DspGraphAsset module = 0 <= index && index < _asset.NodeCount ? _asset.Nodes[index]?.Module : null;
+            if (module == null)
+            {
+                error = "Select a module node first.";
+                return false;
+            }
+
+            if (value.HasValue)
+            {
+                if (!TryFindExposedKnob(module, name, out DspExposedKnob knob))
+                {
+                    error = $"The module does not expose \"{name}\".";
+                    return false;
+                }
+
+                if (!knob.Contains(value.Value))
+                {
+                    error = $"Set \"{name}\" between {knob.MinimumValue} and {knob.MaximumValue}.";
+                    return false;
+                }
+            }
+
+            return Commit(
+                "Set DSP Module Knob",
+                serialized =>
+                {
+                    SerializedProperty values = serialized.FindProperty("_nodes").GetArrayElementAtIndex(index).FindPropertyRelative("_knobValues");
+                    for (int row = 0; row < values.arraySize; ++row)
+                    {
+                        SerializedProperty entry = values.GetArrayElementAtIndex(row);
+                        if (!string.Equals(entry.FindPropertyRelative(nameof(DspKnobValue.Knob)).stringValue, name ?? string.Empty, StringComparison.Ordinal))
+                        {
+                            continue;
+                        }
+
+                        if (value.HasValue)
+                        {
+                            entry.FindPropertyRelative(nameof(DspKnobValue.Value)).floatValue = value.Value;
+                            return;
+                        }
+
+                        values.DeleteArrayElementAtIndex(row);
+                        --row;
+                    }
+
+                    if (value.HasValue)
+                    {
+                        SerializedProperty entry = Append(values);
+                        entry.FindPropertyRelative(nameof(DspKnobValue.Knob)).stringValue = name;
+                        entry.FindPropertyRelative(nameof(DspKnobValue.Value)).floatValue = value.Value;
+                    }
+                },
+                out error
+            );
         }
 
         internal bool TryAddConnected(int from, string name, DspChainAsset chain, Vector2 position, out string error)
@@ -133,6 +299,11 @@ namespace WallstopStudios.DxAudio.Editor
                 return false;
             }
 
+            if (!PreservesExternalBindings(path => OwnsPath(previous, path) || OwnsPath(name, path) ? null : path, out error))
+            {
+                return false;
+            }
+
             return Commit(
                 "Rename DSP Node",
                 serialized =>
@@ -148,6 +319,8 @@ namespace WallstopStudios.DxAudio.Editor
 
                     Replace(serialized.FindProperty("_inputNode"), previous, name);
                     Replace(serialized.FindProperty("_outputNode"), previous, name);
+                    RenamePaths(serialized.FindProperty("_exposedKnobs"), nameof(DspExposedKnob.NodePath), previous, name);
+                    RenamePaths(serialized.FindProperty("_initialParameters"), "_nodePath", previous, name);
                 },
                 out error
             );
@@ -251,6 +424,11 @@ namespace WallstopStudios.DxAudio.Editor
                 }
             }
 
+            if (detach.Count != 0 && !PreservesExternalBindings(path => OwnsAnyPath(detach, path) ? null : path, out error))
+            {
+                return false;
+            }
+
             return Commit(
                 "Delete DSP Selection",
                 serialized =>
@@ -276,6 +454,8 @@ namespace WallstopStudios.DxAudio.Editor
 
                     ClearEndpoint(serialized.FindProperty("_inputNode"), detach);
                     ClearEndpoint(serialized.FindProperty("_outputNode"), detach);
+                    RemovePaths(serialized.FindProperty("_exposedKnobs"), nameof(DspExposedKnob.NodePath), detach);
+                    RemovePaths(serialized.FindProperty("_initialParameters"), "_nodePath", detach);
                 },
                 out error
             );
@@ -303,6 +483,62 @@ namespace WallstopStudios.DxAudio.Editor
             }
 
             return match;
+        }
+
+        private bool OwnsPath(string name, string path)
+        {
+            if (!IsPathPrefix(name, path))
+            {
+                return false;
+            }
+
+            foreach (DspGraphNode node in _asset.Nodes)
+            {
+                string other = node?.Name;
+                if (other != null && name.Length < other.Length && IsPathPrefix(other, path))
+                {
+                    return false;
+                }
+            }
+
+            return true;
+        }
+
+        private bool OwnsAnyPath(HashSet<string> names, string path)
+        {
+            foreach (string name in names)
+            {
+                if (OwnsPath(name, path))
+                {
+                    return true;
+                }
+            }
+
+            return false;
+        }
+
+        private void RenamePaths(SerializedProperty values, string field, string before, string after)
+        {
+            for (int index = 0; index < values.arraySize; ++index)
+            {
+                SerializedProperty path = values.GetArrayElementAtIndex(index).FindPropertyRelative(field);
+                if (OwnsPath(before, path.stringValue))
+                {
+                    path.stringValue = after + path.stringValue.Substring(before.Length);
+                }
+            }
+        }
+
+        private void RemovePaths(SerializedProperty values, string field, HashSet<string> removed)
+        {
+            for (int index = values.arraySize - 1; 0 <= index; --index)
+            {
+                string path = values.GetArrayElementAtIndex(index).FindPropertyRelative(field).stringValue;
+                if (OwnsAnyPath(removed, path))
+                {
+                    values.DeleteArrayElementAtIndex(index);
+                }
+            }
         }
 
         private bool TryAddNode(string name, DspChainAsset chain, Vector2 position, int from, int edge, out string error)
@@ -342,10 +578,7 @@ namespace WallstopStudios.DxAudio.Editor
                 serialized =>
                 {
                     SerializedProperty nodes = serialized.FindProperty("_nodes");
-                    SerializedProperty node = Append(nodes);
-                    node.FindPropertyRelative("_name").stringValue = name;
-                    node.FindPropertyRelative("_chain").objectReferenceValue = chain;
-                    SetPosition(node, position);
+                    SetNode(Append(nodes), name, chain, null, position);
                     SerializedProperty edges = serialized.FindProperty("_edges");
                     if (replaced != null)
                     {
@@ -389,6 +622,13 @@ namespace WallstopStudios.DxAudio.Editor
             if (edge < 0 && DspGraph.MaximumEdges <= _asset.EdgeCount)
             {
                 error = "The graph has reached its connection limit.";
+                return false;
+            }
+
+            DspGraphAsset module = _asset.Nodes[to].Module;
+            if (module != null && string.IsNullOrWhiteSpace(module.InputNode))
+            {
+                error = "This module has no audio input.";
                 return false;
             }
 
@@ -455,6 +695,22 @@ namespace WallstopStudios.DxAudio.Editor
             if (string.Equals(_asset.InputNode, name, StringComparison.Ordinal) || string.Equals(_asset.OutputNode, name, StringComparison.Ordinal))
             {
                 return true;
+            }
+
+            foreach (DspExposedKnob knob in _asset.ExposedKnobs)
+            {
+                if (OwnsPath(name, knob.NodePath))
+                {
+                    return true;
+                }
+            }
+
+            foreach (SfxRenderKnob initial in _asset.InitialParameters)
+            {
+                if (OwnsPath(name, initial.NodePath))
+                {
+                    return true;
+                }
             }
 
             foreach (DspGraphEdge edge in _asset.Edges)
