@@ -14,6 +14,10 @@ import xml.etree.ElementTree as ET
 from pathlib import Path
 
 UPSTREAM = "https://github.com/Ambiguous-Interactive/unity-helpers.git"
+PYYAML_DEPENDENCIES = (
+    "--with", "pyyaml==6.0.3; python_version < '3.10'",
+    "--with", "pyyaml==6.0.4; python_version >= '3.10'",
+)
 MODULES = (
     "check_eol",
     "cli_encoding",
@@ -254,8 +258,8 @@ def check_deprecated_references(root: Path, upstream: Path) -> None:
 def run_language_fixtures(staged: Path) -> None:
     tests = staged / "scripts/tests"
     command = [
-        "uv", "run", "--no-project", "--with", "pytest==9.2.0", "--with", "yamllint==1.38.0",
-        "--with", "pyyaml==6.0.3", "pytest", "-q",
+        "uv", "run", "--no-project", "--python", ">=3.10",
+        "--with", "pytest==9.2.0", "--with", "yamllint==1.38.0", *PYYAML_DEPENDENCIES, "pytest", "-q",
     ]
     subprocess.run(
         command + [str(tests / "test_yaml_lint.py"), "-k", "not foreign_directory_launcher"],

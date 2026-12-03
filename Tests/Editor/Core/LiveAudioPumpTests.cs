@@ -75,15 +75,11 @@ namespace WallstopStudios.DxAudio.Tests
             RampProducer producer = new(gain: 1f);
             int calls = 0;
 
-            int pushed = pump.Pump(
-                producer,
-                sink,
-                () =>
-                {
-                    ++calls;
-                    return calls * 2.5d;
-                }
-            );
+            int pushed = pump.Pump(producer, sink, () =>
+            {
+                ++calls;
+                return calls * 2.5d;
+            });
 
             Assert.That(pushed, Is.EqualTo(2));
             Assert.That(pump.ChunksPushed, Is.EqualTo(2L));
@@ -100,15 +96,11 @@ namespace WallstopStudios.DxAudio.Tests
             RampProducer producer = new(gain: 1f);
             int calls = 0;
 
-            int pushed = pump.Pump(
-                producer,
-                sink,
-                () =>
-                {
-                    ++calls;
-                    return calls * 1.25d;
-                }
-            );
+            int pushed = pump.Pump(producer, sink, () =>
+            {
+                ++calls;
+                return calls * 1.25d;
+            });
 
             Assert.That(pushed, Is.EqualTo(1));
             Assert.That(pump.FrameCursor, Is.EqualTo(512L));

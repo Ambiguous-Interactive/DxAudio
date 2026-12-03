@@ -476,18 +476,15 @@ namespace WallstopStudios.DxAudio.Editor
             List<DxAudioValidation.Finding> findings = new();
             List<Action> fixes = new();
             DxAudioProblemSettings settings = DxAudioProblemSettings.instance;
-            _prepared = DxAudioValidation.CollectGraph(
-                _graph,
-                (node, edge, finding) =>
+            _prepared = DxAudioValidation.CollectGraph(_graph, (node, edge, finding) =>
+            {
+                findings.Add(finding);
+                fixes.Add(0 <= node || 0 <= edge ? () => FocusFinding(node, edge) : null);
+                if (0 <= node && settings.IsVisible(finding))
                 {
-                    findings.Add(finding);
-                    fixes.Add(0 <= node || 0 <= edge ? () => FocusFinding(node, edge) : null);
-                    if (0 <= node && settings.IsVisible(finding))
-                    {
-                        _canvas.MarkProblem(node, settings.SeverityFor(finding.Rule));
-                    }
+                    _canvas.MarkProblem(node, settings.SeverityFor(finding.Rule));
                 }
-            );
+            });
             _browserProblems[_graph] = findings;
             RefreshProblemBadges();
             _budgets.Refresh(_graph, _prepared);

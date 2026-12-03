@@ -102,22 +102,14 @@ namespace WallstopStudios.DxAudio.Tests.Editor
 
             string observedDuringCallback = null;
             List<string> notifications = new();
-            Assert.That(
-                cache.TryPut(
-                    1,
-                    "new-a",
-                    150L,
-                    evicted =>
+            Assert.That(cache.TryPut(1, "new-a", 150L, evicted =>
+                {
+                    notifications.Add(evicted);
+                    if (cache.TryGet(1, out string current))
                     {
-                        notifications.Add(evicted);
-                        if (cache.TryGet(1, out string current))
-                        {
-                            observedDuringCallback = current;
-                        }
+                        observedDuringCallback = current;
                     }
-                ),
-                Is.True
-            );
+                }), Is.True);
             Assert.That(observedDuringCallback, Is.EqualTo("new-a"));
             Assert.That(notifications, Is.EqualTo(new[] { "b", "old-a" }));
 
@@ -127,19 +119,14 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             Assert.That(cache.TryPut(3, "z", 1L), Is.True);
 
             List<string> shrinkNotifications = new();
-            Assert.Throws<InvalidOperationException>(() =>
-                cache.SetBudgetBytes(
-                    0L,
-                    evicted =>
+            Assert.Throws<InvalidOperationException>(() => cache.SetBudgetBytes(0L, evicted =>
+                {
+                    shrinkNotifications.Add(evicted);
+                    if (string.Equals(evicted, "x", StringComparison.Ordinal))
                     {
-                        shrinkNotifications.Add(evicted);
-                        if (string.Equals(evicted, "x", StringComparison.Ordinal))
-                        {
-                            throw new InvalidOperationException("boom");
-                        }
+                        throw new InvalidOperationException("boom");
                     }
-                )
-            );
+                }));
 
             Assert.That(cache.Count, Is.Zero);
             Assert.That(cache.UsedBytes, Is.Zero);
@@ -150,19 +137,16 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             Assert.That(cache.TryPut(1, "outer-a", 1L), Is.True);
             Assert.That(cache.TryPut(2, "outer-b", 1L), Is.True);
             List<string> reentrantNotifications = new();
-            cache.SetBudgetBytes(
-                0L,
-                evicted =>
+            cache.SetBudgetBytes(0L, evicted =>
+            {
+                reentrantNotifications.Add(evicted);
+                if (string.Equals(evicted, "outer-a", StringComparison.Ordinal))
                 {
-                    reentrantNotifications.Add(evicted);
-                    if (string.Equals(evicted, "outer-a", StringComparison.Ordinal))
-                    {
-                        cache.SetBudgetBytes(1L);
-                        Assert.That(cache.TryPut(3, "inner", 1L), Is.True);
-                        cache.Clear(innerEvicted => reentrantNotifications.Add(innerEvicted));
-                    }
+                    cache.SetBudgetBytes(1L);
+                    Assert.That(cache.TryPut(3, "inner", 1L), Is.True);
+                    cache.Clear(innerEvicted => reentrantNotifications.Add(innerEvicted));
                 }
-            );
+            });
             Assert.That(reentrantNotifications, Is.EqualTo(new[] { "outer-a", "inner", "outer-b" }));
         }
 

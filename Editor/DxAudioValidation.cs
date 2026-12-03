@@ -389,14 +389,11 @@ namespace WallstopStudios.DxAudio.Editor
             if (graph != null)
             {
                 string name = string.IsNullOrWhiteSpace(graph.name) ? "an unnamed graph" : $"the graph '{graph.name}'";
-                CollectGraph(
-                    graph,
-                    (_, _, finding) =>
-                    {
-                        string status = finding.Rule == Rule.InvalidGraph ? ", which cannot play" : string.Empty;
-                        findings.Add(new Finding(finding.Rule, finding.Asset, $"{owner} names {name}{status}: {finding.Message}"));
-                    }
-                );
+                CollectGraph(graph, (_, _, finding) =>
+                {
+                    string status = finding.Rule == Rule.InvalidGraph ? ", which cannot play" : string.Empty;
+                    findings.Add(new Finding(finding.Rule, finding.Asset, $"{owner} names {name}{status}: {finding.Message}"));
+                });
             }
         }
 

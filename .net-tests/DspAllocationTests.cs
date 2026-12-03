@@ -859,48 +859,36 @@ namespace WallstopStudios.DxAudio.Tests
                     {
                         DspModuleNodeDefinition.ForSource("kickBody", () => new DspThud()),
                         DspModuleNodeDefinition.ForSource("kickClick", () => new DspNoise()),
-                        DspModuleNodeDefinition.ForChain(
-                            "kickFilter",
-                            () =>
-                            {
-                                DspChain c = new();
-                                c.Add(new DspFilter { Mode = DspFilterMode.LowPass, FrequencyHz = 180f });
-                                return c;
-                            }
-                        ),
+                        DspModuleNodeDefinition.ForChain("kickFilter", () =>
+                        {
+                            DspChain c = new();
+                            c.Add(new DspFilter { Mode = DspFilterMode.LowPass, FrequencyHz = 180f });
+                            return c;
+                        }),
                         DspModuleNodeDefinition.ForJunction("kickMix"),
                         DspModuleNodeDefinition.ForSource("snareBody", () => new DspThud { StartFrequencyHz = 220f }),
                         DspModuleNodeDefinition.ForSource("snareWire", () => new DspNoise { Color = DspNoiseColor.Pink }),
-                        DspModuleNodeDefinition.ForChain(
-                            "snareFilter",
-                            () =>
-                            {
-                                DspChain c = new();
-                                c.Add(new DspFilter { Mode = DspFilterMode.BandPass, FrequencyHz = 2_200f });
-                                return c;
-                            }
-                        ),
+                        DspModuleNodeDefinition.ForChain("snareFilter", () =>
+                        {
+                            DspChain c = new();
+                            c.Add(new DspFilter { Mode = DspFilterMode.BandPass, FrequencyHz = 2_200f });
+                            return c;
+                        }),
                         DspModuleNodeDefinition.ForJunction("snareMix"),
                         DspModuleNodeDefinition.ForSource("hatNoise", () => new DspNoise()),
-                        DspModuleNodeDefinition.ForChain(
-                            "hatFilter",
-                            () =>
-                            {
-                                DspChain c = new();
-                                c.Add(new DspFilter { Mode = DspFilterMode.HighPass, FrequencyHz = 6_500f });
-                                return c;
-                            }
-                        ),
+                        DspModuleNodeDefinition.ForChain("hatFilter", () =>
+                        {
+                            DspChain c = new();
+                            c.Add(new DspFilter { Mode = DspFilterMode.HighPass, FrequencyHz = 6_500f });
+                            return c;
+                        }),
                         DspModuleNodeDefinition.ForJunction("kitBus"),
-                        DspModuleNodeDefinition.ForChain(
-                            "kitShape",
-                            () =>
-                            {
-                                DspChain c = new();
-                                c.Add(new DspFilter { Mode = DspFilterMode.LowPass, FrequencyHz = 12_000f });
-                                return c;
-                            }
-                        ),
+                        DspModuleNodeDefinition.ForChain("kitShape", () =>
+                        {
+                            DspChain c = new();
+                            c.Add(new DspFilter { Mode = DspFilterMode.LowPass, FrequencyHz = 12_000f });
+                            return c;
+                        }),
                     },
                     new[]
                     {

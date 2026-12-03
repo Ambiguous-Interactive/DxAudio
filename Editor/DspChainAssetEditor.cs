@@ -32,14 +32,11 @@ namespace WallstopStudios.DxAudio.Editor
             section.Add(rows);
             DxAudioInspectorUi.AddChainRows(rows, asset);
             // A serialized change rebuilds the rows; a running voice also moves its reduction with no edit at all.
-            rows.TrackSerializedObjectValue(
-                serializedObject,
-                _ =>
-                {
-                    rows.Clear();
-                    DxAudioInspectorUi.AddChainRows(rows, asset);
-                }
-            );
+            rows.TrackSerializedObjectValue(serializedObject, _ =>
+            {
+                rows.Clear();
+                DxAudioInspectorUi.AddChainRows(rows, asset);
+            });
             VisualElement problems = new();
             section.Insert(1, problems);
             void RefreshProblems()

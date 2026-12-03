@@ -86,9 +86,9 @@
     "package:check": "uv run --no-project scripts/uv_environment.py --repair && uv run .github/scripts/package_check.py"
   },
   "devDependencies": {
-    "cspell": "10.5.0",
-    "markdownlint-cli": "0.50.0",
-    "prettier": "3.9.9",
+    "cspell": "10.7.0",
+    "markdownlint-cli": "0.50.1",
+    "prettier": "3.10.1",
     "yaml": "2.9.1"
   }
 }

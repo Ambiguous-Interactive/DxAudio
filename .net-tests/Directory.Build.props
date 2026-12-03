@@ -16,6 +16,6 @@
     <AdditionalFiles Include="$(MSBuildThisFileDirectory)BannedSymbols.txt" />
     <PackageReference Include="ErrorProne.NET.CoreAnalyzers" Version="0.1.2" PrivateAssets="all" IncludeAssets="analyzers" />
     <PackageReference Include="ErrorProne.NET.Structs" Version="0.1.2" PrivateAssets="all" IncludeAssets="analyzers" />
-    <PackageReference Include="Microsoft.CodeAnalysis.BannedApiAnalyzers" Version="3.3.4" PrivateAssets="all" IncludeAssets="analyzers;build" />
+    <PackageReference Include="Microsoft.CodeAnalysis.BannedApiAnalyzers" Version="5.6.0" PrivateAssets="all" IncludeAssets="analyzers;build" />
   </ItemGroup>
 </Project>

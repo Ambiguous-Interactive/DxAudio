@@ -48,13 +48,13 @@ jobs:
       - name: Test the engine-free core
         run: python3 .net-tests/run_checks.py --clean
 
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: "24"
           package-manager-cache: false
 
       - name: Pin the npm publisher
-        run: npm install --global --ignore-scripts npm@12.2.2
+        run: npm install --global --ignore-scripts npm@12.2.3
 
       - name: Check and build the archives
         id: pack

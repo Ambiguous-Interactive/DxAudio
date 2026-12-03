@@ -32,31 +32,25 @@ namespace WallstopStudios.DxAudio.Editor
         /// <summary>The report the window shows for <paramref name="libraries" /> and their findings.</summary>
         public static VisualElement BuildReport(IReadOnlyList<Object> libraries, IReadOnlyList<List<string>> findings)
         {
-            return BuildReport(
-                libraries,
-                Summary(libraries.Count, CountLegacyFindings(findings)),
-                (scroll, index) =>
+            return BuildReport(libraries, Summary(libraries.Count, CountLegacyFindings(findings)), (scroll, index) =>
+            {
+                List<string> entries = findings[index];
+                if (entries.Count == 0)
                 {
-                    List<string> entries = findings[index];
-                    if (entries.Count == 0)
-                    {
-                        scroll.Add(new HelpBox("No problems found.", HelpBoxMessageType.Info));
-                    }
-
-                    foreach (string finding in entries)
-                    {
-                        scroll.Add(new HelpBox(finding, HelpBoxMessageType.Warning));
-                    }
+                    scroll.Add(new HelpBox("No problems found.", HelpBoxMessageType.Info));
                 }
-            );
+
+                foreach (string finding in entries)
+                {
+                    scroll.Add(new HelpBox(finding, HelpBoxMessageType.Warning));
+                }
+            });
         }
 
         internal static VisualElement BuildProblemReport(IReadOnlyList<Object> libraries, IReadOnlyList<List<Finding>> findings)
         {
-            VisualElement report = BuildReport(
-                libraries,
-                string.Empty,
-                (scroll, index) => scroll.Add(new DxAudioInspectorUi.ProblemList(findings[index], "No active problems.", findingIndex => OpenAsset(findings[index][findingIndex])))
+            VisualElement report = BuildReport(libraries, string.Empty, (scroll, index) =>
+                scroll.Add(new DxAudioInspectorUi.ProblemList(findings[index], "No active problems.", findingIndex => OpenAsset(findings[index][findingIndex])))
             );
             Label summary = report.Q<Label>();
             HelpBox failure = new() { name = "DxAudioValidationFailed", messageType = HelpBoxMessageType.Error };

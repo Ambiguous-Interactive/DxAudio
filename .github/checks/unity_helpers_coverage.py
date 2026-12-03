@@ -19,6 +19,7 @@ from portable_git_checks import PORTABLE_GIT_PATHS, run_git_checks
 from portable_test_checks import PORTABLE_TEST_PATHS, run_test_checks
 from portable_tool_checks import PORTABLE_TOOL_PATHS, run_tool_checks
 from unity_helpers_source_checks import (
+    PYYAML_DEPENDENCIES,
     check_pinned_sdk,
     fetch,
     run_analyzer_fixtures,
@@ -362,7 +363,7 @@ def main() -> int:
                     run_contract_controls(ROOT, staged)
                 if not problems:
                     subprocess.run([
-                        "uv", "run", "--no-project", "--with", "pyyaml==6.0.3", "python",
+                        "uv", "run", "--no-project", *PYYAML_DEPENDENCIES, "python",
                         str(CHECKS / "portable_build_lock.py"), "--root", str(ROOT), "--modules", str(modules),
                     ], check=True, timeout=90)
                 if options.analyzer_fixtures and not problems:

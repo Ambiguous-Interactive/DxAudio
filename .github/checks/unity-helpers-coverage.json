@@ -245,7 +245,7 @@
     "unity-workflow-controls": {
       "path": ".github/workflows/ci.yml",
       "job": "package-checks",
-      "run": "uv run --no-project --with pyyaml==6.0.3 python .github/scripts/test_unity_workflow.py",
+      "run": "uv run --no-project --with pyyaml==6.0.4 python .github/scripts/test_unity_workflow.py",
       "files": [".github/scripts/test_unity_workflow.py"]
     },
     "unity-late-current-head": {

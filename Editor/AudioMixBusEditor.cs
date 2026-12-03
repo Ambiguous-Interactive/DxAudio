@@ -56,14 +56,11 @@ namespace WallstopStudios.DxAudio.Editor
             VisualElement rows = new VisualElement();
             section.Add(rows);
             DxAudioInspectorUi.AddChainRows(rows, bus.Chain, mix: true);
-            rows.TrackSerializedObjectValue(
-                serializedObject,
-                _ =>
-                {
-                    rows.Clear();
-                    DxAudioInspectorUi.AddChainRows(rows, bus.Chain, mix: true);
-                }
-            );
+            rows.TrackSerializedObjectValue(serializedObject, _ =>
+            {
+                rows.Clear();
+                DxAudioInspectorUi.AddChainRows(rows, bus.Chain, mix: true);
+            });
             DxAudioInspectorUi.RefreshWhilePlaying(rows, bus.Chain, mix: true);
             return root;
         }
