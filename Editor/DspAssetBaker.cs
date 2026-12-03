@@ -662,14 +662,17 @@ namespace WallstopStudios.DxAudio.Editor
                 return false;
             }
 
-            if (DspBakeHash.TryParseTag(importer.userData, DspBakeHash.OutputTagPrefix, out ulong storedOutputHash))
+            if (!DspBakeHash.TryParseTag(importer.userData, DspBakeHash.OutputTagPrefix, out ulong storedOutputHash))
             {
-                ulong actualOutputHash = DspBakeHash.ComputeBytes(File.ReadAllBytes(fullWavPath));
-                if (actualOutputHash != storedOutputHash)
-                {
-                    clip = null;
-                    return false;
-                }
+                clip = null;
+                return false;
+            }
+
+            ulong actualOutputHash = DspBakeHash.ComputeBytes(File.ReadAllBytes(fullWavPath));
+            if (actualOutputHash != storedOutputHash)
+            {
+                clip = null;
+                return false;
             }
 
             AudioClip existing = AssetDatabase.LoadAssetAtPath<AudioClip>(wavAssetPath);
