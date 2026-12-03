@@ -330,39 +330,30 @@ namespace WallstopStudios.DxAudio.Tests.Editor
         private List<MusicTrackChangedMessage> CaptureTrackChanges(MusicPlayerMessagingCore relay)
         {
             List<MusicTrackChangedMessage> heard = new();
-            _ = Capture<MusicTrackChangedMessage>(
-                relay.Player.gameObject,
-                (MusicTrackChangedMessage message) =>
-                {
-                    heard.Add(message);
-                }
-            );
+            _ = Capture<MusicTrackChangedMessage>(relay.Player.gameObject, (MusicTrackChangedMessage message) =>
+            {
+                heard.Add(message);
+            });
             return heard;
         }
 
         private List<MusicStoppedMessage> CaptureStops(MusicPlayerMessagingCore relay)
         {
             List<MusicStoppedMessage> heard = new();
-            _ = Capture<MusicStoppedMessage>(
-                relay.Player.gameObject,
-                (MusicStoppedMessage message) =>
-                {
-                    heard.Add(message);
-                }
-            );
+            _ = Capture<MusicStoppedMessage>(relay.Player.gameObject, (MusicStoppedMessage message) =>
+            {
+                heard.Add(message);
+            });
             return heard;
         }
 
         private List<MusicDuckStartedMessage> CaptureDucks(MusicPlayerMessagingCore relay)
         {
             List<MusicDuckStartedMessage> heard = new();
-            _ = Capture<MusicDuckStartedMessage>(
-                relay.Player.gameObject,
-                (MusicDuckStartedMessage message) =>
-                {
-                    heard.Add(message);
-                }
-            );
+            _ = Capture<MusicDuckStartedMessage>(relay.Player.gameObject, (MusicDuckStartedMessage message) =>
+            {
+                heard.Add(message);
+            });
             return heard;
         }
 

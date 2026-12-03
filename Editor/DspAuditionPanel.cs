@@ -393,18 +393,15 @@ namespace WallstopStudios.DxAudio.Editor
             if (_asset is SfxCue cue)
             {
                 UpdateCuePath(cue);
-                _cueControls.TrackSerializedObjectValue(
-                    new SerializedObject(cue),
-                    _ =>
+                _cueControls.TrackSerializedObjectValue(new SerializedObject(cue), _ =>
+                {
+                    if (cue != null && _asset == cue)
                     {
-                        if (cue != null && _asset == cue)
-                        {
-                            ValidateComparison();
-                            UpdateCuePath(cue);
-                            UpdatePlayButton();
-                        }
+                        ValidateComparison();
+                        UpdateCuePath(cue);
+                        UpdatePlayButton();
                     }
-                );
+                });
             }
             UpdateControls();
         }

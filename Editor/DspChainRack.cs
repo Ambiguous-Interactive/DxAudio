@@ -28,15 +28,12 @@ namespace WallstopStudios.DxAudio.Editor
             {
                 if (evt.newValue is DspEffectAsset effect && effect != null)
                 {
-                    Edit(
-                        "Add DSP Effect",
-                        effects =>
-                        {
-                            int index = effects.arraySize;
-                            ++effects.arraySize;
-                            effects.GetArrayElementAtIndex(index).objectReferenceValue = effect;
-                        }
-                    );
+                    Edit("Add DSP Effect", effects =>
+                    {
+                        int index = effects.arraySize;
+                        ++effects.arraySize;
+                        effects.GetArrayElementAtIndex(index).objectReferenceValue = effect;
+                    });
                     addStage.SetValueWithoutNotify(null);
                 }
             });
@@ -124,29 +121,23 @@ namespace WallstopStudios.DxAudio.Editor
 
         private void Move(int from, int to)
         {
-            Edit(
-                "Reorder DSP Effect",
-                effects =>
-                {
-                    effects.MoveArrayElement(from, to);
-                }
-            );
+            Edit("Reorder DSP Effect", effects =>
+            {
+                effects.MoveArrayElement(from, to);
+            });
         }
 
         private void Remove(int index)
         {
-            Edit(
-                "Remove DSP Effect",
-                effects =>
+            Edit("Remove DSP Effect", effects =>
+            {
+                int before = effects.arraySize;
+                effects.DeleteArrayElementAtIndex(index);
+                if (effects.arraySize == before)
                 {
-                    int before = effects.arraySize;
                     effects.DeleteArrayElementAtIndex(index);
-                    if (effects.arraySize == before)
-                    {
-                        effects.DeleteArrayElementAtIndex(index);
-                    }
                 }
-            );
+            });
         }
 
         private void Edit(string label, Action<SerializedProperty> edit)

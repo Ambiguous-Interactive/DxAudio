@@ -196,78 +196,65 @@ namespace WallstopStudios.DxAudio
 
             DspModuleNodeDefinition[] nodes =
             {
-                DspModuleNodeDefinition.ForSource(
-                    "clock",
-                    () =>
-                        new DspClock
-                        {
-                            Bpm = clampedBpm,
-                            Division = clampedSteps,
-                            PulseWidth = 0.5f,
-                        }
+                DspModuleNodeDefinition.ForSource("clock", () =>
+                    new DspClock
+                    {
+                        Bpm = clampedBpm,
+                        Division = clampedSteps,
+                        PulseWidth = 0.5f,
+                    }
                 ),
                 DspModuleNodeDefinition.ForSource("kickSeq", () => CreateSequencer(kickPattern)),
                 DspModuleNodeDefinition.ForSource("snareSeq", () => CreateSequencer(snarePattern)),
                 DspModuleNodeDefinition.ForSource("hatSeq", () => CreateSequencer(hatPattern)),
-                DspModuleNodeDefinition.ForSource(
-                    "hatChance",
-                    () =>
-                        new DspChance
-                        {
-                            Mode = DspChanceMode.Plain,
-                            Probability = clampedHatChance,
-                            HoldResult = false,
-                        }
-                ),
-                DspModuleNodeDefinition.ForSource(
-                    "kick",
-                    () =>
-                        new DspKickDrum
-                        {
-                            FrequencyHz = 50f,
-                            StartFrequencyHz = 160f,
-                            PitchDecaySeconds = 0.05f,
-                            DecaySeconds = 0.25f,
-                            Click = deterministicDrums ? 0f : 0.25f,
-                            Accent = 0.85f,
-                        }
-                ),
-                DspModuleNodeDefinition.ForSource(
-                    "snare",
-                    () =>
-                        new DspSnareDrum
-                        {
-                            FrequencyHz = 185f,
-                            DecaySeconds = 0.16f,
-                            Snappy = deterministicDrums ? 0f : 0.7f,
-                            Tone = 0.55f,
-                            Accent = 0.75f,
-                        }
-                ),
-                DspModuleNodeDefinition.ForSource(
-                    "hat",
-                    () =>
-                        new DspHiHat
-                        {
-                            DecaySeconds = 0.045f,
-                            Tone = 0.55f,
-                            Accent = 0.6f,
-                        }
-                ),
-                DspModuleNodeDefinition.ForChain(
-                    "mix",
-                    () =>
+                DspModuleNodeDefinition.ForSource("hatChance", () =>
+                    new DspChance
                     {
-                        DspChain chain = new();
-                        if (0f < clampedReverbMix)
-                        {
-                            DspReverb reverb = new() { DecaySeconds = 0.65f, WetLevel = clampedReverbMix };
-                            chain.Add(reverb);
-                        }
-
-                        return chain;
+                        Mode = DspChanceMode.Plain,
+                        Probability = clampedHatChance,
+                        HoldResult = false,
                     }
                 ),
+                DspModuleNodeDefinition.ForSource("kick", () =>
+                    new DspKickDrum
+                    {
+                        FrequencyHz = 50f,
+                        StartFrequencyHz = 160f,
+                        PitchDecaySeconds = 0.05f,
+                        DecaySeconds = 0.25f,
+                        Click = deterministicDrums ? 0f : 0.25f,
+                        Accent = 0.85f,
+                    }
+                ),
+                DspModuleNodeDefinition.ForSource("snare", () =>
+                    new DspSnareDrum
+                    {
+                        FrequencyHz = 185f,
+                        DecaySeconds = 0.16f,
+                        Snappy = deterministicDrums ? 0f : 0.7f,
+                        Tone = 0.55f,
+                        Accent = 0.75f,
+                    }
+                ),
+                DspModuleNodeDefinition.ForSource("hat", () =>
+                    new DspHiHat
+                    {
+                        DecaySeconds = 0.045f,
+                        Tone = 0.55f,
+                        Accent = 0.6f,
+                    }
+                ),
+                DspModuleNodeDefinition.ForChain("mix", () =>
+                {
+                    DspChain chain = new();
+                    if (0f < clampedReverbMix)
+                    {
+                        DspReverb reverb = new() { DecaySeconds = 0.65f, WetLevel = clampedReverbMix };
+                        chain.Add(reverb);
+                    }
+
+                    return chain;
+                }),
             };
 
             DspModuleEdgeDefinition[] edges =

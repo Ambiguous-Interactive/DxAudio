@@ -395,35 +395,27 @@ namespace WallstopStudios.DxAudio.Editor
 
         internal void FindNode()
         {
-            OpenPicker(
-                contentRect.center,
-                "Find node",
-                (query, result) =>
+            OpenPicker(contentRect.center, "Find node", (query, result) =>
+            {
+                for (int index = 0; index < _asset.NodeCount; ++index)
                 {
-                    for (int index = 0; index < _asset.NodeCount; ++index)
+                    DspGraphNode node = _asset.Nodes[index];
+                    string title = string.IsNullOrWhiteSpace(node?.Name) ? $"Unnamed node {index + 1}" : node.Name;
+                    DspChainAsset chain = node?.Chain;
+                    string chainName = chain == null ? "Junction" : chain.name;
+                    if (title.IndexOf(query, StringComparison.OrdinalIgnoreCase) < 0 && chainName.IndexOf(query, StringComparison.OrdinalIgnoreCase) < 0)
                     {
-                        DspGraphNode node = _asset.Nodes[index];
-                        string title = string.IsNullOrWhiteSpace(node?.Name) ? $"Unnamed node {index + 1}" : node.Name;
-                        DspChainAsset chain = node?.Chain;
-                        string chainName = chain == null ? "Junction" : chain.name;
-                        if (title.IndexOf(query, StringComparison.OrdinalIgnoreCase) < 0 && chainName.IndexOf(query, StringComparison.OrdinalIgnoreCase) < 0)
-                        {
-                            continue;
-                        }
-
-                        int row = index;
-                        result(
-                            title,
-                            chainName,
-                            () =>
-                            {
-                                SelectNode(row);
-                                FrameSelection();
-                            }
-                        );
+                        continue;
                     }
+
+                    int row = index;
+                    result(title, chainName, () =>
+                    {
+                        SelectNode(row);
+                        FrameSelection();
+                    });
                 }
-            );
+            });
         }
 
         private void FrameOnOpen(GeometryChangedEvent evt)
@@ -840,41 +832,37 @@ namespace WallstopStudios.DxAudio.Editor
             }
 
             paths.Sort(StringComparer.OrdinalIgnoreCase);
-            OpenPicker(
-                point,
-                0 <= edge ? "Insert node on wire" : "Add node",
-                (query, result) =>
+            OpenPicker(point, 0 <= edge ? "Insert node on wire" : "Add node", (query, result) =>
+            {
+                void AddResult(string title, DspChainAsset chain, string path)
                 {
-                    void AddResult(string title, DspChainAsset chain, string path)
+                    result(title, path, () => CreateNode(title, chain, position, source, edge));
+                }
+
+                if (0 <= "Junction".IndexOf(query, StringComparison.OrdinalIgnoreCase))
+                {
+                    AddResult("Junction", null, string.Empty);
+                }
+
+                int visible = 0;
+                foreach (string path in paths)
+                {
+                    if (path.IndexOf(query, StringComparison.OrdinalIgnoreCase) < 0)
                     {
-                        result(title, path, () => CreateNode(title, chain, position, source, edge));
+                        continue;
                     }
 
-                    if (0 <= "Junction".IndexOf(query, StringComparison.OrdinalIgnoreCase))
+                    DspChainAsset chain = AssetDatabase.LoadAssetAtPath<DspChainAsset>(path);
+                    if (chain != null)
                     {
-                        AddResult("Junction", null, string.Empty);
-                    }
-
-                    int visible = 0;
-                    foreach (string path in paths)
-                    {
-                        if (path.IndexOf(query, StringComparison.OrdinalIgnoreCase) < 0)
+                        AddResult(chain.name, chain, path);
+                        if (60 <= ++visible)
                         {
-                            continue;
-                        }
-
-                        DspChainAsset chain = AssetDatabase.LoadAssetAtPath<DspChainAsset>(path);
-                        if (chain != null)
-                        {
-                            AddResult(chain.name, chain, path);
-                            if (60 <= ++visible)
-                            {
-                                break;
-                            }
+                            break;
                         }
                     }
                 }
-            );
+            });
         }
 
         private void CreateNode(string title, DspChainAsset chain, Vector2 position, int source, int edge)
@@ -948,23 +936,20 @@ namespace WallstopStudios.DxAudio.Editor
                 results.Clear();
                 choices.Clear();
                 selected = -1;
-                populate(
-                    query.Trim(),
-                    (name, details, choose) =>
+                populate(query.Trim(), (name, details, choose) =>
+                {
+                    void Finish()
                     {
-                        void Finish()
-                        {
-                            ClosePicker();
-                            choose();
-                            Focus();
-                        }
-
-                        choices.Add(Finish);
-                        Button result = new(Finish) { text = name, tooltip = details };
-                        result.AddToClassList("dxaudio-graph-result");
-                        results.Add(result);
+                        ClosePicker();
+                        choose();
+                        Focus();
                     }
-                );
+
+                    choices.Add(Finish);
+                    Button result = new(Finish) { text = name, tooltip = details };
+                    result.AddToClassList("dxaudio-graph-result");
+                    results.Add(result);
+                });
 
                 if (choices.Count == 0)
                 {

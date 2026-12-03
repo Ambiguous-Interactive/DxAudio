@@ -9,68 +9,49 @@ namespace WallstopStudios.DxAudio
         /// </summary>
         public static DspVibeDefinition CreateLofi(int candidateCount = DspVibeDefinition.DefaultCandidateCount)
         {
-            DspModuleNodeDefinition[] nodes =
-            {
-                DspModuleNodeDefinition.ForSource(
-                    "drift",
-                    () =>
-                    {
-                        DspDrift drift = new();
-                        drift.Center = 0f;
-                        drift.Speed = 0.6f;
-                        drift.MemorySeconds = 1.5f;
-                        return drift;
-                    }
-                ),
-                DspModuleNodeDefinition.ForSource(
-                    "voice",
-                    () =>
-                    {
-                        DspKarplusString pluck = new();
-                        pluck.FrequencyHz = 220f;
-                        pluck.Damping = 0.35f;
-                        pluck.DecaySeconds = 0.45f;
-                        pluck.Brightness = 0.45f;
-                        pluck.Velocity = 0.65f;
-                        return pluck;
-                    }
-                ),
-                DspModuleNodeDefinition.ForSource(
-                    "hiss",
-                    () =>
-                    {
-                        DspNoise noise = new();
-                        noise.Color = DspNoiseColor.Pink;
-                        noise.Gain = 0.015f;
-                        return noise;
-                    }
-                ),
-                DspModuleNodeDefinition.ForJunction("sum"),
-                DspModuleNodeDefinition.ForChain(
-                    "lofi",
-                    () =>
-                    {
-                        DspBitCrusher crusher = new();
-                        crusher.Bits = 11;
-                        crusher.RateReduction = 3;
+            DspModuleNodeDefinition[] nodes = { DspModuleNodeDefinition.ForSource("drift", () =>
+                {
+                    DspDrift drift = new();
+                    drift.Center = 0f;
+                    drift.Speed = 0.6f;
+                    drift.MemorySeconds = 1.5f;
+                    return drift;
+                }), DspModuleNodeDefinition.ForSource("voice", () =>
+                {
+                    DspKarplusString pluck = new();
+                    pluck.FrequencyHz = 220f;
+                    pluck.Damping = 0.35f;
+                    pluck.DecaySeconds = 0.45f;
+                    pluck.Brightness = 0.45f;
+                    pluck.Velocity = 0.65f;
+                    return pluck;
+                }), DspModuleNodeDefinition.ForSource("hiss", () =>
+                {
+                    DspNoise noise = new();
+                    noise.Color = DspNoiseColor.Pink;
+                    noise.Gain = 0.015f;
+                    return noise;
+                }), DspModuleNodeDefinition.ForJunction("sum"), DspModuleNodeDefinition.ForChain("lofi", () =>
+                {
+                    DspBitCrusher crusher = new();
+                    crusher.Bits = 11;
+                    crusher.RateReduction = 3;
 
-                        DspDistortion saturation = new();
-                        saturation.Drive = 1.6f;
-                        saturation.ToneHz = 6000f;
+                    DspDistortion saturation = new();
+                    saturation.Drive = 1.6f;
+                    saturation.ToneHz = 6000f;
 
-                        DspFilter lowPass = new();
-                        lowPass.Mode = DspFilterMode.LowPass;
-                        lowPass.FrequencyHz = 4500f;
-                        lowPass.Quality = 0.75f;
+                    DspFilter lowPass = new();
+                    lowPass.Mode = DspFilterMode.LowPass;
+                    lowPass.FrequencyHz = 4500f;
+                    lowPass.Quality = 0.75f;
 
-                        DspReverb room = new();
-                        room.DecaySeconds = 0.35f;
-                        room.WetLevel = 0.18f;
+                    DspReverb room = new();
+                    room.DecaySeconds = 0.35f;
+                    room.WetLevel = 0.18f;
 
-                        return BuildChain(crusher, saturation, lowPass, room);
-                    }
-                ),
-            };
+                    return BuildChain(crusher, saturation, lowPass, room);
+                }) };
 
             DspModuleEdgeDefinition[] edges =
             {
@@ -127,65 +108,46 @@ namespace WallstopStudios.DxAudio
         /// </summary>
         public static DspVibeDefinition CreateAtmospheric(int candidateCount = DspVibeDefinition.DefaultCandidateCount)
         {
-            DspModuleNodeDefinition[] nodes =
-            {
-                DspModuleNodeDefinition.ForSource(
-                    "drift",
-                    () =>
-                    {
-                        DspDrift drift = new();
-                        drift.Center = 0f;
-                        drift.Speed = 0.35f;
-                        drift.MemorySeconds = 2.0f;
-                        return drift;
-                    }
-                ),
-                DspModuleNodeDefinition.ForSource(
-                    "pad",
-                    () =>
-                    {
-                        DspFmBell bell = new();
-                        bell.BaseFrequencyHz = 260f;
-                        bell.ModulatorRatio = 2.01f;
-                        bell.ModulationIndex = 1.4f;
-                        bell.DecaySeconds = 1.2f;
-                        bell.Velocity = 0.55f;
-                        return bell;
-                    }
-                ),
-                DspModuleNodeDefinition.ForSource(
-                    "bed",
-                    () =>
-                    {
-                        DspNoise noise = new();
-                        noise.Color = DspNoiseColor.Pink;
-                        noise.Gain = 0.05f;
-                        return noise;
-                    }
-                ),
-                DspModuleNodeDefinition.ForJunction("sum"),
-                DspModuleNodeDefinition.ForChain(
-                    "space",
-                    () =>
-                    {
-                        DspFilter lowPass = new();
-                        lowPass.Mode = DspFilterMode.LowPass;
-                        lowPass.FrequencyHz = 2200f;
-                        lowPass.Quality = 0.9f;
+            DspModuleNodeDefinition[] nodes = { DspModuleNodeDefinition.ForSource("drift", () =>
+                {
+                    DspDrift drift = new();
+                    drift.Center = 0f;
+                    drift.Speed = 0.35f;
+                    drift.MemorySeconds = 2.0f;
+                    return drift;
+                }), DspModuleNodeDefinition.ForSource("pad", () =>
+                {
+                    DspFmBell bell = new();
+                    bell.BaseFrequencyHz = 260f;
+                    bell.ModulatorRatio = 2.01f;
+                    bell.ModulationIndex = 1.4f;
+                    bell.DecaySeconds = 1.2f;
+                    bell.Velocity = 0.55f;
+                    return bell;
+                }), DspModuleNodeDefinition.ForSource("bed", () =>
+                {
+                    DspNoise noise = new();
+                    noise.Color = DspNoiseColor.Pink;
+                    noise.Gain = 0.05f;
+                    return noise;
+                }), DspModuleNodeDefinition.ForJunction("sum"), DspModuleNodeDefinition.ForChain("space", () =>
+                {
+                    DspFilter lowPass = new();
+                    lowPass.Mode = DspFilterMode.LowPass;
+                    lowPass.FrequencyHz = 2200f;
+                    lowPass.Quality = 0.9f;
 
-                        DspDelay delay = new();
-                        delay.DelaySeconds = 0.16f;
-                        delay.Feedback = 0.35f;
-                        delay.EchoLevel = 0.3f;
+                    DspDelay delay = new();
+                    delay.DelaySeconds = 0.16f;
+                    delay.Feedback = 0.35f;
+                    delay.EchoLevel = 0.3f;
 
-                        DspReverb reverb = new();
-                        reverb.DecaySeconds = 2.4f;
-                        reverb.WetLevel = 0.45f;
+                    DspReverb reverb = new();
+                    reverb.DecaySeconds = 2.4f;
+                    reverb.WetLevel = 0.45f;
 
-                        return BuildChain(lowPass, delay, reverb);
-                    }
-                ),
-            };
+                    return BuildChain(lowPass, delay, reverb);
+                }) };
 
             DspModuleEdgeDefinition[] edges =
             {
@@ -242,63 +204,44 @@ namespace WallstopStudios.DxAudio
         /// </summary>
         public static DspVibeDefinition CreateDark(int candidateCount = DspVibeDefinition.DefaultCandidateCount)
         {
-            DspModuleNodeDefinition[] nodes =
-            {
-                DspModuleNodeDefinition.ForSource(
-                    "drift",
-                    () =>
-                    {
-                        DspDrift drift = new();
-                        drift.Center = 0f;
-                        drift.Speed = 0.25f;
-                        drift.MemorySeconds = 2.5f;
-                        return drift;
-                    }
-                ),
-                DspModuleNodeDefinition.ForSource(
-                    "sub",
-                    () =>
-                    {
-                        DspThud thud = new();
-                        thud.FrequencyHz = 72f;
-                        thud.DecaySeconds = 0.35f;
-                        thud.ClickAmount = 0.12f;
-                        thud.Velocity = 0.55f;
-                        return thud;
-                    }
-                ),
-                DspModuleNodeDefinition.ForSource(
-                    "metal",
-                    () =>
-                    {
-                        DspResonatorBank bank = new();
-                        bank.RatioSet = DspResonatorRatioSet.Metal;
-                        bank.BaseFrequencyHz = 130f;
-                        bank.DecaySeconds = 0.85f;
-                        bank.BrightnessTilt = -0.55f;
-                        bank.DampingSpread = 0.65f;
-                        bank.Velocity = 0.45f;
-                        return bank;
-                    }
-                ),
-                DspModuleNodeDefinition.ForJunction("sum"),
-                DspModuleNodeDefinition.ForChain(
-                    "darkVerb",
-                    () =>
-                    {
-                        DspFilter lowPass = new();
-                        lowPass.Mode = DspFilterMode.LowPass;
-                        lowPass.FrequencyHz = 950f;
-                        lowPass.Quality = 0.85f;
+            DspModuleNodeDefinition[] nodes = { DspModuleNodeDefinition.ForSource("drift", () =>
+                {
+                    DspDrift drift = new();
+                    drift.Center = 0f;
+                    drift.Speed = 0.25f;
+                    drift.MemorySeconds = 2.5f;
+                    return drift;
+                }), DspModuleNodeDefinition.ForSource("sub", () =>
+                {
+                    DspThud thud = new();
+                    thud.FrequencyHz = 72f;
+                    thud.DecaySeconds = 0.35f;
+                    thud.ClickAmount = 0.12f;
+                    thud.Velocity = 0.55f;
+                    return thud;
+                }), DspModuleNodeDefinition.ForSource("metal", () =>
+                {
+                    DspResonatorBank bank = new();
+                    bank.RatioSet = DspResonatorRatioSet.Metal;
+                    bank.BaseFrequencyHz = 130f;
+                    bank.DecaySeconds = 0.85f;
+                    bank.BrightnessTilt = -0.55f;
+                    bank.DampingSpread = 0.65f;
+                    bank.Velocity = 0.45f;
+                    return bank;
+                }), DspModuleNodeDefinition.ForJunction("sum"), DspModuleNodeDefinition.ForChain("darkVerb", () =>
+                {
+                    DspFilter lowPass = new();
+                    lowPass.Mode = DspFilterMode.LowPass;
+                    lowPass.FrequencyHz = 950f;
+                    lowPass.Quality = 0.85f;
 
-                        DspReverb reverb = new();
-                        reverb.DecaySeconds = 2.6f;
-                        reverb.WetLevel = 0.42f;
+                    DspReverb reverb = new();
+                    reverb.DecaySeconds = 2.6f;
+                    reverb.WetLevel = 0.42f;
 
-                        return BuildChain(lowPass, reverb);
-                    }
-                ),
-            };
+                    return BuildChain(lowPass, reverb);
+                }) };
 
             DspModuleEdgeDefinition[] edges =
             {

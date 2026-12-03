@@ -13,65 +13,34 @@ namespace WallstopStudios.DxAudio.Tests
 
         private static DspModuleDefinition CreateVoiceModule(string name, float frequencyHz, float cutoffHz)
         {
-            return new DspModuleDefinition(
-                name,
-                new[]
-                {
-                    DspModuleNodeDefinition.ForSource(
-                        "osc",
-                        () =>
-                        {
-                            DspPolyBlepOscillator osc = new();
-                            osc.FrequencyHz = frequencyHz;
-                            osc.Waveform = DspWaveform.Saw;
-                            return osc;
-                        }
-                    ),
-                    DspModuleNodeDefinition.ForChain(
-                        "filter",
-                        () =>
-                        {
-                            DspChain chain = new();
-                            DspFilter filter = new();
-                            filter.Mode = DspFilterMode.LowPass;
-                            filter.FrequencyHz = cutoffHz;
-                            chain.Add(filter);
-                            return chain;
-                        }
-                    ),
-                },
-                new[] { DspModuleEdgeDefinition.ForAudio("osc", "filter") },
-                string.Empty,
-                "filter",
-                new[] { new DspExposedKnob("pitch", "osc", "frequencyHz", 330f, 20f, 4_000f), new DspExposedKnob("cutoff", "filter", "0.frequencyHz", cutoffHz, 40f, 18_000f) }
-            );
+            return new DspModuleDefinition(name, new[] { DspModuleNodeDefinition.ForSource("osc", () =>
+                    {
+                        DspPolyBlepOscillator osc = new();
+                        osc.FrequencyHz = frequencyHz;
+                        osc.Waveform = DspWaveform.Saw;
+                        return osc;
+                    }), DspModuleNodeDefinition.ForChain("filter", () =>
+                    {
+                        DspChain chain = new();
+                        DspFilter filter = new();
+                        filter.Mode = DspFilterMode.LowPass;
+                        filter.FrequencyHz = cutoffHz;
+                        chain.Add(filter);
+                        return chain;
+                    }) }, new[] { DspModuleEdgeDefinition.ForAudio("osc", "filter") }, string.Empty, "filter", new[] { new DspExposedKnob("pitch", "osc", "frequencyHz", 330f, 20f, 4_000f), new DspExposedKnob("cutoff", "filter", "0.frequencyHz", cutoffHz, 40f, 18_000f) });
         }
 
         private static DspModuleDefinition CreateProcessorModule(string name, float cutoffHz)
         {
-            return new DspModuleDefinition(
-                name,
-                new[]
-                {
-                    DspModuleNodeDefinition.ForJunction("in"),
-                    DspModuleNodeDefinition.ForChain(
-                        "tone",
-                        () =>
-                        {
-                            DspChain chain = new();
-                            DspFilter filter = new();
-                            filter.Mode = DspFilterMode.LowPass;
-                            filter.FrequencyHz = cutoffHz;
-                            chain.Add(filter);
-                            return chain;
-                        }
-                    ),
-                },
-                new[] { DspModuleEdgeDefinition.ForAudio("in", "tone") },
-                "in",
-                "tone",
-                new[] { new DspExposedKnob("cutoff", "tone", "0.frequencyHz", cutoffHz, 40f, 18_000f) }
-            );
+            return new DspModuleDefinition(name, new[] { DspModuleNodeDefinition.ForJunction("in"), DspModuleNodeDefinition.ForChain("tone", () =>
+                    {
+                        DspChain chain = new();
+                        DspFilter filter = new();
+                        filter.Mode = DspFilterMode.LowPass;
+                        filter.FrequencyHz = cutoffHz;
+                        chain.Add(filter);
+                        return chain;
+                    }) }, new[] { DspModuleEdgeDefinition.ForAudio("in", "tone") }, "in", "tone", new[] { new DspExposedKnob("cutoff", "tone", "0.frequencyHz", cutoffHz, 40f, 18_000f) });
         }
 
         private static float[] RenderGraph(DspGraph graph, int inputNode, int outputNode, ulong seed, int frames, int channels = 1)
@@ -96,38 +65,21 @@ namespace WallstopStudios.DxAudio.Tests
                 "out"
             );
 
-            DspModuleDefinition pasted = new(
-                "Pasted",
-                new[]
-                {
-                    DspModuleNodeDefinition.ForSource(
-                        "lead/osc",
-                        () =>
-                        {
-                            DspPolyBlepOscillator osc = new();
-                            osc.FrequencyHz = 220f;
-                            osc.Waveform = DspWaveform.Saw;
-                            return osc;
-                        }
-                    ),
-                    DspModuleNodeDefinition.ForChain(
-                        "lead/filter",
-                        () =>
-                        {
-                            DspChain chain = new();
-                            DspFilter filter = new();
-                            filter.Mode = DspFilterMode.LowPass;
-                            filter.FrequencyHz = 1_400f;
-                            chain.Add(filter);
-                            return chain;
-                        }
-                    ),
-                    DspModuleNodeDefinition.ForJunction("out"),
-                },
-                new[] { DspModuleEdgeDefinition.ForAudio("lead/osc", "lead/filter"), DspModuleEdgeDefinition.ForAudio("lead/filter", "out") },
-                string.Empty,
-                "out"
-            );
+            DspModuleDefinition pasted = new("Pasted", new[] { DspModuleNodeDefinition.ForSource("lead/osc", () =>
+                    {
+                        DspPolyBlepOscillator osc = new();
+                        osc.FrequencyHz = 220f;
+                        osc.Waveform = DspWaveform.Saw;
+                        return osc;
+                    }), DspModuleNodeDefinition.ForChain("lead/filter", () =>
+                    {
+                        DspChain chain = new();
+                        DspFilter filter = new();
+                        filter.Mode = DspFilterMode.LowPass;
+                        filter.FrequencyHz = 1_400f;
+                        chain.Add(filter);
+                        return chain;
+                    }), DspModuleNodeDefinition.ForJunction("out") }, new[] { DspModuleEdgeDefinition.ForAudio("lead/osc", "lead/filter"), DspModuleEdgeDefinition.ForAudio("lead/filter", "out") }, string.Empty, "out");
 
             Assert.That(DspModuleFlattener.TryFlatten(rootWithModule, out DspGraph moduleGraph, out DspModuleFlattenResult moduleResult), Is.True);
             Assert.That(DspModuleFlattener.TryFlatten(pasted, out DspGraph pastedGraph, out DspModuleFlattenResult pastedResult), Is.True);
@@ -158,18 +110,15 @@ namespace WallstopStudios.DxAudio.Tests
                 {
                     DspModuleNodeDefinition.ForSource("src", () => new DspNoise()),
                     DspModuleNodeDefinition.ForJunction("fx/in"),
-                    DspModuleNodeDefinition.ForChain(
-                        "fx/tone",
-                        () =>
-                        {
-                            DspChain chain = new();
-                            DspFilter filter = new();
-                            filter.Mode = DspFilterMode.LowPass;
-                            filter.FrequencyHz = 900f;
-                            chain.Add(filter);
-                            return chain;
-                        }
-                    ),
+                    DspModuleNodeDefinition.ForChain("fx/tone", () =>
+                    {
+                        DspChain chain = new();
+                        DspFilter filter = new();
+                        filter.Mode = DspFilterMode.LowPass;
+                        filter.FrequencyHz = 900f;
+                        chain.Add(filter);
+                        return chain;
+                    }),
                     DspModuleNodeDefinition.ForJunction("out"),
                 },
                 new[]
@@ -456,31 +405,20 @@ namespace WallstopStudios.DxAudio.Tests
             {
                 DspModuleDefinition modulatedVoice = new(
                     "ModVoice",
-                    new[]
-                    {
-                        DspModuleNodeDefinition.ForSource("noise", () => new DspNoise()),
-                        DspModuleNodeDefinition.ForSource(
-                            "lfo",
-                            () =>
-                            {
-                                DspLfo lfo = new();
-                                lfo.FrequencyHz = 4f;
-                                return lfo;
-                            }
-                        ),
-                        DspModuleNodeDefinition.ForChain(
-                            "filter",
-                            () =>
-                            {
-                                DspChain chain = new();
-                                DspFilter filter = new();
-                                filter.Mode = DspFilterMode.LowPass;
-                                filter.FrequencyHz = 1_000f;
-                                chain.Add(filter);
-                                return chain;
-                            }
-                        ),
-                    },
+                    new[] { DspModuleNodeDefinition.ForSource("noise", () => new DspNoise()), DspModuleNodeDefinition.ForSource("lfo", () =>
+                        {
+                            DspLfo lfo = new();
+                            lfo.FrequencyHz = 4f;
+                            return lfo;
+                        }), DspModuleNodeDefinition.ForChain("filter", () =>
+                        {
+                            DspChain chain = new();
+                            DspFilter filter = new();
+                            filter.Mode = DspFilterMode.LowPass;
+                            filter.FrequencyHz = 1_000f;
+                            chain.Add(filter);
+                            return chain;
+                        }) },
                     new[] { DspModuleEdgeDefinition.ForAudio("noise", "filter"), DspModuleEdgeDefinition.ForModulation("lfo", "filter", "frequencyHz", attenuator, 1_000f, 0) },
                     string.Empty,
                     "filter"

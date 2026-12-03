@@ -555,14 +555,11 @@ namespace WallstopStudios.DxAudio.Tests.Editor
 
             DspGraphAsset graph = made.Track(DspGraphAsset.Create(new[] { new DspGraphNode("Input", chain) }, null, "Input", "Input"));
             List<Finding> graphFindings = new();
-            DxAudioValidation.CollectGraph(
-                graph,
-                (node, _, finding) =>
-                {
-                    Assert.That(node, Is.Zero);
-                    graphFindings.Add(finding);
-                }
-            );
+            DxAudioValidation.CollectGraph(graph, (node, _, finding) =>
+            {
+                Assert.That(node, Is.Zero);
+                graphFindings.Add(finding);
+            });
             AssertRules(graphFindings, Rule.MissingChainEffect);
             Assert.That(graphFindings[0].Label, Does.Contain("DXA201").And.Contain("Node 'Input'").And.Contain("slot 1"));
             Assert.That(graphFindings[0].Asset == chain, Is.True, "graph context retains the shared chain silence identity");

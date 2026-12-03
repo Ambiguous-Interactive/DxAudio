@@ -353,26 +353,20 @@ namespace WallstopStudios.DxAudio.Tests.Editor
         private List<SfxLoopStartedMessage> CaptureLoops(SfxPlayerMessagingCore relay)
         {
             List<SfxLoopStartedMessage> heard = new();
-            _ = Capture<SfxLoopStartedMessage>(
-                relay.Player.gameObject,
-                (SfxLoopStartedMessage message) =>
-                {
-                    heard.Add(message);
-                }
-            );
+            _ = Capture<SfxLoopStartedMessage>(relay.Player.gameObject, (SfxLoopStartedMessage message) =>
+            {
+                heard.Add(message);
+            });
             return heard;
         }
 
         private List<SfxCueDroppedMessage> CaptureDrops(SfxPlayerMessagingCore relay)
         {
             List<SfxCueDroppedMessage> heard = new();
-            _ = Capture<SfxCueDroppedMessage>(
-                relay.Player.gameObject,
-                (SfxCueDroppedMessage message) =>
-                {
-                    heard.Add(message);
-                }
-            );
+            _ = Capture<SfxCueDroppedMessage>(relay.Player.gameObject, (SfxCueDroppedMessage message) =>
+            {
+                heard.Add(message);
+            });
             return heard;
         }
 

@@ -8,34 +8,24 @@ namespace WallstopStudios.DxAudio.Tests
     {
         private static DspModuleDefinition CreateSimplePluckTemplate()
         {
-            DspModuleNodeDefinition[] nodes =
-            {
-                DspModuleNodeDefinition.ForSource(
-                    "pluck",
-                    () =>
-                    {
-                        DspKarplusString source = new();
-                        source.FrequencyHz = 220f;
-                        source.Damping = 0.25f;
-                        source.DecaySeconds = 0.35f;
-                        source.Velocity = 0.7f;
-                        return source;
-                    }
-                ),
-                DspModuleNodeDefinition.ForChain(
-                    "tone",
-                    () =>
-                    {
-                        DspFilter filter = new();
-                        filter.Mode = DspFilterMode.LowPass;
-                        filter.FrequencyHz = 3200f;
-                        filter.Quality = 0.8f;
-                        DspChain chain = new();
-                        chain.Add(filter);
-                        return chain;
-                    }
-                ),
-            };
+            DspModuleNodeDefinition[] nodes = { DspModuleNodeDefinition.ForSource("pluck", () =>
+                {
+                    DspKarplusString source = new();
+                    source.FrequencyHz = 220f;
+                    source.Damping = 0.25f;
+                    source.DecaySeconds = 0.35f;
+                    source.Velocity = 0.7f;
+                    return source;
+                }), DspModuleNodeDefinition.ForChain("tone", () =>
+                {
+                    DspFilter filter = new();
+                    filter.Mode = DspFilterMode.LowPass;
+                    filter.FrequencyHz = 3200f;
+                    filter.Quality = 0.8f;
+                    DspChain chain = new();
+                    chain.Add(filter);
+                    return chain;
+                }) };
 
             DspModuleEdgeDefinition[] edges = { DspModuleEdgeDefinition.ForAudio("pluck", "tone") };
 
@@ -229,20 +219,14 @@ namespace WallstopStudios.DxAudio.Tests
         [Test]
         public void RejectedCandidatesAreRecordedAndNotSilentlyRetried()
         {
-            DspModuleNodeDefinition[] nodes =
-            {
-                DspModuleNodeDefinition.ForSource(
-                    "osc",
-                    () =>
-                    {
-                        DspPolyBlepOscillator osc = new();
-                        osc.Waveform = DspWaveform.Saw;
-                        osc.FrequencyHz = 220f;
-                        osc.Gain = 0f;
-                        return osc;
-                    }
-                ),
-            };
+            DspModuleNodeDefinition[] nodes = { DspModuleNodeDefinition.ForSource("osc", () =>
+                {
+                    DspPolyBlepOscillator osc = new();
+                    osc.Waveform = DspWaveform.Saw;
+                    osc.FrequencyHz = 220f;
+                    osc.Gain = 0f;
+                    return osc;
+                }) };
 
             DspExposedKnob[] knobs = { new("gain", "osc", "gain", 0f, 0f, 1f) };
             DspModuleDefinition silentTemplate = new("SilentTemplate", nodes, Array.Empty<DspModuleEdgeDefinition>(), string.Empty, "osc", knobs);
