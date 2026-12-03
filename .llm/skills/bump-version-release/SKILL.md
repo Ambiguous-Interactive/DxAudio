@@ -38,7 +38,7 @@ finish a partial release.
 Before the first release of a new package, a maintainer with npm 2FA runs:
 
 ```bash
-npx --yes npm@12.2.2 trust github com.wallstop-studios.dxaudio \
+npx --yes npm@12.2.3 trust github com.wallstop-studios.dxaudio \
   --repo Ambiguous-Interactive/DxAudio --file release.yml --env npm --allow-publish
 ```
 

@@ -149,7 +149,7 @@ jobs:
         run: |
           $output = Join-Path $env:RUNNER_TEMP "dxaudio-archive-$env:UNITY_VERSION"
           if ($env:RELEASE_VALIDATION -eq 'true') {
-            npm install --global --ignore-scripts npm@12.2.2
+            npm install --global --ignore-scripts npm@12.2.3
             if ($LASTEXITCODE -ne 0) { throw 'Could not install the release npm version.' }
           }
           uv run --no-project .github/scripts/package_check.py --out $output

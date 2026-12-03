@@ -54,7 +54,7 @@ jobs:
           package-manager-cache: false
 
       - name: Pin the npm publisher
-        run: npm install --global --ignore-scripts npm@12.2.2
+        run: npm install --global --ignore-scripts npm@12.2.3
 
       - name: Check and build the archives
         id: pack
