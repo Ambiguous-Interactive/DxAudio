@@ -16,6 +16,8 @@ from pathlib import Path
 from urllib.parse import urlsplit
 from unittest.mock import patch
 
+from unity_helpers_source_checks import PYYAML_DEPENDENCIES
+
 PORTABLE_GIT_PATHS = ("scripts/lint_gitignore_docs.py",)
 MCP_JSON = {
     ".mcp.json": ("mcpServers",),
@@ -179,9 +181,9 @@ def controls(documents: object, backend: object, toml: object) -> None:
 
 
 def run_git_checks(root: Path, modules: Path, upstream_tree: Path) -> list[str]:
-    command = ["uv", "run", "--no-project", "--python", sys.executable, "--with", "pyyaml==6.0.4"]
+    command = ["uv", "run", "--no-project", "--python", sys.executable, *PYYAML_DEPENDENCIES]
     if sys.version_info < (3, 11):
-        command += ["--with", "tomli==2.0.2"]
+        command += ["--with", "tomli==2.5.0"]
     result = subprocess.run(
         [*command, "python", str(Path(__file__).resolve()), str(modules), "--repo-root", str(root)],
         check=False,

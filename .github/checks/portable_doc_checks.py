@@ -61,9 +61,11 @@ def run_link_checks(root: Path, modules: Path) -> list[str]:
 
 def extract_code_samples(fixture: Path, modules: Path, *, expect_samples: bool = True) -> int:
     report_dir = fixture / "extraction"
-    command = ["uv", "run", "--no-project", "--with", "markdown-it-py==4.2.0", "--with", "mdurl==0.1.2", "python",
-               str(modules / "extract_code_samples.py"), "--extract-only", "--scan-root", str(fixture / "docs"),
-               "--output-dir", str(report_dir)]
+    command = [
+        "uv", "run", "--no-project", "--python", ">=3.10", "--with", "markdown-it-py==4.3.0", "--with", "mdurl==0.1.2",
+        "python", str(modules / "extract_code_samples.py"), "--extract-only", "--scan-root", str(fixture / "docs"),
+        "--output-dir", str(report_dir),
+    ]
     result = subprocess.run(command, check=False, capture_output=True, text=True)
     report = json.loads((report_dir / "extraction-report.json").read_text(encoding="utf-8"))
     samples = len(report["samples"])

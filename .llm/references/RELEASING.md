@@ -32,7 +32,7 @@ A maintainer with npm 2FA can configure the trusted publisher for an existing
 package. A new trust entry expires unless a publish uses it within two days.
 
 ```bash
-npx --yes npm@12.2.2 trust github com.wallstop-studios.dxaudio \
+npx --yes npm@12.2.3 trust github com.wallstop-studios.dxaudio \
   --repo Ambiguous-Interactive/DxAudio --file release.yml --env npm --allow-publish
 ```
 
