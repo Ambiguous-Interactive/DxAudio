@@ -53,7 +53,7 @@ def inspect_formatters(text: str) -> list[str]:
 
 def workflow_control(workflows: Path) -> None:
     command = [
-        "uv", "run", "--no-project", "--with", "pyyaml==6.0.3", "python", str(workflows),
+        "uv", "run", "--no-project", "--with", "pyyaml==6.0.4", "python", str(workflows),
     ]
     with tempfile.TemporaryDirectory(prefix="dxaudio-workflow-control-") as folder:
         root = Path(folder)
@@ -163,7 +163,7 @@ def run_tool_checks(root: Path, modules: Path, upstream_tree: Path) -> list[str]
     workflow = upstream_tree / "scripts" / "lint_workflow_expression_length.py"
     workflow_control(workflow)
     command = [
-        "uv", "run", "--no-project", "--with", "pyyaml==6.0.3", "python", str(workflow),
+        "uv", "run", "--no-project", "--with", "pyyaml==6.0.4", "python", str(workflow),
         "--repo-root", str(root),
     ]
     if subprocess.run(command, check=False).returncode:

@@ -255,7 +255,7 @@ def run_language_fixtures(staged: Path) -> None:
     tests = staged / "scripts/tests"
     command = [
         "uv", "run", "--no-project", "--with", "pytest==9.2.0", "--with", "yamllint==1.38.0",
-        "--with", "pyyaml==6.0.3", "pytest", "-q",
+        "--with", "pyyaml==6.0.4", "pytest", "-q",
     ]
     subprocess.run(
         command + [str(tests / "test_yaml_lint.py"), "-k", "not foreign_directory_launcher"],

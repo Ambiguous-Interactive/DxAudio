@@ -179,7 +179,7 @@ def controls(documents: object, backend: object, toml: object) -> None:
 
 
 def run_git_checks(root: Path, modules: Path, upstream_tree: Path) -> list[str]:
-    command = ["uv", "run", "--no-project", "--python", sys.executable, "--with", "pyyaml==6.0.3"]
+    command = ["uv", "run", "--no-project", "--python", sys.executable, "--with", "pyyaml==6.0.4"]
     if sys.version_info < (3, 11):
         command += ["--with", "tomli==2.0.2"]
     result = subprocess.run(

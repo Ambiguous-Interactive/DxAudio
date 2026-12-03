@@ -894,9 +894,7 @@ def run(options: argparse.Namespace) -> int:
         if options.with_unity_helpers:
             for package, version in _stage_unity_helpers(project_path, staged_package).items():
                 dependencies[package] = version
-        dependencies["com.unity.test-framework"] = (
-            "1.1.33" if unity_version.startswith("2021.") else "1.4.6"
-        )
+        dependencies["com.unity.test-framework"] = "1.4.6"
         manifest["testables"] = ["com.wallstop-studios.dxaudio"]
     if options.dxmessaging_version:
         dependencies = manifest["dependencies"]

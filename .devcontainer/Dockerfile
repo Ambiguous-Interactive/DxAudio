@@ -9,7 +9,7 @@ FROM mcr.microsoft.com/devcontainers/dotnet@sha256:7572080d1ce09283b8bc2504e3e88
 SHELL ["/bin/bash", "-o", "pipefail", "-c"]
 
 # Pinned uv release (provides uvx for the fetch/git MCP servers).
-ARG UV_VERSION=0.12.10
+ARG UV_VERSION=0.13.12
 ARG TARGETARCH
 
 ENV DEBIAN_FRONTEND=noninteractive
@@ -61,10 +61,10 @@ RUN set -eux; \
 # =============================================================================
 # LAYER 2: Install the same pinned PowerShell release on both architectures
 # =============================================================================
-RUN POWERSHELL_VERSION="7.6.9" \
+RUN POWERSHELL_VERSION="7.7.0" \
     && case "${TARGETARCH}" in \
-        amd64) POWERSHELL_ARCH="x64"; POWERSHELL_SHA256="1da6d6d6035d651f20e70ddee7c4c15ac6ab8b9fb40ee92240d91263f28a884b" ;; \
-        arm64) POWERSHELL_ARCH="arm64"; POWERSHELL_SHA256="02eb9991af447c7e7fe881acde195961afd397c40b8eb1c2b3856b84ec2d85f2" ;; \
+        amd64) POWERSHELL_ARCH="x64"; POWERSHELL_SHA256="c89d9c682d2c403dfe726f3df948e359675235a5bd6fab535776de69729ca0cb" ;; \
+        arm64) POWERSHELL_ARCH="arm64"; POWERSHELL_SHA256="e59c89776eaa59790d44b3edd14277435225ab08b6e7603763101b89de83d935" ;; \
         *) echo "Unsupported TARGETARCH: ${TARGETARCH}" >&2; exit 1 ;; \
     esac \
     && curl -fsSL "https://github.com/PowerShell/PowerShell/releases/download/v${POWERSHELL_VERSION}/powershell-${POWERSHELL_VERSION}-linux-${POWERSHELL_ARCH}.tar.gz" --retry 4 --connect-timeout 30 -o /tmp/powershell.tar.gz \

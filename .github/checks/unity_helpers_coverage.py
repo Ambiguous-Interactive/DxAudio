@@ -362,7 +362,7 @@ def main() -> int:
                     run_contract_controls(ROOT, staged)
                 if not problems:
                     subprocess.run([
-                        "uv", "run", "--no-project", "--with", "pyyaml==6.0.3", "python",
+                        "uv", "run", "--no-project", "--with", "pyyaml==6.0.4", "python",
                         str(CHECKS / "portable_build_lock.py"), "--root", str(ROOT), "--modules", str(modules),
                     ], check=True, timeout=90)
                 if options.analyzer_fixtures and not problems:

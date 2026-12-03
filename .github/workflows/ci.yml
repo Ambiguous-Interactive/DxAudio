@@ -56,7 +56,7 @@ jobs:
       - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
         with:
           global-json-file: .net-tests/global.json
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: "24"
           package-manager-cache: false
@@ -85,12 +85,12 @@ jobs:
         run: |
           python3 .github/scripts/test_meta_files.py
           python3 .github/scripts/meta_files.py --check
-      - uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2 # v10.3.3
+      - uses: astral-sh/setup-uv@2a39bcff78b189a5800d31cfcf0205c7a3e8381e # v10.4.1
         with:
-          version: "0.12.10"
+          version: "0.13.12"
           enable-cache: false
       - name: Check Unity workflow decisions
-        run: uv run --no-project --with pyyaml==6.0.3 python .github/scripts/test_unity_workflow.py
+        run: uv run --no-project --with pyyaml==6.0.4 python .github/scripts/test_unity_workflow.py
       - name: Check strict Python policy
         run: uv run --project scripts/python~ --isolated --locked python scripts/python~/check.py
       - name: Verify upstream checks and analyzer fixtures
