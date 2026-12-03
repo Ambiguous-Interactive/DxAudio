@@ -1,21 +1,21 @@
-namespace WallstopStudios.DxAudio.Tests
+namespace WallstopStudios.DxAudio.Tests.Editor
 {
     using System;
     using NUnit.Framework;
 
-    /// <summary>
-    /// A game that keys cues or duck reasons by a struct must not allocate per call (DxAudio#5, #207). Runs on .NET
-    /// only: <c>GC.GetAllocatedBytesForCurrentThread</c> is not something every Unity runtime offers.
-    /// </summary>
+    /// <summary>A game that keys cues or duck reasons by a struct must not allocate per call (#5, #207).</summary>
     /// <remarks>
-    /// A null test on a type parameter compiles to a box. The JIT skips it in Release IL and runs it in Debug IL,
-    /// which the Unity editor can compile. <c>run_checks.py</c> runs this in both.
+    /// A lone null test on a type parameter compiles to a box. The JIT skips it in Release IL and runs it in Debug
+    /// IL, which the Unity editor can compile. <c>run_checks.py</c> runs these on .NET in both, and Unity runs them
+    /// in the editor's mode.
     /// </remarks>
     public sealed class StructKeyAllocationTests
     {
         private const int Calls = 1000;
 
-#if DEBUG
+        private static object _sink;
+
+#if DEBUG && !UNITY_5_3_OR_NEWER
         private static bool IsNullWithoutTheFix<T>(T value)
         {
             if (value == null)
@@ -25,21 +25,29 @@ namespace WallstopStudios.DxAudio.Tests
 
             return false;
         }
+#endif
 
+        [Test]
+        public void TheCounterSeesAnAllocation()
+        {
+            _ = AllocationCounter.Count(static () => _sink = new object(), 1);
+
+            long counted = AllocationCounter.Count(static () => _sink = new object(), Calls);
+
+            Assert.That(counted, Is.Positive, "a counter that misses this allocation would pass every test here");
+            Assert.That(_sink != null);
+        }
+
+#if DEBUG && !UNITY_5_3_OR_NEWER
         [Test]
         public void ADebugBuildStillRunsTheBoxThatTheseTestsGuardAgainst()
         {
             CueKey key = new(1);
             Assert.That(IsNullWithoutTheFix(key), Is.False);
 
-            long before = GC.GetAllocatedBytesForCurrentThread();
-            for (int index = 0; index < Calls; ++index)
-            {
-                _ = IsNullWithoutTheFix(key);
-            }
+            long counted = AllocationCounter.Count(() => _ = IsNullWithoutTheFix(key), Calls);
 
-            long allocated = GC.GetAllocatedBytesForCurrentThread() - before;
-            Assert.That(allocated, Is.Positive, "a JIT that skips this box makes the Debug pass blind to #207; plant another control");
+            Assert.That(counted, Is.Positive, "a JIT that skips this box leaves the Debug pass blind to #207; plant another control");
         }
 #endif
 
@@ -71,7 +79,7 @@ namespace WallstopStudios.DxAudio.Tests
                 "SfxThrottle.IsReady, float clock" => () => throttle.IsReady(footstep, floatClock, 0.05f),
                 "SfxThrottle.TryBegin, double clock" => () => throttle.TryBegin(footstep, ++doubleClock, 0.05d),
                 "SfxThrottle.TryBegin, float clock" => () => throttle.TryBegin(footstep, ++floatClock, 0.05f),
-                // Forget returns nothing, and after the warm-up it finds no key; the null test runs first either way.
+                // A Forget returns nothing, and after the warm-up it finds no key; the null test runs first either way.
                 "SfxThrottle.Forget" => () =>
                 {
                     throttle.Forget(footstep);
@@ -90,18 +98,19 @@ namespace WallstopStudios.DxAudio.Tests
             Assert.That(run(), Is.True, "the warm-up call takes its working path");
 
             int worked = 0;
-            long before = GC.GetAllocatedBytesForCurrentThread();
-            for (int index = 0; index < Calls; ++index)
-            {
-                if (run())
+            long counted = AllocationCounter.Count(
+                () =>
                 {
-                    ++worked;
-                }
-            }
+                    if (run())
+                    {
+                        ++worked;
+                    }
+                },
+                Calls
+            );
 
-            long allocated = GC.GetAllocatedBytesForCurrentThread() - before;
             Assert.That(worked, Is.EqualTo(Calls), "every measured call takes its working path");
-            Assert.That(allocated, Is.Zero, $"{Calls} warmed calls allocated {allocated} bytes");
+            Assert.That(counted, Is.Zero, $"{Calls} warmed calls allocated ({counted} GC.Alloc samples in Unity, bytes on .NET)");
         }
 
         private enum DuckReason
