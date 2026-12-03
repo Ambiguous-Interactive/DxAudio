@@ -1,8 +1,8 @@
 {
     "unity": "6000.5.2f1",
     "graphicsApi": "Direct3D12",
-    "graphicsDevice": "NVIDIA GeForce RTX 3060",
-    "processor": "13th Gen Intel(R) Core(TM) i9-13900KF",
+    "graphicsDevice": "NVIDIA GeForce RTX 3060 Ti",
+    "processor": "12th Gen Intel(R) Core(TM) i7-12700KF",
     "skin": "dark",
     "revision": "26c1535cca40de23543dc266ed80b0073c68c2f5",
     "width": 1920,
@@ -12,16 +12,16 @@
     "modules": 8,
     "stationary": {
         "frames": 300,
-        "medianMs": 0.6036,
-        "p95Ms": 0.6757000000000001,
-        "maximumMs": 1.0371000000000002,
+        "medianMs": 0.7965,
+        "p95Ms": 0.8661000000000001,
+        "maximumMs": 1.7742,
         "managedBytes": 0
     },
     "moving": {
         "frames": 300,
-        "medianMs": 3.54,
-        "p95Ms": 10.706000000000002,
-        "maximumMs": 14.289100000000002,
+        "medianMs": 2.59265,
+        "p95Ms": 3.1148000000000004,
+        "maximumMs": 6.405600000000001,
         "managedBytes": 0
     }
 }
