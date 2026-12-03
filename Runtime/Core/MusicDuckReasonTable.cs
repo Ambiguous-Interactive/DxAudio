@@ -12,6 +12,8 @@ namespace WallstopStudios.DxAudio
     /// <typeparam name="TKey">What names a reason: an enum value, a string, or any key with equality.</typeparam>
     public sealed class MusicDuckReasonTable<TKey>
     {
+        // A copy of TypeTraits<TKey>.CanBeNull, so a struct key never reaches the box a null test makes.
+        private readonly bool _keyCanBeNull = TypeTraits<TKey>.CanBeNull;
         private readonly Func<TKey, MusicDuckHolders> _holdersOf;
         private readonly Dictionary<TKey, Reason> _reasons;
 
@@ -27,7 +29,7 @@ namespace WallstopStudios.DxAudio
         /// <returns><see langword="null"/> for a null key, which the stack refuses.</returns>
         public IMusicDuckReason Of(TKey key)
         {
-            if (key == null)
+            if (_keyCanBeNull && key == null)
             {
                 return null;
             }

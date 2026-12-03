@@ -7,6 +7,10 @@ namespace WallstopStudios.DxAudio.Tests
     /// A game that keys cues by a struct must not allocate per sound played (DxAudio#5). Runs on .NET only:
     /// <c>GC.GetAllocatedBytesForCurrentThread</c> is not something every Unity runtime offers.
     /// </summary>
+    /// <remarks>
+    /// This run builds Release IL, in which the JIT skips the box that a null test on a type parameter makes.
+    /// Debug IL keeps that box (#207), so the Unity EditMode <c>StructKeyAllocationTests</c> covers it.
+    /// </remarks>
     public sealed class StructKeyAllocationTests
     {
         private const int Calls = 1000;

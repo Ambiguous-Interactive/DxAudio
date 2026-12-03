@@ -6,8 +6,8 @@ namespace WallstopStudios.DxAudio.Tests.Editor
 
     /// <summary>A game that keys cues or duck reasons by a struct must not allocate per call on Unity's Mono (#207).</summary>
     /// <remarks>
-    /// A null test on a type parameter compiles to a box. CoreCLR's JIT drops it for a struct, so the .NET run of
-    /// <c>StructKeyAllocationTests</c> cannot see it; Mono's keeps it for Debug-compiled scripts.
+    /// A null test on a type parameter compiles to a box. The JIT skips it in Release IL, which the .NET run of
+    /// <c>StructKeyAllocationTests</c> builds, but not in Debug IL, which the editor can compile.
     /// </remarks>
     public sealed class StructKeyAllocationTests
     {

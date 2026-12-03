@@ -4,6 +4,25 @@ namespace WallstopStudios.DxAudio.Tests.Editor
 
     public sealed class SfxThrottleAndSelectionTests
     {
+        private static void AssertEveryCallRefusesANullKey<TKey>(TKey key)
+        {
+            TKey none = default;
+            string type = typeof(TKey).Name;
+            SfxThrottle<TKey> throttle = new();
+            Assert.That(throttle.IsReady(none, 0d, 0d), Is.False, $"{type}: IsReady on a double clock");
+            Assert.That(throttle.IsReady(none, 0f, 0f), Is.False, $"{type}: IsReady on a float clock");
+            Assert.That(throttle.TryBegin(none, 0d, 0d), Is.False, $"{type}: TryBegin on a double clock");
+            Assert.That(throttle.TryBegin(none, 0f, 0f), Is.False, $"{type}: TryBegin on a float clock");
+            Assert.DoesNotThrow(() => throttle.Forget(none), $"{type}: Forget");
+
+            SfxSelection<TKey> selection = new();
+            Assert.That(selection.TryNext(key, 3, 0.5f, out _), Is.True, $"{type}: a real key still plays");
+            Assert.That(selection.TryNext(none, 3, 0.5f, out _), Is.False, $"{type}: TryNext");
+            Assert.That(selection.TryFollow(none, key, 3, out _), Is.False, $"{type}: TryFollow with a null key");
+            Assert.That(selection.TryFollow(key, none, 3, out _), Is.False, $"{type}: TryFollow with a null leader");
+            Assert.DoesNotThrow(() => selection.Forget(none), $"{type}: Forget");
+        }
+
         [TestCase(0f, 0.04f, false, TestName = "Inside the window is refused")]
         [TestCase(0f, 0.05f, true, TestName = "The window's end is allowed")]
         [TestCase(0f, 1f, true, TestName = "Past the window is allowed")]
@@ -126,6 +145,28 @@ namespace WallstopStudios.DxAudio.Tests.Editor
 
             Assert.That(first, Is.InRange(0, 3));
             Assert.That(second, Is.InRange(0, 3).And.Not.EqualTo(first));
+        }
+
+        [Test]
+        public void EveryCallRefusesANullKey()
+        {
+            AssertEveryCallRefusesANullKey("step");
+            AssertEveryCallRefusesANullKey<int?>(7);
+        }
+
+        [Test]
+        public void AStructKeyWithItsDefaultValueIsAKey()
+        {
+            SfxThrottle<int> throttle = new();
+            Assert.That(throttle.TryBegin(0, 0d, 1d), Is.True);
+            Assert.That(throttle.IsReady(0, 0.5d, 1d), Is.False, "the zero key keeps its own window");
+            throttle.Forget(0);
+            Assert.That(throttle.IsReady(0, 0.5d, 1d), Is.True, "the zero key can be forgotten");
+
+            SfxSelection<int> selection = new();
+            Assert.That(selection.TryNext(0, 3, 0.5f, out int led), Is.True);
+            Assert.That(selection.TryFollow(1, 0, 3, out int followed), Is.True, "the zero key can lead");
+            Assert.That(followed, Is.EqualTo(led));
         }
 
         [Test]

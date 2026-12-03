@@ -19,6 +19,8 @@ namespace WallstopStudios.DxAudio
     /// <typeparam name="TKey">What a rate limit belongs to, such as a cue asset or a game's cue id.</typeparam>
     public sealed class SfxThrottle<TKey>
     {
+        // A copy of TypeTraits<TKey>.CanBeNull, so a struct key never reaches the box a null test makes.
+        private readonly bool _keyCanBeNull = TypeTraits<TKey>.CanBeNull;
         private readonly Dictionary<TKey, double> _lastPlayedByKey;
 
         public SfxThrottle()
@@ -66,7 +68,7 @@ namespace WallstopStudios.DxAudio
         /// </remarks>
         public bool IsReady(TKey key, double now, double minimumIntervalSeconds)
         {
-            if (key == null)
+            if (_keyCanBeNull && key == null)
             {
                 return false;
             }
@@ -80,7 +82,7 @@ namespace WallstopStudios.DxAudio
         /// </summary>
         public bool IsReady(TKey key, float now, float minimumIntervalSeconds)
         {
-            if (key == null)
+            if (_keyCanBeNull && key == null)
             {
                 return false;
             }
@@ -90,10 +92,12 @@ namespace WallstopStudios.DxAudio
 
         public void Forget(TKey key)
         {
-            if (key != null)
+            if (_keyCanBeNull && key == null)
             {
-                _ = _lastPlayedByKey.Remove(key);
+                return;
             }
+
+            _ = _lastPlayedByKey.Remove(key);
         }
 
         public void Clear()

@@ -63,6 +63,7 @@ All notable changes to this package are documented here. The format follows
 - Keep the Basic Usage sample tones inside the [-1, 1] range Unity requires, so the demo no longer clips its blip, hum, and music ([#198](https://github.com/Ambiguous-Interactive/DxAudio/issues/198)).
 - Keep the SFX per-play low-pass cutoff intact on 32-bit players, so a cue cannot start with a stale cutoff ([#192](https://github.com/Ambiguous-Interactive/DxAudio/issues/192)).
 - Keep short SFX rate-limit windows at their true length after hours of uptime, so rapid cues do not slow down ([#189](https://github.com/Ambiguous-Interactive/DxAudio/issues/189)).
+- Stop `SfxThrottle`, `SfxSelection`, and `MusicDuckReasonTable` from allocating on each call with a struct or enum key on Unity's Mono ([#207](https://github.com/Ambiguous-Interactive/DxAudio/issues/207)).
 - Reject DSP graph layouts that would bypass the buffer limit through integer overflow ([#27](https://github.com/Ambiguous-Interactive/DxAudio/issues/27)).
 
 ## [0.4.0] - 2026-11-20
