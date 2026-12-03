@@ -22,6 +22,7 @@ Examples::
 
     uv run --no-project scripts/unity/unity_validation.py run
     uv run --no-project scripts/unity/unity_validation.py run --archive-smoke
+    uv run --no-project scripts/unity/unity_validation.py run --graph-canvas-capture
     uv run --no-project scripts/unity/unity_validation.py tail
 """
 
@@ -31,10 +32,12 @@ import argparse
 import contextlib
 import html
 import json
+import math
 import os
 import re
 import shutil
 import signal
+import struct
 import subprocess
 import sys
 import time
@@ -797,6 +800,81 @@ def _stage_webgl_build(
     )
 
 
+def _graph_capture_report(directory: Path) -> dict[str, object]:
+    try:
+        parsed: object = json.loads((directory / "report.json").read_text(encoding="utf-8"))
+        if not isinstance(parsed, dict):
+            raise ValueError("the receipt must be a JSON object")
+        report = cast("dict[str, object]", parsed)
+        for key in ("unity", "graphicsApi", "graphicsDevice", "processor", "skin", "revision"):
+            field = report.get(key)
+            if not isinstance(field, str) or not field.strip():
+                raise ValueError(f"missing {key}")
+        if re.fullmatch(r"[0-9a-f]{40}", cast("str", report["revision"])) is None:
+            raise ValueError("the receipt needs a full Git revision")
+        if report["graphicsApi"] == "Null":
+            raise ValueError("Unity ran without graphics")
+        if (report.get("nodes"), report.get("edges"), report.get("modules")) != (16, 32, 8):
+            raise ValueError("the fixture needs 16 nodes, 32 edges, and eight modules")
+        for name in ("overview.png", "module.png"):
+            with (directory / name).open("rb") as png:
+                header = png.read(24)
+            if len(header) != 24 or header[:8] != b"\x89PNG\r\n\x1a\n" or header[12:16] != b"IHDR":
+                raise ValueError(f"{name} is missing a PNG header")
+            width, height = struct.unpack(">II", header[16:24])
+            if (width, height) != (report.get("width"), report.get("height")) or not (
+                width and height
+            ):
+                raise ValueError(f"{name} dimensions differ from the receipt")
+        for mode in ("stationary", "moving"):
+            raw_sample = report.get(mode)
+            if not isinstance(raw_sample, dict):
+                raise ValueError(f"missing {mode} repaint measurements")
+            sample = cast("dict[str, object]", raw_sample)
+            if sample.get("frames") != 300:
+                raise ValueError(f"missing 300 {mode} repaint measurements")
+            statistics: list[float] = []
+            for statistic in ("medianMs", "p95Ms", "maximumMs"):
+                value = sample.get(statistic)
+                if (
+                    not isinstance(value, (int, float))
+                    or isinstance(value, bool)
+                    or not math.isfinite(value)
+                    or value <= 0
+                ):
+                    raise ValueError(f"invalid {mode} {statistic}")
+                statistics.append(value)
+            if statistics != sorted(statistics):
+                raise ValueError(f"inconsistent {mode} repaint statistics")
+    except (OSError, ValueError) as error:
+        raise ValidationFailure(f"Invalid graph canvas capture at {directory}: {error}") from error
+    return report
+
+
+def compare_graph_canvas(options: argparse.Namespace) -> int:
+    before = _graph_capture_report(Path(options.before))
+    after = _graph_capture_report(Path(options.after))
+    for key in ("unity", "graphicsApi", "graphicsDevice", "processor", "skin", "width", "height"):
+        if before[key] != after[key]:
+            raise ValidationFailure(f"Graph canvas captures differ in {key}.")
+    if before["revision"] == after["revision"]:
+        raise ValidationFailure("Graph canvas comparison requires two revisions.")
+    for mode in ("stationary", "moving"):
+        baseline = cast("dict[str, float]", before[mode])
+        candidate = cast("dict[str, float]", after[mode])
+        print(
+            f"{mode} repaint, maximum: {baseline['maximumMs']:.3f} ms before, "
+            f"{candidate['maximumMs']:.3f} ms after",
+            flush=True,
+        )
+    if any(
+        cast("dict[str, float]", after[mode])["maximumMs"] > 4.0
+        for mode in ("stationary", "moving")
+    ):
+        raise ValidationFailure("The graph canvas exceeded the 4 ms repaint budget.")
+    return 0
+
+
 def run(options: argparse.Namespace) -> int:
     """Create the disposable project and validate one Unity run."""
     unity_version = options.unity_version
@@ -821,7 +899,8 @@ def run(options: argparse.Namespace) -> int:
         shutil.rmtree(artifacts_path)
     artifacts_path.mkdir(parents=True)
     webgl_mode = bool(options.webgl_build)
-    log_name = "webgl.log" if webgl_mode else "editmode.log"
+    capture_mode = bool(options.graph_canvas_capture)
+    log_name = "graph-canvas.log" if capture_mode else "webgl.log" if webgl_mode else "editmode.log"
     results_path = artifacts_path / "editmode-results.xml"
     log_path = artifacts_path / log_name
 
@@ -838,6 +917,14 @@ def run(options: argparse.Namespace) -> int:
     manifest = _manifest_dependencies(options.dxmessaging_version)
     player_smoke = options.archive_smoke or options.integration_player_smoke
     import_smoke = bool(options.unity_import_archive)
+    if capture_mode and (
+        player_smoke
+        or import_smoke
+        or webgl_mode
+        or options.with_unity_helpers
+        or options.dxmessaging_version
+    ):
+        raise ValidationFailure("Graph canvas capture runs on its own.")
     if options.with_unity_helpers and (player_smoke or import_smoke or webgl_mode):
         raise ValidationFailure("Unity Helpers validation requires EditMode.")
     if webgl_mode and (player_smoke or import_smoke or options.dxmessaging_version):
@@ -896,6 +983,20 @@ def run(options: argparse.Namespace) -> int:
                 dependencies[package] = version
         dependencies["com.unity.test-framework"] = "1.4.6"
         manifest["testables"] = ["com.wallstop-studios.dxaudio"]
+    if capture_mode:
+        editor = assets_path / "Editor"
+        editor.mkdir()
+        tooling_root = Path(__file__).resolve().parents[2]
+        shutil.copyfile(
+            tooling_root / ".net-tests/UnityValidation/GraphCanvasCapture.cs",
+            editor / "GraphCanvasCapture.cs",
+        )
+        (assets_path / "DxAudioCaptureTheme.tss").write_text(
+            '@import url("unity-theme://default");\n', encoding="utf-8"
+        )
+        dependencies = cast("dict[str, str]", manifest["dependencies"])
+        dependencies["com.unity.modules.imageconversion"] = "1.0.0"
+        receipt = "DxAudio graph canvas capture passed."
     if options.dxmessaging_version:
         dependencies = manifest["dependencies"]
         if not isinstance(dependencies, dict):
@@ -908,7 +1009,7 @@ def run(options: argparse.Namespace) -> int:
 
     unity_args = [
         "-batchmode",
-        "-nographics",
+        *([] if capture_mode else ["-nographics"]),
         "-projectPath",
         str(project_path),
         "-logFile",
@@ -923,6 +1024,11 @@ def run(options: argparse.Namespace) -> int:
     if import_smoke or player_smoke:
         unity_args.extend(smoke_args)
         editor_timeout = smoke_timeout
+    elif capture_mode:
+        unity_args.extend(
+            ["-executeMethod", "WallstopStudios.DxAudio.Validation.GraphCanvasCapture.Run", "-quit"]
+        )
+        editor_timeout = float(options.editor_timeout_seconds)
     elif webgl_mode:
         unity_args.extend(["-buildTarget", "WebGL"])
         unity_args.extend(webgl_args)
@@ -947,6 +1053,25 @@ def run(options: argparse.Namespace) -> int:
         environment["DXAUDIO_UNITYPACKAGE"] = options.unity_import_archive
     if webgl_mode:
         environment["DXAUDIO_WEBGL_OUTPUT"] = str(artifacts_path / "webgl-build")
+    if capture_mode:
+        git_executable = shutil.which("git")
+        if git_executable is None:
+            raise ValidationFailure("Git is required to identify the capture revision.")
+        resolved = subprocess.run(  # noqa: S603 - fixed Git query in the staged source repository.
+            [git_executable, "rev-parse", "HEAD"],
+            cwd=package_root,
+            capture_output=True,
+            text=True,
+            check=False,
+            timeout=15,
+        )
+        revision = resolved.stdout.strip()
+        if resolved.returncode != 0 or re.fullmatch(r"[0-9a-f]{40}", revision) is None:
+            raise ValidationFailure(
+                f"Could not identify the graph capture revision at {package_root}."
+            )
+        environment["DXAUDIO_CANVAS_CAPTURE"] = str(artifacts_path / "graph-canvas")
+        environment["DXAUDIO_CANVAS_REVISION"] = revision
 
     observation_path = artifacts_path / "process-observation.json"
     launch_started = time.monotonic()
@@ -965,7 +1090,7 @@ def run(options: argparse.Namespace) -> int:
                 remaining,
                 options.editor_stall_seconds,
                 options.completion_grace_seconds,
-                not (player_smoke or import_smoke or webgl_mode),
+                not (player_smoke or import_smoke or webgl_mode or capture_mode),
             )
             if (
                 observation.origin != "process-exit"
@@ -1025,6 +1150,17 @@ def run(options: argparse.Namespace) -> int:
     if webgl_mode:
         _check_receipt(log_path, receipt, import_smoke, "WebGL build")
         _validate_webgl_build(artifacts_path / "webgl-build")
+        return 0
+    if capture_mode:
+        _check_receipt(log_path, receipt, False, "graph canvas capture")
+        report = _graph_capture_report(artifacts_path / "graph-canvas")
+        if (
+            report["unity"] != unity_version
+            or report["revision"] != environment["DXAUDIO_CANVAS_REVISION"]
+        ):
+            raise ValidationFailure(
+                "Graph capture evidence does not match the requested editor and revision."
+            )
         return 0
     if not results_path.is_file():
         write_redacted_tail(log_path)
@@ -1133,6 +1269,7 @@ def build_parser() -> argparse.ArgumentParser:
     run_parser.add_argument("--integration-player-smoke", action="store_true")
     run_parser.add_argument("--unity-import-archive", default="")
     run_parser.add_argument("--webgl-build", action="store_true")
+    run_parser.add_argument("--graph-canvas-capture", action="store_true")
     run_parser.add_argument("--editor-timeout-seconds", type=int, default=2400)
     run_parser.add_argument("--editor-stall-seconds", type=int, default=300)
     run_parser.add_argument("--completion-grace-seconds", type=int, default=120)
@@ -1158,6 +1295,12 @@ def build_parser() -> argparse.ArgumentParser:
     drive_parser.add_argument("--cdp-port", type=int, default=0)
     drive_parser.add_argument("--timeout-seconds", type=int, default=120)
     drive_parser.set_defaults(handler=drive)
+    compare_parser = subparsers.add_parser(
+        "compare-graph-canvas", help="validate a matched repaint comparison"
+    )
+    compare_parser.add_argument("--before", required=True)
+    compare_parser.add_argument("--after", required=True)
+    compare_parser.set_defaults(handler=compare_graph_canvas)
     return parser
 
 

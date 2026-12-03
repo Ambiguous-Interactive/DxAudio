@@ -3,8 +3,10 @@
 
 from __future__ import annotations
 
+import argparse
 import contextlib
 import io
+import json
 import os
 import shutil
 import sys
@@ -15,7 +17,7 @@ from typing import TYPE_CHECKING
 from unittest.mock import patch
 
 if TYPE_CHECKING:
-    from collections.abc import Callable
+    from collections.abc import Callable, Sequence
 
 TESTS_DIR = Path(__file__).resolve().parent
 REPO_ROOT = TESTS_DIR.parent.parent
@@ -97,6 +99,112 @@ class RedactionTests(unittest.TestCase):
         assert "[REDACTED]" in redacted
         assert "\x01" not in redacted
         assert "control?byte" in redacted
+
+
+class GraphCanvasCaptureTests(unittest.TestCase):
+    def test_requires_two_matched_captures_and_enforces_the_candidate_budget(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            before = Path(directory) / "baseline"
+            after = Path(directory) / "candidate"
+            args = argparse.Namespace(before=before, after=after)
+            self.write_capture(before, "a" * 40, 5.0)
+            self.write_capture(after, "b" * 40, 4.0)
+            with contextlib.redirect_stdout(io.StringIO()):
+                assert validation.compare_graph_canvas(args) == 0
+                self.write_capture(after, "b" * 40, 4.01)
+                _expect_validation_failure(lambda: validation.compare_graph_canvas(args))
+                self.write_capture(after, "b" * 40, 3.0, graphics="Null")
+                _expect_validation_failure(lambda: validation.compare_graph_canvas(args))
+                self.write_capture(after, "b" * 40, 3.0, graphics="Metal")
+                _expect_validation_failure(lambda: validation.compare_graph_canvas(args))
+                self.write_capture(after, "b" * 40, 3.0)
+                (after / "module.png").unlink()
+                _expect_validation_failure(lambda: validation.compare_graph_canvas(args))
+
+    def test_omits_the_nographics_flag_for_capture(self) -> None:
+        def editor(
+            command: Sequence[str],
+            environment: dict[str, str],
+            log_path: Path,
+            _observation_path: Path,
+            _timeout: float,
+            _stall: int,
+            _grace: int,
+            watch_tests: bool,
+        ) -> validation.ProcessObservation:
+            assert "-batchmode" in command
+            assert "-nographics" not in command
+            assert not watch_tests
+            assert command[command.index("-executeMethod") + 1].endswith("GraphCanvasCapture.Run")
+            project = Path(command[command.index("-projectPath") + 1])
+            assert (project / "Assets/Editor/GraphCanvasCapture.cs").is_file()
+            assert (project / "Assets/DxAudioCaptureTheme.tss").is_file()
+            self.write_capture(
+                Path(environment["DXAUDIO_CANVAS_CAPTURE"]),
+                environment["DXAUDIO_CANVAS_REVISION"],
+                3.0,
+            )
+            log_path.write_text("DxAudio graph canvas capture passed.\n", encoding="utf-8")
+            return validation.ProcessObservation(
+                origin="process-exit", raw_exit_code=0, exit_code=0
+            )
+
+        with (
+            tempfile.TemporaryDirectory() as directory,
+            patch.dict(
+                os.environ,
+                {
+                    "RUNNER_TEMP": directory,
+                    "UNITY_SERIAL": "capture-test",
+                    "UNITY_EMAIL": "capture-test",
+                    "UNITY_PASSWORD": "capture-test",
+                },
+            ),
+            patch.object(validation, "invoke_unity", side_effect=editor),
+        ):
+            assert (
+                validation.main(
+                    [
+                        "run",
+                        "--unity-version",
+                        "6000.5.2f1",
+                        "--unity-editor-path",
+                        "GraphicsFixture",
+                        "--package-root",
+                        str(REPO_ROOT),
+                        "--label",
+                        "graph-test",
+                        "--graph-canvas-capture",
+                    ]
+                )
+                == 0
+            )
+
+    @staticmethod
+    def write_capture(
+        path: Path, revision: str, maximum: float, graphics: str = "Direct3D11"
+    ) -> None:
+        path.mkdir(exist_ok=True)
+        sample = {"frames": 300, "medianMs": 1.0, "p95Ms": 2.0, "maximumMs": maximum}
+        report = {
+            "revision": revision,
+            "unity": "6000.5.2f1",
+            "graphicsApi": graphics,
+            "graphicsDevice": "Fixture GPU",
+            "processor": "Fixture CPU",
+            "skin": "dark",
+            "width": 1920,
+            "height": 1080,
+            "nodes": 16,
+            "edges": 32,
+            "modules": 8,
+            "moving": sample,
+            "stationary": sample,
+        }
+        (path / "report.json").write_text(json.dumps(report), encoding="utf-8")
+        header = b"\x89PNG\r\n\x1a\n\x00\x00\x00\x0dIHDR\x00\x00\x07\x80\x00\x00\x04\x38"
+        (path / "overview.png").write_bytes(header)
+        (path / "module.png").write_bytes(header)
 
 
 class NUnitValidationTests(unittest.TestCase):

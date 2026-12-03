@@ -21,6 +21,14 @@ on:
         description: Rehearse the Unity import archive in both editors
         type: boolean
         default: false
+      capture_graphics:
+        description: Compare DSP graph screenshots and repaint timing
+        type: boolean
+        default: false
+      capture_baseline:
+        description: Baseline revision for the graph comparison (default main)
+        type: string
+        default: main
 
 concurrency:
   # The organization enrollment contract (build-lock #274) requires literal
@@ -122,6 +130,15 @@ jobs:
         timeout-minutes: 10
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          persist-credentials: false
+
+      - name: Checkout graph capture baseline
+        if: ${{ inputs.capture_graphics && matrix.unity-version == '6000.5.2f1' }}
+        timeout-minutes: 10
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ inputs.capture_baseline }}
+          path: .artifacts/canvas-baseline
           persist-credentials: false
 
       - name: Install Python runner for analysis staging
@@ -247,7 +264,7 @@ jobs:
         run: uv run --no-project scripts/unity/unity_validation.py tail
 
       - name: Verify standalone player scripts with and without the optional integration
-        if: ${{ github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' }}
+        if: ${{ (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && (!inputs.capture_graphics || matrix.unity-version != '6000.5.2f1') }}
         timeout-minutes: 25
         shell: pwsh
         env:
@@ -275,6 +292,29 @@ jobs:
             uv run --no-project scripts/unity/unity_validation.py run --unity-import-archive=$archive --label=unitypackage-import
             if ($LASTEXITCODE -ne 0) { throw "Unity validation failed with exit code $LASTEXITCODE." }
           }
+
+      - name: Capture graph canvas with batch graphics
+        id: capture_graphics
+        if: ${{ inputs.capture_graphics && matrix.unity-version == '6000.5.2f1' }}
+        timeout-minutes: 14
+        shell: pwsh
+        env:
+          UNITY_VERSION: ${{ matrix.unity-version }}
+          UNITY_EDITOR_PATH: ${{ steps.ensure_unity_editor.outputs.editor-path }}
+          UNITY_SERIAL: ${{ secrets.UNITY_SERIAL }}
+          UNITY_EMAIL: ${{ secrets.UNITY_EMAIL }}
+          UNITY_PASSWORD: ${{ secrets.UNITY_PASSWORD }}
+          ARCHIVE_REHEARSAL: ${{ inputs.unitypackage_smoke }}
+        run: |
+          if ($env:ARCHIVE_REHEARSAL -eq 'true') { throw 'Dispatch graph capture and archive rehearsal as separate runs.' }
+          uv run --no-project scripts/unity/unity_validation.py run --graph-canvas-capture --label canvas-before --package-root .artifacts/canvas-baseline --editor-timeout-seconds 360
+          if ($LASTEXITCODE -ne 0) { throw 'The baseline graph capture failed.' }
+          uv run --no-project scripts/unity/unity_validation.py run --graph-canvas-capture --label canvas-after --editor-timeout-seconds 360
+          if ($LASTEXITCODE -ne 0) { throw 'The candidate graph capture failed.' }
+          $before = Join-Path $env:RUNNER_TEMP "dxaudio-results-$env:UNITY_VERSION-canvas-before/graph-canvas"
+          $after = Join-Path $env:RUNNER_TEMP "dxaudio-results-$env:UNITY_VERSION-canvas-after/graph-canvas"
+          uv run --no-project scripts/unity/unity_validation.py compare-graph-canvas --before $before --after $after
+          if ($LASTEXITCODE -ne 0) { throw 'The graph capture comparison failed.' }
 
       - name: Require current PR head after Unity validation
         if: ${{ github.event_name == 'pull_request' }}
@@ -343,6 +383,17 @@ jobs:
           reservation-state: ${{ steps.release_unity_lock.outputs.reservation-state }}
           reservation-id: ${{ steps.release_unity_lock.outputs.reservation-id }}
           incident-id: ${{ steps.release_unity_lock.outputs.incident-id }}
+
+      - name: Upload graph canvas evidence
+        if: ${{ !cancelled() && (steps.capture_graphics.outcome == 'success' || steps.capture_graphics.outcome == 'failure') }}
+        timeout-minutes: 5
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: graph-canvas-${{ github.run_attempt }}
+          path: |
+            ${{ runner.temp }}/dxaudio-results-6000.5.2f1-canvas-before/graph-canvas
+            ${{ runner.temp }}/dxaudio-results-6000.5.2f1-canvas-after/graph-canvas
+          if-no-files-found: ignore
 
   # One always-reporting context so the default-branch ruleset requires a single
   # "Unity CI Success". It covers the one licensed job for every event, including
