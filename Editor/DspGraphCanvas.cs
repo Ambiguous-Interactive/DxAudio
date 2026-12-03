@@ -742,6 +742,10 @@ namespace WallstopStudios.DxAudio.Editor
                 {
                     ShowPicker(point, -1, edge);
                 }
+                else
+                {
+                    ShowNodeMenu(node);
+                }
 
                 evt.StopPropagation();
                 return;
@@ -988,6 +992,59 @@ namespace WallstopStudios.DxAudio.Editor
             }
 
             evt.StopPropagation();
+        }
+
+        private void ShowNodeMenu(int node)
+        {
+            if (!_selection.Contains(node))
+            {
+                SelectNode(node);
+            }
+
+            GenericMenu menu = new();
+            menu.AddItem(new GUIContent("Encapsulate Selection"), false, EncapsulateSelection);
+            DspGraphAsset module = _asset.Nodes[node]?.Module;
+            if (module != null && _selection.Count == 1)
+            {
+                menu.AddItem(new GUIContent("Open Module"), false, () => _openModule(module));
+                menu.AddItem(new GUIContent("Unpack Module"), false, () =>
+                {
+                    if (_edits.TryUnpack(node, _positions[node], out string error))
+                    {
+                        SelectNode(node);
+                    }
+                    else
+                    {
+                        _report(error);
+                    }
+                });
+            }
+
+            menu.ShowAsContext();
+        }
+
+        private void EncapsulateSelection()
+        {
+            string path = EditorUtility.SaveFilePanelInProject("Create DSP Module", "DSP Module", "asset", "Choose where to save the module.");
+            if (string.IsNullOrEmpty(path))
+            {
+                return;
+            }
+
+            Vector2 center = Vector2.zero;
+            foreach (int index in _selection)
+            {
+                center += _positions[index];
+            }
+
+            if (_edits.TryEncapsulate(_selection, path, center / _selection.Count, out int node, out string error))
+            {
+                SelectNode(node);
+            }
+            else
+            {
+                _report(error);
+            }
         }
 
         private void ShowPicker(Vector2 point, int source, int edge)

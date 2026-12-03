@@ -110,5 +110,15 @@ namespace WallstopStudios.DxAudio
         {
             return _source != null ? _source.CreateSource() : null;
         }
+
+        internal DspGraphNode CopyAt(string name, Vector2 position, bool hasPosition)
+        {
+            DspGraphNode copy = (DspGraphNode)MemberwiseClone();
+            copy._name = name;
+            copy._editorPosition = position;
+            copy._hasEditorPosition = hasPosition;
+            copy._knobValues = new List<DspKnobValue>(_knobValues);
+            return copy;
+        }
     }
 }

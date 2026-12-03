@@ -1,0 +1,411 @@
+namespace WallstopStudios.DxAudio.Editor
+{
+    using System;
+    using System.Collections.Generic;
+    using System.IO;
+    using UnityEditor;
+    using UnityEngine;
+    using Object = UnityEngine.Object;
+
+    internal sealed partial class DspGraphEdits
+    {
+        private static string AddPort(List<DspGraphNode> nodes, HashSet<string> reserved, string basename)
+        {
+            string name = ReserveName(reserved, basename);
+            nodes.Add(new DspGraphNode(name, null));
+            return name;
+        }
+
+        private static string ReserveName(HashSet<string> reserved, string basename)
+        {
+            string name = basename;
+            int suffix = 2;
+            while (!reserved.Add(name))
+            {
+                name = $"{basename} {suffix++}";
+            }
+
+            return name;
+        }
+
+        private static string MapPath(string path, Dictionary<string, string> renamed)
+        {
+            if (string.IsNullOrWhiteSpace(path))
+            {
+                return path;
+            }
+
+            for (int end = path.Length; 0 < end; end = path.LastIndexOf('/', end - 1))
+            {
+                if (renamed.TryGetValue(path.Substring(0, end), out string name))
+                {
+                    return name + path.Substring(end);
+                }
+            }
+
+            return path;
+        }
+
+        private static bool CanApply(DspGraphAsset candidate, out string error)
+        {
+            IReadOnlyList<string> problems = candidate.FindProblems();
+            error = problems.Count == 0 ? string.Empty : problems[0];
+            return problems.Count == 0;
+        }
+
+        internal bool TryEncapsulate(IReadOnlyCollection<int> selection, string assetPath, Vector2 position, out int index, out string error)
+        {
+            if (IsReadOnly() || selection.Count == 0)
+            {
+                error = IsReadOnly() ? "The graph is read-only." : "Select nodes to encapsulate.";
+                index = -1;
+                return false;
+            }
+
+            if (
+                string.IsNullOrWhiteSpace(assetPath)
+                || !assetPath.StartsWith("Assets/", StringComparison.Ordinal)
+                || !assetPath.EndsWith(".asset", StringComparison.OrdinalIgnoreCase)
+                || File.Exists(assetPath)
+                || AssetDatabase.LoadMainAssetAtPath(assetPath) != null
+            )
+            {
+                error = "Choose a new module asset path in Assets.";
+                index = -1;
+                return false;
+            }
+
+            HashSet<string> names = new(StringComparer.Ordinal);
+            foreach (int row in selection)
+            {
+                if (!CanUseNode(row))
+                {
+                    error = "The selection contains a node without a unique name.";
+                    index = -1;
+                    return false;
+                }
+
+                names.Add(_asset.Nodes[row].Name);
+            }
+
+            string assetName = Path.GetFileNameWithoutExtension(assetPath);
+            if (string.IsNullOrWhiteSpace(assetName))
+            {
+                error = "Enter a module asset name.";
+                index = -1;
+                return false;
+            }
+
+            string moduleName = NextName(assetName);
+            string input = names.Contains(_asset.InputNode) ? _asset.InputNode : string.Empty;
+            string output = names.Contains(_asset.OutputNode) ? _asset.OutputNode : string.Empty;
+            DspGraphEdge incoming = null;
+            DspGraphEdge outgoing = null;
+            List<DspGraphEdge> inside = new();
+            List<DspGraphEdge> outside = new();
+            foreach (DspGraphEdge edge in _asset.Edges)
+            {
+                if (edge == null)
+                {
+                    outside.Add(null);
+                    continue;
+                }
+
+                bool fromSelected = names.Contains(edge.From);
+                bool toSelected = names.Contains(edge.To);
+                if (fromSelected == toSelected)
+                {
+                    (fromSelected ? inside : outside).Add(edge);
+                }
+                else if (edge.IsModulation)
+                {
+                    error = $"Modulation from \"{edge.From}\" to \"{edge.To}.{edge.ParameterKey}\" crosses the module boundary.";
+                    index = -1;
+                    return false;
+                }
+                else if (toSelected)
+                {
+                    if (input.Length != 0)
+                    {
+                        string prior = incoming == null ? $"the graph input {input}" : $"{incoming.From} to {incoming.To}";
+                        error = $"Module inputs conflict: {prior} and {edge.From} to {edge.To}.";
+                        index = -1;
+                        return false;
+                    }
+
+                    incoming = edge;
+                    input = edge.To;
+                    outside.Add(edge.CopyTo(edge.From, moduleName));
+                }
+                else
+                {
+                    if (output.Length != 0 && !string.Equals(output, edge.From, StringComparison.Ordinal))
+                    {
+                        string prior = outgoing == null ? $"the graph output {output}" : $"{outgoing.From} to {outgoing.To}";
+                        error = $"Module outputs conflict: {prior} and {edge.From} to {edge.To}.";
+                        index = -1;
+                        return false;
+                    }
+
+                    outgoing = edge;
+                    output = edge.From;
+                    outside.Add(edge.CopyTo(moduleName, edge.To));
+                }
+            }
+
+            if (output.Length == 0)
+            {
+                HashSet<string> sinks = new(names, StringComparer.Ordinal);
+                foreach (DspGraphEdge edge in inside)
+                {
+                    sinks.Remove(edge.From);
+                }
+
+                if (sinks.Count != 1)
+                {
+                    error = "The selection needs one output.";
+                    index = -1;
+                    return false;
+                }
+
+                foreach (string sink in sinks)
+                {
+                    output = sink;
+                }
+            }
+
+            List<DspGraphNode> local = new();
+            List<DspGraphNode> parent = new();
+            foreach (DspGraphNode node in _asset.Nodes)
+            {
+                if (node != null && names.Contains(node.Name))
+                {
+                    local.Add(node.CopyAt(node.Name, node.EditorPosition - position, node.HasEditorPosition));
+                }
+                else
+                {
+                    parent.Add(node);
+                }
+            }
+
+            Dictionary<string, string> nestedPaths = new(StringComparer.Ordinal);
+            foreach (DspGraphNode node in _asset.Nodes)
+            {
+                if (!string.IsNullOrWhiteSpace(node?.Name))
+                {
+                    nestedPaths[node.Name] = names.Contains(node.Name) ? $"{moduleName}/{node.Name}" : node.Name;
+                }
+            }
+
+            HashSet<string> reservedPorts = new(names, StringComparer.Ordinal);
+            string inputPort = string.Empty;
+            if (input.Length != 0)
+            {
+                inputPort = AddPort(local, reservedPorts, "Input");
+                inside.Add(new DspGraphEdge(inputPort, input));
+            }
+
+            string outputPort = AddPort(local, reservedPorts, "Output");
+            inside.Add(new DspGraphEdge(output, outputPort));
+            List<DspExposedKnob> childKnobs = new();
+            List<DspExposedKnob> parentKnobs = new();
+            foreach (DspExposedKnob knob in _asset.ExposedKnobs)
+            {
+                DspExposedKnob mapped = knob;
+                mapped.NodePath = MapPath(knob.NodePath, nestedPaths);
+                if (!string.Equals(knob.NodePath, mapped.NodePath, StringComparison.Ordinal))
+                {
+                    childKnobs.Add(knob);
+                }
+
+                parentKnobs.Add(mapped);
+            }
+
+            List<SfxRenderKnob> localParameters = new();
+            List<SfxRenderKnob> outerParameters = new();
+            foreach (SfxRenderKnob knob in _asset.InitialParameters)
+            {
+                string path = MapPath(knob.NodePath, nestedPaths);
+                (string.Equals(path, knob.NodePath, StringComparison.Ordinal) ? outerParameters : localParameters).Add(knob);
+            }
+
+            DspGraphAsset child = DspGraphAsset.Create(local, inside, inputPort, outputPort, childKnobs, _asset.LoopLength);
+            child.name = assetName;
+            child.SetInitialParameters(localParameters);
+            parent.Add(DspGraphNode.ForModule(moduleName, child).CopyAt(moduleName, position, true));
+            string parentInput = names.Contains(_asset.InputNode) ? moduleName : _asset.InputNode;
+            string parentOutput = names.Contains(_asset.OutputNode) ? moduleName : _asset.OutputNode;
+            DspGraphAsset candidate = DspGraphAsset.Create(parent, outside, parentInput, parentOutput, parentKnobs, _asset.LoopLength);
+            candidate.SetInitialParameters(outerParameters);
+            try
+            {
+                if (!CanApply(candidate, out error))
+                {
+                    index = -1;
+                    return false;
+                }
+
+                AssetDatabase.CreateAsset(child, assetPath);
+                if (!AssetDatabase.Contains(child))
+                {
+                    error = "Unity could not create the module asset.";
+                    index = -1;
+                    return false;
+                }
+
+                ApplyTopology(candidate, "Encapsulate DSP Nodes");
+                index = parent.Count - 1;
+                return true;
+            }
+            finally
+            {
+                Object.DestroyImmediate(candidate);
+                if (!AssetDatabase.Contains(child))
+                {
+                    Object.DestroyImmediate(child);
+                }
+            }
+        }
+
+        internal bool TryUnpack(int index, Vector2 position, out string error)
+        {
+            DspGraphNode instance = 0 <= index && index < _asset.NodeCount ? _asset.Nodes[index] : null;
+            DspGraphAsset module = instance?.Module;
+            if (IsReadOnly() || module == null || !CanUseNode(index))
+            {
+                error = IsReadOnly() ? "The graph is read-only." : "Select a module node with a unique name.";
+                return false;
+            }
+
+            HashSet<string> reserved = new(StringComparer.Ordinal);
+            foreach (DspGraphNode node in _asset.Nodes)
+            {
+                if (node != null && node != instance)
+                {
+                    reserved.Add(node.Name);
+                }
+            }
+
+            Dictionary<string, string> renamed = new(StringComparer.Ordinal);
+            List<DspGraphNode> nodes = new();
+            for (int row = 0; row < _asset.NodeCount; ++row)
+            {
+                if (row != index)
+                {
+                    nodes.Add(_asset.Nodes[row]);
+                    continue;
+                }
+
+                for (int local = 0; local < module.NodeCount; ++local)
+                {
+                    DspGraphNode node = module.Nodes[local];
+                    if (string.IsNullOrWhiteSpace(node?.Name) || renamed.ContainsKey(node.Name))
+                    {
+                        error = "Repair the module's unnamed or duplicate nodes before unpacking.";
+                        return false;
+                    }
+
+                    string name = ReserveName(reserved, $"{instance.Name}/{node.Name}");
+                    renamed.Add(node.Name, name);
+                    Vector2 offset = node.HasEditorPosition ? node.EditorPosition : new Vector2(0f, local * 104f);
+                    nodes.Add(node.CopyAt(name, position + offset, true));
+                }
+            }
+
+            string input = RenamePath(module.InputNode);
+            string output = RenamePath(module.OutputNode);
+            List<DspGraphEdge> edges = new();
+            foreach (DspGraphEdge edge in _asset.Edges)
+            {
+                edges.Add(edge?.CopyTo(ReplaceInstance(edge.From, output), ReplaceInstance(edge.To, input)));
+            }
+
+            foreach (DspGraphEdge edge in module.Edges)
+            {
+                edges.Add(edge?.CopyTo(RenamePath(edge.From), RenamePath(edge.To)));
+            }
+
+            List<DspExposedKnob> knobs = new();
+            foreach (DspExposedKnob knob in _asset.ExposedKnobs)
+            {
+                DspExposedKnob mapped = knob;
+                mapped.NodePath = RewriteInstancePath(knob.NodePath);
+                knobs.Add(mapped);
+            }
+
+            List<SfxRenderKnob> parameters = new();
+            foreach (SfxRenderKnob knob in module.InitialParameters)
+            {
+                parameters.Add(new SfxRenderKnob(RenamePath(knob.NodePath), knob.ParameterKey, knob.Value));
+            }
+
+            foreach (DspKnobValue saved in instance.KnobValues)
+            {
+                bool found = false;
+                foreach (DspExposedKnob knob in module.ExposedKnobs)
+                {
+                    if (string.Equals(knob.Name, saved.Knob, StringComparison.Ordinal) && knob.Contains(saved.Value))
+                    {
+                        parameters.Add(new SfxRenderKnob(RenamePath(knob.NodePath), knob.ParameterKey, saved.Value));
+                        found = true;
+                        break;
+                    }
+                }
+
+                if (!found)
+                {
+                    error = $"Repair the override for \"{saved.Knob}\" before unpacking.";
+                    return false;
+                }
+            }
+
+            foreach (SfxRenderKnob knob in _asset.InitialParameters)
+            {
+                parameters.Add(new SfxRenderKnob(RewriteInstancePath(knob.NodePath), knob.ParameterKey, knob.Value));
+            }
+
+            DspGraphAsset candidate = DspGraphAsset.Create(
+                nodes,
+                edges,
+                ReplaceInstance(_asset.InputNode, input),
+                ReplaceInstance(_asset.OutputNode, output),
+                knobs,
+                _asset.LoopLength
+            );
+            candidate.SetInitialParameters(parameters);
+            try
+            {
+                if (!CanApply(candidate, out error))
+                {
+                    return false;
+                }
+
+                ApplyTopology(candidate, "Unpack DSP Module");
+                return true;
+            }
+            finally
+            {
+                Object.DestroyImmediate(candidate);
+            }
+
+            string RenamePath(string path) => MapPath(path, renamed);
+            string ReplaceInstance(string endpoint, string replacement) => string.Equals(endpoint, instance.Name, StringComparison.Ordinal) ? replacement : endpoint;
+            string RewriteInstancePath(string path) =>
+                OwnsPath(instance.Name, path) && instance.Name.Length < path.Length ? RenamePath(path.Substring(instance.Name.Length + 1)) : path;
+        }
+
+        private void ApplyTopology(DspGraphAsset candidate, string label)
+        {
+            Undo.IncrementCurrentGroup();
+            int operation = Undo.GetCurrentGroup();
+            Undo.SetCurrentGroupName(label);
+            Undo.RegisterCompleteObjectUndo(_asset, label);
+            candidate.name = _asset.name;
+            candidate.hideFlags = _asset.hideFlags;
+            EditorUtility.CopySerialized(candidate, _asset);
+            EditorUtility.SetDirty(_asset);
+            Undo.CollapseUndoOperations(operation);
+            Changed?.Invoke();
+        }
+    }
+}

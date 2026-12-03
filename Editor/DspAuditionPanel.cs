@@ -257,6 +257,13 @@ namespace WallstopStudios.DxAudio.Editor
                 }
             }
 
+            IReadOnlyList<SfxRenderKnob> initial = graph.InitialParameters;
+            hash.Add(initial.Count);
+            for (int index = 0; index < initial.Count; ++index)
+            {
+                hash.Add(initial[index]);
+            }
+
             IReadOnlyList<DspExposedKnob> exposedKnobs = graph.ExposedKnobs;
             int exposedCount = exposedKnobs.Count;
             hash.Add(exposedCount);

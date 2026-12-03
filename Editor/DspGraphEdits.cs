@@ -5,7 +5,7 @@ namespace WallstopStudios.DxAudio.Editor
     using UnityEditor;
     using UnityEngine;
 
-    internal sealed class DspGraphEdits
+    internal sealed partial class DspGraphEdits
     {
         internal event Action Changed;
         private readonly DspGraphAsset _asset;
@@ -58,6 +58,11 @@ namespace WallstopStudios.DxAudio.Editor
             {
                 property.stringValue = string.Empty;
             }
+        }
+
+        private static bool IsPathPrefix(string name, string path)
+        {
+            return !string.IsNullOrEmpty(name) && path != null && (string.Equals(name, path, StringComparison.Ordinal) || path.StartsWith(name + "/", StringComparison.Ordinal));
         }
 
         internal bool TryAdd(string name, DspChainAsset chain, Vector2 position, out string error)
@@ -299,6 +304,8 @@ namespace WallstopStudios.DxAudio.Editor
 
                     Replace(serialized.FindProperty("_inputNode"), previous, name);
                     Replace(serialized.FindProperty("_outputNode"), previous, name);
+                    RenamePaths(serialized.FindProperty("_exposedKnobs"), nameof(DspExposedKnob.NodePath), previous, name);
+                    RenamePaths(serialized.FindProperty("_initialParameters"), "_nodePath", previous, name);
                 },
                 out error
             );
@@ -427,6 +434,8 @@ namespace WallstopStudios.DxAudio.Editor
 
                     ClearEndpoint(serialized.FindProperty("_inputNode"), detach);
                     ClearEndpoint(serialized.FindProperty("_outputNode"), detach);
+                    RemovePaths(serialized.FindProperty("_exposedKnobs"), nameof(DspExposedKnob.NodePath), detach);
+                    RemovePaths(serialized.FindProperty("_initialParameters"), "_nodePath", detach);
                 },
                 out error
             );
@@ -454,6 +463,53 @@ namespace WallstopStudios.DxAudio.Editor
             }
 
             return match;
+        }
+
+        private bool OwnsPath(string name, string path)
+        {
+            if (!IsPathPrefix(name, path))
+            {
+                return false;
+            }
+
+            foreach (DspGraphNode node in _asset.Nodes)
+            {
+                string other = node?.Name;
+                if (other != null && name.Length < other.Length && IsPathPrefix(other, path))
+                {
+                    return false;
+                }
+            }
+
+            return true;
+        }
+
+        private void RenamePaths(SerializedProperty values, string field, string before, string after)
+        {
+            for (int index = 0; index < values.arraySize; ++index)
+            {
+                SerializedProperty path = values.GetArrayElementAtIndex(index).FindPropertyRelative(field);
+                if (OwnsPath(before, path.stringValue))
+                {
+                    path.stringValue = after + path.stringValue.Substring(before.Length);
+                }
+            }
+        }
+
+        private void RemovePaths(SerializedProperty values, string field, HashSet<string> removed)
+        {
+            for (int index = values.arraySize - 1; 0 <= index; --index)
+            {
+                string path = values.GetArrayElementAtIndex(index).FindPropertyRelative(field).stringValue;
+                foreach (string name in removed)
+                {
+                    if (OwnsPath(name, path))
+                    {
+                        values.DeleteArrayElementAtIndex(index);
+                        break;
+                    }
+                }
+            }
         }
 
         private bool TryAddNode(string name, DspChainAsset chain, Vector2 position, int from, int edge, out string error)
@@ -610,6 +666,22 @@ namespace WallstopStudios.DxAudio.Editor
             if (string.Equals(_asset.InputNode, name, StringComparison.Ordinal) || string.Equals(_asset.OutputNode, name, StringComparison.Ordinal))
             {
                 return true;
+            }
+
+            foreach (DspExposedKnob knob in _asset.ExposedKnobs)
+            {
+                if (OwnsPath(name, knob.NodePath))
+                {
+                    return true;
+                }
+            }
+
+            foreach (SfxRenderKnob initial in _asset.InitialParameters)
+            {
+                if (OwnsPath(name, initial.NodePath))
+                {
+                    return true;
+                }
             }
 
             foreach (DspGraphEdge edge in _asset.Edges)

@@ -83,6 +83,123 @@ namespace WallstopStudios.DxAudio.Tests.Editor
         }
 
         [Test]
+        public void EncapsulationRewiresTheBoundaryAndKeepsTheInternalPath()
+        {
+            using MadeObjects made = new();
+            DspGraphAsset graph = made.Track(
+                DspGraphAsset.Create(
+                    new[] { new DspGraphNode("in", null), new DspGraphNode("a", null), new DspGraphNode("b", null), new DspGraphNode("out", null) },
+                    new[] { new DspGraphEdge("in", "a"), new DspGraphEdge("a", "b"), new DspGraphEdge("b", "out") },
+                    "in",
+                    "out"
+                )
+            );
+            DspGraphEdits edits = new(graph);
+            string path = AssetDatabase.GenerateUniqueAssetPath("Assets/DxAudioTestModule.asset");
+            try
+            {
+                Assert.That(edits.TryEncapsulate(new[] { 1, 2 }, path, Vector2.one, out int index, out string error), Is.True, error);
+                DspGraphAsset module = graph.Nodes[index].Module;
+                Assert.That(AssetDatabase.GetAssetPath(module), Is.EqualTo(path));
+                Assert.That(graph.FindProblems(), Is.Empty);
+                Assert.That(graph.NodeCount, Is.EqualTo(3));
+                Assert.That(graph.Edges[0].To, Is.EqualTo(graph.Nodes[index].Name));
+                Assert.That(graph.Edges[1].From, Is.EqualTo(graph.Nodes[index].Name));
+                Assert.That(module.IndexOfNode("a"), Is.GreaterThanOrEqualTo(0));
+                Assert.That(module.IndexOfNode("b"), Is.GreaterThanOrEqualTo(0));
+
+                Undo.PerformUndo();
+                Assert.That(graph.NodeCount, Is.EqualTo(4));
+                Assert.That(graph.Edges[1].From, Is.EqualTo("a"));
+                Assert.That(AssetDatabase.GetAssetPath(module), Is.EqualTo(path));
+                Undo.PerformRedo();
+                Assert.That(graph.NodeCount, Is.EqualTo(3));
+                Assert.That(graph.Nodes[index].Module != null, Is.True);
+            }
+            finally
+            {
+                if (AssetDatabase.LoadMainAssetAtPath(path) != null)
+                {
+                    AssetDatabase.DeleteAsset(path);
+                }
+            }
+        }
+
+        [Test]
+        public void EncapsulationNamesAnEdgeWhenTheSelectionHasTwoInputs()
+        {
+            using MadeObjects made = new();
+            DspGraphAsset graph = made.Track(
+                DspGraphAsset.Create(
+                    new[] { new DspGraphNode("a", null), new DspGraphNode("b", null), new DspGraphNode("sum", null) },
+                    new[] { new DspGraphEdge("a", "sum"), new DspGraphEdge("b", "sum") },
+                    "a",
+                    "sum"
+                )
+            );
+            DspGraphEdits edits = new(graph);
+            string original = EditorJsonUtility.ToJson(graph);
+            string path = AssetDatabase.GenerateUniqueAssetPath("Assets/DxAudioRefusedModule.asset");
+            try
+            {
+                Assert.That(edits.TryEncapsulate(new[] { 2 }, path, Vector2.zero, out _, out string error), Is.False);
+                Assert.That(error, Does.Contain("a to sum").And.Contain("b to sum"));
+                Assert.That(AssetDatabase.LoadMainAssetAtPath(path) == null, Is.True);
+                Assert.That(EditorJsonUtility.ToJson(graph), Is.EqualTo(original));
+            }
+            finally
+            {
+                if (AssetDatabase.LoadMainAssetAtPath(path) != null)
+                {
+                    AssetDatabase.DeleteAsset(path);
+                }
+            }
+        }
+
+        [Test]
+        public void UnpackingPreservesTheInstanceKnobAndLeavesTheModuleAssetAlone()
+        {
+            using MadeObjects made = new();
+            DspPolyBlepOscillatorAsset oscillator = made.Track(ScriptableObject.CreateInstance<DspPolyBlepOscillatorAsset>());
+            DspGraphAsset module = made.Track(
+                DspGraphAsset.CreateSourceGraph(
+                    new[] { DspGraphNode.ForSource("osc", oscillator) },
+                    null,
+                    "osc",
+                    new[] { new DspExposedKnob("Pitch", "osc", "frequencyHz", 440f, 100f, 800f) }
+                )
+            );
+            DspGraphAsset graph = made.Track(
+                DspGraphAsset.CreateSourceGraph(
+                    new[] { DspGraphNode.ForModule("voice", module, new[] { new DspKnobValue("Pitch", 660f) }), new DspGraphNode("out", null) },
+                    new[] { new DspGraphEdge("voice", "out") },
+                    "out"
+                )
+            );
+            DspGraphEdits edits = new(graph);
+            string original = EditorJsonUtility.ToJson(module);
+
+            Assert.That(edits.TryUnpack(0, Vector2.zero, out string reason), Is.True, reason);
+            Assert.That(graph.Nodes[0].Module == null, Is.True);
+            Assert.That(graph.TryCreateGraph(out DspGraph built, out DspModuleFlattenResult flat), Is.True);
+            Assert.That(flat.TryResolvePath(graph.Nodes[0].Name, out int target), Is.True);
+            Assert.That(built.TryGetSource(target, out DspSource source), Is.True);
+            Assert.That(source.TryGetParameter("frequencyHz", out float value), Is.True);
+            Assert.That(value, Is.EqualTo(660f));
+            Assert.That(EditorJsonUtility.ToJson(module), Is.EqualTo(original));
+
+            Assert.That(edits.TryRename(0, "Lead", out string renameReason), Is.True, renameReason);
+            Assert.That(graph.InitialParameters[0].NodePath, Is.EqualTo("Lead"));
+            Assert.That(graph.FindProblems(), Is.Empty);
+            Undo.PerformUndo();
+            Assert.That(graph.Nodes[0].Module == null, Is.True);
+
+            Undo.PerformUndo();
+            Assert.That(graph.Nodes[0].Module == module, Is.True);
+            Assert.That(graph.Nodes[0].KnobValues[0].Value, Is.EqualTo(660f));
+        }
+
+        [Test]
         public void RenamingAnEndpointUpdatesItsReferencesInOneUndo()
         {
             using MadeObjects made = new();
