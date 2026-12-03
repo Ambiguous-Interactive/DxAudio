@@ -42,6 +42,7 @@ import subprocess
 import sys
 import time
 import xml.etree.ElementTree as ET
+import zlib
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from pathlib import Path
@@ -800,6 +801,51 @@ def _stage_webgl_build(
     )
 
 
+def _validate_capture_png(path: Path, dimensions: tuple[object, object]) -> None:
+    data = path.read_bytes()
+    if len(data) < 33 or data[:8] != b"\x89PNG\r\n\x1a\n" or data[8:16] != b"\x00\x00\x00\x0dIHDR":
+        raise ValueError(f"{path.name} is missing a complete PNG header")
+    width, height, bits, color, compression, filtering, interlace = struct.unpack(
+        ">IIBBBBB", data[16:29]
+    )
+    if (width, height) != dimensions or not (width and height):
+        raise ValueError(f"{path.name} dimensions differ from the receipt")
+    if (bits, color, compression, filtering, interlace) != (8, 2, 0, 0, 0):
+        raise ValueError(f"{path.name} must be a noninterlaced RGB24 PNG")
+
+    pixels = bytearray()
+    offset = 8
+    complete = False
+    while offset + 12 <= len(data):
+        length, kind = struct.unpack(">I4s", data[offset : offset + 8])
+        payload_end = offset + 8 + length
+        if len(data) < payload_end + 4:
+            break
+        checksum = struct.unpack(">I", data[payload_end : payload_end + 4])[0]
+        if zlib.crc32(data[offset + 4 : payload_end]) != checksum:
+            raise ValueError(f"{path.name} has a damaged PNG chunk")
+        if kind == b"IDAT":
+            pixels.extend(data[offset + 8 : payload_end])
+        offset = payload_end + 4
+        if kind == b"IEND":
+            complete = length == 0 and offset == len(data)
+            break
+    if not complete or not pixels:
+        raise ValueError(f"{path.name} does not contain a complete PNG image")
+
+    stride = width * 3 + 1
+    expected = height * stride
+    decoder = zlib.decompressobj()
+    scanlines = decoder.decompress(pixels, expected + 1)
+    if (
+        not decoder.eof
+        or decoder.unused_data
+        or len(scanlines) != expected
+        or any(value > 4 for value in scanlines[::stride])
+    ):
+        raise ValueError(f"{path.name} has invalid PNG image data")
+
+
 def _graph_capture_report(directory: Path) -> dict[str, object]:
     try:
         parsed: object = json.loads((directory / "report.json").read_text(encoding="utf-8"))
@@ -817,15 +863,7 @@ def _graph_capture_report(directory: Path) -> dict[str, object]:
         if (report.get("nodes"), report.get("edges"), report.get("modules")) != (16, 32, 8):
             raise ValueError("the fixture needs 16 nodes, 32 edges, and eight modules")
         for name in ("overview.png", "module.png"):
-            with (directory / name).open("rb") as png:
-                header = png.read(24)
-            if len(header) != 24 or header[:8] != b"\x89PNG\r\n\x1a\n" or header[12:16] != b"IHDR":
-                raise ValueError(f"{name} is missing a PNG header")
-            width, height = struct.unpack(">II", header[16:24])
-            if (width, height) != (report.get("width"), report.get("height")) or not (
-                width and height
-            ):
-                raise ValueError(f"{name} dimensions differ from the receipt")
+            _validate_capture_png(directory / name, (report.get("width"), report.get("height")))
         for mode in ("stationary", "moving"):
             raw_sample = report.get(mode)
             if not isinstance(raw_sample, dict):
@@ -846,7 +884,7 @@ def _graph_capture_report(directory: Path) -> dict[str, object]:
                 statistics.append(value)
             if statistics != sorted(statistics):
                 raise ValueError(f"inconsistent {mode} repaint statistics")
-    except (OSError, ValueError) as error:
+    except (OSError, OverflowError, ValueError, zlib.error) as error:
         raise ValidationFailure(f"Invalid graph canvas capture at {directory}: {error}") from error
     return report
 

@@ -9,9 +9,11 @@ import io
 import json
 import os
 import shutil
+import struct
 import sys
 import tempfile
 import unittest
+import zlib
 from pathlib import Path
 from typing import TYPE_CHECKING
 from unittest.mock import patch
@@ -121,6 +123,20 @@ class GraphCanvasCaptureTests(unittest.TestCase):
                 (after / "module.png").unlink()
                 _expect_validation_failure(lambda: validation.compare_graph_canvas(args))
 
+    def test_rejects_a_png_with_only_a_header(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            before = Path(directory) / "baseline"
+            after = Path(directory) / "candidate"
+            self.write_capture(before, "a" * 40, 4.0)
+            self.write_capture(after, "b" * 40, 3.0)
+            image = after / "module.png"
+            image.write_bytes(image.read_bytes()[:24])
+            _expect_validation_failure(
+                lambda: validation.compare_graph_canvas(
+                    argparse.Namespace(before=before, after=after)
+                )
+            )
+
     def test_omits_the_nographics_flag_for_capture(self) -> None:
         def editor(
             command: Sequence[str],
@@ -193,8 +209,8 @@ class GraphCanvasCaptureTests(unittest.TestCase):
             "graphicsDevice": "Fixture GPU",
             "processor": "Fixture CPU",
             "skin": "dark",
-            "width": 1920,
-            "height": 1080,
+            "width": 2,
+            "height": 2,
             "nodes": 16,
             "edges": 32,
             "modules": 8,
@@ -202,9 +218,25 @@ class GraphCanvasCaptureTests(unittest.TestCase):
             "stationary": sample,
         }
         (path / "report.json").write_text(json.dumps(report), encoding="utf-8")
-        header = b"\x89PNG\r\n\x1a\n\x00\x00\x00\x0dIHDR\x00\x00\x07\x80\x00\x00\x04\x38"
-        (path / "overview.png").write_bytes(header)
-        (path / "module.png").write_bytes(header)
+
+        def chunk(name: bytes, payload: bytes) -> bytes:
+            return (
+                struct.pack(">I", len(payload))
+                + name
+                + payload
+                + struct.pack(">I", zlib.crc32(name + payload))
+            )
+
+        header = struct.pack(">IIBBBBB", 2, 2, 8, 2, 0, 0, 0)
+        scanlines = b"\0\xff\0\0\0\xff\0" + b"\0\0\0\xff\xff\xff\xff"
+        png = (
+            b"\x89PNG\r\n\x1a\n"
+            + chunk(b"IHDR", header)
+            + chunk(b"IDAT", zlib.compress(scanlines))
+            + chunk(b"IEND", b"")
+        )
+        (path / "overview.png").write_bytes(png)
+        (path / "module.png").write_bytes(png)
 
 
 class NUnitValidationTests(unittest.TestCase):
