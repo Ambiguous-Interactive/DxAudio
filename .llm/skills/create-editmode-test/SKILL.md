@@ -57,7 +57,7 @@ Data-driven cases use `[TestCase(...)]` plus `TestName` so failures read as scen
 ## Running
 
 ```bash
-dotnet test .net-tests --configuration Release        # engine-free lane
+npm run test                                          # engine-free lane: Release, then Debug IL
 npm run unity:tests                                   # EditMode through the host bridge
 unity -batchmode -projectPath <host> -runTests -testPlatform EditMode \
   -testResults <path> -logFile <log>                  # no -quit: it exits before tests run

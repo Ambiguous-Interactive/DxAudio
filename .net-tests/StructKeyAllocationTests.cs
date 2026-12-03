@@ -15,6 +15,34 @@ namespace WallstopStudios.DxAudio.Tests
     {
         private const int Calls = 1000;
 
+#if DEBUG
+        private static bool IsNullWithoutTheFix<T>(T value)
+        {
+            if (value == null)
+            {
+                return true;
+            }
+
+            return false;
+        }
+
+        [Test]
+        public void ADebugBuildStillRunsTheBoxThatTheseTestsGuardAgainst()
+        {
+            CueKey key = new(1);
+            Assert.That(IsNullWithoutTheFix(key), Is.False);
+
+            long before = GC.GetAllocatedBytesForCurrentThread();
+            for (int index = 0; index < Calls; ++index)
+            {
+                _ = IsNullWithoutTheFix(key);
+            }
+
+            long allocated = GC.GetAllocatedBytesForCurrentThread() - before;
+            Assert.That(allocated, Is.Positive, "a JIT that skips this box makes the Debug pass blind to #207; plant another control");
+        }
+#endif
+
         [TestCase("SfxThrottle.IsReady, double clock", TestName = "A struct key does not allocate in SfxThrottle.IsReady on a double clock")]
         [TestCase("SfxThrottle.IsReady, float clock", TestName = "A struct key does not allocate in SfxThrottle.IsReady on a float clock")]
         [TestCase("SfxThrottle.TryBegin, double clock", TestName = "A struct key does not allocate in SfxThrottle.TryBegin on a double clock")]
@@ -43,6 +71,7 @@ namespace WallstopStudios.DxAudio.Tests
                 "SfxThrottle.IsReady, float clock" => () => throttle.IsReady(footstep, floatClock, 0.05f),
                 "SfxThrottle.TryBegin, double clock" => () => throttle.TryBegin(footstep, ++doubleClock, 0.05d),
                 "SfxThrottle.TryBegin, float clock" => () => throttle.TryBegin(footstep, ++floatClock, 0.05f),
+                // Forget returns nothing, and after the warm-up it finds no key; the null test runs first either way.
                 "SfxThrottle.Forget" => () =>
                 {
                     throttle.Forget(footstep);
