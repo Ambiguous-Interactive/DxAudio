@@ -1,0 +1,214 @@
+namespace WallstopStudios.DxAudio.Tests
+{
+    using System;
+    using System.Collections.Generic;
+    using NUnit.Framework;
+    using UnityEngine;
+    using WallstopStudios.DxAudio.Editor;
+
+    [TestFixture]
+    public sealed class DspGraphJsonUnityTests
+    {
+        private const int SampleRate = 48_000;
+        private const int Channels = 2;
+        private const int RenderFrames = 2_048;
+        private const ulong TestSeed = 0x7711_8822_9933_AA44UL;
+
+        private readonly List<UnityEngine.Object> _created = new();
+
+        private static float[] RenderAsset(DspGraphAsset asset)
+        {
+            Assert.That(asset.TryCreateGraph(out DspGraph graph, out int inputNode, out int outputNode), Is.True);
+            Assert.That(graph.TryPrepare(SampleRate, 256, Channels, inputNode, outputNode), Is.True);
+
+            DspRenderer renderer = new();
+            Assert.That(renderer.TryPrepare(graph, SampleRate, 256, Channels, TestSeed, RenderFrames), Is.True);
+            float[] output = new float[RenderFrames * Channels];
+            Assert.That(renderer.Render(RenderFrames, output, 0), Is.EqualTo(RenderFrames));
+            return output;
+        }
+
+        [TearDown]
+        public void TearDown()
+        {
+            for (int index = _created.Count - 1; 0 <= index; --index)
+            {
+                UnityEngine.Object obj = _created[index];
+                if (obj != null)
+                {
+                    UnityEngine.Object.DestroyImmediate(obj);
+                }
+            }
+
+            _created.Clear();
+        }
+
+        [Test]
+        public void ExportAndImportDspGraphAssetRendersBitIdenticalAudio()
+        {
+            DspPolyBlepOscillatorAsset osc = Track(DspPolyBlepOscillatorAsset.Create(DspWaveform.Square, 220f, 0.5f, 0.7f));
+            DspFilterAsset filter = Track(DspFilterAsset.Create(DspFilterMode.LowPass, 1_100f, 1.1f, 0f));
+            DspDelayAsset delay = Track(DspDelayAsset.Create(0.012f, 0.3f, 0.45f));
+            DspChainAsset chain = Track(DspChainAsset.Create(new DspEffectAsset[] { filter, delay }));
+
+            DspGraphAsset original = Track(
+                DspGraphAsset.CreateSourceGraph(
+                    new DspGraphNode[] { DspGraphNode.ForSource("osc", osc), new DspGraphNode("fx", chain) },
+                    new DspGraphEdge[] { new DspGraphEdge("osc", "fx") },
+                    "fx",
+                    new DspExposedKnob[] { new DspExposedKnob("cutoff", "fx", "0.frequencyHz", 1_100f, 80f, 12_000f) },
+                    DspLoopLength.FromBars(1, 120f)
+                )
+            );
+            original.name = "UnityRoundTripGraph";
+
+            Assert.That(DspGraphJsonEditor.TryExport(original, out string json, out IReadOnlyList<DspGraphJsonError> exportErrors), Is.True);
+            Assert.That(exportErrors, Is.Empty);
+            Assert.That(json, Does.Contain("\"format\": \"dxaudio-graph\""));
+            Assert.That(json, Does.Contain("\"version\": 1"));
+
+            Assert.That(DspGraphJsonEditor.TryImport(json, out DspGraphAsset imported, out IReadOnlyList<DspGraphJsonError> importErrors), Is.True);
+            Assert.That(importErrors, Is.Empty);
+            Assert.That(imported != null, Is.True);
+            TrackGraphAndSubAssets(imported);
+
+            Assert.That(imported.LoopLength, Is.EqualTo(original.LoopLength));
+            Assert.That(imported.ExposedKnobs.Count, Is.EqualTo(1));
+
+            float[] expected = RenderAsset(original);
+            float[] actual = RenderAsset(imported);
+            Assert.That(actual, Is.EqualTo(expected));
+        }
+
+        [Test]
+        public void ExportAndImportModuleAssetPreservesReferenceAndRendersIdentically()
+        {
+            DspPolyBlepOscillatorAsset osc = Track(DspPolyBlepOscillatorAsset.Create(DspWaveform.Saw, 110f, 0.5f, 0.6f));
+            DspGraphAsset moduleAsset = Track(
+                DspGraphAsset.CreateSourceGraph(
+                    new DspGraphNode[] { DspGraphNode.ForSource("osc", osc) },
+                    Array.Empty<DspGraphEdge>(),
+                    "osc",
+                    new DspExposedKnob[] { new DspExposedKnob("freq", "osc", "frequencyHz", 110f, 40f, 880f) }
+                )
+            );
+            moduleAsset.name = "BassVoiceModule";
+
+            DspGraphAsset parent = Track(
+                DspGraphAsset.CreateSourceGraph(
+                    new DspGraphNode[] { DspGraphNode.ForModule("sub", moduleAsset, new DspKnobValue[] { new DspKnobValue("freq", 164.8f) }), new DspGraphNode("out", null) },
+                    new DspGraphEdge[] { new DspGraphEdge("sub", "out") },
+                    "out"
+                )
+            );
+            parent.name = "ParentWithModule";
+
+            Assert.That(DspGraphJsonEditor.TryExport(parent, out string json, out IReadOnlyList<DspGraphJsonError> exportErrors), Is.True);
+            Assert.That(exportErrors, Is.Empty);
+            Assert.That(json, Does.Contain("\"module\": \"BassVoiceModule\""));
+
+            Assert.That(
+                DspGraphJsonEditor.TryImport(json, out DspGraphAsset imported, out IReadOnlyList<DspGraphJsonError> importErrors, id =>
+                    string.Equals(id, "BassVoiceModule", StringComparison.Ordinal) ? moduleAsset : null
+                ),
+                Is.True
+            );
+            Assert.That(importErrors, Is.Empty);
+            Assert.That(imported != null, Is.True);
+            TrackGraphAndSubAssets(imported);
+
+            float[] expected = RenderAsset(parent);
+            float[] actual = RenderAsset(imported);
+            Assert.That(actual, Is.EqualTo(expected));
+        }
+
+        [Test]
+        public void ImportIntoTargetRefusesInvalidJsonWithoutModifyingTarget()
+        {
+            DspPolyBlepOscillatorAsset osc = Track(DspPolyBlepOscillatorAsset.Create(DspWaveform.Saw, 220f, 0.5f, 0.5f));
+            DspGraphAsset target = Track(DspGraphAsset.CreateSourceGraph(new DspGraphNode[] { DspGraphNode.ForSource("osc", osc) }, Array.Empty<DspGraphEdge>(), "osc"));
+
+            string badJson =
+                "{\"format\": \"dxaudio-graph\", \"version\": 1, \"outputNode\": \"mystery\", \"nodes\": [{\"name\": \"mystery\", \"type\": \"source.unknown-synth\"}], \"edges\": []}";
+
+            bool imported = DspGraphJsonEditor.TryImportInto(target, badJson, out IReadOnlyList<DspGraphJsonError> errors);
+            Assert.That(imported, Is.False);
+            Assert.That(errors, Is.Not.Empty);
+            Assert.That(errors[0].NodeName, Is.EqualTo("mystery"));
+            Assert.That(target.NodeCount, Is.EqualTo(1));
+            Assert.That(target.Nodes[0].Name, Is.EqualTo("osc"));
+        }
+
+        [Test]
+        public void RegistryDrivesSourceAssetCreationForEverySupportedSourceType()
+        {
+            IReadOnlyList<DspNodeDescriptor> sources = DspNodeRegistry.SourceNodes;
+            int assetCount = 0;
+            for (int index = 0; index < sources.Count; ++index)
+            {
+                DspNodeDescriptor descriptor = sources[index];
+                if (!DspGraphJsonEditor.HasSourceAsset(descriptor.TypeId))
+                {
+                    continue;
+                }
+
+                Assert.That(DspGraphJsonEditor.TryCreateSourceAsset(descriptor.TypeId, out DspSourceAsset created), Is.True, descriptor.TypeId);
+                Assert.That(created != null, Is.True);
+                Track(created);
+                DspSource runtime = created.CreateSource();
+                Assert.That(runtime.GetType(), Is.EqualTo(descriptor.RuntimeType));
+                ++assetCount;
+            }
+
+            Assert.That(assetCount, Is.EqualTo(14));
+        }
+
+        private T Track<T>(T obj)
+            where T : UnityEngine.Object
+        {
+            if (obj != null)
+            {
+                _created.Add(obj);
+            }
+
+            return obj;
+        }
+
+        private void TrackGraphAndSubAssets(DspGraphAsset graph)
+        {
+            if (graph == null)
+            {
+                return;
+            }
+
+            Track(graph);
+            IReadOnlyList<DspGraphNode> nodes = graph.Nodes;
+            for (int index = 0; index < nodes.Count; ++index)
+            {
+                DspGraphNode node = nodes[index];
+                if (node == null)
+                {
+                    continue;
+                }
+
+                if (node.Source != null)
+                {
+                    Track(node.Source);
+                }
+
+                if (node.Chain != null)
+                {
+                    Track(node.Chain);
+                    IReadOnlyList<DspEffectAsset> effects = node.Chain.Effects;
+                    for (int effectIndex = 0; effectIndex < effects.Count; ++effectIndex)
+                    {
+                        if (effects[effectIndex] != null)
+                        {
+                            Track(effects[effectIndex]);
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

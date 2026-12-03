@@ -143,7 +143,10 @@ lengths (`DspLoopLength`), and tail-wrapped loop renderer (`DspLoopRenderer`) li
 `DspLiveParameterChannel`, `DspLiveGraphProducer`, and `DspLiveVoice`) live in `Runtime/Core/`, `Runtime/Core/Dsp/`,
 and `Runtime/Players/` (step W2, issue #228), and build-time/editor WAV baking with hash-based skip detection and
 WebGL clip chain/graph parity (`DspWavWriter`, `DspBakeHash`, `DspClipProcessor`, `DspAssetBaker`, and
-`DxAudioBakeBuildPreprocessor`) live in `Runtime/Core/Dsp/` and `Editor/` (step R12, issue #230).
+`DxAudioBakeBuildPreprocessor`) live in `Runtime/Core/Dsp/` and `Editor/` (step R12, issue #230), and the
+single-source-of-truth node registry and versioned `dxaudio-graph` v1 JSON schema (`DspNodeRegistry`,
+`DspNodeDescriptor`, `DspGraphJson`, `DspGraphJsonError`, and `DspGraphJsonEditor`) live in `Runtime/Core/Dsp/` and
+`Editor/` (step R13, issue #237).
 
 ## Spec documents
 

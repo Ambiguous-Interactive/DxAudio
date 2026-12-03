@@ -171,5 +171,10 @@ namespace WallstopStudios.DxAudio
         {
             _channels = channels;
         }
+
+        internal float GetScaleNote(int index)
+        {
+            return 0 <= index && index < _scaleCount ? _scale[index] : 0f;
+        }
     }
 }

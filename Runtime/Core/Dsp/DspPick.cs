@@ -233,5 +233,15 @@ namespace WallstopStudios.DxAudio
         {
             _rng.Reset(seed);
         }
+
+        internal float GetChoiceWeight(int index)
+        {
+            return 0 <= index && index < _choiceCount ? _weights[index] : 0f;
+        }
+
+        internal float GetChoiceValue(int index)
+        {
+            return 0 <= index && index < _choiceCount ? _values[index] : 0f;
+        }
     }
 }

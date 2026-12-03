@@ -27,6 +27,14 @@ namespace WallstopStudios.DxAudio.Editor
 
             DspGraphAsset asset = (DspGraphAsset)target;
             root.Add(new Button(() => DxAudioAuthoringWindow.Open(asset)) { text = "Open in DxAudio Authoring" });
+
+            VisualElement jsonRow = new VisualElement();
+            jsonRow.style.flexDirection = FlexDirection.Row;
+            jsonRow.Add(new Button(() => DspGraphJsonEditor.ExportWithSaveDialog(asset)) { text = "Export JSON..." });
+            Button importButton = new Button(() => DspGraphJsonEditor.ImportWithOpenDialog(asset)) { text = "Import JSON..." };
+            importButton.SetEnabled(AssetDatabase.IsOpenForEdit(asset));
+            jsonRow.Add(importButton);
+            root.Add(jsonRow);
             VisualElement section = DxAudioInspectorUi.AddSection(root, "Signal Path");
             VisualElement rows = new VisualElement();
             section.Add(rows);

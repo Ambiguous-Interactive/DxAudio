@@ -1159,9 +1159,36 @@ namespace WallstopStudios.DxAudio.Editor
                     result(title, path, () => CreateNode(title, chain, position, source, edge));
                 }
 
-                if (0 <= "Junction".IndexOf(query, StringComparison.OrdinalIgnoreCase))
+                if (
+                    DspNodeRegistry.TryGetByTypeId(DspNodeRegistry.JunctionTypeId, out DspNodeDescriptor junctionDescriptor)
+                    && 0 <= junctionDescriptor.DisplayName.IndexOf(query, StringComparison.OrdinalIgnoreCase)
+                )
                 {
-                    AddResult("Junction", null, string.Empty);
+                    AddResult(junctionDescriptor.DisplayName, null, junctionDescriptor.TypeId);
+                }
+
+                if (edge < 0 && source < 0)
+                {
+                    IReadOnlyList<DspNodeDescriptor> sourceDescriptors = DspNodeRegistry.SourceNodes;
+                    for (int index = 0; index < sourceDescriptors.Count; ++index)
+                    {
+                        DspNodeDescriptor descriptor = sourceDescriptors[index];
+                        if (
+                            descriptor.DisplayName.IndexOf(query, StringComparison.OrdinalIgnoreCase) < 0
+                            && descriptor.TypeId.IndexOf(query, StringComparison.OrdinalIgnoreCase) < 0
+                        )
+                        {
+                            continue;
+                        }
+
+                        if (!DspGraphJsonEditor.HasSourceAsset(descriptor.TypeId))
+                        {
+                            continue;
+                        }
+
+                        DspNodeDescriptor captured = descriptor;
+                        result(captured.DisplayName, captured.TypeId, () => CreateRegisteredSourceNode(captured, position));
+                    }
                 }
 
                 int visible = 0;
@@ -1183,6 +1210,26 @@ namespace WallstopStudios.DxAudio.Editor
                     }
                 }
             });
+        }
+
+        private void CreateRegisteredSourceNode(DspNodeDescriptor descriptor, Vector2 position)
+        {
+            if (!DspGraphJsonEditor.TryCreateSourceAsset(descriptor.TypeId, out DspSourceAsset sourceAsset))
+            {
+                _report($"Cannot create source asset for \"{descriptor.TypeId}\".");
+                return;
+            }
+
+            string name = _edits.NextName(descriptor.DisplayName.Trim());
+            if (_edits.TryAddSource(name, sourceAsset, position, out string error))
+            {
+                SelectNode(_edits.Resolve(name));
+            }
+            else
+            {
+                UnityEngine.Object.DestroyImmediate(sourceAsset);
+                _report(error);
+            }
         }
 
         private void CreateNode(string title, DspChainAsset chain, Vector2 position, int source, int edge)
