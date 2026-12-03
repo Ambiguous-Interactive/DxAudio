@@ -75,7 +75,7 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             using MadeObjects made = new();
             DspGraphAsset graph = made.Track(DspGraphAsset.Create(new[] { new DspGraphNode("Input", null) }, null, "Input", "Input"));
             DspChainAsset chain = made.Track(DspChainAsset.Create(null));
-            DspGraphCanvas canvas = new(graph, new DspGraphEdits(graph), new DspAuditionPanel(null, null), null, null, null);
+            DspGraphCanvas canvas = new(graph, new DspGraphEdits(graph), new DspAuditionPanel(null, null), null, null, null, null);
             DspEqCurveAuthoring equalizer = new(chain);
 
             Assert.That(canvas.styleSheets.count, Is.EqualTo(1));
@@ -85,6 +85,36 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             Assert.That(equalizer.styleSheets.Contains(theme), Is.True);
             Assert.That(canvas.ClassListContains("dxaudio--light"), Is.EqualTo(!EditorGUIUtility.isProSkin));
             Assert.That(equalizer.ClassListContains("dxaudio--light"), Is.EqualTo(!EditorGUIUtility.isProSkin));
+        }
+
+        [Test]
+        public void AModuleProblemBadgeLeavesItsKnobControlsInPlace()
+        {
+            using MadeObjects made = new();
+            DspGraphAsset module = made.Track(
+                DspGraphAsset.Create(
+                    new[] { new DspGraphNode("Filter", null) },
+                    null,
+                    "Filter",
+                    "Filter",
+                    new[] { new DspExposedKnob("Cutoff", "Filter", "0.frequencyHz", 440f, 100f, 800f) }
+                )
+            );
+            DspGraphAsset graph = made.Track(DspGraphAsset.Create(new[] { DspGraphNode.ForModule("Voice", module) }, null, "Voice", "Voice"));
+            DspGraphCanvas canvas = new(graph, new DspGraphEdits(graph), new DspAuditionPanel(null, null), null, null, null, null);
+            VisualElement card = canvas.Q<VisualElement>(className: "dxaudio-graph-card");
+            FloatField knob = card.Q<FloatField>();
+
+            Assert.That(knob != null, Is.True);
+            canvas.MarkProblem(0, Severity.Warn);
+            Image warning = card.Q<Image>();
+            Assert.That(warning != null, Is.True);
+            Assert.That(card.Q<FloatField>(), Is.SameAs(knob));
+
+            canvas.MarkProblem(0, Severity.Error);
+            Assert.That(card.Q<FloatField>(), Is.SameAs(knob));
+            Assert.That(warning.parent == null, Is.True);
+            Assert.That(card.Q<Image>() != null, Is.True);
         }
 
         [Test]

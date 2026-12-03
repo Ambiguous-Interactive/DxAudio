@@ -180,7 +180,7 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             panel.SetTarget(asset);
             Button soloStatus = panel.Q<Button>("graph-solo-status");
             DspGraphEdits edits = new(asset);
-            DspGraphCanvas canvas = new(asset, edits, panel, null, null, null);
+            DspGraphCanvas canvas = new(asset, edits, panel, null, null, null, null);
             DspAuditionProcessor processor = new(1_000, Frames, 1);
             float[] block = new float[Frames];
 

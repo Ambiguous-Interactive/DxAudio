@@ -13,6 +13,7 @@ namespace WallstopStudios.DxAudio.Editor
         private const float NodeHeight = 68f;
         private const float KnobRowHeight = 24f;
         private const string KnobsClass = "dxaudio-graph-knobs";
+        private const string ProblemBadgeName = "DxAudioGraphProblemBadge";
         private const float MinimumZoom = 0.12f;
         private const float MaximumZoom = 1.8f;
         private const int WireSegments = 20;
@@ -344,12 +345,10 @@ namespace WallstopStudios.DxAudio.Editor
                 return;
             }
 
-            if (card.childCount == 5)
-            {
-                card.RemoveAt(4);
-            }
+            card.Q<Image>(ProblemBadgeName)?.RemoveFromHierarchy();
 
             Image badge = DxAudioInspectorUi.ProblemList.Badge(severity);
+            badge.name = ProblemBadgeName;
             badge.style.position = Position.Absolute;
             badge.style.right = 2f;
             badge.style.top = 2f;
@@ -636,7 +635,7 @@ namespace WallstopStudios.DxAudio.Editor
                 card[0].style.display = _zoom < 0.27f ? DisplayStyle.None : DisplayStyle.Flex;
                 card[1].style.display = _zoom < 0.58f ? DisplayStyle.None : DisplayStyle.Flex;
                 card[2].style.display = _zoom < 0.75f ? DisplayStyle.None : DisplayStyle.Flex;
-                if (4 < card.childCount)
+                if (4 < card.childCount && card[4].ClassListContains(KnobsClass))
                 {
                     card[4].style.display = _zoom < 0.75f ? DisplayStyle.None : DisplayStyle.Flex;
                 }
