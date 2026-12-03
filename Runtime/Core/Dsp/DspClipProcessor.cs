@@ -82,18 +82,6 @@ namespace WallstopStudios.DxAudio
                 return false;
             }
 
-            if (chain != null)
-            {
-                if (!chain.TryPrepare(sampleRate, blockFrames, channels))
-                {
-                    processedSamples = null;
-                    error = $"Could not prepare DSP chain for {sampleRate} Hz, {channels} channel(s), {blockFrames} block frame(s).";
-                    return false;
-                }
-
-                chain.Reset();
-            }
-
             if (graph != null)
             {
                 if (!graph.IsPrepared)
@@ -111,7 +99,22 @@ namespace WallstopStudios.DxAudio
                         + $"does not match clip layout ({sampleRate} Hz, {channels} ch, block {blockFrames} frames).";
                     return false;
                 }
+            }
 
+            if (chain != null)
+            {
+                if (!chain.TryPrepare(sampleRate, blockFrames, channels))
+                {
+                    processedSamples = null;
+                    error = $"Could not prepare DSP chain for {sampleRate} Hz, {channels} channel(s), {blockFrames} block frame(s).";
+                    return false;
+                }
+
+                chain.Reset();
+            }
+
+            if (graph != null)
+            {
                 graph.Reset();
             }
 

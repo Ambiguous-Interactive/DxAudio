@@ -662,6 +662,16 @@ namespace WallstopStudios.DxAudio.Editor
                 return false;
             }
 
+            if (DspBakeHash.TryParseTag(importer.userData, DspBakeHash.OutputTagPrefix, out ulong storedOutputHash))
+            {
+                ulong actualOutputHash = DspBakeHash.ComputeBytes(File.ReadAllBytes(fullWavPath));
+                if (actualOutputHash != storedOutputHash)
+                {
+                    clip = null;
+                    return false;
+                }
+            }
+
             AudioClip existing = AssetDatabase.LoadAssetAtPath<AudioClip>(wavAssetPath);
             if (existing == null)
             {
@@ -711,15 +721,17 @@ namespace WallstopStudios.DxAudio.Editor
             }
 
             File.WriteAllBytes(fullWavPath, wavBytes);
+            ulong outputHash = DspBakeHash.ComputeBytes(wavBytes);
 
             AssetDatabase.ImportAsset(wavAssetPath, ImportAssetOptions.ForceSynchronousImport);
             AssetImporter importer = AssetImporter.GetAtPath(wavAssetPath);
             if (importer != null)
             {
-                string tag = DspBakeHash.FormatTag(hash);
-                if (!string.Equals(importer.userData, tag, StringComparison.Ordinal))
+                string updatedUserData = DspBakeHash.UpsertTag(importer.userData, DspBakeHash.TagPrefix, hash);
+                updatedUserData = DspBakeHash.UpsertTag(updatedUserData, DspBakeHash.OutputTagPrefix, outputHash);
+                if (!string.Equals(importer.userData, updatedUserData, StringComparison.Ordinal))
                 {
-                    importer.userData = tag;
+                    importer.userData = updatedUserData;
                     importer.SaveAndReimport();
                 }
             }

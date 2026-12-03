@@ -226,6 +226,17 @@ namespace WallstopStudios.DxAudio.Tests
 
             Assert.That(DspBakeHash.TryParseTag(string.Empty, out _), Is.False);
             Assert.That(DspBakeHash.TryParseTag("dxaudio-bake-hash:nothex", out _), Is.False);
+
+            string existing = "custom-meta=keep-me";
+            string upserted = DspBakeHash.UpsertTag(existing, DspBakeHash.TagPrefix, first.Value);
+            upserted = DspBakeHash.UpsertTag(upserted, DspBakeHash.OutputTagPrefix, changed.Value);
+            string updated = DspBakeHash.UpsertTag(upserted, DspBakeHash.TagPrefix, changed.Value);
+            Assert.That(updated, Does.Contain("custom-meta=keep-me"));
+            Assert.That(DspBakeHash.TryParseTag(updated, DspBakeHash.TagPrefix, out ulong updatedSource), Is.True);
+            Assert.That(updatedSource, Is.EqualTo(changed.Value));
+            Assert.That(DspBakeHash.TryParseTag(updated, DspBakeHash.OutputTagPrefix, out ulong updatedOutput), Is.True);
+            Assert.That(updatedOutput, Is.EqualTo(changed.Value));
+            Assert.That(DspBakeHash.ComputeBytes(new byte[] { 1, 2, 3 }), Is.Not.EqualTo(DspBakeHash.ComputeBytes(new byte[] { 1, 2, 4 })));
         }
 
         [Test]

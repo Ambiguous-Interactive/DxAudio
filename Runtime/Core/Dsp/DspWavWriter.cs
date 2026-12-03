@@ -59,6 +59,12 @@ namespace WallstopStudios.DxAudio
                 return false;
             }
 
+            if (!output.CanWrite)
+            {
+                error = "WAV output stream is not writable.";
+                return false;
+            }
+
             if (
                 !TryValidateWriteLayout(
                     interleavedSamples,
@@ -138,6 +144,20 @@ namespace WallstopStudios.DxAudio
                 return false;
             }
 
+            uint declaredRiffSize = ReadUInt32LittleEndian(wavBytes, 4);
+            long riffEndLong = 8L + declaredRiffSize;
+            if (declaredRiffSize < 4U || wavBytes.Length < riffEndLong || int.MaxValue < riffEndLong)
+            {
+                samples = null;
+                frameCount = 0;
+                channels = 0;
+                sampleRate = 0;
+                bitDepth = default;
+                error = "WAV RIFF chunk size is invalid or exceeds input buffer length.";
+                return false;
+            }
+
+            int riffEnd = (int)riffEndLong;
             bool foundFmt = false;
             bool foundData = false;
             int parsedChannels = 0;
@@ -149,7 +169,7 @@ namespace WallstopStudios.DxAudio
             int dataSize = 0;
 
             int offset = 12;
-            while (offset + 8 <= wavBytes.Length)
+            while (offset + 8 <= riffEnd)
             {
                 uint chunkSizeUnsigned = ReadUInt32LittleEndian(wavBytes, offset + 4);
                 if (int.MaxValue < chunkSizeUnsigned)
@@ -165,7 +185,7 @@ namespace WallstopStudios.DxAudio
 
                 int chunkSize = (int)chunkSizeUnsigned;
                 int payloadStart = offset + 8;
-                if (wavBytes.Length - payloadStart < chunkSize)
+                if (riffEnd - payloadStart < chunkSize)
                 {
                     samples = null;
                     frameCount = 0;
@@ -228,7 +248,7 @@ namespace WallstopStudios.DxAudio
                 }
 
                 int paddedSize = (chunkSize & 1) == 1 ? chunkSize + 1 : chunkSize;
-                if (wavBytes.Length - payloadStart < paddedSize)
+                if (riffEnd - payloadStart < paddedSize)
                 {
                     samples = null;
                     frameCount = 0;
@@ -240,6 +260,17 @@ namespace WallstopStudios.DxAudio
                 }
 
                 offset = payloadStart + paddedSize;
+            }
+
+            if (offset < riffEnd)
+            {
+                samples = null;
+                frameCount = 0;
+                channels = 0;
+                sampleRate = 0;
+                bitDepth = default;
+                error = "WAV stream contains a truncated trailing chunk header.";
+                return false;
             }
 
             if (!foundFmt || !foundData)

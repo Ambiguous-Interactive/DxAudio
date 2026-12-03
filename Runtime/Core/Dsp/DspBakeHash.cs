@@ -6,8 +6,11 @@ namespace WallstopStudios.DxAudio
     /// <summary>Deterministic 64-bit FNV-1a streaming hasher for build-time DSP bake fingerprints.</summary>
     public struct DspBakeHash : IEquatable<DspBakeHash>
     {
-        /// <summary>Prefix used when storing a bake fingerprint in Unity <c>AssetImporter.userData</c>.</summary>
+        /// <summary>Prefix used when storing a source bake fingerprint in Unity <c>AssetImporter.userData</c>.</summary>
         public const string TagPrefix = "dxaudio-bake-hash:";
+
+        /// <summary>Prefix used when storing the baked WAV payload fingerprint in Unity <c>AssetImporter.userData</c>.</summary>
+        public const string OutputTagPrefix = "dxaudio-bake-wav:";
 
         private const ulong OffsetBasis = 0xCBF29CE484222325UL;
         private const ulong Prime = 0x00000100000001B3UL;
@@ -35,29 +38,97 @@ namespace WallstopStudios.DxAudio
             return hash.ToString("x16", CultureInfo.InvariantCulture);
         }
 
+        /// <summary>Computes a deterministic 64-bit FNV-1a hash over <paramref name="bytes"/>.</summary>
+        public static ulong ComputeBytes(byte[] bytes)
+        {
+            DspBakeHash hash = Create();
+            if (bytes == null)
+            {
+                hash.AddInt32(-1);
+                return hash.Value;
+            }
+
+            hash.AddInt32(bytes.Length);
+            foreach (byte value in bytes)
+            {
+                hash.AddByte(value);
+            }
+
+            return hash.Value;
+        }
+
         /// <summary>Formats <paramref name="hash"/> as a metadata tag for storage in <c>AssetImporter.userData</c>.</summary>
         public static string FormatTag(ulong hash)
         {
             return TagPrefix + FormatHex(hash);
         }
 
+        /// <summary>Formats <paramref name="hash"/> with a custom <paramref name="prefix"/>.</summary>
+        public static string FormatTag(string prefix, ulong hash)
+        {
+            return (prefix ?? TagPrefix) + FormatHex(hash);
+        }
+
+        /// <summary>
+        /// Replaces an existing tag with <paramref name="prefix"/> inside <paramref name="existingUserData"/> or
+        /// appends it on a new line, preserving any unrelated metadata.
+        /// </summary>
+        public static string UpsertTag(string existingUserData, string prefix, ulong hash)
+        {
+            string resolvedPrefix = string.IsNullOrEmpty(prefix) ? TagPrefix : prefix;
+            string replacement = resolvedPrefix + FormatHex(hash);
+            if (string.IsNullOrEmpty(existingUserData))
+            {
+                return replacement;
+            }
+
+            int start = existingUserData.IndexOf(resolvedPrefix, StringComparison.Ordinal);
+            if (start < 0)
+            {
+                string separator = existingUserData.EndsWith("\n", StringComparison.Ordinal) ? string.Empty : "\n";
+                return existingUserData + separator + replacement;
+            }
+
+            int valueStart = start + resolvedPrefix.Length;
+            int valueEnd = valueStart;
+            int totalLength = existingUserData.Length;
+            while (valueEnd < totalLength)
+            {
+                char ch = existingUserData[valueEnd];
+                if (ch == '\r' || ch == '\n' || ch == ';' || ch == ' ')
+                {
+                    break;
+                }
+
+                ++valueEnd;
+            }
+
+            return existingUserData.Substring(0, start) + replacement + existingUserData.Substring(valueEnd);
+        }
+
         /// <summary>Parses a bake fingerprint tag written by <see cref="FormatTag(ulong)"/>.</summary>
         public static bool TryParseTag(string userData, out ulong hash)
         {
-            if (string.IsNullOrEmpty(userData))
+            return TryParseTag(userData, TagPrefix, out hash);
+        }
+
+        /// <summary>Parses a bake fingerprint tag with the specified <paramref name="prefix"/>.</summary>
+        public static bool TryParseTag(string userData, string prefix, out ulong hash)
+        {
+            if (string.IsNullOrEmpty(userData) || string.IsNullOrEmpty(prefix))
             {
                 hash = 0UL;
                 return false;
             }
 
-            int prefixIndex = userData.IndexOf(TagPrefix, StringComparison.Ordinal);
+            int prefixIndex = userData.IndexOf(prefix, StringComparison.Ordinal);
             if (prefixIndex < 0)
             {
                 hash = 0UL;
                 return false;
             }
 
-            int hexStart = prefixIndex + TagPrefix.Length;
+            int hexStart = prefixIndex + prefix.Length;
             if (userData.Length < hexStart + HexLength)
             {
                 hash = 0UL;
