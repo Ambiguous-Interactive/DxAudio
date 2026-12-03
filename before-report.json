@@ -12,16 +12,16 @@
     "modules": 8,
     "stationary": {
         "frames": 300,
-        "medianMs": 0.9225000000000001,
-        "p95Ms": 2.8015000000000005,
-        "maximumMs": 7.227200000000001,
+        "medianMs": 0.6036,
+        "p95Ms": 0.6757000000000001,
+        "maximumMs": 1.0371000000000002,
         "managedBytes": 0
     },
     "moving": {
         "frames": 300,
-        "medianMs": 6.90015,
-        "p95Ms": 10.8384,
-        "maximumMs": 15.450000000000001,
+        "medianMs": 3.54,
+        "p95Ms": 10.706000000000002,
+        "maximumMs": 14.289100000000002,
         "managedBytes": 0
     }
 }

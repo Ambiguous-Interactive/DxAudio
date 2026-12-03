@@ -4,7 +4,7 @@
     "graphicsDevice": "NVIDIA GeForce RTX 3060",
     "processor": "13th Gen Intel(R) Core(TM) i9-13900KF",
     "skin": "dark",
-    "revision": "e97cf9d773f14565f71cf8d6f72bf43246418021",
+    "revision": "c206cd9eec4c9a1631d50f0e8760a6d418ce3ad4",
     "width": 1920,
     "height": 1080,
     "nodes": 16,
@@ -12,16 +12,16 @@
     "modules": 8,
     "stationary": {
         "frames": 300,
-        "medianMs": 0.0727,
-        "p95Ms": 0.10020000000000001,
-        "maximumMs": 0.6089,
+        "medianMs": 0.1573,
+        "p95Ms": 0.228,
+        "maximumMs": 0.9533,
         "managedBytes": 0
     },
     "moving": {
         "frames": 300,
-        "medianMs": 0.07690000000000001,
-        "p95Ms": 0.1787,
-        "maximumMs": 0.5329,
+        "medianMs": 0.161,
+        "p95Ms": 0.17450000000000003,
+        "maximumMs": 0.6003000000000001,
         "managedBytes": 0
     }
 }
