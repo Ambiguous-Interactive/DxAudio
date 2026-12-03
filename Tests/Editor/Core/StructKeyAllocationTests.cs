@@ -30,9 +30,10 @@ namespace WallstopStudios.DxAudio.Tests.Editor
         [Test]
         public void TheCounterSeesAnAllocation()
         {
-            _ = AllocationCounter.Count(static () => _sink = new object(), 1);
+            Action allocate = static () => _sink = new object();
+            allocate();
 
-            long counted = AllocationCounter.Count(static () => _sink = new object(), Calls);
+            long counted = AllocationCounter.Count(allocate, Calls);
 
             Assert.That(counted, Is.Positive, "a counter that misses this allocation would pass every test here");
             Assert.That(_sink != null);
@@ -95,19 +96,19 @@ namespace WallstopStudios.DxAudio.Tests.Editor
                 "MusicDuckReasonTable.Of" => () => reasons.Of(DuckReason.Dialogue) != null,
                 _ => throw new ArgumentOutOfRangeException(nameof(call), call, "No such call."),
             };
-            Assert.That(run(), Is.True, "the warm-up call takes its working path");
-
             int worked = 0;
-            long counted = AllocationCounter.Count(
-                () =>
+            Action measured = () =>
+            {
+                if (run())
                 {
-                    if (run())
-                    {
-                        ++worked;
-                    }
-                },
-                Calls
-            );
+                    ++worked;
+                }
+            };
+            measured();
+            Assert.That(worked, Is.EqualTo(1), "the warm-up call takes its working path");
+
+            worked = 0;
+            long counted = AllocationCounter.Count(measured, Calls);
 
             Assert.That(worked, Is.EqualTo(Calls), "every measured call takes its working path");
             Assert.That(counted, Is.Zero, $"{Calls} warmed calls allocated ({counted} GC.Alloc samples in Unity, bytes on .NET)");
