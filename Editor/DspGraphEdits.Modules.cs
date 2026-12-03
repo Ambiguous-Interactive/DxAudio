@@ -388,10 +388,20 @@ namespace WallstopStudios.DxAudio.Editor
                 Object.DestroyImmediate(candidate);
             }
 
-            string RenamePath(string path) => MapPath(path, renamed);
-            string ReplaceInstance(string endpoint, string replacement) => string.Equals(endpoint, instance.Name, StringComparison.Ordinal) ? replacement : endpoint;
-            string RewriteInstancePath(string path) =>
-                OwnsPath(instance.Name, path) && instance.Name.Length < path.Length ? RenamePath(path.Substring(instance.Name.Length + 1)) : path;
+            string RenamePath(string path)
+            {
+                return MapPath(path, renamed);
+            }
+
+            string ReplaceInstance(string endpoint, string replacement)
+            {
+                return string.Equals(endpoint, instance.Name, StringComparison.Ordinal) ? replacement : endpoint;
+            }
+
+            string RewriteInstancePath(string path)
+            {
+                return OwnsPath(instance.Name, path) && instance.Name.Length < path.Length ? RenamePath(path.Substring(instance.Name.Length + 1)) : path;
+            }
         }
 
         private void ApplyTopology(DspGraphAsset candidate, string label)

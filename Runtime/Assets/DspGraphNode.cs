@@ -111,6 +111,7 @@ namespace WallstopStudios.DxAudio
             return _source != null ? _source.CreateSource() : null;
         }
 
+#if UNITY_EDITOR
         internal DspGraphNode CopyAt(string name, Vector2 position, bool hasPosition)
         {
             DspGraphNode copy = (DspGraphNode)MemberwiseClone();
@@ -120,5 +121,6 @@ namespace WallstopStudios.DxAudio
             copy._knobValues = new List<DspKnobValue>(_knobValues);
             return copy;
         }
+#endif
     }
 }
