@@ -9,11 +9,13 @@ namespace WallstopStudios.DxAudio.Editor
 
     internal sealed class DspGraphCanvas : VisualElement
     {
+        internal const float VerticalSpacing = 36f;
         private const float NodeWidth = 170f;
         private const float NodeHeight = 68f;
         private const float KnobRowHeight = 28f;
         private const float ModuleControlsPadding = 20f;
         private const string KnobsClass = "dxaudio-graph-knobs";
+        private const string KnobRowClass = "dxaudio-graph-knob-row";
         private const string ProblemBadgeName = "DxAudioGraphProblemBadge";
         private const float MinimumZoom = 0.12f;
         private const float MaximumZoom = 1.8f;
@@ -131,6 +133,26 @@ namespace WallstopStudios.DxAudio.Editor
             schedule.Execute(UpdateMeters).Every(50);
         }
 
+        internal static float CardHeight(DspGraphNode node)
+        {
+            DspGraphAsset module = node?.Module;
+            if (module == null)
+            {
+                return NodeHeight;
+            }
+
+            int rows = module.ExposedKnobs.Count;
+            foreach (DspKnobValue saved in node.KnobValues)
+            {
+                if (!DspGraphEdits.TryFindExposedKnob(module, saved.Knob, out _))
+                {
+                    ++rows;
+                }
+            }
+
+            return NodeHeight + (0 < rows ? ModuleControlsPadding + KnobRowHeight * rows : 0f);
+        }
+
         internal static void WriteRect(MeshWriteData mesh, Rect rect, Color color, ushort first)
         {
             Quad(mesh, rect.min, new Vector2(rect.xMax, rect.yMin), rect.max, new Vector2(rect.xMin, rect.yMax), color, first);
@@ -208,6 +230,11 @@ namespace WallstopStudios.DxAudio.Editor
             return items.Length == 1 ? items[0] as DspGraphAsset : null;
         }
 
+        private static bool HasKnobFocus(VisualElement control)
+        {
+            return control.focusController?.focusedElement is VisualElement focused && (focused == control || control.Contains(focused));
+        }
+
         internal void Refresh()
         {
             CancelGesture();
@@ -249,9 +276,9 @@ namespace WallstopStudios.DxAudio.Editor
             _acceptsInput = new bool[_asset.NodeCount];
             for (int index = 0; index < _asset.NodeCount; ++index)
             {
-                DspGraphAsset module = _asset.Nodes[index]?.Module;
-                int knobs = module != null ? module.ExposedKnobs.Count : 0;
-                _nodeHeights[index] = NodeHeight + (0 < knobs ? ModuleControlsPadding + KnobRowHeight * knobs : 0f);
+                DspGraphNode node = _asset.Nodes[index];
+                DspGraphAsset module = node?.Module;
+                _nodeHeights[index] = CardHeight(node);
                 _acceptsInput[index] = module == null || !string.IsNullOrWhiteSpace(module.InputNode);
             }
 
@@ -293,7 +320,7 @@ namespace WallstopStudios.DxAudio.Editor
                 DspGraphNodeMeter meter = new();
                 _nodeMeters[index] = meter;
                 card.Add(meter);
-                if (module != null && module.ExposedKnobs.Count != 0)
+                if (module != null && NodeHeight < _nodeHeights[index])
                 {
                     AddModuleKnobs(card, node, index, module);
                 }
@@ -524,7 +551,7 @@ namespace WallstopStudios.DxAudio.Editor
             {
                 int column = depth[index];
                 positions[index] = new Vector2(column * 244f, nextY[column]);
-                nextY[column] += _nodeHeights[index] + 36f;
+                nextY[column] += _nodeHeights[index] + VerticalSpacing;
             }
 
             return positions;
@@ -548,7 +575,8 @@ namespace WallstopStudios.DxAudio.Editor
                     }
                 }
 
-                VisualElement row = new();
+                VisualElement row = new() { name = knob.Name };
+                row.AddToClassList(KnobRowClass);
                 row.style.flexDirection = FlexDirection.Row;
                 Toggle active = new() { value = overridden, tooltip = "Override the module's authored value" };
                 FloatField field = new(knob.Name)
@@ -563,18 +591,28 @@ namespace WallstopStudios.DxAudio.Editor
                 active.SetEnabled(knob.HasValidBounds);
                 active.RegisterValueChangedCallback(evt =>
                 {
+                    bool focused = HasKnobFocus(active);
                     if (!_edits.TrySetModuleKnob(index, knob.Name, evt.newValue ? field.value : null, out string error))
                     {
                         active.SetValueWithoutNotify(evt.previousValue);
                         _report(error);
                     }
+                    else if (focused)
+                    {
+                        FocusModuleKnob<Toggle>(index, knob.Name);
+                    }
                 });
                 field.RegisterValueChangedCallback(evt =>
                 {
+                    bool focused = HasKnobFocus(field);
                     if (!_edits.TrySetModuleKnob(index, knob.Name, evt.newValue, out string error))
                     {
                         field.SetValueWithoutNotify(evt.previousValue);
                         _report(error);
+                    }
+                    else if (focused)
+                    {
+                        FocusModuleKnob<FloatField>(index, knob.Name);
                     }
                 });
                 row.Add(active);
@@ -582,7 +620,38 @@ namespace WallstopStudios.DxAudio.Editor
                 knobs.Add(row);
             }
 
+            foreach (DspKnobValue saved in node.KnobValues)
+            {
+                if (DspGraphEdits.TryFindExposedKnob(module, saved.Knob, out _))
+                {
+                    continue;
+                }
+
+                knobs.Add(
+                    new Button(() =>
+                    {
+                        if (!_edits.TrySetModuleKnob(index, saved.Knob, null, out string error))
+                        {
+                            _report(error);
+                        }
+                    })
+                    {
+                        text = string.IsNullOrWhiteSpace(saved.Knob) ? "Remove override" : $"Remove {saved.Knob}",
+                        tooltip = "The module no longer exposes this knob.",
+                    }
+                );
+            }
+
             card.Add(knobs);
+        }
+
+        private void FocusModuleKnob<T>(int index, string name)
+            where T : VisualElement
+        {
+            if (index < _cards.childCount)
+            {
+                _cards[index].Q<VisualElement>(name, KnobRowClass)?.Q<T>()?.Focus();
+            }
         }
 
         private bool IsInsideKnobs(EventBase evt)

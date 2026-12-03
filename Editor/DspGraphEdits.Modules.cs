@@ -239,7 +239,7 @@ namespace WallstopStudios.DxAudio.Editor
             candidate.SetInitialParameters(outerParameters);
             try
             {
-                if (!CanApply(candidate, out error))
+                if (!CanApply(candidate, out error) || !PreservesExternalBindings(path => MapPath(path, nestedPaths), out error))
                 {
                     index = -1;
                     return false;
@@ -288,6 +288,15 @@ namespace WallstopStudios.DxAudio.Editor
 
             Dictionary<string, string> renamed = new(StringComparer.Ordinal);
             List<DspGraphNode> nodes = new();
+            float nextY = 0f;
+            foreach (DspGraphNode child in module.Nodes)
+            {
+                if (child != null && child.HasEditorPosition && AudioMath.IsFinite(child.EditorPosition.y))
+                {
+                    nextY = Mathf.Max(nextY, child.EditorPosition.y + DspGraphCanvas.CardHeight(child) + DspGraphCanvas.VerticalSpacing);
+                }
+            }
+
             for (int row = 0; row < _asset.NodeCount; ++row)
             {
                 if (row != index)
@@ -307,7 +316,13 @@ namespace WallstopStudios.DxAudio.Editor
 
                     string name = ReserveName(reserved, $"{instance.Name}/{node.Name}");
                     renamed.Add(node.Name, name);
-                    Vector2 offset = node.HasEditorPosition ? node.EditorPosition : new Vector2(0f, local * 104f);
+                    Vector2 offset = node.EditorPosition;
+                    if (!node.HasEditorPosition)
+                    {
+                        offset = new Vector2(0f, nextY);
+                        nextY += DspGraphCanvas.CardHeight(node) + DspGraphCanvas.VerticalSpacing;
+                    }
+
                     nodes.Add(node.CopyAt(name, position + offset, true));
                 }
             }
@@ -375,7 +390,7 @@ namespace WallstopStudios.DxAudio.Editor
             candidate.SetInitialParameters(parameters);
             try
             {
-                if (!CanApply(candidate, out error))
+                if (!CanApply(candidate, out error) || !PreservesExternalBindings(RewriteInstancePath, out error))
                 {
                     return false;
                 }
@@ -402,6 +417,98 @@ namespace WallstopStudios.DxAudio.Editor
             {
                 return OwnsPath(instance.Name, path) && instance.Name.Length < path.Length ? RenamePath(path.Substring(instance.Name.Length + 1)) : path;
             }
+        }
+
+        private bool ChangesExternalPath(DspGraphAsset graph, string path, Func<string, string> rewrite)
+        {
+            while (graph != null && !string.IsNullOrEmpty(path))
+            {
+                if (graph == _asset)
+                {
+                    return !string.Equals(path, rewrite(path), StringComparison.Ordinal);
+                }
+
+                DspGraphNode owner = null;
+                foreach (DspGraphNode node in graph.Nodes)
+                {
+                    if (IsPathPrefix(node?.Name, path) && (owner == null || owner.Name.Length < node.Name.Length))
+                    {
+                        owner = node;
+                    }
+                }
+
+                if (owner?.Module == null || path.Length <= owner.Name.Length)
+                {
+                    return false;
+                }
+
+                graph = owner.Module;
+                path = path.Substring(owner.Name.Length + 1);
+            }
+
+            return false;
+        }
+
+        private bool PreservesExternalBindings(Func<string, string> rewrite, out string error)
+        {
+            foreach (string guid in AssetDatabase.FindAssets("t:DspGraphAsset t:SfxCue"))
+            {
+                foreach (Object asset in AssetDatabase.LoadAllAssetsAtPath(AssetDatabase.GUIDToAssetPath(guid)))
+                {
+                    string path = FindChangedBinding(asset, rewrite);
+                    if (path != null)
+                    {
+                        error = $"The edit would change the parameter path \"{path}\" used by \"{asset.name}\".";
+                        return false;
+                    }
+                }
+            }
+
+            error = string.Empty;
+            return true;
+        }
+
+        private string FindChangedBinding(Object asset, Func<string, string> rewrite)
+        {
+            if (asset is DspGraphAsset graph && graph != _asset)
+            {
+                foreach (DspExposedKnob knob in graph.ExposedKnobs)
+                {
+                    if (ChangesExternalPath(graph, knob.NodePath, rewrite))
+                    {
+                        return knob.NodePath;
+                    }
+                }
+
+                foreach (SfxRenderKnob knob in graph.InitialParameters)
+                {
+                    if (ChangesExternalPath(graph, knob.NodePath, rewrite))
+                    {
+                        return knob.NodePath;
+                    }
+                }
+            }
+            else if (asset is SfxCue cue)
+            {
+                foreach (SfxVariant variant in cue.Variants)
+                {
+                    SfxRenderRecipe recipe = variant?.Recipe;
+                    if (recipe?.Graph == null)
+                    {
+                        continue;
+                    }
+
+                    foreach (SfxRenderKnob knob in recipe.Knobs)
+                    {
+                        if (ChangesExternalPath(recipe.Graph, knob.NodePath, rewrite))
+                        {
+                            return knob.NodePath;
+                        }
+                    }
+                }
+            }
+
+            return null;
         }
 
         private void ApplyTopology(DspGraphAsset candidate, string label)

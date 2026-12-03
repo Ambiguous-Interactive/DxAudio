@@ -39,6 +39,7 @@ namespace WallstopStudios.DxAudio.Editor
         private DxAudioInspectorUi.ProblemList _graphProblems;
         private Label _status;
         private Label _problemCount;
+        private Label _moduleUsageLabel;
         private DspAuditionPanel _audition;
         private DspGraphAsset _graph;
         private DspGraphEdits _edits;
@@ -296,6 +297,7 @@ namespace WallstopStudios.DxAudio.Editor
             else
             {
                 UpdateProblemCount();
+                RefreshModuleUsage();
             }
         }
 
@@ -377,6 +379,7 @@ namespace WallstopStudios.DxAudio.Editor
             _work.Clear();
             _budgets = null;
             _graphProblems = null;
+            _moduleUsageLabel = null;
             Report(string.Empty);
             _audition.SetTarget(_target);
             if (_graph == null)
@@ -474,6 +477,15 @@ namespace WallstopStudios.DxAudio.Editor
             return count;
         }
 
+        private void RefreshModuleUsage()
+        {
+            if (_moduleUsageLabel != null)
+            {
+                int count = ModuleUsage(_graph);
+                _moduleUsageLabel.text = count == 1 ? "Used by 1 graph" : $"Used by {count} graphs";
+            }
+        }
+
         private void GraphChanged()
         {
             _moduleUsage.Clear();
@@ -497,8 +509,8 @@ namespace WallstopStudios.DxAudio.Editor
 
                 breadcrumbs.Add(new Label(_graph.name));
                 breadcrumbs.Add(new ToolbarSpacer { flex = true });
-                int count = ModuleUsage(_graph);
-                breadcrumbs.Add(new Label(count == 1 ? "Used by 1 graph" : $"Used by {count} graphs"));
+                _moduleUsageLabel = new Label();
+                breadcrumbs.Add(_moduleUsageLabel);
                 _work.Add(breadcrumbs);
             }
 
@@ -565,6 +577,7 @@ namespace WallstopStudios.DxAudio.Editor
 
             _audition.RefreshGraphAudition();
             _canvas.Refresh();
+            RefreshModuleUsage();
             List<DxAudioValidation.Finding> findings = new();
             List<Action> fixes = new();
             DxAudioProblemSettings settings = DxAudioProblemSettings.instance;

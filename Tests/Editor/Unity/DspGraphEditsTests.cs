@@ -83,6 +83,20 @@ namespace WallstopStudios.DxAudio.Tests.Editor
         }
 
         [Test]
+        public void ClearingAnOverrideStillWorksAfterItsKnobIsRemoved()
+        {
+            using MadeObjects made = new();
+            DspGraphNode instance = DspGraphNode.ForModule("Voice", Graph(made), new[] { new DspKnobValue("Old pitch", 660f) });
+            DspGraphAsset graph = made.Track(DspGraphAsset.Create(new[] { instance }, null, "Voice", "Voice"));
+            DspGraphEdits edits = new(graph);
+
+            Assert.That(edits.TrySetModuleKnob(0, "Old pitch", 440f, out _), Is.False);
+            Assert.That(edits.TrySetModuleKnob(0, "Old pitch", null, out string error), Is.True, error);
+            Assert.That(graph.Nodes[0].KnobValues, Is.Empty);
+            Assert.That(graph.FindProblems(), Is.Empty);
+        }
+
+        [Test]
         public void EncapsulationRewiresTheBoundaryAndKeepsTheInternalPath()
         {
             using MadeObjects made = new();
@@ -157,6 +171,52 @@ namespace WallstopStudios.DxAudio.Tests.Editor
         }
 
         [Test]
+        public void EncapsulationKeepsPathsUsedByAnotherGraph()
+        {
+            using MadeObjects made = new();
+            DspFilterAsset filter = made.Track(DspFilterAsset.Create(frequencyHz: 440f));
+            DspChainAsset chain = made.Track(DspChainAsset.Create(new[] { filter }));
+            DspGraphAsset local = made.Track(DspGraphAsset.Create(new[] { new DspGraphNode("Filter", chain) }, null, "Filter", "Filter"));
+            DspGraphAsset parent = made.Track(
+                DspGraphAsset.Create(
+                    new[] { DspGraphNode.ForModule("Child", local) },
+                    null,
+                    "Child",
+                    "Child",
+                    new[] { new DspExposedKnob("Cutoff", "Child/Filter", "0.frequencyHz", 440f, 100f, 800f) }
+                )
+            );
+            parent.name = "Dependent graph";
+            string localPath = AssetDatabase.GenerateUniqueAssetPath("Assets/DxAudioBoundGraph.asset");
+            string parentPath = AssetDatabase.GenerateUniqueAssetPath("Assets/DxAudioParentGraph.asset");
+            string wrapperPath = AssetDatabase.GenerateUniqueAssetPath("Assets/DxAudioWrappedGraph.asset");
+            try
+            {
+                AssetDatabase.CreateAsset(local, localPath);
+                AssetDatabase.AddObjectToAsset(chain, local);
+                AssetDatabase.AddObjectToAsset(filter, local);
+                AssetDatabase.CreateAsset(parent, parentPath);
+                AssetDatabase.SaveAssets();
+                Assert.That(parent.FindProblems(), Is.Empty);
+
+                DspGraphEdits edits = new(local);
+                Assert.That(edits.TryEncapsulate(new[] { 0 }, wrapperPath, Vector2.zero, out _, out string reason), Is.False);
+                Assert.That(reason, Does.Contain("Child/Filter").And.Contain(parent.name));
+                Assert.That(AssetDatabase.LoadMainAssetAtPath(wrapperPath) == null, Is.True);
+                Assert.That(parent.FindProblems(), Is.Empty);
+            }
+            finally
+            {
+                AssetDatabase.DeleteAsset(parentPath);
+                AssetDatabase.DeleteAsset(localPath);
+                if (AssetDatabase.LoadMainAssetAtPath(wrapperPath) != null)
+                {
+                    AssetDatabase.DeleteAsset(wrapperPath);
+                }
+            }
+        }
+
+        [Test]
         public void UnpackingPreservesTheInstanceKnobAndLeavesTheModuleAssetAlone()
         {
             using MadeObjects made = new();
@@ -197,6 +257,31 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             Undo.PerformUndo();
             Assert.That(graph.Nodes[0].Module == module, Is.True);
             Assert.That(graph.Nodes[0].KnobValues[0].Value, Is.EqualTo(660f));
+        }
+
+        [Test]
+        public void UnpackingSpacesUnpositionedCardsByTheirHeight()
+        {
+            using MadeObjects made = new();
+            DspChainAsset chain = made.Track(DspChainAsset.Create(new[] { made.Track(DspFilterAsset.Create(frequencyHz: 440f)) }));
+            DspGraphAsset inner = made.Track(
+                DspGraphAsset.Create(
+                    new[] { new DspGraphNode("Filter", chain) },
+                    null,
+                    "Filter",
+                    "Filter",
+                    new[] { new DspExposedKnob("Cutoff", "Filter", "0.frequencyHz", 440f, 100f, 800f) }
+                )
+            );
+            DspGraphAsset outer = made.Track(
+                DspGraphAsset.Create(new[] { DspGraphNode.ForModule("Nested", inner), new DspGraphNode("Out", null) }, new[] { new DspGraphEdge("Nested", "Out") }, "Nested", "Out")
+            );
+            DspGraphAsset graph = made.Track(DspGraphAsset.Create(new[] { DspGraphNode.ForModule("Voice", outer) }, null, "Voice", "Voice"));
+            DspGraphEdits edits = new(graph);
+
+            Assert.That(edits.TryUnpack(0, Vector2.one, out string reason), Is.True, reason);
+            Assert.That(graph.Nodes[0].EditorPosition, Is.EqualTo(Vector2.one));
+            Assert.That(graph.Nodes[1].EditorPosition.y, Is.EqualTo(1f + DspGraphCanvas.CardHeight(graph.Nodes[0]) + DspGraphCanvas.VerticalSpacing));
         }
 
         [Test]

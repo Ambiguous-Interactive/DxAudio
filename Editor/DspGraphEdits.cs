@@ -15,6 +15,21 @@ namespace WallstopStudios.DxAudio.Editor
             _asset = asset;
         }
 
+        internal static bool TryFindExposedKnob(DspGraphAsset module, string name, out DspExposedKnob exposed)
+        {
+            foreach (DspExposedKnob knob in module.ExposedKnobs)
+            {
+                if (string.Equals(knob.Name, name, StringComparison.Ordinal))
+                {
+                    exposed = knob;
+                    return true;
+                }
+            }
+
+            exposed = default;
+            return false;
+        }
+
         private static SerializedProperty Append(SerializedProperty array)
         {
             int index = array.arraySize;
@@ -157,57 +172,53 @@ namespace WallstopStudios.DxAudio.Editor
                 return false;
             }
 
-            foreach (DspExposedKnob knob in module.ExposedKnobs)
+            if (value.HasValue)
             {
-                if (!string.Equals(knob.Name, name, StringComparison.Ordinal))
+                if (!TryFindExposedKnob(module, name, out DspExposedKnob knob))
                 {
-                    continue;
+                    error = $"The module does not expose \"{name}\".";
+                    return false;
                 }
 
-                if (value.HasValue && !knob.Contains(value.Value))
+                if (!knob.Contains(value.Value))
                 {
                     error = $"Set \"{name}\" between {knob.MinimumValue} and {knob.MaximumValue}.";
                     return false;
                 }
+            }
 
-                return Commit(
-                    "Set DSP Module Knob",
-                    serialized =>
+            return Commit(
+                "Set DSP Module Knob",
+                serialized =>
+                {
+                    SerializedProperty values = serialized.FindProperty("_nodes").GetArrayElementAtIndex(index).FindPropertyRelative("_knobValues");
+                    for (int row = 0; row < values.arraySize; ++row)
                     {
-                        SerializedProperty values = serialized.FindProperty("_nodes").GetArrayElementAtIndex(index).FindPropertyRelative("_knobValues");
-                        for (int row = 0; row < values.arraySize; ++row)
+                        SerializedProperty entry = values.GetArrayElementAtIndex(row);
+                        if (!string.Equals(entry.FindPropertyRelative(nameof(DspKnobValue.Knob)).stringValue, name ?? string.Empty, StringComparison.Ordinal))
                         {
-                            SerializedProperty entry = values.GetArrayElementAtIndex(row);
-                            if (!string.Equals(entry.FindPropertyRelative(nameof(DspKnobValue.Knob)).stringValue, name, StringComparison.Ordinal))
-                            {
-                                continue;
-                            }
-
-                            if (value.HasValue)
-                            {
-                                entry.FindPropertyRelative(nameof(DspKnobValue.Value)).floatValue = value.Value;
-                            }
-                            else
-                            {
-                                values.DeleteArrayElementAtIndex(row);
-                            }
-
-                            return;
+                            continue;
                         }
 
                         if (value.HasValue)
                         {
-                            SerializedProperty entry = Append(values);
-                            entry.FindPropertyRelative(nameof(DspKnobValue.Knob)).stringValue = name;
                             entry.FindPropertyRelative(nameof(DspKnobValue.Value)).floatValue = value.Value;
+                            return;
                         }
-                    },
-                    out error
-                );
-            }
 
-            error = $"The module does not expose \"{name}\".";
-            return false;
+                        values.DeleteArrayElementAtIndex(row);
+                        --row;
+                    }
+
+                    if (value.HasValue)
+                    {
+                        SerializedProperty entry = Append(values);
+                        entry.FindPropertyRelative(nameof(DspKnobValue.Knob)).stringValue = name;
+                        entry.FindPropertyRelative(nameof(DspKnobValue.Value)).floatValue = value.Value;
+                    }
+                },
+                out error
+            );
         }
 
         internal bool TryAddConnected(int from, string name, DspChainAsset chain, Vector2 position, out string error)
