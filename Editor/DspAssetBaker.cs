@@ -443,11 +443,9 @@ namespace WallstopStudios.DxAudio.Editor
         {
             string[] cueGuids = string.IsNullOrEmpty(searchFolder) ? AssetDatabase.FindAssets("t:SfxCue") : AssetDatabase.FindAssets("t:SfxCue", new[] { searchFolder });
             Array.Sort(cueGuids, StringComparer.Ordinal);
-            int guidCount = cueGuids.Length;
-
-            for (int index = 0; index < guidCount; ++index)
+            foreach (string guid in cueGuids)
             {
-                string path = AssetDatabase.GUIDToAssetPath(cueGuids[index]);
+                string path = AssetDatabase.GUIDToAssetPath(guid);
                 if (string.IsNullOrEmpty(path) || !path.StartsWith("Assets/", StringComparison.Ordinal))
                 {
                     continue;
@@ -495,11 +493,9 @@ namespace WallstopStudios.DxAudio.Editor
 
             string[] cueGuids = string.IsNullOrEmpty(searchFolder) ? AssetDatabase.FindAssets("t:SfxCue") : AssetDatabase.FindAssets("t:SfxCue", new[] { searchFolder });
             Array.Sort(cueGuids, StringComparer.Ordinal);
-            int guidCount = cueGuids.Length;
-
-            for (int index = 0; index < guidCount; ++index)
+            foreach (string guid in cueGuids)
             {
-                string path = AssetDatabase.GUIDToAssetPath(cueGuids[index]);
+                string path = AssetDatabase.GUIDToAssetPath(guid);
                 if (string.IsNullOrEmpty(path) || !path.StartsWith("Assets/", StringComparison.Ordinal))
                 {
                     continue;
@@ -986,7 +982,7 @@ namespace WallstopStudios.DxAudio.Editor
                 HashCode hash = new();
                 hash.Add(CueAssetPath, StringComparer.Ordinal);
                 hash.Add(VariantIndex);
-                hash.Add(OriginalClip != null ? OriginalClip.GetInstanceID() : 0);
+                hash.Add(OriginalClip != null ? OriginalClip.GetHashCode() : 0);
                 return hash.ToHashCode();
             }
         }

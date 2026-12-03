@@ -69,10 +69,9 @@ namespace WallstopStudios.DxAudio.Editor
 
             int bakedCount = 0;
             int skippedCount = 0;
-            int logCount = LastLog.Count;
-            for (int index = 0; index < logCount; ++index)
+            foreach (DspBakeLogEntry entry in LastLog)
             {
-                if (LastLog[index].Action == DspBakeAction.Baked)
+                if (entry.Action == DspBakeAction.Baked)
                 {
                     ++bakedCount;
                 }
@@ -82,7 +81,7 @@ namespace WallstopStudios.DxAudio.Editor
                 }
             }
 
-            if (0 < logCount)
+            if (0 < LastLog.Count)
             {
                 Debug.Log($"DxAudio build bake ({target}): {bakedCount} baked, {skippedCount} skipped, {PendingWebSwaps.Count} Web swap(s).");
             }
@@ -154,10 +153,8 @@ namespace WallstopStudios.DxAudio.Editor
         {
             List<DspAssetBaker.WebClipSwap> swaps = new();
             string[] lines = File.ReadAllLines(filePath);
-            int lineCount = lines.Length;
-            for (int index = 0; index < lineCount; ++index)
+            foreach (string line in lines)
             {
-                string line = lines[index];
                 if (string.IsNullOrWhiteSpace(line))
                 {
                     continue;
