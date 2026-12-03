@@ -6,7 +6,7 @@ from runpy import run_path
 from tempfile import TemporaryDirectory
 from unittest import TestCase, main
 
-from unity_helpers_coverage import action_pin_violations, audit, is_support_operation
+from unity_helpers_coverage import action_pin_violations, audit, is_support_operation, workflow_command_exists
 
 
 class CoverageTests(TestCase):
@@ -74,6 +74,33 @@ class CoverageTests(TestCase):
             encoding="utf-8",
         )
         self.assertEqual(len(action_pin_violations(self.root)), 2)
+
+    def test_action_coverage_survives_a_repin_and_requires_the_named_live_step(self) -> None:
+        action = "org/build-lock/.github/actions/require-current-pr-head"
+        gate = {
+            "path": ".github/workflows/ci.yml",
+            "job": "check",
+            "uses": action,
+            "step": "Check head after validation",
+        }
+        for ref, suffix, covered in (
+            (f"{action}@{'a' * 40}", " # v1.0.0", True),
+            (f"'{action}@{'b' * 40}'", " # v1.0.1", True),
+            (f"{action}@v1", "", False),
+            (f"other/{action.split('/', 1)[1]}@{'c' * 40}", "", False),
+            (f"{action}@{'d' * 40}", "\n        if: false", False),
+            (f"{action}@{'d' * 40}", "\n        continue-on-error: true", False),
+        ):
+            with self.subTest(ref=ref, suffix=suffix):
+                self.workflow.write_text(
+                    "jobs:\n  check:\n    steps:\n"
+                    "      - name: Check head before validation\n"
+                    f"        uses: {action}@{'a' * 40}\n"
+                    "      - name: Check head after validation\n"
+                    f"        uses: {ref}{suffix}\n",
+                    encoding="utf-8",
+                )
+                self.assertEqual(workflow_command_exists(self.root, gate), covered)
 
     def test_workflow_inventory_distinguishes_checks_from_operations(self) -> None:
         self.assertTrue(is_support_operation({"name": "Checkout package sources", "uses": "actions/checkout@v4"}))
