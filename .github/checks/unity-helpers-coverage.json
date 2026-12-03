@@ -68,7 +68,7 @@
     "workflow-yaml": {
       "path": ".github/workflows/ci.yml",
       "job": "package-checks",
-      "uses": "ibiqlik/action-yamllint@2576378a8e339169678f9939646ee3ee325e845c",
+      "uses": "ibiqlik/action-yamllint",
       "files": [".github/scripts/yamllint.yml"]
     },
     "text-files": {
@@ -92,47 +92,48 @@
     "unity-online-runner": {
       "path": ".github/workflows/unity-tests.yml",
       "job": "runner-preflight",
-      "uses": "Ambiguous-Interactive/ambiguous-organization-build-lock/.github/actions/check-unity-runner-availability@720ef47f9ab352fbc9403363ca63ae8c487a2442 # v1.18.1"
+      "uses": "Ambiguous-Interactive/ambiguous-organization-build-lock/.github/actions/check-unity-runner-availability"
     },
     "unity-current-head": {
       "path": ".github/workflows/unity-tests.yml",
       "job": "unity-tests",
-      "uses": "Ambiguous-Interactive/ambiguous-organization-build-lock/.github/actions/require-current-pr-head@720ef47f9ab352fbc9403363ca63ae8c487a2442 # v1.18.1"
+      "step": "Require current PR head before setup",
+      "uses": "Ambiguous-Interactive/ambiguous-organization-build-lock/.github/actions/require-current-pr-head"
     },
     "unity-installed-editor": {
       "path": ".github/workflows/unity-tests.yml",
       "job": "unity-tests",
-      "uses": "Ambiguous-Interactive/ambiguous-organization-build-lock/.github/actions/ensure-unity-editor@720ef47f9ab352fbc9403363ca63ae8c487a2442 # v1.18.1"
+      "uses": "Ambiguous-Interactive/ambiguous-organization-build-lock/.github/actions/ensure-unity-editor"
     },
     "unity-license-validation": {
       "path": ".github/workflows/unity-tests.yml",
       "job": "unity-tests",
-      "uses": "Ambiguous-Interactive/ambiguous-organization-build-lock/.github/actions/validate-unity-license@720ef47f9ab352fbc9403363ca63ae8c487a2442 # v1.18.1"
+      "uses": "Ambiguous-Interactive/ambiguous-organization-build-lock/.github/actions/validate-unity-license"
     },
     "unity-lock": {
       "path": ".github/workflows/unity-tests.yml",
       "job": "unity-tests",
-      "uses": "Ambiguous-Interactive/ambiguous-organization-build-lock/.github/actions/acquire-build-lock@720ef47f9ab352fbc9403363ca63ae8c487a2442 # v1.18.1"
+      "uses": "Ambiguous-Interactive/ambiguous-organization-build-lock/.github/actions/acquire-build-lock"
     },
     "unity-license-return": {
       "path": ".github/workflows/unity-tests.yml",
       "job": "unity-tests",
-      "uses": "Ambiguous-Interactive/ambiguous-organization-build-lock/.github/actions/return-unity-license@720ef47f9ab352fbc9403363ca63ae8c487a2442 # v1.18.1"
+      "uses": "Ambiguous-Interactive/ambiguous-organization-build-lock/.github/actions/return-unity-license"
     },
     "unity-cleanup": {
       "path": ".github/workflows/unity-tests.yml",
       "job": "unity-tests",
-      "uses": "Ambiguous-Interactive/ambiguous-organization-build-lock/.github/actions/classify-unity-cleanup-evidence@720ef47f9ab352fbc9403363ca63ae8c487a2442 # v1.18.1"
+      "uses": "Ambiguous-Interactive/ambiguous-organization-build-lock/.github/actions/classify-unity-cleanup-evidence"
     },
     "unity-lock-release": {
       "path": ".github/workflows/unity-tests.yml",
       "job": "unity-tests",
-      "uses": "Ambiguous-Interactive/ambiguous-organization-build-lock/.github/actions/release-build-lock@720ef47f9ab352fbc9403363ca63ae8c487a2442 # v1.18.1"
+      "uses": "Ambiguous-Interactive/ambiguous-organization-build-lock/.github/actions/release-build-lock"
     },
     "unity-cleanup-verdict": {
       "path": ".github/workflows/unity-tests.yml",
       "job": "unity-tests",
-      "uses": "Ambiguous-Interactive/ambiguous-organization-build-lock/.github/actions/require-confirmed-unity-cleanup@720ef47f9ab352fbc9403363ca63ae8c487a2442 # v1.18.1"
+      "uses": "Ambiguous-Interactive/ambiguous-organization-build-lock/.github/actions/require-confirmed-unity-cleanup"
     },
     "unity-aggregate": {
       "path": ".github/workflows/unity-tests.yml",
@@ -160,19 +161,19 @@
     "openai-review": {
       "path": ".github/workflows/openai-review.yml",
       "job": "review",
-      "uses": "Ambiguous-Interactive/review-tools/.github/workflows/openai-review.yml@d8aab4dc3655924360ff17ebb04bbc3a844a493f # v1.1.0",
+      "uses": "Ambiguous-Interactive/review-tools/.github/workflows/openai-review.yml",
       "files": []
     },
     "actionlint": {
       "path": ".github/workflows/ci.yml",
       "job": "package-checks",
-      "uses": "raven-actions/actionlint@3d39aea434753780c3b3d4a1a31c854b4dbf49d7",
+      "uses": "raven-actions/actionlint",
       "files": []
     },
     "external-links": {
       "path": ".github/workflows/doc-links.yml",
       "job": "external-links",
-      "uses": "lycheeverse/lychee-action@e7477775783ea5526144ba13e8db5eec57747ce8",
+      "uses": "lycheeverse/lychee-action",
       "files": [".github/checks/lychee.toml"]
     },
     "unity-integration-player": {
@@ -250,7 +251,8 @@
     "unity-late-current-head": {
       "path": ".github/workflows/unity-tests.yml",
       "job": "unity-tests",
-      "uses": "Ambiguous-Interactive/ambiguous-organization-build-lock/.github/actions/require-current-pr-head@720ef47f9ab352fbc9403363ca63ae8c487a2442 # v1.18.1",
+      "step": "Require current PR head after Unity validation",
+      "uses": "Ambiguous-Interactive/ambiguous-organization-build-lock/.github/actions/require-current-pr-head",
       "files": [".github/scripts/test_unity_workflow.py"]
     },
     "build-safety": {

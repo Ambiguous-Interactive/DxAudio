@@ -237,13 +237,21 @@ def workflow_command_exists(root: Path, declaration: dict) -> bool:
     optional = ("true", "${{ true }}")
     if any(step.get("job-if") in disabled or step.get("job-continue-on-error") in optional for step in steps):
         return False
-    field = "uses" if "uses" in declaration else "run"
-    return any(
-        declaration[field] in (line.strip() for line in step.get(field, "").splitlines())
-        and step.get("if") not in disabled
-        and step.get("continue-on-error") not in optional
-        for step in steps
-    )
+    for step in steps:
+        if step.get("if") in disabled or step.get("continue-on-error") in optional:
+            continue
+        if "step" in declaration and step.get("name") != declaration["step"]:
+            continue
+        if "uses" in declaration:
+            match = USES.match(f"uses: {step.get('uses', '')}")
+            if match is None:
+                continue
+            action, _, pin = match[1].strip("'\042").partition("@")
+            if action == declaration["uses"] and PINNED_ACTION.fullmatch(f"@{pin}"):
+                return True
+        elif declaration["run"] in (line.strip() for line in step.get("run", "").splitlines()):
+            return True
+    return False
 
 
 def audit(root: Path, expected: dict, coverage: dict) -> tuple[list[str], set[tuple[str, str]], Counter]:
