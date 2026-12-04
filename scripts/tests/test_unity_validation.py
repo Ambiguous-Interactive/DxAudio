@@ -9,9 +9,12 @@ import io
 import json
 import os
 import shutil
+import signal
 import struct
+import subprocess
 import sys
 import tempfile
+import time
 import unittest
 import zlib
 from pathlib import Path
@@ -237,6 +240,62 @@ class GraphCanvasCaptureTests(unittest.TestCase):
         )
         (path / "overview.png").write_bytes(png)
         (path / "module.png").write_bytes(png)
+
+
+@unittest.skipIf(sys.platform == "win32", "taskkill /T stops the whole tree on Windows.")
+class StopTests(unittest.TestCase):
+    def test_a_run_that_ignores_sigint_still_loses_its_editor(self) -> None:
+        # The editor has a session of its own, so killing only the run's group would leave it with a seat.
+        with tempfile.TemporaryDirectory() as folder:
+            noted = Path(folder) / "editor.pid"
+            editor = (
+                "import signal, time; signal.signal(signal.SIGINT, signal.SIG_IGN); time.sleep(60)"
+            )
+            run = (
+                "import pathlib, signal, subprocess, sys, time\n"
+                "signal.signal(signal.SIGINT, signal.SIG_IGN)\n"
+                f"child = subprocess.Popen([sys.executable, '-c', {editor!r}], start_new_session=True)\n"
+                f"pathlib.Path({str(noted)!r}).write_text(str(child.pid))\n"
+                "time.sleep(60)\n"
+            )
+            process = subprocess.Popen([sys.executable, "-c", run], start_new_session=True)
+            editor_pid = 0
+            try:
+                for _ in range(200):
+                    if noted.is_file() and noted.read_text(encoding="utf-8"):
+                        break
+                    time.sleep(0.05)
+                editor_pid = int(noted.read_text(encoding="utf-8"))
+                worker = validation.Worker("hung", [], Path(folder) / "hung.log", process=process)
+                with (
+                    patch.object(validation, "STOP_SECONDS", 1.0),
+                    contextlib.redirect_stdout(io.StringIO()),
+                ):
+                    # The cleanup path under test has no public entry but the whole command.
+                    stopped = validation._stop(worker)  # pyright: ignore[reportPrivateUsage]
+                assert stopped
+                for _ in range(100):
+                    if not running(editor_pid):
+                        break
+                    time.sleep(0.05)
+                assert not running(editor_pid)
+            finally:
+                process.kill()
+                process.wait()
+                if editor_pid and running(editor_pid):
+                    os.kill(editor_pid, signal.SIGKILL)
+
+
+def running(pid: int) -> bool:
+    """True while the process exists and is not a zombie that waits for its parent."""
+    shown = subprocess.run(
+        ["ps", "-o", "stat=", "-p", str(pid)],  # noqa: S607 - POSIX utility.
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    state = shown.stdout.strip()
+    return bool(state) and not state.startswith("Z")
 
 
 class NUnitValidationTests(unittest.TestCase):

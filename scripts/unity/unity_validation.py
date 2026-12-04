@@ -70,6 +70,7 @@ ACTIVATION_SECONDS = 600.0
 CONCURRENT_SECONDS = 2700.0
 # How long a stopped run gets to stop its editor before it is killed.
 STOP_SECONDS = 10.0
+CREDENTIALS = ("UNITY_SERIAL", "UNITY_EMAIL", "UNITY_PASSWORD")
 COMPLETION_PATTERN = re.compile(
     r"^Test run completed\. Exiting with code (?P<code>[0-9]{1,3})(?:[ .(][^\r\n]*)?$"
 )
@@ -1264,9 +1265,11 @@ def require_editor(options: argparse.Namespace) -> Path:
         )
     if not options.unity_editor_path:
         raise ValidationFailure("UnityEditorPath is required.")
-    for name in ("UNITY_SERIAL", "UNITY_EMAIL", "UNITY_PASSWORD"):
-        if not os.environ.get(name, "").strip():
-            raise ValidationFailure(f"{name} is required.")
+    # An activated run gives Unity no credentials, so it needs none.
+    if not getattr(options, "activated", False):
+        for name in CREDENTIALS:
+            if not os.environ.get(name, "").strip():
+                raise ValidationFailure(f"{name} is required.")
     runner_temp = os.environ.get("RUNNER_TEMP", "")
     if not runner_temp:
         raise ValidationFailure("RUNNER_TEMP is required.")
@@ -1336,6 +1339,20 @@ def _start(worker: Worker, environment: dict[str, str]) -> None:
     print(f"Started the {worker.label} run.", flush=True)
 
 
+def _children(process: subprocess.Popen[bytes]) -> list[int]:
+    """The process IDs of a run's children: its editor runs among them, in a session of its own."""
+    with contextlib.suppress(OSError, subprocess.TimeoutExpired):
+        listed = subprocess.run(  # noqa: S603 - fixed system command with a numeric process ID.
+            ["pgrep", "-P", str(process.pid)],  # noqa: S607 - POSIX utility.
+            capture_output=True,
+            text=True,
+            check=False,
+            timeout=STOP_SECONDS,
+        )
+        return [int(word) for word in listed.stdout.split() if word.isdigit()]
+    return []
+
+
 def _ended(process: subprocess.Popen[bytes]) -> bool:
     try:
         process.wait(timeout=STOP_SECONDS)
@@ -1355,9 +1372,15 @@ def _stop(worker: Worker) -> bool:
             os.killpg(process.pid, signal.SIGINT)
         if _ended(process):
             return True
-    # On Windows this stops the whole tree. Elsewhere it stops the run but not its editor.
+        # The run did not stop its editor, so stop the editor's session before the run.
+        for child in _children(process):
+            with contextlib.suppress(ProcessLookupError, PermissionError):
+                group = os.getpgid(child)
+                if group != os.getpgrp():
+                    os.killpg(group, signal.SIGKILL)
+    # On Windows this stops the whole tree, the editor included.
     _kill_tree(process)
-    if _ended(process) and sys.platform == "win32":
+    if _ended(process):
         return True
     print(f"::error::Could not stop the {worker.label} run and its editor.", flush=True)
     return False
@@ -1386,8 +1409,9 @@ def concurrent(options: argparse.Namespace) -> int:
     ]
     for worker in workers:
         worker.arguments = ["--label", worker.label, *worker.arguments]
+    # Only the activation uses the credentials, so the runs and their editors never get them.
     environment = {
-        **os.environ,
+        **{name: value for name, value in os.environ.items() if name not in CREDENTIALS},
         "UNITY_VERSION": options.unity_version,
         "UNITY_EDITOR_PATH": options.unity_editor_path,
         "PYTHONIOENCODING": "utf-8",

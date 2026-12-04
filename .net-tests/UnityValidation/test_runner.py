@@ -31,7 +31,8 @@ log = Path(value("-logFile"))
 if os.environ.get("FAKE_CALLS"):
     with open(os.environ["FAKE_CALLS"], "a", encoding="utf-8") as stream:
         name = Path(value("-projectPath")).name if "-projectPath" in args else ""
-        stream.write(json.dumps({"project": name, "serial": "-serial" in args, "pid": os.getpid()}) + "\n")
+        credentials = any(os.environ.get(key) for key in ("UNITY_SERIAL", "UNITY_EMAIL", "UNITY_PASSWORD"))
+        stream.write(json.dumps({"project": name, "serial": "-serial" in args, "credentials": credentials, "pid": os.getpid()}) + "\n")
 if "-projectPath" not in args:
     # A license activation: it opens no project and quits.
     log.write_text("Unity fake activation\n", encoding="utf-8")
@@ -385,12 +386,16 @@ class UnityRunnerTests(unittest.TestCase):
         # Each fake run waits for the other, so this passes only when both run at the same time.
         status, log, calls, _ = self.run_concurrent(control="rendezvous")
         self.assertEqual(0, status, log)
-        self.assertEqual([{"project": "", "serial": True}], [
-            {"project": call["project"], "serial": call["serial"]} for call in calls if not call["project"]
+        self.assertEqual([{"project": "", "serial": True, "credentials": True}], [
+            {key: call[key] for key in ("project", "serial", "credentials")} for call in calls if not call["project"]
         ])
-        projects = sorted((call["project"], call["serial"]) for call in calls if call["project"])
+        # The runs' editors get no credentials at all, on the command line or in their environment.
+        projects = sorted((call["project"], call["serial"], call["credentials"]) for call in calls if call["project"])
         self.assertEqual(
-            [(f"dxaudio-unity-{VERSION}-integration", False), (f"dxaudio-unity-{VERSION}-no-integration", False)],
+            [
+                (f"dxaudio-unity-{VERSION}-integration", False, False),
+                (f"dxaudio-unity-{VERSION}-no-integration", False, False),
+            ],
             projects,
         )
         self.assertIn("Activated the Unity license.", log)
