@@ -1,12 +1,13 @@
 name: Unity Tests
 
 # One workflow and one licensed job cover every editor that runs (#62). The job
-# matrix carries the supported editors; each leg runs the suite once per state of
-# the optional package integrations, so one job proves both. A pull request
-# and a push validate the newest editor; the nightly schedule and a manual
-# dispatch add the oldest one. The nightly editor is a column of this one
-# licensed job, not a second licensed lane, so the single "Unity CI Success"
-# aggregate below still covers every run that proves an editor.
+# matrix carries the supported editors; each leg runs the suite in both states
+# of the optional package integrations at the same time, so one job proves
+# both. A pull request and a push validate the newest editor; the nightly
+# schedule and a manual dispatch add the oldest one. The nightly editor is a
+# column of this one licensed job, not a second licensed lane, so the single
+# "Unity CI Success" aggregate below still covers every run that proves an
+# editor.
 on:
   pull_request:
   push:
@@ -211,9 +212,15 @@ jobs:
         shell: pwsh
         run: exit 1
 
-      - name: Run EditMode tests without the optional integration
-        id: run_editmode_plain
-        timeout-minutes: 45
+      # One activation, then the suite with and without the optional integration
+      # at the same time, each in its own project, so a licensed seat runs both
+      # states in the time of one (#245). The activation and its seat retries take
+      # at most 10 minutes, the runs at most 45, and stopping them under one more.
+      # The command prints each run's output and, for a failed run, its log tail
+      # and failed tests.
+      - name: Run EditMode tests with and without the optional integration
+        id: run_editmode
+        timeout-minutes: 57
         shell: pwsh
         env:
           UNITY_VERSION: ${{ matrix.unity-version }}
@@ -221,47 +228,7 @@ jobs:
           UNITY_SERIAL: ${{ secrets.UNITY_SERIAL }}
           UNITY_EMAIL: ${{ secrets.UNITY_EMAIL }}
           UNITY_PASSWORD: ${{ secrets.UNITY_PASSWORD }}
-          UNITY_TEST_LABEL: no-integration
-          DXMESSAGING_VERSION: ""
-        run: uv run --no-project scripts/unity/unity_validation.py run
-
-      - name: Run EditMode tests with the optional integration
-        id: run_editmode_integration
-        timeout-minutes: 45
-        shell: pwsh
-        env:
-          UNITY_VERSION: ${{ matrix.unity-version }}
-          UNITY_EDITOR_PATH: ${{ steps.ensure_unity_editor.outputs.editor-path }}
-          UNITY_SERIAL: ${{ secrets.UNITY_SERIAL }}
-          UNITY_EMAIL: ${{ secrets.UNITY_EMAIL }}
-          UNITY_PASSWORD: ${{ secrets.UNITY_PASSWORD }}
-          UNITY_TEST_LABEL: integration
-          DXMESSAGING_VERSION: "3.3.0"
-        run: uv run --no-project scripts/unity/unity_validation.py run --with-unity-helpers
-
-      - name: Report the log tail without the optional integration
-        if: ${{ failure() && steps.run_editmode_plain.outcome == 'failure' }}
-        timeout-minutes: 2
-        shell: pwsh
-        env:
-          UNITY_VERSION: ${{ matrix.unity-version }}
-          UNITY_TEST_LABEL: no-integration
-          UNITY_SERIAL: ${{ secrets.UNITY_SERIAL }}
-          UNITY_EMAIL: ${{ secrets.UNITY_EMAIL }}
-          UNITY_PASSWORD: ${{ secrets.UNITY_PASSWORD }}
-        run: uv run --no-project scripts/unity/unity_validation.py tail
-
-      - name: Report the log tail with the optional integration
-        if: ${{ failure() && steps.run_editmode_integration.outcome == 'failure' }}
-        timeout-minutes: 2
-        shell: pwsh
-        env:
-          UNITY_VERSION: ${{ matrix.unity-version }}
-          UNITY_TEST_LABEL: integration
-          UNITY_SERIAL: ${{ secrets.UNITY_SERIAL }}
-          UNITY_EMAIL: ${{ secrets.UNITY_EMAIL }}
-          UNITY_PASSWORD: ${{ secrets.UNITY_PASSWORD }}
-        run: uv run --no-project scripts/unity/unity_validation.py tail
+        run: uv run --no-project scripts/unity/unity_validation.py concurrent --dxmessaging-version "3.3.0" --with-unity-helpers
 
       - name: Verify standalone player scripts with and without the optional integration
         if: ${{ (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && (!inputs.capture_graphics || matrix.unity-version != '6000.5.2f1') }}
@@ -315,6 +282,17 @@ jobs:
           $after = Join-Path $env:RUNNER_TEMP "dxaudio-results-$env:UNITY_VERSION-canvas-after/graph-canvas"
           uv run --no-project scripts/unity/unity_validation.py compare-graph-canvas --before $before --after $after
           if ($LASTEXITCODE -ne 0) { throw 'The graph capture comparison failed.' }
+
+      - name: Upload graph canvas evidence
+        if: ${{ !cancelled() && (steps.capture_graphics.outcome == 'success' || steps.capture_graphics.outcome == 'failure') }}
+        timeout-minutes: 5
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: graph-canvas-${{ github.run_attempt }}
+          path: |
+            ${{ runner.temp }}/dxaudio-results-6000.5.2f1-canvas-before/graph-canvas
+            ${{ runner.temp }}/dxaudio-results-6000.5.2f1-canvas-after/graph-canvas
+          if-no-files-found: ignore
 
       - name: Require current PR head after Unity validation
         if: ${{ github.event_name == 'pull_request' }}
@@ -383,17 +361,6 @@ jobs:
           reservation-state: ${{ steps.release_unity_lock.outputs.reservation-state }}
           reservation-id: ${{ steps.release_unity_lock.outputs.reservation-id }}
           incident-id: ${{ steps.release_unity_lock.outputs.incident-id }}
-
-      - name: Upload graph canvas evidence
-        if: ${{ !cancelled() && (steps.capture_graphics.outcome == 'success' || steps.capture_graphics.outcome == 'failure') }}
-        timeout-minutes: 5
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: graph-canvas-${{ github.run_attempt }}
-          path: |
-            ${{ runner.temp }}/dxaudio-results-6000.5.2f1-canvas-before/graph-canvas
-            ${{ runner.temp }}/dxaudio-results-6000.5.2f1-canvas-after/graph-canvas
-          if-no-files-found: ignore
 
   # One always-reporting context so the default-branch ruleset requires a single
   # "Unity CI Success". It covers the one licensed job for every event, including

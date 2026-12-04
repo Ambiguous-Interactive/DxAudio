@@ -11,6 +11,11 @@ staged package, runs the EditMode suite, and validates the exact result
 shape. The optional integrations are enabled with ``--dxmessaging-version``
 and ``--with-unity-helpers`` and kept apart by ``--label``.
 
+The ``concurrent`` command activates the Unity license once, then runs the
+EditMode suite with and without the optional integration at the same time,
+each in its own project, and prints each run's output in its own group. The
+``activate`` command runs only that activation.
+
 The ``tail`` command prints a redacted log tail and the failed NUnit cases
 for a run. It is safe to call from a ``failure()`` step, which a regular
 step cannot do because a timed-out step never reaches its own handler.
@@ -21,6 +26,7 @@ report the injected shim records.
 Examples::
 
     uv run --no-project scripts/unity/unity_validation.py run
+    uv run --no-project scripts/unity/unity_validation.py concurrent --dxmessaging-version 3.3.0
     uv run --no-project scripts/unity/unity_validation.py run --archive-smoke
     uv run --no-project scripts/unity/unity_validation.py run --graph-canvas-capture
     uv run --no-project scripts/unity/unity_validation.py tail
@@ -31,6 +37,7 @@ from __future__ import annotations
 import argparse
 import contextlib
 import html
+import io
 import json
 import math
 import os
@@ -57,6 +64,13 @@ UNITY_VERSION_PATTERN = re.compile(r"^\d+\.\d+\.\d+f\d+$")
 LABEL_PATTERN = re.compile(r"^[A-Za-z0-9-]+$")
 COUNT_PATTERN = re.compile(r"^[0-9]{1,9}$")
 MAX_RESULT_BYTES = 64 * 1024 * 1024
+# One activation, with its retries for a seat that the last holder has not yet given back.
+ACTIVATION_SECONDS = 600.0
+# The concurrent runs, after the activation. Each run's editor stops itself after 2400 s.
+CONCURRENT_SECONDS = 2700.0
+# How long a stopped run gets to stop its editor before it is killed.
+STOP_SECONDS = 10.0
+CREDENTIALS = ("UNITY_SERIAL", "UNITY_EMAIL", "UNITY_PASSWORD")
 COMPLETION_PATTERN = re.compile(
     r"^Test run completed\. Exiting with code (?P<code>[0-9]{1,3})(?:[ .(][^\r\n]*)?$"
 )
@@ -408,15 +422,38 @@ def is_transient_activation(log_path: Path, results_path: Path) -> bool:
 
 def _kill_tree(process: subprocess.Popen[bytes]) -> None:
     if sys.platform == "win32":
-        subprocess.run(  # noqa: S603 - fixed system command with numeric process ID.
-            ["taskkill", "/PID", str(process.pid), "/T", "/F"],  # noqa: S607 - Windows system utility.
-            stdout=subprocess.DEVNULL,
-            stderr=subprocess.DEVNULL,
-            check=False,
-        )
+        with contextlib.suppress(subprocess.TimeoutExpired):
+            subprocess.run(  # noqa: S603 - fixed system command with numeric process ID.
+                ["taskkill", "/PID", str(process.pid), "/T", "/F"],  # noqa: S607 - Windows utility.
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+                check=False,
+                timeout=STOP_SECONDS,
+            )
         return
     with contextlib.suppress(ProcessLookupError):
         os.killpg(os.getpgid(process.pid), signal.SIGKILL)
+
+
+def credential_args() -> list[str]:
+    """Unity's activation arguments. Pass them only in an argument list, and never print them."""
+    return [
+        "-serial",
+        os.environ["UNITY_SERIAL"],
+        "-username",
+        os.environ["UNITY_EMAIL"],
+        "-password",
+        os.environ["UNITY_PASSWORD"],
+    ]
+
+
+def editor_command(editor_path: Path, unity_args: Sequence[str]) -> list[str]:
+    """The command that starts the editor: a test double is a Python or PowerShell script."""
+    if editor_path.suffix.lower() == ".py":
+        return [sys.executable, str(editor_path), *unity_args]
+    if editor_path.suffix.lower() == ".ps1":
+        return ["pwsh", "-NoProfile", "-NonInteractive", "-File", str(editor_path), *unity_args]
+    return [str(editor_path), *unity_args]
 
 
 def invoke_unity(
@@ -528,6 +565,57 @@ def invoke_unity(
         observation_path.write_text(
             json.dumps(observation.as_json(), indent=2) + "\n", encoding="utf-8"
         )
+
+
+def invoke_with_retry(
+    command: Sequence[str],
+    environment: dict[str, str],
+    log_path: Path,
+    results_path: Path,
+    timeout_seconds: float,
+    retry_budget_seconds: float,
+    stall_seconds: int,
+    completion_grace_seconds: int,
+    watch_test_completion: bool,
+) -> ProcessObservation:
+    """Run Unity, and run it again while it stops at a seat that the last holder has not yet given back."""
+    launch_started = time.monotonic()
+    retry_window = min(retry_budget_seconds, timeout_seconds)
+    observation_path = log_path.parent / "process-observation.json"
+    attempt = 0
+    while True:
+        attempt += 1
+        remaining = timeout_seconds - (time.monotonic() - launch_started)
+        observation = invoke_unity(
+            command,
+            environment,
+            log_path,
+            observation_path,
+            remaining,
+            stall_seconds,
+            completion_grace_seconds,
+            watch_test_completion,
+        )
+        if (
+            observation.origin != "process-exit"
+            or observation.exit_code == 0
+            or retry_window <= (time.monotonic() - launch_started)
+            or not is_transient_activation(log_path, results_path)
+        ):
+            return observation
+        remaining = retry_window - (time.monotonic() - launch_started)
+        delay = min(60.0, 5.0 * (2.0 ** (attempt - 1)), remaining / 2.0)
+        if delay <= 0:
+            return observation
+        print(
+            "::warning::Unity activation hit its 20111 seat limit before project startup. "
+            "Retrying within the activation budget.",
+            flush=True,
+        )
+        time.sleep(delay)
+        if retry_window <= (time.monotonic() - launch_started):
+            return observation
+        log_path.unlink(missing_ok=True)
 
 
 def _write_json(path: Path, value: dict[str, object]) -> None:
@@ -916,20 +1004,9 @@ def compare_graph_canvas(options: argparse.Namespace) -> int:
 def run(options: argparse.Namespace) -> int:
     """Create the disposable project and validate one Unity run."""
     unity_version = options.unity_version
-    if UNITY_VERSION_PATTERN.fullmatch(unity_version) is None:
-        raise ValidationFailure(
-            "UnityVersion must be an exact editor release, for example 6000.6.7f1."
-        )
-    if not options.unity_editor_path:
-        raise ValidationFailure("UnityEditorPath is required.")
+    runner_temp = require_editor(options)
     if not options.package_root:
         raise ValidationFailure("PackageRoot is required.")
-    for name in ("UNITY_SERIAL", "UNITY_EMAIL", "UNITY_PASSWORD"):
-        if not os.environ.get(name, "").strip():
-            raise ValidationFailure(f"{name} is required.")
-    runner_temp = os.environ.get("RUNNER_TEMP", "")
-    if not runner_temp:
-        raise ValidationFailure("RUNNER_TEMP is required.")
 
     run_label = run_name(unity_version, options.label)
     artifacts_path = Path(runner_temp) / f"dxaudio-results-{run_label}"
@@ -1052,12 +1129,8 @@ def run(options: argparse.Namespace) -> int:
         str(project_path),
         "-logFile",
         str(log_path),
-        "-serial",
-        os.environ["UNITY_SERIAL"],
-        "-username",
-        os.environ["UNITY_EMAIL"],
-        "-password",
-        os.environ["UNITY_PASSWORD"],
+        # After `activate`, the editor uses the license that is already active on this runner.
+        *([] if options.activated else credential_args()),
     ]
     if import_smoke or player_smoke:
         unity_args.extend(smoke_args)
@@ -1077,13 +1150,7 @@ def run(options: argparse.Namespace) -> int:
         )
         editor_timeout = float(options.editor_timeout_seconds)
 
-    editor_path = Path(options.unity_editor_path)
-    if editor_path.suffix.lower() == ".py":
-        command = [sys.executable, str(editor_path), *unity_args]
-    elif editor_path.suffix.lower() == ".ps1":
-        command = ["pwsh", "-NoProfile", "-NonInteractive", "-File", str(editor_path), *unity_args]
-    else:
-        command = [str(editor_path), *unity_args]
+    command = editor_command(Path(options.unity_editor_path), unity_args)
     environment = dict(os.environ)
     environment["DXMESSAGING_VERSION"] = options.dxmessaging_version
     environment["DXAUDIO_WITH_UNITY_HELPERS"] = "1" if options.with_unity_helpers else ""
@@ -1111,45 +1178,18 @@ def run(options: argparse.Namespace) -> int:
         environment["DXAUDIO_CANVAS_CAPTURE"] = str(artifacts_path / "graph-canvas")
         environment["DXAUDIO_CANVAS_REVISION"] = revision
 
-    observation_path = artifacts_path / "process-observation.json"
-    launch_started = time.monotonic()
-    retry_window = min(float(options.activation_retry_budget_seconds), editor_timeout)
-    attempt = 0
-    observation = ProcessObservation()
     try:
-        while True:
-            attempt += 1
-            remaining = editor_timeout - (time.monotonic() - launch_started)
-            observation = invoke_unity(
-                command,
-                environment,
-                log_path,
-                observation_path,
-                remaining,
-                options.editor_stall_seconds,
-                options.completion_grace_seconds,
-                not (player_smoke or import_smoke or webgl_mode or capture_mode),
-            )
-            if (
-                observation.origin != "process-exit"
-                or observation.exit_code == 0
-                or retry_window <= (time.monotonic() - launch_started)
-                or not is_transient_activation(log_path, results_path)
-            ):
-                break
-            remaining = retry_window - (time.monotonic() - launch_started)
-            delay = min(60.0, 5.0 * (2.0 ** (attempt - 1)), remaining / 2.0)
-            if delay <= 0:
-                break
-            print(
-                "::warning::Unity activation hit its 20111 seat limit before project startup. "
-                "Retrying within the activation budget.",
-                flush=True,
-            )
-            time.sleep(delay)
-            if retry_window <= (time.monotonic() - launch_started):
-                break
-            log_path.unlink(missing_ok=True)
+        observation = invoke_with_retry(
+            command,
+            environment,
+            log_path,
+            results_path,
+            editor_timeout,
+            float(options.activation_retry_budget_seconds),
+            options.editor_stall_seconds,
+            options.completion_grace_seconds,
+            not (player_smoke or import_smoke or webgl_mode or capture_mode),
+        )
     except Exception as error:
         write_redacted_tail(log_path)
         raise ValidationFailure(safe_report(str(error))) from error
@@ -1215,6 +1255,234 @@ def run(options: argparse.Namespace) -> int:
     except ValidationFailure as error:
         raise ValidationFailure(safe_report(str(error))) from error
     return 0
+
+
+def require_editor(options: argparse.Namespace) -> Path:
+    """Check the inputs that every Unity command needs, and return RUNNER_TEMP."""
+    if UNITY_VERSION_PATTERN.fullmatch(options.unity_version) is None:
+        raise ValidationFailure(
+            "UnityVersion must be an exact editor release, for example 6000.6.7f1."
+        )
+    if not options.unity_editor_path:
+        raise ValidationFailure("UnityEditorPath is required.")
+    # An activated run gives Unity no credentials, so it needs none.
+    if not getattr(options, "activated", False):
+        for name in CREDENTIALS:
+            if not os.environ.get(name, "").strip():
+                raise ValidationFailure(f"{name} is required.")
+    runner_temp = os.environ.get("RUNNER_TEMP", "")
+    if not runner_temp:
+        raise ValidationFailure("RUNNER_TEMP is required.")
+    return Path(runner_temp)
+
+
+def activate(options: argparse.Namespace) -> int:
+    """Activate the Unity license once, so that editors which run at the same time use one activation."""
+    folder = require_editor(options) / f"dxaudio-activation-{options.unity_version}"
+    if folder.exists():
+        shutil.rmtree(folder)
+    folder.mkdir(parents=True)
+    # The log can hold account details, so it stays in this folder, which no step uploads.
+    log_path = folder / "activation.log"
+    unity_args = ["-quit", "-batchmode", "-nographics", "-logFile", str(log_path)]
+    command = editor_command(Path(options.unity_editor_path), [*unity_args, *credential_args()])
+    observation = invoke_with_retry(
+        command,
+        dict(os.environ),
+        log_path,
+        folder / "no-results.xml",
+        ACTIVATION_SECONDS,
+        float(options.activation_retry_budget_seconds),
+        0,
+        0,
+        False,
+    )
+    if observation.origin != "process-exit" or observation.exit_code != 0:
+        write_redacted_tail(log_path)
+        raise ValidationFailure(
+            f"Unity could not activate its license (exit code {observation.exit_code})."
+        )
+    print("Activated the Unity license.", flush=True)
+    return 0
+
+
+@dataclass
+class Worker:
+    """One `run` of the concurrent command."""
+
+    label: str
+    arguments: list[str]
+    log_path: Path
+    process: subprocess.Popen[bytes] | None = None
+    started: float = 0.0
+    seconds: float = 0.0
+    exit_code: int | None = None
+
+
+def _start(worker: Worker, environment: dict[str, str]) -> None:
+    script = Path(__file__).resolve()
+    flags = 0
+    if sys.platform == "win32":
+        # A group and a hidden console of its own: the step's Ctrl-C and Ctrl-Break reach only
+        # the controller, which then stops the run's whole tree.
+        flags = subprocess.CREATE_NEW_PROCESS_GROUP | subprocess.CREATE_NO_WINDOW
+    with worker.log_path.open("wb") as log:
+        worker.process = subprocess.Popen(  # noqa: S603 - this script, with typed arguments.
+            [sys.executable, str(script), "run", "--activated", *worker.arguments],
+            stdout=log,
+            stderr=subprocess.STDOUT,
+            env=environment,
+            creationflags=flags,
+            start_new_session=sys.platform != "win32",
+        )
+    worker.started = time.monotonic()
+    print(f"Started the {worker.label} run.", flush=True)
+
+
+def _children(process: subprocess.Popen[bytes]) -> list[int]:
+    """The process IDs of a run's children: its editor runs among them, in a session of its own."""
+    with contextlib.suppress(OSError, subprocess.TimeoutExpired):
+        listed = subprocess.run(  # noqa: S603 - fixed system command with a numeric process ID.
+            ["pgrep", "-P", str(process.pid)],  # noqa: S607 - POSIX utility.
+            capture_output=True,
+            text=True,
+            check=False,
+            timeout=STOP_SECONDS,
+        )
+        return [int(word) for word in listed.stdout.split() if word.isdigit()]
+    return []
+
+
+def _ended(process: subprocess.Popen[bytes]) -> bool:
+    try:
+        process.wait(timeout=STOP_SECONDS)
+    except subprocess.TimeoutExpired:
+        return False
+    return True
+
+
+def _stop(worker: Worker) -> bool:
+    """Stop a run and its editor, and say whether they stopped."""
+    process = worker.process
+    if process is None or process.poll() is not None:
+        return True
+    if sys.platform != "win32":
+        # SIGINT lets the run's own cleanup stop its editor, which runs in a session of its own.
+        with contextlib.suppress(ProcessLookupError):
+            os.killpg(process.pid, signal.SIGINT)
+        if _ended(process):
+            return True
+        # The run did not stop its editor, so stop the editor's session before the run.
+        for child in _children(process):
+            with contextlib.suppress(ProcessLookupError, PermissionError):
+                group = os.getpgid(child)
+                if group != os.getpgrp():
+                    os.killpg(group, signal.SIGKILL)
+    # On Windows this stops the whole tree, the editor included.
+    _kill_tree(process)
+    if _ended(process):
+        return True
+    print(f"::error::Could not stop the {worker.label} run and its editor.", flush=True)
+    return False
+
+
+def _interrupt(_number: int, _frame: object) -> None:
+    raise KeyboardInterrupt
+
+
+def concurrent(options: argparse.Namespace) -> int:
+    """Activate once, then run EditMode with and without the optional integration at the same time."""
+    for stream in (sys.stdout, sys.stderr):
+        if isinstance(stream, io.TextIOWrapper):
+            # Unity logs can hold any character, and Windows prints in its ANSI code page.
+            stream.reconfigure(encoding="utf-8", errors="replace")
+    folder = require_editor(options) / f"dxaudio-concurrent-{options.unity_version}"
+    if folder.exists():
+        shutil.rmtree(folder)
+    folder.mkdir(parents=True)
+    integration = ["--dxmessaging-version", options.dxmessaging_version]
+    if options.with_unity_helpers:
+        integration.append("--with-unity-helpers")
+    workers = [
+        Worker("no-integration", ["--dxmessaging-version="], folder / "no-integration.log"),
+        Worker("integration", integration, folder / "integration.log"),
+    ]
+    for worker in workers:
+        worker.arguments = ["--label", worker.label, *worker.arguments]
+    # Only the activation uses the credentials, so the runs and their editors never get them.
+    environment = {
+        **{name: value for name, value in os.environ.items() if name not in CREDENTIALS},
+        "UNITY_VERSION": options.unity_version,
+        "UNITY_EDITOR_PATH": options.unity_editor_path,
+        "PYTHONIOENCODING": "utf-8",
+    }
+    # A cancelled step must not leave an editor running, the activation's included: the runs
+    # and the editors have process groups of their own.
+    handled = [signal.SIGINT, signal.SIGTERM]
+    if sys.platform == "win32":
+        handled.append(signal.SIGBREAK)
+    previous = [(number, signal.getsignal(number)) for number in handled]
+    for number in handled[1:]:
+        signal.signal(number, _interrupt)
+    try:
+        activate(options)
+        deadline = time.monotonic() + options.timeout_seconds
+        for worker in workers:
+            _start(worker, environment)
+        while any(worker.exit_code is None for worker in workers):
+            for worker in workers:
+                if worker.exit_code is None and worker.process is not None:
+                    code = worker.process.poll()
+                    if code is not None:
+                        worker.exit_code = code
+                        worker.seconds = time.monotonic() - worker.started
+                        print(
+                            f"The {worker.label} run ended with exit code {code} after "
+                            f"{worker.seconds:.0f} s.",
+                            flush=True,
+                        )
+            if time.monotonic() >= deadline:
+                print(
+                    f"::error::The Unity runs did not end within {options.timeout_seconds} s.",
+                    flush=True,
+                )
+                break
+            time.sleep(0.25)
+    finally:
+        # A second signal must not cut the cleanup short.
+        for number in handled:
+            signal.signal(number, signal.SIG_IGN)
+        stopped = [_stop(worker) for worker in workers]
+        failed = _report(workers, options)
+        for number, handler in previous:
+            if handler is not None:
+                signal.signal(number, handler)
+    return 1 if failed or not all(stopped) else 0
+
+
+def _report(workers: list[Worker], options: argparse.Namespace) -> int:
+    """Print each run's output and, for a failed run, its log tail and failed tests."""
+    failed = 0
+    for worker in workers:
+        if worker.process is None:
+            continue
+        text = worker.log_path.read_text(encoding="utf-8", errors="replace")
+        print(f"::group::{worker.label} run output", flush=True)
+        print(safe_report(text), end="" if text.endswith("\n") else "\n", flush=True)
+        print("::endgroup::", flush=True)
+        if worker.exit_code != 0:
+            failed += 1
+            ended = "did not end" if worker.exit_code is None else f"failed ({worker.exit_code})"
+            print(f"::error::The {worker.label} EditMode run {ended}.", flush=True)
+            report = argparse.Namespace(
+                unity_version=options.unity_version,
+                label=worker.label,
+                log_name="editmode.log",
+                log_path="",
+                results_path="",
+            )
+            tail(report)
+    return failed
 
 
 def tail(options: argparse.Namespace) -> int:
@@ -1307,12 +1575,35 @@ def build_parser() -> argparse.ArgumentParser:
     run_parser.add_argument("--integration-player-smoke", action="store_true")
     run_parser.add_argument("--unity-import-archive", default="")
     run_parser.add_argument("--webgl-build", action="store_true")
+    run_parser.add_argument(
+        "--activated",
+        action="store_true",
+        help="use the license that `activate` made active, and pass Unity no credentials",
+    )
     run_parser.add_argument("--graph-canvas-capture", action="store_true")
     run_parser.add_argument("--editor-timeout-seconds", type=int, default=2400)
     run_parser.add_argument("--editor-stall-seconds", type=int, default=300)
     run_parser.add_argument("--completion-grace-seconds", type=int, default=120)
     run_parser.add_argument("--activation-retry-budget-seconds", type=int, default=360)
     run_parser.set_defaults(handler=run)
+    activate_parser = subparsers.add_parser("activate", help="activate the Unity license once")
+    concurrent_parser = subparsers.add_parser(
+        "concurrent",
+        help="activate once, then run EditMode with and without the integration at the same time",
+    )
+    for parser_of_editor in (activate_parser, concurrent_parser):
+        parser_of_editor.add_argument(
+            "--unity-version", default=os.environ.get("UNITY_VERSION", "")
+        )
+        parser_of_editor.add_argument(
+            "--unity-editor-path", default=os.environ.get("UNITY_EDITOR_PATH", "")
+        )
+        parser_of_editor.add_argument("--activation-retry-budget-seconds", type=int, default=360)
+    activate_parser.set_defaults(handler=activate)
+    concurrent_parser.add_argument("--dxmessaging-version", required=True)
+    concurrent_parser.add_argument("--with-unity-helpers", action="store_true")
+    concurrent_parser.add_argument("--timeout-seconds", type=float, default=CONCURRENT_SECONDS)
+    concurrent_parser.set_defaults(handler=concurrent)
     tail_parser = subparsers.add_parser("tail", help="print a redacted log tail")
     tail_parser.add_argument("--unity-version", default=os.environ.get("UNITY_VERSION", ""))
     tail_parser.add_argument("--label", default=os.environ.get("UNITY_TEST_LABEL", ""))
