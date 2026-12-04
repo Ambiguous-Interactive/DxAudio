@@ -411,12 +411,15 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             Assert.That(violations, Is.Zero, first);
         }
 
-        [TestCase(1f)]
-        [TestCase(6f)]
-        [TestCase(12f)]
-        [TestCase(20f)]
-        [TestCase(150f)]
-        public void TrueModeCostsTheSameLevelHoweverHardItLimits(float decibelsOver)
+        // The ramp is the delay less 10 samples, and costs up to a factor of 1 + 3.2 / ramp: 0.70, 0.12 and 0.06 dB.
+        [TestCase(1f, 0f, 0.75)]
+        [TestCase(1f, 0.005f, 0.15)]
+        [TestCase(6f, 0.005f, 0.15)]
+        [TestCase(12f, 0.005f, 0.15)]
+        [TestCase(20f, 0.005f, 0.15)]
+        [TestCase(120f, 0.005f, 0.15)]
+        [TestCase(20f, 0.01f, 0.07)]
+        public void TrueModeCostsTheSameLevelHoweverHardItLimits(float decibelsOver, float lookaheadSeconds, double mostCost)
         {
             float ceiling = AudioMath.DecibelsToLinear(-1f);
             float amplitude = ceiling * AudioMath.DecibelsToLinear(decibelsOver);
@@ -426,12 +429,68 @@ namespace WallstopStudios.DxAudio.Tests.Editor
                 source[frame] = amplitude * (float)Math.Sin((2 * Math.PI * 100 * frame) / SampleRate);
             }
 
-            DspLimiter limiter = new() { TruePeak = true, Ceiling = ceiling };
+            DspLimiter limiter = new()
+            {
+                TruePeak = true,
+                Ceiling = ceiling,
+                LookaheadSeconds = lookaheadSeconds,
+            };
             Assert.That(limiter.TryPrepare(SampleRate, BlockFrames, 1), Is.True);
             double measured = Decibels(ReferenceTruePeak(Render(limiter, source, 1, BlockFrames), 1));
 
             Assert.That(measured, Is.LessThanOrEqualTo(-1.0), "the ceiling holds");
-            Assert.That(measured, Is.GreaterThan(-1.15), "the 5 ms ramp costs about 0.12 dB, not more as the input grows");
+            Assert.That(measured, Is.GreaterThan(-1.0 - mostCost), "the ramp costs a level set by its length, not by how loud the input is");
+        }
+
+        /*
+            A limiter guards against a broken signal upstream too. A tone that runs away at 1 dB a sample, bursts far
+            over the ceiling between near-silent gaps, and samples near the largest float all put tiny gains in the ramp
+            beside large ones, where a ramp sum that rounds can leave a gain too high or below zero.
+        */
+        [TestCase("runaway tone", 0.005f, 0.05f)]
+        [TestCase("huge bursts", 0f, 0.001f)]
+        [TestCase("largest floats", 0f, 0.001f)]
+        public void ASignalFarOverTheCeilingStillLeavesUnderIt(string signal, float lookaheadSeconds, float releaseSeconds)
+        {
+            uint state = 0x9E3779B9u;
+            float[] source = new float[SignalFrames];
+            double amplitude = 0.5;
+            for (int frame = 0; frame < SignalFrames; ++frame)
+            {
+                double noise = Uniform(ref state, -1f, 1f);
+                switch (signal)
+                {
+                    case "runaway tone":
+                        amplitude = frame < 1_000 ? amplitude : Math.Min(amplitude * 1.122, 1e37);
+                        source[frame] = (float)(amplitude * Math.Sin((2 * Math.PI * 1_000 * frame) / SampleRate));
+                        break;
+                    case "huge bursts":
+                        source[frame] = (float)(((frame / 600) % 2 == 0 ? 1e15 : 1e-5) * noise);
+                        break;
+                    default:
+                        source[frame] = (float)((frame % 4 < 2 ? 3e38 : -3e38) * Math.Abs(noise));
+                        break;
+                }
+            }
+
+            float ceiling = AudioMath.DecibelsToLinear(-1f);
+            DspLimiter limiter = new()
+            {
+                TruePeak = true,
+                Ceiling = ceiling,
+                LookaheadSeconds = lookaheadSeconds,
+                ReleaseSeconds = releaseSeconds,
+            };
+            Assert.That(limiter.TryPrepare(SampleRate, BlockFrames, 1), Is.True);
+            float[] output = Render(limiter, source, 1, BlockFrames);
+
+            int latency = limiter.LatencySamples;
+            for (int frame = latency; frame < SignalFrames; ++frame)
+            {
+                Assert.That(output[frame] * source[frame - latency], Is.GreaterThanOrEqualTo(0f), "no sample leaves with a negative gain");
+            }
+
+            Assert.That(ReferenceTruePeak(output, 1), Is.LessThanOrEqualTo(ceiling * (1.0 + RoundingAllowance)));
         }
 
         [Test]

@@ -34,7 +34,9 @@ namespace WallstopStudios.DxAudio
         private float _releaseSeconds = 0.05f;
 
         [SerializeField]
-        [Tooltip("Hold the peaks between samples under the ceiling too, as a true-peak (dBTP) meter reads them. Adds at least 1 ms of delay and costs more CPU.")]
+        [Tooltip(
+            "Hold the peaks between samples under the ceiling too, as a true-peak (dBTP) meter reads them. Raises the delay to at least 48 samples (1 ms at 48 kHz) and costs more CPU."
+        )]
         private bool _truePeak;
 
         /// <summary>Builds a limiter asset in code, for tests and for games that author audio at runtime.</summary>

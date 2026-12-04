@@ -136,11 +136,8 @@ namespace WallstopStudios.DxAudio
                     sample = 0f;
                 }
 
-                float phasePeak = Interpolate(start, sample);
-                if (phasePeak <= float.MaxValue)
-                {
-                    peak = Math.Max(peak, phasePeak);
-                }
+                // A point that overflows reads as infinite, so a limiter turns it down to silence rather than ignore it.
+                peak = Math.Max(peak, Interpolate(start, sample));
 
                 float channelSpread = 0f;
                 for (int tap = 0; tap < Taps; ++tap)

@@ -84,7 +84,8 @@ BS.1770 meter does, and the output's true peak stays at or under the ceiling for
   `LatencySamples` reports the delay it uses.
 - The mode turns a limited signal down a little more than the ceiling needs, so that a moving gain cannot push a peak
   over it. The extra depends on the lookahead, not on how hard the limiter works: about 0.12 dB at the 5 ms default,
-  0.06 dB at 10 ms and 0.7 dB at 1 ms.
+  0.06 dB at 10 ms and 0.7 dB at 1 ms. A signal more than about 120 dB over the ceiling is turned down further, and one
+  more than 180 dB over is silenced.
 - It uses more than 10 times the CPU of sample-peak mode. Put it on an Audio Mix Bus, not on every voice.
 - `TryReadTruePeak` reads the loudest true peak, in dBTP, that left the limiter since the last read, for a meter or a
   test. Sample-peak mode does not measure it.

@@ -30,7 +30,7 @@ namespace WallstopStudios.DxAudio
         /// A shorter delay leaves a shorter gain ramp, which costs level. The ramp is 10 samples shorter than the delay,
         /// and a ramp of <c>n</c> samples turns a limited peak down by up to a factor of 1 + 3.2 / <c>n</c> more than
         /// the ceiling needs: about 0.7 dB at 48 samples of delay and 0.12 dB at the 5 ms default, however hard the
-        /// limiter works.
+        /// limiter works up to about 120 dB of reduction.
         /// </remarks>
         public const int MinimumTruePeakLatencySamples = 48;
 
@@ -43,6 +43,13 @@ namespace WallstopStudios.DxAudio
             shorter than the delay, so sample n - 11 leaves on an average of frames n onwards only.
         */
         private const int RampLead = TruePeakFilter.Taps - 2;
+
+        /*
+            Held gains enter the ramp as whole multiples of 2^-30, rounded down, so the ramp's integer sum is exact:
+            it never drifts or goes negative, whatever mix of loud and quiet gains it holds. A gain under 2^-30, more
+            than 180 dB of reduction, rounds to silence, which still holds the ceiling.
+        */
+        private const int RampUnit = 1 << 30;
 
         // A non-negative float's bits order as the float does, so a larger peak is a larger int; -1 is below them all.
         private const int NoUnreadTruePeak = -1;
@@ -70,7 +77,7 @@ namespace WallstopStudios.DxAudio
         /// <summary>How far ahead the limiter lowers its gain, in seconds.</summary>
         /// <remarks>
         /// It sizes the delay line, so a new value applies at the next <see cref="TryPrepare"/>. It is clamped to one
-        /// second: a longer delay is a wrong setting, not a limiter. True-peak mode raises it to at least
+        /// second: a longer delay is a wrong setting, not a limiter. True-peak mode raises the delay to at least
         /// <see cref="MinimumTruePeakLatencySamples"/>.
         /// </remarks>
         public float LookaheadSeconds
@@ -127,8 +134,8 @@ namespace WallstopStudios.DxAudio
         private int _holdFrames;
         private TruePeakFilter _detector;
         private TruePeakFilter _meter;
-        private float[] _ramp;
-        private double _rampSum;
+        private int[] _ramp;
+        private long _rampSum;
         private int _rampIndex;
         private float _held;
         private int _unreadTruePeak;
@@ -139,7 +146,7 @@ namespace WallstopStudios.DxAudio
             _lookaheadSeconds = 0.005f;
             _releaseSeconds = 0.05f;
             _delay = Array.Empty<float>();
-            _ramp = Array.Empty<float>();
+            _ramp = Array.Empty<int>();
             _gain = 1f;
             _held = 1f;
             _unreadTruePeak = NoUnreadTruePeak;
@@ -259,10 +266,10 @@ namespace WallstopStudios.DxAudio
 
             _held = 1f;
             _rampIndex = 0;
-            _rampSum = _ramp.Length;
+            _rampSum = (long)_ramp.Length * RampUnit;
             for (int index = 0, length = _ramp.Length; index < length; ++index)
             {
-                _ramp[index] = 1f;
+                _ramp[index] = RampUnit;
             }
 
             _detector?.Reset();
@@ -300,13 +307,13 @@ namespace WallstopStudios.DxAudio
                 _delayFrames = Math.Max(_delayFrames, MinimumTruePeakLatencySamples);
                 _detector = new TruePeakFilter(channels);
                 _meter = new TruePeakFilter(channels);
-                _ramp = new float[_delayFrames - RampLead];
+                _ramp = new int[_delayFrames - RampLead];
             }
             else
             {
                 _detector = null;
                 _meter = null;
-                _ramp = Array.Empty<float>();
+                _ramp = Array.Empty<int>();
             }
 
             _delay = 0 < _delayFrames ? new float[_delayFrames * channels] : Array.Empty<float>();
@@ -319,6 +326,7 @@ namespace WallstopStudios.DxAudio
             float ceiling = _ceiling;
             int span = _ramp.Length;
             float slope = 1f / span;
+            double unitAverage = 1.0 / ((double)span * RampUnit);
             int frames = count / stride;
             for (int frame = 0; frame < frames; ++frame)
             {
@@ -354,18 +362,16 @@ namespace WallstopStudios.DxAudio
                     }
                 }
 
-                /*
-                    Each gain enters and leaves the double sum as the exact difference of two floats, so the sum stays
-                    exact while gains stay above about -78 dB, and below that rounds by under 2e-11 a sample.
-                */
-                _rampSum += (double)_held - _ramp[_rampIndex];
-                _ramp[_rampIndex] = _held;
+                // Truncation rounds down, so the ramp never averages above a held gain.
+                int units = (int)(_held * RampUnit);
+                _rampSum += units - _ramp[_rampIndex];
+                _ramp[_rampIndex] = units;
                 if (++_rampIndex == span)
                 {
                     _rampIndex = 0;
                 }
 
-                float gain = (float)(_rampSum / span);
+                float gain = (float)(_rampSum * unitAverage);
                 int slot = _delayIndex * stride;
                 float outgoingPeak = 0f;
                 for (int channel = 0; channel < stride; ++channel)
