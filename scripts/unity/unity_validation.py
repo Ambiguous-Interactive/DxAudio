@@ -1449,8 +1449,11 @@ def concurrent(options: argparse.Namespace) -> int:
                             flush=True,
                         )
             if time.monotonic() >= deadline:
+                # Only a late EditMode run fails the step; a late WebGL build fails only its lane.
+                late = [worker for worker in workers if worker.exit_code is None]
+                level = "error" if any(w.log_name == "editmode.log" for w in late) else "warning"
                 print(
-                    f"::error::The Unity runs did not end within {options.timeout_seconds} s.",
+                    f"::{level}::The Unity runs did not end within {options.timeout_seconds} s.",
                     flush=True,
                 )
                 break

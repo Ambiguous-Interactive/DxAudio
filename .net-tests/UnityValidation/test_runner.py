@@ -96,7 +96,7 @@ if control == "licensing-observations":
         stream.write("while verifying Licensing Client signature synthetic-private-value\n")
         stream.write("LicensingClient has failed validation synthetic-private-value\n")
         stream.write("failed because channel doesn't exist synthetic-private-value\n")
-if control == "stall":
+if control == "stall" or (control == "webgl-stall" and "-buildTarget" in args):
     time.sleep(20)
     raise SystemExit(0)
 if control == "completion-no-xml":
@@ -477,10 +477,20 @@ class UnityRunnerTests(unittest.TestCase):
         status, log, calls, seconds = self.run_concurrent("--timeout-seconds", "3", control="stall")
         self.assertEqual(1, status, log)
         self.assertLess(seconds, 20, log)
-        self.assertIn("did not end within 3.0 s", log)
+        self.assertIn("::error::The Unity runs did not end within 3.0 s", log)
         self.assertEqual(2, len([call for call in calls if call["project"]]), log)
         outputs = (self.root / "github-output").read_text(encoding="utf-8").splitlines()
         self.assertEqual(["no-integration=failure", "integration=failure"], outputs)
+        self.assert_editors_stopped(calls, log)
+
+    def test_a_late_webgl_build_fails_only_its_lane(self):
+        status, log, calls, _ = self.run_concurrent("--webgl-build", "--timeout-seconds", "5", control="webgl-stall")
+        self.assertEqual(0, status, log)
+        self.assertIn("::warning::The Unity runs did not end within 5.0 s", log)
+        self.assertIn("::warning::The webgl WebGL build run did not end.", log)
+        self.assertNotIn("::error::", log)
+        outputs = (self.root / "github-output").read_text(encoding="utf-8").splitlines()
+        self.assertEqual(["no-integration=success", "integration=success", "webgl=failure"], outputs)
         self.assert_editors_stopped(calls, log)
 
     def test_an_activated_run_needs_an_active_license(self):
