@@ -11,14 +11,22 @@ import json
 import os
 import re
 import subprocess
+import sys
 import tarfile
 import time
 from pathlib import Path
 from typing import TypedDict, cast
+from urllib.error import HTTPError, URLError
 from urllib.parse import urlencode
 
 from package_check import NAME, archive_paths, unity_visible
-from release_service import api, registry, run
+from release_service import PublishedVersion, api, registry, run
+
+# npm listed new versions 76-310 s after publish (#267). Past this wall-clock limit the
+# release stays a draft, and Weekly auto-release publishes it once npm lists the version.
+NPM_LISTING_WAIT = 300
+# Exit status of the npm step when npm accepted the publish but has not listed it yet.
+NPM_PENDING = 75
 
 
 class Release(TypedDict):
@@ -84,24 +92,37 @@ def npm_integrity(path: Path) -> str:
     return "sha512-" + base64.b64encode(hashlib.sha512(path.read_bytes()).digest()).decode()
 
 
-def publish_npm(version: str, tarball: Path, prerelease: bool) -> None:
+def listed(version: str) -> PublishedVersion | None:
+    # A transient read failure while npm settles counts as not listed yet; the deadline bounds it.
+    try:
+        return registry(version)
+    except HTTPError as error:
+        if error.code != 429 and error.code < 500:
+            raise
+    except (ConnectionError, TimeoutError, URLError):
+        pass
+    return None
+
+
+def publish_npm(version: str, tarball: Path, prerelease: bool) -> bool:
+    """Verify the tarball on npm; False if npm accepted the publish but has not listed it yet."""
     entry = registry(version)
     if entry is None:
         if registry("latest") is None:
             raise ValueError("Create the npm package and configure trusted publishing first")
         flags = ["--tag", "next"] if prerelease else []
         run("npm", "publish", str(tarball), "--access", "public", *flags)
-        # npm took more than three minutes to list version 0.4.0.
-        deadline = time.monotonic() + 300
-        while (entry := registry(version)) is None:
+        published = time.monotonic()
+        deadline = published + NPM_LISTING_WAIT
+        while (entry := listed(version)) is None:
             remaining = deadline - time.monotonic()
             if remaining <= 0:
-                break
+                return False
             time.sleep(min(10, remaining))
-    if entry is None:
-        raise ValueError(f"npm has not returned {NAME}@{version}; resume this release")
+        print(f"npm listed {NAME}@{version} {time.monotonic() - published:.0f} s after publish.")
     if entry["dist"]["integrity"] != npm_integrity(tarball):
         raise ValueError(f"npm integrity mismatch for {NAME}@{version}")
+    return True
 
 
 def upload_asset(release_id: int, path: Path) -> Asset:
@@ -205,7 +226,13 @@ def main() -> None:
     elif args.tag is None:
         parser.error("--tag is required to publish")
     elif args.operation == "npm":
-        publish_npm(args.tag[1:], args.tarball, args.prerelease)
+        if not publish_npm(args.tag[1:], args.tarball, args.prerelease):
+            print(
+                f"::warning::npm accepted {NAME}@{args.tag[1:]} but has not listed it, so the "
+                "release stays a draft. Dispatch Release on the tag, or let reconciliation do it, "
+                "once npm lists it."
+            )
+            sys.exit(NPM_PENDING)
     else:
         github_release(args.operation, args.tag, args.tarball, args.prerelease)
 

@@ -67,6 +67,13 @@ a manual `prepare` or the next weekly run prepares a candidate from the new
 The workflow tags the validated commit and dispatches `Release` on the tag.
 Release stages the UPM tarball, Unity import archive, and their SHA-256 files
 on a draft. It verifies the tarball on npm before publishing the draft.
+npm can take minutes to list a new version (310 s for 0.5.0). Release waits
+up to 5 minutes and logs the delay. If npm accepted the tarball but has not
+listed it by then, Release passes with a warning and leaves the draft.
+The next reconciliation that finds the version on npm dispatches Release on
+the tag, which verifies the tarball and publishes the draft. The first
+reconciliation an hour or more after Release fails if npm still lacks it.
+Monday to Saturday that check runs once a day, so a draft can wait a day.
 Stable versions use `latest`. Prereleases use `next`.
 
 Use `resume` to retry failed validation or finish a pending publication.
@@ -92,7 +99,8 @@ git push origin vX.Y.Z
 ```
 
 Re-run Release or dispatch `gh workflow run release.yml --ref vX.Y.Z` to
-finish a partial release. A package name that does not exist on npm needs a
+finish a partial release. If npm accepted the tarball but has not listed it,
+wait until npm lists it: npm refuses a second publish of the same version. A package name that does not exist on npm needs a
 maintainer to publish its first tarball with npm 2FA and configure trust.
 
 ## Secrets
