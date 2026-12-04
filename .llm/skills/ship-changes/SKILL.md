@@ -1,6 +1,6 @@
 ---
 name: ship-changes
-description: Validate and ship DxAudio changes - CSharpier, the Python lint gate, .meta companions, .NET core tests, Unity EditMode tests, commit subjects, and PR handoff. Use before committing, pushing, or opening a pull request.
+description: Validate and ship DxAudio changes - CSharpier, the Python lint gate, .meta companions, .NET core tests, Unity EditMode tests, commit subjects, PR handoff, pushes that change workflows, and root-causing a failed, cancelled, timed-out, or flaky CI check instead of re-running it. Use before committing, pushing, or opening a pull request, and whenever a CI check fails.
 metadata:
   category: Core
 ---
@@ -77,6 +77,9 @@ Use the MCP servers first, and the shell only for what they cannot do.
 | Status, diff, log, show, branch, stage, commit | git MCP `git_status`, `git_diff`, `git_log`, `git_show`, `git_checkout`, `git_add`, `git_commit` | `git ...` |
 | Fetch, push, worktree, conflicting merge | shell                                     | —                         |
 
+A push that changes `.github/workflows/` needs the `workflow` scope. Use the token that the environment already has, as
+[credentials](../../context.md#credentials) shows, before you ask the owner for access.
+
 ## Landing
 
 An agent with write access lands its own pull requests; it does not wait for a human to merge.
@@ -84,7 +87,7 @@ An agent with write access lands its own pull requests; it does not wait for a h
 1. Wait until every check on the head commit passes, including `Unity CI Success`. That aggregate treats a skipped
    Unity matrix job as passing, so fork pull requests pass without waiting on jobs that never run. Read the result with
    the GitHub MCP server (`actions_list` for the run and its jobs, `get_job_logs` for a failure).
-2. Merge the older pull request first. If a newer branch conflicts, update it from `main`, resolve, and let CI rerun.
+2. Merge the older pull request first. If a newer branch conflicts, update it from `main`, resolve, and wait for CI on the new head.
 3. Merge with the method the repository allows. This repository permits squash merges only, so a session's commits land
    as one; the pull request body and the review threads are the record of how they were built.
 4. Delete the branch after the merge, and close the issue the body names when the merged code meets its acceptance.
@@ -92,6 +95,26 @@ An agent with write access lands its own pull requests; it does not wait for a h
 
 A stale review that blocks merge after every thread is resolved is a state to fix, not to wait on: ask the reviewer that
 already reviewed to re-review, and when it stays stale, record who merged and why in the pull request.
+
+## When a check fails
+
+A failed, cancelled, or timed-out check is a defect, also when it looks like a runner or network flake. Never re-run it:
+not with `gh run rerun`, the re-run button, the MCP `rerun_failed_jobs` method, a workflow dispatch, or an empty commit.
+A passing re-run proves only that the failure is intermittent; the cause stays. Find the cause and remove it:
+
+1. Keep the run, and find the step that failed and when. `gh api repos/<owner>/<repo>/actions/runs/<run>/jobs` gives each
+   step's start and end time. A job that reached its `timeout-minutes` shows as cancelled, and the step with no end time
+   is the one that stalled. `gh run view <run> --job <job> --log` gives the log with a timestamp on each line.
+2. Read the last output before the failure, and the gaps between timestamps. Compare the step's duration across recent
+   runs (`gh run list --workflow <file> --limit 60`) to see how often the failure, or a near miss, happens.
+3. State a hypothesis and reproduce it locally with a control, for example a local server that sends one byte every 2 s.
+   Keep the results.
+4. File an issue with the timeline, the cause, and the evidence. Land a fix that removes the whole class of failure, with
+   a test that fails without it. A slow network, for example, needs a cache and a wall-clock limit, not a longer wait.
+5. If the failure is on `main`, it stays red until the fix lands. The fix's own push is the next run.
+
+Use the [failure policy](../../context.md#validation-ladder-run-after-each-change) for the rules this procedure follows.
+#242 is a worked example: an Ubuntu mirror stall, its reproduction, and the cache-first installer that removed it.
 
 ## Close the planning record
 
