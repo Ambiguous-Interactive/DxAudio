@@ -49,10 +49,12 @@ extraPaths = ["../../.github/scripts", "../unity", "../tests"]
 include = [
     "../../.github/scripts/auto_release.py",
     "../../.github/scripts/compile_docs_snippets.py",
+    "../../.github/scripts/install_apt_packages.py",
     "../../.github/scripts/release_assets.py",
     "../../.github/scripts/release_service.py",
     "../../.github/scripts/sync_docs_version.py",
     "../../.github/scripts/test_auto_release.py",
+    "../../.github/scripts/test_install_apt_packages.py",
     "../../.net-tests/prepare_analyzers.py",
     "../../.net-tests/run_checks.py",
     "../../.net-tests/DspInstructions/check_dsp_instructions.py",

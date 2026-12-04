@@ -19,6 +19,10 @@ jobs:
     name: Core tests (.NET)
     runs-on: ubuntu-24.04
     timeout-minutes: 10
+    env:
+      # The DSP instruction profiler. The cache key hashes this list, so a change here refills the cache.
+      DSP_PROFILER_PACKAGES: mono-runtime libmono-system-core4.0-cil valgrind
+      DSP_PROFILER_ARCHIVES: ~/dsp-profiler-archives
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -31,10 +35,32 @@ jobs:
           cache-dependency-path: .net-tests/**/packages.lock.json
       - name: Compile and analyze Core and run the .NET tests
         run: python3 .net-tests/run_checks.py --clean
-      - name: Install the DSP instruction profiler
+      - name: Test the profiler installer
+        run: python3 .github/scripts/test_install_apt_packages.py
+      # A mirror stall once held this job until its limit (#242), so the profiler installs from cached archives,
+      # and only a cache miss downloads, with a limit on each step.
+      - name: Name the profiler archive cache
+        id: profiler-key
         run: |
-          sudo apt-get update
-          sudo apt-get install --no-install-recommends -y mono-runtime libmono-system-core4.0-cil valgrind
+          packages="$(printf '%s' "$DSP_PROFILER_PACKAGES" | sha256sum | cut -c1-16)"
+          echo "key=dsp-profiler-${ImageOS:-unknown}-${ImageVersion:-unknown}-$packages" >> "$GITHUB_OUTPUT"
+      - name: Restore the profiler archives
+        id: profiler-cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ env.DSP_PROFILER_ARCHIVES }}
+          key: ${{ steps.profiler-key.outputs.key }}
+      - name: Install the DSP instruction profiler
+        timeout-minutes: 5
+        run: |
+          read -r -a packages <<< "$DSP_PROFILER_PACKAGES"
+          python3 .github/scripts/install_apt_packages.py --cache "$DSP_PROFILER_ARCHIVES" "${packages[@]}"
+      - name: Save the profiler archives
+        if: ${{ steps.profiler-cache.outputs.cache-hit != 'true' }}
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ env.DSP_PROFILER_ARCHIVES }}
+          key: ${{ steps.profiler-key.outputs.key }}
       - name: Check DSP instruction regressions
         env:
           BASE_REVISION: ${{ github.event.pull_request.base.sha || github.event.before }}

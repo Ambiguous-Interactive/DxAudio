@@ -172,6 +172,10 @@ Treat every test or CI failure as a defect to investigate. Preserve the failed r
 verify a fix before landing. Do not retry an unchanged failure to seek a green result. Controlled reproductions
 must test a stated hypothesis and preserve their results, including failures.
 
+A CI step that downloads must not wait on a mirror without a limit. apt's timeout ends a silent connection but not a
+slow one, and a trickling Ubuntu mirror once held Core tests until the job limit (#242). Install apt packages through
+`.github/scripts/install_apt_packages.py`, which installs cached archives and limits each network step.
+
 ### Planning and session records
 
 - `PLAN.md` holds the current task and selection rules only. Follow [plan-hygiene](./skills/plan-hygiene/SKILL.md).
