@@ -282,7 +282,7 @@ class StopTests(unittest.TestCase):
             finally:
                 process.kill()
                 process.wait()
-                if editor_pid and running(editor_pid):
+                if sys.platform != "win32" and editor_pid and running(editor_pid):
                     os.kill(editor_pid, signal.SIGKILL)
 
 

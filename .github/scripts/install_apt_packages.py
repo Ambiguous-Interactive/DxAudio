@@ -16,7 +16,6 @@ import hashlib
 import math
 import os
 import shutil
-import signal
 import subprocess
 import sys
 import tempfile
@@ -42,8 +41,9 @@ MIN_RATE = 256 * 1024
 SLOW_SECONDS = 15.0
 CONNECT_SECONDS = 10.0
 # GNU timeout exits 124 when the command stops on TERM. Its manual gives 137 when it must kill the command, but it kills
-# its own process group, itself included, so the caller sees -SIGKILL.
-TIMED_OUT = (124, 137, -signal.SIGKILL)
+# its own process group, itself included, so the caller sees -SIGKILL: -9 on Linux, where the installer runs. The
+# number keeps the module type-correct on Windows, where the harness checks it too.
+TIMED_OUT = (124, 137, -9)
 CURL_HTTP_ERROR = 22
 CURL_TOO_SLOW = 28
 # A mirror that does not answer fails over to the next one in 15 s.
@@ -138,7 +138,7 @@ class Host:
     slow_seconds: float = SLOW_SECONDS
 
     def run(self, command: Sequence[str], limit: float) -> Result:
-        return self.bounded(command, limit, sudo=os.geteuid() != 0)
+        return self.bounded(command, limit, sudo=not running_as_root())
 
     def output(self, command: Sequence[str]) -> str | None:
         try:
@@ -187,6 +187,13 @@ class Host:
         start = time.monotonic()
         ended = subprocess.run(line, check=False)  # noqa: S603 - fixed commands built by this script.
         return Result(ended.returncode, time.monotonic() - start)
+
+
+def running_as_root() -> bool:
+    if sys.platform == "win32":
+        return False
+    else:  # noqa: RET505 - mypy skips a platform branch only when both branches are blocks.
+        return os.geteuid() == 0
 
 
 def all_installed(packages: Sequence[str], system: System) -> bool:
