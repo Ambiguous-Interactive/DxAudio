@@ -18,24 +18,81 @@ jobs:
   core-tests:
     name: Core tests (.NET)
     runs-on: ubuntu-24.04
-    timeout-minutes: 10
+    # Every step has its own limit, and the job limit is their sum plus 2 minutes for the post steps, so the job limit
+    # never cuts a step short (a test checks this). The profiler install takes 12 of them, for a slow cache miss.
+    timeout-minutes: 35
+    env:
+      # The DSP instruction profiler. The cache key hashes this list, so a change here refills the cache.
+      DSP_PROFILER_PACKAGES: mono-runtime libmono-system-core4.0-cil valgrind
+      DSP_PROFILER_ARCHIVES: ~/dsp-profiler-archives
     steps:
+      # The short steps took at most 14 s in the last 20 green runs.
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        timeout-minutes: 2
         with:
           persist-credentials: false
           fetch-depth: 2
+      # A cache is optional: a stuck cache download stops after 1 minute and the step goes on as a miss, inside its
+      # step limit, and a failed save only loses time on a later run.
       - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
+        timeout-minutes: 3
+        env:
+          SEGMENT_DOWNLOAD_TIMEOUT_MINS: 1
         with:
           global-json-file: .net-tests/global.json
           cache: true
           cache-dependency-path: .net-tests/**/packages.lock.json
+      # At most 100 s in the last 40 green runs.
       - name: Compile and analyze Core and run the .NET tests
+        timeout-minutes: 5
         run: python3 .net-tests/run_checks.py --clean
-      - name: Install the DSP instruction profiler
+      - name: Test the profiler installer
+        timeout-minutes: 1
+        run: python3 .github/scripts/test_install_apt_packages.py
+      # A mirror stall once held this job until its limit (#242), so the profiler installs from cached archives
+      # with no package source, and only a cache miss downloads, with a limit on each step. The key names the
+      # installer too, so a change to it refills the cache.
+      - name: Name the profiler archive cache
+        id: profiler-key
+        timeout-minutes: 1
         run: |
-          sudo apt-get update
-          sudo apt-get install --no-install-recommends -y mono-runtime libmono-system-core4.0-cil valgrind
+          packages="$(printf '%s' "$DSP_PROFILER_PACKAGES" | sha256sum | cut -c1-16)"
+          installer="$(sha256sum .github/scripts/install_apt_packages.py | cut -c1-16)"
+          image="${ImageOS:-unknown}-${ImageVersion:-unknown}-${RUNNER_ARCH}"
+          echo "key=dsp-profiler-$image-$packages-$installer" >> "$GITHUB_OUTPUT"
+      - name: Restore the profiler archives
+        id: profiler-cache
+        timeout-minutes: 2
+        continue-on-error: true
+        env:
+          SEGMENT_DOWNLOAD_TIMEOUT_MINS: 1
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ env.DSP_PROFILER_ARCHIVES }}
+          key: ${{ steps.profiler-key.outputs.key }}
+      # The limit is above the installer's worst case, so the installer reports its own error first; a test checks it.
+      - name: Install the DSP instruction profiler
+        id: profiler-install
+        timeout-minutes: 12
+        run: |
+          read -r -a packages <<< "$DSP_PROFILER_PACKAGES"
+          archives="${DSP_PROFILER_ARCHIVES/#\~/$HOME}"
+          python3 .github/scripts/install_apt_packages.py --cache "$archives" "${packages[@]}"
+          # Packages that the image already has need no archives, and then there is no cache to save.
+          if [[ -f "$archives/packages.txt" ]]; then
+            echo "filled=true" >> "$GITHUB_OUTPUT"
+          fi
+      - name: Save the profiler archives
+        if: ${{ steps.profiler-cache.outputs.cache-hit != 'true' && steps.profiler-install.outputs.filled == 'true' }}
+        timeout-minutes: 2
+        continue-on-error: true
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ env.DSP_PROFILER_ARCHIVES }}
+          key: ${{ steps.profiler-key.outputs.key }}
+      # At most 86 s in the last 40 green runs.
       - name: Check DSP instruction regressions
+        timeout-minutes: 5
         env:
           BASE_REVISION: ${{ github.event.pull_request.base.sha || github.event.before }}
         run: |

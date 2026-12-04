@@ -169,8 +169,24 @@ Escalate on failure; never relax a budget or skip a lane to make a run pass. Rec
 durable constraints here or in `.llm/references/`.
 
 Treat every test or CI failure as a defect to investigate. Preserve the failed run, establish its root cause, and
-verify a fix before landing. Do not retry an unchanged failure to seek a green result. Controlled reproductions
-must test a stated hypothesis and preserve their results, including failures.
+verify a fix before landing. Controlled reproductions must test a stated hypothesis and preserve their results,
+including failures.
+
+Never re-run a failed, cancelled, or timed-out CI job to get a green result: not with `gh run rerun`, the re-run
+button, a workflow dispatch, or an empty commit. This includes a failure that looks like a runner or network flake:
+a flake is a defect with a cause. Follow [When a check fails](./skills/ship-changes/SKILL.md#when-a-check-fails).
+
+Install apt packages in CI only through `.github/scripts/install_apt_packages.py`. apt's timeout ends a silent
+connection but not a slow one, and a slow Ubuntu mirror once held Core tests until the job limit (#242). The script
+installs cached archives and limits each network step.
+
+### Credentials
+
+Before you ask the owner for access, check what the environment already gives. Every shell loads the gitignored
+`.env.local`; list its variable names, never its values. The stored `gh` login can lack the `workflow` scope that a
+push to `.github/workflows/` needs. Push that change with `GH_TOKEN="$GITHUB_PERSONAL_ACCESS_TOKEN" git push`, and ask
+the owner only when that token also lacks the scope: `GH_TOKEN="$GITHUB_PERSONAL_ACCESS_TOKEN" gh api -i user`
+prints its scopes in the `X-OAuth-Scopes` header.
 
 ### Planning and session records
 
