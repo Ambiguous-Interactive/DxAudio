@@ -277,6 +277,18 @@ class InstallTests(unittest.TestCase):
             "tidy": apt.TIDY_SECONDS,
         }
 
+    def test_a_limit_that_would_turn_off_timeout_is_refused(self) -> None:
+        # The install must not start: a regression here would run the real apt.
+        never = mock.patch.object(apt, "install", side_effect=AssertionError("installed"))
+        for value in ("0", "-5", "nan", "inf"):
+            code: object = None
+            with never, contextlib.redirect_stderr(io.StringIO()):
+                try:
+                    apt.main(["--cache", str(self.cache), "--network-seconds", value, "sl"])
+                except SystemExit as stop:
+                    code = stop.code
+            assert code == 2, value
+
     def test_network_steps_limit_apt_and_tolerate_other_sources(self) -> None:
         system = FakeSystem({"download": [100]})
         self.install(system)
@@ -286,31 +298,48 @@ class InstallTests(unittest.TestCase):
         assert "--error-on=any" not in system.command("update")
 
 
+def core_tests_job() -> tuple[str, list[str]]:
+    """The core-tests job's text, and the text of each of its steps."""
+    workflow = WORKFLOW.read_text(encoding="utf-8")
+    job = re.search(r"\n  core-tests:\n((?:    .*\n|\s*\n)*)", workflow)
+    assert job is not None
+    body = job.group(1).split("\n    steps:\n", 1)[1]
+    return job.group(1), ("\n" + body).split("\n      - ")[1:]
+
+
+def step_limit(step: str) -> int:
+    limit = re.search(r"\n        timeout-minutes: (\d+)\n", "\n" + step.strip("\n") + "\n")
+    assert limit is not None, step.splitlines()[0]
+    return int(limit.group(1))
+
+
 class WorkflowTests(unittest.TestCase):
     def test_the_step_limit_lets_the_installer_report_its_own_error(self) -> None:
-        workflow = WORKFLOW.read_text(encoding="utf-8")
-        step = re.search(
-            r"- name: Install the DSP instruction profiler\n\s+timeout-minutes: (\d+)", workflow
-        )
-        job = re.search(r"\n  core-tests:\n(?:    .*\n)*?    timeout-minutes: (\d+)", workflow)
-        assert step is not None
-        assert job is not None
-        step_seconds = 60 * int(step.group(1))
-        assert apt.Limits().worst_case() + 20 <= step_seconds
-        assert int(job.group(1)) >= int(step.group(1)) + 5, "the other steps need time too"
+        _, steps = core_tests_job()
+        install = next(step for step in steps if "id: profiler-install" in step)
+        assert apt.Limits().worst_case() + 20 <= 60 * step_limit(install)
+
+    def test_the_job_limit_never_cuts_a_step_short(self) -> None:
+        job, steps = core_tests_job()
+        limit = re.search(r"\n    timeout-minutes: (\d+)\n", job)
+        assert limit is not None
+        total = sum(step_limit(step) for step in steps)
+        assert int(limit.group(1)) >= total + 2, f"steps sum to {total} minutes"
+
+    def test_the_cache_is_saved_only_when_the_install_filled_it(self) -> None:
+        # Packages that the image already has leave no cache folder, and saving a missing path fails.
+        _, steps = core_tests_job()
+        save = next(step for step in steps if step.startswith("name: Save the profiler archives"))
+        assert "steps.profiler-install.outputs.filled == 'true'" in save
+        install = next(step for step in steps if "id: profiler-install" in step)
+        assert 'if [[ -f "$archives/packages.txt" ]]; then' in install
 
     def test_every_core_test_step_has_its_own_limit(self) -> None:
         # The job limit covers a slow cache miss, so it must not be what stops a hung step elsewhere.
-        workflow = WORKFLOW.read_text(encoding="utf-8")
-        job = re.search(r"\n  core-tests:\n((?:    .*\n|\s*\n)*)", workflow)
-        assert job is not None
-        body = job.group(1).split("\n    steps:\n", 1)[1]
-        steps = ("\n" + body).split("\n      - ")[1:]
+        _, steps = core_tests_job()
         assert len(steps) >= 9
         for step in steps:
-            limit = re.search(r"\n        timeout-minutes: (\d+)\n", "\n" + step.strip("\n") + "\n")
-            assert limit is not None, step.splitlines()[0]
-            assert int(limit.group(1)) <= 12, step.splitlines()[0]
+            assert step_limit(step) <= 12, step.splitlines()[0]
 
 
 @unittest.skipUnless(sys.platform == "linux", "runs commands on Linux")

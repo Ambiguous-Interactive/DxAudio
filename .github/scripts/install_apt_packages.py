@@ -10,6 +10,7 @@ that installed.
 from __future__ import annotations
 
 import argparse
+import math
 import os
 import signal
 import subprocess
@@ -285,6 +286,15 @@ def install(packages: Sequence[str], cache: Path, system: System, limits: Limits
     return 1
 
 
+def seconds(text: str) -> float:
+    """A positive, finite number of seconds: GNU timeout treats 0 as no limit."""
+    value = float(text)
+    if not (math.isfinite(value) and value > 0):
+        message = f"{text} is not a positive, finite number of seconds"
+        raise argparse.ArgumentTypeError(message)
+    return value
+
+
 def main(argv: Sequence[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument(
@@ -292,13 +302,13 @@ def main(argv: Sequence[str] | None = None) -> int:
     )
     parser.add_argument(
         "--install-seconds",
-        type=float,
+        type=seconds,
         default=Limits.install,
         help="Wall-clock limit for each install.",
     )
     parser.add_argument(
         "--network-seconds",
-        type=float,
+        type=seconds,
         default=Limits.network,
         help="Wall-clock limit for each download attempt and for the list refresh.",
     )
