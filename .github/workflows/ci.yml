@@ -32,8 +32,12 @@ jobs:
         with:
           persist-credentials: false
           fetch-depth: 2
+      # A cache is optional: a stuck cache download stops after 1 minute and the step goes on as a miss, inside its
+      # step limit, and a failed save only loses time on a later run.
       - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
         timeout-minutes: 3
+        env:
+          SEGMENT_DOWNLOAD_TIMEOUT_MINS: 1
         with:
           global-json-file: .net-tests/global.json
           cache: true
@@ -59,6 +63,9 @@ jobs:
       - name: Restore the profiler archives
         id: profiler-cache
         timeout-minutes: 2
+        continue-on-error: true
+        env:
+          SEGMENT_DOWNLOAD_TIMEOUT_MINS: 1
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ${{ env.DSP_PROFILER_ARCHIVES }}
@@ -78,6 +85,7 @@ jobs:
       - name: Save the profiler archives
         if: ${{ steps.profiler-cache.outputs.cache-hit != 'true' && steps.profiler-install.outputs.filled == 'true' }}
         timeout-minutes: 2
+        continue-on-error: true
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ${{ env.DSP_PROFILER_ARCHIVES }}

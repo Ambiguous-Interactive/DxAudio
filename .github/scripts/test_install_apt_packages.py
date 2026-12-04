@@ -327,12 +327,22 @@ class WorkflowTests(unittest.TestCase):
         assert int(limit.group(1)) >= total + 2, f"steps sum to {total} minutes"
 
     def test_the_cache_is_saved_only_when_the_install_filled_it(self) -> None:
-        # Packages that the image already has leave no cache folder, and saving a missing path fails.
+        # Packages that the image already has leave no cache folder, and saving a missing path warns.
         _, steps = core_tests_job()
         save = next(step for step in steps if step.startswith("name: Save the profiler archives"))
         assert "steps.profiler-install.outputs.filled == 'true'" in save
         install = next(step for step in steps if "id: profiler-install" in step)
         assert 'if [[ -f "$archives/packages.txt" ]]; then' in install
+
+    def test_a_slow_cache_service_cannot_fail_the_job(self) -> None:
+        # A cache only saves time, so its steps give up as a miss or a warning inside their step limits.
+        _, steps = core_tests_job()
+        for marker in ("actions/setup-dotnet@", "id: profiler-cache"):
+            step = next(step for step in steps if marker in step)
+            assert "SEGMENT_DOWNLOAD_TIMEOUT_MINS: 1" in step, marker
+        for marker in ("id: profiler-cache", "name: Save the profiler archives"):
+            step = next(step for step in steps if marker in step)
+            assert "continue-on-error: true" in step, marker
 
     def test_every_core_test_step_has_its_own_limit(self) -> None:
         # The job limit covers a slow cache miss, so it must not be what stops a hung step elsewhere.
