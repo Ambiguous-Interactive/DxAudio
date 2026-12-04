@@ -47,8 +47,22 @@ After validation, the workflow fast-forwards `main` to the checked commit.
 The workflow verifies the Build and package safety and Unity CI Success
 jobs on that SHA and reports their outcomes as GitHub Actions commit
 statuses. GitHub enforces both statuses when the workflow updates `main`.
+
+The `main` ruleset refuses a ref update unless an open pull request carries
+it. The workflow opens a pull request from the candidate branch first, so
+`main` gets the checked SHA and GitHub marks the pull request merged.
+GitHub then deletes the candidate branch, and later runs find the candidate
+through that merged pull request.
+Enable **Settings > Actions > General > Allow GitHub Actions to create and
+approve pull requests**, or the built-in token cannot open that pull request.
+If `main` still refuses the update, the pull request stays open. Resolve any
+review threads on it, then use `resume`. Do not merge it on GitHub: a squash
+merge rewrites the checked SHA, and the release then needs the manual path.
+
 If `main` advances during CI, the workflow leaves that candidate untagged.
-The next weekly run or manual `prepare` starts from the new base.
+While release notes are pending, reconciliation and `resume` then fail until
+a manual `prepare` or the next weekly run prepares a candidate from the new
+`main`. That run deletes the candidates it replaces.
 
 The workflow tags the validated commit and dispatches `Release` on the tag.
 Release stages the UPM tarball, Unity import archive, and their SHA-256 files

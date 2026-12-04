@@ -32,6 +32,7 @@ PRODUCT_PATHS = (*PACKAGE_DIRS, "Samples~", "Documentation~", "package.json", "L
 WORKFLOWS = ("ci.yml", "unity-tests.yml", "llm-lint.yml", "doc-links.yml")
 REQUIRED_JOBS = {"ci.yml": "Build and package safety", "unity-tests.yml": "Unity CI Success"}
 VERIFY_PREFIX = "release-verify/"
+CANDIDATE = re.compile(rf"{re.escape(VERIFY_PREFIX)}v({STABLE.pattern})-[0-9a-f]{{40}}")
 
 
 class RefTarget(TypedDict):
@@ -40,6 +41,10 @@ class RefTarget(TypedDict):
 
 class Ref(TypedDict):
     object: RefTarget
+
+
+class NamedRef(Ref):
+    ref: str
 
 
 class Repository(TypedDict):
@@ -74,6 +79,11 @@ class JobList(TypedDict):
 
 class PageLink(TypedDict):
     html_url: str
+
+
+class PullRequest(PageLink):
+    merged_at: str | None
+    head: RefTarget
 
 
 class ReleaseState(TypedDict):
@@ -197,8 +207,55 @@ def candidate_branch(version: str, base: str) -> str:
     return f"{VERIFY_PREFIX}v{version}-{base}"
 
 
+def candidates() -> dict[str, str]:
+    refs = cast("list[NamedRef]", api(f"git/matching-refs/heads/{VERIFY_PREFIX}"))
+    names = (ref["ref"].removeprefix("refs/heads/") for ref in refs)
+    return {name: match[1] for name in names if (match := CANDIDATE.fullmatch(name))}
+
+
+def release_key(version: str) -> tuple[int, ...]:
+    return tuple(map(int, version.split(".")))
+
+
+def pull_requests(branch: str, state: str) -> list[PullRequest]:
+    owner = os.environ["GITHUB_REPOSITORY"].split("/")[0]
+    query = urlencode({"head": f"{owner}:{branch}", "base": "main", "state": state})
+    return cast("list[PullRequest]", api(f"pulls?{query}"))
+
+
+def candidate_head(branch: str) -> str | None:
+    # GitHub deletes a merged pull request's branch, so its head SHA stands in for it.
+    if sha := ref_sha(f"heads/{branch}"):
+        return sha
+    merged = (pull for pull in pull_requests(branch, "closed") if pull["merged_at"])
+    return next((pull["head"]["sha"] for pull in merged), None)
+
+
+def open_pull_request(branch: str, sha: str, tag: str) -> None:
+    # main's ruleset refuses a ref update that no open pull request carries. A
+    # fast-forward to an open pull request's head keeps the validated SHA, and
+    # GitHub marks that pull request merged.
+    if pull_requests(branch, "open"):
+        return
+    pull = cast(
+        "PageLink",
+        api(
+            "pulls",
+            method="POST",
+            body={
+                "title": f"Release {tag}",
+                "head": branch,
+                "base": "main",
+                "body": f"Validated release commit {sha}. "
+                "The weekly release workflow fast-forwards main to it.",
+            },
+        ),
+    )
+    summary(f"Opened {pull['html_url']} for {sha}.")
+
+
 def promote(branch: str, sha: str, *, retry: bool, dispatch_missing: bool = False) -> None:
-    current = ref_sha(f"heads/{branch}")
+    current = candidate_head(branch)
     if current is None and not retry:
         return
     if current != sha:
@@ -259,6 +316,7 @@ def promote(branch: str, sha: str, *, retry: bool, dispatch_missing: bool = Fals
                 method="POST",
                 body={"context": context, "state": "success", "target_url": url},
             )
+        open_pull_request(branch, sha, tag)
         api("git/refs/heads/main", method="PATCH", body={"sha": sha, "force": False})
         summary(f"Advanced main to the validated release commit {sha}.")
     if tag_sha is None:
@@ -354,7 +412,19 @@ def prepare(
     branch = candidate_branch(candidate, base)
     head = ref_sha(f"heads/{branch}")
     if head is None:
+        stale = {name: release for name, release in candidates().items() if name != branch}
         if not create:
+            # A candidate newer than the published version was never released.
+            unpublished = [
+                name
+                for name, release in stale.items()
+                if release_key(version) < release_key(release)
+            ]
+            if unpublished:
+                raise ValueError(
+                    f"Unpublished release candidates are behind main: {', '.join(unpublished)}. "
+                    "Run Weekly auto-release with prepare to validate the current main."
+                )
             summary("No release candidate is pending for the current main commit.")
             return
         for path, text in edits.items():
@@ -380,6 +450,8 @@ def prepare(
             f"HEAD:refs/heads/{branch}",
         )
         head = git("rev-parse", "HEAD")
+        for name in stale:
+            api(f"git/refs/heads/{name}", method="DELETE")
     promote(branch, head, retry=retry, dispatch_missing=True)
 
 
@@ -405,15 +477,14 @@ def main() -> None:
         "log", "-1", "--first-parent", "--format=%H", "-G", '"version":', base, "--", "package.json"
     )
     previous_branch = candidate_branch(version, git("rev-parse", f"{release_commit}^"))
-    previous = ref_sha(f"heads/{previous_branch}")
     if not current_tag or not published or published["draft"] or registry(version) is None:
-        if previous != release_commit:
+        if candidate_head(previous_branch) != release_commit:
             raise ValueError(
                 f"Resolve pending version {version} through the manual release workflow"
             )
         promote(previous_branch, release_commit, retry=retry, dispatch_missing=True)
         return
-    if previous == release_commit:
+    if ref_sha(f"heads/{previous_branch}") == release_commit:
         api(f"git/refs/heads/{previous_branch}", method="DELETE")
     latest = registry("latest")
     if (
