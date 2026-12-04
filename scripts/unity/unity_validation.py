@@ -1489,7 +1489,8 @@ def _report(workers: list[Worker], options: argparse.Namespace) -> int:
             failed += 1 if worker.log_name == "editmode.log" else 0
             ended = "did not end" if worker.exit_code is None else f"failed ({worker.exit_code})"
             lane = "EditMode" if worker.log_name == "editmode.log" else "WebGL build"
-            print(f"::error::The {worker.label} {lane} run {ended}.", flush=True)
+            level = "error" if lane == "EditMode" else "warning"
+            print(f"::{level}::The {worker.label} {lane} run {ended}.", flush=True)
             report = argparse.Namespace(
                 unity_version=options.unity_version,
                 label=worker.label,

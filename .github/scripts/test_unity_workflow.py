@@ -29,11 +29,13 @@ CAPTURE_STEPS = {
 
 
 def terms(condition: str) -> set[str]:
-    """Split an expression at its top-level ANDs, as the central audit does."""
+    """Split an expression at its top-level ANDs, as the central audit does. A top-level OR makes it one term."""
     text = " ".join(condition.split()).removeprefix("${{").removesuffix("}}").strip()
     found, depth, start = set(), 0, 0
     for index, char in enumerate(text):
         depth += {"(": 1, ")": -1}.get(char, 0)
+        if depth == 0 and text.startswith("||", index):
+            return {text}
         if depth == 0 and text.startswith("&&", index):
             found.add(text[start:index].strip())
             start = index + 2
@@ -219,6 +221,8 @@ class OtherLaneTests(unittest.TestCase):
         steps = self.jobs["unity-tests"]["steps"]
         names = [step["name"] for step in steps]
         upload = steps[names.index("Upload the WebGL build")]
+        # An upload error must not turn the required check red; the drive then fails the optional lane.
+        self.assertEqual("true", upload["continue-on-error"])
         self.assertLess(names.index(CONCURRENT_STEP), names.index("Upload the WebGL build"))
         self.assertLess(names.index("Upload the WebGL build"), names.index("Return Unity license"))
         self.assertEqual("${{ !cancelled() && steps.run_unity.outputs.webgl == 'success' }}", upload["if"])

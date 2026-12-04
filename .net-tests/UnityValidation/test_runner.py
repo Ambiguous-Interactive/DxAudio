@@ -423,7 +423,7 @@ class UnityRunnerTests(unittest.TestCase):
         # The WebGL lane is optional, so its failure leaves the command green and fails only its output.
         status, log, _, _ = self.run_concurrent("--webgl-build", control="webgl-missing-artifacts")
         self.assertEqual(0, status, log)
-        self.assertIn("::error::The webgl WebGL build run failed (1).", log)
+        self.assertIn("::warning::The webgl WebGL build run failed (1).", log)
         self.assertIn("Unity WebGL build log tail (redacted):", log)
         self.assertNotIn("::error::The integration", log)
         self.assertIn("webgl=failure", outputs.read_text(encoding="utf-8").splitlines())
