@@ -3,7 +3,8 @@ name: Unity Tests
 # A pull request or a push holds one licensed job (#62, #245). It activates the
 # license once, then runs the suite in both states of the optional package
 # integrations and builds the WebGL player at the same time, each in its own
-# project. A hosted job then drives that player in a headless browser. The
+# project. A hosted job then drives that player in a headless browser. A failed
+# WebGL build or drive fails only the optional "WebGL CI Success" context. The
 # nightly schedule and a manual dispatch add a second licensed job for the
 # oldest supported editor. That lane runs for no pull request, so its own
 # "Unity Floor Success" aggregate is not a required check.
@@ -82,6 +83,8 @@ jobs:
     runs-on: [self-hosted, Windows, RAM-64GB]
     # Leave time for license return and lock release after the maximum wait and both validation modes.
     timeout-minutes: 490
+    outputs:
+      webgl: ${{ steps.run_unity.outputs.webgl }}
     steps:
       - name: Require current PR head before setup
         timeout-minutes: 2
@@ -219,6 +222,7 @@ jobs:
           name: dxaudio-webgl-build-6000.5.2f1
           path: ${{ runner.temp }}/dxaudio-results-6000.5.2f1-webgl/webgl-build
           if-no-files-found: error
+          overwrite: true
 
       - name: Verify standalone player scripts with and without the optional integration
         if: ${{ (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && !inputs.capture_graphics }}
@@ -630,13 +634,15 @@ jobs:
   webgl-drive:
     name: WebGL 6000.5.2f1 drive
     needs: unity-tests
-    # Same guard as the licensed job: fork and Dependabot pull requests cannot
-    # reach this repository's artifacts, so the lane stays static-only for them.
+    # A good build is driven even when an EditMode run failed. The rest is the
+    # licensed job's guard: fork and Dependabot pull requests cannot reach this
+    # repository's artifacts, so the lane stays static-only for them.
     if: >-
       ${{
-        github.event_name != 'pull_request' ||
-        (github.event.pull_request.user.login != 'dependabot[bot]' &&
-          github.event.pull_request.head.repo.full_name == github.repository)
+        !cancelled() && needs.unity-tests.outputs.webgl == 'success' &&
+        (github.event_name != 'pull_request' ||
+          (github.event.pull_request.user.login != 'dependabot[bot]' &&
+            github.event.pull_request.head.repo.full_name == github.repository))
       }}
     runs-on: ubuntu-latest
     timeout-minutes: 20
@@ -702,7 +708,8 @@ jobs:
         shell: bash
         env:
           RUNNER_PREFLIGHT_RESULT: ${{ needs.runner-preflight.result }}
-          WEBGL_BUILD_RESULT: ${{ needs.unity-tests.result }}
+          UNITY_TESTS_RESULT: ${{ needs.unity-tests.result }}
+          WEBGL_BUILD_RESULT: ${{ needs.unity-tests.outputs.webgl }}
           WEBGL_DRIVE_RESULT: ${{ needs.webgl-drive.result }}
           FORK_PR: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name !=
             github.repository }}
@@ -711,7 +718,7 @@ jobs:
           set -euo pipefail
           if [ "${FORK_PR}" = "true" ] || [ "${DEPENDABOT_PR}" = "true" ]; then
             test "${RUNNER_PREFLIGHT_RESULT}" = skipped
-            test "${WEBGL_BUILD_RESULT}" = skipped
+            test "${UNITY_TESTS_RESULT}" = skipped
             test "${WEBGL_DRIVE_RESULT}" = skipped
           else
             test "${RUNNER_PREFLIGHT_RESULT}" = success

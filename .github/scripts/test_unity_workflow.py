@@ -41,8 +41,9 @@ def terms(condition: str) -> set[str]:
     return found
 
 
-def editor(job: dict) -> str:
-    return next(step["with"]["unity-version"] for step in job["steps"] if step["name"] == "Require manually installed Unity editor")
+def editor(job: dict) -> tuple[str, str]:
+    gate = next(step["with"] for step in job["steps"] if step["name"] == "Require manually installed Unity editor")
+    return gate["unity-version"], gate["provisioning-profile"]
 
 
 def cadence_problems(workflow: dict) -> list[str]:
@@ -54,9 +55,10 @@ def cadence_problems(workflow: dict) -> list[str]:
     if sorted(licensed) != ["unity-floor-tests", "unity-tests"]:
         problems.append(f"only the PR job and the floor job may hold a licensed seat: {licensed}")
         return problems
-    if "strategy" in jobs["unity-tests"] or editor(jobs["unity-tests"]) != MODERN:
-        problems.append("one non-matrix job must validate the normal PR editor")
-    if editor(jobs["unity-floor-tests"]) != FLOOR:
+    # The gate proves the Web module before the WebGL build; only a job without a matrix may ask for it.
+    if "strategy" in jobs["unity-tests"] or editor(jobs["unity-tests"]) != (MODERN, "WebGL"):
+        problems.append("one non-matrix job must validate the normal PR editor and its Web module")
+    if editor(jobs["unity-floor-tests"]) != (FLOOR, "EditorOnly"):
         problems.append("the floor job must validate the oldest supported editor")
     # The floor runs only on the schedule and a manual dispatch.
     floor_guard = terms(jobs["unity-floor-tests"]["if"])
@@ -85,6 +87,7 @@ class UnityWorkflowTests(unittest.TestCase):
             lambda jobs: jobs["unity-tests"].update(strategy={"matrix": {"unity-version": [FLOOR, MODERN]}}),
             lambda jobs: jobs["unity-floor-tests"].update({"if": jobs["unity-floor-tests"]["if"].replace("github.event_name != 'push'", "true")}),
             lambda jobs: jobs["webgl-drive"].update({"runs-on": ["self-hosted", "Windows"]}),
+            lambda jobs: jobs["unity-tests"]["steps"][1]["with"].update({"provisioning-profile": "EditorOnly"}),
         ):
             changed = copy.deepcopy(self.workflow)
             change(changed["jobs"])
@@ -189,8 +192,9 @@ class OtherLaneTests(unittest.TestCase):
         self.assertIn("always()", job["if"])
         self.assertCountEqual(["runner-preflight", "unity-floor-tests"], job["needs"])
         step = job["steps"][0]
-        # The selection is the same terms that keep the lane off pull requests and pushes.
-        self.assertLessEqual(terms(step["env"]["LANE_SELECTED"]), terms(self.jobs["unity-floor-tests"]["if"]))
+        # The selection is exactly the terms that keep the lane off pull requests and pushes.
+        guard = {term for term in terms(self.jobs["unity-floor-tests"]["if"]) if "dependabot" not in term}
+        self.assertEqual(guard, terms(step["env"]["LANE_SELECTED"]))
         for preflight, floor, selected, fork, expected in (
             ("success", "success", "true", "false", 0),
             ("success", "failure", "true", "false", 1),
@@ -220,20 +224,33 @@ class OtherLaneTests(unittest.TestCase):
         self.assertEqual("${{ !cancelled() && steps.run_unity.outputs.webgl == 'success' }}", upload["if"])
         label = unity_validation.run_name(MODERN, "webgl")
         self.assertEqual(f"${{{{ runner.temp }}}}/dxaudio-results-{label}/webgl-build", upload["with"]["path"])
+        self.assertEqual("${{ steps.run_unity.outputs.webgl }}", self.jobs["unity-tests"]["outputs"]["webgl"])
         drive = self.jobs["webgl-drive"]
         self.assertEqual("unity-tests", drive["needs"])
+        # A good build is driven even when an EditMode run failed.
+        self.assertLessEqual({"!cancelled()", "needs.unity-tests.outputs.webgl == 'success'"}, terms(drive["if"]))
         download = next(step for step in drive["steps"] if step["name"] == "Download the WebGL build")
         self.assertEqual(upload["with"]["name"], download["with"]["name"])
         aggregate = self.jobs["webgl-ci-success"]
         self.assertCountEqual(["runner-preflight", "unity-tests", "webgl-drive"], aggregate["needs"])
         command = aggregate["steps"][0]["run"]
-        for build, drive_result, expected in (("success", "success", 0), ("success", "skipped", 1), ("failure", "skipped", 1)):
-            with self.subTest(build=build, drive=drive_result):
+        # An EditMode failure leaves this lane green; a missing build output (the step never ran) does not.
+        for unity, build, drive_result, fork, expected in (
+            ("success", "success", "success", "false", 0),
+            ("failure", "success", "success", "false", 0),
+            ("success", "failure", "skipped", "false", 1),
+            ("failure", "", "skipped", "false", 1),
+            ("success", "success", "failure", "false", 1),
+            ("skipped", "", "skipped", "true", 0),
+            ("success", "success", "success", "true", 1),
+        ):
+            with self.subTest(unity=unity, build=build, drive=drive_result, fork=fork):
                 results = {
-                    "RUNNER_PREFLIGHT_RESULT": "success",
+                    "RUNNER_PREFLIGHT_RESULT": "skipped" if fork == "true" else "success",
+                    "UNITY_TESTS_RESULT": unity,
                     "WEBGL_BUILD_RESULT": build,
                     "WEBGL_DRIVE_RESULT": drive_result,
-                    "FORK_PR": "false",
+                    "FORK_PR": fork,
                     "DEPENDABOT_PR": "false",
                 }
                 self.assertEqual(expected, run_script(command, **results))

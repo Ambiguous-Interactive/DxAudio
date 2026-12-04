@@ -63,7 +63,7 @@ if control == "rendezvous":
     meeting.mkdir(exist_ok=True)
     (meeting / project.name).touch()
     give_up = time.monotonic() + 15
-    while len(list(meeting.iterdir())) < 2:
+    while len(list(meeting.iterdir())) < int(os.environ.get("FAKE_MEETING", "2")):
         if time.monotonic() > give_up:
             raise SystemExit(7)
         time.sleep(0.05)
@@ -408,7 +408,8 @@ class UnityRunnerTests(unittest.TestCase):
 
     def test_concurrent_runs_build_webgl_and_report_each_outcome(self):
         outputs = self.root / "github-output"
-        status, log, calls, _ = self.run_concurrent("--webgl-build")
+        # Each of the three fake runs waits for the other two, so they must overlap.
+        status, log, calls, _ = self.run_concurrent("--webgl-build", control="rendezvous", extra={"FAKE_MEETING": "3"})
         self.assertEqual(0, status, log)
         self.assertEqual(1, sum(1 for call in calls if not call["project"]), log)
         self.assertIn((f"dxaudio-unity-{VERSION}-webgl", False), [(call["project"], call["serial"]) for call in calls])
@@ -419,8 +420,9 @@ class UnityRunnerTests(unittest.TestCase):
             outputs.read_text(encoding="utf-8").splitlines(),
         )
         outputs.unlink()
+        # The WebGL lane is optional, so its failure leaves the command green and fails only its output.
         status, log, _, _ = self.run_concurrent("--webgl-build", control="webgl-missing-artifacts")
-        self.assertEqual(1, status, log)
+        self.assertEqual(0, status, log)
         self.assertIn("::error::The webgl WebGL build run failed (1).", log)
         self.assertIn("Unity WebGL build log tail (redacted):", log)
         self.assertNotIn("::error::The integration", log)
@@ -477,6 +479,8 @@ class UnityRunnerTests(unittest.TestCase):
         self.assertLess(seconds, 20, log)
         self.assertIn("did not end within 3.0 s", log)
         self.assertEqual(2, len([call for call in calls if call["project"]]), log)
+        outputs = (self.root / "github-output").read_text(encoding="utf-8").splitlines()
+        self.assertEqual(["no-integration=failure", "integration=failure"], outputs)
         self.assert_editors_stopped(calls, log)
 
     def test_an_activated_run_needs_an_active_license(self):

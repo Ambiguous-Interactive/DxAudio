@@ -1920,7 +1920,7 @@
     {
       "status": "enforced",
       "gate": "unity-current-head",
-      "evidence": "The ordinary PR and scheduled-floor Unity share one matrix workflow. The canonical current-PR-head action gates trusted PR matrix jobs before Unity execution; scheduled jobs have no PR to supersede.",
+      "evidence": "The ordinary PR job and the scheduled floor job share one workflow. The canonical current-PR-head action gates the trusted PR job before Unity execution; the floor job runs for no PR, so it has none to supersede.",
       "checks": {
         "workflow:unity-tests/matrix-config": ["12 superseded"],
         "workflow:unity-compatibility/matrix-config": ["11 superseded"]

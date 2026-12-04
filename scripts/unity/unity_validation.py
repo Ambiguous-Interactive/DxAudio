@@ -14,9 +14,10 @@ and ``--with-unity-helpers`` and kept apart by ``--label``.
 The ``concurrent`` command activates the Unity license once, then runs the
 EditMode suite with and without the optional integration at the same time,
 each in its own project, and prints each run's output in its own group. With
-``--webgl-build`` it also builds the WebGL player alongside them and writes
-each run's outcome to the step outputs. The ``activate`` command runs only
-that activation.
+``--webgl-build`` it also builds the WebGL player alongside them; a failed
+build fails only its step output, not the command. It writes each run's
+outcome to the step outputs. The ``activate`` command runs only that
+activation.
 
 The ``tail`` command prints a redacted log tail and the failed NUnit cases
 for a run. It is safe to call from a ``failure()`` step, which a regular
@@ -1484,7 +1485,8 @@ def _report(workers: list[Worker], options: argparse.Namespace) -> int:
         print(safe_report(text), end="" if text.endswith("\n") else "\n", flush=True)
         print("::endgroup::", flush=True)
         if worker.exit_code != 0:
-            failed += 1
+            # The WebGL lane is optional: its build reports through the step output, not the exit code.
+            failed += 1 if worker.log_name == "editmode.log" else 0
             ended = "did not end" if worker.exit_code is None else f"failed ({worker.exit_code})"
             lane = "EditMode" if worker.log_name == "editmode.log" else "WebGL build"
             print(f"::error::The {worker.label} {lane} run {ended}.", flush=True)
