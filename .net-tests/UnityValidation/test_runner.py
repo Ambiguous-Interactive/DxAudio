@@ -4,6 +4,7 @@ import json
 import os
 from pathlib import Path
 import shutil
+import signal
 import subprocess
 import sys
 import tempfile
@@ -34,6 +35,8 @@ if os.environ.get("FAKE_CALLS"):
 if "-projectPath" not in args:
     # A license activation: it opens no project and quits.
     log.write_text("Unity fake activation\n", encoding="utf-8")
+    if os.environ.get("FAKE_ACTIVATION_STALL"):
+        time.sleep(30)
     if "-quit" not in args or value("-password") != os.environ.get("UNITY_PASSWORD"):
         raise SystemExit(2)
     if control == "activation-refused":
@@ -43,7 +46,7 @@ if "-projectPath" not in args:
     license.write_text("active", encoding="utf-8")
     raise SystemExit(0)
 project = Path(value("-projectPath"))
-log.write_text("Unity fake compiler\n", encoding="utf-8")
+log.write_text("Unity fake compiler\n" + os.environ.get("FAKE_LOG_TEXT", ""), encoding="utf-8")
 if not project.is_dir():
     raise SystemExit(2)
 if "-serial" in args:
@@ -128,7 +131,7 @@ if "-runTests" in args:
     scope = "WallstopStudios.DxAudio.Tests.Editor.AnalyzerActivation."
     parts = [
         f'<test-run result="Passed" passed="{passed}" total="{passed}" failed="{failed}" skipped="0" inconclusive="0">',
-        f'<test-suite type="TestFixture" fullname="AnalyzerFixtures" duration="{fixture_time}">',
+        f'<test-suite type="TestFixture" fullname="{os.environ.get("FAKE_FIXTURE", "AnalyzerFixtures")}" duration="{fixture_time}">',
     ]
     if control != "missing-activation":
         name = "OtherSuite." if control == "wrong-scope" else scope
@@ -335,38 +338,48 @@ class UnityRunnerTests(unittest.TestCase):
         )
         return output.returncode, output.stdout + output.stderr
 
-    def run_concurrent(self, *args, control=""):
-        calls = self.root / "calls.jsonl"
+    def start_concurrent(self, *args, control="", extra=None):
         env = {
             **os.environ,
             "RUNNER_TEMP": str(self.root),
             "GITHUB_WORKSPACE": str(self.fixture),
+            "GITHUB_STEP_SUMMARY": "",
             "UNITY_EDITOR_PATH": str(self.editor),
             "UNITY_VERSION": VERSION,
             "UNITY_SERIAL": "dummy-serial",
             "UNITY_EMAIL": "dummy-email",
             "UNITY_PASSWORD": 'dummy password "quoted"',
             "CONTROL": control,
-            "FAKE_CALLS": str(calls),
+            "FAKE_CALLS": str(self.root / "calls.jsonl"),
+            **(extra or {}),
         }
-        started = time.monotonic()
-        output = subprocess.run(
-            [
-                sys.executable,
-                str(ROOT / "scripts" / "unity" / "unity_validation.py"),
-                "concurrent",
-                "--dxmessaging-version",
-                "3.3.0",
-                *args,
-            ],
+        script = str(ROOT / "scripts" / "unity" / "unity_validation.py")
+        return subprocess.Popen(
+            [sys.executable, script, "concurrent", "--dxmessaging-version", "3.3.0", *args],
             env=env,
-            capture_output=True,
-            text=True,
-            timeout=90,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.STDOUT,
+            encoding="utf-8",
+            errors="replace",
         )
+
+    def editor_calls(self):
+        calls = self.root / "calls.jsonl"
         lines = calls.read_text(encoding="utf-8").splitlines() if calls.exists() else []
-        log = output.stdout + output.stderr
-        return output.returncode, log, [json.loads(line) for line in lines], time.monotonic() - started
+        return [json.loads(line) for line in lines]
+
+    def run_concurrent(self, *args, control="", extra=None):
+        started = time.monotonic()
+        process = self.start_concurrent(*args, control=control, extra=extra)
+        log, _ = process.communicate(timeout=90)
+        return process.returncode, log, self.editor_calls(), time.monotonic() - started
+
+    def assert_editors_stopped(self, calls, log):
+        editors = [call["pid"] for call in calls]
+        deadline = time.monotonic() + 10
+        while any(process_is_alive(pid) for pid in editors) and time.monotonic() < deadline:
+            time.sleep(0.1)
+        self.assertFalse([pid for pid in editors if process_is_alive(pid)], log)
 
     def test_concurrent_runs_activate_once_and_overlap(self):
         # Each fake run waits for the other, so this passes only when both run at the same time.
@@ -388,11 +401,41 @@ class UnityRunnerTests(unittest.TestCase):
         self.assertNotIn("dummy-serial", log)
 
     def test_concurrent_reports_the_run_that_failed(self):
-        status, log, _, _ = self.run_concurrent(control="missing-integration")
+        # The fake log holds a credential, and the log and results hold a character that the
+        # Windows ANSI code page encodes differently from UTF-8.
+        extra = {
+            "PYTHONIOENCODING": "cp1252",
+            "FAKE_LOG_TEXT": 'Unity said café to dummy password "quoted".\n',
+            "FAKE_FIXTURE": "AnalyzerFixturesé",
+        }
+        status, log, _, _ = self.run_concurrent(control="missing-integration", extra=extra)
         self.assertEqual(1, status, log)
         self.assertIn("::error::The integration EditMode run failed (1).", log)
         self.assertNotIn("::error::The no-integration", log)
         self.assertIn("do not match the expected DxMessaging test state", log)
+        self.assertIn("Unity EditMode log tail (redacted):", log)
+        self.assertIn("Unity EditMode failures:", log)
+        self.assertIn("Unity said café to [REDACTED].", log)
+        self.assertNotIn("\ufffd", log)
+        self.assertNotIn("dummy password", log)
+
+    @unittest.skipIf(sys.platform == "win32", "POSIX signals")
+    def test_concurrent_stops_every_editor_on_sigterm(self):
+        # The first case stops the activation, the second the two runs.
+        for extra, editors in (({"FAKE_ACTIVATION_STALL": "1"}, 1), ({}, 3)):
+            with self.subTest(editors=editors):
+                (self.root / "calls.jsonl").unlink(missing_ok=True)
+                process = self.start_concurrent(control="stall", extra=extra)
+                deadline = time.monotonic() + 30
+                while len(self.editor_calls()) < editors and time.monotonic() < deadline:
+                    time.sleep(0.1)
+                self.assertEqual(editors, len(self.editor_calls()))
+                process.send_signal(signal.SIGTERM)
+                log, _ = process.communicate(timeout=60)
+                self.assertNotEqual(0, process.returncode, log)
+                self.assert_editors_stopped(self.editor_calls(), log)
+                if editors == 3:
+                    self.assertIn("::group::integration run output", log)
 
     def test_concurrent_runs_need_the_activation(self):
         status, log, calls, _ = self.run_concurrent("--activation-retry-budget-seconds", "0", control="activation-refused")
@@ -406,12 +449,8 @@ class UnityRunnerTests(unittest.TestCase):
         self.assertEqual(1, status, log)
         self.assertLess(seconds, 20, log)
         self.assertIn("did not end within 3.0 s", log)
-        editors = [call["pid"] for call in calls if call["project"]]
-        self.assertEqual(2, len(editors), log)
-        deadline = time.monotonic() + 10
-        while any(process_is_alive(pid) for pid in editors) and time.monotonic() < deadline:
-            time.sleep(0.1)
-        self.assertFalse([pid for pid in editors if process_is_alive(pid)], log)
+        self.assertEqual(2, len([call for call in calls if call["project"]]), log)
+        self.assert_editors_stopped(calls, log)
 
     def test_an_activated_run_needs_an_active_license(self):
         status, log = self.run_validation("--activated")

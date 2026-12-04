@@ -37,6 +37,7 @@ from __future__ import annotations
 import argparse
 import contextlib
 import html
+import io
 import json
 import math
 import os
@@ -420,12 +421,14 @@ def is_transient_activation(log_path: Path, results_path: Path) -> bool:
 
 def _kill_tree(process: subprocess.Popen[bytes]) -> None:
     if sys.platform == "win32":
-        subprocess.run(  # noqa: S603 - fixed system command with numeric process ID.
-            ["taskkill", "/PID", str(process.pid), "/T", "/F"],  # noqa: S607 - Windows system utility.
-            stdout=subprocess.DEVNULL,
-            stderr=subprocess.DEVNULL,
-            check=False,
-        )
+        with contextlib.suppress(subprocess.TimeoutExpired):
+            subprocess.run(  # noqa: S603 - fixed system command with numeric process ID.
+                ["taskkill", "/PID", str(process.pid), "/T", "/F"],  # noqa: S607 - Windows utility.
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+                check=False,
+                timeout=STOP_SECONDS,
+            )
         return
     with contextlib.suppress(ProcessLookupError):
         os.killpg(os.getpgid(process.pid), signal.SIGKILL)
@@ -1313,37 +1316,51 @@ class Worker:
     exit_code: int | None = None
 
 
-def _start(worker: Worker) -> None:
+def _start(worker: Worker, environment: dict[str, str]) -> None:
     script = Path(__file__).resolve()
+    flags = 0
+    if sys.platform == "win32":
+        # A group and a hidden console of its own: the step's Ctrl-C and Ctrl-Break reach only
+        # the controller, which then stops the run's whole tree.
+        flags = subprocess.CREATE_NEW_PROCESS_GROUP | subprocess.CREATE_NO_WINDOW
     with worker.log_path.open("wb") as log:
         worker.process = subprocess.Popen(  # noqa: S603 - this script, with typed arguments.
             [sys.executable, str(script), "run", "--activated", *worker.arguments],
             stdout=log,
             stderr=subprocess.STDOUT,
-            creationflags=getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0),
+            env=environment,
+            creationflags=flags,
             start_new_session=sys.platform != "win32",
         )
     worker.started = time.monotonic()
     print(f"Started the {worker.label} run.", flush=True)
 
 
-def _stop(worker: Worker) -> None:
-    """Stop a run and its editor. On Windows the whole process tree goes; elsewhere the run stops its editor."""
+def _ended(process: subprocess.Popen[bytes]) -> bool:
+    try:
+        process.wait(timeout=STOP_SECONDS)
+    except subprocess.TimeoutExpired:
+        return False
+    return True
+
+
+def _stop(worker: Worker) -> bool:
+    """Stop a run and its editor, and say whether they stopped."""
     process = worker.process
     if process is None or process.poll() is not None:
-        return
-    if sys.platform == "win32":
-        _kill_tree(process)
-    else:
+        return True
+    if sys.platform != "win32":
         # SIGINT lets the run's own cleanup stop its editor, which runs in a session of its own.
         with contextlib.suppress(ProcessLookupError):
             os.killpg(process.pid, signal.SIGINT)
-        try:
-            process.wait(timeout=STOP_SECONDS)
-        except subprocess.TimeoutExpired:
-            _kill_tree(process)
-    with contextlib.suppress(subprocess.TimeoutExpired):
-        process.wait(timeout=STOP_SECONDS)
+        if _ended(process):
+            return True
+    # On Windows this stops the whole tree. Elsewhere it stops the run but not its editor.
+    _kill_tree(process)
+    if _ended(process) and sys.platform == "win32":
+        return True
+    print(f"::error::Could not stop the {worker.label} run and its editor.", flush=True)
+    return False
 
 
 def _interrupt(_number: int, _frame: object) -> None:
@@ -1352,6 +1369,10 @@ def _interrupt(_number: int, _frame: object) -> None:
 
 def concurrent(options: argparse.Namespace) -> int:
     """Activate once, then run EditMode with and without the optional integration at the same time."""
+    for stream in (sys.stdout, sys.stderr):
+        if isinstance(stream, io.TextIOWrapper):
+            # Unity logs can hold any character, and Windows prints in its ANSI code page.
+            stream.reconfigure(encoding="utf-8", errors="replace")
     folder = require_editor(options) / f"dxaudio-concurrent-{options.unity_version}"
     if folder.exists():
         shutil.rmtree(folder)
@@ -1365,13 +1386,25 @@ def concurrent(options: argparse.Namespace) -> int:
     ]
     for worker in workers:
         worker.arguments = ["--label", worker.label, *worker.arguments]
-    activate(options)
-    deadline = time.monotonic() + options.timeout_seconds
-    # A cancelled step must not leave editors running: the runs have process groups of their own.
-    previous = signal.signal(signal.SIGTERM, _interrupt)
+    environment = {
+        **os.environ,
+        "UNITY_VERSION": options.unity_version,
+        "UNITY_EDITOR_PATH": options.unity_editor_path,
+        "PYTHONIOENCODING": "utf-8",
+    }
+    # A cancelled step must not leave an editor running, the activation's included: the runs
+    # and the editors have process groups of their own.
+    handled = [signal.SIGINT, signal.SIGTERM]
+    if sys.platform == "win32":
+        handled.append(signal.SIGBREAK)
+    previous = [(number, signal.getsignal(number)) for number in handled]
+    for number in handled[1:]:
+        signal.signal(number, _interrupt)
     try:
+        activate(options)
+        deadline = time.monotonic() + options.timeout_seconds
         for worker in workers:
-            _start(worker)
+            _start(worker, environment)
         while any(worker.exit_code is None for worker in workers):
             for worker in workers:
                 if worker.exit_code is None and worker.process is not None:
@@ -1392,11 +1425,23 @@ def concurrent(options: argparse.Namespace) -> int:
                 break
             time.sleep(0.25)
     finally:
-        for worker in workers:
-            _stop(worker)
-        signal.signal(signal.SIGTERM, previous)
+        # A second signal must not cut the cleanup short.
+        for number in handled:
+            signal.signal(number, signal.SIG_IGN)
+        stopped = [_stop(worker) for worker in workers]
+        failed = _report(workers, options)
+        for number, handler in previous:
+            if handler is not None:
+                signal.signal(number, handler)
+    return 1 if failed or not all(stopped) else 0
+
+
+def _report(workers: list[Worker], options: argparse.Namespace) -> int:
+    """Print each run's output and, for a failed run, its log tail and failed tests."""
     failed = 0
     for worker in workers:
+        if worker.process is None:
+            continue
         text = worker.log_path.read_text(encoding="utf-8", errors="replace")
         print(f"::group::{worker.label} run output", flush=True)
         print(safe_report(text), end="" if text.endswith("\n") else "\n", flush=True)
@@ -1413,7 +1458,7 @@ def concurrent(options: argparse.Namespace) -> int:
                 results_path="",
             )
             tail(report)
-    return 1 if failed else 0
+    return failed
 
 
 def tail(options: argparse.Namespace) -> int:
