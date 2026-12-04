@@ -29,10 +29,15 @@ control = os.environ.get("CONTROL", "")
 license = Path(__file__).with_name("license")
 log = Path(value("-logFile"))
 if os.environ.get("FAKE_CALLS"):
-    with open(os.environ["FAKE_CALLS"], "a", encoding="utf-8") as stream:
-        name = Path(value("-projectPath")).name if "-projectPath" in args else ""
-        credentials = any(os.environ.get(key) for key in ("UNITY_SERIAL", "UNITY_EMAIL", "UNITY_PASSWORD"))
-        stream.write(json.dumps({"project": name, "serial": "-serial" in args, "credentials": credentials, "pid": os.getpid()}) + "\n")
+    # One file per editor, renamed into place: on Windows, appends from editors that start together are not atomic.
+    calls = Path(os.environ["FAKE_CALLS"])
+    calls.mkdir(exist_ok=True)
+    name = Path(value("-projectPath")).name if "-projectPath" in args else ""
+    credentials = any(os.environ.get(key) for key in ("UNITY_SERIAL", "UNITY_EMAIL", "UNITY_PASSWORD"))
+    record = {"project": name, "serial": "-serial" in args, "credentials": credentials, "pid": os.getpid()}
+    stem = f"{time.time_ns():020d}-{os.getpid()}"
+    (calls / f"{stem}.tmp").write_text(json.dumps(record), encoding="utf-8")
+    os.replace(calls / f"{stem}.tmp", calls / f"{stem}.json")
 if "-projectPath" not in args:
     # A license activation: it opens no project and quits.
     log.write_text("Unity fake activation\n", encoding="utf-8")
@@ -351,7 +356,7 @@ class UnityRunnerTests(unittest.TestCase):
             "UNITY_EMAIL": "dummy-email",
             "UNITY_PASSWORD": 'dummy password "quoted"',
             "CONTROL": control,
-            "FAKE_CALLS": str(self.root / "calls.jsonl"),
+            "FAKE_CALLS": str(self.root / "calls"),
             "GITHUB_OUTPUT": str(self.root / "github-output"),
             **(extra or {}),
         }
@@ -366,9 +371,8 @@ class UnityRunnerTests(unittest.TestCase):
         )
 
     def editor_calls(self):
-        calls = self.root / "calls.jsonl"
-        lines = calls.read_text(encoding="utf-8").splitlines() if calls.exists() else []
-        return [json.loads(line) for line in lines]
+        # In the order the editors started.
+        return [json.loads(path.read_text(encoding="utf-8")) for path in sorted((self.root / "calls").glob("*.json"))]
 
     def run_concurrent(self, *args, control="", extra=None):
         started = time.monotonic()
@@ -453,7 +457,7 @@ class UnityRunnerTests(unittest.TestCase):
         # The first case stops the activation, the second the two runs.
         for extra, editors in (({"FAKE_ACTIVATION_STALL": "1"}, 1), ({}, 3)):
             with self.subTest(editors=editors):
-                (self.root / "calls.jsonl").unlink(missing_ok=True)
+                shutil.rmtree(self.root / "calls", ignore_errors=True)
                 process = self.start_concurrent(control="stall", extra=extra)
                 deadline = time.monotonic() + 30
                 while len(self.editor_calls()) < editors and time.monotonic() < deadline:
