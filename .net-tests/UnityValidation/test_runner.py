@@ -13,7 +13,8 @@ import unittest
 
 ROOT = Path(__file__).resolve().parents[2]
 VERSION = "2021.3.45f1"
-FAKE_EDITOR = r"""import os
+FAKE_EDITOR = r"""import json
+import os
 import subprocess
 import sys
 import time
@@ -23,12 +24,45 @@ args = sys.argv[1:]
 def value(flag):
     return args[args.index(flag) + 1]
 
-project = Path(value("-projectPath"))
-log = Path(value("-logFile"))
-log.write_text("Unity fake compiler\n", encoding="utf-8")
-if value("-password") != os.environ.get("UNITY_PASSWORD") or not project.is_dir():
-    raise SystemExit(2)
 control = os.environ.get("CONTROL", "")
+license = Path(__file__).with_name("license")
+log = Path(value("-logFile"))
+if os.environ.get("FAKE_CALLS"):
+    with open(os.environ["FAKE_CALLS"], "a", encoding="utf-8") as stream:
+        name = Path(value("-projectPath")).name if "-projectPath" in args else ""
+        stream.write(json.dumps({"project": name, "serial": "-serial" in args, "pid": os.getpid()}) + "\n")
+if "-projectPath" not in args:
+    # A license activation: it opens no project and quits.
+    log.write_text("Unity fake activation\n", encoding="utf-8")
+    if "-quit" not in args or value("-password") != os.environ.get("UNITY_PASSWORD"):
+        raise SystemExit(2)
+    if control == "activation-refused":
+        with log.open("a", encoding="utf-8") as stream:
+            stream.write("[Licensing::Client] Error: Code 20111\n")
+        raise SystemExit(1)
+    license.write_text("active", encoding="utf-8")
+    raise SystemExit(0)
+project = Path(value("-projectPath"))
+log.write_text("Unity fake compiler\n", encoding="utf-8")
+if not project.is_dir():
+    raise SystemExit(2)
+if "-serial" in args:
+    if value("-password") != os.environ.get("UNITY_PASSWORD"):
+        raise SystemExit(2)
+elif not license.is_file():
+    with log.open("a", encoding="utf-8") as stream:
+        stream.write("No valid Unity Editor license found.\n")
+    raise SystemExit(3)
+if control == "rendezvous":
+    # Each run waits for the other one, so runs that do not overlap fail.
+    meeting = project.parent / "rendezvous"
+    meeting.mkdir(exist_ok=True)
+    (meeting / project.name).touch()
+    give_up = time.monotonic() + 15
+    while len(list(meeting.iterdir())) < 2:
+        if time.monotonic() > give_up:
+            raise SystemExit(7)
+        time.sleep(0.05)
 if control == "activation-once":
     first = project / "first-attempt"
     if not first.exists():
@@ -300,6 +334,92 @@ class UnityRunnerTests(unittest.TestCase):
             timeout=30,
         )
         return output.returncode, output.stdout + output.stderr
+
+    def run_concurrent(self, *args, control=""):
+        calls = self.root / "calls.jsonl"
+        env = {
+            **os.environ,
+            "RUNNER_TEMP": str(self.root),
+            "GITHUB_WORKSPACE": str(self.fixture),
+            "UNITY_EDITOR_PATH": str(self.editor),
+            "UNITY_VERSION": VERSION,
+            "UNITY_SERIAL": "dummy-serial",
+            "UNITY_EMAIL": "dummy-email",
+            "UNITY_PASSWORD": 'dummy password "quoted"',
+            "CONTROL": control,
+            "FAKE_CALLS": str(calls),
+        }
+        started = time.monotonic()
+        output = subprocess.run(
+            [
+                sys.executable,
+                str(ROOT / "scripts" / "unity" / "unity_validation.py"),
+                "concurrent",
+                "--dxmessaging-version",
+                "3.3.0",
+                *args,
+            ],
+            env=env,
+            capture_output=True,
+            text=True,
+            timeout=90,
+        )
+        lines = calls.read_text(encoding="utf-8").splitlines() if calls.exists() else []
+        log = output.stdout + output.stderr
+        return output.returncode, log, [json.loads(line) for line in lines], time.monotonic() - started
+
+    def test_concurrent_runs_activate_once_and_overlap(self):
+        # Each fake run waits for the other, so this passes only when both run at the same time.
+        status, log, calls, _ = self.run_concurrent(control="rendezvous")
+        self.assertEqual(0, status, log)
+        self.assertEqual([{"project": "", "serial": True}], [
+            {"project": call["project"], "serial": call["serial"]} for call in calls if not call["project"]
+        ])
+        projects = sorted((call["project"], call["serial"]) for call in calls if call["project"])
+        self.assertEqual(
+            [(f"dxaudio-unity-{VERSION}-integration", False), (f"dxaudio-unity-{VERSION}-no-integration", False)],
+            projects,
+        )
+        self.assertIn("Activated the Unity license.", log)
+        self.assertIn("::group::no-integration run output", log)
+        self.assertIn("::group::integration run output", log)
+        self.assertIn("Unity compiled the documentation examples.", log)
+        self.assertNotIn("dummy password", log)
+        self.assertNotIn("dummy-serial", log)
+
+    def test_concurrent_reports_the_run_that_failed(self):
+        status, log, _, _ = self.run_concurrent(control="missing-integration")
+        self.assertEqual(1, status, log)
+        self.assertIn("::error::The integration EditMode run failed (1).", log)
+        self.assertNotIn("::error::The no-integration", log)
+        self.assertIn("do not match the expected DxMessaging test state", log)
+
+    def test_concurrent_runs_need_the_activation(self):
+        status, log, calls, _ = self.run_concurrent("--activation-retry-budget-seconds", "0", control="activation-refused")
+        self.assertEqual(1, status, log)
+        self.assertIn("Unity could not activate its license", log)
+        self.assertEqual([""], [call["project"] for call in calls])
+        self.assertFalse(list(self.root.glob("dxaudio-unity-*")))
+
+    def test_concurrent_runs_stop_their_editors_at_the_time_limit(self):
+        status, log, calls, seconds = self.run_concurrent("--timeout-seconds", "3", control="stall")
+        self.assertEqual(1, status, log)
+        self.assertLess(seconds, 20, log)
+        self.assertIn("did not end within 3.0 s", log)
+        editors = [call["pid"] for call in calls if call["project"]]
+        self.assertEqual(2, len(editors), log)
+        deadline = time.monotonic() + 10
+        while any(process_is_alive(pid) for pid in editors) and time.monotonic() < deadline:
+            time.sleep(0.1)
+        self.assertFalse([pid for pid in editors if process_is_alive(pid)], log)
+
+    def test_an_activated_run_needs_an_active_license(self):
+        status, log = self.run_validation("--activated")
+        self.assertEqual(1, status, log)
+        self.assertIn("Unity failed with exit code 3", log)
+        (self.root / "license").write_text("active", encoding="utf-8")
+        status, log = self.run_validation("--activated")
+        self.assertEqual(0, status, log)
 
     def test_stage_applies_analyzers_only_to_disposable_package(self):
         status, log = self.run_validation()
