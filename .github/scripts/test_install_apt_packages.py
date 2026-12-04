@@ -240,6 +240,30 @@ class InstallTests(unittest.TestCase):
         assert "::error::Could not download the archives for mono-runtime valgrind" in output
         assert self.cache_files() == [], "root-owned apt files must not stay in the cache"
 
+    def test_the_last_failed_attempt_does_not_refresh(self) -> None:
+        system = FakeSystem({"download": [124, 124, 100]})
+        code, output = self.install(system)
+        assert (code, system.steps()) == (1, ["download", "download", "download", "tidy"])
+        assert "and no attempt is left to use refreshed lists" in output
+
+    def test_a_folder_that_is_not_a_cache_is_left_alone(self) -> None:
+        self.cache.mkdir()
+        (self.cache / "notes.txt").write_text("keep", encoding="utf-8")
+        (self.cache / "old_1_all.deb").write_bytes(b"deb")
+        system = FakeSystem()
+        code, output = self.install(system)
+        assert (code, system.steps()) == (1, [])
+        assert "holds notes.txt, so it is not an archive cache" in output
+        assert self.cache_files() == ["notes.txt", "old_1_all.deb"]
+
+    def test_archives_left_by_a_failed_download_are_replaced(self) -> None:
+        self.cache.mkdir()
+        (self.cache / "old_1_all.deb").write_bytes(b"deb")
+        system = FakeSystem()
+        code, _ = self.install(system)
+        assert code == 0
+        assert self.cache_files() == sorted([*DOWNLOADED, apt.MANIFEST])
+
     def test_each_step_has_its_limit(self) -> None:
         self.fill_cache("mono-runtime valgrind")
         system = FakeSystem({"install": [100], "download": [100]})
@@ -274,6 +298,16 @@ class WorkflowTests(unittest.TestCase):
         step_seconds = 60 * int(step.group(1))
         assert apt.Limits().worst_case() + 20 <= step_seconds
         assert int(job.group(1)) >= int(step.group(1)) + 5, "the other steps need time too"
+
+    def test_the_other_long_steps_have_their_own_limits(self) -> None:
+        workflow = WORKFLOW.read_text(encoding="utf-8")
+        for name in (
+            "Compile and analyze Core and run the .NET tests",
+            "Check DSP instruction regressions",
+        ):
+            limit = re.search(rf"- name: {re.escape(name)}\n\s+timeout-minutes: (\d+)", workflow)
+            assert limit is not None, name
+            assert int(limit.group(1)) <= 5, name
 
 
 @unittest.skipUnless(sys.platform == "linux", "runs commands on Linux")

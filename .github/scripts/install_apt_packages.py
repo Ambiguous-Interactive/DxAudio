@@ -11,7 +11,6 @@ from __future__ import annotations
 
 import argparse
 import os
-import shutil
 import signal
 import subprocess
 import sys
@@ -25,12 +24,14 @@ if TYPE_CHECKING:
     from collections.abc import Sequence
 
 MANIFEST = "packages.txt"
+# What this script and apt write into the cache. The cache is cleared only when it holds nothing else.
+CACHE_ENTRIES = (MANIFEST, "partial", "lock")
 DOWNLOAD_ATTEMPTS = 3
 KILL_GRACE = 5.0
 TIDY_SECONDS = 30.0
 QUERY_SECONDS = 10.0
-# GNU timeout exits 124 when the command stops on TERM, and 137 when it must kill the command. When the command ignores
-# TERM, timeout kills its own process group, itself included, so the caller sees -SIGKILL.
+# GNU timeout exits 124 when the command stops on TERM. Its manual gives 137 when it must kill the command, but it kills
+# its own process group, itself included, so the caller sees -SIGKILL.
 TIMED_OUT = (124, 137, -signal.SIGKILL)
 # A mirror that does not answer fails over to the next one in 15 s.
 APT_NETWORK = (
@@ -111,14 +112,18 @@ class Host:
 
     def states(self, packages: Sequence[str]) -> list[str]:
         query = ["dpkg-query", "--show", "--showformat=${db:Status-Status}\\n", *packages]
-        ended = subprocess.run(  # noqa: S603 - a fixed query.
-            query,
-            capture_output=True,
-            text=True,
-            errors="replace",
-            timeout=QUERY_SECONDS,
-            check=False,
-        )
+        try:
+            ended = subprocess.run(  # noqa: S603 - a fixed query.
+                query,
+                capture_output=True,
+                text=True,
+                errors="replace",
+                timeout=QUERY_SECONDS,
+                check=False,
+            )
+        except subprocess.TimeoutExpired:
+            print(f"::warning::dpkg-query stopped at its {QUERY_SECONDS:g} s limit.")
+            return []
         return ended.stdout.split()
 
 
@@ -176,11 +181,28 @@ def cached_archives(packages: Sequence[str], cache: Path) -> list[Path]:
     return archives
 
 
+def clear(cache: Path) -> bool:
+    """Empty the cache of archives and its manifest. Refuse a folder that holds anything else."""
+    if cache.exists():
+        other = [
+            p.name for p in cache.iterdir() if p.suffix != ".deb" and p.name not in CACHE_ENTRIES
+        ]
+        if other:
+            print(
+                f"::error::{cache} holds {', '.join(sorted(other))}, so it is not an archive cache."
+            )
+            return False
+    cache.mkdir(parents=True, exist_ok=True)
+    for archive in cache.glob("*.deb"):
+        archive.unlink()
+    (cache / MANIFEST).unlink(missing_ok=True)
+    return True
+
+
 def download(packages: Sequence[str], cache: Path, system: System, limits: Limits) -> list[Path]:
     """Download the archives that the packages need into an empty cache, and return them."""
-    if cache.exists():
-        shutil.rmtree(cache)
-    cache.mkdir(parents=True)
+    if not clear(cache):
+        return []
     # Root downloads, because apt's sandbox user may not be able to enter the cache folder.
     fetch = [
         *APT_INSTALL,
@@ -215,6 +237,9 @@ def fetch_with_retries(fetch: Sequence[str], system: System, limit: float) -> bo
             continue
         if refreshed:
             print(f"::error::{what}, with refreshed package lists.")
+            return False
+        if attempt == DOWNLOAD_ATTEMPTS:
+            print(f"::error::{what}, and no attempt is left to use refreshed lists.")
             return False
         # The image's package lists can name versions that the mirror has since removed. A failed list from another
         # source does not stop the refresh: the next download attempt shows whether the lists now work.

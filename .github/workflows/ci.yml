@@ -18,7 +18,8 @@ jobs:
   core-tests:
     name: Core tests (.NET)
     runs-on: ubuntu-24.04
-    # The profiler install below can take 12 minutes on a cache miss with a slow mirror.
+    # The profiler install below can take 12 minutes on a cache miss with a slow mirror. The other long steps have
+    # their own limits.
     timeout-minutes: 18
     env:
       # The DSP instruction profiler. The cache key hashes this list, so a change here refills the cache.
@@ -34,7 +35,9 @@ jobs:
           global-json-file: .net-tests/global.json
           cache: true
           cache-dependency-path: .net-tests/**/packages.lock.json
+      # Step limits keep the job's longer limit for the profiler install: this step took at most 100 s in 40 runs.
       - name: Compile and analyze Core and run the .NET tests
+        timeout-minutes: 5
         run: python3 .net-tests/run_checks.py --clean
       - name: Test the profiler installer
         run: python3 .github/scripts/test_install_apt_packages.py
@@ -66,7 +69,9 @@ jobs:
         with:
           path: ${{ env.DSP_PROFILER_ARCHIVES }}
           key: ${{ steps.profiler-key.outputs.key }}
+      # At most 86 s in the same 40 runs.
       - name: Check DSP instruction regressions
+        timeout-minutes: 5
         env:
           BASE_REVISION: ${{ github.event.pull_request.base.sha || github.event.before }}
         run: |
