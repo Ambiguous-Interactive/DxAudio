@@ -177,8 +177,9 @@ button, a workflow dispatch, or an empty commit. This includes a failure that lo
 a flake is a defect with a cause. Follow [When a check fails](./skills/ship-changes/SKILL.md#when-a-check-fails).
 
 Install apt packages in CI only through `.github/scripts/install_apt_packages.py`. apt's timeout ends a silent
-connection but not a slow one, and a slow Ubuntu mirror once held Core tests until the job limit (#242). The script
-installs cached archives and limits each network step.
+connection but not a slow one, and apt does not leave a slow mirror, so a slow Ubuntu mirror once held Core tests until
+the job limit (#242). The script installs cached archives and limits each network step. On a cache miss, curl
+downloads each archive that apt names, moves to the next mirror when a transfer stays slow, and checks the SHA-256.
 
 ### Credentials
 

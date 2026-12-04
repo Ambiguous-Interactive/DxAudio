@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import contextlib
+import hashlib
+import http.server
 import io
 import os
 import re
@@ -10,32 +12,84 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 import unittest
+from dataclasses import dataclass, replace
 from pathlib import Path
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, ClassVar
 from unittest import mock
+from urllib.parse import quote, unquote
 
 import install_apt_packages as apt
-from install_apt_packages import Limits, Result
+from install_apt_packages import Archive, Limits, Result
 
 if TYPE_CHECKING:
     from collections.abc import Sequence
 
 PACKAGES = ("mono-runtime", "valgrind")
-LIMITS = Limits(install=60.0, network=120.0)
-DOWNLOADED = ("libmono_6.8_all.deb", "valgrind_3.22_amd64.deb")
+LIMITS = Limits(install=60.0, network=120.0, download=300.0)
 WORKFLOW = Path(__file__).resolve().parents[1] / "workflows" / "ci.yml"
+FIRST = "http://first.example/ubuntu"
+SECOND = "https://second.example/ubuntu"
+THIRD = "https://third.example/ubuntu"
 
 
-def step_of(command: Sequence[str]) -> str:
-    if command[0] == "rm":
-        return "tidy"
-    if list(command[:2]) == ["apt-get", "update"]:
-        return "update"
-    if "--download-only" in command:
-        return "download"
-    return "install"
+def everywhere(behaviour: str) -> dict[str, str]:
+    """The same behaviour for every mirror."""
+    return dict.fromkeys((FIRST, SECOND, THIRD), behaviour)
+
+
+# The runner's mirror file, out of order: apt and this installer sort it by priority.
+MIRROR_FILE = f"{SECOND}/\tpriority:2\n# a comment\n\n{FIRST}/\tpriority:1\nftp://old.example/\n{THIRD}/\tpriority:3\n"
+
+
+@dataclass(frozen=True)
+class FakeArchive:
+    package: str
+    version: str
+    architecture: str
+    section: str
+    content: bytes
+    stale: bool = False
+
+    @property
+    def name(self) -> str:
+        """The name apt gives the archive in its cache: the epoch's colon is escaped."""
+        return f"{self.package}_{self.version.replace(':', '%3a')}_{self.architecture}.deb"
+
+    @property
+    def pool(self) -> str:
+        """The archive's path in the pool, which has no epoch."""
+        version = self.version.split(":", 1)[-1]
+        letter = self.package[0]
+        return f"pool/{self.section}/{letter}/{self.package}/{self.package}_{version}_{self.architecture}.deb"
+
+    def uri_line(self, mirror_file: Path) -> str:
+        md5 = hashlib.md5(self.content).hexdigest()  # noqa: S324 - apt prints MD5 here; the installer ignores it.
+        uri = f"mirror+file:{mirror_file}/{quote(self.pool, safe='/')}"
+        return f"'{uri}' {self.name} {len(self.content)} MD5Sum:{md5}"
+
+    def record(self) -> str:
+        return "\n".join(
+            [
+                f"Package: {self.package}",
+                f"Version: {self.version}",
+                f"Architecture: {self.architecture}",
+                "Description: test record",
+                " A continuation line: it has a colon.",
+                f"Filename: {self.pool}",
+                f"Size: {len(self.content)}",
+                f"MD5sum: {hashlib.md5(self.content).hexdigest()}",  # noqa: S324 - a record field.
+                f"SHA256: {hashlib.sha256(self.content).hexdigest()}",
+            ]
+        )
+
+
+MONO = FakeArchive(
+    "mono-runtime", "6.8.0.105+dfsg-3.6ubuntu2", "amd64", "universe", b"mono archive"
+)
+VALGRIND = FakeArchive("valgrind", "1:3.22.0-0ubuntu3", "amd64", "main", b"valgrind archive")
 
 
 def option(command: Sequence[str], name: str) -> str:
@@ -60,68 +114,131 @@ def shows_no_source(command: Sequence[str]) -> bool:
 
 
 class FakeSystem:
-    """Plays apt and dpkg against a cache folder, and records each command."""
+    """Plays apt, dpkg and the mirrors against a cache folder, and records each step.
+
+    A mirror behaves as `ok`, `slow`, `corrupt`, `short`, `down`, `stall` or `refused`. A stale archive is refused by
+    every mirror until the package lists are refreshed.
+    """
 
     def __init__(
         self,
+        mirror_file: Path,
         exits: dict[str, list[int]] | None = None,
         *,
+        mirrors: dict[str, str] | None = None,
+        archives: Sequence[FakeArchive] = (MONO, VALGRIND),
+        after_refresh: Sequence[FakeArchive] | None = None,
         installed: bool = False,
         install_works: bool = True,
+        plan_works: bool = True,
+        records_work: bool = True,
     ) -> None:
+        self.mirror_file = mirror_file
         self.exits = exits or {}
+        self.mirrors = mirrors or {}
+        self.archives = list(archives)
+        self.after_refresh = list(after_refresh) if after_refresh is not None else None
         self.installed = installed
         self.install_works = install_works
-        self.commands: list[list[str]] = []
-        self.limits: list[float] = []
+        self.plan_works = plan_works
+        self.records_work = records_work
+        self.refreshed = False
+        self.events: list[tuple[str, list[str], float]] = []
         self.offline: list[bool] = []
 
-    def run(self, command: Sequence[str], limit: float) -> Result:
-        self.commands.append(list(command))
-        self.limits.append(limit)
-        step = step_of(command)
+    def current(self) -> list[FakeArchive]:
+        return (
+            self.after_refresh
+            if self.refreshed and self.after_refresh is not None
+            else self.archives
+        )
+
+    def code(self, step: str) -> int:
         planned = self.exits.get(step, [])
-        code = planned.pop(0) if planned else 0
-        if step == "download":
-            # Like apt, leave a lock and a partial folder, and finish the archives only on success.
-            target = Path(option(command, "Dir::Cache::Archives"))
-            (target / "partial").mkdir(exist_ok=True)
-            (target / "lock").touch()
-            if code == 0:
-                for name in DOWNLOADED:
-                    (target / name).write_bytes(b"deb")
-        elif step == "tidy":
-            for path in map(Path, command[3:]):
-                if path.is_dir():
-                    shutil.rmtree(path)
-                elif path.exists():
-                    path.unlink()
-        elif step == "install":
+        return planned.pop(0) if planned else 0
+
+    def run(self, command: Sequence[str], limit: float) -> Result:
+        step = "update" if list(command[:2]) == ["apt-get", "update"] else "install"
+        self.events.append((step, list(command), limit))
+        code = self.code(step)
+        if step == "update":
+            self.refreshed = True
+        else:
             self.offline.append(shows_no_source(command))
             if code == 0 and self.install_works:
                 self.installed = True
         return Result(code, 1.0)
 
-    def states(self, packages: Sequence[str]) -> list[str]:
-        return ["installed" if self.installed else "not-installed" for _ in packages]
+    def output(self, command: Sequence[str]) -> str | None:
+        if command[0] == "dpkg-query":
+            state = "installed" if self.installed else "not-installed"
+            return "".join(f"{state}\n" for _ in command[3:])
+        if "--print-uris" in command:
+            self.events.append(("plan", list(command), 0.0))
+            if not self.plan_works:
+                return None
+            return "".join(f"{archive.uri_line(self.mirror_file)}\n" for archive in self.current())
+        assert list(command[:2]) == ["apt-cache", "show"], command
+        self.events.append(("records", list(command), 0.0))
+        wanted = set(command[2:])
+        shown = [a.record() for a in self.current() if f"{a.package}={a.version}" in wanted]
+        if not self.records_work:
+            shown = [re.sub(r"\nSHA256: .*", "", record) for record in shown]
+        return "\n\n".join(shown) + "\n"
+
+    def fetch(self, url: str, target: Path, limit: float) -> Result:
+        self.events.append(("fetch", [url, str(target)], limit))
+        mirror, _, pool = url.partition("/pool/")
+        archive = next(a for a in self.current() if a.pool == unquote(f"pool/{pool}"))
+        behaviour = (
+            "refused" if archive.stale and not self.refreshed else self.mirrors.get(mirror, "ok")
+        )
+        results = {
+            "ok": (0, archive.content, 1.0),
+            "corrupt": (0, archive.content.upper(), 1.0),
+            "short": (0, archive.content[:3], 1.0),
+            "slow": (apt.CURL_TOO_SLOW, b"some", 15.0),
+            "refused": (apt.CURL_HTTP_ERROR, None, 0.5),
+            "down": (7, None, 10.0),
+            "stall": (124, b"some", 5.0),
+        }
+        code, content, seconds = results[behaviour]
+        if content is not None:
+            target.write_bytes(content)
+        return Result(code, seconds)
 
     def steps(self) -> list[str]:
-        return [step_of(command) for command in self.commands]
+        return [step for step, _, _ in self.events if step != "records"]
 
     def command(self, step: str, index: int = 0) -> list[str]:
-        return [command for command in self.commands if step_of(command) == step][index]
+        return [command for kind, command, _ in self.events if kind == step][index]
+
+    def fetched(self) -> list[tuple[str, str]]:
+        """The mirror and archive file of each download, in order."""
+        found: list[tuple[str, str]] = []
+        for kind, command, _ in self.events:
+            if kind == "fetch":
+                mirror, _, pool = command[0].partition("/pool/")
+                found.append((mirror, unquote(pool).rsplit("/", 1)[1]))
+        return found
+
+    def limits(self, step: str) -> list[float]:
+        return [limit for kind, _, limit in self.events if kind == step]
 
 
 class InstallTests(unittest.TestCase):
     def setUp(self) -> None:
         directory = tempfile.TemporaryDirectory()
         self.addCleanup(directory.cleanup)
-        self.cache = Path(directory.name) / "cache"
+        self.folder = Path(directory.name)
+        self.cache = self.folder / "cache"
+        self.mirror_file = self.folder / "apt-mirrors.txt"
+        self.mirror_file.write_text(MIRROR_FILE, encoding="utf-8")
 
-    def install(self, system: FakeSystem) -> tuple[int, str]:
+    def install(self, system: FakeSystem, limits: Limits = LIMITS) -> tuple[int, str]:
         output = io.StringIO()
         with contextlib.redirect_stdout(output):
-            code = apt.install(PACKAGES, self.cache, system, LIMITS)
+            code = apt.install(PACKAGES, self.cache, system, limits)
         return code, output.getvalue()
 
     def fill_cache(self, packages: str) -> list[Path]:
@@ -134,14 +251,19 @@ class InstallTests(unittest.TestCase):
     def cache_files(self) -> list[str]:
         return sorted(path.name for path in self.cache.iterdir())
 
+    def assert_downloaded(self, *archives: FakeArchive) -> None:
+        assert self.cache_files() == sorted([*(a.name for a in archives), apt.MANIFEST])
+        for archive in archives:
+            assert (self.cache / archive.name).read_bytes() == archive.content
+
     def test_installed_packages_need_no_step(self) -> None:
-        system = FakeSystem(installed=True)
+        system = FakeSystem(self.mirror_file, installed=True)
         code, _ = self.install(system)
         assert (code, system.steps()) == (0, [])
 
     def test_a_cache_hit_installs_the_archive_files_with_apt_and_no_source(self) -> None:
         cached = self.fill_cache("mono-runtime valgrind")
-        system = FakeSystem()
+        system = FakeSystem(self.mirror_file)
         code, output = self.install(system)
         assert (code, system.steps()) == (0, ["install"])
         command = system.command("install")
@@ -153,149 +275,274 @@ class InstallTests(unittest.TestCase):
 
     def test_a_cache_of_other_packages_is_replaced(self) -> None:
         self.fill_cache("mono-runtime")
-        system = FakeSystem()
+        system = FakeSystem(self.mirror_file)
         code, _ = self.install(system)
-        assert (code, system.steps()) == (0, ["download", "tidy", "install"])
-        assert self.cache_files() == sorted([*DOWNLOADED, apt.MANIFEST])
+        assert (code, system.steps()) == (0, ["plan", "fetch", "fetch", "install"])
+        self.assert_downloaded(MONO, VALGRIND)
 
     def test_a_failed_cached_install_downloads_again(self) -> None:
         self.fill_cache("mono-runtime valgrind")
-        system = FakeSystem({"install": [100]})
+        system = FakeSystem(self.mirror_file, {"install": [100]})
         code, output = self.install(system)
-        assert (code, system.steps()) == (0, ["install", "download", "tidy", "install"])
+        assert (code, system.steps()) == (0, ["install", "plan", "fetch", "fetch", "install"])
         assert "::warning::Installing the cached archives failed with exit code 100" in output
 
     def test_a_cached_install_that_stalls_stops(self) -> None:
         self.fill_cache("mono-runtime valgrind")
-        system = FakeSystem({"install": [124]})
+        system = FakeSystem(self.mirror_file, {"install": [124]})
         code, output = self.install(system)
         assert (code, system.steps()) == (1, ["install"])
         assert "::error::Installing the cached archives stopped at its 60 s limit" in output
 
     def test_an_install_that_leaves_a_package_out_fails(self) -> None:
-        system = FakeSystem(install_works=False)
+        system = FakeSystem(self.mirror_file, install_works=False)
         code, output = self.install(system)
         assert code == 1
         assert (
             "Installing the downloaded archives ended, but left a package not installed" in output
         )
 
-    def test_a_miss_downloads_into_the_cache_and_installs_from_it(self) -> None:
-        system = FakeSystem()
+    def test_a_miss_asks_apt_for_the_archives_and_downloads_each_once(self) -> None:
+        system = FakeSystem(self.mirror_file)
         code, output = self.install(system)
-        assert (code, system.steps()) == (0, ["download", "tidy", "install"])
-        download = system.command("download")
-        assert option(download, "Dir::Cache::Archives") == f"{self.cache}/"
-        assert option(download, "APT::Sandbox::User") == "root"
-        assert system.command("install")[-2:] == [str(self.cache / name) for name in DOWNLOADED]
+        assert (code, system.steps()) == (0, ["plan", "fetch", "fetch", "install"])
+        plan = system.command("plan")
+        assert "--print-uris" in plan
+        assert plan[-2:] == list(PACKAGES)
+        # apt plans into an empty folder of its own, so it names every archive that the cache does not hold.
+        assert option(plan, "Dir::Cache::Archives") != f"{self.cache}/"
+        assert option(plan, "Debug::NoLocking") == "1"
+        records = system.command("records")
+        assert records[2:] == [
+            "mono-runtime=6.8.0.105+dfsg-3.6ubuntu2",
+            "valgrind=1:3.22.0-0ubuntu3",
+        ]
+        # The first mirror by priority, though the mirror file lists it second.
+        assert system.fetched() == [
+            (FIRST, "mono-runtime_6.8.0.105+dfsg-3.6ubuntu2_amd64.deb"),
+            (FIRST, "valgrind_3.22.0-0ubuntu3_amd64.deb"),
+        ]
+        assert Path(system.command("fetch")[1]).parent == self.cache / apt.PARTIAL
+        assert system.command("install")[-2:] == [
+            str(self.cache / a.name) for a in (MONO, VALGRIND)
+        ]
         assert system.offline == [True]
-        assert self.cache_files() == sorted([*DOWNLOADED, apt.MANIFEST])
+        self.assert_downloaded(MONO, VALGRIND)
         manifest = (self.cache / apt.MANIFEST).read_text(encoding="utf-8")
         assert manifest == "mono-runtime valgrind\n"
+        assert f"Downloading 2 archives (0.0 MB) from {FIRST}, {SECOND}, {THIRD}." in output
         assert "from 2 downloaded archives, and cached them" in output
 
-    def test_a_timed_out_download_tries_again_without_a_refresh(self) -> None:
-        system = FakeSystem({"download": [124]})
+    def test_a_slow_mirror_is_left_for_the_next_one(self) -> None:
+        # The case apt cannot handle: the mirror answers, but too slowly to finish (#242).
+        system = FakeSystem(self.mirror_file, mirrors={FIRST: "slow"})
         code, output = self.install(system)
-        assert (code, system.steps()) == (0, ["download", "download", "tidy", "install"])
-        assert "::warning::Download attempt 1 of 3 stopped at its 120 s limit." in output
+        assert code == 0
+        # Once a mirror fails, the next archives go to the others first.
+        assert [mirror for mirror, _ in system.fetched()] == [FIRST, SECOND, SECOND]
+        assert f"from {FIRST}: too slow, or past its time limit; trying the next mirror." in output
+        self.assert_downloaded(MONO, VALGRIND)
 
-    def test_a_killed_download_counts_as_timed_out(self) -> None:
-        system = FakeSystem({"download": [-9, 137]})
-        code, _ = self.install(system)
-        assert (code, system.steps()) == (
-            0,
-            ["download", "download", "download", "tidy", "install"],
+    def test_a_download_that_does_not_match_apts_lists_goes_to_the_next_mirror(self) -> None:
+        cases = {
+            "corrupt": "its SHA-256 does not match apt's lists",
+            "short": "3 bytes, but apt's lists give 12",
+            "down": "curl failed with exit code 7",
+            "stall": "stopped at its 300 s limit",
+        }
+        for behaviour, message in cases.items():
+            with self.subTest(behaviour):
+                shutil.rmtree(self.cache, ignore_errors=True)
+                system = FakeSystem(self.mirror_file, mirrors={FIRST: behaviour})
+                code, output = self.install(system)
+                assert code == 0
+                assert [mirror for mirror, _ in system.fetched()] == [FIRST, SECOND, SECOND]
+                assert message in output
+                self.assert_downloaded(MONO, VALGRIND)
+
+    def test_mirrors_that_all_fail_stop_without_a_refresh(self) -> None:
+        system = FakeSystem(
+            self.mirror_file, mirrors={FIRST: "down", SECOND: "slow", THIRD: "corrupt"}
         )
-
-    def test_a_failed_download_refreshes_the_lists_once(self) -> None:
-        system = FakeSystem({"download": [100]})
         code, output = self.install(system)
-        assert (code, system.steps()) == (0, ["download", "update", "download", "tidy", "install"])
-        assert "refreshing the package lists" in output
+        assert (code, system.steps()) == (1, ["plan", "fetch", "fetch", "fetch"])
+        assert f"::error::No mirror gave {MONO.name}." in output
+        assert "::error::Could not download the archives for mono-runtime valgrind" in output
+        assert self.cache_files() == [], "no partial or unchecked archive may stay in the cache"
 
-    def test_a_failed_refresh_still_tries_the_download(self) -> None:
-        # Another source, such as packages.microsoft.com, can fail the refresh without harm to these packages.
-        system = FakeSystem({"download": [100], "update": [100]})
+    def test_archives_that_every_mirror_refuses_refresh_the_lists_once(self) -> None:
+        stale = replace(VALGRIND, stale=True)
+        system = FakeSystem(self.mirror_file, archives=(MONO, stale))
+        code, output = self.install(system)
+        assert code == 0
+        assert system.steps() == [
+            *["plan", "fetch", "fetch", "fetch", "fetch", "update"],
+            *["plan", "fetch", "install"],
+        ]
+        assert "Refreshing the package lists, then planning the download again." in output
+        self.assert_downloaded(MONO, stale)
+
+    def test_a_refresh_that_changes_versions_keeps_only_the_new_plan(self) -> None:
+        old = replace(MONO, version="6.8.0.105+dfsg-3.6ubuntu1")
+        stale = replace(VALGRIND, stale=True)
+        system = FakeSystem(self.mirror_file, archives=(old, stale), after_refresh=(MONO, VALGRIND))
         code, _ = self.install(system)
-        assert (code, system.steps()) == (0, ["download", "update", "download", "tidy", "install"])
+        assert code == 0
+        self.assert_downloaded(MONO, VALGRIND)
 
-    def test_a_second_failure_after_a_refresh_stops(self) -> None:
-        system = FakeSystem({"download": [100, 100]})
+    def test_archives_still_refused_after_a_refresh_stop(self) -> None:
+        system = FakeSystem(self.mirror_file, mirrors=everywhere("refused"))
         code, output = self.install(system)
-        assert (code, system.steps()) == (1, ["download", "update", "download", "tidy"])
-        assert "failed with exit code 100 after 1 s, with refreshed package lists" in output
+        assert code == 1
+        assert system.steps() == ["plan", *["fetch"] * 3, "update", "plan", *["fetch"] * 3]
+        assert output.count(f"::error::No mirror gave {MONO.name}.") == 2
+
+    def test_a_failed_refresh_still_plans_again(self) -> None:
+        # Another source, such as packages.microsoft.com, can fail the refresh without harm to these packages.
+        stale = replace(VALGRIND, stale=True)
+        system = FakeSystem(self.mirror_file, {"update": [100]}, archives=(MONO, stale))
+        code, _ = self.install(system)
+        assert code == 0
+        assert system.steps()[-3:] == ["plan", "fetch", "install"]
 
     def test_a_refresh_that_stalls_stops(self) -> None:
-        system = FakeSystem({"download": [100], "update": [124]})
+        stale = replace(VALGRIND, stale=True)
+        system = FakeSystem(self.mirror_file, {"update": [124]}, archives=(MONO, stale))
         code, output = self.install(system)
-        assert (code, system.steps()) == (1, ["download", "update", "tidy"])
+        assert (code, system.steps()[-1]) == (1, "update")
         assert "::error::Refreshing the package lists stopped at its 120 s limit." in output
 
-    def test_a_stalled_mirror_stops_after_every_attempt_and_tidies(self) -> None:
-        system = FakeSystem({"download": [124, 124, 124]})
-        code, output = self.install(system)
-        assert (code, system.steps()) == (1, ["download", "download", "download", "tidy"])
-        assert "::error::The download did not finish in 3 attempts." in output
-        assert "::error::Could not download the archives for mono-runtime valgrind" in output
-        assert self.cache_files() == [], "root-owned apt files must not stay in the cache"
+    def test_the_downloads_share_one_budget(self) -> None:
+        system = FakeSystem(self.mirror_file, mirrors=everywhere("slow"))
+        code, output = self.install(system, Limits(install=60.0, network=120.0, download=20.0))
+        assert code == 1
+        # Each download gets what is left of the budget: 20 s, then 5 s after a slow one used 15 s.
+        assert system.limits("fetch") == [20.0, 5.0]
+        assert "::error::The downloads used their 20 s budget." in output
 
-    def test_the_last_failed_attempt_does_not_refresh(self) -> None:
-        system = FakeSystem({"download": [124, 124, 100]})
+    def test_a_plan_that_fails_stops_before_any_download(self) -> None:
+        system = FakeSystem(self.mirror_file, plan_works=False)
         code, output = self.install(system)
-        assert (code, system.steps()) == (1, ["download", "download", "download", "tidy"])
-        assert "and no attempt is left to use refreshed lists" in output
+        assert (code, system.steps()) == (1, ["plan"])
+        assert "::error::apt could not name the archives that the packages need." in output
+
+    def test_an_archive_with_no_sha256_is_not_downloaded(self) -> None:
+        system = FakeSystem(self.mirror_file, records_work=False)
+        code, output = self.install(system)
+        assert (code, system.steps()) == (1, ["plan"])
+        assert "with no HTTP mirror or no SHA-256 to check it against" in output
 
     def test_a_folder_that_is_not_a_cache_is_left_alone(self) -> None:
         self.cache.mkdir()
         (self.cache / "notes.txt").write_text("keep", encoding="utf-8")
         (self.cache / "old_1_all.deb").write_bytes(b"deb")
-        system = FakeSystem()
+        system = FakeSystem(self.mirror_file)
         code, output = self.install(system)
         assert (code, system.steps()) == (1, [])
         assert "holds notes.txt, so it is not an archive cache" in output
         assert self.cache_files() == ["notes.txt", "old_1_all.deb"]
 
-    def test_archives_left_by_a_failed_download_are_replaced(self) -> None:
+    def test_archives_left_by_a_failed_run_are_replaced(self) -> None:
         self.cache.mkdir()
         (self.cache / "old_1_all.deb").write_bytes(b"deb")
-        system = FakeSystem()
+        (self.cache / apt.PARTIAL).mkdir()
+        system = FakeSystem(self.mirror_file)
         code, _ = self.install(system)
         assert code == 0
-        assert self.cache_files() == sorted([*DOWNLOADED, apt.MANIFEST])
+        self.assert_downloaded(MONO, VALGRIND)
 
     def test_each_step_has_its_limit(self) -> None:
         self.fill_cache("mono-runtime valgrind")
-        system = FakeSystem({"install": [100], "download": [100]})
+        stale = replace(VALGRIND, stale=True)
+        system = FakeSystem(self.mirror_file, {"install": [100]}, archives=(MONO, stale))
         self.install(system)
-        limits = dict(zip(system.steps(), system.limits, strict=True))
-        assert system.steps() == ["install", "download", "update", "download", "tidy", "install"]
-        assert limits == {
-            "install": LIMITS.install,
-            "download": LIMITS.network,
-            "update": LIMITS.network,
-            "tidy": apt.TIDY_SECONDS,
-        }
+        assert system.limits("install") == [LIMITS.install, LIMITS.install]
+        assert system.limits("update") == [LIMITS.network]
+        # Each download gets what is left of the run's download budget.
+        assert system.limits("fetch") == [300.0, 299.0, 298.5, 298.0, 297.5]
 
     def test_a_limit_that_would_turn_off_timeout_is_refused(self) -> None:
         # The install must not start: a regression here would run the real apt.
         never = mock.patch.object(apt, "install", side_effect=AssertionError("installed"))
-        for value in ("0", "-5", "nan", "inf"):
-            code: object = None
-            with never, contextlib.redirect_stderr(io.StringIO()):
-                try:
-                    apt.main(["--cache", str(self.cache), "--network-seconds", value, "sl"])
-                except SystemExit as stop:
-                    code = stop.code
-            assert code == 2, value
+        for name in ("--install-seconds", "--network-seconds", "--download-seconds"):
+            for value in ("0", "-5", "nan", "inf"):
+                code: object = None
+                with never, contextlib.redirect_stderr(io.StringIO()):
+                    try:
+                        apt.main(["--cache", str(self.cache), name, value, "sl"])
+                    except SystemExit as stop:
+                        code = stop.code
+                assert code == 2, (name, value)
 
-    def test_network_steps_limit_apt_and_tolerate_other_sources(self) -> None:
-        system = FakeSystem({"download": [100]})
+    def test_the_refresh_limits_apt_and_tolerates_other_sources(self) -> None:
+        stale = replace(VALGRIND, stale=True)
+        system = FakeSystem(self.mirror_file, archives=(MONO, stale))
         self.install(system)
-        for step in ("download", "update"):
-            assert "Acquire::http::Timeout=15" in system.command(step)
-            assert "Acquire::https::Timeout=15" in system.command(step)
-        assert "--error-on=any" not in system.command("update")
+        update = system.command("update")
+        assert "Acquire::http::Timeout=15" in update
+        assert "Acquire::https::Timeout=15" in update
+        assert "--error-on=any" not in update
+
+
+class PlanTests(unittest.TestCase):
+    def test_the_mirror_list_follows_priority(self) -> None:
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / "apt-mirrors.txt"
+            path.write_text(f"https://none.example/\n{MIRROR_FILE}", encoding="utf-8")
+            assert apt.mirror_list(f"mirror+file:{path}") == [
+                FIRST,
+                SECOND,
+                THIRD,
+                "https://none.example",
+            ]
+            output = io.StringIO()
+            with contextlib.redirect_stdout(output):
+                assert apt.mirror_list(f"mirror+file:{path}.missing") == []
+            assert "::warning::Cannot read the mirror list" in output.getvalue()
+        assert apt.mirror_list("http://deb.debian.org/debian") == ["http://deb.debian.org/debian"]
+        assert apt.mirror_list("cdrom:[Ubuntu]") == []
+
+    def test_the_plan_reads_what_apt_prints(self) -> None:
+        # In the format of apt 2.6: `install --print-uris` and `apt-cache show`, for a source behind a mirror file.
+        uri = (
+            "'mirror+file:/etc/apt/apt-mirrors.txt/pool/main/c/ca-certificates/"
+            "ca-certificates_20230311%2bdeb12u1_all.deb' ca-certificates_20230311+deb12u1_all.deb 155260 "
+            "MD5Sum:3c1f8ba1b2a0f0b2f3e5d7a1c9b8e7f6\n"
+        )
+        record = (
+            "Package: ca-certificates\nVersion: 20230311+deb12u1\nArchitecture: all\n"
+            "Filename: pool/main/c/ca-certificates/ca-certificates_20230311+deb12u1_all.deb\n"
+            "Size: 155260\n"
+            "SHA256: 0d5f444f594e48c1e16a41d8fc628a09b24c658916a1274025c2330f2a802bed\n\n"
+        )
+        answers = {"--print-uris": uri, "show": record}
+        queries: list[list[str]] = []
+
+        class Apt:
+            def run(self, command: Sequence[str], limit: float) -> Result:
+                del limit
+                raise AssertionError(command)
+
+            def output(self, command: Sequence[str]) -> str | None:
+                queries.append(list(command))
+                return next(text for key, text in answers.items() if key in command)
+
+            def fetch(self, url: str, target: Path, limit: float) -> Result:
+                del target, limit
+                raise AssertionError(url)
+
+        with mock.patch.object(apt, "mirror_list", return_value=[FIRST, SECOND]):
+            archives = apt.plan(["ca-certificates"], Apt())
+        assert queries[1] == ["apt-cache", "show", "ca-certificates=20230311+deb12u1"]
+        assert archives == [
+            Archive(
+                name="ca-certificates_20230311+deb12u1_all.deb",
+                pool="pool/main/c/ca-certificates/ca-certificates_20230311%2bdeb12u1_all.deb",
+                size=155260,
+                sha256="0d5f444f594e48c1e16a41d8fc628a09b24c658916a1274025c2330f2a802bed",
+                mirrors=(FIRST, SECOND),
+            )
+        ]
 
 
 def core_tests_job() -> tuple[str, list[str]]:
@@ -334,6 +581,19 @@ class WorkflowTests(unittest.TestCase):
         install = next(step for step in steps if "id: profiler-install" in step)
         assert 'if [[ -f "$archives/packages.txt" ]]; then' in install
 
+    def test_a_new_runner_image_can_reuse_the_last_archives(self) -> None:
+        # The image version changes every week. Archives that no longer fit fail the offline install, which downloads.
+        _, steps = core_tests_job()
+        key = next(step for step in steps if "id: profiler-key" in step)
+        assert 'echo "key=$prefix${ImageVersion:-unknown}" >> "$GITHUB_OUTPUT"' in key
+        prefix = next(
+            line.strip() for line in key.splitlines() if line.strip().startswith("prefix=")
+        )
+        assert "ImageOS" in prefix
+        assert "ImageVersion" not in prefix
+        restore = next(step for step in steps if "id: profiler-cache" in step)
+        assert "restore-keys: ${{ steps.profiler-key.outputs.prefix }}" in restore
+
     def test_a_slow_cache_service_cannot_fail_the_job(self) -> None:
         # A cache only saves time, so its steps give up as a miss or a warning inside their step limits.
         _, steps = core_tests_job()
@@ -356,8 +616,8 @@ class WorkflowTests(unittest.TestCase):
 class HostTests(unittest.TestCase):
     def test_the_command_line_adds_sudo_only_when_needed(self) -> None:
         tail = ["timeout", "--kill-after=5", "75", "apt-get", "update"]
-        assert apt.bounded(["apt-get", "update"], 75.0, root=False, grace=5.0) == ["sudo", *tail]
-        assert apt.bounded(["apt-get", "update"], 75.0, root=True, grace=5.0) == tail
+        assert apt.bounded(["apt-get", "update"], 75.0, sudo=True, grace=5.0) == ["sudo", *tail]
+        assert apt.bounded(["apt-get", "update"], 75.0, sudo=False, grace=5.0) == tail
 
     def run_as_root(self, script: str) -> Result:
         with mock.patch("os.geteuid", return_value=0):
@@ -379,6 +639,136 @@ class HostTests(unittest.TestCase):
         result = self.run_as_root("setsid sh -c 'sleep 4' & sleep 30")
         assert result.timed_out, f"exit code {result.returncode}"
         assert time.monotonic() - start < 3.5
+
+    def test_a_query_that_hangs_gives_nothing(self) -> None:
+        start = time.monotonic()
+        output = io.StringIO()
+        with mock.patch.object(apt, "QUERY_SECONDS", 0.5), contextlib.redirect_stdout(output):
+            assert apt.Host().output(["sleep", "5"]) is None
+        assert time.monotonic() - start < 3.0
+        assert "::warning::sleep stopped at its 0.5 s limit." in output.getvalue()
+
+
+class Mirror(http.server.ThreadingHTTPServer):
+    """A local archive mirror that serves its files fast, a byte at a time, or not at all."""
+
+    daemon_threads = True
+
+    def __init__(self, files: dict[str, bytes], mode: str) -> None:
+        super().__init__(("127.0.0.1", 0), MirrorHandler)
+        self.files = files
+        self.mode = mode
+        self.requests: list[str] = []
+        threading.Thread(target=self.serve_forever, daemon=True).start()
+
+    @property
+    def url(self) -> str:
+        return f"http://127.0.0.1:{self.server_address[1]}/ubuntu"
+
+
+class MirrorHandler(http.server.BaseHTTPRequestHandler):
+    def do_GET(self) -> None:
+        mirror = self.server
+        assert isinstance(mirror, Mirror)
+        mirror.requests.append(self.path)
+        content = mirror.files.get(unquote(self.path.removeprefix("/ubuntu/")))
+        if content is None or mirror.mode == "refuse":
+            self.send_error(404)
+            return
+        self.send_response(200)
+        self.send_header("Content-Length", str(len(content)))
+        self.end_headers()
+        with contextlib.suppress(BrokenPipeError, ConnectionResetError):
+            if mirror.mode == "fast":
+                self.wfile.write(content)
+                return
+            for index in range(len(content)):
+                self.wfile.write(content[index : index + 1])
+                self.wfile.flush()
+                time.sleep(0.25)
+
+    def log_message(self, format: str, *args: object) -> None:  # noqa: A002 - the base class names it.
+        del format, args
+
+
+@unittest.skipUnless(sys.platform == "linux" and shutil.which("curl"), "needs curl on Linux")
+class MirrorTests(unittest.TestCase):
+    """The real curl against local mirrors: one that trickles, as in #242, and one that is fast."""
+
+    ARCHIVES: ClassVar[dict[str, bytes]] = {
+        "pool/main/a/a/a_1_all.deb": b"a" * 40_000,
+        "pool/main/b/b/b_1+x_all.deb": b"b" * 40_000,
+    }
+
+    def setUp(self) -> None:
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        self.cache = Path(directory.name) / "cache"
+        (self.cache / apt.PARTIAL).mkdir(parents=True)
+
+    def mirror(self, mode: str) -> Mirror:
+        server = Mirror(self.ARCHIVES, mode)
+        self.addCleanup(server.server_close)
+        self.addCleanup(server.shutdown)
+        return server
+
+    def archives(self, *mirrors: Mirror) -> list[Archive]:
+        return [
+            Archive(
+                name=pool.rsplit("/", 1)[1],
+                pool=quote(pool, safe="/"),
+                size=len(content),
+                sha256=hashlib.sha256(content).hexdigest(),
+                mirrors=tuple(mirror.url for mirror in mirrors),
+            )
+            for pool, content in self.ARCHIVES.items()
+        ]
+
+    def fetch_all(
+        self, archives: list[Archive], host: apt.Host, budget: float
+    ) -> tuple[str, float]:
+        start = time.monotonic()
+        with contextlib.redirect_stdout(io.StringIO()):
+            outcome, _ = apt.fetch_all(archives, self.cache, host, budget)
+        return outcome, time.monotonic() - start
+
+    def test_curl_leaves_a_mirror_that_stays_slow(self) -> None:
+        slow = self.mirror("trickle")
+        host = apt.Host(grace=1.0, min_rate=10_000, slow_seconds=1.0)
+        target = self.cache / apt.PARTIAL / "a.deb"
+        result = host.fetch(f"{slow.url}/pool/main/a/a/a_1_all.deb", target, 20.0)
+        assert result.returncode == apt.CURL_TOO_SLOW, result
+        assert result.seconds < 5.0
+
+    def test_a_refusing_mirror_gives_the_http_error(self) -> None:
+        refusing = self.mirror("refuse")
+        target = self.cache / apt.PARTIAL / "a.deb"
+        result = apt.Host(grace=1.0).fetch(
+            f"{refusing.url}/pool/main/a/a/a_1_all.deb", target, 10.0
+        )
+        assert result.returncode == apt.CURL_HTTP_ERROR, result
+
+    def test_a_slow_mirror_gives_way_to_a_fast_one(self) -> None:
+        slow, fast = self.mirror("trickle"), self.mirror("fast")
+        host = apt.Host(grace=1.0, min_rate=10_000, slow_seconds=1.0)
+        outcome, elapsed = self.fetch_all(self.archives(slow, fast), host, 20.0)
+        assert outcome == "done"
+        assert elapsed < 8.0
+        for pool, content in self.ARCHIVES.items():
+            assert (self.cache / pool.rsplit("/", 1)[1]).read_bytes() == content
+        # After the first archive, the slow mirror is tried last, so it is not tried again.
+        assert len(slow.requests) == 1
+        assert len(fast.requests) == 2
+
+    def test_without_a_speed_limit_the_slow_mirror_uses_the_whole_budget(self) -> None:
+        # The control: like apt, curl with no speed limit waits on the slow mirror, which never gives way.
+        slow, fast = self.mirror("trickle"), self.mirror("fast")
+        host = apt.Host(grace=1.0, min_rate=1, slow_seconds=1.0)
+        outcome, elapsed = self.fetch_all(self.archives(slow, fast), host, 3.0)
+        assert outcome == "failed"
+        assert elapsed >= 3.0
+        assert len(slow.requests) == 1
+        assert not any(self.cache.glob("*.deb"))
 
 
 def build_package(folder: Path, name: str, pre_depends: str | None = None) -> Path:
