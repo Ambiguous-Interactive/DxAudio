@@ -299,15 +299,18 @@ class WorkflowTests(unittest.TestCase):
         assert apt.Limits().worst_case() + 20 <= step_seconds
         assert int(job.group(1)) >= int(step.group(1)) + 5, "the other steps need time too"
 
-    def test_the_other_long_steps_have_their_own_limits(self) -> None:
+    def test_every_core_test_step_has_its_own_limit(self) -> None:
+        # The job limit covers a slow cache miss, so it must not be what stops a hung step elsewhere.
         workflow = WORKFLOW.read_text(encoding="utf-8")
-        for name in (
-            "Compile and analyze Core and run the .NET tests",
-            "Check DSP instruction regressions",
-        ):
-            limit = re.search(rf"- name: {re.escape(name)}\n\s+timeout-minutes: (\d+)", workflow)
-            assert limit is not None, name
-            assert int(limit.group(1)) <= 5, name
+        job = re.search(r"\n  core-tests:\n((?:    .*\n|\s*\n)*)", workflow)
+        assert job is not None
+        body = job.group(1).split("\n    steps:\n", 1)[1]
+        steps = ("\n" + body).split("\n      - ")[1:]
+        assert len(steps) >= 9
+        for step in steps:
+            limit = re.search(r"\n        timeout-minutes: (\d+)\n", "\n" + step.strip("\n") + "\n")
+            assert limit is not None, step.splitlines()[0]
+            assert int(limit.group(1)) <= 12, step.splitlines()[0]
 
 
 @unittest.skipUnless(sys.platform == "linux", "runs commands on Linux")

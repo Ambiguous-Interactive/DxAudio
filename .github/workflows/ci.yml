@@ -18,34 +18,39 @@ jobs:
   core-tests:
     name: Core tests (.NET)
     runs-on: ubuntu-24.04
-    # The profiler install below can take 12 minutes on a cache miss with a slow mirror. The other long steps have
-    # their own limits.
+    # The profiler install below can take 12 minutes on a cache miss with a slow mirror. Every step also has its own
+    # limit, so the longer job limit does not let another step hang longer (a test checks this).
     timeout-minutes: 18
     env:
       # The DSP instruction profiler. The cache key hashes this list, so a change here refills the cache.
       DSP_PROFILER_PACKAGES: mono-runtime libmono-system-core4.0-cil valgrind
       DSP_PROFILER_ARCHIVES: ~/dsp-profiler-archives
     steps:
+      # The short steps took at most 14 s in the last 20 green runs.
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        timeout-minutes: 3
         with:
           persist-credentials: false
           fetch-depth: 2
       - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
+        timeout-minutes: 3
         with:
           global-json-file: .net-tests/global.json
           cache: true
           cache-dependency-path: .net-tests/**/packages.lock.json
-      # Step limits keep the job's longer limit for the profiler install: this step took at most 100 s in 40 runs.
+      # At most 100 s in the last 40 green runs.
       - name: Compile and analyze Core and run the .NET tests
         timeout-minutes: 5
         run: python3 .net-tests/run_checks.py --clean
       - name: Test the profiler installer
+        timeout-minutes: 2
         run: python3 .github/scripts/test_install_apt_packages.py
       # A mirror stall once held this job until its limit (#242), so the profiler installs from cached archives
       # with no package source, and only a cache miss downloads, with a limit on each step. The key names the
       # installer too, so a change to it refills the cache.
       - name: Name the profiler archive cache
         id: profiler-key
+        timeout-minutes: 1
         run: |
           packages="$(printf '%s' "$DSP_PROFILER_PACKAGES" | sha256sum | cut -c1-16)"
           installer="$(sha256sum .github/scripts/install_apt_packages.py | cut -c1-16)"
@@ -53,6 +58,7 @@ jobs:
           echo "key=dsp-profiler-$image-$packages-$installer" >> "$GITHUB_OUTPUT"
       - name: Restore the profiler archives
         id: profiler-cache
+        timeout-minutes: 3
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ${{ env.DSP_PROFILER_ARCHIVES }}
@@ -65,11 +71,12 @@ jobs:
           python3 .github/scripts/install_apt_packages.py --cache "$DSP_PROFILER_ARCHIVES" "${packages[@]}"
       - name: Save the profiler archives
         if: ${{ steps.profiler-cache.outputs.cache-hit != 'true' }}
+        timeout-minutes: 3
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ${{ env.DSP_PROFILER_ARCHIVES }}
           key: ${{ steps.profiler-key.outputs.key }}
-      # At most 86 s in the same 40 runs.
+      # At most 86 s in the last 40 green runs.
       - name: Check DSP instruction regressions
         timeout-minutes: 5
         env:
