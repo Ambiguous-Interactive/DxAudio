@@ -33,6 +33,8 @@ LIMITS = Limits(install=60.0, network=120.0, download=300.0)
 WORKFLOW = Path(__file__).resolve().parents[1] / "workflows" / "ci.yml"
 # The profiler's archives on ubuntu-24.04, from run 47280805717.
 PROFILER_BYTES = 29.5e6
+# The runner's own architecture: apt shows its record, or an `all` record, for a name with no architecture.
+NATIVE = "amd64"
 FIRST = "http://first.example/ubuntu"
 SECOND = "https://second.example/ubuntu"
 THIRD = "https://third.example/ubuntu"
@@ -93,6 +95,9 @@ MONO = FakeArchive(
     "mono-runtime", "6.8.0.105+dfsg-3.6ubuntu2", "amd64", "universe", b"mono archive"
 )
 VALGRIND = FakeArchive("valgrind", "1:3.22.0-0ubuntu3", "amd64", "main", b"valgrind archive")
+# One version of a multiarch library for two architectures: the same pool folder, other files.
+LIBC = FakeArchive("libc6", "2.39-0ubuntu8", "amd64", "main", b"libc6 amd64 archive")
+LIBC_I386 = replace(LIBC, architecture="i386", content=b"libc6 i386 archive")
 
 
 def option(command: Sequence[str], name: str) -> str:
@@ -121,7 +126,8 @@ class FakeSystem:
 
     A mirror, or a package on every mirror, behaves as `ok`, `slow`, `crawl`, `corrupt`, `short`, `down`, `stall` or
     `refused`. A stale archive is refused by every mirror until the package lists are refreshed. `clock` adds up the
-    seconds that each step reports, and a query counts as its whole limit.
+    seconds that each step reports, and a query counts as its whole limit. A command that works ends by its limit;
+    only one that a timeout stops can run on into its kill grace.
     """
 
     def __init__(
@@ -135,6 +141,7 @@ class FakeSystem:
         installed: bool = False,
         install_works: bool = True,
         plan_works: bool = True,
+        missing_until_refresh: bool = False,
         records_work: bool = True,
         durations: dict[str, float] | None = None,
         status: Path | None = None,
@@ -147,6 +154,7 @@ class FakeSystem:
         self.installed = installed
         self.install_works = install_works
         self.plan_works = plan_works
+        self.missing_until_refresh = missing_until_refresh
         self.records_work = records_work
         self.durations = durations or {}
         self.status = status
@@ -197,13 +205,19 @@ class FakeSystem:
                 word.split("=", 1)[1] for word in command if word.startswith("Dir::State::status=")
             ]
             self.planned_status += [Path(path).read_text(encoding="utf-8") for path in status]
-            if not self.plan_works:
+            # apt cannot plan a package that the image's lists do not name.
+            if not self.plan_works or (self.missing_until_refresh and not self.refreshed):
                 return None
             return "".join(f"{archive.uri_line(self.mirror_file)}\n" for archive in self.current())
         assert list(command[:2]) == ["apt-cache", "show"], command
         self.events.append(("records", list(command), 0.0))
         wanted = set(command[2:])
-        shown = [a.record() for a in self.current() if f"{a.package}={a.version}" in wanted]
+        shown = [
+            a.record()
+            for a in self.current()
+            if f"{a.package}:{a.architecture}={a.version}" in wanted
+            or (a.architecture in ("all", NATIVE) and f"{a.package}={a.version}" in wanted)
+        ]
         if not self.records_work:
             shown = [re.sub(r"\nSHA256: .*", "", record) for record in shown]
         return "\n\n".join(shown) + "\n"
@@ -217,14 +231,15 @@ class FakeSystem:
         behaviour = "refused" if archive.stale and not self.refreshed else by_package
         results = {
             "ok": (0, archive.content, 1.0),
-            # A transfer that ends as its kill grace ends: the longest that a download can take.
-            "crawl": (0, archive.content, limit + apt.KILL_GRACE),
+            # A transfer that ends as its limit ends: the longest that a download that works can take.
+            "crawl": (0, archive.content, limit),
             "corrupt": (0, archive.content.upper(), 1.0),
             "short": (0, archive.content[:3], 1.0),
             "slow": (apt.CURL_TOO_SLOW, b"some", 15.0),
             "refused": (apt.CURL_HTTP_ERROR, None, 0.5),
             "down": (7, None, 10.0),
-            "stall": (124, b"some", 5.0),
+            # curl ends a slow transfer itself, so only a curl that hangs meets the outer timeout, at its limit.
+            "stall": (124, b"some", limit),
         }
         code, content, seconds = results[behaviour]
         if content is not None:
@@ -271,12 +286,17 @@ class InstallTests(unittest.TestCase):
             code = apt.install(PACKAGES, self.cache, system, limits)
         return code, output.getvalue()
 
-    def fill_cache(self, packages: str) -> list[Path]:
+    def fill_cache(
+        self,
+        packages: str = "mono-runtime valgrind",
+        archives: Sequence[FakeArchive] = (MONO, VALGRIND),
+    ) -> list[Path]:
+        """A cache that an earlier run saved, with the archives that the plan names."""
         self.cache.mkdir()
-        for name in ("b_2_all.deb", "a_1_amd64.deb"):
-            (self.cache / name).write_bytes(b"deb")
+        for archive in archives:
+            (self.cache / archive.name).write_bytes(archive.content)
         (self.cache / apt.MANIFEST).write_text(f"{packages}\n", encoding="utf-8")
-        return [self.cache / "a_1_amd64.deb", self.cache / "b_2_all.deb"]
+        return sorted(self.cache / archive.name for archive in archives)
 
     def cache_files(self) -> list[str]:
         return sorted(path.name for path in self.cache.iterdir())
@@ -292,36 +312,43 @@ class InstallTests(unittest.TestCase):
         assert (code, system.steps()) == (0, [])
 
     def test_a_cache_hit_installs_the_archive_files_with_apt_and_no_source(self) -> None:
-        cached = self.fill_cache("mono-runtime valgrind")
+        cached = self.fill_cache()
+        (self.cache / "old_1_all.deb").write_bytes(b"deb")
         system = FakeSystem(self.mirror_file)
         code, output = self.install(system)
-        assert (code, system.steps()) == (0, ["install"])
+        assert (code, system.steps()) == (0, ["plan", "install"])
         command = system.command("install")
         # One `dpkg --install` cannot install mono-gac, which pre-depends on mono-runtime-common.
         assert command[: len(apt.APT_INSTALL)] == list(apt.APT_INSTALL)
+        # Only the archives that the plan names: the image's lists, not the cache, choose the versions.
         assert command[-2:] == [str(path) for path in cached]
+        assert str(self.cache / "old_1_all.deb") not in command
         assert system.offline == [True]
         assert "with no network" in output
 
     def test_a_cache_of_other_packages_is_replaced(self) -> None:
-        self.fill_cache("mono-runtime")
+        self.fill_cache(
+            "mono-runtime", [replace(MONO, version="1"), replace(VALGRIND, version="2")]
+        )
         system = FakeSystem(self.mirror_file)
         code, _ = self.install(system)
         assert (code, system.steps()) == (0, ["plan", "fetch", "fetch", "install"])
         self.assert_downloaded(MONO, VALGRIND)
 
-    def test_a_failed_cached_install_downloads_again(self) -> None:
-        self.fill_cache("mono-runtime valgrind")
+    def test_a_failed_cached_install_installs_again(self) -> None:
+        # The archives match apt's lists, so a download would give the same files. --fix-broken can repair the state.
+        self.fill_cache()
         system = FakeSystem(self.mirror_file, {"install": [100]})
         code, output = self.install(system)
-        assert (code, system.steps()) == (0, ["install", "plan", "fetch", "fetch", "install"])
+        assert (code, system.steps()) == (0, ["plan", "install", "install"])
         assert "::warning::Installing the cached archives failed with exit code 100" in output
+        assert "Downloading 0 of 2 archives" in output
 
     def test_a_cached_install_that_stalls_stops(self) -> None:
-        self.fill_cache("mono-runtime valgrind")
+        self.fill_cache()
         system = FakeSystem(self.mirror_file, {"install": [124]})
         code, output = self.install(system)
-        assert (code, system.steps()) == (1, ["install"])
+        assert (code, system.steps()) == (1, ["plan", "install"])
         assert "::error::Installing the cached archives stopped at its 60 s limit" in output
 
     def test_an_install_that_leaves_a_package_out_fails(self) -> None:
@@ -344,8 +371,8 @@ class InstallTests(unittest.TestCase):
         assert option(plan, "Debug::NoLocking") == "1"
         records = system.command("records")
         assert records[2:] == [
-            "mono-runtime=6.8.0.105+dfsg-3.6ubuntu2",
-            "valgrind=1:3.22.0-0ubuntu3",
+            "mono-runtime:amd64=6.8.0.105+dfsg-3.6ubuntu2",
+            "valgrind:amd64=1:3.22.0-0ubuntu3",
         ]
         # The first mirror by priority, though the mirror file lists it second.
         assert system.fetched() == [
@@ -373,6 +400,15 @@ class InstallTests(unittest.TestCase):
         assert f"from {FIRST}: too slow, or past its time limit; trying the next mirror." in output
         self.assert_downloaded(MONO, VALGRIND)
 
+    def test_a_refresh_starts_with_the_mirror_that_delivered(self) -> None:
+        # A mirror that refuses an archive stays where it is, so the mirror that delivered must move ahead of it.
+        stale = replace(VALGRIND, stale=True)
+        system = FakeSystem(self.mirror_file, mirrors={FIRST: "refused"}, archives=(MONO, stale))
+        code, _ = self.install(system)
+        assert code == 0
+        assert f"{SECOND}/\tpriority:1\n" in self.mirror_file.read_text(encoding="utf-8")
+        assert system.fetched()[-1] == (SECOND, "valgrind_3.22.0-0ubuntu3_amd64.deb")
+
     def test_a_refresh_starts_with_the_mirror_that_worked(self) -> None:
         # apt's refresh does not leave a slow mirror either, so it gets the order that this run learned.
         stale = replace(VALGRIND, stale=True)
@@ -390,30 +426,52 @@ class InstallTests(unittest.TestCase):
 
     def test_the_plan_reads_the_status_from_before_any_install(self) -> None:
         # A cached install that failed after it installed some packages must not shrink the plan, and then the cache.
-        self.fill_cache("mono-runtime valgrind")
+        self.fill_cache()
         system = FakeSystem(self.mirror_file, {"install": [100]}, status=self.status)
         code, _ = self.install(system)
         assert code == 0
         assert system.planned_status == ["before any install"]
 
     def test_restored_archives_that_match_the_lists_are_kept(self) -> None:
-        self.cache.mkdir()
-        (self.cache / MONO.name).write_bytes(MONO.content)
-        (self.cache / "old_1_all.deb").write_bytes(b"deb")
-        (self.cache / apt.MANIFEST).write_text("mono-runtime valgrind\n", encoding="utf-8")
-        system = FakeSystem(self.mirror_file, {"install": [100]})
+        self.fill_cache(archives=[MONO, replace(VALGRIND, version="1:3.21.0-0ubuntu1")])
+        system = FakeSystem(self.mirror_file)
         code, output = self.install(system)
         assert code == 0
         assert system.fetched() == [(FIRST, "valgrind_3.22.0-0ubuntu3_amd64.deb")]
         assert "Downloading 1 of 2 archives" in output
         self.assert_downloaded(MONO, VALGRIND)
 
-    def test_a_cached_install_that_leaves_a_package_out_downloads_again(self) -> None:
-        self.fill_cache("mono-runtime valgrind")
+    def test_a_cache_from_an_older_image_is_not_installed(self) -> None:
+        # The cache key's prefix restores the last image's archives. They must match this image's lists to install.
+        cases = {
+            "an older version": [
+                replace(MONO, version="6.8.0.105+dfsg-3.6ubuntu1"),
+                VALGRIND,
+            ],
+            "other bytes": [replace(MONO, content=b"mono archivf"), VALGRIND],
+            "an archive missing": [VALGRIND],
+        }
+        for case, archives in cases.items():
+            with self.subTest(case):
+                shutil.rmtree(self.cache, ignore_errors=True)
+                self.fill_cache(archives=archives)
+                system = FakeSystem(self.mirror_file)
+                code, output = self.install(system)
+                assert (code, system.steps()) == (0, ["plan", "fetch", "install"])
+                assert (
+                    f"has no archive that matches apt's lists for {MONO.name}; downloading."
+                    in output
+                )
+                assert system.command("install")[-2:] == [
+                    str(self.cache / a.name) for a in (MONO, VALGRIND)
+                ]
+                self.assert_downloaded(MONO, VALGRIND)
+
+    def test_a_cached_install_that_leaves_a_package_out_installs_again(self) -> None:
+        self.fill_cache()
         system = FakeSystem(self.mirror_file, install_works=False)
         code, output = self.install(system)
-        assert code == 1
-        assert system.steps()[:2] == ["install", "plan"]
+        assert (code, system.steps()) == (1, ["plan", "install", "install"])
         assert (
             "::warning::Installing the cached archives ended, but left a package not installed; downloading"
             in output
@@ -426,7 +484,6 @@ class InstallTests(unittest.TestCase):
             "corrupt": "its SHA-256 does not match apt's lists",
             "short": "3 bytes, but apt's lists give 12",
             "down": "curl failed with exit code 7",
-            "stall": "stopped at its 300 s limit",
         }
         for behaviour, message in cases.items():
             with self.subTest(behaviour):
@@ -498,17 +555,46 @@ class InstallTests(unittest.TestCase):
         assert system.limits("fetch") == [20.0, 5.0]
         assert "::error::The downloads used their 20 s budget." in output
 
-    def test_a_plan_that_fails_stops_before_any_download(self) -> None:
+    def test_a_download_that_stalls_uses_the_rest_of_the_budget(self) -> None:
+        system = FakeSystem(self.mirror_file, mirrors={FIRST: "stall"})
+        code, output = self.install(system)
+        assert (code, system.steps()) == (1, ["plan", "fetch"])
+        assert f"from {FIRST}: stopped at its 300 s limit" in output
+        assert "::error::The downloads used their 300 s budget." in output
+
+    def test_a_plan_that_fails_refreshes_the_lists_once(self) -> None:
         system = FakeSystem(self.mirror_file, plan_works=False)
         code, output = self.install(system)
-        assert (code, system.steps()) == (1, ["plan"])
-        assert "::error::apt could not name the archives that the packages need." in output
+        assert (code, system.steps()) == (1, ["plan", "update", "plan"])
+        assert (
+            output.count("::warning::apt could not name the archives that the packages need.") == 2
+        )
+        assert "::error::Could not download the archives for mono-runtime valgrind" in output
+
+    def test_a_package_that_only_new_lists_name_installs(self) -> None:
+        system = FakeSystem(self.mirror_file, missing_until_refresh=True)
+        code, _ = self.install(system)
+        assert (code, system.steps()) == (
+            0,
+            ["plan", "update", "plan", "fetch", "fetch", "install"],
+        )
+        self.assert_downloaded(MONO, VALGRIND)
 
     def test_an_archive_with_no_sha256_is_not_downloaded(self) -> None:
         system = FakeSystem(self.mirror_file, records_work=False)
         code, output = self.install(system)
-        assert (code, system.steps()) == (1, ["plan"])
+        assert (code, system.steps()) == (1, ["plan", "update", "plan"])
         assert "with no HTTP mirror or no SHA-256 to check it against" in output
+
+    def test_a_foreign_architecture_gets_its_own_sha256(self) -> None:
+        system = FakeSystem(self.mirror_file, archives=(LIBC, LIBC_I386))
+        code, _ = self.install(system)
+        assert code == 0
+        assert system.command("records")[2:] == [
+            "libc6:amd64=2.39-0ubuntu8",
+            "libc6:i386=2.39-0ubuntu8",
+        ]
+        self.assert_downloaded(LIBC, LIBC_I386)
 
     def test_a_folder_that_is_not_a_cache_is_left_alone(self) -> None:
         self.cache.mkdir()
@@ -516,7 +602,7 @@ class InstallTests(unittest.TestCase):
         (self.cache / "old_1_all.deb").write_bytes(b"deb")
         system = FakeSystem(self.mirror_file)
         code, output = self.install(system)
-        assert (code, system.steps()) == (1, [])
+        assert (code, system.steps()) == (1, ["plan"])
         assert "holds notes.txt, so it is not an archive cache" in output
         assert self.cache_files() == ["notes.txt", "old_1_all.deb"]
 
@@ -530,38 +616,53 @@ class InstallTests(unittest.TestCase):
         self.assert_downloaded(MONO, VALGRIND)
 
     def test_each_step_has_its_limit(self) -> None:
-        self.fill_cache("mono-runtime valgrind")
-        stale = replace(VALGRIND, stale=True)
-        system = FakeSystem(self.mirror_file, {"install": [100]}, archives=(MONO, stale))
+        self.fill_cache()
+        system = FakeSystem(self.mirror_file, {"install": [100]})
         self.install(system)
         assert system.limits("install") == [LIMITS.install, LIMITS.install]
+        shutil.rmtree(self.cache)
+        stale = replace(VALGRIND, stale=True)
+        system = FakeSystem(self.mirror_file, archives=(MONO, stale))
+        self.install(system)
         assert system.limits("update") == [LIMITS.network]
         # Each download gets what is left of the run's download budget.
         assert system.limits("fetch") == [300.0, 299.0, 298.5, 298.0, 297.5]
 
-    def test_the_longest_run_stays_within_the_worst_case(self) -> None:
-        # Every step runs to its limit and its kill grace: the failed cached install, a slow mirror, every mirror
-        # refusing a stale archive, the mirror file rewrite, the refresh, a last download that uses the rest of the
-        # budget, and the last install. Each query counts as its whole limit.
-        self.fill_cache("mono-runtime valgrind")
+    def test_the_longest_runs_stay_within_the_worst_case(self) -> None:
+        # Each step runs to its limit; a mirror file rewrite that a timeout stops runs on into its kill grace and then
+        # goes on. Each query counts as its whole limit.
         grace = apt.KILL_GRACE
-        system = FakeSystem(
+        # A miss: a slow mirror, every mirror refusing a stale archive, the mirror file rewrite, the refresh, a last
+        # download that uses the rest of the budget, and the last install.
+        miss = FakeSystem(
             self.mirror_file,
-            {"install": [100]},
+            {"prefer": [124]},
             mirrors={FIRST: "slow", "valgrind": "crawl"},
             archives=(MONO, replace(VALGRIND, stale=True)),
             durations={
-                "install": LIMITS.install + grace,
-                "update": LIMITS.network + grace,
+                "install": LIMITS.install,
+                "update": LIMITS.network,
                 "prefer": apt.QUERY_SECONDS + grace,
             },
         )
-        code, _ = self.install(system)
+        code, _ = self.install(miss)
         assert code == 0
-        assert system.steps().count("prefer") == 1
-        assert system.clock <= LIMITS.worst_case(), (system.clock, LIMITS.worst_case())
-        # The worst case also counts the state query after a cached install that works, which this path skips.
-        assert math.isclose(LIMITS.worst_case() - system.clock, apt.QUERY_SECONDS)
+        assert miss.steps().count("prefer") == 1
+        # Only the cached install, its state query and four kill graces are not in this run.
+        unused = LIMITS.install + apt.QUERY_SECONDS + 4 * grace
+        assert math.isclose(LIMITS.worst_case() - miss.clock, unused), (
+            miss.clock,
+            LIMITS.worst_case(),
+        )
+        # A hit: a cached install that leaves a package out, and a second install. It downloads nothing.
+        shutil.rmtree(self.cache)
+        self.fill_cache()
+        hit = FakeSystem(
+            self.mirror_file, install_works=False, durations={"install": LIMITS.install}
+        )
+        self.install(hit)
+        assert hit.steps() == ["plan", "install", "install"]
+        assert hit.clock < miss.clock
 
     def test_the_budget_covers_the_profiler_at_the_lowest_accepted_speed(self) -> None:
         # Two mirrors that are too slow each cost their connect and speed windows once, and then move behind the
@@ -641,6 +742,7 @@ class PlanTests(unittest.TestCase):
 
         with mock.patch.object(apt, "mirror_list", return_value=[FIRST, SECOND]):
             archives = apt.plan(["ca-certificates"], Apt(), None)
+        # An `all` archive keeps its name unqualified.
         assert queries[1] == ["apt-cache", "show", "ca-certificates=20230311+deb12u1"]
         assert archives == [
             Archive(
@@ -693,7 +795,7 @@ class WorkflowTests(unittest.TestCase):
         assert 'if [[ -f "$archives/packages.txt" ]]; then' in install
 
     def test_a_new_runner_image_can_reuse_the_last_archives(self) -> None:
-        # The image version changes every week. Archives that no longer fit fail the offline install, which downloads.
+        # The image version changes every week. Only archives that match the new image's lists install offline.
         _, steps = core_tests_job()
         key = next(step for step in steps if "id: profiler-key" in step)
         assert 'echo "key=$prefix${ImageVersion:-unknown}" >> "$GITHUB_OUTPUT"' in key
