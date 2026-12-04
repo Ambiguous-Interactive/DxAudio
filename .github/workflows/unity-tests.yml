@@ -96,7 +96,9 @@ jobs:
 
       # Contract item 3: the central immutable gate validates the runner-owned
       # editor before any credential reference or checkout. CI never installs
-      # or repairs an editor; a missing editor is runner maintenance.
+      # or repairs an editor; a missing editor is runner maintenance. It checks
+      # only the editor: a missing Web module must fail only the optional WebGL
+      # build, not the required EditMode runs.
       - name: Require manually installed Unity editor
         id: ensure_unity_editor
         timeout-minutes: 10
@@ -104,7 +106,7 @@ jobs:
         with:
           unity-version: 6000.5.2f1
           install-root: ${{ runner.tool_cache }}\u6-v3
-          provisioning-profile: WebGL
+          provisioning-profile: EditorOnly
           diagnostics-path: unity-editor-check.json
           ci-managed-only: true
           require-healthy-existing: true

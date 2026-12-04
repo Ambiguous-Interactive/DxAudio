@@ -57,9 +57,9 @@ def cadence_problems(workflow: dict) -> list[str]:
     if sorted(licensed) != ["unity-floor-tests", "unity-tests"]:
         problems.append(f"only the PR job and the floor job may hold a licensed seat: {licensed}")
         return problems
-    # The gate proves the Web module before the WebGL build; only a job without a matrix may ask for it.
-    if "strategy" in jobs["unity-tests"] or editor(jobs["unity-tests"]) != (MODERN, "WebGL"):
-        problems.append("one non-matrix job must validate the normal PR editor and its Web module")
+    # The gate checks only the editor: a missing Web module must fail the optional WebGL build, not the required job.
+    if "strategy" in jobs["unity-tests"] or editor(jobs["unity-tests"]) != (MODERN, "EditorOnly"):
+        problems.append("one non-matrix job must validate the normal PR editor, and only the editor")
     if editor(jobs["unity-floor-tests"]) != (FLOOR, "EditorOnly"):
         problems.append("the floor job must validate the oldest supported editor")
     # The floor runs only on the schedule and a manual dispatch.
@@ -89,7 +89,7 @@ class UnityWorkflowTests(unittest.TestCase):
             lambda jobs: jobs["unity-tests"].update(strategy={"matrix": {"unity-version": [FLOOR, MODERN]}}),
             lambda jobs: jobs["unity-floor-tests"].update({"if": jobs["unity-floor-tests"]["if"].replace("github.event_name != 'push'", "true")}),
             lambda jobs: jobs["webgl-drive"].update({"runs-on": ["self-hosted", "Windows"]}),
-            lambda jobs: jobs["unity-tests"]["steps"][1]["with"].update({"provisioning-profile": "EditorOnly"}),
+            lambda jobs: jobs["unity-tests"]["steps"][1]["with"].update({"provisioning-profile": "WebGL"}),
         ):
             changed = copy.deepcopy(self.workflow)
             change(changed["jobs"])
