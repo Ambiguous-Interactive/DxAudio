@@ -9,9 +9,9 @@ namespace WallstopStudios.DxAudio
     /// editor can compile, compares the box with null first, so the box runs and a struct key allocates on each
     /// call. Test <see cref="CanBeNull"/> first, so a non-nullable struct never reaches the box.
     ///
-    /// Mono shares a generic type's code across class type arguments, and that shared code looks up any static of
-    /// a generic type on each read, which costs more than the null test. On a hot path, copy a fact into a
-    /// readonly instance field at construction and read the copy.
+    /// Read a fact here, where it is needed. Mono shares a generic type's code across class type arguments, and
+    /// that code looks up this static at run time: about 3 to 4 ns per call with a class key in
+    /// <c>SfxThrottle.IsReady</c> on Mono 6.8, and nothing with a struct key (#207).
     /// </remarks>
     /// <typeparam name="T">The type that the facts are about.</typeparam>
     internal static class TypeTraits<T>
