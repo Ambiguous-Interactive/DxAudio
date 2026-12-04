@@ -6,6 +6,7 @@ import contextlib
 import hashlib
 import http.server
 import io
+import math
 import os
 import re
 import shutil
@@ -30,6 +31,8 @@ if TYPE_CHECKING:
 PACKAGES = ("mono-runtime", "valgrind")
 LIMITS = Limits(install=60.0, network=120.0, download=300.0)
 WORKFLOW = Path(__file__).resolve().parents[1] / "workflows" / "ci.yml"
+# The profiler's archives on ubuntu-24.04, from run 47280805717.
+PROFILER_BYTES = 29.5e6
 FIRST = "http://first.example/ubuntu"
 SECOND = "https://second.example/ubuntu"
 THIRD = "https://third.example/ubuntu"
@@ -116,8 +119,9 @@ def shows_no_source(command: Sequence[str]) -> bool:
 class FakeSystem:
     """Plays apt, dpkg and the mirrors against a cache folder, and records each step.
 
-    A mirror behaves as `ok`, `slow`, `corrupt`, `short`, `down`, `stall` or `refused`. A stale archive is refused by
-    every mirror until the package lists are refreshed.
+    A mirror, or a package on every mirror, behaves as `ok`, `slow`, `crawl`, `corrupt`, `short`, `down`, `stall` or
+    `refused`. A stale archive is refused by every mirror until the package lists are refreshed. `clock` adds up the
+    seconds that each step reports, and a query counts as its whole limit.
     """
 
     def __init__(
@@ -132,6 +136,8 @@ class FakeSystem:
         install_works: bool = True,
         plan_works: bool = True,
         records_work: bool = True,
+        durations: dict[str, float] | None = None,
+        status: Path | None = None,
     ) -> None:
         self.mirror_file = mirror_file
         self.exits = exits or {}
@@ -142,7 +148,11 @@ class FakeSystem:
         self.install_works = install_works
         self.plan_works = plan_works
         self.records_work = records_work
+        self.durations = durations or {}
+        self.status = status
         self.refreshed = False
+        self.clock = 0.0
+        self.planned_status: list[str] = []
         self.events: list[tuple[str, list[str], float]] = []
         self.offline: list[bool] = []
 
@@ -158,23 +168,35 @@ class FakeSystem:
         return planned.pop(0) if planned else 0
 
     def run(self, command: Sequence[str], limit: float) -> Result:
-        step = "update" if list(command[:2]) == ["apt-get", "update"] else "install"
+        steps = {"apt-get update": "update", "cp": "prefer"}
+        step = steps.get(" ".join(command[:2]), steps.get(command[0], "install"))
         self.events.append((step, list(command), limit))
         code = self.code(step)
         if step == "update":
             self.refreshed = True
+        elif step == "prefer":
+            shutil.copyfile(command[1], command[2])
         else:
             self.offline.append(shows_no_source(command))
+            if self.status is not None:
+                self.status.write_text("changed by an install", encoding="utf-8")
             if code == 0 and self.install_works:
                 self.installed = True
-        return Result(code, 1.0)
+        seconds = self.durations.get(step, 1.0)
+        self.clock += seconds
+        return Result(code, seconds)
 
     def output(self, command: Sequence[str]) -> str | None:
+        self.clock += apt.QUERY_SECONDS
         if command[0] == "dpkg-query":
             state = "installed" if self.installed else "not-installed"
             return "".join(f"{state}\n" for _ in command[3:])
         if "--print-uris" in command:
             self.events.append(("plan", list(command), 0.0))
+            status = [
+                word.split("=", 1)[1] for word in command if word.startswith("Dir::State::status=")
+            ]
+            self.planned_status += [Path(path).read_text(encoding="utf-8") for path in status]
             if not self.plan_works:
                 return None
             return "".join(f"{archive.uri_line(self.mirror_file)}\n" for archive in self.current())
@@ -190,11 +212,13 @@ class FakeSystem:
         self.events.append(("fetch", [url, str(target)], limit))
         mirror, _, pool = url.partition("/pool/")
         archive = next(a for a in self.current() if a.pool == unquote(f"pool/{pool}"))
-        behaviour = (
-            "refused" if archive.stale and not self.refreshed else self.mirrors.get(mirror, "ok")
-        )
+        by_mirror = self.mirrors.get(mirror, "ok")
+        by_package = self.mirrors.get(archive.package, by_mirror)
+        behaviour = "refused" if archive.stale and not self.refreshed else by_package
         results = {
             "ok": (0, archive.content, 1.0),
+            # A transfer that ends as its kill grace ends: the longest that a download can take.
+            "crawl": (0, archive.content, limit + apt.KILL_GRACE),
             "corrupt": (0, archive.content.upper(), 1.0),
             "short": (0, archive.content[:3], 1.0),
             "slow": (apt.CURL_TOO_SLOW, b"some", 15.0),
@@ -205,6 +229,7 @@ class FakeSystem:
         code, content, seconds = results[behaviour]
         if content is not None:
             target.write_bytes(content)
+        self.clock += seconds
         return Result(code, seconds)
 
     def steps(self) -> list[str]:
@@ -234,6 +259,11 @@ class InstallTests(unittest.TestCase):
         self.cache = self.folder / "cache"
         self.mirror_file = self.folder / "apt-mirrors.txt"
         self.mirror_file.write_text(MIRROR_FILE, encoding="utf-8")
+        self.status = self.folder / "status"
+        self.status.write_text("before any install", encoding="utf-8")
+        patch = mock.patch.object(apt, "DPKG_STATUS", self.status)
+        patch.start()
+        self.addCleanup(patch.stop)
 
     def install(self, system: FakeSystem, limits: Limits = LIMITS) -> tuple[int, str]:
         output = io.StringIO()
@@ -330,7 +360,7 @@ class InstallTests(unittest.TestCase):
         self.assert_downloaded(MONO, VALGRIND)
         manifest = (self.cache / apt.MANIFEST).read_text(encoding="utf-8")
         assert manifest == "mono-runtime valgrind\n"
-        assert f"Downloading 2 archives (0.0 MB) from {FIRST}, {SECOND}, {THIRD}." in output
+        assert f"Downloading 2 of 2 archives (0.0 MB) from {FIRST}, {SECOND}, {THIRD}." in output
         assert "from 2 downloaded archives, and cached them" in output
 
     def test_a_slow_mirror_is_left_for_the_next_one(self) -> None:
@@ -343,7 +373,55 @@ class InstallTests(unittest.TestCase):
         assert f"from {FIRST}: too slow, or past its time limit; trying the next mirror." in output
         self.assert_downloaded(MONO, VALGRIND)
 
-    def test_a_download_that_does_not_match_apts_lists_goes_to_the_next_mirror(self) -> None:
+    def test_a_refresh_starts_with_the_mirror_that_worked(self) -> None:
+        # apt's refresh does not leave a slow mirror either, so it gets the order that this run learned.
+        stale = replace(VALGRIND, stale=True)
+        system = FakeSystem(self.mirror_file, mirrors={FIRST: "slow"}, archives=(MONO, stale))
+        code, _ = self.install(system)
+        assert code == 0
+        assert system.steps()[5:9] == ["fetch", "prefer", "update", "plan"]
+        mirrors = self.mirror_file.read_text(encoding="utf-8")
+        assert f"{SECOND}/\tpriority:1\n" in mirrors
+        assert f"{THIRD}/\tpriority:2\n" in mirrors
+        assert f"{FIRST}/\tpriority:3\n" in mirrors
+        assert "# a comment\n\n" in mirrors, "other lines stay as they were"
+        # The second round keeps the order, so it does not try the slow mirror first again.
+        assert system.fetched()[-1] == (SECOND, "valgrind_3.22.0-0ubuntu3_amd64.deb")
+
+    def test_the_plan_reads_the_status_from_before_any_install(self) -> None:
+        # A cached install that failed after it installed some packages must not shrink the plan, and then the cache.
+        self.fill_cache("mono-runtime valgrind")
+        system = FakeSystem(self.mirror_file, {"install": [100]}, status=self.status)
+        code, _ = self.install(system)
+        assert code == 0
+        assert system.planned_status == ["before any install"]
+
+    def test_restored_archives_that_match_the_lists_are_kept(self) -> None:
+        self.cache.mkdir()
+        (self.cache / MONO.name).write_bytes(MONO.content)
+        (self.cache / "old_1_all.deb").write_bytes(b"deb")
+        (self.cache / apt.MANIFEST).write_text("mono-runtime valgrind\n", encoding="utf-8")
+        system = FakeSystem(self.mirror_file, {"install": [100]})
+        code, output = self.install(system)
+        assert code == 0
+        assert system.fetched() == [(FIRST, "valgrind_3.22.0-0ubuntu3_amd64.deb")]
+        assert "Downloading 1 of 2 archives" in output
+        self.assert_downloaded(MONO, VALGRIND)
+
+    def test_a_cached_install_that_leaves_a_package_out_downloads_again(self) -> None:
+        self.fill_cache("mono-runtime valgrind")
+        system = FakeSystem(self.mirror_file, install_works=False)
+        code, output = self.install(system)
+        assert code == 1
+        assert system.steps()[:2] == ["install", "plan"]
+        assert (
+            "::warning::Installing the cached archives ended, but left a package not installed; downloading"
+            in output
+        )
+
+    def test_a_download_that_does_not_match_apts_lists_goes_to_the_next_mirror(
+        self,
+    ) -> None:
         cases = {
             "corrupt": "its SHA-256 does not match apt's lists",
             "short": "3 bytes, but apt's lists give 12",
@@ -461,6 +539,36 @@ class InstallTests(unittest.TestCase):
         # Each download gets what is left of the run's download budget.
         assert system.limits("fetch") == [300.0, 299.0, 298.5, 298.0, 297.5]
 
+    def test_the_longest_run_stays_within_the_worst_case(self) -> None:
+        # Every step runs to its limit and its kill grace: the failed cached install, a slow mirror, every mirror
+        # refusing a stale archive, the mirror file rewrite, the refresh, a last download that uses the rest of the
+        # budget, and the last install. Each query counts as its whole limit.
+        self.fill_cache("mono-runtime valgrind")
+        grace = apt.KILL_GRACE
+        system = FakeSystem(
+            self.mirror_file,
+            {"install": [100]},
+            mirrors={FIRST: "slow", "valgrind": "crawl"},
+            archives=(MONO, replace(VALGRIND, stale=True)),
+            durations={
+                "install": LIMITS.install + grace,
+                "update": LIMITS.network + grace,
+                "prefer": apt.QUERY_SECONDS + grace,
+            },
+        )
+        code, _ = self.install(system)
+        assert code == 0
+        assert system.steps().count("prefer") == 1
+        assert system.clock <= LIMITS.worst_case(), (system.clock, LIMITS.worst_case())
+        # The worst case also counts the state query after a cached install that works, which this path skips.
+        assert math.isclose(LIMITS.worst_case() - system.clock, apt.QUERY_SECONDS)
+
+    def test_the_budget_covers_the_profiler_at_the_lowest_accepted_speed(self) -> None:
+        # Two mirrors that are too slow each cost their connect and speed windows once, and then move behind the
+        # third, which sends at MIN_RATE. The profiler gets half its size again as margin: a refresh can add archives.
+        slow = 2 * (apt.CONNECT_SECONDS + apt.SLOW_SECONDS)
+        assert 1.5 * PROFILER_BYTES / apt.MIN_RATE + slow <= Limits().download
+
     def test_a_limit_that_would_turn_off_timeout_is_refused(self) -> None:
         # The install must not start: a regression here would run the real apt.
         never = mock.patch.object(apt, "install", side_effect=AssertionError("installed"))
@@ -532,7 +640,7 @@ class PlanTests(unittest.TestCase):
                 raise AssertionError(url)
 
         with mock.patch.object(apt, "mirror_list", return_value=[FIRST, SECOND]):
-            archives = apt.plan(["ca-certificates"], Apt())
+            archives = apt.plan(["ca-certificates"], Apt(), None)
         assert queries[1] == ["apt-cache", "show", "ca-certificates=20230311+deb12u1"]
         assert archives == [
             Archive(
@@ -540,6 +648,7 @@ class PlanTests(unittest.TestCase):
                 pool="pool/main/c/ca-certificates/ca-certificates_20230311%2bdeb12u1_all.deb",
                 size=155260,
                 sha256="0d5f444f594e48c1e16a41d8fc628a09b24c658916a1274025c2330f2a802bed",
+                source="mirror+file:/etc/apt/apt-mirrors.txt",
                 mirrors=(FIRST, SECOND),
             )
         ]
@@ -574,9 +683,11 @@ class WorkflowTests(unittest.TestCase):
         assert int(limit.group(1)) >= total + 2, f"steps sum to {total} minutes"
 
     def test_the_cache_is_saved_only_when_the_install_filled_it(self) -> None:
-        # Packages that the image already has leave no cache folder, and saving a missing path warns.
+        # Packages that the image already has leave no cache folder, and saving a missing path warns. An exact hit
+        # cannot be saved again under its own key.
         _, steps = core_tests_job()
         save = next(step for step in steps if step.startswith("name: Save the profiler archives"))
+        assert "steps.profiler-cache.outputs.cache-hit != 'true'" in save
         assert "steps.profiler-install.outputs.filled == 'true'" in save
         install = next(step for step in steps if "id: profiler-install" in step)
         assert 'if [[ -f "$archives/packages.txt" ]]; then' in install
@@ -719,6 +830,7 @@ class MirrorTests(unittest.TestCase):
                 pool=quote(pool, safe="/"),
                 size=len(content),
                 sha256=hashlib.sha256(content).hexdigest(),
+                source=mirrors[0].url,
                 mirrors=tuple(mirror.url for mirror in mirrors),
             )
             for pool, content in self.ARCHIVES.items()
@@ -729,7 +841,7 @@ class MirrorTests(unittest.TestCase):
     ) -> tuple[str, float]:
         start = time.monotonic()
         with contextlib.redirect_stdout(io.StringIO()):
-            outcome, _ = apt.fetch_all(archives, self.cache, host, budget)
+            outcome, _ = apt.fetch_all(archives, self.cache, host, budget, 0.0, [])
         return outcome, time.monotonic() - start
 
     def test_curl_leaves_a_mirror_that_stays_slow(self) -> None:

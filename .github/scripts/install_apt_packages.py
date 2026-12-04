@@ -36,8 +36,9 @@ CACHE_ENTRIES = (MANIFEST, PARTIAL)
 KILL_GRACE = 5.0
 QUERY_SECONDS = 10.0
 # A transfer that stays below MIN_RATE bytes a second for SLOW_SECONDS goes to the next mirror. In run 47275412883 the
-# first mirror sent 30 to 65 KB/s; in run 47252483708 the next one sent 1.3 MB/s.
-MIN_RATE = 100 * 1024
+# first mirror sent 30 to 65 KB/s; in run 47252483708 the next one sent 1.3 MB/s. At MIN_RATE, the profiler's 29.5 MB
+# must still fit in the download budget after every mirror but one was found slow; a test checks this.
+MIN_RATE = 256 * 1024
 SLOW_SECONDS = 15.0
 CONNECT_SECONDS = 10.0
 # GNU timeout exits 124 when the command stops on TERM. Its manual gives 137 when it must kill the command, but it kills
@@ -59,6 +60,7 @@ APT_NETWORK = (
 # --fix-broken lets a later step repair what a failed install left half configured.
 APT_INSTALL = ("apt-get", "install", "--yes", "--no-install-recommends", "--fix-broken")
 MIRROR_FILE = "mirror+file:"
+DPKG_STATUS = Path("/var/lib/dpkg/status")
 
 
 @dataclass(frozen=True)
@@ -87,12 +89,13 @@ class Limits:
 
     def worst_case(self) -> float:
         """The longest a run can take, when every step runs to its limit and then to the kill grace."""
-        # A cached install that fails, the downloads, one list refresh, and the last install. The downloads share one
-        # budget, and each gets what is left of it, so only the last one can run on into its kill grace.
-        bounded = 2 * self.install + self.download + self.network
+        # A cached install that fails, the downloads, the mirror file rewrite and the list refresh, and the last
+        # install. The downloads share one budget, and each gets what is left of it, so only the last one can run on
+        # into its kill grace.
+        bounded = 2 * self.install + self.download + QUERY_SECONDS + self.network
         # Three state queries, and two queries to plan each of the two download rounds.
         queries = (3 + 2 * 2) * QUERY_SECONDS
-        return bounded + 4 * KILL_GRACE + queries
+        return bounded + 5 * KILL_GRACE + queries
 
 
 @dataclass(frozen=True)
@@ -103,6 +106,7 @@ class Archive:
     pool: str
     size: int
     sha256: str
+    source: str
     mirrors: tuple[str, ...]
 
 
@@ -243,7 +247,11 @@ def cached_archives(packages: Sequence[str], cache: Path) -> list[Path]:
 
 
 def clear(cache: Path) -> bool:
-    """Empty the cache of archives and its manifest. Refuse a folder that holds anything else."""
+    """Remove the cache's manifest, so that it is not saved until a download completes it.
+
+    Refuse a folder that holds anything but archives and the files this script writes. The archives stay: the download
+    keeps each one that matches apt's lists, and removes the rest.
+    """
     if cache.exists():
         other = [
             p.name for p in cache.iterdir() if p.suffix != ".deb" and p.name not in CACHE_ENTRIES
@@ -254,8 +262,6 @@ def clear(cache: Path) -> bool:
             )
             return False
     cache.mkdir(parents=True, exist_ok=True)
-    for archive in cache.glob("*.deb"):
-        archive.unlink()
     (cache / MANIFEST).unlink(missing_ok=True)
     return True
 
@@ -309,8 +315,13 @@ def hashes(names: Sequence[str], system: System) -> dict[str, str] | None:
     return found
 
 
-def plan(packages: Sequence[str], system: System) -> list[Archive] | None:
-    """The archives that apt must download to install the packages, from the image's own package lists."""
+def plan(packages: Sequence[str], system: System, status: Path | None) -> list[Archive] | None:
+    """The archives that apt must download to install the packages, from the image's own package lists.
+
+    `status` is a copy of dpkg's status from before any install, so that a failed install that left some packages
+    installed cannot make the plan, and then the cache, miss their archives.
+    """
+    state = ["-o", f"Dir::State::status={status}"] if status is not None else []
     with tempfile.TemporaryDirectory(prefix="apt-plan-") as empty:
         uris = system.output(
             [
@@ -322,6 +333,7 @@ def plan(packages: Sequence[str], system: System) -> list[Archive] | None:
                 f"Dir::Cache::Archives={empty}/",
                 "-o",
                 "Debug::NoLocking=1",
+                *state,
                 *packages,
             ]
         )
@@ -348,7 +360,7 @@ def plan(packages: Sequence[str], system: System) -> list[Archive] | None:
                 f"::error::apt names {uri}, with no HTTP mirror or no SHA-256 to check it against."
             )
             return None
-        archives.append(Archive(words[1], pool, int(words[2]), sha256, mirrors))
+        archives.append(Archive(words[1], pool, int(words[2]), sha256, base, mirrors))
     return archives
 
 
@@ -379,20 +391,30 @@ def problem(result: Result, part: Path, archive: Archive, limit: float) -> str |
 
 
 def fetch_all(
-    archives: Sequence[Archive], cache: Path, system: System, budget: float
+    archives: Sequence[Archive],
+    cache: Path,
+    system: System,
+    budget: float,
+    spent: float,
+    order: list[str],
 ) -> tuple[str, float]:
-    """Download every archive into the cache. Returns `done`, `stale` or `failed`, and the seconds it used."""
+    """Download every archive that the cache does not hold into it, from the `budget` seconds of which `spent` are used.
+
+    `order` holds the mirrors in the order to try them, and lasts for the whole run: a mirror that fails moves to the
+    end, so that the next archives try it last. Returns `done`, `stale` or `failed`, and the seconds used in all.
+    """
     partial = cache / PARTIAL
     partial.mkdir(exist_ok=True)
-    # Mirrors in the order to try them. A mirror that fails moves to the end, so the next archives skip it.
-    order = list(dict.fromkeys(mirror for archive in archives for mirror in archive.mirrors))
-    megabytes = sum(archive.size for archive in archives) / 1e6
-    print(f"Downloading {len(archives)} archives ({megabytes:.1f} MB) from {', '.join(order)}.")
-    spent = 0.0
-    for archive in archives:
+    order.extend(m for archive in archives for m in archive.mirrors if m not in order)
+    missing = [
+        a for a in archives if not (cache / a.name).is_file() or digest(cache / a.name) != a.sha256
+    ]
+    megabytes = sum(archive.size for archive in missing) / 1e6
+    print(
+        f"Downloading {len(missing)} of {len(archives)} archives ({megabytes:.1f} MB) from {', '.join(order)}."
+    )
+    for archive in missing:
         target = cache / archive.name
-        if target.is_file() and digest(target) == archive.sha256:
-            continue
         refused = True
         for mirror in [mirror for mirror in order if mirror in archive.mirrors]:
             left = budget - spent
@@ -415,22 +437,55 @@ def fetch_all(
         else:
             print(f"::error::No mirror gave {archive.name}.")
             return ("stale" if refused else "failed"), spent
-    print(f"Downloaded and checked {len(archives)} archives in {spent:.0f} s.")
+    print(
+        f"Downloaded and checked {len(missing)} archives; the downloads took {spent:.0f} s in all."
+    )
     return "done", spent
 
 
-def download(packages: Sequence[str], cache: Path, system: System, limits: Limits) -> list[Path]:
-    """Download the archives that the packages need into an empty cache, and return them."""
+def prefer(archives: Sequence[Archive], order: Sequence[str], system: System) -> None:
+    """Give the mirrors in each mirror file that apt reads the priorities of `order`.
+
+    apt's refresh goes to the next mirror only when one fails, so it starts with the mirror that worked for this run.
+    The file keeps its path, so the names of the package lists stay the same.
+    """
+    rank = {mirror: index for index, mirror in enumerate(order, 1)}
+    sources = {archive.source for archive in archives if archive.source.startswith(MIRROR_FILE)}
+    for path in sorted(source[len(MIRROR_FILE) :] for source in sources):
+        old = Path(path).read_text(encoding="utf-8").splitlines()
+        new: list[str] = []
+        for line in old:
+            words = line.split()
+            mirror = words[0].rstrip("/") if words else ""
+            if mirror in rank:
+                kept = [word for word in words[1:] if not word.startswith("priority:")]
+                line = "\t".join([words[0], f"priority:{rank[mirror]}", *kept])
+            new.append(line)
+        if new == old:
+            continue
+        print(f"Giving the mirrors in {path} the order {', '.join(order)} for the refresh.")
+        with tempfile.TemporaryDirectory(prefix="apt-mirrors-") as folder:
+            staged = Path(folder) / "mirrors.txt"
+            staged.write_text("\n".join(new) + "\n", encoding="utf-8")
+            copied = system.run(["cp", str(staged), path], QUERY_SECONDS)
+        if not copied.ok:
+            print(f"::warning::{describe(f'Writing {path}', copied, QUERY_SECONDS)}.")
+
+
+def download(
+    packages: Sequence[str], cache: Path, system: System, limits: Limits, status: Path | None
+) -> list[Path]:
+    """Download the archives that the packages need into the cache, and return them."""
     if not clear(cache):
         return []
-    budget = limits.download
+    spent = 0.0
+    order: list[str] = []
     try:
         for attempt in (1, 2):
-            archives = plan(packages, system)
+            archives = plan(packages, system, status)
             if not archives:
                 return []
-            outcome, spent = fetch_all(archives, cache, system, budget)
-            budget -= spent
+            outcome, spent = fetch_all(archives, cache, system, limits.download, spent, order)
             if outcome == "done":
                 # A refresh can change versions, so keep only the archives of the last plan.
                 names = {archive.name for archive in archives}
@@ -444,6 +499,7 @@ def download(packages: Sequence[str], cache: Path, system: System, limits: Limit
             # Every mirror refused an archive, so the image's lists can name a version that the mirrors have removed.
             # A failed list from another source does not stop the refresh: the next plan shows whether it helped.
             print("::warning::Refreshing the package lists, then planning the download again.")
+            prefer(archives, order, system)
             update = system.run(["apt-get", "update", *APT_NETWORK], limits.network)
             if update.timed_out:
                 print(
@@ -460,6 +516,17 @@ def install(packages: Sequence[str], cache: Path, system: System, limits: Limits
     if all_installed(packages, system):
         print(f"{names} already installed.")
         return 0
+    with tempfile.TemporaryDirectory(prefix="apt-status-") as folder:
+        status = Path(folder) / "status"
+        if DPKG_STATUS.is_file():
+            shutil.copyfile(DPKG_STATUS, status)
+        return install_with(packages, cache, system, limits, status if status.is_file() else None)
+
+
+def install_with(
+    packages: Sequence[str], cache: Path, system: System, limits: Limits, status: Path | None
+) -> int:
+    names = " ".join(packages)
     cached = cached_archives(packages, cache)
     if cached:
         result = install_archives(cached, system, limits.install)
@@ -473,7 +540,7 @@ def install(packages: Sequence[str], cache: Path, system: System, limits: Limits
             print(f"::error::{what}.")
             return 1
         print(f"::warning::{what}; downloading them again.")
-    downloaded = download(packages, cache, system, limits)
+    downloaded = download(packages, cache, system, limits, status)
     if not downloaded:
         print(f"::error::Could not download the archives for {names} (#242).")
         return 1
