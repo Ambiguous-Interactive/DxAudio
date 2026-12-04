@@ -7,7 +7,7 @@ import difflib
 import json
 import os
 import re
-from datetime import date, datetime
+from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
 from typing import TypedDict, cast
 from urllib.parse import urlencode
@@ -32,6 +32,8 @@ PRODUCT_PATHS = (*PACKAGE_DIRS, "Samples~", "Documentation~", "package.json", "L
 WORKFLOWS = ("ci.yml", "unity-tests.yml", "llm-lint.yml", "doc-links.yml")
 REQUIRED_JOBS = {"ci.yml": "Build and package safety", "unity-tests.yml": "Unity CI Success"}
 VERIFY_PREFIX = "release-verify/"
+# npm lists a published version within minutes (#267); an hour without it is a defect.
+NPM_LISTING_GRACE = 3600
 CANDIDATE = re.compile(rf"{re.escape(VERIFY_PREFIX)}v({STABLE.pattern})-[0-9a-f]{{40}}")
 
 
@@ -60,6 +62,7 @@ class WorkflowRun(TypedDict):
     event: str
     status: str
     conclusion: str | None
+    updated_at: str
 
 
 class RunList(TypedDict):
@@ -133,6 +136,10 @@ def rotate(text: str, version: str, day: date) -> str:
         f"{prefix}\n\n## [{version}] - {day.isoformat()}\n\n{notes.strip()}\n\n{history}".rstrip()
         + "\n"
     )
+
+
+def utc_now() -> datetime:
+    return datetime.now(UTC)
 
 
 def git(*args: str) -> str:
@@ -329,6 +336,19 @@ def promote(branch: str, sha: str, *, retry: bool, dispatch_missing: bool = Fals
     elif retry and latest["status"] == "completed" and latest["conclusion"] != "success":
         api(f"actions/runs/{latest['id']}/rerun", method="POST")
         summary(f"Retried publication for {tag}. {latest['html_url']}")
+    elif (
+        latest["status"] == "completed"
+        and latest["conclusion"] == "success"
+        and api(f"releases/tags/{tag}", missing=True) is None
+    ):
+        # Release passed but left the draft because npm had not listed the version yet.
+        finished = datetime.fromisoformat(latest["updated_at"])
+        if registry(version) is not None:
+            dispatch("release.yml", tag, {"expected_sha": sha})
+        elif finished + timedelta(seconds=NPM_LISTING_GRACE) < utc_now():
+            raise ValueError(f"npm has not listed {version} since Release ended at {finished}.")
+        else:
+            summary(f"Waiting for npm to list {version} before publishing the {tag} draft.")
 
 
 def plan(base: str, version: str, day: date) -> tuple[str, str, str] | None:

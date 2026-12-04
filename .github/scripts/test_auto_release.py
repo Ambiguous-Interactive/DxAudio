@@ -5,15 +5,20 @@
 
 import io
 import json
+import re
 import tarfile
 import tempfile
 import unittest
-from datetime import date
+from datetime import UTC, date, datetime, timedelta
+from email.message import Message
 from pathlib import Path
 from unittest.mock import patch
+from urllib.error import HTTPError, URLError
 
 import auto_release
+import release_assets
 from auto_release import (
+    NPM_LISTING_GRACE,
     WORKFLOWS,
     WorkflowRun,
     candidate_head,
@@ -28,6 +33,8 @@ from auto_release import (
 )
 from package_check import ROOT
 from release_assets import (
+    NPM_LISTING_WAIT,
+    NPM_PENDING,
     build_unitypackage,
     github_release,
     npm_integrity,
@@ -104,6 +111,7 @@ class PromotionTests(unittest.TestCase):
             "head_branch": self.branch,
             "head_repository": {"full_name": self.repository},
             "html_url": "https://example.com/run",
+            "updated_at": "2026-12-06T12:00:00Z",
         }
 
     def api_response(self, path: str, **_kwargs: object) -> object:
@@ -321,6 +329,88 @@ class PromotionTests(unittest.TestCase):
         )
         assert all(call.args[0] != "git/refs/heads/main" for call in api_call.call_args_list)
         dispatch.assert_called_once_with("release.yml", "v0.4.0", {"expected_sha": self.sha})
+
+    def test_reconciliation_finishes_a_release_once_npm_lists_it(self) -> None:
+        checks: dict[str, WorkflowRun | None] = dict.fromkeys(WORKFLOWS, self.run_data("success"))
+        listed = {"version": "0.4.0", "dist": {"integrity": "sha512-x"}}
+        late = NPM_LISTING_GRACE + 1
+        for npm, age, conclusion, release, outcome in (
+            (listed, 600, "success", None, "dispatch"),
+            (listed, late, "success", None, "dispatch"),
+            (None, 600, "success", None, "wait"),
+            (None, late, "success", None, "fail"),
+            # A failed Release is a defect: reconciliation neither re-runs nor re-dispatches it.
+            (listed, 600, "failure", None, "idle"),
+            (listed, 600, "success", {"draft": False}, "idle"),
+        ):
+            run = {
+                "id": 23,
+                "head_branch": "v0.4.0",
+                "status": "completed",
+                "conclusion": conclusion,
+                "updated_at": "2026-12-06T12:00:00Z",
+            }
+            now = datetime(2026, 12, 6, 12, 0, tzinfo=UTC) + timedelta(seconds=age)
+            paths: list[str] = []
+
+            def api(
+                path: str,
+                run: object = run,
+                release: object = release,
+                paths: list[str] = paths,
+                **_kwargs: object,
+            ) -> object:
+                paths.append(path)
+                return release if path.startswith("releases/tags/") else {"workflow_runs": [run]}
+
+            with (
+                self.subTest(outcome=outcome, age=age, conclusion=conclusion),
+                patch.dict(
+                    "os.environ",
+                    {"GITHUB_REPOSITORY": self.repository, "AUTO_RELEASE_VALIDATE_ONLY": ""},
+                ),
+                patch("auto_release.verify_edits"),
+                patch("auto_release.read_version", return_value="0.4.0"),
+                patch("auto_release.ref_sha", return_value=self.sha),
+                patch("auto_release.git", side_effect=[f"{self.sha} {self.base}", self.sha]),
+                patch("auto_release.validation_runs", return_value=checks),
+                patch("auto_release.api", side_effect=api),
+                patch("auto_release.registry", return_value=npm),
+                patch("auto_release.utc_now", return_value=now),
+                patch("auto_release.dispatch") as dispatch,
+                patch("auto_release.summary"),
+            ):
+                if outcome == "fail":
+                    with self.assertRaisesRegex(ValueError, "npm has not listed 0.4.0"):
+                        promote(self.branch, self.sha, retry=False, dispatch_missing=True)
+                else:
+                    promote(self.branch, self.sha, retry=False, dispatch_missing=True)
+                if outcome == "dispatch":
+                    dispatch.assert_called_once_with(
+                        "release.yml", "v0.4.0", {"expected_sha": self.sha}
+                    )
+                else:
+                    dispatch.assert_not_called()
+                assert "actions/runs/23/rerun" not in paths
+
+    def test_reconciliation_routes_a_draft_release_to_promotion(self) -> None:
+        def git(*args: str) -> str:
+            return {"origin/main": self.sha, f"{self.sha}^": self.base}.get(args[-1], self.sha)
+
+        listed = {"version": "0.4.0", "dist": {"integrity": "sha512-x"}}
+        # GitHub answers 404 when asked for a draft release by its tag.
+        with (
+            patch.dict("os.environ", {"GITHUB_REPOSITORY": self.repository}),
+            patch("sys.argv", ["auto_release.py", "reconcile"]),
+            patch("auto_release.git", side_effect=git),
+            patch("auto_release.read_version", return_value="0.4.0"),
+            patch("auto_release.ref_sha", return_value=self.sha),
+            patch("auto_release.registry", return_value=listed),
+            patch("auto_release.api", return_value=None),
+            patch("auto_release.promote") as promote,
+        ):
+            auto_release.main()
+        promote.assert_called_once_with(self.branch, self.sha, retry=False, dispatch_missing=True)
 
     def test_main_advances_only_through_an_open_pull_request(self) -> None:
         checks: dict[str, WorkflowRun | None] = dict.fromkeys(WORKFLOWS, self.run_data("success"))
@@ -540,6 +630,33 @@ class ArchiveTests(unittest.TestCase):
                             publish_npm("0.4.0", archive, False)
                     publish.assert_not_called()
 
+    def test_an_unlisted_npm_version_leaves_the_release_pending(self) -> None:
+        workflow = (ROOT / ".github/workflows/release.yml").read_text(encoding="utf-8")
+        assert f'if [ "$npm_status" = {NPM_PENDING} ]; then' in workflow
+        argv = ["release_assets.py", "npm", "archive.tgz", "--tag", "v0.4.0"]
+        for listed in (True, False):
+            with (
+                self.subTest(listed=listed),
+                patch("sys.argv", argv),
+                patch("release_assets.publish_npm", return_value=listed),
+                patch("builtins.print"),
+            ):
+                if listed:
+                    release_assets.main()
+                else:
+                    with self.assertRaises(SystemExit) as stop:
+                        release_assets.main()
+                    assert stop.exception.code == NPM_PENDING
+
+    def test_release_job_outlasts_the_npm_listing_wait(self) -> None:
+        workflow = (ROOT / ".github/workflows/release.yml").read_text(encoding="utf-8")
+        limits = re.findall(r"(?m)^\s+timeout-minutes: (\d+)$", workflow)
+        assert len(limits) == 1
+        # Run 47426107800 spent about 100 s before the publish step; leave room for that and finalize.
+        needed = NPM_LISTING_WAIT + 180
+        allowed = int(limits[0]) * 60
+        assert needed <= allowed
+
     def test_new_npm_version_can_take_minutes_to_appear(self) -> None:
         with tempfile.TemporaryDirectory() as scratch:
             archive = Path(scratch) / "archive.tgz"
@@ -548,7 +665,14 @@ class ArchiveTests(unittest.TestCase):
             elapsed = 0.0
             visible_after = 0
 
+            failures: dict[float, OSError] = {
+                10: URLError("registry read timed out"),
+                20: HTTPError("https://registry.npmjs.org", 503, "busy", Message(), None),
+            }
+
             def registry(version: str) -> object:
+                if version != "latest" and elapsed in failures:
+                    raise failures[elapsed]
                 return published if version == "latest" or visible_after <= elapsed else None
 
             def monotonic() -> float:
@@ -558,7 +682,8 @@ class ArchiveTests(unittest.TestCase):
                 nonlocal elapsed
                 elapsed += seconds
 
-            for visible_after in (200, 301):
+            # npm listed 0.2.1 76 s after publish and 0.5.0 310 s after it (release run 47426107800).
+            for visible_after, listed in ((76, True), (NPM_LISTING_WAIT, True), (310, False)):
                 elapsed = 0.0
                 with (
                     self.subTest(visible_after=visible_after),
@@ -566,17 +691,33 @@ class ArchiveTests(unittest.TestCase):
                     patch("release_assets.run") as publish,
                     patch("release_assets.time.monotonic", side_effect=monotonic),
                     patch("release_assets.time.sleep", side_effect=sleep),
+                    patch("builtins.print") as log,
                 ):
-                    if visible_after == 200:
-                        publish_npm("0.4.0", archive, False)
-                        assert elapsed == 200
+                    assert publish_npm("0.4.0", archive, False) == listed
+                    if listed:
+                        delay = -(-visible_after // 10) * 10
+                        assert elapsed == delay
+                        log.assert_called_once_with(
+                            f"npm listed com.wallstop-studios.dxaudio@0.4.0 {delay} s after publish."
+                        )
                     else:
-                        with self.assertRaisesRegex(ValueError, "resume this release"):
-                            publish_npm("0.4.0", archive, False)
-                        assert elapsed == 300
+                        assert elapsed == NPM_LISTING_WAIT
+                        log.assert_not_called()
                     publish.assert_called_once_with(
                         "npm", "publish", str(archive), "--access", "public"
                     )
+
+            # A refused read is a defect, not a delay.
+            elapsed = 0.0
+            failures = {10: HTTPError("https://registry.npmjs.org", 403, "no", Message(), None)}
+            with (
+                patch("release_assets.registry", side_effect=registry),
+                patch("release_assets.run"),
+                patch("release_assets.time.monotonic", side_effect=monotonic),
+                patch("release_assets.time.sleep", side_effect=sleep),
+                self.assertRaises(HTTPError),
+            ):
+                publish_npm("0.4.0", archive, False)
 
     def test_unity_archive_is_deterministic_and_preserves_guid(self) -> None:
         with tempfile.TemporaryDirectory() as scratch:

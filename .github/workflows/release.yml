@@ -79,7 +79,14 @@ jobs:
           verify_tag
           python3 .github/scripts/release_assets.py stage "$TARBALL" --tag "$TAG" "${flags[@]}"
           verify_tag
-          python3 .github/scripts/release_assets.py npm "$TARBALL" --tag "$TAG" "${flags[@]}"
+          npm_status=0
+          python3 .github/scripts/release_assets.py npm "$TARBALL" --tag "$TAG" "${flags[@]}" || npm_status=$?
+          # NPM_PENDING in release_assets.py: npm accepted the publish but has not listed it yet.
+          if [ "$npm_status" = 75 ]; then
+            echo "npm has not listed $TAG yet, so the release stays a draft. Dispatch Release on the tag once it does." >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          test "$npm_status" = 0
           verify_tag
           python3 .github/scripts/release_assets.py finalize "$TARBALL" --tag "$TAG" "${flags[@]}"
           sha256sum "$TARBALL" "${TARBALL%.tgz}.unitypackage" >> "$GITHUB_STEP_SUMMARY"
