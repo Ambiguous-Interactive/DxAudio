@@ -69,7 +69,7 @@ Add the registry and package to `Packages/manifest.json`.
         }
     ],
     "dependencies": {
-        "com.wallstop-studios.dxaudio": "0.4.0"
+        "com.wallstop-studios.dxaudio": "0.5.0"
     }
 }
 ```
@@ -82,7 +82,7 @@ Add the registry and package to `Packages/manifest.json`.
 In Unity Package Manager, choose **+ > Add package from git URL**.
 
 ```text
-https://github.com/Ambiguous-Interactive/DxAudio.git#v0.4.0
+https://github.com/Ambiguous-Interactive/DxAudio.git#v0.5.0
 ```
 
 </details>

@@ -6,6 +6,8 @@ All notable changes to this package are documented here. The format follows
 
 ## [Unreleased]
 
+## [0.5.0] - 2026-12-04
+
 ### Added
 
 - Add a single DSP node registry (`DspNodeRegistry`) and versioned `dxaudio-graph` v1 JSON export, import, validation, and spec generation (`DspGraphJson` and `DspGraphJsonEditor`) with named-node refusals ([#237](https://github.com/Ambiguous-Interactive/DxAudio/issues/237)).
