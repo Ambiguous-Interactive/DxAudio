@@ -32,7 +32,7 @@
     "unity": {
       "path": ".github/workflows/unity-tests.yml",
       "job": "unity-tests",
-      "run": "uv run --no-project scripts/unity/unity_validation.py concurrent --dxmessaging-version \"3.3.0\" --with-unity-helpers",
+      "run": "uv run --no-project scripts/unity/unity_validation.py concurrent --dxmessaging-version \"3.3.0\" --with-unity-helpers --webgl-build",
       "files": [".net-tests/UnityValidation/test_runner.py", "scripts/unity/unity_validation.py"]
     },
     "unity-controls": {
@@ -143,7 +143,7 @@
     "unity-failure-report": {
       "path": ".github/workflows/unity-tests.yml",
       "job": "unity-tests",
-      "run": "uv run --no-project scripts/unity/unity_validation.py concurrent --dxmessaging-version \"3.3.0\" --with-unity-helpers",
+      "run": "uv run --no-project scripts/unity/unity_validation.py concurrent --dxmessaging-version \"3.3.0\" --with-unity-helpers --webgl-build",
       "files": [".net-tests/UnityValidation/test_runner.py", "scripts/unity/unity_validation.py"]
     },
     "harness-self-tests": {

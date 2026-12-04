@@ -1,13 +1,12 @@
 name: Unity Tests
 
-# One workflow and one licensed job cover every editor that runs (#62). The job
-# matrix carries the supported editors; each leg runs the suite in both states
-# of the optional package integrations at the same time, so one job proves
-# both. A pull request and a push validate the newest editor; the nightly
-# schedule and a manual dispatch add the oldest one. The nightly editor is a
-# column of this one licensed job, not a second licensed lane, so the single
-# "Unity CI Success" aggregate below still covers every run that proves an
-# editor.
+# A pull request or a push holds one licensed job (#62, #245). It activates the
+# license once, then runs the suite in both states of the optional package
+# integrations and builds the WebGL player at the same time, each in its own
+# project. A hosted job then drives that player in a headless browser. The
+# nightly schedule and a manual dispatch add a second licensed job for the
+# oldest supported editor. That lane runs for no pull request, so its own
+# "Unity Floor Success" aggregate is not a required check.
 on:
   pull_request:
   push:
@@ -70,7 +69,7 @@ jobs:
           required-label-sets: '[["self-hosted","Windows","RAM-64GB"]]'
 
   unity-tests:
-    name: Unity ${{ matrix.unity-version }} EditMode
+    name: Unity 6000.5.2f1 EditMode and WebGL
     needs: runner-preflight
     # Same guard as the preflight: fork and Dependabot pull requests cannot
     # read the organization Unity serial or build-lock App secrets.
@@ -83,26 +82,6 @@ jobs:
     runs-on: [self-hosted, Windows, RAM-64GB]
     # Leave time for license return and lock release after the maximum wait and both validation modes.
     timeout-minutes: 490
-    # Contract item 3: the audit proves the per-leg editor gate and the central
-    # return pins only on a matrix it can enumerate, so every axis holds literal
-    # values. An include-based or generated matrix is refused.
-    strategy:
-      fail-fast: false
-      # No max-parallel. It makes only N legs *eligible*, so every completion
-      # waits for a fresh dispatch to a self-hosted runner, which is the slow
-      # part of this job. The runner pool and the organization lock already
-      # bound concurrency, and each leg keeps its own head guard and holder
-      # suffix, so parallel legs never share a seat or a license.
-      matrix:
-        unity-version:
-          - 2021.3.45f1
-          - 6000.5.2f1
-        # A pull request and a push validate only the newest editor. The oldest
-        # editor joins the nightly schedule and a manual dispatch. An exclusion
-        # removes whole literal cells, so every surviving leg still names one
-        # literal editor for the central editor gate and the return pins.
-        exclude:
-          - unity-version: ${{ (github.event_name == 'pull_request' || github.event_name == 'push') && '2021.3.45f1' || '' }}
     steps:
       - name: Require current PR head before setup
         timeout-minutes: 2
@@ -120,9 +99,9 @@ jobs:
         timeout-minutes: 10
         uses: Ambiguous-Interactive/ambiguous-organization-build-lock/.github/actions/ensure-unity-editor@c70ccec88d6a204b8c6a51918a7b92125d9e5966 # v1.18.2
         with:
-          unity-version: ${{ matrix.unity-version }}
+          unity-version: 6000.5.2f1
           install-root: ${{ runner.tool_cache }}\u6-v3
-          provisioning-profile: EditorOnly
+          provisioning-profile: WebGL
           diagnostics-path: unity-editor-check.json
           ci-managed-only: true
           require-healthy-existing: true
@@ -134,7 +113,7 @@ jobs:
           persist-credentials: false
 
       - name: Checkout graph capture baseline
-        if: ${{ inputs.capture_graphics && matrix.unity-version == '6000.5.2f1' }}
+        if: ${{ inputs.capture_graphics }}
         timeout-minutes: 10
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -162,7 +141,7 @@ jobs:
         timeout-minutes: 5
         shell: pwsh
         env:
-          UNITY_VERSION: ${{ matrix.unity-version }}
+          UNITY_VERSION: 6000.5.2f1
           RELEASE_VALIDATION: ${{ inputs.unitypackage_smoke || startsWith(github.ref, 'refs/heads/release-verify/v') }}
         run: |
           $output = Join-Path $env:RUNNER_TEMP "dxaudio-archive-$env:UNITY_VERSION"
@@ -194,7 +173,7 @@ jobs:
         uses: Ambiguous-Interactive/ambiguous-organization-build-lock/.github/actions/acquire-build-lock@c70ccec88d6a204b8c6a51918a7b92125d9e5966 # v1.18.2
         with:
           lock-name: wallstop-organization-builds
-          holder-id-suffix: ${{ matrix.unity-version }}-editmode
+          holder-id-suffix: 6000.5.2f1-editmode
           require-resource-lifecycle: "true"
           minimum-release-cooldown-seconds: "0"
           runner-id: ${{ runner.name }}
@@ -213,29 +192,40 @@ jobs:
         run: exit 1
 
       # One activation, then the suite with and without the optional integration
-      # at the same time, each in its own project, so a licensed seat runs both
-      # states in the time of one (#245). The activation and its seat retries take
-      # at most 10 minutes, the runs at most 45, and stopping them under one more.
-      # The command prints each run's output and, for a failed run, its log tail
-      # and failed tests.
-      - name: Run EditMode tests with and without the optional integration
-        id: run_editmode
+      # and the WebGL build at the same time, each in its own project, so a
+      # licensed seat does all three in the time of one (#245). The activation
+      # and its seat retries take at most 10 minutes, the runs at most 45, and
+      # stopping them under one more. The command prints each run's output and,
+      # for a failed run, its log tail and failed tests.
+      - name: Run EditMode tests and build the WebGL player
+        id: run_unity
         timeout-minutes: 57
         shell: pwsh
         env:
-          UNITY_VERSION: ${{ matrix.unity-version }}
+          UNITY_VERSION: 6000.5.2f1
           UNITY_EDITOR_PATH: ${{ steps.ensure_unity_editor.outputs.editor-path }}
           UNITY_SERIAL: ${{ secrets.UNITY_SERIAL }}
           UNITY_EMAIL: ${{ secrets.UNITY_EMAIL }}
           UNITY_PASSWORD: ${{ secrets.UNITY_PASSWORD }}
-        run: uv run --no-project scripts/unity/unity_validation.py concurrent --dxmessaging-version "3.3.0" --with-unity-helpers
+        run: uv run --no-project scripts/unity/unity_validation.py concurrent --dxmessaging-version "3.3.0" --with-unity-helpers --webgl-build
+
+      # The central audit needs the cleanup gate last, so the upload runs here.
+      # It keeps a good build even when an EditMode run failed.
+      - name: Upload the WebGL build
+        if: ${{ !cancelled() && steps.run_unity.outputs.webgl == 'success' }}
+        timeout-minutes: 10
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: dxaudio-webgl-build-6000.5.2f1
+          path: ${{ runner.temp }}/dxaudio-results-6000.5.2f1-webgl/webgl-build
+          if-no-files-found: error
 
       - name: Verify standalone player scripts with and without the optional integration
-        if: ${{ (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && (!inputs.capture_graphics || matrix.unity-version != '6000.5.2f1') }}
+        if: ${{ (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && !inputs.capture_graphics }}
         timeout-minutes: 25
         shell: pwsh
         env:
-          UNITY_VERSION: ${{ matrix.unity-version }}
+          UNITY_VERSION: 6000.5.2f1
           UNITY_EDITOR_PATH: ${{ steps.ensure_unity_editor.outputs.editor-path }}
           UNITY_SERIAL: ${{ secrets.UNITY_SERIAL }}
           UNITY_EMAIL: ${{ secrets.UNITY_EMAIL }}
@@ -262,11 +252,11 @@ jobs:
 
       - name: Capture graph canvas with batch graphics
         id: capture_graphics
-        if: ${{ inputs.capture_graphics && matrix.unity-version == '6000.5.2f1' }}
+        if: ${{ inputs.capture_graphics }}
         timeout-minutes: 14
         shell: pwsh
         env:
-          UNITY_VERSION: ${{ matrix.unity-version }}
+          UNITY_VERSION: 6000.5.2f1
           UNITY_EDITOR_PATH: ${{ steps.ensure_unity_editor.outputs.editor-path }}
           UNITY_SERIAL: ${{ secrets.UNITY_SERIAL }}
           UNITY_EMAIL: ${{ secrets.UNITY_EMAIL }}
@@ -309,7 +299,7 @@ jobs:
         timeout-minutes: 5
         uses: Ambiguous-Interactive/ambiguous-organization-build-lock/.github/actions/return-unity-license@c70ccec88d6a204b8c6a51918a7b92125d9e5966 # v1.18.2
         with:
-          unity-version: ${{ matrix.unity-version }}
+          unity-version: 6000.5.2f1
           tool-cache: ${{ runner.tool_cache }}
           unity-email: ${{ secrets.UNITY_EMAIL }}
           unity-password: ${{ secrets.UNITY_PASSWORD }}
@@ -334,7 +324,215 @@ jobs:
         uses: Ambiguous-Interactive/ambiguous-organization-build-lock/.github/actions/release-build-lock@c70ccec88d6a204b8c6a51918a7b92125d9e5966 # v1.18.2
         with:
           lock-name: wallstop-organization-builds
-          holder-id-suffix: ${{ matrix.unity-version }}-editmode
+          holder-id-suffix: 6000.5.2f1-editmode
+          runner-id: ${{ runner.name }}
+          resource-cleanup-status: ${{ steps.cleanup_classification.outputs.resource-cleanup-status }}
+          resource-health: ${{ steps.cleanup_classification.outputs.resource-health }}
+          resource-reason: ${{ steps.cleanup_classification.outputs.resource-reason }}
+        env:
+          BUILD_LOCK_APP_ID: ${{ secrets.BUILD_LOCK_APP_ID }}
+          BUILD_LOCK_APP_PRIVATE_KEY: ${{ secrets.BUILD_LOCK_APP_PRIVATE_KEY }}
+
+      - name: Require confirmed Unity cleanup
+        if: always()
+        timeout-minutes: 2
+        uses: Ambiguous-Interactive/ambiguous-organization-build-lock/.github/actions/require-confirmed-unity-cleanup@c70ccec88d6a204b8c6a51918a7b92125d9e5966 # v1.18.2
+        with:
+          acquired: ${{ steps.acquire_lock.outputs.acquired }}
+          classification-complete: ${{ steps.cleanup_classification.outputs.classification-complete }}
+          cleanup-status: ${{ steps.cleanup_classification.outputs.resource-cleanup-status }}
+          cleanup-health: ${{ steps.cleanup_classification.outputs.resource-health }}
+          cleanup-reason: ${{ steps.cleanup_classification.outputs.resource-reason }}
+          release-outcome: ${{ steps.release_unity_lock.outcome }}
+          cleanup-result: ${{ steps.release_unity_lock.outputs.cleanup-result }}
+          released: ${{ steps.release_unity_lock.outputs.released }}
+          release-health: ${{ steps.release_unity_lock.outputs.resource-health }}
+          release-reason: ${{ steps.release_unity_lock.outputs.resource-reason }}
+          reservation-state: ${{ steps.release_unity_lock.outputs.reservation-state }}
+          reservation-id: ${{ steps.release_unity_lock.outputs.reservation-id }}
+          incident-id: ${{ steps.release_unity_lock.outputs.incident-id }}
+
+  unity-floor-tests:
+    name: Unity 2021.3.45f1 EditMode
+    needs: runner-preflight
+    # The oldest supported editor runs only on the nightly schedule and a manual
+    # dispatch, so it never holds a pull request's licensed seat. The central
+    # audit reads each event term: the first term is its trusted-revision guard,
+    # and the others keep the lane off every pull request, merge queue and push.
+    if: >-
+      ${{
+        (github.event_name != 'pull_request' ||
+          (github.event.pull_request.user.login != 'dependabot[bot]' &&
+            github.event.pull_request.head.repo.full_name == github.repository)) &&
+        github.event_name != 'pull_request' &&
+        github.event_name != 'pull_request_target' &&
+        github.event_name != 'merge_group' &&
+        github.event_name != 'push'
+      }}
+    runs-on: [self-hosted, Windows, RAM-64GB]
+    # Leave time for license return and lock release after the maximum wait and both validation modes.
+    timeout-minutes: 490
+    steps:
+      # Contract item 3: the central immutable gate validates the runner-owned
+      # editor before any credential reference or checkout. CI never installs
+      # or repairs an editor; a missing editor is runner maintenance.
+      - name: Require manually installed Unity editor
+        id: ensure_unity_editor
+        timeout-minutes: 10
+        uses: Ambiguous-Interactive/ambiguous-organization-build-lock/.github/actions/ensure-unity-editor@c70ccec88d6a204b8c6a51918a7b92125d9e5966 # v1.18.2
+        with:
+          unity-version: 2021.3.45f1
+          install-root: ${{ runner.tool_cache }}\u6-v3
+          provisioning-profile: EditorOnly
+          diagnostics-path: unity-editor-check.json
+          ci-managed-only: true
+          require-healthy-existing: true
+
+      - name: Checkout
+        timeout-minutes: 10
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Install Python runner for analysis staging
+        timeout-minutes: 5
+        uses: astral-sh/setup-uv@2a39bcff78b189a5800d31cfcf0205c7a3e8381e # v10.4.1
+        with:
+          version: "0.13.12"
+          enable-cache: false
+
+      - name: Setup Node for the pristine archive
+        timeout-minutes: 5
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: "24"
+
+      - name: Pack the consumer archive
+        id: pack
+        timeout-minutes: 5
+        shell: pwsh
+        env:
+          UNITY_VERSION: 2021.3.45f1
+          RELEASE_VALIDATION: ${{ inputs.unitypackage_smoke || startsWith(github.ref, 'refs/heads/release-verify/v') }}
+        run: |
+          $output = Join-Path $env:RUNNER_TEMP "dxaudio-archive-$env:UNITY_VERSION"
+          if ($env:RELEASE_VALIDATION -eq 'true') {
+            npm install --global --ignore-scripts npm@12.2.3
+            if ($LASTEXITCODE -ne 0) { throw 'Could not install the release npm version.' }
+          }
+          uv run --no-project .github/scripts/package_check.py --out $output
+
+      - name: Validate Unity license secrets
+        timeout-minutes: 2
+        uses: Ambiguous-Interactive/ambiguous-organization-build-lock/.github/actions/validate-unity-license@c70ccec88d6a204b8c6a51918a7b92125d9e5966 # v1.18.2
+        env:
+          UNITY_SERIAL: ${{ secrets.UNITY_SERIAL }}
+          UNITY_EMAIL: ${{ secrets.UNITY_EMAIL }}
+          UNITY_PASSWORD: ${{ secrets.UNITY_PASSWORD }}
+
+      - name: Acquire organization Unity lock
+        id: acquire_lock
+        timeout-minutes: 305
+        uses: Ambiguous-Interactive/ambiguous-organization-build-lock/.github/actions/acquire-build-lock@c70ccec88d6a204b8c6a51918a7b92125d9e5966 # v1.18.2
+        with:
+          lock-name: wallstop-organization-builds
+          holder-id-suffix: 2021.3.45f1-editmode
+          require-resource-lifecycle: "true"
+          minimum-release-cooldown-seconds: "0"
+          runner-id: ${{ runner.name }}
+          github-token: ${{ github.token }}
+          pull-request-number: ${{ github.event.pull_request.number }}
+          expected-head-sha: ${{ github.event.pull_request.head.sha }}
+          timeout-minutes: "300"
+        env:
+          BUILD_LOCK_APP_ID: ${{ secrets.BUILD_LOCK_APP_ID }}
+          BUILD_LOCK_APP_PRIVATE_KEY: ${{ secrets.BUILD_LOCK_APP_PRIVATE_KEY }}
+
+      - name: Require acquired Unity lock
+        if: ${{ steps.acquire_lock.outputs.acquired != 'true' }}
+        timeout-minutes: 1
+        shell: pwsh
+        run: exit 1
+
+      # One activation, then the suite with and without the optional integration
+      # at the same time, each in its own project, so a licensed seat runs both
+      # states in the time of one (#245). The activation and its seat retries take
+      # at most 10 minutes, the runs at most 45, and stopping them under one more.
+      # The command prints each run's output and, for a failed run, its log tail
+      # and failed tests.
+      - name: Run EditMode tests with and without the optional integration
+        id: run_editmode
+        timeout-minutes: 57
+        shell: pwsh
+        env:
+          UNITY_VERSION: 2021.3.45f1
+          UNITY_EDITOR_PATH: ${{ steps.ensure_unity_editor.outputs.editor-path }}
+          UNITY_SERIAL: ${{ secrets.UNITY_SERIAL }}
+          UNITY_EMAIL: ${{ secrets.UNITY_EMAIL }}
+          UNITY_PASSWORD: ${{ secrets.UNITY_PASSWORD }}
+        run: uv run --no-project scripts/unity/unity_validation.py concurrent --dxmessaging-version "3.3.0" --with-unity-helpers
+
+      - name: Verify standalone player scripts with and without the optional integration
+        timeout-minutes: 25
+        shell: pwsh
+        env:
+          UNITY_VERSION: 2021.3.45f1
+          UNITY_EDITOR_PATH: ${{ steps.ensure_unity_editor.outputs.editor-path }}
+          UNITY_SERIAL: ${{ secrets.UNITY_SERIAL }}
+          UNITY_EMAIL: ${{ secrets.UNITY_EMAIL }}
+          UNITY_PASSWORD: ${{ secrets.UNITY_PASSWORD }}
+          UNITY_TEST_LABEL: consumer-archive
+          DXMESSAGING_VERSION: ""
+          DXAUDIO_CONSUMER_ARCHIVE: ${{ steps.pack.outputs.tarball }}
+          RELEASE_VALIDATION: ${{ inputs.unitypackage_smoke || startsWith(github.ref, 'refs/heads/release-verify/v') }}
+        run: |
+          # One check per invocation: the runner only inspects the last
+          # command's exit code, so a later success would mask an earlier
+          # validation failure without these guards.
+          uv run --no-project scripts/unity/unity_validation.py run --archive-smoke
+          if ($LASTEXITCODE -ne 0) { throw "Unity validation failed with exit code $LASTEXITCODE." }
+          uv run --no-project scripts/unity/unity_validation.py run --integration-player-smoke --label consumer-archive-integration --dxmessaging-version "3.3.0"
+          if ($LASTEXITCODE -ne 0) { throw "Unity validation failed with exit code $LASTEXITCODE." }
+          if ($env:RELEASE_VALIDATION -eq 'true') {
+            uv run --no-project .github/scripts/release_assets.py build $env:DXAUDIO_CONSUMER_ARCHIVE
+            if ($LASTEXITCODE -ne 0) { throw 'Could not build the Unity import archive.' }
+            $archive = [IO.Path]::ChangeExtension($env:DXAUDIO_CONSUMER_ARCHIVE, '.unitypackage')
+            uv run --no-project scripts/unity/unity_validation.py run --unity-import-archive=$archive --label=unitypackage-import
+            if ($LASTEXITCODE -ne 0) { throw "Unity validation failed with exit code $LASTEXITCODE." }
+          }
+
+      - name: Return Unity license
+        id: return_unity_license
+        if: ${{ always() && steps.acquire_lock.outputs.acquired == 'true' }}
+        timeout-minutes: 5
+        uses: Ambiguous-Interactive/ambiguous-organization-build-lock/.github/actions/return-unity-license@c70ccec88d6a204b8c6a51918a7b92125d9e5966 # v1.18.2
+        with:
+          unity-version: 2021.3.45f1
+          tool-cache: ${{ runner.tool_cache }}
+          unity-email: ${{ secrets.UNITY_EMAIL }}
+          unity-password: ${{ secrets.UNITY_PASSWORD }}
+          evidence-suffix: unity-floor-editmode
+
+      - name: Classify Unity cleanup evidence
+        id: cleanup_classification
+        if: ${{ always() && steps.acquire_lock.outputs.acquired == 'true' }}
+        timeout-minutes: 2
+        uses: Ambiguous-Interactive/ambiguous-organization-build-lock/.github/actions/classify-unity-cleanup-evidence@c70ccec88d6a204b8c6a51918a7b92125d9e5966 # v1.18.2
+        with:
+          return-log-path: ${{ steps.return_unity_license.outputs.return-log-path }}
+          return-command-completed: ${{ steps.return_unity_license.outputs.return-command-completed }}
+          return-exit-code: ${{ steps.return_unity_license.outputs.return-exit-code }}
+          evidence-capture-complete: ${{ steps.return_unity_license.outputs.evidence-capture-complete }}
+          return-log-digest: ${{ steps.return_unity_license.outputs.return-log-digest }}
+
+      - name: Release organization Unity lock
+        id: release_unity_lock
+        if: always()
+        timeout-minutes: 5
+        uses: Ambiguous-Interactive/ambiguous-organization-build-lock/.github/actions/release-build-lock@c70ccec88d6a204b8c6a51918a7b92125d9e5966 # v1.18.2
+        with:
+          lock-name: wallstop-organization-builds
+          holder-id-suffix: 2021.3.45f1-editmode
           runner-id: ${{ runner.name }}
           resource-cleanup-status: ${{ steps.cleanup_classification.outputs.resource-cleanup-status }}
           resource-health: ${{ steps.cleanup_classification.outputs.resource-health }}
@@ -363,8 +561,8 @@ jobs:
           incident-id: ${{ steps.release_unity_lock.outputs.incident-id }}
 
   # One always-reporting context so the default-branch ruleset requires a single
-  # "Unity CI Success". It covers the one licensed job for every event, including
-  # the nightly matrix. A skipped required check counts as passing, so this job
+  # "Unity CI Success". It covers the licensed job of every pull request and push
+  # for every event. A skipped required check counts as passing, so this job
   # uses a falsifiable job-level `if: always()` plus exact per-job result checks.
   unity-ci-success:
     name: Unity CI Success
@@ -391,4 +589,132 @@ jobs:
           else
             test "${RUNNER_PREFLIGHT_RESULT}" = success
             test "${UNITY_TESTS_RESULT}" = success
+          fi
+
+  # The nightly floor lane reports its own context. It runs for no pull request,
+  # so the default branch does not require it.
+  unity-floor-success:
+    name: Unity Floor Success
+    needs:
+      - runner-preflight
+      - unity-floor-tests
+    if: ${{ always() }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Verify Unity floor result shape
+        shell: bash
+        env:
+          RUNNER_PREFLIGHT_RESULT: ${{ needs.runner-preflight.result }}
+          UNITY_TESTS_RESULT: ${{ needs.unity-floor-tests.result }}
+          LANE_SELECTED: ${{ github.event_name != 'pull_request' && github.event_name != 'pull_request_target' && github.event_name != 'merge_group' && github.event_name != 'push' }}
+          FORK_PR: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name !=
+            github.repository }}
+          DEPENDABOT_PR: ${{ github.event_name == 'pull_request' && github.event.pull_request.user.login == 'dependabot[bot]' }}
+        run: |
+          set -euo pipefail
+          if [ "${FORK_PR}" = "true" ] || [ "${DEPENDABOT_PR}" = "true" ]; then
+            test "${RUNNER_PREFLIGHT_RESULT}" = skipped
+            test "${UNITY_TESTS_RESULT}" = skipped
+          elif [ "${LANE_SELECTED}" = "true" ]; then
+            test "${RUNNER_PREFLIGHT_RESULT}" = success
+            test "${UNITY_TESTS_RESULT}" = success
+          elif [ "${LANE_SELECTED}" = "false" ]; then
+            test "${RUNNER_PREFLIGHT_RESULT}" = success
+            test "${UNITY_TESTS_RESULT}" = skipped
+          else
+            echo "LANE_SELECTED must be true or false." >&2
+            false
+          fi
+
+  webgl-drive:
+    name: WebGL 6000.5.2f1 drive
+    needs: unity-tests
+    # Same guard as the licensed job: fork and Dependabot pull requests cannot
+    # reach this repository's artifacts, so the lane stays static-only for them.
+    if: >-
+      ${{
+        github.event_name != 'pull_request' ||
+        (github.event.pull_request.user.login != 'dependabot[bot]' &&
+          github.event.pull_request.head.repo.full_name == github.repository)
+      }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Checkout
+        timeout-minutes: 10
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Install Python runner for the drive harness
+        timeout-minutes: 5
+        uses: astral-sh/setup-uv@2a39bcff78b189a5800d31cfcf0205c7a3e8381e # v10.4.1
+        with:
+          version: "0.13.12"
+          enable-cache: false
+
+      - name: Download the WebGL build
+        timeout-minutes: 10
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: dxaudio-webgl-build-6000.5.2f1
+          path: webgl-build
+
+      - name: Drive the build in headless Chromium
+        id: drive
+        timeout-minutes: 10
+        run: |
+          uv run --no-project scripts/unity/unity_validation.py drive \
+            --build-dir "$PWD/webgl-build" \
+            --report-dir "${{ runner.temp }}/webgl-drive"
+
+      - name: Report the drive log tail
+        if: ${{ failure() && steps.drive.outcome == 'failure' }}
+        timeout-minutes: 2
+        run: tail -40 "${{ runner.temp }}/webgl-drive/webgl-drive-report.json" || true
+
+      - name: Upload the drive report
+        if: ${{ always() && steps.drive.outcome != '' && steps.drive.outcome != 'skipped' }}
+        timeout-minutes: 5
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: dxaudio-webgl-drive-report-6000.5.2f1
+          path: ${{ runner.temp }}/webgl-drive
+          if-no-files-found: warn
+
+  # One always-reporting context so a default-branch ruleset can require a
+  # single "WebGL CI Success". It covers the licensed job that builds the player
+  # and the hosted drive job for every event. A skipped required check counts as
+  # passing, so this job uses a falsifiable job-level `if: always()` plus exact
+  # per-job result checks.
+  webgl-ci-success:
+    name: WebGL CI Success
+    needs:
+      - runner-preflight
+      - unity-tests
+      - webgl-drive
+    if: ${{ always() }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Verify WebGL CI result shape
+        shell: bash
+        env:
+          RUNNER_PREFLIGHT_RESULT: ${{ needs.runner-preflight.result }}
+          WEBGL_BUILD_RESULT: ${{ needs.unity-tests.result }}
+          WEBGL_DRIVE_RESULT: ${{ needs.webgl-drive.result }}
+          FORK_PR: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name !=
+            github.repository }}
+          DEPENDABOT_PR: ${{ github.event_name == 'pull_request' && github.event.pull_request.user.login == 'dependabot[bot]' }}
+        run: |
+          set -euo pipefail
+          if [ "${FORK_PR}" = "true" ] || [ "${DEPENDABOT_PR}" = "true" ]; then
+            test "${RUNNER_PREFLIGHT_RESULT}" = skipped
+            test "${WEBGL_BUILD_RESULT}" = skipped
+            test "${WEBGL_DRIVE_RESULT}" = skipped
+          else
+            test "${RUNNER_PREFLIGHT_RESULT}" = success
+            test "${WEBGL_BUILD_RESULT}" = success
+            test "${WEBGL_DRIVE_RESULT}" = success
           fi

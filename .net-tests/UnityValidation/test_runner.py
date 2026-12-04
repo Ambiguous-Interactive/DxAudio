@@ -352,6 +352,7 @@ class UnityRunnerTests(unittest.TestCase):
             "UNITY_PASSWORD": 'dummy password "quoted"',
             "CONTROL": control,
             "FAKE_CALLS": str(self.root / "calls.jsonl"),
+            "GITHUB_OUTPUT": str(self.root / "github-output"),
             **(extra or {}),
         }
         script = str(ROOT / "scripts" / "unity" / "unity_validation.py")
@@ -404,6 +405,27 @@ class UnityRunnerTests(unittest.TestCase):
         self.assertIn("Unity compiled the documentation examples.", log)
         self.assertNotIn("dummy password", log)
         self.assertNotIn("dummy-serial", log)
+
+    def test_concurrent_runs_build_webgl_and_report_each_outcome(self):
+        outputs = self.root / "github-output"
+        status, log, calls, _ = self.run_concurrent("--webgl-build")
+        self.assertEqual(0, status, log)
+        self.assertEqual(1, sum(1 for call in calls if not call["project"]), log)
+        self.assertIn((f"dxaudio-unity-{VERSION}-webgl", False), [(call["project"], call["serial"]) for call in calls])
+        self.assertTrue((self.root / f"dxaudio-results-{VERSION}-webgl" / "webgl-build" / "index.html").is_file())
+        self.assertIn("::group::webgl run output", log)
+        self.assertEqual(
+            ["no-integration=success", "integration=success", "webgl=success"],
+            outputs.read_text(encoding="utf-8").splitlines(),
+        )
+        outputs.unlink()
+        status, log, _, _ = self.run_concurrent("--webgl-build", control="webgl-missing-artifacts")
+        self.assertEqual(1, status, log)
+        self.assertIn("::error::The webgl WebGL build run failed (1).", log)
+        self.assertIn("Unity WebGL build log tail (redacted):", log)
+        self.assertNotIn("::error::The integration", log)
+        self.assertIn("webgl=failure", outputs.read_text(encoding="utf-8").splitlines())
+        self.assertIn("integration=success", outputs.read_text(encoding="utf-8").splitlines())
 
     def test_concurrent_reports_the_run_that_failed(self):
         # The fake log holds a credential, and the log and results hold a character that the

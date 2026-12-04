@@ -85,7 +85,7 @@ A push that changes `.github/workflows/` needs the `workflow` scope. Use the tok
 An agent with write access lands its own pull requests; it does not wait for a human to merge.
 
 1. Wait until every check on the head commit passes, including `Unity CI Success`. That aggregate treats a skipped
-   Unity matrix job as passing, so fork pull requests pass without waiting on jobs that never run. Read the result with
+   licensed Unity job as passing, so fork pull requests pass without waiting on jobs that never run. Read the result with
    the GitHub MCP server (`actions_list` for the run and its jobs, `get_job_logs` for a failure).
 2. Merge the older pull request first. If a newer branch conflicts, update it from `main`, resolve, and wait for CI on the new head.
 3. Merge with the method the repository allows. This repository permits squash merges only, so a session's commits land

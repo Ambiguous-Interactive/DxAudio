@@ -13,8 +13,10 @@ and ``--with-unity-helpers`` and kept apart by ``--label``.
 
 The ``concurrent`` command activates the Unity license once, then runs the
 EditMode suite with and without the optional integration at the same time,
-each in its own project, and prints each run's output in its own group. The
-``activate`` command runs only that activation.
+each in its own project, and prints each run's output in its own group. With
+``--webgl-build`` it also builds the WebGL player alongside them and writes
+each run's outcome to the step outputs. The ``activate`` command runs only
+that activation.
 
 The ``tail`` command prints a redacted log tail and the failed NUnit cases
 for a run. It is safe to call from a ``failure()`` step, which a regular
@@ -1313,6 +1315,7 @@ class Worker:
     label: str
     arguments: list[str]
     log_path: Path
+    log_name: str = "editmode.log"
     process: subprocess.Popen[bytes] | None = None
     started: float = 0.0
     seconds: float = 0.0
@@ -1391,7 +1394,7 @@ def _interrupt(_number: int, _frame: object) -> None:
 
 
 def concurrent(options: argparse.Namespace) -> int:
-    """Activate once, then run EditMode with and without the optional integration at the same time."""
+    """Activate once, then run both EditMode states and, if asked, the WebGL build at once."""
     for stream in (sys.stdout, sys.stderr):
         if isinstance(stream, io.TextIOWrapper):
             # Unity logs can hold any character, and Windows prints in its ANSI code page.
@@ -1407,6 +1410,9 @@ def concurrent(options: argparse.Namespace) -> int:
         Worker("no-integration", ["--dxmessaging-version="], folder / "no-integration.log"),
         Worker("integration", integration, folder / "integration.log"),
     ]
+    if options.webgl_build:
+        webgl = ["--webgl-build", "--dxmessaging-version="]
+        workers.append(Worker("webgl", webgl, folder / "webgl.log", "webgl.log"))
     for worker in workers:
         worker.arguments = ["--label", worker.label, *worker.arguments]
     # Only the activation uses the credentials, so the runs and their editors never get them.
@@ -1463,6 +1469,13 @@ def concurrent(options: argparse.Namespace) -> int:
 def _report(workers: list[Worker], options: argparse.Namespace) -> int:
     """Print each run's output and, for a failed run, its log tail and failed tests."""
     failed = 0
+    outputs = os.environ.get("GITHUB_OUTPUT", "")
+    if outputs:
+        # A later step can act on one run: it uploads a good WebGL build after an EditMode failure.
+        with Path(outputs).open("a", encoding="utf-8") as stream:
+            for worker in workers:
+                outcome = "success" if worker.exit_code == 0 else "failure"
+                stream.write(f"{worker.label}={outcome}\n")
     for worker in workers:
         if worker.process is None:
             continue
@@ -1473,11 +1486,12 @@ def _report(workers: list[Worker], options: argparse.Namespace) -> int:
         if worker.exit_code != 0:
             failed += 1
             ended = "did not end" if worker.exit_code is None else f"failed ({worker.exit_code})"
-            print(f"::error::The {worker.label} EditMode run {ended}.", flush=True)
+            lane = "EditMode" if worker.log_name == "editmode.log" else "WebGL build"
+            print(f"::error::The {worker.label} {lane} run {ended}.", flush=True)
             report = argparse.Namespace(
                 unity_version=options.unity_version,
                 label=worker.label,
-                log_name="editmode.log",
+                log_name=worker.log_name,
                 log_path="",
                 results_path="",
             )
@@ -1602,6 +1616,7 @@ def build_parser() -> argparse.ArgumentParser:
     activate_parser.set_defaults(handler=activate)
     concurrent_parser.add_argument("--dxmessaging-version", required=True)
     concurrent_parser.add_argument("--with-unity-helpers", action="store_true")
+    concurrent_parser.add_argument("--webgl-build", action="store_true")
     concurrent_parser.add_argument("--timeout-seconds", type=float, default=CONCURRENT_SECONDS)
     concurrent_parser.set_defaults(handler=concurrent)
     tail_parser = subparsers.add_parser("tail", help="print a redacted log tail")
