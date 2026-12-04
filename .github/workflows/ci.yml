@@ -51,15 +51,18 @@ jobs:
         run: python3 .github/scripts/test_install_apt_packages.py
       # A mirror stall once held this job until its limit (#242), so the profiler installs from cached archives
       # with no package source, and only a cache miss downloads, with a limit on each step. The key names the
-      # installer too, so a change to it refills the cache.
+      # installer too, so a change to it refills the cache. The image version changes every week, so a new image
+      # restores the last image's archives; only those that match the new image's lists install, and a download
+      # replaces the rest.
       - name: Name the profiler archive cache
         id: profiler-key
         timeout-minutes: 1
         run: |
           packages="$(printf '%s' "$DSP_PROFILER_PACKAGES" | sha256sum | cut -c1-16)"
           installer="$(sha256sum .github/scripts/install_apt_packages.py | cut -c1-16)"
-          image="${ImageOS:-unknown}-${ImageVersion:-unknown}-${RUNNER_ARCH}"
-          echo "key=dsp-profiler-$image-$packages-$installer" >> "$GITHUB_OUTPUT"
+          prefix="dsp-profiler-${ImageOS:-unknown}-${RUNNER_ARCH}-$packages-$installer-"
+          echo "prefix=$prefix" >> "$GITHUB_OUTPUT"
+          echo "key=$prefix${ImageVersion:-unknown}" >> "$GITHUB_OUTPUT"
       - name: Restore the profiler archives
         id: profiler-cache
         timeout-minutes: 2
@@ -70,6 +73,7 @@ jobs:
         with:
           path: ${{ env.DSP_PROFILER_ARCHIVES }}
           key: ${{ steps.profiler-key.outputs.key }}
+          restore-keys: ${{ steps.profiler-key.outputs.prefix }}
       # The limit is above the installer's worst case, so the installer reports its own error first; a test checks it.
       - name: Install the DSP instruction profiler
         id: profiler-install
