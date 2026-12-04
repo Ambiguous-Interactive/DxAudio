@@ -115,6 +115,7 @@ jobs:
       # runner reads only the last exit code (#254).
       - name: Verify Windows Python and Unity runner controls
         if: matrix.os == 'windows-latest'
+        shell: pwsh
         run: |
           $PSNativeCommandUseErrorActionPreference = $true
           $ErrorActionPreference = 'Stop'
