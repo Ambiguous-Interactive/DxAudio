@@ -1,8 +1,10 @@
-"""Install apt packages for CI from cached archives, and bound every network step in time (#242).
+"""Install apt packages for CI from cached archives, and limit every network step in time (#242).
 
-apt's own timeout ends a silent connection but not a slow one: a mirror that trickles bytes held one CI run until
-its job limit. So a run first installs the archives that an earlier run cached, with no network. Only a cache miss
-downloads, and each network step then has a wall-clock limit.
+apt's own timeout ends a silent connection but not a slow one: a mirror that sent a few bytes at a time held one CI
+run until its job limit. So a run installs the archives that an earlier run cached, and apt sees no package source
+while it does, so that install cannot use the network. Only a cache miss downloads, into the cache, and each network
+step has a wall-clock limit. A miss then installs from the cache in the same way as a hit, so CI caches only archives
+that installed.
 """
 
 from __future__ import annotations
@@ -10,16 +12,27 @@ from __future__ import annotations
 import argparse
 import os
 import shutil
+import signal
 import subprocess
 import sys
+import tempfile
 import time
-from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from pathlib import Path
+from typing import TYPE_CHECKING, Protocol
+
+if TYPE_CHECKING:
+    from collections.abc import Sequence
 
 MANIFEST = "packages.txt"
-TIMED_OUT = (124, 137)
-# A silent mirror fails over in 15 s, and a failed index fails the refresh instead of being ignored.
+DOWNLOAD_ATTEMPTS = 3
+KILL_GRACE = 5.0
+TIDY_SECONDS = 30.0
+QUERY_SECONDS = 10.0
+# GNU timeout exits 124 when the command stops on TERM, and 137 when it must kill the command. When the command ignores
+# TERM, timeout kills its own process group, itself included, so the caller sees -SIGKILL.
+TIMED_OUT = (124, 137, -signal.SIGKILL)
+# A mirror that does not answer fails over to the next one in 15 s.
 APT_NETWORK = (
     "-o",
     "Acquire::Retries=2",
@@ -30,7 +43,7 @@ APT_NETWORK = (
     "-o",
     "Acquire::Languages=none",
 )
-# --fix-broken lets a download repair what a failed cached install left half configured.
+# --fix-broken lets a later step repair what a failed install left half configured.
 APT_INSTALL = ("apt-get", "install", "--yes", "--no-install-recommends", "--fix-broken")
 
 
@@ -40,7 +53,6 @@ class Result:
 
     returncode: int
     seconds: float
-    output: str = ""
 
     @property
     def ok(self) -> bool:
@@ -51,148 +63,226 @@ class Result:
         return self.returncode in TIMED_OUT
 
 
-Runner = Callable[[Sequence[str], float], Result]
+@dataclass(frozen=True)
+class Limits:
+    """Wall-clock limits, in seconds, for each kind of step."""
+
+    install: float = 60.0
+    network: float = 120.0
+
+    def worst_case(self) -> float:
+        """The longest a run can take, when every step runs to its limit and then to the kill grace."""
+        # A cached install that fails, every download attempt, one list refresh, the tidy step, and the last install.
+        installs = 2 * self.install
+        network = (DOWNLOAD_ATTEMPTS + 1) * self.network
+        kills = (2 + DOWNLOAD_ATTEMPTS + 1 + 1) * KILL_GRACE
+        # A state query before the first install and after each install.
+        return installs + network + TIDY_SECONDS + kills + 3 * QUERY_SECONDS
 
 
-def bounded(command: Sequence[str], limit: float, *, root: bool) -> list[str]:
-    """The command line that runs `command` as root, killed after `limit` seconds."""
+class System(Protocol):
+    """The machine that the packages go on."""
+
+    # Run a command as root, stopped after `limit` seconds, with its output in the log.
+    def run(self, command: Sequence[str], limit: float) -> Result: ...
+
+    # The dpkg state of each package that dpkg knows, such as `installed`.
+    def states(self, packages: Sequence[str]) -> list[str]: ...
+
+
+def bounded(command: Sequence[str], limit: float, *, root: bool, grace: float) -> list[str]:
+    """The command line that runs `command` as root, killed `grace` seconds after `limit`."""
     prefix = [] if root else ["sudo"]
-    return [*prefix, "timeout", "--kill-after=10", f"{limit:g}", *command]
+    return [*prefix, "timeout", f"--kill-after={grace:g}", f"{limit:g}", *command]
 
 
-def run_bounded(command: Sequence[str], limit: float) -> Result:
-    """Run a bounded command, and echo its output as it arrives so a slow step shows where it is."""
-    start = time.monotonic()
-    lines: list[str] = []
-    with subprocess.Popen(  # noqa: S603 - fixed apt and dpkg commands built by this script.
-        bounded(command, limit, root=os.geteuid() == 0),
-        stdout=subprocess.PIPE,
-        stderr=subprocess.STDOUT,
-        text=True,
-    ) as process:
-        assert process.stdout is not None  # noqa: S101 - stdout=PIPE always opens it.
-        for line in process.stdout:
-            sys.stdout.write(line)
-            sys.stdout.flush()
-            lines.append(line)
-    return Result(process.returncode, time.monotonic() - start, "".join(lines))
+@dataclass(frozen=True)
+class Host:
+    """This machine. A command writes to the log directly: a pipe could stay open after the command stops."""
+
+    grace: float = KILL_GRACE
+
+    def run(self, command: Sequence[str], limit: float) -> Result:
+        line = bounded(command, limit, root=os.geteuid() == 0, grace=self.grace)
+        sys.stdout.flush()
+        start = time.monotonic()
+        ended = subprocess.run(line, check=False)  # noqa: S603 - fixed commands built by this script.
+        return Result(ended.returncode, time.monotonic() - start)
+
+    def states(self, packages: Sequence[str]) -> list[str]:
+        query = ["dpkg-query", "--show", "--showformat=${db:Status-Status}\\n", *packages]
+        ended = subprocess.run(  # noqa: S603 - a fixed query.
+            query,
+            capture_output=True,
+            text=True,
+            errors="replace",
+            timeout=QUERY_SECONDS,
+            check=False,
+        )
+        return ended.stdout.split()
 
 
-def all_installed(packages: Sequence[str], run: Runner, limit: float) -> bool:
-    result = run(["dpkg-query", "--show", "--showformat=${db:Status-Status}\\n", *packages], limit)
-    states = result.output.split()
-    return (
-        result.ok and len(states) == len(packages) and all(state == "installed" for state in states)
-    )
+def all_installed(packages: Sequence[str], system: System) -> bool:
+    states = system.states(packages)
+    return len(states) == len(packages) and all(state == "installed" for state in states)
 
 
 def describe(step: str, result: Result, limit: float) -> str:
     if result.timed_out:
         return f"{step} stopped at its {limit:g} s limit"
+    if result.ok:
+        return f"{step} ended, but left a package not installed"
     return f"{step} failed with exit code {result.returncode} after {result.seconds:.0f} s"
 
 
-def from_cache(packages: Sequence[str], cache: Path, run: Runner, limit: float) -> bool:
+def offline_sources(directory: Path) -> list[str]:
+    """apt options that show apt no package source, so that it can use only the archives it gets on its command line."""
+    (directory / "sources.list").touch()
+    (directory / "sources.list.d").mkdir()
+    (directory / "lists" / "partial").mkdir(parents=True)
+    return [
+        "-o",
+        f"Dir::Etc::SourceList={directory / 'sources.list'}",
+        "-o",
+        f"Dir::Etc::SourceParts={directory / 'sources.list.d'}",
+        "-o",
+        f"Dir::State::Lists={directory / 'lists'}",
+        "-o",
+        "Dir::Cache::pkgcache=",
+        "-o",
+        "Dir::Cache::srcpkgcache=",
+    ]
+
+
+def install_command(archives: Sequence[Path], sources: Path) -> list[str]:
+    """Install archive files with apt. Unlike one `dpkg --install`, apt configures a pre-dependency first."""
+    return [*APT_INSTALL, *offline_sources(sources), *(str(archive) for archive in archives)]
+
+
+def install_archives(archives: Sequence[Path], system: System, limit: float) -> Result:
+    with tempfile.TemporaryDirectory(prefix="apt-offline-") as sources:
+        return system.run(install_command(archives, Path(sources)), limit)
+
+
+def cached_archives(packages: Sequence[str], cache: Path) -> list[Path]:
     archives = sorted(cache.glob("*.deb"))
     manifest = cache / MANIFEST
     if not archives or not manifest.is_file():
         print(f"No cached archives in {cache}; downloading.")
-        return False
+        return []
     if manifest.read_text(encoding="utf-8").split() != list(packages):
         print(f"The cache in {cache} holds other packages; downloading.")
-        return False
-    result = run(["dpkg", "--install", *(str(archive) for archive in archives)], limit)
-    if result.ok and all_installed(packages, run, limit):
-        print(
-            f"Installed {' '.join(packages)} from {len(archives)} cached archives in {result.seconds:.0f} s, with no network."
-        )
-        return True
-    print(
-        f"::warning::{describe('Installing the cached archives', result, limit)}; downloading instead."
-    )
+        return []
+    return archives
+
+
+def download(packages: Sequence[str], cache: Path, system: System, limits: Limits) -> list[Path]:
+    """Download the archives that the packages need into an empty cache, and return them."""
+    if cache.exists():
+        shutil.rmtree(cache)
+    cache.mkdir(parents=True)
+    # Root downloads, because apt's sandbox user may not be able to enter the cache folder.
+    fetch = [
+        *APT_INSTALL,
+        "--download-only",
+        "-o",
+        f"Dir::Cache::Archives={cache}/",
+        "-o",
+        "APT::Sandbox::User=root",
+        *APT_NETWORK,
+        *packages,
+    ]
+    try:
+        if not fetch_with_retries(fetch, system, limits.network):
+            return []
+    finally:
+        # apt leaves a lock and a partial folder that only root can read, and the cache must hold only archives.
+        system.run(["rm", "-rf", "--", str(cache / "partial"), str(cache / "lock")], TIDY_SECONDS)
+    (cache / MANIFEST).write_text(" ".join(packages) + "\n", encoding="utf-8")
+    return sorted(cache.glob("*.deb"))
+
+
+def fetch_with_retries(fetch: Sequence[str], system: System, limit: float) -> bool:
+    refreshed = False
+    for attempt in range(1, DOWNLOAD_ATTEMPTS + 1):
+        result = system.run(fetch, limit)
+        if result.ok:
+            return True
+        what = describe(f"Download attempt {attempt} of {DOWNLOAD_ATTEMPTS}", result, limit)
+        if result.timed_out:
+            # A new connection can get past a stalled transfer, and apt keeps each archive that it finished.
+            print(f"::warning::{what}.")
+            continue
+        if refreshed:
+            print(f"::error::{what}, with refreshed package lists.")
+            return False
+        # The image's package lists can name versions that the mirror has since removed. A failed list from another
+        # source does not stop the refresh: the next download attempt shows whether the lists now work.
+        print(f"::warning::{what}; refreshing the package lists.")
+        update = system.run(["apt-get", "update", *APT_NETWORK], limit)
+        if update.timed_out:
+            print(f"::error::{describe('Refreshing the package lists', update, limit)}.")
+            return False
+        refreshed = True
+    print(f"::error::The download did not finish in {DOWNLOAD_ATTEMPTS} attempts.")
     return False
 
 
-def download(packages: Sequence[str], run: Runner, limit: float) -> bool:
-    fetch = [*APT_INSTALL, "--download-only", *APT_NETWORK, *packages]
-    first = run(fetch, limit)
-    if first.ok:
-        return True
-    # The image's package lists can name versions that the mirror has since removed, so refresh them and retry once.
-    print(
-        f"::warning::{describe('Downloading with the image package lists', first, limit)}; refreshing the lists."
-    )
-    update = run(["apt-get", "update", "--error-on=any", *APT_NETWORK], limit)
-    if not update.ok:
-        print(f"::error::{describe('Refreshing the package lists', update, limit)}.")
-        return False
-    second = run(fetch, limit)
-    if not second.ok:
-        print(f"::error::{describe('Downloading with refreshed package lists', second, limit)}.")
-    return second.ok
-
-
-def save(packages: Sequence[str], downloaded: Sequence[Path], cache: Path) -> None:
-    cache.mkdir(parents=True, exist_ok=True)
-    for stale in cache.glob("*.deb"):
-        stale.unlink()
-    for archive in downloaded:
-        shutil.copy2(archive, cache / archive.name)
-    (cache / MANIFEST).write_text(" ".join(packages) + "\n", encoding="utf-8")
-
-
-def from_network(
-    packages: Sequence[str], cache: Path, archives: Path, run: Runner, limit: float
-) -> bool:
-    before = set(archives.glob("*.deb"))
-    if not download(packages, run, limit):
-        return False
-    # Copy before installing: some images delete downloaded archives once dpkg has run.
-    downloaded = sorted(set(archives.glob("*.deb")) - before)
-    save(packages, downloaded, cache)
-    result = run([*APT_INSTALL, "--no-download", *packages], limit)
-    if not result.ok or not all_installed(packages, run, limit):
-        print(f"::error::{describe('Installing the downloaded archives', result, limit)}.")
-        return False
-    print(
-        f"Installed {' '.join(packages)} from {len(downloaded)} downloaded archives, and cached them in {cache}."
-    )
-    return True
-
-
-def install(packages: Sequence[str], cache: Path, archives: Path, run: Runner, limit: float) -> int:
-    if all_installed(packages, run, limit):
-        print(f"{' '.join(packages)} already installed.")
+def install(packages: Sequence[str], cache: Path, system: System, limits: Limits) -> int:
+    names = " ".join(packages)
+    if all_installed(packages, system):
+        print(f"{names} already installed.")
         return 0
-    if from_cache(packages, cache, run, limit) or from_network(
-        packages, cache, archives, run, limit
-    ):
+    cached = cached_archives(packages, cache)
+    if cached:
+        result = install_archives(cached, system, limits.install)
+        if result.ok and all_installed(packages, system):
+            print(
+                f"Installed {names} from {len(cached)} cached archives in {result.seconds:.0f} s, with no network."
+            )
+            return 0
+        what = describe("Installing the cached archives", result, limits.install)
+        if result.timed_out:
+            print(f"::error::{what}.")
+            return 1
+        print(f"::warning::{what}; downloading them again.")
+    downloaded = download(packages, cache, system, limits)
+    if not downloaded:
+        print(f"::error::Could not download the archives for {names} (#242).")
+        return 1
+    result = install_archives(downloaded, system, limits.install)
+    if result.ok and all_installed(packages, system):
+        print(
+            f"Installed {names} from {len(downloaded)} downloaded archives, and cached them in {cache}."
+        )
         return 0
-    print(
-        f"::error::Could not install {' '.join(packages)}: each network step has a {limit:g} s limit (#242)."
-    )
+    print(f"::error::{describe('Installing the downloaded archives', result, limits.install)}.")
     return 1
 
 
 def main(argv: Sequence[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument(
-        "--cache", type=Path, required=True, help="Directory that holds the cached archives."
+        "--cache", type=Path, required=True, help="Folder that holds the cached archives."
     )
-    parser.add_argument("--archives", type=Path, default=Path("/var/cache/apt/archives"))
     parser.add_argument(
-        "--step-seconds",
+        "--install-seconds",
         type=float,
-        default=75.0,
-        help="Wall-clock limit for each apt or dpkg step.",
+        default=Limits.install,
+        help="Wall-clock limit for each install.",
+    )
+    parser.add_argument(
+        "--network-seconds",
+        type=float,
+        default=Limits.network,
+        help="Wall-clock limit for each download attempt and for the list refresh.",
     )
     parser.add_argument("packages", nargs="+")
     args = parser.parse_args(argv)
-    cache: Path = args.cache
-    archives: Path = args.archives
-    limit: float = args.step_seconds
+    limits = Limits(install=args.install_seconds, network=args.network_seconds)
     packages: list[str] = args.packages
-    return install(packages, cache.expanduser().resolve(), archives, run_bounded, limit)
+    cache: Path = args.cache
+    return install(packages, cache.expanduser().resolve(), Host(), limits)
 
 
 if __name__ == "__main__":

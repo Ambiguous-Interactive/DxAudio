@@ -18,7 +18,8 @@ jobs:
   core-tests:
     name: Core tests (.NET)
     runs-on: ubuntu-24.04
-    timeout-minutes: 10
+    # The profiler install below can take 12 minutes on a cache miss with a slow mirror.
+    timeout-minutes: 18
     env:
       # The DSP instruction profiler. The cache key hashes this list, so a change here refills the cache.
       DSP_PROFILER_PACKAGES: mono-runtime libmono-system-core4.0-cil valgrind
@@ -37,21 +38,25 @@ jobs:
         run: python3 .net-tests/run_checks.py --clean
       - name: Test the profiler installer
         run: python3 .github/scripts/test_install_apt_packages.py
-      # A mirror stall once held this job until its limit (#242), so the profiler installs from cached archives,
-      # and only a cache miss downloads, with a limit on each step.
+      # A mirror stall once held this job until its limit (#242), so the profiler installs from cached archives
+      # with no package source, and only a cache miss downloads, with a limit on each step. The key names the
+      # installer too, so a change to it refills the cache.
       - name: Name the profiler archive cache
         id: profiler-key
         run: |
           packages="$(printf '%s' "$DSP_PROFILER_PACKAGES" | sha256sum | cut -c1-16)"
-          echo "key=dsp-profiler-${ImageOS:-unknown}-${ImageVersion:-unknown}-$packages" >> "$GITHUB_OUTPUT"
+          installer="$(sha256sum .github/scripts/install_apt_packages.py | cut -c1-16)"
+          image="${ImageOS:-unknown}-${ImageVersion:-unknown}-${RUNNER_ARCH}"
+          echo "key=dsp-profiler-$image-$packages-$installer" >> "$GITHUB_OUTPUT"
       - name: Restore the profiler archives
         id: profiler-cache
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ${{ env.DSP_PROFILER_ARCHIVES }}
           key: ${{ steps.profiler-key.outputs.key }}
+      # The limit is above the installer's worst case, so the installer reports its own error first; a test checks it.
       - name: Install the DSP instruction profiler
-        timeout-minutes: 5
+        timeout-minutes: 12
         run: |
           read -r -a packages <<< "$DSP_PROFILER_PACKAGES"
           python3 .github/scripts/install_apt_packages.py --cache "$DSP_PROFILER_ARCHIVES" "${packages[@]}"
