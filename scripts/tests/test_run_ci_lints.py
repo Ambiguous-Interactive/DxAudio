@@ -104,6 +104,20 @@ class CiLadderTests(unittest.TestCase):
         self.assertNotIn('shell: bash', workflow)
         self.assertEqual(workflow.count('      - "pyproject.toml"'), 2)
 
+    def test_every_windows_command_can_fail_its_step(self) -> None:
+        # PowerShell runs on past a failed native command, and the runner reads only the last exit code (#254).
+        root = Path(__file__).resolve().parents[2]
+        workflow = (root / '.github/workflows/llm-lint.yml').read_text(encoding='utf-8')
+        runs = workflow.split('\n        run: |\n')[1:]
+        self.assertTrue(runs, 'the workflow has no multi-line run')
+        for run in runs:
+            lines = [line.strip() for line in run.split('\n      - ', 1)[0].splitlines() if line.strip()]
+            self.assertEqual(
+                ['$PSNativeCommandUseErrorActionPreference = $true', "$ErrorActionPreference = 'Stop'"],
+                lines[:2],
+                lines,
+            )
+
 
 if __name__ == '__main__':
     unittest.main()

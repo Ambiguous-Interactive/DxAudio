@@ -111,9 +111,13 @@ jobs:
       - name: Run the repository lints
         run: uv run scripts/run_ci_lints.py
 
+      # PowerShell ignores a failed native command unless told to stop, and the
+      # runner reads only the last exit code (#254).
       - name: Verify Windows Python and Unity runner controls
         if: matrix.os == 'windows-latest'
         run: |
+          $PSNativeCommandUseErrorActionPreference = $true
+          $ErrorActionPreference = 'Stop'
           uv run --project scripts/python~ --isolated --locked python scripts/python~/check.py
           uv run --no-project python .github/scripts/test_meta_files.py
           uv run --no-project python .net-tests/UnityValidation/test_runner.py
