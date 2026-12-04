@@ -66,7 +66,7 @@ namespace WallstopStudios.DxAudio
         /// </remarks>
         public bool IsReady(TKey key, double now, double minimumIntervalSeconds)
         {
-            if (key == null)
+            if (TypeTraits<TKey>.CanBeNull && key == null)
             {
                 return false;
             }
@@ -80,7 +80,7 @@ namespace WallstopStudios.DxAudio
         /// </summary>
         public bool IsReady(TKey key, float now, float minimumIntervalSeconds)
         {
-            if (key == null)
+            if (TypeTraits<TKey>.CanBeNull && key == null)
             {
                 return false;
             }
@@ -90,10 +90,12 @@ namespace WallstopStudios.DxAudio
 
         public void Forget(TKey key)
         {
-            if (key != null)
+            if (TypeTraits<TKey>.CanBeNull && key == null)
             {
-                _ = _lastPlayedByKey.Remove(key);
+                return;
             }
+
+            _ = _lastPlayedByKey.Remove(key);
         }
 
         public void Clear()

@@ -44,6 +44,17 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             Assert.That(table.Of(null) == null);
         }
 
+        [Test]
+        public void OnlyANullKeyNamesNoReason()
+        {
+            MusicDuckReasonTable<int?> nullable = new(static _ => MusicDuckHolders.Many);
+            MusicDuckReasonTable<Reason> reasons = new(static _ => MusicDuckHolders.One);
+
+            Assert.That(nullable.Of(null) == null, "a nullable key with no value names nothing");
+            Assert.That(nullable.Of(0) != null, "a nullable key with a value names a reason");
+            Assert.That(reasons.Of(default) != null, "an enum's zero value is a key, not a null");
+        }
+
         private enum Reason
         {
             [Obsolete("Declare a reason; Unknown is what an unset value holds.", true)]

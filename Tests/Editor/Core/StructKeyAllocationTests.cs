@@ -1,0 +1,150 @@
+namespace WallstopStudios.DxAudio.Tests.Editor
+{
+    using System;
+    using NUnit.Framework;
+
+    /// <summary>A game that keys cues or duck reasons by a struct must not allocate per call (#5, #207).</summary>
+    /// <remarks>
+    /// A lone null test on a type parameter compiles to a box. The JIT skips it in Release IL and runs it in Debug
+    /// IL, which the Unity editor can compile. <c>run_checks.py</c> runs these on .NET in both, and Unity runs them
+    /// in the editor's mode.
+    /// </remarks>
+    public sealed class StructKeyAllocationTests
+    {
+        private const int Calls = 1000;
+
+        private static object _sink;
+
+#if DEBUG && !UNITY_5_3_OR_NEWER
+        private static bool IsNullWithoutTheFix<T>(T value)
+        {
+            if (value == null)
+            {
+                return true;
+            }
+
+            return false;
+        }
+#endif
+
+        [Test]
+        public void TheCounterSeesAnAllocation()
+        {
+            Action allocate = static () => _sink = new object();
+            allocate();
+
+            long counted = AllocationCounter.Count(allocate, Calls);
+
+            Assert.That(counted, Is.Positive, "a counter that misses this allocation would pass every test here");
+            Assert.That(_sink != null);
+        }
+
+#if DEBUG && !UNITY_5_3_OR_NEWER
+        [Test]
+        public void ADebugBuildStillRunsTheBoxThatTheseTestsGuardAgainst()
+        {
+            CueKey key = new(1);
+            Assert.That(IsNullWithoutTheFix(key), Is.False);
+
+            long counted = AllocationCounter.Count(() => _ = IsNullWithoutTheFix(key), Calls);
+
+            Assert.That(counted, Is.Positive, "a JIT that skips this box leaves the Debug pass blind to #207; plant another control");
+        }
+#endif
+
+        [TestCase("SfxThrottle.IsReady, double clock", TestName = "A struct key does not allocate in SfxThrottle.IsReady on a double clock")]
+        [TestCase("SfxThrottle.IsReady, float clock", TestName = "A struct key does not allocate in SfxThrottle.IsReady on a float clock")]
+        [TestCase("SfxThrottle.TryBegin, double clock", TestName = "A struct key does not allocate in SfxThrottle.TryBegin on a double clock")]
+        [TestCase("SfxThrottle.TryBegin, float clock", TestName = "A struct key does not allocate in SfxThrottle.TryBegin on a float clock")]
+        [TestCase("SfxThrottle.Forget", TestName = "A struct key does not allocate in SfxThrottle.Forget")]
+        [TestCase("SfxSelection.TryNext", TestName = "A struct key does not allocate in SfxSelection.TryNext")]
+        [TestCase("SfxSelection.TryFollow", TestName = "A struct key does not allocate in SfxSelection.TryFollow")]
+        [TestCase("SfxSelection.Forget", TestName = "A struct key does not allocate in SfxSelection.Forget")]
+        [TestCase("MusicDuckReasonTable.Of", TestName = "An enum key does not allocate in MusicDuckReasonTable.Of")]
+        public void AStructKeyDoesNotAllocate(string call)
+        {
+            SfxThrottle<CueKey> throttle = new();
+            SfxSelection<CueKey> selection = new();
+            MusicDuckReasonTable<DuckReason> reasons = new(static _ => MusicDuckHolders.Many);
+            CueKey footstep = new(1);
+            CueKey pickup = new(2);
+            double doubleClock = 1d;
+            float floatClock = 1f;
+            Assert.That(throttle.TryBegin(footstep, 0d, 0.05d), Is.True, "the key has a window to look up");
+            Assert.That(selection.TryNext(pickup, 4, 0.5f, out _), Is.True, "the leader has a take to follow");
+
+            // Each call returns whether it took its working path; a TryBegin moves its clock a second, past the window.
+            Func<bool> run = call switch
+            {
+                "SfxThrottle.IsReady, double clock" => () => throttle.IsReady(footstep, doubleClock, 0.05d),
+                "SfxThrottle.IsReady, float clock" => () => throttle.IsReady(footstep, floatClock, 0.05f),
+                "SfxThrottle.TryBegin, double clock" => () => throttle.TryBegin(footstep, ++doubleClock, 0.05d),
+                "SfxThrottle.TryBegin, float clock" => () => throttle.TryBegin(footstep, ++floatClock, 0.05f),
+                // A Forget returns nothing, and after the warm-up it finds no key; the null test runs first either way.
+                "SfxThrottle.Forget" => () =>
+                {
+                    throttle.Forget(footstep);
+                    return true;
+                },
+                "SfxSelection.TryNext" => () => selection.TryNext(footstep, 4, 0.5f, out _),
+                "SfxSelection.TryFollow" => () => selection.TryFollow(footstep, pickup, 4, out _),
+                "SfxSelection.Forget" => () =>
+                {
+                    selection.Forget(footstep);
+                    return true;
+                },
+                "MusicDuckReasonTable.Of" => () => reasons.Of(DuckReason.Dialogue) != null,
+                _ => throw new ArgumentOutOfRangeException(nameof(call), call, "No such call."),
+            };
+            int worked = 0;
+            Action measured = () =>
+            {
+                if (run())
+                {
+                    ++worked;
+                }
+            };
+            measured();
+            Assert.That(worked, Is.EqualTo(1), "the warm-up call takes its working path");
+
+            worked = 0;
+            long counted = AllocationCounter.Count(measured, Calls);
+
+            Assert.That(worked, Is.EqualTo(Calls), "every measured call takes its working path");
+            Assert.That(counted, Is.Zero, $"{Calls} warmed calls allocated ({counted} GC.Alloc samples in Unity, bytes on .NET)");
+        }
+
+        private enum DuckReason
+        {
+            [Obsolete("Declare a reason; Unknown is what an unset value holds.", true)]
+            Unknown = 0,
+
+            Dialogue = 1,
+        }
+
+        private readonly struct CueKey : IEquatable<CueKey>
+        {
+            private readonly int _id;
+
+            public CueKey(int id)
+            {
+                _id = id;
+            }
+
+            public bool Equals(CueKey other)
+            {
+                return _id == other._id;
+            }
+
+            public override bool Equals(object obj)
+            {
+                return obj is CueKey other && Equals(other);
+            }
+
+            public override int GetHashCode()
+            {
+                return _id;
+            }
+        }
+    }
+}

@@ -40,6 +40,9 @@ long allocated = GC.GetAllocatedBytesForCurrentThread() - before;
   `SumAllSamplesInFrame | CollectOnlyOnCurrentThread` around a warmed, synchronous loop. Check that the recorder is valid.
   Stop it before reading. An empty recorder reports zero events. Otherwise, read the event count from `GetSample(0).Count`.
   `Tests/Editor/Unity/AllocationTests.cs` checks the recorder with one transient allocation.
+- A shared test in `Tests/Editor/Core` counts with `AllocationCounter.Count`: `GC.Alloc` samples through
+  `AllocationTests.AllocationEvents` in Unity, allocated bytes on .NET. Zero means no allocation on both. Plant a known
+  allocation as a positive control, as `StructKeyAllocationTests` does.
 - Warm the subject and the delegate before recording. Use at least eight calls. If a state transition must also allocate
   nothing, recreate that state after warming the code path. Keep inputs representative throughout the loop.
 - A process-wide heap reading includes other editor threads. It can fail an allocation-free callback or miss allocations

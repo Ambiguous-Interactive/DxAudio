@@ -27,7 +27,7 @@ namespace WallstopStudios.DxAudio
         /// <returns><see langword="null"/> for a null key, which the stack refuses.</returns>
         public IMusicDuckReason Of(TKey key)
         {
-            if (key == null)
+            if (TypeTraits<TKey>.CanBeNull && key == null)
             {
                 return null;
             }

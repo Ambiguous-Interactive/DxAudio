@@ -147,8 +147,9 @@ or `Feature`. Bodies stay under 300 lines; bulk material moves to `.llm/referenc
 
 - EditMode tests live in `Tests/Editor`, grouped by feature. Name methods as behavior sentences
   (`ALoopHoldsItsVoiceUntilItsOwnHandleStopsIt`).
-- Engine-free tests run twice: in Unity EditMode and on plain .NET via `dotnet test .net-tests`. Every new `Core`
-  behavior needs a test in `Tests/Editor/Core`.
+- Engine-free tests run in Unity EditMode and on plain .NET through `.net-tests/run_checks.py`, which builds Release
+  and then Debug IL. A JIT runs boxes in Debug IL that it skips in Release IL, and the Unity editor can compile
+  Debug IL (#207). Every new `Core` behavior needs a test in `Tests/Editor/Core`.
 - Asset and player behavior belongs in `Tests/Editor/Unity` when it needs Unity objects.
 - Data-driven `TestCaseData` cases beat repeated near-identical tests.
 - Close every temporary `AudioSource`, `GameObject`, or `ScriptableObject` in a `using` cleanup scope; never leave

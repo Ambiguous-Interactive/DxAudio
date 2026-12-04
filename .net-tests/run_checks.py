@@ -177,14 +177,16 @@ def run_checks(*, test_only: bool, inventory: bool, scratch: Path | None = None)
         verify_red_controls(environment)
         run_dotnet("build", str(COMPATIBILITY), "-c", "Release", "--no-restore", "-warnaserror")
     test_artifacts.mkdir(parents=True, exist_ok=True)
-    run_dotnet(
-        "test",
-        str(TESTS),
-        "-c",
-        "Release",
-        "--no-restore",
-        "-warnaserror",
-    )
+    # Debug IL too: there the JIT runs a box that it skips in Release IL, as the Unity editor can (#207).
+    for configuration in ("Release", "Debug"):
+        run_dotnet(
+            "test",
+            str(TESTS),
+            "-c",
+            configuration,
+            "--no-restore",
+            "-warnaserror",
+        )
     return 0
 
 

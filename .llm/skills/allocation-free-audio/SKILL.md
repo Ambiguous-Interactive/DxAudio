@@ -18,6 +18,12 @@ The player contract is that `SfxPlayer.Play` does not allocate. Measure before a
 - `ConcurrentStack.Push` allocates a node. A pool built on it allocates on every return.
 - `Array.Resize` allocates a replacement when the size changes. It is not in-place growth.
 - `string` concatenation, interpolation in a loop, and `Split`/`Join` allocate. Build into a reused `StringBuilder` or write once.
+- `value == null` on a type parameter boxes the value. Mono and CoreCLR skip that box only when a branch reads it directly, as Release IL does. A lone null test in Debug IL,
+  which the editor can compile, compares the box first, so a struct key allocates on each call. Test `TypeTraits<T>.CanBeNull && key == null`, so a non-nullable struct
+  never reaches the box. The Debug pass of `run_checks.py` catches a regression on a path that a test runs with a struct key (#207).
+- Code that Mono shares across class type arguments looks up a static of a generic type, such as `TypeTraits<T>.CanBeNull`, at run time. With a class key in
+  `SfxThrottle.IsReady` on Mono 6.8, that read costs about 3 to 4 ns of a 38 ns call. An instance-field copy removes it at 8 B per instance: add one only when a
+  measurement shows that the read matters.
 
 ## Free once warmed
 

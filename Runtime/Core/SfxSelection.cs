@@ -54,7 +54,7 @@ namespace WallstopStudios.DxAudio
         /// <returns><see langword="false"/> when there is nothing to choose.</returns>
         public bool TryNext(TKey key, int variantCount, float unitRandom, out int index)
         {
-            if (key == null || variantCount <= 0)
+            if ((TypeTraits<TKey>.CanBeNull && key == null) || variantCount <= 0)
             {
                 index = default;
                 return false;
@@ -107,7 +107,12 @@ namespace WallstopStudios.DxAudio
         /// </remarks>
         public bool TryFollow(TKey key, TKey leader, int variantCount, out int index)
         {
-            if (key == null || leader == null || _comparer.Equals(key, leader) || !_lastIndexByKey.TryGetValue(leader, out int last) || variantCount <= last)
+            if (
+                (TypeTraits<TKey>.CanBeNull && (key == null || leader == null))
+                || _comparer.Equals(key, leader)
+                || !_lastIndexByKey.TryGetValue(leader, out int last)
+                || variantCount <= last
+            )
             {
                 index = default;
                 return false;
@@ -120,10 +125,12 @@ namespace WallstopStudios.DxAudio
 
         public void Forget(TKey key)
         {
-            if (key != null)
+            if (TypeTraits<TKey>.CanBeNull && key == null)
             {
-                _ = _lastIndexByKey.Remove(key);
+                return;
             }
+
+            _ = _lastIndexByKey.Remove(key);
         }
 
         public void Clear()
