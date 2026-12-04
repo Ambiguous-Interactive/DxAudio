@@ -121,8 +121,9 @@ Use the [failure policy](../../context.md#validation-ladder-run-after-each-chang
 
 A workflow with `cancel-in-progress: true` cancels its older run when a newer commit starts a run in the same
 concurrency group. The cancelled run has the annotation "Canceling since a higher priority waiting request for
-`<group>` exists", and its aggregate job, such as `Unity CI Success`, can show a failure. That run is not a defect.
-Check the run for the newer commit instead. A cancellation with no such annotation is a defect.
+`<group>` exists". The jobs that it stopped are not defects. Neither is an aggregate job, such as `Unity CI Success`,
+that failed only because a job it needs was stopped. A job that failed before the cancellation is a defect: follow the
+steps above for it. A cancellation with no such annotation is a defect. Check the run for the newer commit as well.
 
 ## Close the planning record
 
