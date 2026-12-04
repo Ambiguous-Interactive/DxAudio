@@ -98,9 +98,10 @@ already reviewed to re-review, and when it stays stale, record who merged and wh
 
 ## When a check fails
 
-A failed, cancelled, or timed-out check is a defect, also when it looks like a runner or network flake. Never re-run it:
-not with `gh run rerun`, the re-run button, the MCP `rerun_failed_jobs` method, a workflow dispatch, or an empty commit.
-A passing re-run proves only that the failure is intermittent; the cause stays. Find the cause and remove it:
+A failed, cancelled, or timed-out check is a defect, also when it looks like a runner or network flake. Only a
+[superseded run](#superseded-runs) is not. Never re-run a check: not with `gh run rerun`, the re-run button, the MCP
+`rerun_failed_jobs` method, a workflow dispatch, or an empty commit. A passing re-run proves only that the failure is
+intermittent; the cause stays. Find the cause and remove it:
 
 1. Keep the run, and find the step that failed and when. `gh api repos/<owner>/<repo>/actions/runs/<run>/jobs` gives each
    step's start and end time. A job that reached its `timeout-minutes` shows as cancelled, and the step with no end time
@@ -115,6 +116,13 @@ A passing re-run proves only that the failure is intermittent; the cause stays. 
 
 Use the [failure policy](../../context.md#validation-ladder-run-after-each-change) for the rules this procedure follows.
 #242 is a worked example: an Ubuntu mirror stall, its reproduction, and the cache-first installer that removed it.
+
+### Superseded runs
+
+A workflow with `cancel-in-progress: true` cancels its older run when a newer commit starts a run in the same
+concurrency group. The cancelled run has the annotation "Canceling since a higher priority waiting request for
+`<group>` exists", and its aggregate job, such as `Unity CI Success`, can show a failure. That run is not a defect.
+Check the run for the newer commit instead. A cancellation with no such annotation is a defect.
 
 ## Close the planning record
 
