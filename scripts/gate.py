@@ -746,11 +746,14 @@ class Gate:
         try:
             # shell=True is the Windows .cmd shim path, and cmd.exe must receive
             # the command line as a raw string: list-escaping would apply CRT
-            # quote rules that cmd.exe parses differently.
+            # quote rules that cmd.exe parses differently. A step gets a closed
+            # stdin, as in CI: a tool that reads stdin must not wait on an open
+            # terminal or agent shell (#253).
             completed = subprocess.run(
                 command[0] if shell else command,
                 cwd=str(REPO_ROOT),
                 shell=shell,
+                stdin=subprocess.DEVNULL,
                 capture_output=True,
                 text=True,
                 encoding="utf-8",

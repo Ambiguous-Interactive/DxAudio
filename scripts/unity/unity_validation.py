@@ -433,9 +433,9 @@ def _kill_tree(process: subprocess.Popen[bytes]) -> None:
                 check=False,
                 timeout=STOP_SECONDS,
             )
-        return
-    with contextlib.suppress(ProcessLookupError):
-        os.killpg(os.getpgid(process.pid), signal.SIGKILL)
+    else:
+        with contextlib.suppress(ProcessLookupError):
+            os.killpg(os.getpgid(process.pid), signal.SIGKILL)
 
 
 def credential_args() -> list[str]:
