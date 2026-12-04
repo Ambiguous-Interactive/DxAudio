@@ -78,17 +78,18 @@ Without **True Peak**, the ceiling applies to samples, in dBFS. A true-peak mete
 samples above it: 3 dB above for a sine at a quarter of the sample rate, and more for some sounds.
 
 With **True Peak**, the ceiling is in dBTP. The limiter reads the signal at four times the sample rate, as an ITU-R
-BS.1770 meter does, and the output's true peak stays at or under the ceiling.
+BS.1770 meter does, and the output's true peak stays at or under the ceiling for any finite signal.
 
 - The delay is at least 48 samples (1 ms at 48 kHz). The limiter raises a shorter lookahead to that, and
   `LatencySamples` reports the delay it uses.
 - The mode turns a limited signal down a little more than the ceiling needs, so that a moving gain cannot push a peak
   over it. The extra depends on the lookahead, not on how hard the limiter works: about 0.12 dB at the 5 ms default,
   0.06 dB at 10 ms and 0.7 dB at 1 ms.
-- It uses about 14 times the CPU of sample-peak mode. Put it on an Audio Mix Bus, not on every voice.
-- `TruePeakDecibels` reads the loudest true peak, in dBTP, in the last block that left the limiter, for a meter or a
+- It uses more than 10 times the CPU of sample-peak mode. Put it on an Audio Mix Bus, not on every voice.
+- `TryReadTruePeak` reads the loudest true peak, in dBTP, that left the limiter since the last read, for a meter or a
   test. Sample-peak mode does not measure it.
-- A lowered ceiling holds every sample at once, and the peaks between samples once the lookahead has passed.
+- A lowered ceiling holds every sample at once. It holds the peaks between samples again 11 samples after the
+  lookahead has passed, when the samples measured against the old ceiling have left the meter's window.
 - In code, set `TruePeak` before you prepare the chain. A change applies at the next prepare.
 
 A lossy encode, such as AAC, can add overshoot after the limiter, so leave room under 0 dBTP for a file you encode.

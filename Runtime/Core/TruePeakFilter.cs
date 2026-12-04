@@ -3,7 +3,7 @@ namespace WallstopStudios.DxAudio
     using System;
     using System.Numerics;
 
-    /// <summary>Estimates the highest peak across all listener channels, including between samples.</summary>
+    /// <summary>Estimates the highest peak across a block's channels, including between samples.</summary>
     /// <remarks>
     /// ITU-R BS.1770-5 Annex 2: a 12-tap filter reads four points between two samples, so the estimate is the larger of
     /// the samples and those points. A frame's four points sit between its sixth and seventh newest samples.

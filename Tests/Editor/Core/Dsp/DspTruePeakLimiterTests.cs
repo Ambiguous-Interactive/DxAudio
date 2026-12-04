@@ -15,6 +15,71 @@ namespace WallstopStudios.DxAudio.Tests.Editor
 
         private static readonly float[] Ceilings = { -1f, -6f };
 
+        /*
+            Found by a hill-climb on the meter's reading after a ceiling drops from full scale to -20 dB. In flight
+            when it drops, these samples are turned down one by one, which reads 1.2 dB over the new ceiling at the
+            minimum delay until the meter's window has passed them.
+        */
+        private static readonly float[] InFlightPattern =
+        {
+            0.076f,
+            1f,
+            0.039f,
+            -1f,
+            0.075f,
+            0.903f,
+            1f,
+            0.335f,
+            0.526f,
+            0.155f,
+            -0.725f,
+            -0.78f,
+            0.399f,
+            -0.687f,
+            -0.008f,
+            -0.154f,
+            0.076f,
+            -1f,
+            -0.159f,
+            0.299f,
+            0.186f,
+            -0.316f,
+            0.123f,
+            0.018f,
+        };
+
+        private static readonly double[] PhaseZero =
+        {
+            0.0017089843750,
+            0.0109863281250,
+            -0.0196533203125,
+            0.0332031250000,
+            -0.0594482421875,
+            0.1373291015625,
+            0.9721679687500,
+            -0.1022949218750,
+            0.0476074218750,
+            -0.0266113281250,
+            0.0148925781250,
+            -0.0083007812500,
+        };
+
+        private static readonly double[] PhaseOne =
+        {
+            -0.0291748046875,
+            0.0292968750000,
+            -0.0517578125000,
+            0.0891113281250,
+            -0.1665039062500,
+            0.4650878906250,
+            0.7797851562500,
+            -0.2003173828125,
+            0.1015625000000,
+            -0.0582275390625,
+            0.0330810546875,
+            -0.0189208984375,
+        };
+
         public static IEnumerable<TestCaseData> InterSamplePeakCases()
         {
             string[] signals = { "quarter-rate sine", "alternating pairs", "rising bursts", "enveloped noise", "random runs", "stereo mix" };
@@ -54,9 +119,47 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             return output;
         }
 
-        private static float TruePeakOf(float[] samples, int channels)
+        /*
+            The meter the tests trust: ITU-R BS.1770-5 Annex 2 typed from the standard, not read from TruePeakFilter, and
+            run as a plain double convolution. Phases 3 and 2 are phases 0 and 1 reversed. The points at frame n read
+            samples n - 11 to n, so frames from firstFrame read some samples before it, as a running meter does.
+        */
+        private static double ReferenceTruePeak(float[] samples, int channels, int firstFrame, int endFrame)
         {
-            return new TruePeakFilter(channels).Observe(samples, 0, samples.Length, channels);
+            double peak = 0.0;
+            for (int channel = 0; channel < channels; ++channel)
+            {
+                for (int frame = firstFrame; frame < endFrame; ++frame)
+                {
+                    peak = Math.Max(peak, Math.Abs(samples[(frame * channels) + channel]));
+                    double zero = 0.0;
+                    double one = 0.0;
+                    double two = 0.0;
+                    double three = 0.0;
+                    for (int tap = 0; tap < 12 && tap <= frame; ++tap)
+                    {
+                        double sample = samples[((frame - tap) * channels) + channel];
+                        zero += PhaseZero[tap] * sample;
+                        one += PhaseOne[tap] * sample;
+                        two += PhaseOne[11 - tap] * sample;
+                        three += PhaseZero[11 - tap] * sample;
+                    }
+
+                    peak = Math.Max(peak, Math.Max(Math.Max(Math.Abs(zero), Math.Abs(one)), Math.Max(Math.Abs(two), Math.Abs(three))));
+                }
+            }
+
+            return peak;
+        }
+
+        private static double ReferenceTruePeak(float[] samples, int channels)
+        {
+            return ReferenceTruePeak(samples, channels, 0, samples.Length / channels);
+        }
+
+        private static double Decibels(double linear)
+        {
+            return 20.0 * Math.Log10(linear);
         }
 
         private static float SamplePeakOf(float[] samples)
@@ -73,6 +176,23 @@ namespace WallstopStudios.DxAudio.Tests.Editor
         private static int ChannelsOf(string signal)
         {
             return string.Equals(signal, "stereo mix", StringComparison.Ordinal) ? 2 : 1;
+        }
+
+        // A different signal on each channel, each a few frames later than the last.
+        private static float[] Layout(int channels)
+        {
+            string[] kinds = { "rising bursts", "enveloped noise", "random runs", "alternating pairs", "quarter-rate sine" };
+            float[] interleaved = new float[SignalFrames * channels];
+            for (int channel = 0; channel < channels; ++channel)
+            {
+                float[] mono = Signal(kinds[channel % kinds.Length]);
+                for (int frame = 0; frame < SignalFrames; ++frame)
+                {
+                    interleaved[(frame * channels) + channel] = mono[(frame + (7 * channel)) % SignalFrames];
+                }
+            }
+
+            return interleaved;
         }
 
         /*
@@ -189,7 +309,7 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             int channels = ChannelsOf(signal);
             float[] source = Signal(signal);
             float ceiling = AudioMath.DecibelsToLinear(ceilingDecibels);
-            Assert.That(TruePeakOf(source, channels), Is.GreaterThan(ceiling * 1.1f), "the source goes over the ceiling between its samples");
+            Assert.That(ReferenceTruePeak(source, channels), Is.GreaterThan(ceiling * 1.1), "the source goes over the ceiling between its samples");
 
             DspLimiter limiter = new()
             {
@@ -201,9 +321,31 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             Assert.That(limiter.TryPrepare(SampleRate, BlockFrames, channels), Is.True);
             float[] output = Render(limiter, source, channels, BlockFrames);
 
-            float measured = TruePeakOf(output, channels);
-            Assert.That(measured, Is.LessThanOrEqualTo(ceiling * (1f + RoundingAllowance)), "a 4x oversampled meter reads the output under the ceiling");
-            Assert.That(measured, Is.GreaterThan(ceiling * 0.5f), "the limiter turns the signal down, not off");
+            double measured = ReferenceTruePeak(output, channels);
+            Assert.That(measured, Is.LessThanOrEqualTo(ceiling * (1.0 + RoundingAllowance)), "a 4x oversampled meter reads the output under the ceiling");
+            Assert.That(measured, Is.GreaterThan(ceiling * 0.5), "the limiter turns the signal down, not off");
+        }
+
+        [TestCase(1, 44_100)]
+        [TestCase(6, 96_000)]
+        [TestCase(8, 44_100)]
+        public void ATruePeakLimiterHoldsItsCeilingAtAnyLayoutAndRate(int channels, int sampleRate)
+        {
+            float[] source = Layout(channels);
+            float ceiling = AudioMath.DecibelsToLinear(-2f);
+            DspLimiter limiter = new()
+            {
+                TruePeak = true,
+                Ceiling = ceiling,
+                ReleaseSeconds = 0.01f,
+            };
+            Assert.That(limiter.TryPrepare(sampleRate, BlockFrames, channels), Is.True);
+            Assert.That(limiter.LatencySamples, Is.EqualTo((int)Math.Round(0.005 * sampleRate)), "the 5 ms default is over the minimum at these rates");
+
+            double measured = ReferenceTruePeak(Render(limiter, source, channels, BlockFrames), channels);
+
+            Assert.That(measured, Is.LessThanOrEqualTo(ceiling * (1.0 + RoundingAllowance)), "every channel is held under the ceiling");
+            Assert.That(measured, Is.GreaterThan(ceiling * 0.5), "the limiter turns the signal down, not off");
         }
 
         /*
@@ -273,6 +415,7 @@ namespace WallstopStudios.DxAudio.Tests.Editor
         [TestCase(6f)]
         [TestCase(12f)]
         [TestCase(20f)]
+        [TestCase(150f)]
         public void TrueModeCostsTheSameLevelHoweverHardItLimits(float decibelsOver)
         {
             float ceiling = AudioMath.DecibelsToLinear(-1f);
@@ -285,10 +428,10 @@ namespace WallstopStudios.DxAudio.Tests.Editor
 
             DspLimiter limiter = new() { TruePeak = true, Ceiling = ceiling };
             Assert.That(limiter.TryPrepare(SampleRate, BlockFrames, 1), Is.True);
-            float measured = AudioMath.LinearToDecibels(TruePeakOf(Render(limiter, source, 1, BlockFrames), 1));
+            double measured = Decibels(ReferenceTruePeak(Render(limiter, source, 1, BlockFrames), 1));
 
-            Assert.That(measured, Is.LessThanOrEqualTo(-1f), "the ceiling holds");
-            Assert.That(measured, Is.GreaterThan(-1.15f), "the 5 ms ramp costs about 0.12 dB, not more as the input grows");
+            Assert.That(measured, Is.LessThanOrEqualTo(-1.0), "the ceiling holds");
+            Assert.That(measured, Is.GreaterThan(-1.15), "the 5 ms ramp costs about 0.12 dB, not more as the input grows");
         }
 
         [Test]
@@ -318,7 +461,13 @@ namespace WallstopStudios.DxAudio.Tests.Editor
         [Test]
         public void ASamplePeakLimiterLetsTheInterpolatedPeakThrough()
         {
-            float[] source = Signal("quarter-rate sine");
+            // Samples at 1.06 go over a -1 dB ceiling, and the peaks between them reach 1.5.
+            float[] source = new float[SignalFrames];
+            for (int frame = 0; frame < SignalFrames; ++frame)
+            {
+                source[frame] = QuarterRate(frame, 1.5f);
+            }
+
             float ceiling = AudioMath.DecibelsToLinear(-1f);
             DspLimiter limiter = new() { Ceiling = ceiling };
             Assert.That(limiter.TruePeak, Is.False, "sample-peak mode is the default");
@@ -326,36 +475,44 @@ namespace WallstopStudios.DxAudio.Tests.Editor
 
             float[] output = Render(limiter, source, 1, BlockFrames);
 
-            Assert.That(SamplePeakOf(output), Is.LessThanOrEqualTo(ceiling), "every sample is under the ceiling");
-            Assert.That(TruePeakOf(output, 1), Is.GreaterThan(ceiling * 1.1f), "the peak between the samples is not");
+            Assert.That(limiter.GainReductionDecibels, Is.LessThan(-1f), "the limiter turns the samples down");
+            Assert.That(SamplePeakOf(output), Is.LessThanOrEqualTo(ceiling * (1f + RoundingAllowance)), "every sample is under the ceiling");
+            Assert.That(ReferenceTruePeak(output, 1), Is.GreaterThan(ceiling * 1.3), "the peak between the samples is nearly 3 dB over it");
         }
 
         [Test]
-        public void TheTruePeakReadoutMatchesAnIndependentMeter()
+        public void TheTruePeakReadoutHoldsTheLoudestBlockUntilItIsRead()
         {
             const int channels = 2;
-            float[] source = Signal("stereo mix");
+            const int blocksPerRead = 3;
+            float[] output = Signal("stereo mix");
             DspLimiter limiter = new() { TruePeak = true, Ceiling = AudioMath.DecibelsToLinear(-3f) };
             Assert.That(limiter.TryPrepare(SampleRate, BlockFrames, channels), Is.True);
-            Assert.That(limiter.TruePeakDecibels, Is.EqualTo(AudioMath.SilentDecibels), "nothing has left the limiter yet");
+            Assert.That(limiter.TryReadTruePeak(out float unread), Is.False, "nothing has left the limiter yet");
+            Assert.That(unread, Is.EqualTo(AudioMath.SilentDecibels));
 
-            TruePeakFilter meter = new(channels);
-            float[] block = new float[BlockFrames * channels];
-            for (int start = 0, length = source.Length - block.Length; start <= length; start += block.Length)
+            // Three blocks leave between two reads, as when the audio thread runs ahead of a meter drawn each frame.
+            int readFrames = blocksPerRead * BlockFrames;
+            for (int firstFrame = 0; firstFrame + readFrames <= SignalFrames; firstFrame += readFrames)
             {
-                Array.Copy(source, start, block, 0, block.Length);
-                limiter.Process(block, 0, block.Length, channels);
-                float expected = AudioMath.LinearToDecibels(meter.Observe(block, 0, block.Length, channels));
-                Assert.That(limiter.TruePeakDecibels, Is.EqualTo(expected), "the readout is the BS.1770 true peak of the block that just left");
+                for (int block = 0; block < blocksPerRead; ++block)
+                {
+                    limiter.Process(output, (firstFrame + (block * BlockFrames)) * channels, BlockFrames * channels, channels);
+                }
+
+                double expected = Decibels(ReferenceTruePeak(output, channels, firstFrame, firstFrame + readFrames));
+                Assert.That(limiter.TryReadTruePeak(out float read), Is.True);
+                Assert.That(read, Is.EqualTo(expected).Within(0.0001), "the readout is the loudest BS.1770 true peak since the last read");
+                Assert.That(read, Is.LessThanOrEqualTo(-3f + 0.0001f));
+                Assert.That(limiter.TryReadTruePeak(out _), Is.False, "a read starts a new interval");
             }
 
-            Assert.That(limiter.TruePeakDecibels, Is.LessThanOrEqualTo(-3f + 0.0001f));
             Assert.That(limiter.GainReductionDecibels, Is.LessThan(-1f), "the gain reduction is still reported");
 
             DspLimiter samplePeak = new() { Ceiling = AudioMath.DecibelsToLinear(-3f) };
             Assert.That(samplePeak.TryPrepare(SampleRate, BlockFrames, channels), Is.True);
-            _ = Render(samplePeak, source, channels, BlockFrames);
-            Assert.That(samplePeak.TruePeakDecibels, Is.EqualTo(AudioMath.SilentDecibels), "sample-peak mode does not pay for a meter");
+            _ = Render(samplePeak, Signal("stereo mix"), channels, BlockFrames);
+            Assert.That(samplePeak.TryReadTruePeak(out _), Is.False, "sample-peak mode does not pay for a meter");
         }
 
         [Test]
@@ -410,28 +567,51 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             reused.Reset();
 
             Assert.That(reused.GainReductionDecibels, Is.Zero);
-            Assert.That(reused.TruePeakDecibels, Is.EqualTo(AudioMath.SilentDecibels));
+            Assert.That(reused.TryReadTruePeak(out _), Is.False, "a reset drops the unread peak");
             Assert.That(Render(reused, next, 1, BlockFrames), Is.EqualTo(Render(Prepared(1), next, 1, BlockFrames)), "no gain, ramp or detector history survives");
         }
 
-        [Test]
-        public void TheTruePeakLimiterAppliesALoweredCeilingToTheSamplesInFlight()
+        [TestCase(0f)]
+        [TestCase(0.005f)]
+        public void ALoweredCeilingHoldsTruePeaksOnceTheSamplesMeasuredAgainstTheOldOneHaveLeft(float lookaheadSeconds)
         {
-            DspLimiter limiter = new() { TruePeak = true, Ceiling = 1f };
-            Assert.That(limiter.TryPrepare(SampleRate, BlockFrames, 1), Is.True);
-            float[] steady = new float[BlockFrames];
-            for (int frame = 0; frame < BlockFrames; ++frame)
+            const float lowered = 0.1f;
+            const int loweredAt = 4 * BlockFrames;
+            float[] output = new float[loweredAt * 2];
+            int patternLength = InFlightPattern.Length;
+            Array.Copy(InFlightPattern, 0, output, loweredAt - patternLength, patternLength);
+            DspLimiter limiter = new()
             {
-                steady[frame] = 0.5f;
+                TruePeak = true,
+                Ceiling = 1f,
+                LookaheadSeconds = lookaheadSeconds,
+                ReleaseSeconds = 0f,
+            };
+            Assert.That(limiter.TryPrepare(SampleRate, BlockFrames, 1), Is.True);
+            for (int start = 0, length = output.Length; start < length; start += BlockFrames)
+            {
+                if (start == loweredAt)
+                {
+                    limiter.Ceiling = lowered;
+                }
+
+                limiter.Process(output, start, BlockFrames, 1);
             }
 
-            _ = Render(limiter, steady, 1, BlockFrames);
-            Assert.That(limiter.GainReductionDecibels, Is.Zero, "half scale sits well under a full-scale ceiling");
+            float samplePeak = 0f;
+            for (int frame = loweredAt, length = output.Length; frame < length; ++frame)
+            {
+                samplePeak = Math.Max(samplePeak, Math.Abs(output[frame]));
+            }
 
-            limiter.Ceiling = 0.25f;
-            float[] output = Render(limiter, new float[BlockFrames], 1, BlockFrames);
-
-            Assert.That(SamplePeakOf(output), Is.LessThanOrEqualTo(0.25f), "a frame that was measured against the old ceiling leaves under the new one");
+            // From here on, every sample the meter reads left after being measured against the lowered ceiling.
+            int settled = loweredAt + limiter.LatencySamples + TruePeakFilter.Taps - 1;
+            Assert.That(samplePeak, Is.LessThanOrEqualTo(lowered * (1f + RoundingAllowance)), "samples hold the lowered ceiling at once");
+            Assert.That(
+                ReferenceTruePeak(output, 1, settled, output.Length),
+                Is.LessThanOrEqualTo(lowered * (1.0 + RoundingAllowance)),
+                "true peaks hold it after the lookahead and the meter's window"
+            );
         }
     }
 }

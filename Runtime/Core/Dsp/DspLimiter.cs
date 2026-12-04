@@ -1,6 +1,7 @@
 namespace WallstopStudios.DxAudio
 {
     using System;
+    using System.Threading;
 
     /// <summary>Holds a signal under a ceiling by lowering its gain before the loudest sample arrives.</summary>
     /// <remarks>
@@ -16,8 +17,8 @@ namespace WallstopStudios.DxAudio
     /// 12-sample filter reads it can push the interpolated peak over the ceiling. So true-peak mode averages the held
     /// gain over a ramp. While a peak is held, every gain the ramp averages is at or under that peak's own gain, so
     /// the ramp moves at most that gain over its length per sample. The limiter adds the most that slope can lift the
-    /// meter's reading to the peak before it chooses the gain, and the output then measures at or under the ceiling,
-    /// apart from float rounding.
+    /// meter's reading to the peak before it chooses the gain, and the output of a finite signal then measures at or
+    /// under the ceiling, apart from float rounding.
     /// </remarks>
     public sealed class DspLimiter : DspEffect
     {
@@ -26,9 +27,10 @@ namespace WallstopStudios.DxAudio
 
         /// <summary>The shortest delay true-peak mode runs with, in samples: 1 ms at 48 kHz.</summary>
         /// <remarks>
-        /// A shorter delay leaves a shorter gain ramp, which costs level: a ramp of <c>n</c> samples turns the output
-        /// down by up to 3.2 / <c>n</c> more than a steady gain would need. That is about 0.7 dB at 48 samples and
-        /// 0.12 dB at the 5 ms default, however hard the limiter works.
+        /// A shorter delay leaves a shorter gain ramp, which costs level. The ramp is 10 samples shorter than the delay,
+        /// and a ramp of <c>n</c> samples turns a limited peak down by up to a factor of 1 + 3.2 / <c>n</c> more than
+        /// the ceiling needs: about 0.7 dB at 48 samples of delay and 0.12 dB at the 5 ms default, however hard the
+        /// limiter works.
         /// </remarks>
         public const int MinimumTruePeakLatencySamples = 48;
 
@@ -42,16 +44,16 @@ namespace WallstopStudios.DxAudio
         */
         private const int RampLead = TruePeakFilter.Taps - 2;
 
-        // Held gains are rounded down to multiples of 2^-24, so the ramp's running sum in double is exact and never drifts.
-        private const double RampQuantum = 16_777_216.0;
+        // A non-negative float's bits order as the float does, so a larger peak is a larger int; -1 is below them all.
+        private const int NoUnreadTruePeak = -1;
 
         public override string DisplayName => "Limiter";
 
         /// <summary>The loudest sample that leaves the limiter, as a linear gain; with <see cref="TruePeak"/>, the loudest true peak.</summary>
         /// <remarks>
         /// Clamped between a hair above silence and full scale; a limiter never lifts a signal. A lowered ceiling
-        /// holds every sample at once; in true-peak mode it holds the peaks between samples once the lookahead has
-        /// passed.
+        /// holds every sample at once. In true-peak mode it holds the peaks between samples again 11 samples after the
+        /// lookahead has passed, when the samples measured against the old ceiling have left the meter's window.
         /// </remarks>
         public float Ceiling
         {
@@ -102,7 +104,7 @@ namespace WallstopStudios.DxAudio
         /// <summary>Whether the ceiling also holds the peaks between samples, in dBTP, as ITU-R BS.1770 measures them.</summary>
         /// <remarks>
         /// Off by default. It sizes the delay line and the detector, so a change applies at the next
-        /// <see cref="TryPrepare"/>. It runs the BS.1770 filter on the input and on the output, which measured about 14
+        /// <see cref="TryPrepare"/>. It runs the BS.1770 filter on the input and on the output, which costs more than 10
         /// times the CPU of sample-peak mode, and a short delay costs level; see <see cref="MinimumTruePeakLatencySamples"/>.
         /// </remarks>
         public bool TruePeak { get; set; }
@@ -111,14 +113,6 @@ namespace WallstopStudios.DxAudio
 
         /// <summary>How far the gain is currently held down, in decibels; zero is not limiting.</summary>
         public override float GainReductionDecibels => AudioMath.LinearToDecibels(_gain);
-
-        /// <summary>The loudest true peak, in dBTP, in the last block that left a limiter prepared in true-peak mode.</summary>
-        /// <remarks>
-        /// Measured on the output with the BS.1770 4x filter, for a meter or a test to read from the main thread. Sample-peak
-        /// mode does not measure it and reads <see cref="AudioMath.SilentDecibels"/>, as does a limiter that has not
-        /// processed a block since it was prepared or reset.
-        /// </remarks>
-        public float TruePeakDecibels => AudioMath.LinearToDecibels(_outputTruePeak);
 
         private float _ceiling;
         private float _lookaheadSeconds;
@@ -137,7 +131,7 @@ namespace WallstopStudios.DxAudio
         private double _rampSum;
         private int _rampIndex;
         private float _held;
-        private float _outputTruePeak;
+        private int _unreadTruePeak;
 
         public DspLimiter()
         {
@@ -148,6 +142,7 @@ namespace WallstopStudios.DxAudio
             _ramp = Array.Empty<float>();
             _gain = 1f;
             _held = 1f;
+            _unreadTruePeak = NoUnreadTruePeak;
         }
 
         public override void Process(float[] buffer, int offset, int count, int channels)
@@ -263,7 +258,6 @@ namespace WallstopStudios.DxAudio
             }
 
             _held = 1f;
-            _outputTruePeak = 0f;
             _rampIndex = 0;
             _rampSum = _ramp.Length;
             for (int index = 0, length = _ramp.Length; index < length; ++index)
@@ -273,6 +267,27 @@ namespace WallstopStudios.DxAudio
 
             _detector?.Reset();
             _meter?.Reset();
+            Interlocked.Exchange(ref _unreadTruePeak, NoUnreadTruePeak);
+        }
+
+        /// <summary>Reads the loudest true peak, in dBTP, that left the limiter since the last read, and starts a new interval.</summary>
+        /// <remarks>
+        /// The audio thread measures each block that leaves a limiter prepared in true-peak mode with the BS.1770 4x
+        /// filter and keeps the loudest until a read, so a meter that reads less often than blocks arrive misses no
+        /// peak. Safe to call from another thread. Returns false, with <see cref="AudioMath.SilentDecibels"/>, when no
+        /// block has left since the last read, prepare or reset; sample-peak mode does not measure it.
+        /// </remarks>
+        public bool TryReadTruePeak(out float decibels)
+        {
+            int bits = Interlocked.Exchange(ref _unreadTruePeak, NoUnreadTruePeak);
+            if (bits < 0)
+            {
+                decibels = AudioMath.SilentDecibels;
+                return false;
+            }
+
+            decibels = AudioMath.LinearToDecibels(BitConverter.Int32BitsToSingle(bits));
+            return true;
         }
 
         protected override void PrepareCore(int sampleRate, int maxBlockSize, int channels)
@@ -339,9 +354,12 @@ namespace WallstopStudios.DxAudio
                     }
                 }
 
-                float quantized = (float)(Math.Floor(_held * RampQuantum) / RampQuantum);
-                _rampSum += quantized - _ramp[_rampIndex];
-                _ramp[_rampIndex] = quantized;
+                /*
+                    Each gain enters and leaves the double sum as the exact difference of two floats, so the sum stays
+                    exact while gains stay above about -78 dB, and below that rounds by under 2e-11 a sample.
+                */
+                _rampSum += (double)_held - _ramp[_rampIndex];
+                _ramp[_rampIndex] = _held;
                 if (++_rampIndex == span)
                 {
                     _rampIndex = 0;
@@ -377,7 +395,23 @@ namespace WallstopStudios.DxAudio
                 _gain = gain;
             }
 
-            _outputTruePeak = _meter.Observe(buffer, offset, count, stride);
+            PublishTruePeak(_meter.Observe(buffer, offset, count, stride));
+        }
+
+        private void PublishTruePeak(float peak)
+        {
+            int bits = BitConverter.SingleToInt32Bits(peak);
+            int previous = _unreadTruePeak;
+            while (previous < bits)
+            {
+                int observed = Interlocked.CompareExchange(ref _unreadTruePeak, bits, previous);
+                if (observed == previous)
+                {
+                    return;
+                }
+
+                previous = observed;
+            }
         }
     }
 }

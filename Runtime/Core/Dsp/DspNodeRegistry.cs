@@ -1259,7 +1259,11 @@ namespace WallstopStudios.DxAudio
                         obj.Set("ceiling", DspJsonValue.FromFloat(fx.Ceiling));
                         obj.Set("lookaheadSeconds", DspJsonValue.FromFloat(fx.LookaheadSeconds));
                         obj.Set("releaseSeconds", DspJsonValue.FromFloat(fx.ReleaseSeconds));
-                        obj.Set("truePeak", DspJsonValue.FromBool(fx.TruePeak));
+                        // Written only when on, so a sample-peak limiter still loads in a version that refuses unknown keys.
+                        if (fx.TruePeak)
+                        {
+                            obj.Set("truePeak", DspJsonValue.FromBool(true));
+                        }
                     },
                     (fx, k, v, n, e) =>
                         string.Equals(k, "ceiling", StringComparison.Ordinal) ? ReadFloat(v, k, n, e, x => fx.Ceiling = x)

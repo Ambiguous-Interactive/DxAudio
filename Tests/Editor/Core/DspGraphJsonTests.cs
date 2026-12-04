@@ -649,6 +649,34 @@ namespace WallstopStudios.DxAudio.Tests
             Assert.That(actualSamples, Is.EqualTo(expectedSamples));
         }
 
+        [TestCase(false)]
+        [TestCase(true)]
+        public void ALimiterWritesItsTruePeakKeyOnlyWhenTheModeIsOn(bool truePeak)
+        {
+            DspModuleDefinition module = new(
+                "LimiterTest",
+                new DspModuleNodeDefinition[]
+                {
+                    DspModuleNodeDefinition.ForSource("osc", () => new DspPolyBlepOscillator { FrequencyHz = 220f }),
+                    DspModuleNodeDefinition.ForChain("fx", () =>
+                    {
+                        DspChain chain = new();
+                        chain.Add(new DspLimiter { TruePeak = truePeak });
+                        return chain;
+                    }),
+                },
+                new DspModuleEdgeDefinition[] { DspModuleEdgeDefinition.ForAudio("osc", "fx") },
+                string.Empty,
+                "fx"
+            );
+
+            Assert.That(DspGraphJson.TryExport(module, out string json, out IReadOnlyList<DspGraphJsonError> errors), Is.True);
+            Assert.That(errors, Is.Empty);
+
+            // 0.5.0 refuses a key it does not know, so a sample-peak limiter exported now still loads there.
+            Assert.That(json.Contains("\"truePeak\"", StringComparison.Ordinal), Is.EqualTo(truePeak));
+        }
+
         [Test]
         public void RoundTripPreservesModulesModulationKnobsLoopLengthAndInitialParameters()
         {
