@@ -16,7 +16,8 @@ import unity_validation  # noqa: E402 - the script folder is on the path only fr
 
 
 WORKFLOW = ROOT / ".github" / "workflows" / "unity-tests.yml"
-CONCURRENT_STEP = "Run EditMode tests with and without the optional integration"
+CONCURRENT_STEP = "Run EditMode tests and build the WebGL player"
+FLOOR_STEP = "Run EditMode tests with and without the optional integration"
 FLOOR = "2021.3.45f1"
 MODERN = "6000.5.2f1"
 ARCHIVE_STEP = "Verify standalone player scripts with and without the optional integration"
@@ -27,47 +28,87 @@ CAPTURE_STEPS = {
 }
 
 
+def terms(condition: str) -> set[str]:
+    """Split an expression at its top-level ANDs, as the central audit does. A top-level OR makes it one term."""
+    text = " ".join(condition.split()).removeprefix("${{").removesuffix("}}").strip()
+    found, depth, start = set(), 0, 0
+    for index, char in enumerate(text):
+        depth += {"(": 1, ")": -1}.get(char, 0)
+        if depth == 0 and text.startswith("||", index):
+            return {text}
+        if depth == 0 and text.startswith("&&", index):
+            found.add(text[start:index].strip())
+            start = index + 2
+    found.add(text[start:].strip())
+    return found
+
+
+def editor(job: dict) -> tuple[str, str]:
+    gate = next(step["with"] for step in job["steps"] if step["name"] == "Require manually installed Unity editor")
+    return gate["unity-version"], gate["provisioning-profile"]
+
+
 def cadence_problems(workflow: dict) -> list[str]:
     problems = []
     if not {"pull_request", "push", "schedule", "workflow_dispatch"} <= set(workflow["on"]):
         problems.append("Unity workflow is missing a validation trigger")
     jobs = workflow["jobs"]
-    matrix = jobs["unity-tests"]["strategy"]["matrix"]
-    if set(matrix["unity-version"]) != {FLOOR, MODERN}:
-        problems.append("Unity matrix must include the floor and normal PR editor")
-    excludes = matrix.get("exclude", [])
-    expected = f"${{{{ (github.event_name == 'pull_request' || github.event_name == 'push') && '{FLOOR}' || '' }}}}"
-    if excludes != [{"unity-version": expected}]:
-        problems.append("only PR and push runs may exclude the floor editor")
-    for name in ("runner-preflight", "unity-tests"):
+    licensed = [name for name, job in jobs.items() if "self-hosted" in job.get("runs-on", [])]
+    if sorted(licensed) != ["unity-floor-tests", "unity-tests"]:
+        problems.append(f"only the PR job and the floor job may hold a licensed seat: {licensed}")
+        return problems
+    # The gate checks only the editor: a missing Web module must fail the optional WebGL build, not the required job.
+    if "strategy" in jobs["unity-tests"] or editor(jobs["unity-tests"]) != (MODERN, "EditorOnly"):
+        problems.append("one non-matrix job must validate the normal PR editor, and only the editor")
+    if editor(jobs["unity-floor-tests"]) != (FLOOR, "EditorOnly"):
+        problems.append("the floor job must validate the oldest supported editor")
+    # The floor runs only on the schedule and a manual dispatch.
+    floor_guard = terms(jobs["unity-floor-tests"]["if"])
+    for event in ("pull_request", "pull_request_target", "merge_group", "push"):
+        if f"github.event_name != '{event}'" not in floor_guard:
+            problems.append(f"the floor job must not run for {event}")
+    for name in ("runner-preflight", "unity-tests", "unity-floor-tests"):
         condition = jobs[name]["if"]
         if "dependabot[bot]" not in condition or "github.event.pull_request.head.repo.full_name == github.repository" not in condition:
             problems.append(f"{name} must exclude revision sources without licensed credentials")
     return problems
 
 
+def run_script(command: str, **results: str) -> int:
+    return subprocess.run(["bash", "-e", "-c", command], env={**os.environ, **results}).returncode
+
+
 class UnityWorkflowTests(unittest.TestCase):
     def setUp(self):
         self.workflow = yaml.load(WORKFLOW.read_text(encoding="utf-8"), Loader=yaml.BaseLoader)
 
-    def test_cadence_and_planted_missing_floor(self):
+    def test_cadence_and_planted_cadence_faults(self):
         self.assertEqual([], cadence_problems(self.workflow))
-        changed = copy.deepcopy(self.workflow)
-        changed["jobs"]["unity-tests"]["strategy"]["matrix"]["unity-version"].remove(FLOOR)
-        self.assertTrue(cadence_problems(changed))
+        for change in (
+            lambda jobs: jobs.pop("unity-floor-tests"),
+            lambda jobs: jobs["unity-tests"].update(strategy={"matrix": {"unity-version": [FLOOR, MODERN]}}),
+            lambda jobs: jobs["unity-floor-tests"].update({"if": jobs["unity-floor-tests"]["if"].replace("github.event_name != 'push'", "true")}),
+            lambda jobs: jobs["webgl-drive"].update({"runs-on": ["self-hosted", "Windows"]}),
+            lambda jobs: jobs["unity-tests"]["steps"][1]["with"].update({"provisioning-profile": "WebGL"}),
+        ):
+            changed = copy.deepcopy(self.workflow)
+            change(changed["jobs"])
+            self.assertTrue(cadence_problems(changed))
 
-    def test_licensed_job_preserves_its_step_budgets_and_cleanup(self):
+    def test_licensed_jobs_preserve_their_step_budgets_and_cleanup(self):
         job = self.workflow["jobs"]["unity-tests"]
-        budget = int(job["timeout-minutes"])
         steps = {step["name"]: step for step in job["steps"]}
-        capture_if = "${{ inputs.capture_graphics && matrix.unity-version == '6000.5.2f1' }}"
         for name in ("Checkout graph capture baseline", "Capture graph canvas with batch graphics"):
-            self.assertEqual(steps[name]["if"], capture_if)
-        self.assertIn("!inputs.capture_graphics || matrix.unity-version != '6000.5.2f1'", steps[ARCHIVE_STEP]["if"])
+            self.assertEqual(steps[name]["if"], "${{ inputs.capture_graphics }}")
+        self.assertIn("!inputs.capture_graphics", steps[ARCHIVE_STEP]["if"])
         self.assertIn("steps.capture_graphics.outcome", steps["Upload graph canvas evidence"]["if"])
-        for excluded in (CAPTURE_STEPS, {ARCHIVE_STEP}):
-            minutes = sum(int(step.get("timeout-minutes", budget)) for step in job["steps"] if step["name"] not in excluded)
-            self.assertGreater(budget, minutes)
+        for name, excluded_sets in (("unity-tests", (CAPTURE_STEPS, {ARCHIVE_STEP})), ("unity-floor-tests", (set(),))):
+            job = self.workflow["jobs"][name]
+            budget = int(job["timeout-minutes"])
+            for excluded in excluded_sets:
+                minutes = sum(int(step.get("timeout-minutes", budget)) for step in job["steps"] if step["name"] not in excluded)
+                self.assertGreater(budget, minutes, name)
+            self.assertEqual("Require confirmed Unity cleanup", job["steps"][-1]["name"], name)
 
     def test_required_status_uses_real_job_outcomes(self):
         job = self.workflow["jobs"]["unity-ci-success"]
@@ -112,17 +153,19 @@ class UnityWorkflowTests(unittest.TestCase):
 
 class ConcurrentStepTests(unittest.TestCase):
     def setUp(self):
-        workflow = yaml.load(WORKFLOW.read_text(encoding="utf-8"), Loader=yaml.BaseLoader)
-        self.steps = workflow["jobs"]["unity-tests"]["steps"]
+        self.jobs = yaml.load(WORKFLOW.read_text(encoding="utf-8"), Loader=yaml.BaseLoader)["jobs"]
+        self.steps = self.jobs["unity-tests"]["steps"]
 
     def test_both_integration_states_run_in_one_step(self):
         step = next(step for step in self.steps if step["name"] == CONCURRENT_STEP)
-        self.assertIn(
-            'unity_validation.py concurrent --dxmessaging-version "3.3.0" --with-unity-helpers',
+        self.assertEqual(
+            'uv run --no-project scripts/unity/unity_validation.py concurrent --dxmessaging-version "3.3.0" --with-unity-helpers --webgl-build',
             step["run"],
         )
+        floor = next(step for step in self.jobs["unity-floor-tests"]["steps"] if step["name"] == FLOOR_STEP)
+        self.assertEqual(step["run"].removesuffix(" --webgl-build"), floor["run"])
         # The other Unity steps run the player, import, and capture checks, never EditMode again.
-        for other in self.steps:
+        for other in [*self.steps, *self.jobs["unity-floor-tests"]["steps"]]:
             for line in other.get("run", "").splitlines():
                 if "unity_validation.py run" in line:
                     self.assertTrue(
@@ -131,14 +174,90 @@ class ConcurrentStepTests(unittest.TestCase):
                     )
 
     def test_the_step_limit_lets_the_command_stop_its_runs(self):
-        step = next(step for step in self.steps if step["name"] == CONCURRENT_STEP)
         # Each run is stopped in turn, and a stop can wait twice.
-        needed = (
-            unity_validation.ACTIVATION_SECONDS
-            + unity_validation.CONCURRENT_SECONDS
-            + 2 * 2 * unity_validation.STOP_SECONDS
-        )
-        self.assertGreaterEqual(int(step["timeout-minutes"]) * 60, needed + 30)
+        for job, name, runs in (("unity-tests", CONCURRENT_STEP, 3), ("unity-floor-tests", FLOOR_STEP, 2)):
+            step = next(step for step in self.jobs[job]["steps"] if step["name"] == name)
+            needed = (
+                unity_validation.ACTIVATION_SECONDS
+                + unity_validation.CONCURRENT_SECONDS
+                + runs * 2 * unity_validation.STOP_SECONDS
+            )
+            self.assertGreaterEqual(int(step["timeout-minutes"]) * 60, needed + 30, job)
+
+
+class OtherLaneTests(unittest.TestCase):
+    def setUp(self):
+        self.jobs = yaml.load(WORKFLOW.read_text(encoding="utf-8"), Loader=yaml.BaseLoader)["jobs"]
+
+    def test_the_floor_aggregate_accepts_a_skip_only_when_the_lane_is_not_selected(self):
+        job = self.jobs["unity-floor-success"]
+        self.assertIn("always()", job["if"])
+        self.assertCountEqual(["runner-preflight", "unity-floor-tests"], job["needs"])
+        step = job["steps"][0]
+        # The selection is exactly the terms that keep the lane off pull requests and pushes.
+        guard = {term for term in terms(self.jobs["unity-floor-tests"]["if"]) if "dependabot" not in term}
+        self.assertEqual(guard, terms(step["env"]["LANE_SELECTED"]))
+        for preflight, floor, selected, fork, expected in (
+            ("success", "success", "true", "false", 0),
+            ("success", "failure", "true", "false", 1),
+            ("success", "skipped", "true", "false", 1),
+            ("success", "skipped", "false", "false", 0),
+            ("success", "success", "false", "false", 1),
+            ("failure", "skipped", "false", "false", 1),
+            ("skipped", "skipped", "false", "true", 0),
+            ("success", "skipped", "", "false", 1),
+        ):
+            with self.subTest(preflight=preflight, floor=floor, selected=selected, fork=fork):
+                results = {
+                    "RUNNER_PREFLIGHT_RESULT": preflight,
+                    "UNITY_TESTS_RESULT": floor,
+                    "LANE_SELECTED": selected,
+                    "FORK_PR": fork,
+                    "DEPENDABOT_PR": "false",
+                }
+                self.assertEqual(expected, run_script(step["run"], **results))
+
+    def test_the_webgl_lane_drives_the_build_of_the_licensed_job(self):
+        steps = self.jobs["unity-tests"]["steps"]
+        names = [step["name"] for step in steps]
+        upload = steps[names.index("Upload the WebGL build")]
+        # An upload error must not turn the required check red; the drive then fails the optional lane.
+        self.assertEqual("true", upload["continue-on-error"])
+        self.assertLess(names.index(CONCURRENT_STEP), names.index("Upload the WebGL build"))
+        self.assertLess(names.index("Upload the WebGL build"), names.index("Return Unity license"))
+        self.assertEqual("${{ !cancelled() && steps.run_unity.outputs.webgl == 'success' }}", upload["if"])
+        label = unity_validation.run_name(MODERN, "webgl")
+        self.assertEqual(f"${{{{ runner.temp }}}}/dxaudio-results-{label}/webgl-build", upload["with"]["path"])
+        self.assertEqual("${{ steps.run_unity.outputs.webgl }}", self.jobs["unity-tests"]["outputs"]["webgl"])
+        drive = self.jobs["webgl-drive"]
+        self.assertEqual("unity-tests", drive["needs"])
+        # A good build is driven even when an EditMode run failed.
+        self.assertLessEqual({"!cancelled()", "needs.unity-tests.outputs.webgl == 'success'"}, terms(drive["if"]))
+        download = next(step for step in drive["steps"] if step["name"] == "Download the WebGL build")
+        self.assertEqual(upload["with"]["name"], download["with"]["name"])
+        aggregate = self.jobs["webgl-ci-success"]
+        self.assertCountEqual(["runner-preflight", "unity-tests", "webgl-drive"], aggregate["needs"])
+        command = aggregate["steps"][0]["run"]
+        # An EditMode failure leaves this lane green; a missing build output (the step never ran) does not.
+        for unity, build, drive_result, fork, expected in (
+            ("success", "success", "success", "false", 0),
+            ("failure", "success", "success", "false", 0),
+            ("success", "failure", "skipped", "false", 1),
+            ("failure", "", "skipped", "false", 1),
+            ("success", "success", "failure", "false", 1),
+            ("skipped", "", "skipped", "true", 0),
+            ("success", "success", "success", "true", 1),
+        ):
+            with self.subTest(unity=unity, build=build, drive=drive_result, fork=fork):
+                results = {
+                    "RUNNER_PREFLIGHT_RESULT": "skipped" if fork == "true" else "success",
+                    "UNITY_TESTS_RESULT": unity,
+                    "WEBGL_BUILD_RESULT": build,
+                    "WEBGL_DRIVE_RESULT": drive_result,
+                    "FORK_PR": fork,
+                    "DEPENDABOT_PR": "false",
+                }
+                self.assertEqual(expected, run_script(command, **results))
 
 
 if __name__ == "__main__":

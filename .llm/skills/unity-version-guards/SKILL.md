@@ -30,7 +30,7 @@ editors. Too high silently degrades behavior or emits deprecation warnings on ed
 
 - The package floor is Unity 2021.3. `Runtime/Core` uses no Unity types, so it needs no guards; guards belong in `Runtime/Assets`, `Runtime/Players`, and `UnityObjects.cs`.
 - `.net-tests` compiles `Runtime/Core` with `LangVersion 9.0` and warnings as errors. A C# feature newer than 9 fails the fast lane before Unity sees it.
-- The CI matrix runs the Unity suite on the oldest and newest supported editors. A version-specific compile break shows up there, not on the development host.
+- CI runs the Unity suite on its pinned modern editor (see `unity-tests.yml`) for each same-repository pull request, and on the oldest supported editor nightly. Fork and Dependabot pull requests skip it. A version-specific compile break shows up there, not on the development host.
 - Verify a deprecation claim on the pinned host before adding a fallback; a shim compilation cannot prove an overload exists in an older editor.
 
 ## Tripwires

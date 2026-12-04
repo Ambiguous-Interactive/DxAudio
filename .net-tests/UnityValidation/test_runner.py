@@ -29,10 +29,15 @@ control = os.environ.get("CONTROL", "")
 license = Path(__file__).with_name("license")
 log = Path(value("-logFile"))
 if os.environ.get("FAKE_CALLS"):
-    with open(os.environ["FAKE_CALLS"], "a", encoding="utf-8") as stream:
-        name = Path(value("-projectPath")).name if "-projectPath" in args else ""
-        credentials = any(os.environ.get(key) for key in ("UNITY_SERIAL", "UNITY_EMAIL", "UNITY_PASSWORD"))
-        stream.write(json.dumps({"project": name, "serial": "-serial" in args, "credentials": credentials, "pid": os.getpid()}) + "\n")
+    # One file per editor, renamed into place: on Windows, appends from editors that start together are not atomic.
+    calls = Path(os.environ["FAKE_CALLS"])
+    calls.mkdir(exist_ok=True)
+    name = Path(value("-projectPath")).name if "-projectPath" in args else ""
+    credentials = any(os.environ.get(key) for key in ("UNITY_SERIAL", "UNITY_EMAIL", "UNITY_PASSWORD"))
+    record = {"project": name, "serial": "-serial" in args, "credentials": credentials, "pid": os.getpid()}
+    stem = f"{time.time_ns():020d}-{os.getpid()}"
+    (calls / f"{stem}.tmp").write_text(json.dumps(record), encoding="utf-8")
+    os.replace(calls / f"{stem}.tmp", calls / f"{stem}.json")
 if "-projectPath" not in args:
     # A license activation: it opens no project and quits.
     log.write_text("Unity fake activation\n", encoding="utf-8")
@@ -63,7 +68,7 @@ if control == "rendezvous":
     meeting.mkdir(exist_ok=True)
     (meeting / project.name).touch()
     give_up = time.monotonic() + 15
-    while len(list(meeting.iterdir())) < 2:
+    while len(list(meeting.iterdir())) < int(os.environ.get("FAKE_MEETING", "2")):
         if time.monotonic() > give_up:
             raise SystemExit(7)
         time.sleep(0.05)
@@ -96,7 +101,7 @@ if control == "licensing-observations":
         stream.write("while verifying Licensing Client signature synthetic-private-value\n")
         stream.write("LicensingClient has failed validation synthetic-private-value\n")
         stream.write("failed because channel doesn't exist synthetic-private-value\n")
-if control == "stall":
+if control == "stall" or (control == "webgl-stall" and "-buildTarget" in args):
     time.sleep(20)
     raise SystemExit(0)
 if control == "completion-no-xml":
@@ -351,7 +356,8 @@ class UnityRunnerTests(unittest.TestCase):
             "UNITY_EMAIL": "dummy-email",
             "UNITY_PASSWORD": 'dummy password "quoted"',
             "CONTROL": control,
-            "FAKE_CALLS": str(self.root / "calls.jsonl"),
+            "FAKE_CALLS": str(self.root / "calls"),
+            "GITHUB_OUTPUT": str(self.root / "github-output"),
             **(extra or {}),
         }
         script = str(ROOT / "scripts" / "unity" / "unity_validation.py")
@@ -365,9 +371,8 @@ class UnityRunnerTests(unittest.TestCase):
         )
 
     def editor_calls(self):
-        calls = self.root / "calls.jsonl"
-        lines = calls.read_text(encoding="utf-8").splitlines() if calls.exists() else []
-        return [json.loads(line) for line in lines]
+        # In the order the editors started.
+        return [json.loads(path.read_text(encoding="utf-8")) for path in sorted((self.root / "calls").glob("*.json"))]
 
     def run_concurrent(self, *args, control="", extra=None):
         started = time.monotonic()
@@ -405,6 +410,29 @@ class UnityRunnerTests(unittest.TestCase):
         self.assertNotIn("dummy password", log)
         self.assertNotIn("dummy-serial", log)
 
+    def test_concurrent_runs_build_webgl_and_report_each_outcome(self):
+        outputs = self.root / "github-output"
+        # Each of the three fake runs waits for the other two, so they must overlap.
+        status, log, calls, _ = self.run_concurrent("--webgl-build", control="rendezvous", extra={"FAKE_MEETING": "3"})
+        self.assertEqual(0, status, log)
+        self.assertEqual(1, sum(1 for call in calls if not call["project"]), log)
+        self.assertIn((f"dxaudio-unity-{VERSION}-webgl", False), [(call["project"], call["serial"]) for call in calls])
+        self.assertTrue((self.root / f"dxaudio-results-{VERSION}-webgl" / "webgl-build" / "index.html").is_file())
+        self.assertIn("::group::webgl run output", log)
+        self.assertEqual(
+            ["no-integration=success", "integration=success", "webgl=success"],
+            outputs.read_text(encoding="utf-8").splitlines(),
+        )
+        outputs.unlink()
+        # The WebGL lane is optional, so its failure leaves the command green and fails only its output.
+        status, log, _, _ = self.run_concurrent("--webgl-build", control="webgl-missing-artifacts")
+        self.assertEqual(0, status, log)
+        self.assertIn("::warning::The webgl WebGL build run failed (1).", log)
+        self.assertIn("Unity WebGL build log tail (redacted):", log)
+        self.assertNotIn("::error::The integration", log)
+        self.assertIn("webgl=failure", outputs.read_text(encoding="utf-8").splitlines())
+        self.assertIn("integration=success", outputs.read_text(encoding="utf-8").splitlines())
+
     def test_concurrent_reports_the_run_that_failed(self):
         # The fake log holds a credential, and the log and results hold a character that the
         # Windows ANSI code page encodes differently from UTF-8.
@@ -429,7 +457,7 @@ class UnityRunnerTests(unittest.TestCase):
         # The first case stops the activation, the second the two runs.
         for extra, editors in (({"FAKE_ACTIVATION_STALL": "1"}, 1), ({}, 3)):
             with self.subTest(editors=editors):
-                (self.root / "calls.jsonl").unlink(missing_ok=True)
+                shutil.rmtree(self.root / "calls", ignore_errors=True)
                 process = self.start_concurrent(control="stall", extra=extra)
                 deadline = time.monotonic() + 30
                 while len(self.editor_calls()) < editors and time.monotonic() < deadline:
@@ -453,8 +481,20 @@ class UnityRunnerTests(unittest.TestCase):
         status, log, calls, seconds = self.run_concurrent("--timeout-seconds", "3", control="stall")
         self.assertEqual(1, status, log)
         self.assertLess(seconds, 20, log)
-        self.assertIn("did not end within 3.0 s", log)
+        self.assertIn("::error::The Unity runs did not end within 3.0 s", log)
         self.assertEqual(2, len([call for call in calls if call["project"]]), log)
+        outputs = (self.root / "github-output").read_text(encoding="utf-8").splitlines()
+        self.assertEqual(["no-integration=failure", "integration=failure"], outputs)
+        self.assert_editors_stopped(calls, log)
+
+    def test_a_late_webgl_build_fails_only_its_lane(self):
+        status, log, calls, _ = self.run_concurrent("--webgl-build", "--timeout-seconds", "5", control="webgl-stall")
+        self.assertEqual(0, status, log)
+        self.assertIn("::warning::The Unity runs did not end within 5.0 s", log)
+        self.assertIn("::warning::The webgl WebGL build run did not end.", log)
+        self.assertNotIn("::error::", log)
+        outputs = (self.root / "github-output").read_text(encoding="utf-8").splitlines()
+        self.assertEqual(["no-integration=success", "integration=success", "webgl=failure"], outputs)
         self.assert_editors_stopped(calls, log)
 
     def test_an_activated_run_needs_an_active_license(self):
