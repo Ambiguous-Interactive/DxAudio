@@ -286,6 +286,49 @@ def case_lane_crash_surfaces_the_reason_in_console_and_report(python: str) -> No
         remove_temp_root(temp_root)
 
 
+# A step inherits nothing from the gate's stdin. A tool that reads stdin, such
+# as grep with no file, must end even when the caller's stdin stays open, as
+# in an agent shell or a terminal (#253).
+def case_a_step_never_waits_on_the_gates_stdin(python: str) -> None:
+    scripts_source = TESTS_DIR.parent
+    temp_root = new_temp_root(prefix="gate-stdin-")
+    path_line = f'sys.path.insert(0, r"{scripts_source}")'
+    driver = "\n".join(
+        [
+            "import sys",
+            path_line,
+            "import gate",
+            'step = gate.Step("fixture.stdin", "reads stdin", (sys.executable, "-c", "import sys; sys.stdin.read()"))',
+            'result = gate.Gate((("fixture", (step,)),), None)._run_step("fixture", step)',
+            "sys.exit(0 if result.ok else 1)",
+        ]
+    )
+    write_fixture_file(temp_root, "stdin-driver.py", driver + "\n")
+    process = subprocess.Popen(
+        [python, str(temp_root / "stdin-driver.py")],
+        stdin=subprocess.PIPE,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.STDOUT,
+    )
+    try:
+        # The driver's stdin pipe stays open: only a step with its own closed stdin can end.
+        try:
+            process.wait(timeout=30)
+        except subprocess.TimeoutExpired:
+            process.kill()
+            process.wait()
+            assert_true(False, "a step that reads stdin waited on the gate's open stdin")
+            return
+        output = process.stdout.read() if process.stdout else b""
+        assert_exit_code(0, f"the stdin step must pass: {output!r}", process.returncode)
+    finally:
+        if process.stdin:
+            process.stdin.close()
+        if process.stdout:
+            process.stdout.close()
+        remove_temp_root(temp_root)
+
+
 def run_gate_driver(python: str, statements: List[str]) -> Tuple[str, int]:
     """Run a driver that imports the gate module and executes the given statements.
 
@@ -677,6 +720,7 @@ def main() -> int:
         ("LaunchFailure_SurfacesTheReasonInConsoleAndReport", lambda: case_launch_failure_surfaces_the_reason_in_console_and_report(python)),
         ("ReportWriteFailure_IsVisibleWithoutCrashingTheGate", lambda: case_report_write_failure_is_visible_without_crashing_the_gate(python)),
         ("LaneCrash_SurfacesTheReasonInConsoleAndReport", lambda: case_lane_crash_surfaces_the_reason_in_console_and_report(python)),
+        ("Step_NeverWaitsOnTheGatesStdin", lambda: case_a_step_never_waits_on_the_gates_stdin(python)),
         ("ScopedLaneTable_RewritesTheLintSteps", lambda: case_scoped_lane_table_rewrites_the_lint_steps(python)),
         ("ScopedLaneTable_DropsTheCSharpLaneWhenNoCSharpChanged", lambda: case_scoped_lane_table_drops_the_csharp_lane_when_no_csharp_changed(python)),
         ("ScopedLaneTable_DropsTheUnaffectedStepsAndRemapsDependencies", lambda: case_scoped_lane_table_drops_the_unaffected_steps_and_remaps_dependencies(python)),

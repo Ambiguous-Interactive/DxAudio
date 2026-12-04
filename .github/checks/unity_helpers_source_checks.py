@@ -205,7 +205,8 @@ def check_shell_portability(root: Path, upstream: Path) -> None:
         source = source.replace(before, after)
     script = upstream.with_name("dxaudio-shell-portability.sh")
     script.write_text(source, encoding="utf-8")
-    subprocess.run(["bash", str(script), str(root)], check=True, timeout=30)
+    # DxAudio has no PowerShell file under scripts/, so a section can run grep with no file, which reads stdin (#253).
+    subprocess.run(["bash", str(script), str(root)], stdin=subprocess.DEVNULL, check=True, timeout=30)
     with tempfile.TemporaryDirectory(prefix="dxaudio-shell-control-") as folder:
         control = Path(folder)
         subprocess.run(["git", "init", "--quiet", folder], check=True)
@@ -216,10 +217,10 @@ def check_shell_portability(root: Path, upstream: Path) -> None:
         specimen.chmod(0o755)
         subprocess.run(["git", "-C", folder, "add", "scripts/control.sh"], check=True)
         command = ["bash", str(script), folder]
-        subprocess.run(command, capture_output=True, check=True, timeout=30)
+        subprocess.run(command, stdin=subprocess.DEVNULL, capture_output=True, check=True, timeout=30)
         specimen.write_text("#!/usr/bin/env bash\ngrep 'a\\|b' input.txt\n", encoding="utf-8")
         specimen.chmod(0o644)
-        broken = subprocess.run(command, capture_output=True, text=True, timeout=30)
+        broken = subprocess.run(command, stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=30)
         diagnostics = ("Found grep with BRE", "Found shell entrypoints without executable git metadata")
         if broken.returncode != 1 or any(diagnostic not in broken.stdout for diagnostic in diagnostics):
             raise ValueError(f"the shell portability checker missed a negative control: {broken.stdout}{broken.stderr}")
