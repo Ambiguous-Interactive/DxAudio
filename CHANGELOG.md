@@ -6,6 +6,10 @@ All notable changes to this package are documented here. The format follows
 
 ## [Unreleased]
 
+### Added
+
+- Add a true-peak mode to the limiter (`DspLimiter.TruePeak` and **True Peak** on the limiter asset) that holds the 4x oversampled ITU-R BS.1770 true peak under a dBTP ceiling, and a `TruePeakDecibels` readout ([#202](https://github.com/Ambiguous-Interactive/DxAudio/issues/202)).
+
 ## [0.5.0] - 2026-12-04
 
 ### Added

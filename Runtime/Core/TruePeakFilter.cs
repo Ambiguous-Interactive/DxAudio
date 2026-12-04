@@ -4,11 +4,17 @@ namespace WallstopStudios.DxAudio
     using System.Numerics;
 
     /// <summary>Estimates the highest peak across all listener channels, including between samples.</summary>
+    /// <remarks>
+    /// ITU-R BS.1770-5 Annex 2: a 12-tap filter reads four points between two samples, so the estimate is the larger of
+    /// the samples and those points. A frame's four points sit between its sixth and seventh newest samples.
+    /// </remarks>
     internal sealed class TruePeakFilter
     {
         // Unity's widest speaker layout is 7.1.
         internal const int MaxChannels = 8;
-        private const int Taps = 12;
+
+        /// <summary>How many samples the filter reads for one frame's points, newest first.</summary>
+        internal const int Taps = 12;
 
         // ITU-R BS.1770-5, Annex 2. Each row contains the four phases for one history sample.
         private static readonly Vector4[] Coefficients =
@@ -27,9 +33,35 @@ namespace WallstopStudios.DxAudio
             new(-0.00830078125f, -0.0189208984375f, -0.0291748046875f, 0.001708984375f),
         };
 
-        private readonly float[] _history = new float[MaxChannels * 2 * Taps];
+        private static readonly float[] SpreadWeights = BuildSpreadWeights();
+
+        private readonly float[] _history;
         private int _channels;
         private int _write;
+
+        internal TruePeakFilter()
+            : this(MaxChannels) { }
+
+        /// <summary>A filter for blocks of up to <paramref name="capacity"/> channels.</summary>
+        internal TruePeakFilter(int capacity)
+        {
+            _history = new float[capacity * 2 * Taps];
+        }
+
+        private static float[] BuildSpreadWeights()
+        {
+            // Phases 0 and 1 sit nearest history sample 6, phases 2 and 3 nearest sample 5.
+            float[] weights = new float[Taps];
+            for (int tap = 0; tap < Taps; ++tap)
+            {
+                Vector4 row = Vector4.Abs(Coefficients[tap]);
+                float near6 = Math.Abs(tap - 6);
+                float near5 = Math.Abs(tap - 5);
+                weights[tap] = Math.Max(Math.Max(row.X * near6, row.Y * near6), Math.Max(row.Z * near5, row.W * near5));
+            }
+
+            return weights;
+        }
 
         internal void Reset()
         {
@@ -64,27 +96,7 @@ namespace WallstopStudios.DxAudio
                         sample = 0f;
                     }
 
-                    // Duplicate the circular history so each FIR read is contiguous.
-                    _history[start] = sample;
-                    _history[start + Taps] = sample;
-                    float phase0 = 0f;
-                    float phase1 = 0f;
-                    float phase2 = 0f;
-                    float phase3 = 0f;
-                    for (int tap = 0; tap < Taps; ++tap)
-                    {
-                        float input = _history[start + tap];
-                        Vector4 taps = Coefficients[tap];
-                        phase0 += input * taps.X;
-                        phase1 += input * taps.Y;
-                        phase2 += input * taps.Z;
-                        phase3 += input * taps.W;
-                    }
-
-                    phasePeak = Math.Max(phasePeak, Math.Abs(phase0));
-                    phasePeak = Math.Max(phasePeak, Math.Abs(phase1));
-                    phasePeak = Math.Max(phasePeak, Math.Abs(phase2));
-                    phasePeak = Math.Max(phasePeak, Math.Abs(phase3));
+                    phasePeak = Math.Max(phasePeak, Interpolate(start, sample));
                     start += 2 * Taps;
                 }
 
@@ -92,6 +104,83 @@ namespace WallstopStudios.DxAudio
             }
 
             return phasePeak <= float.MaxValue ? Math.Max(samplePeak, phasePeak) : samplePeak;
+        }
+
+        /// <summary>Reads one frame: its true peak across channels, and how far a changing gain can move that reading.</summary>
+        /// <remarks>
+        /// <paramref name="spread"/> bounds the change. If the gain on the samples the filter reads changes by at most
+        /// <c>s</c> per sample, a point reads at most <c>s * spread</c> above the steady-gain reading. Each sample's
+        /// weight is the coefficient's size times its distance from the phase's centre sample.
+        /// </remarks>
+        internal float ObserveFrame(float[] samples, int frameStart, int channels, out float spread)
+        {
+            if (_channels != channels)
+            {
+                Reset();
+                _channels = channels;
+            }
+
+            float peak = 0f;
+            float widest = 0f;
+            int start = _write;
+            for (int channel = 0; channel < channels; ++channel)
+            {
+                float sample = samples[frameStart + channel];
+                float magnitude = Math.Abs(sample);
+                if (magnitude <= float.MaxValue)
+                {
+                    peak = Math.Max(peak, magnitude);
+                }
+                else
+                {
+                    sample = 0f;
+                }
+
+                float phasePeak = Interpolate(start, sample);
+                if (phasePeak <= float.MaxValue)
+                {
+                    peak = Math.Max(peak, phasePeak);
+                }
+
+                float channelSpread = 0f;
+                for (int tap = 0; tap < Taps; ++tap)
+                {
+                    channelSpread += SpreadWeights[tap] * Math.Abs(_history[start + tap]);
+                }
+
+                widest = Math.Max(widest, channelSpread);
+                start += 2 * Taps;
+            }
+
+            _write = _write == 0 ? Taps - 1 : _write - 1;
+            spread = widest;
+            return peak;
+        }
+
+        // Stores the sample and returns the largest of the four interpolated points for this channel.
+        private float Interpolate(int start, float sample)
+        {
+            // Duplicate the circular history so each FIR read is contiguous.
+            _history[start] = sample;
+            _history[start + Taps] = sample;
+            float phase0 = 0f;
+            float phase1 = 0f;
+            float phase2 = 0f;
+            float phase3 = 0f;
+            for (int tap = 0; tap < Taps; ++tap)
+            {
+                float input = _history[start + tap];
+                Vector4 taps = Coefficients[tap];
+                phase0 += input * taps.X;
+                phase1 += input * taps.Y;
+                phase2 += input * taps.Z;
+                phase3 += input * taps.W;
+            }
+
+            float peak = Math.Abs(phase0);
+            peak = Math.Max(peak, Math.Abs(phase1));
+            peak = Math.Max(peak, Math.Abs(phase2));
+            return Math.Max(peak, Math.Abs(phase3));
         }
     }
 }

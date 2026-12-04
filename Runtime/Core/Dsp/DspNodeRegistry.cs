@@ -1259,11 +1259,13 @@ namespace WallstopStudios.DxAudio
                         obj.Set("ceiling", DspJsonValue.FromFloat(fx.Ceiling));
                         obj.Set("lookaheadSeconds", DspJsonValue.FromFloat(fx.LookaheadSeconds));
                         obj.Set("releaseSeconds", DspJsonValue.FromFloat(fx.ReleaseSeconds));
+                        obj.Set("truePeak", DspJsonValue.FromBool(fx.TruePeak));
                     },
                     (fx, k, v, n, e) =>
                         string.Equals(k, "ceiling", StringComparison.Ordinal) ? ReadFloat(v, k, n, e, x => fx.Ceiling = x)
                         : string.Equals(k, "lookaheadSeconds", StringComparison.Ordinal) ? ReadFloat(v, k, n, e, x => fx.LookaheadSeconds = x)
                         : string.Equals(k, "releaseSeconds", StringComparison.Ordinal) ? ReadFloat(v, k, n, e, x => fx.ReleaseSeconds = x)
+                        : string.Equals(k, "truePeak", StringComparison.Ordinal) ? ReadBool(v, k, n, e, x => fx.TruePeak = x)
                         : UnknownProperty("effect.limiter", k, n, e)
                 ),
                 Effect(

@@ -9,21 +9,21 @@ asset, like a cue or a track, so a designer changes the sound without a code cha
 
 ## What an effect is for
 
-| Effect        | Use it to                                                       |
-| ------------- | --------------------------------------------------------------- |
-| Limiter       | Hold the loudest sample under a ceiling, with a short lookahead |
-| Compressor    | Turn the loud part down and leave the quiet part where it is    |
-| Distortion    | Drive a sound into a shaper, then tame the top with a tone knob |
-| Bit Crusher   | Drop a sound to fewer bits and a lower sample rate, for grit    |
-| Pitch Shifter | Move a sound up or down in pitch without changing its length    |
-| Filter        | Muffle, thin, isolate or lift one band around a corner          |
-| Delay         | Add an echo and decaying repeats after the dry sound            |
-| Chorus        | Widen a sound with two copies that drift in pitch               |
-| Tremolo       | Make the volume rise and fall in a steady rhythm                |
-| Reverb        | Add a decaying room tail to a sound                             |
-| Phaser        | Sweep two narrow dips through the sound                         |
-| Noise Gate    | Fade out quiet tails while keeping stereo channels linked       |
-| Stereo Width  | Narrow or widen the difference between stereo channels          |
+| Effect        | Use it to                                                                    |
+| ------------- | ---------------------------------------------------------------------------- |
+| Limiter       | Hold the loudest sample or true peak under a ceiling, with a short lookahead |
+| Compressor    | Turn the loud part down and leave the quiet part where it is                 |
+| Distortion    | Drive a sound into a shaper, then tame the top with a tone knob              |
+| Bit Crusher   | Drop a sound to fewer bits and a lower sample rate, for grit                 |
+| Pitch Shifter | Move a sound up or down in pitch without changing its length                 |
+| Filter        | Muffle, thin, isolate or lift one band around a corner                       |
+| Delay         | Add an echo and decaying repeats after the dry sound                         |
+| Chorus        | Widen a sound with two copies that drift in pitch                            |
+| Tremolo       | Make the volume rise and fall in a steady rhythm                             |
+| Reverb        | Add a decaying room tail to a sound                                          |
+| Phaser        | Sweep two narrow dips through the sound                                      |
+| Noise Gate    | Fade out quiet tails while keeping stereo channels linked                    |
+| Stereo Width  | Narrow or widen the difference between stereo channels                       |
 
 ## Author a chain
 
@@ -61,6 +61,37 @@ last sound's gain or delay line.
 A voice reads an asset once, the first time it meets it, and keeps those settings until it is destroyed: an edit
 reaches the voices that have not met the asset yet. Chain assets a library lists are prepared with the voice pool, so
 the first play of them allocates nothing. A cue played by reference can be prepared ahead with `_sfx.Warm(cue)`.
+
+## Limiter
+
+A limiter holds its output under a ceiling. It delays the signal by its lookahead and turns the gain down before a
+loud sample leaves.
+
+- **Ceiling Decibels** sets the loudest level that leaves the limiter, from -48 to 0 dB.
+- **Lookahead Seconds** sets how far ahead the gain comes down. It is also the delay that `LatencySamples` reports.
+- **Release Seconds** sets how fast the gain comes back after a peak.
+- **True Peak** also holds the peaks between samples under the ceiling.
+
+### True-peak mode
+
+Without **True Peak**, the ceiling applies to samples, in dBFS. A true-peak meter can still read a peak between two
+samples above it: 3 dB above for a sine at a quarter of the sample rate, and more for some sounds.
+
+With **True Peak**, the ceiling is in dBTP. The limiter reads the signal at four times the sample rate, as an ITU-R
+BS.1770 meter does, and the output's true peak stays at or under the ceiling.
+
+- The delay is at least 48 samples (1 ms at 48 kHz). The limiter raises a shorter lookahead to that, and
+  `LatencySamples` reports the delay it uses.
+- The mode turns a limited signal down a little more than the ceiling needs, so that a moving gain cannot push a peak
+  over it. The extra depends on the lookahead, not on how hard the limiter works: about 0.12 dB at the 5 ms default,
+  0.06 dB at 10 ms and 0.7 dB at 1 ms.
+- It uses about 14 times the CPU of sample-peak mode. Put it on an Audio Mix Bus, not on every voice.
+- `TruePeakDecibels` reads the loudest true peak, in dBTP, in the last block that left the limiter, for a meter or a
+  test. Sample-peak mode does not measure it.
+- A lowered ceiling holds every sample at once, and the peaks between samples once the lookahead has passed.
+- In code, set `TruePeak` before you prepare the chain. A change applies at the next prepare.
+
+A lossy encode, such as AAC, can add overshoot after the limiter, so leave room under 0 dBTP for a file you encode.
 
 ## Delay
 

@@ -172,6 +172,37 @@ namespace WallstopStudios.DxAudio.Tests.Editor
         }
 
         [Test]
+        public void ATruePeakLimiterAssetHoldsTheMasterTruePeakUnderItsCeiling()
+        {
+            using MadeObjects made = new();
+            DspLimiterAsset limiter = made.Track(DspLimiterAsset.Create(ceilingDecibels: -6f, truePeak: true));
+            Assert.That(limiter.Describe(), Does.Contain("dBTP"));
+            AudioMixBus bus = Bus(made, Chain(made, limiter));
+            StereoPeakTap tap = AttachSyntheticTap(bus);
+            MixMonitorMasterMeter meter = new();
+
+            // The same pattern that leaves a sample-peak limiter 3 dB over its ceiling between the samples.
+            int channels = bus.ChannelCount;
+            float[] block = new float[1_024 * channels];
+            float loudest = 0f;
+            for (int pass = 0; pass < 8; ++pass)
+            {
+                for (int frame = 0; frame < 1_024; ++frame)
+                {
+                    block[frame * channels] = frame % 4 < 2 ? 0.75f : -0.75f;
+                }
+
+                bus.ProcessBuffer(block, channels);
+                meter.ReadCapturedAudio(tap, 0.05d * (pass + 1));
+                loudest = Math.Max(loudest, meter.TruePeak.GetValueOrDefault());
+            }
+
+            float ceiling = AudioMath.DecibelsToLinear(-6f);
+            Assert.That(loudest, Is.LessThanOrEqualTo(ceiling * 1.00001f), "the master meter reads the limited sum at or under -6 dBTP");
+            Assert.That(loudest, Is.GreaterThan(ceiling * 0.9f), "the signal reaches the meter, turned down rather than off");
+        }
+
+        [Test]
         public void TheMasterReadsPostChainLoudnessAndClearsItAfterAStop()
         {
             using MadeObjects made = new();

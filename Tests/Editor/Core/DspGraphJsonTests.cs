@@ -400,6 +400,18 @@ namespace WallstopStudios.DxAudio.Tests
                 )
             ).SetName("RoundTripEffectLimiter");
             yield return new TestCaseData(
+                "effect.limiter",
+                (Func<DspEffect>)(
+                    () =>
+                        new DspLimiter
+                        {
+                            TruePeak = true,
+                            Ceiling = 0.5f,
+                            LookaheadSeconds = 0.003f,
+                        }
+                )
+            ).SetName("RoundTripEffectTruePeakLimiter");
+            yield return new TestCaseData(
                 "effect.noise-gate",
                 (Func<DspEffect>)(
                     () =>
