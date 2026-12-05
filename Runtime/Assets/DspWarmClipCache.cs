@@ -16,7 +16,7 @@ namespace WallstopStudios.DxAudio
 
         private const int MaximumFailedEntries = 256;
 
-        private static readonly Action<AudioClip> DestroyClipAction = DspClipSink.DestroyClip;
+        private static readonly Action<AudioClip> DestroyClipAction = UnityObjectLifetime.SmartDestroy;
 
 #if UNITY_EDITOR
         private static readonly HashSet<DspGraphAsset> ContentVersionVisited = new();
@@ -269,7 +269,7 @@ namespace WallstopStudios.DxAudio
             RecipeKey storedKey = RecipeKey.CreateStored(recipe);
             if (!_cache.TryPut(in storedKey, rendered, estimatedBytes, _onEvict))
             {
-                DspClipSink.DestroyClip(rendered);
+                UnityObjectLifetime.SmartDestroy(rendered);
                 const string CacheRejectedError = "Warm clip cache rejected the rendered clip.";
                 RecordFailure(recipe, CacheRejectedError);
                 clip = null;
@@ -306,7 +306,7 @@ namespace WallstopStudios.DxAudio
                 }
 
                 RemoveRetiredAtSwapBack(index);
-                DspClipSink.DestroyClip(retired);
+                UnityObjectLifetime.SmartDestroy(retired);
             }
         }
 
@@ -333,7 +333,7 @@ namespace WallstopStudios.DxAudio
             _cache.Clear(DestroyClipAction);
             foreach (AudioClip retired in _retiredClips)
             {
-                DspClipSink.DestroyClip(retired);
+                UnityObjectLifetime.SmartDestroy(retired);
             }
 
             _retiredClips.Clear();
@@ -358,7 +358,7 @@ namespace WallstopStudios.DxAudio
                 return;
             }
 
-            DspClipSink.DestroyClip(clip);
+            UnityObjectLifetime.SmartDestroy(clip);
         }
 
         private void RemoveRetiredAtSwapBack(int index)

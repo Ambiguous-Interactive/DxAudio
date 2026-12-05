@@ -101,7 +101,7 @@ namespace WallstopStudios.DxAudio
             ClipWriter writer = new(created);
             if (!DspRenderStream.TryStream(renderer, warmupFrames, frames, GainOf(recipe), new float[chunkFrames * channels], ref writer, out string renderError))
             {
-                DestroyClip(created);
+                UnityObjectLifetime.SmartDestroy(created);
                 clip = null;
                 error = renderError;
                 return false;
@@ -110,24 +110,6 @@ namespace WallstopStudios.DxAudio
             clip = created;
             error = string.Empty;
             return true;
-        }
-
-        /// <summary>Destroys <paramref name="clip"/> now in edit mode, or at the end of the frame in play mode.</summary>
-        internal static void DestroyClip(AudioClip clip)
-        {
-            if (clip == null)
-            {
-                return;
-            }
-
-            if (Application.isPlaying)
-            {
-                UnityEngine.Object.Destroy(clip);
-            }
-            else
-            {
-                UnityEngine.Object.DestroyImmediate(clip);
-            }
         }
 
         private static float GainOf(SfxRenderRecipe recipe)
@@ -392,8 +374,11 @@ namespace WallstopStudios.DxAudio
             return true;
         }
 
-        /// <summary>Writes each chunk into the clip. <see cref="AudioClip.SetData(float[], int)"/> takes its offset in frames.</summary>
-        private readonly struct ClipWriter : IDspFrameSink
+        /// <summary>
+        /// Writes each chunk into the clip, refusing a missing or destroyed one. <see cref="AudioClip.SetData(float[], int)"/> takes its
+        /// offset in frames.
+        /// </summary>
+        internal readonly struct ClipWriter : IDspFrameSink
         {
             private readonly AudioClip _clip;
 
@@ -404,6 +389,12 @@ namespace WallstopStudios.DxAudio
 
             public bool TryWrite(float[] samples, int startFrame, out string error)
             {
+                if (_clip == null)
+                {
+                    error = "The rendered clip is missing or was destroyed before it was filled.";
+                    return false;
+                }
+
                 if (!_clip.SetData(samples, startFrame))
                 {
                     error = "AudioClip.SetData failed while populating the rendered clip.";

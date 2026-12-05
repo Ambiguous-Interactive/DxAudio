@@ -343,6 +343,22 @@ namespace WallstopStudios.DxAudio.Tests.Editor
         }
 
         [Test]
+        public void ClipWriterRefusesAMissingOrDestroyedClip()
+        {
+            using MadeObjects made = new();
+            float[] samples = new float[8];
+            DspClipSink.ClipWriter missing = new(null);
+            Assert.That(missing.TryWrite(samples, 0, out string missingError), Is.False);
+            Assert.That(missingError, Does.Contain("missing or was destroyed"));
+
+            AudioClip clip = made.Track(AudioClip.Create("destroyed before fill", 8, 1, 48_000, stream: false));
+            DspClipSink.ClipWriter destroyed = new(clip);
+            UnityObjectLifetime.SmartDestroy(clip);
+            Assert.That(destroyed.TryWrite(samples, 0, out string destroyedError), Is.False);
+            Assert.That(destroyedError, Does.Contain("missing or was destroyed"));
+        }
+
+        [Test]
         public void LegacyClipOnlyVariantsKeepDefaultUnconfiguredRecipe()
         {
             SfxVariant legacy = JsonUtility.FromJson<SfxVariant>("{\"_startTimeSeconds\":0.125}");

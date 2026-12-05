@@ -267,18 +267,6 @@ namespace WallstopStudios.DxAudio
         private bool _subscribedLibraryUnload;
         private Func<AudioClip, bool> _clipInUsePredicate;
 
-        private static void DestroyVoice(GameObject voice)
-        {
-            if (Application.isPlaying)
-            {
-                Destroy(voice);
-            }
-            else
-            {
-                DestroyImmediate(voice);
-            }
-        }
-
         /// <summary>What voice <paramref name="voice"/> is doing, for a diagnostic.</summary>
         /// <param name="lease">The loop lease when a looping cue holds the voice, otherwise zero.</param>
         /// <returns><see langword="false"/> when the pool has no such voice.</returns>
@@ -795,7 +783,7 @@ namespace WallstopStudios.DxAudio
             {
                 if (old != null)
                 {
-                    DestroyVoice(old.gameObject);
+                    UnityObjectLifetime.SmartDestroy(old.gameObject);
                 }
             }
         }

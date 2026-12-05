@@ -142,6 +142,11 @@ or `Feature`. Bodies stay under 300 lines; bulk material moves to `.llm/referenc
     `Interlocked.Read`/`Interlocked.Exchange`; on a 32-bit player path, use a 32-bit seqlock or another lock-free
     protocol, because `Interlocked` on a `long` takes a process-global lock and the audio callback must not wait.
     `scripts/lint_atomic_state.py` enforces the banned forms in the fast check, the gate, and CI.
+18. Make a value of a non-primitive, non-enum struct with `new()` or `new Foo(...)`, never `default`: `default` hides
+    that a value is made. Primitives take a literal; an enum's unset value stays `default`, because rule 16 makes
+    `Unknown` unnameable; nullable value types and reference types take `null`; an unconstrained generic `T` keeps
+    `default`. Older code still uses `default`; [#271](https://github.com/Ambiguous-Interactive/DxAudio/issues/271)
+    tracks the sweep and its lint.
 
 ### Testing
 

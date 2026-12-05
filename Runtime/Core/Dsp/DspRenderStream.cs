@@ -19,7 +19,7 @@ namespace WallstopStudios.DxAudio
         {
             int channels = renderer == null ? 0 : renderer.Channels;
             int frames = destination == null || channels < 1 ? 0 : destination.Length / channels;
-            KeepInPlace sink = default;
+            KeepInPlace sink = new();
             return TryStream(renderer, skipFrames, frames, gain, destination, ref sink, out error);
         }
 

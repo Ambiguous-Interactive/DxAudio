@@ -168,6 +168,22 @@ namespace WallstopStudios.DxAudio.Tests.Editor
         }
 
         [Test]
+        public void SmartDestroyEndsAnyObjectAtOnceInEditModeAndIgnoresAMissingOne()
+        {
+            using MadeObjects made = new();
+            AudioClip clip = made.Track(AudioClip.Create("smart destroy", 8, 1, 48_000, stream: false));
+            GameObject voice = made.Track(new GameObject("smart destroy voice"));
+
+            UnityObjectLifetime.SmartDestroy(null);
+            UnityObjectLifetime.SmartDestroy(clip);
+            UnityObjectLifetime.SmartDestroy(voice);
+            UnityObjectLifetime.SmartDestroy(clip);
+
+            Assert.That(clip == null, Is.True, "an edit-mode clip is destroyed at once");
+            Assert.That(voice == null, Is.True, "an edit-mode GameObject is destroyed at once");
+        }
+
+        [Test]
         public void ALoopWhoseClipDataWasUnloadedFreesItsVoice()
         {
             using MadeObjects made = new();
