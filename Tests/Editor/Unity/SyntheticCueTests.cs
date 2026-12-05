@@ -38,6 +38,34 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             return made.Track(AudioClip.Create("test clip", 400, 1, 8_000, stream: false));
         }
 
+        private static DspGraphAsset CreateNoiseGraph(MadeObjects made)
+        {
+            DspNoiseAsset noise = made.Track(DspNoiseAsset.Create(DspNoiseColor.Pink, 0.5f));
+            return made.Track(
+                DspGraphAsset.CreateSourceGraph(new[] { DspGraphNode.ForSource("noise", noise), new DspGraphNode("out", null) }, new[] { new DspGraphEdge("noise", "out") }, "out")
+            );
+        }
+
+        /// <summary>Managed heap growth across <paramref name="action"/>, counting garbage it leaves uncollected.</summary>
+        private static long HeapGrowth(Action action)
+        {
+            GC.Collect();
+            GC.WaitForPendingFinalizers();
+            GC.Collect();
+            long before = GC.GetTotalMemory(false);
+            action();
+            return GC.GetTotalMemory(false) - before;
+        }
+
+        /// <summary>What <see cref="DspClipSink.TryRender"/> did before #227: render a managed copy of the whole clip, write it once, drop it.</summary>
+        private static AudioClip RenderThroughOneWholeCopy(SfxRenderRecipe recipe)
+        {
+            Assert.That(DspClipSink.TryRenderPcm(recipe, out float[] pcm, out int frames, out int channels, out int rate, out string error), Is.True, error);
+            AudioClip clip = AudioClip.Create("whole copy", frames, channels, rate, stream: false);
+            Assert.That(clip.SetData(pcm, 0), Is.True);
+            return clip;
+        }
+
         private static IEnumerable<TestCaseData> ClipStreamCases()
         {
             // TryRender writes the clip in chunks of DspClipSink.ClipChunkFrames: less than one, exactly two, and two plus a tail.
@@ -182,10 +210,7 @@ namespace WallstopStudios.DxAudio.Tests.Editor
         {
             const int SampleRate = 16_000;
             using MadeObjects made = new();
-            DspNoiseAsset noise = made.Track(DspNoiseAsset.Create(DspNoiseColor.Pink, 0.5f));
-            DspGraphAsset graph = made.Track(
-                DspGraphAsset.CreateSourceGraph(new[] { DspGraphNode.ForSource("noise", noise), new DspGraphNode("out", null) }, new[] { new DspGraphEdge("noise", "out") }, "out")
-            );
+            DspGraphAsset graph = CreateNoiseGraph(made);
             SfxRenderRecipe recipe = new(
                 graph,
                 seed: 31UL,
@@ -216,14 +241,13 @@ namespace WallstopStudios.DxAudio.Tests.Editor
         [Test]
         public void ClipSinkStreamingCostsAboutAsMuchAsOneWholeClipWrite()
         {
-            // 30 s of mono at 48 kHz streams as 352 chunks. If each SetData cost grew with the clip, streaming would cost 352
-            // whole-clip copies (about 2 GB) against one; a fixed cost per call stays far inside the bound.
+            /*
+                30 s of mono at 48 kHz streams as 352 chunks. If each SetData cost grew with the clip, streaming would cost 352
+                whole-clip copies (about 2 GB) against one; a fixed cost per call stays far inside the bound.
+            */
             const int SampleRate = 48_000;
             using MadeObjects made = new();
-            DspNoiseAsset noise = made.Track(DspNoiseAsset.Create(DspNoiseColor.Pink, 0.5f));
-            DspGraphAsset graph = made.Track(
-                DspGraphAsset.CreateSourceGraph(new[] { DspGraphNode.ForSource("noise", noise), new DspGraphNode("out", null) }, new[] { new DspGraphEdge("noise", "out") }, "out")
-            );
+            DspGraphAsset graph = CreateNoiseGraph(made);
             SfxRenderRecipe recipe = new(graph, seed: 5UL, lengthSeconds: 30f, knobs: null, attenuationDecibels: 0f, sampleRate: SampleRate, channels: 1);
             double streamedMilliseconds = double.MaxValue;
             double wholeMilliseconds = double.MaxValue;
@@ -247,6 +271,27 @@ namespace WallstopStudios.DxAudio.Tests.Editor
                 Is.True,
                 $"streamed {streamedMilliseconds:0.0} ms against one whole write {wholeMilliseconds:0.0} ms"
             );
+        }
+
+        [Test]
+        public void ClipSinkRenderLeavesNoManagedCopyOfTheWholeClip()
+        {
+            const int SampleRate = 48_000;
+            const long WholeClipBytes = 60L * SampleRate * sizeof(float);
+            using MadeObjects made = new();
+            SfxRenderRecipe recipe = new(CreateNoiseGraph(made), seed: 9UL, lengthSeconds: 60f, knobs: null, attenuationDecibels: 0f, sampleRate: SampleRate, channels: 1);
+
+            // Positive control: the probe must see the dead 11.5 MB copy that the old path left for the collector.
+            long wholeCopy = HeapGrowth(() => made.Track(RenderThroughOneWholeCopy(recipe)));
+            long streamed = HeapGrowth(() =>
+            {
+                Assert.That(DspClipSink.TryRender(recipe, out AudioClip clip, out string error), Is.True, error);
+                made.Track(clip);
+            });
+
+            TestContext.Out.WriteLine($"60 s mono clip, managed heap growth: one whole copy {wholeCopy:N0} B, streamed {streamed:N0} B");
+            Assert.That((WholeClipBytes * 2L / 3L) < wholeCopy, Is.True, $"the heap probe missed a whole-clip copy: {wholeCopy:N0} B");
+            Assert.That(streamed < (WholeClipBytes / 6L), Is.True, $"TryRender grew the heap by {streamed:N0} B");
         }
 
         [Test]
