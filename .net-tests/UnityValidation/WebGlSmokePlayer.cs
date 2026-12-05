@@ -3,9 +3,9 @@ namespace WallstopStudios.DxAudio.Validation
     using System;
     using System.Collections;
     using System.Collections.Generic;
+    using System.Globalization;
     using UnityEngine;
 #if UNITY_WEBGL && !UNITY_EDITOR
-    using System.Globalization;
     using WallstopStudios.DxAudio.WebGL;
 #endif
 
@@ -27,6 +27,8 @@ namespace WallstopStudios.DxAudio.Validation
         private SfxCue _dryCue;
         private SfxCue _shapedCue;
         private SfxCue _syntheticCue;
+        private float _syntheticExpectedRms;
+        private double _syntheticExpectedSeconds;
 
         private static AudioClip MakeTone(string name, float frequencyHz, float amplitude, float seconds)
         {
@@ -102,9 +104,18 @@ namespace WallstopStudios.DxAudio.Validation
                     "out"
                 )
             );
+            SfxRenderRecipe syntheticRecipe = new(syntheticGraph, seed: 7UL, lengthSeconds: 0.6f, sampleRate: SampleRate, channels: 1);
+            // The drive compares the clip buffer Web plays with this one-pass render, so a chunk SetData put in the wrong place
+            // or dropped changes its length or level.
+            if (DspClipSink.TryRenderPcm(syntheticRecipe, out float[] expectedPcm, out int expectedFrames, out int expectedChannels, out int expectedRate, out _))
+            {
+                _syntheticExpectedRms = AudioMeasure.MeasureLevel(expectedPcm, expectedChannels).Rms;
+                _syntheticExpectedSeconds = expectedFrames / (double)expectedRate;
+            }
+
             _syntheticCue = _ownedObjects.Track(
                 SfxCue.Create(
-                    new[] { SfxVariant.FromRecipe(new SfxRenderRecipe(syntheticGraph, seed: 7UL, lengthSeconds: 0.6f, sampleRate: SampleRate, channels: 1)) },
+                    new[] { SfxVariant.FromRecipe(syntheticRecipe) },
                     key: "smoke-synthetic",
                     volume: 0.8f,
                     minimumIntervalSeconds: 0f
@@ -138,8 +149,10 @@ namespace WallstopStudios.DxAudio.Validation
             int warmClipsBeforePlay = player.WarmClipCacheCount;
             bool synthetic = player.Play(_syntheticCue);
             bool perBlockDsp = DxAudioAudioCapabilities.SupportsPerBlockDsp;
+            string expectedRms = _syntheticExpectedRms.ToString("R", CultureInfo.InvariantCulture);
+            string expectedSeconds = _syntheticExpectedSeconds.ToString("R", CultureInfo.InvariantCulture);
             Debug.Log(
-                $"{LogPrefix} {{\"event\":\"played\",\"cue\":\"synthetic\",\"ok\":{(synthetic ? "true" : "false")},\"supportsPerBlockDsp\":{(perBlockDsp ? "true" : "false")},\"warmClips\":{warmClipsBeforePlay}}}"
+                $"{LogPrefix} {{\"event\":\"played\",\"cue\":\"synthetic\",\"ok\":{(synthetic ? "true" : "false")},\"supportsPerBlockDsp\":{(perBlockDsp ? "true" : "false")},\"warmClips\":{warmClipsBeforePlay},\"expectedRms\":{expectedRms},\"expectedSeconds\":{expectedSeconds}}}"
             );
             yield return new WaitForSeconds(GapSeconds);
 
