@@ -19,6 +19,23 @@ namespace WallstopStudios.DxAudio
             }
         }
 
+        /// <summary>
+        /// Whether <c>AudioClip.SetData</c> writes at its frame offset on the current runtime. <see langword="false"/> on WebGL
+        /// players: Unity's Web manual (2020.3) says Web only replaces a clip's contents and ignores the offset, and later manuals
+        /// do not say that changed.
+        /// </summary>
+        internal static bool SupportsClipWriteOffsets
+        {
+            get
+            {
+#if UNITY_WEBGL && !UNITY_EDITOR
+                return false;
+#else
+                return true;
+#endif
+            }
+        }
+
         /// <summary>Whether per-block managed DSP callbacks run on a target platform described by <paramref name="isWebGlBuild"/>.</summary>
         public static bool SupportsPerBlockDspForPlatform(bool isWebGlBuild)
         {

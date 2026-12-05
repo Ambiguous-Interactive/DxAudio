@@ -9,6 +9,7 @@ namespace WallstopStudios.DxAudio.Tests.Editor
     using UnityEngine.UIElements;
     using WallstopStudios.DxAudio.Editor;
     using static WallstopStudios.DxAudio.Editor.DxAudioValidation;
+    using Stopwatch = System.Diagnostics.Stopwatch;
 
     /// <summary>Covers R5 source assets, source-rooted graph assets, clip sink, warm cache, synthetic cues, and Web capability diagnostics.</summary>
     public sealed class SyntheticCueTests
@@ -210,6 +211,42 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             Assert.That(clip.samples, Is.EqualTo(frames));
             Assert.That(clip.GetData(clipSamples, 0), Is.True);
             Assert.That(clipSamples, Is.EqualTo(pcm).Within(1e-4f));
+        }
+
+        [Test]
+        public void ClipSinkStreamingCostsAboutAsMuchAsOneWholeClipWrite()
+        {
+            // 30 s of mono at 48 kHz streams as 352 chunks. If each SetData cost grew with the clip, streaming would cost 352
+            // whole-clip copies (about 2 GB) against one; a fixed cost per call stays far inside the bound.
+            const int SampleRate = 48_000;
+            using MadeObjects made = new();
+            DspNoiseAsset noise = made.Track(DspNoiseAsset.Create(DspNoiseColor.Pink, 0.5f));
+            DspGraphAsset graph = made.Track(
+                DspGraphAsset.CreateSourceGraph(new[] { DspGraphNode.ForSource("noise", noise), new DspGraphNode("out", null) }, new[] { new DspGraphEdge("noise", "out") }, "out")
+            );
+            SfxRenderRecipe recipe = new(graph, seed: 5UL, lengthSeconds: 30f, knobs: null, attenuationDecibels: 0f, sampleRate: SampleRate, channels: 1);
+            double streamedMilliseconds = double.MaxValue;
+            double wholeMilliseconds = double.MaxValue;
+            for (int round = 0; round < 3; ++round)
+            {
+                Stopwatch watch = Stopwatch.StartNew();
+                Assert.That(DspClipSink.TryRender(recipe, out AudioClip streamed, out string error), Is.True, error);
+                streamedMilliseconds = Math.Min(streamedMilliseconds, watch.Elapsed.TotalMilliseconds);
+                made.Track(streamed);
+
+                watch.Restart();
+                Assert.That(DspClipSink.TryRenderPcm(recipe, out float[] pcm, out int frames, out int channels, out int rate, out string pcmError), Is.True, pcmError);
+                AudioClip whole = made.Track(AudioClip.Create("whole clip", frames, channels, rate, stream: false));
+                Assert.That(whole.SetData(pcm, 0), Is.True);
+                wholeMilliseconds = Math.Min(wholeMilliseconds, watch.Elapsed.TotalMilliseconds);
+            }
+
+            TestContext.Out.WriteLine($"30 s mono clip, best of 3: streamed {streamedMilliseconds:0.0} ms, one whole write {wholeMilliseconds:0.0} ms");
+            Assert.That(
+                streamedMilliseconds <= (2d * wholeMilliseconds) + 50d,
+                Is.True,
+                $"streamed {streamedMilliseconds:0.0} ms against one whole write {wholeMilliseconds:0.0} ms"
+            );
         }
 
         [Test]

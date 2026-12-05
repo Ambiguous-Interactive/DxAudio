@@ -89,8 +89,9 @@ INERT_BAND = (0.35, 0.65)
 SILENT_RMS = 0.01
 # The synthetic clip Web plays must match the player's one-pass render in length
 # and level. Float samples match exactly; the band only allows for resampling. A
-# chunk that SetData drops or writes at the wrong offset moves either by far more.
-SYNTHETIC_CLIP_TOLERANCE = 0.05
+# clip that Web fills wrongly moves either by more: the smallest case, a lost
+# final 1,884 of 26,460 frames, moves the level by 3.6%.
+SYNTHETIC_CLIP_TOLERANCE = 0.01
 SHAPED_SILENCE_DIVISOR = 20.0
 LIVE_MINIMUM_CHUNKS = 10
 LIVE_MAX_LEAD_MS = 150.0

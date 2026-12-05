@@ -74,7 +74,7 @@ namespace WallstopStudios.DxAudio
         /// Renders <paramref name="recipe"/> into a non-streaming Unity <see cref="AudioClip"/> via
         /// <see cref="AudioClip.Create(string, int, int, int, bool)"/> and <see cref="AudioClip.SetData(float[], int)"/>. It
         /// writes the clip through one chunk of at most <see cref="ClipChunkFrames"/> frames, so its scratch memory does not
-        /// grow with the clip.
+        /// grow with the clip. A WebGL player ignores the offset, so there the chunk is the whole clip and one write fills it.
         /// </summary>
         public static bool TryRender(SfxRenderRecipe recipe, out AudioClip clip, out string error)
         {
@@ -96,7 +96,8 @@ namespace WallstopStudios.DxAudio
             }
 
             created.hideFlags = HideFlags.DontSave;
-            int chunkFrames = frames < ClipChunkFrames ? frames : ClipChunkFrames;
+            int chunkLimit = DxAudioAudioCapabilities.SupportsClipWriteOffsets ? ClipChunkFrames : frames;
+            int chunkFrames = frames < chunkLimit ? frames : chunkLimit;
             ClipWriter writer = new(created);
             if (!DspRenderStream.TryStream(renderer, warmupFrames, frames, GainOf(recipe), new float[chunkFrames * channels], ref writer, out string renderError))
             {

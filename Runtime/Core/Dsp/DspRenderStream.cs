@@ -53,7 +53,7 @@ namespace WallstopStudios.DxAudio
                 int wrote = renderer.Render(step, chunk, 0);
                 if (wrote <= 0)
                 {
-                    error = "DSP renderer stalled during loop warm-up pass.";
+                    error = "DSP renderer stalled during the warm-up pass.";
                     return false;
                 }
 
@@ -73,7 +73,7 @@ namespace WallstopStudios.DxAudio
                 int renderFrames = chunkFrames - keptFrames;
                 if (renderer.Render(renderFrames, chunk, keptFrames * channels) != renderFrames)
                 {
-                    error = "DSP renderer stalled before finishing the clip.";
+                    error = "DSP renderer stalled before finishing the output.";
                     return false;
                 }
 

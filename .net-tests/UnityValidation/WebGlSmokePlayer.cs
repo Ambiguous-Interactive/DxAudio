@@ -105,22 +105,14 @@ namespace WallstopStudios.DxAudio.Validation
                 )
             );
             SfxRenderRecipe syntheticRecipe = new(syntheticGraph, seed: 7UL, lengthSeconds: 0.6f, sampleRate: SampleRate, channels: 1);
-            // The drive compares the clip buffer Web plays with this one-pass render, so a chunk SetData put in the wrong place
-            // or dropped changes its length or level.
+            // The drive compares the clip buffer Web plays with this render, so a clip that Web fills wrongly fails on its length or level.
             if (DspClipSink.TryRenderPcm(syntheticRecipe, out float[] expectedPcm, out int expectedFrames, out int expectedChannels, out int expectedRate, out _))
             {
                 _syntheticExpectedRms = AudioMeasure.MeasureLevel(expectedPcm, expectedChannels).Rms;
                 _syntheticExpectedSeconds = expectedFrames / (double)expectedRate;
             }
 
-            _syntheticCue = _ownedObjects.Track(
-                SfxCue.Create(
-                    new[] { SfxVariant.FromRecipe(syntheticRecipe) },
-                    key: "smoke-synthetic",
-                    volume: 0.8f,
-                    minimumIntervalSeconds: 0f
-                )
-            );
+            _syntheticCue = _ownedObjects.Track(SfxCue.Create(new[] { SfxVariant.FromRecipe(syntheticRecipe) }, key: "smoke-synthetic", volume: 0.8f, minimumIntervalSeconds: 0f));
             SfxLibrary library = _ownedObjects.Track(SfxLibrary.Create(new[] { _dryCue, _shapedCue, _syntheticCue }, voiceCount: 4, loopingVoiceLimit: 0));
             player.Library = library;
         }
