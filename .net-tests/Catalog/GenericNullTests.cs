@@ -16,8 +16,8 @@ namespace WallstopStudios.DxAudio.Tooling
     /// such as <c>default(object)</c>, or <c>null as object</c>. A lone test in Debug IL runs the box, so a struct allocates on each call (#207).
     /// A test on the right of <c>TypeTraits&lt;T&gt;.CanBeNull &amp;&amp;</c> for the same <c>T</c> passes: a struct never reaches the box.
     ///
-    /// Unity and optional-package types do not resolve here. The check declares the Unity classes in <see cref="UnityClasses"/>, so a
-    /// constraint to one is a class constraint by its full name; any other unresolved constraint can be an interface, so it is not.
+    /// Unity and optional-package types do not resolve here. The check declares the unsealed Unity classes in <see cref="UnityClasses"/>,
+    /// so a constraint to one is a class constraint by its full name; any other unresolved constraint can be an interface, so it is not.
     /// Each <c>#if</c> branch must be active in one of <see cref="Configurations"/>, or the check names it.
     /// </remarks>
     internal static class GenericNullTests
@@ -30,10 +30,6 @@ namespace WallstopStudios.DxAudio.Tooling
     public class Behaviour : Component { }
     public class MonoBehaviour : Behaviour { }
     public class ScriptableObject : Object { }
-    public class AudioClip : Object { }
-    public class AudioListener : Behaviour { }
-    public class AudioSource : Behaviour { }
-    public class GameObject : Object { }
     public class Transform : Component { }
 }
 
@@ -99,7 +95,7 @@ namespace UnityEditor
                         SyntaxNode whole = Whole(test);
                         if (Tested(node, test, model) is ITypeParameterSymbol parameter && !parameter.IsReferenceType && !Guarded(whole, parameter, model))
                         {
-                            string unresolved = parameter.ConstraintTypes.FirstOrDefault(constraint => constraint.TypeKind == TypeKind.Error)?.Name;
+                            string unresolved = parameter.ConstraintTypes.FirstOrDefault(constraint => constraint.TypeKind == TypeKind.Error)?.ToDisplayString();
                             findings.Add(
                                 $"{Location(whole)}: '{whole}' tests a {parameter.Name} for null, and {parameter.Name} can be a struct, so the test boxes it (#207). "
                                     + $"Put the test on the right of 'TypeTraits<{parameter.Name}>.CanBeNull &&', or constrain {parameter.Name} to a class."
@@ -131,7 +127,7 @@ namespace UnityEditor
             {
                 case BinaryExpressionSyntax binary when binary.IsKind(SyntaxKind.EqualsExpression) || binary.IsKind(SyntaxKind.NotEqualsExpression):
                     return Other(binary.Left, binary.Right, model);
-                case BinaryExpressionSyntax binary when binary.IsKind(SyntaxKind.IsExpression) && IsObject(binary.Right, model):
+                case BinaryExpressionSyntax binary when binary.IsKind(SyntaxKind.IsExpression) && (IsObject(binary.Right, model) || IsNull(binary.Right, model)):
                     return TypeOf(binary.Left, model);
                 case InvocationExpressionSyntax call
                     when call.ArgumentList.Arguments.Count == 2
@@ -206,7 +202,12 @@ namespace UnityEditor
         private static bool IsNull(ExpressionSyntax expression, SemanticModel model)
         {
             return model.GetConstantValue(expression) is { HasValue: true, Value: null }
-                || (Unwrap(expression) is BinaryExpressionSyntax binary && binary.IsKind(SyntaxKind.AsExpression) && IsNull(binary.Left, model));
+                || Unwrap(expression) switch
+                {
+                    CastExpressionSyntax cast => IsNull(cast.Expression, model),
+                    BinaryExpressionSyntax binary when binary.IsKind(SyntaxKind.AsExpression) => IsNull(binary.Left, model),
+                    _ => false,
+                };
         }
 
         private static ExpressionSyntax Unwrap(ExpressionSyntax expression)

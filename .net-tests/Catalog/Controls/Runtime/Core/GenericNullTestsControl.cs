@@ -6,6 +6,8 @@ namespace WallstopStudios.DxAudio.Controls
     // The generic null-test check must report each line that ends in "flagged" and no other line (run_checks.py).
     internal sealed class GenericNullTestsControl<T>
     {
+        private const string NoName = null;
+
         private readonly T _value;
 
         internal GenericNullTestsControl(T value)
@@ -25,10 +27,10 @@ namespace WallstopStudios.DxAudio.Controls
             return message == null; // flagged
         }
 
-        internal static bool SameNameAsAUnityClass<TClip>(TClip clip)
-            where TClip : Vendor.AudioClip
+        internal static bool SameNameAsAUnityClass<TComponent>(TComponent component)
+            where TComponent : Vendor.Component
         {
-            return clip == null; // flagged
+            return component == null; // flagged
         }
 
         internal static bool NotNull<TKey>(TKey key)
@@ -44,24 +46,24 @@ namespace WallstopStudios.DxAudio.Controls
             return key is null; // flagged
         }
 
-        internal static bool Allowed<TClass, TException, TStruct, TComponent, TBase, TDerived, TClip>(
-            TClass a,
-            TException b,
-            TStruct? c,
-            object d,
-            TComponent e,
-            TDerived f,
-            TClip g
-        )
+        internal static bool Allowed<TClass, TException, TStruct, TComponent, TBase, TDerived>(TClass a, TException b, TStruct? c, object d, TComponent e, TDerived f)
             where TClass : class
             where TException : Exception
             where TStruct : struct
             where TComponent : UnityEngine.Component
             where TBase : UnityEngine.Object
             where TDerived : TBase
-            where TClip : UnityEngine.AudioClip
         {
-            return a == null || ReferenceEquals(a, null) || b == null || c == null || d is null || e == null || f is null || g == null;
+            return a == null || ReferenceEquals(a, null) || b == null || c == null || d is null || e == null || f is null;
+        }
+
+        internal static bool UnityClasses<TBehaviour, TScript, TTransform, TGroup>(TBehaviour a, TScript b, TTransform c, TGroup d)
+            where TBehaviour : UnityEngine.Behaviour
+            where TScript : UnityEngine.MonoBehaviour
+            where TTransform : UnityEngine.Transform
+            where TGroup : UnityEngine.Audio.AudioMixerGroup
+        {
+            return a == null || b == null || c == null || d == null;
         }
 
 #if UNITY_WEBGL && !UNITY_EDITOR
@@ -98,6 +100,8 @@ namespace WallstopStudios.DxAudio.Controls
             result |= (key as object) == null; // flagged
             result |= key is null; // flagged
             result |= key is not null; // flagged
+            result |= key is NoName; // flagged
+            result |= key is not NoName; // flagged
             result |= (object)key is null; // flagged
             result |= key is { }; // flagged
             result |= key is not { }; // flagged
@@ -110,6 +114,7 @@ namespace WallstopStudios.DxAudio.Controls
             result |= Equals(null, key); // flagged
             result |= ReferenceEquals(key, null as object); // flagged
             result |= ReferenceEquals(key, default(object)); // flagged
+            result |= ReferenceEquals(key, (object)(int?)null); // flagged
             result |= Equals(key, default); // flagged
             result |= _value == null; // flagged
             switch (key)
@@ -133,6 +138,13 @@ namespace WallstopStudios.DxAudio.Controls
                 { } => 0, // flagged
                 _ => 1,
             };
+            switch (key)
+            {
+                case NoName: // flagged
+                    result += 2;
+                    break;
+            }
+
             switch ((object)key)
             {
                 case { }: // flagged
@@ -151,6 +163,7 @@ namespace WallstopStudios.DxAudio.Controls
             result |= ready && (TypeTraits<T>.CanBeNull) && !(key != null);
             result |= (ready && TypeTraits<T>.CanBeNull) && key is { };
             result |= TypeTraits<T>.CanBeNull && pair is { Key: null };
+            result |= TypeTraits<T>.CanBeNull && (key, other) is (null, _);
             result |= TypeTraits<T>.CanBeNull && ReferenceEquals(key, null as object);
             result |= !TypeTraits<T>.CanBeNull && key == null; // flagged
             result |= TypeTraits<T>.CanBeNull || key == null; // flagged

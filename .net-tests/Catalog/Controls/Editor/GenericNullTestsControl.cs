@@ -3,7 +3,7 @@ namespace WallstopStudios.DxAudio.Editor.Controls
     using UnityEditor;
     using UnityEngine;
 
-    // Unity types do not resolve in the check, so this file shows that a Unity-only file is still checked (run_checks.py).
+    // Most Unity types do not resolve in the check, so this file shows that a Unity-only file is still checked (run_checks.py).
     internal sealed class GenericNullTestsControl<T> : EditorWindow
     {
         private T _selection;
@@ -13,6 +13,13 @@ namespace WallstopStudios.DxAudio.Editor.Controls
             where TAsset : ScriptableObject
         {
             return asset == null ? null : asset;
+        }
+
+        private static bool Windows<TInspector, TWindow>(TInspector inspector, TWindow window)
+            where TInspector : UnityEditor.Editor
+            where TWindow : EditorWindow
+        {
+            return inspector == null || window == null;
         }
 
         private void OnGUI()
