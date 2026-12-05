@@ -44,10 +44,15 @@ long allocated = GC.GetAllocatedBytesForCurrentThread() - before;
   `GC.Alloc` with a `ProfilerRecorder` (`SumAllSamplesInFrame | CollectOnlyOnCurrentThread`) around the synchronous
   loop; on .NET it counts allocated bytes. Zero means no allocation on both. Never read
   `GC.GetAllocatedBytesForCurrentThread` in a shared test, and never compile an allocation check out of Unity.
+- On .NET, `AssertNoAllocations` also fails a window in which the JIT compiled code on the calling thread. The runtime
+  grows shared tables, such as its cast cache, on the thread that compiles, so that window can count kilobytes that the
+  action never allocated (#277). The .NET test project turns off quick JIT for loops, so on-stack replacement never
+  compiles inside a window. `StructKeyAllocationTests` checks that the counter sees a compile.
 - Plant a known allocation as a positive control: `StructKeyAllocationTests` checks one-call and many-call windows, and
   `AllocationTests.TheProfilerSeesASingleTransientAllocation` checks one transient allocation in Unity.
-- Warm the subject and the delegate before recording. Use at least eight calls. If a state transition must also allocate
-  nothing, recreate that state after warming the code path. Keep inputs representative throughout the loop.
+- Warm the subject and the delegate before recording. Use at least eight calls. Warm the path that the measured calls
+  take: a lookup's warm-up must find its key, not only add it. If a state transition must also allocate nothing,
+  recreate that state after warming the code path. Keep inputs representative throughout the loop.
 - A process-wide heap reading includes other editor threads. It can fail an allocation-free callback or miss allocations
   that the collector reclaims. Use heap readings for retained memory, such as diagnostics reports.
 

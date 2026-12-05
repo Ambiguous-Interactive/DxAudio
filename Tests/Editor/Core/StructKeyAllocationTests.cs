@@ -27,6 +27,15 @@ namespace WallstopStudios.DxAudio.Tests.Editor
         }
 #endif
 
+#if !UNITY_5_3_OR_NEWER
+        // Called only inside the window of TheCounterSeesCodeThatTheJitCompilesInsideTheWindow, so the JIT compiles it there.
+        [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]
+        private static void ColdUntilTheWindow()
+        {
+            _sink = null;
+        }
+#endif
+
         [TestCase(1, TestName = "The counter sees one allocation in a one-call window")]
         [TestCase(Calls, TestName = "The counter sees allocations in a many-call window")]
         public void TheCounterSeesAnAllocation(int calls)
@@ -39,6 +48,16 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             Assert.That(counted, Is.Positive, "a counter that misses this allocation would pass every test here");
             Assert.That(_sink != null);
         }
+
+#if !UNITY_5_3_OR_NEWER
+        [Test]
+        public void TheCounterSeesCodeThatTheJitCompilesInsideTheWindow()
+        {
+            AllocationCounter.Count(ColdUntilTheWindow, 1, out long compiled);
+
+            Assert.That(compiled, Is.Positive, "a counter blind to compilation lets a cold path's runtime tables pass as the action's allocations (#277)");
+        }
+#endif
 
 #if DEBUG && !UNITY_5_3_OR_NEWER
         [Test]
@@ -73,6 +92,7 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             float floatClock = 1f;
             Assert.That(throttle.TryBegin(footstep, 0d, 0.05d), Is.True, "the key has a window to look up");
             Assert.That(selection.TryNext(pickup, 4, 0.5f, out _), Is.True, "the leader has a take to follow");
+            Assert.That(reasons.Of(DuckReason.Dialogue) != null, "the key has a reason to look up, so the warm-up call takes the measured path");
 
             // Each call returns whether it took its working path; a TryBegin moves its clock a second, past the window.
             Func<bool> run = call switch

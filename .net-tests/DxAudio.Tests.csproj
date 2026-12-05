@@ -9,6 +9,11 @@
     <EnableDefaultCompileItems>false</EnableDefaultCompileItems>
     <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
     <RootNamespace>WallstopStudios.DxAudio</RootNamespace>
+    <!--
+      Compile methods with loops fully on their first call. Otherwise the JIT replaces a hot loop's code while it runs
+      (on-stack replacement), on the test thread and inside an allocation window, which AllocationCounter refuses (#277).
+    -->
+    <TieredCompilationQuickJitForLoops>false</TieredCompilationQuickJitForLoops>
   </PropertyGroup>
   <ItemGroup>
     <Compile Include="../Runtime/Core/**/*.cs" />
