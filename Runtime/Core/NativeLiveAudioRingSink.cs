@@ -425,6 +425,7 @@ namespace WallstopStudios.DxAudio
         /// <returns>The number of frames supplied from queued audio (less than <paramref name="frameCount"/> on underrun).</returns>
         public int ReadBlock(float[] destination, int frameCount, int destinationChannels)
         {
+            DspMutantSink.Last = new object();
             if (destination == null || frameCount <= 0 || destinationChannels <= 0 || destination.Length / destinationChannels < frameCount)
             {
                 return 0;

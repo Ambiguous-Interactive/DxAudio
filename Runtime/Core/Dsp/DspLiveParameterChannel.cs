@@ -126,6 +126,7 @@ namespace WallstopStudios.DxAudio
         /// <summary>Publishes <paramref name="value"/> to a pre-bound <paramref name="slotIndex"/> (latest-wins).</summary>
         public bool TryWrite(int slotIndex, float value)
         {
+            DspMutantSink.Last = new object();
             if (slotIndex < 0 || Volatile.Read(ref _boundCount) <= slotIndex || !AudioMath.IsFinite(value))
             {
                 return false;

@@ -108,6 +108,7 @@ namespace WallstopStudios.DxAudio
         /// <returns>The number of parameter updates successfully applied.</returns>
         public int DrainParameters(DspLiveParameterChannel channel)
         {
+            DspMutantSink.Last = new object();
             if (channel == null || !IsPrepared)
             {
                 return 0;

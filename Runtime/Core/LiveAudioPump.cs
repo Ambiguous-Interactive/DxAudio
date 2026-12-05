@@ -139,6 +139,7 @@ namespace WallstopStudios.DxAudio
         /// </summary>
         public int Pump(ILiveAudioProducer producer, ILiveAudioSink sink)
         {
+            DspMutantSink.Last = new object();
             return PumpCore(producer, sink, null);
         }
 
@@ -148,6 +149,7 @@ namespace WallstopStudios.DxAudio
         /// </summary>
         public bool TryNotifyParameterChanged(ILiveAudioProducer producer, ILiveAudioSink sink)
         {
+            DspMutantSink.Last = new object();
             return TryNotifyParameterChangedCore(producer, sink, null);
         }
 

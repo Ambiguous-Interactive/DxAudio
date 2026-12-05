@@ -63,6 +63,7 @@ namespace WallstopStudios.DxAudio
 
             MoveToHead(slot);
             value = _entries[slot].Value;
+            DspMutantSink.Last = new object();
             return true;
         }
 
