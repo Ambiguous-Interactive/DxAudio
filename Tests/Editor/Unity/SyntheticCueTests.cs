@@ -47,38 +47,40 @@ namespace WallstopStudios.DxAudio.Tests.Editor
         }
 
         /// <summary>
-        /// Managed heap growth across <paramref name="action"/>, counting garbage it leaves uncollected. A collection inside the action
-        /// could free that garbage before the closing read, so such a measurement is discarded and taken again.
+        /// Managed heap growth across <paramref name="action"/>, counting garbage it leaves uncollected. A collection inside can only
+        /// lower the reading; <paramref name="collections"/> reports how many completed there, for a failure to explain itself.
         /// </summary>
-        private static long HeapGrowth(Action action)
+        private static long HeapGrowth(Action action, out int collections)
         {
-            const int Attempts = 3;
-            for (int attempt = 0; attempt < Attempts; ++attempt)
-            {
-                GC.Collect();
-                GC.WaitForPendingFinalizers();
-                GC.Collect();
-                int collections = GC.CollectionCount(0);
-                long before = GC.GetTotalMemory(false);
-                action();
-                long growth = GC.GetTotalMemory(false) - before;
-                if (collections == GC.CollectionCount(0))
-                {
-                    return growth;
-                }
-            }
-
-            Assert.Fail($"A collection ran inside each of {Attempts} heap measurements, so none of them shows what the action left uncollected.");
-            return 0L;
+            GC.Collect();
+            GC.WaitForPendingFinalizers();
+            GC.Collect();
+            int collectionsBefore = GC.CollectionCount(0);
+            long before = GC.GetTotalMemory(false);
+            action();
+            long growth = GC.GetTotalMemory(false) - before;
+            collections = GC.CollectionCount(0) - collectionsBefore;
+            return growth;
         }
 
-        /// <summary>What <see cref="DspClipSink.TryRender"/> did before #227: render a managed copy of the whole clip, write it once, drop it.</summary>
-        private static AudioClip RenderThroughOneWholeCopy(SfxRenderRecipe recipe)
+        /// <summary>
+        /// What <see cref="DspClipSink.TryRender"/> did before #227: render a managed copy of the whole clip, write it once, drop it.
+        /// Nothing allocates after the copy dies.
+        /// </summary>
+        private static bool TryRenderThroughOneWholeCopy(SfxRenderRecipe recipe, out AudioClip clip, out string error)
         {
-            Assert.That(DspClipSink.TryRenderPcm(recipe, out float[] pcm, out int frames, out int channels, out int rate, out string error), Is.True, error);
-            AudioClip clip = AudioClip.Create("whole copy", frames, channels, rate, stream: false);
-            Assert.That(clip.SetData(pcm, 0), Is.True);
-            return clip;
+            if (!DspClipSink.TryRenderPcm(recipe, out float[] pcm, out int frames, out int channels, out int rate, out string renderError))
+            {
+                clip = null;
+                error = renderError;
+                return false;
+            }
+
+            AudioClip created = AudioClip.Create("whole copy", frames, channels, rate, stream: false);
+            bool written = created.SetData(pcm, 0);
+            clip = created;
+            error = written ? string.Empty : "AudioClip.SetData refused the whole copy.";
+            return written;
         }
 
         private static IEnumerable<TestCaseData> ClipStreamCases()
@@ -296,17 +298,48 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             using MadeObjects made = new();
             SfxRenderRecipe recipe = new(CreateNoiseGraph(made), seed: 9UL, lengthSeconds: 60f, knobs: null, attenuationDecibels: 0f, sampleRate: SampleRate, channels: 1);
 
-            // Positive control: the probe must see the dead 11.5 MB copy that the old path left for the collector.
-            long wholeCopy = HeapGrowth(() => made.Track(RenderThroughOneWholeCopy(recipe)));
-            long streamed = HeapGrowth(() =>
+            /*
+                Positive control: the probe must see the dead 11.5 MB copy that the old path left for the collector. Both actions only
+                store their results, so nothing on this thread allocates between a copy dying and the closing read, and Boehm
+                collects only when something allocates. The assertions run after both readings.
+            */
+            bool copied = false;
+            AudioClip copyClip = null;
+            string copyError = null;
+            long wholeCopy = HeapGrowth(
+                () =>
+                {
+                    copied = TryRenderThroughOneWholeCopy(recipe, out copyClip, out copyError);
+                },
+                out int copyCollections
+            );
+            if (copyClip != null)
             {
-                Assert.That(DspClipSink.TryRender(recipe, out AudioClip clip, out string error), Is.True, error);
-                made.Track(clip);
-            });
+                made.Track(copyClip);
+            }
 
-            TestContext.Out.WriteLine($"60 s mono clip, managed heap growth: one whole copy {wholeCopy:N0} B, streamed {streamed:N0} B");
-            Assert.That((WholeClipBytes * 2L / 3L) < wholeCopy, Is.True, $"the heap probe missed a whole-clip copy: {wholeCopy:N0} B");
-            Assert.That(streamed < (WholeClipBytes / 6L), Is.True, $"TryRender grew the heap by {streamed:N0} B");
+            bool rendered = false;
+            AudioClip streamedClip = null;
+            string streamedError = null;
+            long streamed = HeapGrowth(
+                () =>
+                {
+                    rendered = DspClipSink.TryRender(recipe, out streamedClip, out streamedError);
+                },
+                out int streamedCollections
+            );
+            if (streamedClip != null)
+            {
+                made.Track(streamedClip);
+            }
+
+            TestContext.Out.WriteLine(
+                $"60 s mono clip, heap growth: whole copy {wholeCopy:N0} B ({copyCollections} collections inside), streamed {streamed:N0} B ({streamedCollections})"
+            );
+            Assert.That(copied, Is.True, copyError);
+            Assert.That(rendered, Is.True, streamedError);
+            Assert.That((WholeClipBytes * 2L / 3L) < wholeCopy, Is.True, $"the heap probe missed a whole-clip copy: {wholeCopy:N0} B, {copyCollections} collection(s) inside");
+            Assert.That(streamed < (WholeClipBytes / 6L), Is.True, $"TryRender grew the heap by {streamed:N0} B, {streamedCollections} collection(s) inside");
         }
 
         [Test]
