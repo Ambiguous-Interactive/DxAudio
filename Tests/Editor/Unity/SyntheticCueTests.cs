@@ -46,15 +46,30 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             );
         }
 
-        /// <summary>Managed heap growth across <paramref name="action"/>, counting garbage it leaves uncollected.</summary>
+        /// <summary>
+        /// Managed heap growth across <paramref name="action"/>, counting garbage it leaves uncollected. A collection inside the action
+        /// could free that garbage before the closing read, so such a measurement is discarded and taken again.
+        /// </summary>
         private static long HeapGrowth(Action action)
         {
-            GC.Collect();
-            GC.WaitForPendingFinalizers();
-            GC.Collect();
-            long before = GC.GetTotalMemory(false);
-            action();
-            return GC.GetTotalMemory(false) - before;
+            const int Attempts = 3;
+            for (int attempt = 0; attempt < Attempts; ++attempt)
+            {
+                GC.Collect();
+                GC.WaitForPendingFinalizers();
+                GC.Collect();
+                int collections = GC.CollectionCount(0);
+                long before = GC.GetTotalMemory(false);
+                action();
+                long growth = GC.GetTotalMemory(false) - before;
+                if (collections == GC.CollectionCount(0))
+                {
+                    return growth;
+                }
+            }
+
+            Assert.Fail($"A collection ran inside each of {Attempts} heap measurements, so none of them shows what the action left uncollected.");
+            return 0L;
         }
 
         /// <summary>What <see cref="DspClipSink.TryRender"/> did before #227: render a managed copy of the whole clip, write it once, drop it.</summary>
