@@ -183,27 +183,25 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             Assert.That(cache.UsedBytes, Is.EqualTo(256L));
 
             CacheProbeKey active = new(63, 64UL);
-            for (int warmup = 0; warmup < 32; ++warmup)
-            {
-                Assert.That(cache.TryGet(in active, out _), Is.True);
-            }
-
-#if !UNITY_5_3_OR_NEWER
-            long before = GC.GetAllocatedBytesForCurrentThread();
-#endif
             int hits = 0;
-            for (int lookup = 0; lookup < 1_000; ++lookup)
+            Action lookup = () =>
             {
                 if (cache.TryGet(in active, out string value) && string.Equals(value, "clip", StringComparison.Ordinal))
                 {
                     ++hits;
                 }
+            };
+            for (int warmup = 0; warmup < 32; ++warmup)
+            {
+                lookup();
             }
-#if !UNITY_5_3_OR_NEWER
-            long allocated = GC.GetAllocatedBytesForCurrentThread() - before;
-            Assert.That(allocated, Is.Zero, $"1,000 cache hits allocated {allocated} bytes");
-#endif
+
+            Assert.That(hits, Is.EqualTo(32), "every warm-up lookup hits");
+            hits = 0;
+            long counted = AllocationCounter.Count(lookup, 1_000);
+
             Assert.That(hits, Is.EqualTo(1_000));
+            Assert.That(counted, Is.Zero, $"1,000 cache hits allocated ({counted} GC.Alloc samples in Unity, bytes on .NET)");
         }
 
         [TestCase(false, true, TestName = "Non-WebGL platforms support per-block managed DSP")]

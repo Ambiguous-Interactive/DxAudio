@@ -4,6 +4,7 @@ namespace WallstopStudios.DxAudio.Tests
     using System.Collections.Generic;
     using System.Threading;
     using NUnit.Framework;
+    using WallstopStudios.DxAudio.Tests.Editor;
 
     public sealed class DspLiveVoiceCoreTests
     {
@@ -257,83 +258,69 @@ namespace WallstopStudios.DxAudio.Tests
 
             float[] callbackBuffer = new float[blockFrames * channels];
 
-            // Warm up all paths (including >= 30 notify calls to clear .NET tiered-JIT promotion) using the public zero-delegate overloads.
-            for (int i = 0; i < 320; ++i)
+            float cutoffHz = 0f;
+            int drained = 0;
+            int notified = 0;
+            Action write = () => _ = channel.TryWrite(cutoffSlot, cutoffHz);
+            Action drain = () => drained = producer.DrainParameters(channel);
+            Action notify = () =>
             {
-                if ((i & 7) == 0)
+                if (0 < drained && pump.TryNotifyParameterChanged(producer, sink))
                 {
-                    _ = channel.TryWrite(cutoffSlot, 1_000f + (i * 10f));
-                    if (0 < producer.DrainParameters(channel))
-                    {
-                        _ = pump.TryNotifyParameterChanged(producer, sink);
-                    }
+                    ++notified;
+                }
+            };
+            Action pumpBlock = () => _ = pump.Pump(producer, sink);
+            Action read = () => _ = sink.ReadBlock(callbackBuffer, blockFrames, channels);
+            long writeCount = 0L;
+            long drainCount = 0L;
+            long notifyCount = 0L;
+            long pumpCount = 0L;
+            long readCount = 0L;
+
+            // One game-loop step and one audio callback. Each phase is counted alone, so a failure names the phase that allocated.
+            void Step(int step)
+            {
+                if ((step & 7) == 0)
+                {
+                    cutoffHz = 900f + ((step & 31) * 50f);
+                    writeCount += AllocationCounter.Count(write, 1);
+                    drainCount += AllocationCounter.Count(drain, 1);
+                    notifyCount += AllocationCounter.Count(notify, 1);
                 }
                 else
                 {
-                    _ = pump.Pump(producer, sink);
+                    pumpCount += AllocationCounter.Count(pumpBlock, 1);
                 }
 
-                _ = sink.ReadBlock(callbackBuffer, blockFrames, channels);
+                readCount += AllocationCounter.Count(read, 1);
             }
 
-#if !UNITY_5_3_OR_NEWER
-            _ = GC.GetAllocatedBytesForCurrentThread();
-            long writeAlloc = 0L;
-            long drainAlloc = 0L;
-            long notifyAlloc = 0L;
-            long pumpAlloc = 0L;
-            long readAlloc = 0L;
-#endif
-            for (int i = 0; i < 256; ++i)
+            // Warm every path, its delegate and the counter, with >= 30 notify calls to clear .NET tiered-JIT promotion.
+            for (int step = 0; step < 320; ++step)
             {
-                if ((i & 7) == 0)
-                {
-#if !UNITY_5_3_OR_NEWER
-                    long t0 = GC.GetAllocatedBytesForCurrentThread();
-#endif
-                    _ = channel.TryWrite(cutoffSlot, 900f + ((i & 31) * 50f));
-#if !UNITY_5_3_OR_NEWER
-                    long t1 = GC.GetAllocatedBytesForCurrentThread();
-#endif
-                    int drained = producer.DrainParameters(channel);
-#if !UNITY_5_3_OR_NEWER
-                    long t2 = GC.GetAllocatedBytesForCurrentThread();
-#endif
-                    if (0 < drained)
-                    {
-                        _ = pump.TryNotifyParameterChanged(producer, sink);
-                    }
-#if !UNITY_5_3_OR_NEWER
-                    long t3 = GC.GetAllocatedBytesForCurrentThread();
-                    writeAlloc += t1 - t0;
-                    drainAlloc += t2 - t1;
-                    notifyAlloc += t3 - t2;
-#endif
-                }
-                else
-                {
-#if !UNITY_5_3_OR_NEWER
-                    long t0 = GC.GetAllocatedBytesForCurrentThread();
-#endif
-                    _ = pump.Pump(producer, sink);
-#if !UNITY_5_3_OR_NEWER
-                    pumpAlloc += GC.GetAllocatedBytesForCurrentThread() - t0;
-#endif
-                }
-
-#if !UNITY_5_3_OR_NEWER
-                long r0 = GC.GetAllocatedBytesForCurrentThread();
-#endif
-                _ = sink.ReadBlock(callbackBuffer, blockFrames, channels);
-#if !UNITY_5_3_OR_NEWER
-                readAlloc += GC.GetAllocatedBytesForCurrentThread() - r0;
-#endif
+                Step(step);
             }
 
-#if !UNITY_5_3_OR_NEWER
-            long allocated = writeAlloc + drainAlloc + notifyAlloc + pumpAlloc + readAlloc;
-            Assert.That(allocated, Is.EqualTo(0L), $"Allocations: write={writeAlloc}, drain={drainAlloc}, notify={notifyAlloc}, pump={pumpAlloc}, read={readAlloc}");
-#endif
+            Assert.That(notified, Is.EqualTo(40), "every warm-up write reaches the producer and notifies the pump");
+            notified = 0;
+            writeCount = 0L;
+            drainCount = 0L;
+            notifyCount = 0L;
+            pumpCount = 0L;
+            readCount = 0L;
+            for (int step = 0; step < 256; ++step)
+            {
+                Step(step);
+            }
+
+            long counted = writeCount + drainCount + notifyCount + pumpCount + readCount;
+            Assert.That(notified, Is.EqualTo(32), "every measured write reaches the producer and notifies the pump");
+            Assert.That(
+                counted,
+                Is.Zero,
+                $"GC.Alloc samples in Unity, bytes on .NET: write={writeCount}, drain={drainCount}, notify={notifyCount}, pump={pumpCount}, read={readCount}"
+            );
             Assert.That(sink.UnderrunCount, Is.EqualTo(0));
         }
 
