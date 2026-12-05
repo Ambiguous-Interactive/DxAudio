@@ -20,8 +20,8 @@ The player contract is that `SfxPlayer.Play` does not allocate. Measure before a
 - `string` concatenation, interpolation in a loop, and `Split`/`Join` allocate. Build into a reused `StringBuilder` or write once.
 - `value == null` on a type parameter boxes the value. Mono and CoreCLR skip that box only when a branch reads it directly, as Release IL does. A lone null test in Debug IL,
   which the editor can compile, compares the box first, so a struct key allocates on each call. Test `TypeTraits<T>.CanBeNull && key == null`, so a non-nullable struct
-  never reaches the box. In `Runtime/` and `Editor/`, `run_checks.py` refuses an unguarded `== null`, `null`, `{ }` or `object` pattern, or
-  `ReferenceEquals` on such a type parameter, also through a cast (#240). Its Debug pass catches the allocation on a path that a test runs with a struct key (#207).
+  never reaches the box. In `Runtime/` and `Editor/`, `run_checks.py` refuses an unguarded null test on a type parameter that can be a struct; the forms
+  are listed in `.net-tests/Catalog/GenericNullTests.cs` (#240). Its Debug pass catches the allocation on a path that a test runs with a struct key (#207).
 - Code that Mono shares across class type arguments looks up a static of a generic type, such as `TypeTraits<T>.CanBeNull`, at run time. With a class key in
   `SfxThrottle.IsReady` on Mono 6.8, that read costs about 3 to 4 ns of a 38 ns call. An instance-field copy removes it at 8 B per instance: add one only when a
   measurement shows that the read matters.

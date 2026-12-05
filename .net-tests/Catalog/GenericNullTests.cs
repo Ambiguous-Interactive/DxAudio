@@ -12,7 +12,7 @@ namespace WallstopStudios.DxAudio.Tooling
     /// <summary>Refuses a null test on a value whose type parameter can be a struct, in <c>Runtime/</c> and <c>Editor/</c> (#240).</summary>
     /// <remarks>
     /// A null test boxes such a value: <c>== null</c>, <c>!= null</c>, a <c>null</c>, <c>{ }</c> or <c>object</c> pattern, <c>is object</c>,
-    /// <c>case null</c>, and <c>ReferenceEquals</c> or <c>Equals</c> with <c>null</c>, also through a cast. A lone test in Debug IL runs the
+    /// <c>case null</c>, and <c>ReferenceEquals</c> or <c>Equals</c> with <c>null</c>, also through a cast or <c>as</c>. A lone test in Debug IL runs the
     /// box, so a struct allocates on each call (#207). A test on the right of <c>TypeTraits&lt;T&gt;.CanBeNull &amp;&amp;</c> for the same
     /// <c>T</c> passes: a struct never reaches the box.
     ///
@@ -78,9 +78,11 @@ namespace WallstopStudios.DxAudio.Tooling
                         SyntaxNode test = node is PatternSyntax ? node.Ancestors().First(ancestor => ancestor is not PatternSyntax) : node;
                         if (Tested(node, test, model) is ITypeParameterSymbol parameter && !CannotBeAStruct(parameter) && !Guarded(test, parameter, model))
                         {
+                            string unresolved = parameter.ConstraintTypes.FirstOrDefault(constraint => constraint.TypeKind == TypeKind.Error)?.Name;
                             findings.Add(
                                 $"{Location(test)}: '{test}' tests a {parameter.Name} for null, and {parameter.Name} can be a struct, so the test boxes it (#207). "
                                     + $"Put the test on the right of 'TypeTraits<{parameter.Name}>.CanBeNull &&', or constrain {parameter.Name} to a class."
+                                    + (unresolved == null ? string.Empty : $" If '{unresolved}' is a Unity class, add it to GenericNullTests.UnityClasses.")
                             );
                         }
                     }
@@ -117,9 +119,9 @@ namespace WallstopStudios.DxAudio.Tooling
                     return Other(call.ArgumentList.Arguments[0].Expression, call.ArgumentList.Arguments[1].Expression, model);
                 case PatternSyntax pattern when TestsNull(pattern, model):
                     ITypeSymbol input = (model.GetOperation(pattern) as IPatternOperation)?.InputType;
-                    return input is not ITypeParameterSymbol && test is IsPatternExpressionSyntax isPattern ? TypeOf(isPattern.Expression, model) : input;
+                    return input is not ITypeParameterSymbol && Value(test) is ExpressionSyntax value ? TypeOf(value, model) : input;
                 case CaseSwitchLabelSyntax label when IsNull(label.Value):
-                    return TypeOf(((SwitchStatementSyntax)label.Parent.Parent).Expression, model);
+                    return TypeOf(Value(label), model);
                 default:
                     return null;
             }
@@ -137,6 +139,17 @@ namespace WallstopStudios.DxAudio.Tooling
             };
         }
 
+        private static ExpressionSyntax Value(SyntaxNode test)
+        {
+            return test switch
+            {
+                IsPatternExpressionSyntax isPattern => isPattern.Expression,
+                SwitchExpressionArmSyntax arm => ((SwitchExpressionSyntax)arm.Parent).GoverningExpression,
+                SwitchLabelSyntax label => ((SwitchStatementSyntax)label.Parent.Parent).Expression,
+                _ => null,
+            };
+        }
+
         private static ITypeSymbol Other(ExpressionSyntax left, ExpressionSyntax right, SemanticModel model)
         {
             return IsNull(right) ? TypeOf(left, model)
@@ -146,7 +159,14 @@ namespace WallstopStudios.DxAudio.Tooling
 
         private static ITypeSymbol TypeOf(ExpressionSyntax expression, SemanticModel model)
         {
-            return model.GetTypeInfo(Unwrap(expression, casts: true)).Type;
+            ITypeSymbol type = model.GetTypeInfo(expression).Type;
+            ExpressionSyntax operand = Unwrap(expression, casts: false) switch
+            {
+                CastExpressionSyntax cast => cast.Expression,
+                BinaryExpressionSyntax binary when binary.IsKind(SyntaxKind.AsExpression) => binary.Left,
+                _ => null,
+            };
+            return type is ITypeParameterSymbol || operand == null ? type : TypeOf(operand, model);
         }
 
         private static bool IsObject(SyntaxNode type, SemanticModel model)

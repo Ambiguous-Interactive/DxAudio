@@ -73,12 +73,14 @@ namespace WallstopStudios.DxAudio.Controls
         }
 #endif
 
-        internal bool Forms(T key, KeyValuePair<T, int> pair)
+        internal bool Forms(T key, KeyValuePair<T, int> pair, object item)
         {
             bool result = key == null; // flagged
             result |= null != key; // flagged
             result |= (key) == (null); // flagged
             result |= (object)key == null; // flagged
+            result |= (T)item == null; // flagged
+            result |= (key as object) == null; // flagged
             result |= key is null; // flagged
             result |= key is not null; // flagged
             result |= (object)key is null; // flagged
@@ -89,6 +91,7 @@ namespace WallstopStudios.DxAudio.Controls
             result |= key is not object; // flagged
             result |= pair is { Key: null }; // flagged
             result |= ReferenceEquals(key, null); // flagged
+            result |= ReferenceEquals(key, (object)null); // flagged
             result |= Equals(null, key); // flagged
             result |= _value == null; // flagged
             switch (key)
@@ -102,11 +105,25 @@ namespace WallstopStudios.DxAudio.Controls
 
         internal int Arms(T key)
         {
-            return key switch
+            int result = key switch
             {
                 null => 0, // flagged
                 _ => 1,
             };
+            result += (object)key switch
+            {
+                { } => 0, // flagged
+                _ => 1,
+            };
+            switch ((object)key)
+            {
+                case { }: // flagged
+                    return result;
+                case null: // flagged
+                    return -result;
+            }
+
+            return result;
         }
 
         internal bool Guards(T key, T other, bool ready)
