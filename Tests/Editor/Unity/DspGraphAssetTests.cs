@@ -88,27 +88,28 @@ namespace WallstopStudios.DxAudio.Tests.Editor
                 Assert.That(block, Is.All.EqualTo(expected));
             }
 
-            long MeasureAllocations(Action render)
+            void AssertRenderDoesNotAllocate(Action render)
             {
                 for (int iteration = 0; iteration < 16; ++iteration)
                 {
                     render();
                 }
-                return AllocationTests.AllocationEvents(render, 128);
+
+                AllocationCounter.AssertNoAllocations(render, 128, "A graph audition render");
             }
 
             Assert.That(panel.CreateGraphNodeBypassToggle(left).value, Is.False);
             Assert.That(panel.TryCreateAuditionGraph(asset, out DspGraph wet, out _, out _), Is.True);
             Publish(wet, 1);
             CheckOutput(2f, 1);
-            Assert.That(MeasureAllocations(Render), Is.Zero);
+            AssertRenderDoesNotAllocate(Render);
 
             panel.SetGraphNodeBypassed(left.Name, true);
             Assert.That(panel.CreateGraphNodeBypassToggle(left).value, Is.True);
             Assert.That(panel.TryCreateAuditionGraph(asset, out DspGraph bypassed, out _, out _), Is.True);
             Publish(bypassed, 2);
             CheckOutput(1.25f, 2);
-            Assert.That(MeasureAllocations(Render), Is.Zero);
+            AssertRenderDoesNotAllocate(Render);
 
             Assert.That(asset.TryCreateGraph(out DspGraph authored), Is.True);
             Publish(authored, 3);
@@ -219,7 +220,7 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             {
                 Render();
             }
-            Assert.That(AllocationTests.AllocationEvents(Render, 128), Is.Zero);
+            AllocationCounter.AssertNoAllocations(Render, 128, "A graph canvas render");
 
             panel.SetGraphNodeBypassed(left.Name, true);
             CheckAudition(0.25f, 3);

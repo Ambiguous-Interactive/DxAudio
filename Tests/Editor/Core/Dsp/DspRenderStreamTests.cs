@@ -156,10 +156,9 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             }
 
             StreamOnce();
-            long allocated = AllocationCounter.Count(StreamOnce, 8);
+            AllocationCounter.AssertNoAllocations(StreamOnce, 8, "A warmed stream");
 
             Assert.That(streamed, Is.True);
-            Assert.That(allocated, Is.Zero);
         }
 
         /// <summary>Writes like Unity's <c>AudioClip.SetData</c>: the whole array at a frame offset, wrapping past the end to the start.</summary>

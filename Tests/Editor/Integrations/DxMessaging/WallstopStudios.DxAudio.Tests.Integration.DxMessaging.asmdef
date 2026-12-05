@@ -6,6 +6,7 @@
         "UnityEditor.TestRunner",
         "WallstopStudios.DxAudio",
         "WallstopStudios.DxAudio.Integration.DxMessaging",
+        "WallstopStudios.DxAudio.Tests.Editor",
         "WallstopStudios.DxMessaging"
     ],
     "includePlatforms": [

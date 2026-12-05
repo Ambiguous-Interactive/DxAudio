@@ -461,9 +461,7 @@ namespace WallstopStudios.DxAudio.Tests
                 block();
             }
 
-            long counted = AllocationCounter.Count(block, 400);
-
-            Assert.That(counted, Is.Zero, $"400 drum-pattern blocks allocated ({counted} GC.Alloc samples in Unity, bytes on .NET).");
+            AllocationCounter.AssertNoAllocations(block, 400, "A drum-pattern block");
             Assert.That(AudioMeasure.MeasureLevel(buffer, 2).HasNonFinite, Is.False);
         }
     }

@@ -139,8 +139,7 @@ namespace WallstopStudios.DxAudio.Tests.Editor
                 runOne();
             }
 
-            long allocationEvents = AllocationTests.AllocationEvents(runOne, 128);
-            Assert.That(allocationEvents, Is.EqualTo(0L));
+            AllocationCounter.AssertNoAllocations(runOne, 128, "A live-voice control write, pump and callback");
 
             // StopLive outputs silence without incrementing UnderrunCount.
             int underrunsBeforeStop = voice.UnderrunCount;

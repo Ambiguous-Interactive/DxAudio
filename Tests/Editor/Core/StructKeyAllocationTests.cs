@@ -109,10 +109,9 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             Assert.That(worked, Is.EqualTo(1), "the warm-up call takes its working path");
 
             worked = 0;
-            long counted = AllocationCounter.Count(measured, Calls);
+            AllocationCounter.AssertNoAllocations(measured, Calls, call);
 
             Assert.That(worked, Is.EqualTo(Calls), "every measured call takes its working path");
-            Assert.That(counted, Is.Zero, $"{Calls} warmed calls allocated ({counted} GC.Alloc samples in Unity, bytes on .NET)");
         }
 
         private enum DuckReason

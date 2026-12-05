@@ -317,11 +317,7 @@ namespace WallstopStudios.DxAudio.Tests
 
             long counted = writeCount + drainCount + notifyCount + pumpCount + readCount;
             Assert.That(notified, Is.EqualTo(32), "every measured write reaches the producer and notifies the pump");
-            Assert.That(
-                counted,
-                Is.Zero,
-                $"GC.Alloc samples in Unity, bytes on .NET: write={writeCount}, drain={drainCount}, notify={notifyCount}, pump={pumpCount}, read={readCount}"
-            );
+            Assert.That(counted, Is.Zero, $"{AllocationCounter.Unit} by phase: write={writeCount}, drain={drainCount}, notify={notifyCount}, pump={pumpCount}, read={readCount}");
             Assert.That(sink.UnderrunCount, Is.EqualTo(0));
         }
 

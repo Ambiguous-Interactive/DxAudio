@@ -6,7 +6,6 @@ namespace WallstopStudios.DxAudio.Tests.Editor
     using DxMessaging.Core.Extensions;
     using DxMessaging.Core.MessageBus;
     using NUnit.Framework;
-    using Unity.Profiling;
     using UnityEngine;
     using WallstopStudios.DxAudio.Integration;
     using Object = UnityEngine.Object;
@@ -297,25 +296,10 @@ namespace WallstopStudios.DxAudio.Tests.Editor
 
             started = 0;
             int initialDrops = player.DropCounts.noVoice;
-            using ProfilerRecorder recorder = new(
-                ProfilerCategory.Internal,
-                "GC.Alloc",
-                1,
-                ProfilerRecorderOptions.SumAllSamplesInFrame | ProfilerRecorderOptions.CollectOnlyOnCurrentThread
-            );
-            Assert.That(recorder.Valid, Is.True, "Unity must expose the GC.Alloc marker.");
-            recorder.Start();
-            for (int index = 0; index < PlayCount; ++index)
-            {
-                SendPlayRequest();
-            }
-
-            recorder.Stop();
-            long allocations = recorder.Count == 0 ? 0 : recorder.GetSample(0).Count;
+            AllocationCounter.AssertNoAllocations(SendPlayRequest, PlayCount, "A play request through the bus");
             source.Stop();
             int dropped = player.DropCounts.noVoice - initialDrops;
             Assert.That(poolFull ? dropped : started, Is.EqualTo(PlayCount), "Every request must reach the player.");
-            Assert.That(allocations, Is.Zero, $"The relay path recorded {allocations} allocation events over {PlayCount:N0} requests.");
         }
 
         private void EmitPlay(SfxPlayerMessagingCore relay, string key)

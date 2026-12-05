@@ -198,10 +198,9 @@ namespace WallstopStudios.DxAudio.Tests.Editor
 
             Assert.That(hits, Is.EqualTo(32), "every warm-up lookup hits");
             hits = 0;
-            long counted = AllocationCounter.Count(lookup, 1_000);
+            AllocationCounter.AssertNoAllocations(lookup, 1_000, "A warm cache hit");
 
             Assert.That(hits, Is.EqualTo(1_000));
-            Assert.That(counted, Is.Zero, $"1,000 cache hits allocated ({counted} GC.Alloc samples in Unity, bytes on .NET)");
         }
 
         [TestCase(false, true, TestName = "Non-WebGL platforms support per-block managed DSP")]
