@@ -12,9 +12,9 @@ namespace WallstopStudios.DxAudio.Tooling
     /// <summary>Refuses a null test on a value whose type parameter can be a struct, in <c>Runtime/</c> and <c>Editor/</c> (#240).</summary>
     /// <remarks>
     /// A null test boxes such a value: <c>== null</c>, <c>!= null</c>, a <c>null</c>, <c>{ }</c> or <c>object</c> pattern, <c>is object</c>,
-    /// <c>case null</c>, and <c>ReferenceEquals</c> or <c>Equals</c> with <c>null</c>, also through a cast or <c>as</c>. A lone test in Debug IL runs the
-    /// box, so a struct allocates on each call (#207). A test on the right of <c>TypeTraits&lt;T&gt;.CanBeNull &amp;&amp;</c> for the same
-    /// <c>T</c> passes: a struct never reaches the box.
+    /// <c>case null</c>, and <c>ReferenceEquals</c> or <c>Equals</c> with <c>null</c>, also through a cast or <c>as</c>. A null is any null constant,
+    /// such as <c>default(object)</c>, or <c>null as object</c>. A lone test in Debug IL runs the box, so a struct allocates on each call (#207).
+    /// A test on the right of <c>TypeTraits&lt;T&gt;.CanBeNull &amp;&amp;</c> for the same <c>T</c> passes: a struct never reaches the box.
     ///
     /// Unity and optional-package types do not resolve here. A constraint that names one of <see cref="UnityClasses"/> counts as a class
     /// constraint; any other unresolved constraint can be an interface, so it does not. Each <c>#if</c> branch must be active in one of
@@ -38,6 +38,12 @@ namespace WallstopStudios.DxAudio.Tooling
             "MonoBehaviour",
             "EditorWindow",
             "Editor",
+            "AudioClip",
+            "AudioListener",
+            "AudioMixerGroup",
+            "AudioSource",
+            "GameObject",
+            "Transform",
         };
 
         public static int Check(string root)
@@ -76,11 +82,12 @@ namespace WallstopStudios.DxAudio.Tooling
                     foreach (SyntaxNode node in treeRoot.DescendantNodes())
                     {
                         SyntaxNode test = node is PatternSyntax ? node.Ancestors().First(ancestor => ancestor is not PatternSyntax) : node;
-                        if (Tested(node, test, model) is ITypeParameterSymbol parameter && !CannotBeAStruct(parameter) && !Guarded(test, parameter, model))
+                        SyntaxNode whole = Whole(test);
+                        if (Tested(node, test, model) is ITypeParameterSymbol parameter && !CannotBeAStruct(parameter) && !Guarded(whole, parameter, model))
                         {
                             string unresolved = parameter.ConstraintTypes.FirstOrDefault(constraint => constraint.TypeKind == TypeKind.Error)?.Name;
                             findings.Add(
-                                $"{Location(test)}: '{test}' tests a {parameter.Name} for null, and {parameter.Name} can be a struct, so the test boxes it (#207). "
+                                $"{Location(whole)}: '{whole}' tests a {parameter.Name} for null, and {parameter.Name} can be a struct, so the test boxes it (#207). "
                                     + $"Put the test on the right of 'TypeTraits<{parameter.Name}>.CanBeNull &&', or constrain {parameter.Name} to a class."
                                     + (unresolved == null ? string.Empty : $" If '{unresolved}' is a Unity class, add it to GenericNullTests.UnityClasses.")
                             );
@@ -120,7 +127,7 @@ namespace WallstopStudios.DxAudio.Tooling
                 case PatternSyntax pattern when TestsNull(pattern, model):
                     ITypeSymbol input = (model.GetOperation(pattern) as IPatternOperation)?.InputType;
                     return input is not ITypeParameterSymbol && Value(test) is ExpressionSyntax value ? TypeOf(value, model) : input;
-                case CaseSwitchLabelSyntax label when IsNull(label.Value):
+                case CaseSwitchLabelSyntax label when IsNull(label.Value, model):
                     return TypeOf(Value(label), model);
                 default:
                     return null;
@@ -131,12 +138,20 @@ namespace WallstopStudios.DxAudio.Tooling
         {
             return pattern switch
             {
-                ConstantPatternSyntax constant => IsNull(constant.Expression),
+                ConstantPatternSyntax constant => IsNull(constant.Expression, model),
                 RecursivePatternSyntax recursive => recursive.Type == null && recursive.PositionalPatternClause == null && recursive.PropertyPatternClause.Subpatterns.Count == 0,
                 TypePatternSyntax type => IsObject(type.Type, model),
                 DeclarationPatternSyntax declaration => IsObject(declaration.Type, model),
                 _ => false,
             };
+        }
+
+        // A null pattern inside a property or positional pattern reports at, and looks for its guard from, the expression that holds it.
+        private static SyntaxNode Whole(SyntaxNode test)
+        {
+            return test is SubpatternSyntax
+                ? test.Ancestors().First(ancestor => ancestor is not (PatternSyntax or SubpatternSyntax or PropertyPatternClauseSyntax or PositionalPatternClauseSyntax))
+                : test;
         }
 
         private static ExpressionSyntax Value(SyntaxNode test)
@@ -152,15 +167,15 @@ namespace WallstopStudios.DxAudio.Tooling
 
         private static ITypeSymbol Other(ExpressionSyntax left, ExpressionSyntax right, SemanticModel model)
         {
-            return IsNull(right) ? TypeOf(left, model)
-                : IsNull(left) ? TypeOf(right, model)
+            return IsNull(right, model) ? TypeOf(left, model)
+                : IsNull(left, model) ? TypeOf(right, model)
                 : null;
         }
 
         private static ITypeSymbol TypeOf(ExpressionSyntax expression, SemanticModel model)
         {
             ITypeSymbol type = model.GetTypeInfo(expression).Type;
-            ExpressionSyntax operand = Unwrap(expression, casts: false) switch
+            ExpressionSyntax operand = Unwrap(expression) switch
             {
                 CastExpressionSyntax cast => cast.Expression,
                 BinaryExpressionSyntax binary when binary.IsKind(SyntaxKind.AsExpression) => binary.Left,
@@ -174,19 +189,15 @@ namespace WallstopStudios.DxAudio.Tooling
             return model.GetTypeInfo(type).Type?.SpecialType == SpecialType.System_Object;
         }
 
-        private static bool IsNull(ExpressionSyntax expression)
+        private static bool IsNull(ExpressionSyntax expression, SemanticModel model)
         {
-            return Unwrap(expression, casts: true).IsKind(SyntaxKind.NullLiteralExpression);
+            return model.GetConstantValue(expression) is { HasValue: true, Value: null }
+                || (Unwrap(expression) is BinaryExpressionSyntax binary && binary.IsKind(SyntaxKind.AsExpression) && IsNull(binary.Left, model));
         }
 
-        private static ExpressionSyntax Unwrap(ExpressionSyntax expression, bool casts)
+        private static ExpressionSyntax Unwrap(ExpressionSyntax expression)
         {
-            return expression switch
-            {
-                ParenthesizedExpressionSyntax parenthesized => Unwrap(parenthesized.Expression, casts),
-                CastExpressionSyntax cast when casts => Unwrap(cast.Expression, casts),
-                _ => expression,
-            };
+            return expression is ParenthesizedExpressionSyntax parenthesized ? Unwrap(parenthesized.Expression) : expression;
         }
 
         private static bool CannotBeAStruct(ITypeParameterSymbol parameter)
@@ -221,7 +232,7 @@ namespace WallstopStudios.DxAudio.Tooling
 
         private static IEnumerable<ExpressionSyntax> Conjuncts(ExpressionSyntax expression)
         {
-            ExpressionSyntax term = Unwrap(expression, casts: false);
+            ExpressionSyntax term = Unwrap(expression);
             return term is BinaryExpressionSyntax conjunction && conjunction.IsKind(SyntaxKind.LogicalAndExpression)
                 ? Conjuncts(conjunction.Left).Concat(Conjuncts(conjunction.Right))
                 : new[] { term };
