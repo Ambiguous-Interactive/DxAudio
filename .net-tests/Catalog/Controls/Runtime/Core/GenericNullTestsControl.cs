@@ -3,7 +3,7 @@ namespace WallstopStudios.DxAudio.Controls
     using System;
     using System.Collections.Generic;
 
-    // The generic null-test check must report each line that ends in "flagged" and no other line (run_checks.py).
+    // Test data that nothing compiles or ships: run_checks.py checks that the check reports each line ending in "flagged" and no other.
     internal sealed class GenericNullTestsControl<T>
     {
         private const string NoName = null;
@@ -177,6 +177,21 @@ namespace WallstopStudios.DxAudio.Controls
         internal bool OtherParameter<TOther>(T key)
         {
             return TypeTraits<TOther>.CanBeNull && key == null; // flagged
+        }
+
+        internal bool UserConversion(T key)
+        {
+            bool result = ReferenceEquals(key, (Sentinel)(string)null);
+            result |= ReferenceEquals(key, (Sentinel)null); // flagged
+            return result;
+        }
+
+        private sealed class Sentinel
+        {
+            public static explicit operator Sentinel(string value)
+            {
+                return new Sentinel();
+            }
         }
     }
 }

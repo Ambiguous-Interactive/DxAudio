@@ -13,8 +13,9 @@ namespace WallstopStudios.DxAudio.Tooling
     /// <remarks>
     /// A null test boxes such a value: <c>== null</c>, <c>!= null</c>, a <c>null</c>, <c>{ }</c> or <c>object</c> pattern, <c>is object</c>,
     /// <c>case null</c>, and <c>ReferenceEquals</c> or <c>Equals</c> with <c>null</c>, also through a cast or <c>as</c>. A null is any null constant,
-    /// such as <c>default(object)</c>, or <c>null as object</c>. A lone test in Debug IL runs the box, so a struct allocates on each call (#207).
-    /// A test on the right of <c>TypeTraits&lt;T&gt;.CanBeNull &amp;&amp;</c> for the same <c>T</c> passes: a struct never reaches the box.
+    /// such as <c>default(object)</c>, or a cast or <c>as</c> of one that runs no user-defined conversion. A lone test in Debug IL runs the box,
+    /// so a struct allocates on each call (#207). A test on the right of <c>TypeTraits&lt;T&gt;.CanBeNull &amp;&amp;</c> for the same <c>T</c>
+    /// passes: a struct never reaches the box.
     ///
     /// Unity and optional-package types do not resolve here. The check declares the unsealed Unity classes in <see cref="UnityClasses"/>,
     /// so a constraint to one is a class constraint by its full name; any other unresolved constraint can be an interface, so it is not.
@@ -204,7 +205,7 @@ namespace UnityEditor
             return model.GetConstantValue(expression) is { HasValue: true, Value: null }
                 || Unwrap(expression) switch
                 {
-                    CastExpressionSyntax cast => IsNull(cast.Expression, model),
+                    CastExpressionSyntax cast when model.GetOperation(cast) is IConversionOperation { Conversion: { IsUserDefined: false } } => IsNull(cast.Expression, model),
                     BinaryExpressionSyntax binary when binary.IsKind(SyntaxKind.AsExpression) => IsNull(binary.Left, model),
                     _ => false,
                 };
