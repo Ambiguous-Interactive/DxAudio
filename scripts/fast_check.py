@@ -260,6 +260,16 @@ def build_steps(plan: FastCheckPlan) -> Tuple[Tuple[CheckStep, ...], Tuple[Check
             quick.append(
                 CheckStep(name, name, (*_PYTHON_LAUNCHER, script, "--paths", *plan.csharp), ("csharp.format",))
             )
+        # A null test on a type parameter needs the type's constraints, so this
+        # check compiles the whole tree instead of the changed files (#240).
+        quick.append(
+            CheckStep(
+                "csharp.generic-null-tests",
+                "generic null-test check",
+                (*_PYTHON_LAUNCHER, ".net-tests/run_checks.py", "--generic-null-tests"),
+                ("csharp.format",),
+            )
+        )
 
 
     if plan.markdown:
