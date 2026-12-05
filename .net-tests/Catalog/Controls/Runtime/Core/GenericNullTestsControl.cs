@@ -25,6 +25,12 @@ namespace WallstopStudios.DxAudio.Controls
             return message == null; // flagged
         }
 
+        internal static bool SameNameAsAUnityClass<TClip>(TClip clip)
+            where TClip : Vendor.AudioClip
+        {
+            return clip == null; // flagged
+        }
+
         internal static bool NotNull<TKey>(TKey key)
             where TKey : notnull
         {

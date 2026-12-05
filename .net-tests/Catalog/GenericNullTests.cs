@@ -16,34 +16,43 @@ namespace WallstopStudios.DxAudio.Tooling
     /// such as <c>default(object)</c>, or <c>null as object</c>. A lone test in Debug IL runs the box, so a struct allocates on each call (#207).
     /// A test on the right of <c>TypeTraits&lt;T&gt;.CanBeNull &amp;&amp;</c> for the same <c>T</c> passes: a struct never reaches the box.
     ///
-    /// Unity and optional-package types do not resolve here. A constraint that names one of <see cref="UnityClasses"/> counts as a class
-    /// constraint; any other unresolved constraint can be an interface, so it does not. Each <c>#if</c> branch must be active in one of
-    /// <see cref="Configurations"/>, or the check names it.
+    /// Unity and optional-package types do not resolve here. The check declares the Unity classes in <see cref="UnityClasses"/>, so a
+    /// constraint to one is a class constraint by its full name; any other unresolved constraint can be an interface, so it is not.
+    /// Each <c>#if</c> branch must be active in one of <see cref="Configurations"/>, or the check names it.
     /// </remarks>
     internal static class GenericNullTests
     {
+        private const string UnityClasses =
+            @"namespace UnityEngine
+{
+    public class Object { }
+    public class Component : Object { }
+    public class Behaviour : Component { }
+    public class MonoBehaviour : Behaviour { }
+    public class ScriptableObject : Object { }
+    public class AudioClip : Object { }
+    public class AudioListener : Behaviour { }
+    public class AudioSource : Behaviour { }
+    public class GameObject : Object { }
+    public class Transform : Component { }
+}
+
+namespace UnityEngine.Audio
+{
+    public class AudioMixerGroup : UnityEngine.Object { }
+}
+
+namespace UnityEditor
+{
+    public class Editor : UnityEngine.ScriptableObject { }
+    public class EditorWindow : UnityEngine.ScriptableObject { }
+}";
+
         private static readonly string[][] Configurations =
         {
             Array.Empty<string>(),
             new[] { "UNITY_5_3_OR_NEWER", "UNITY_WEBGL" },
             new[] { "UNITY_5_3_OR_NEWER", "UNITY_EDITOR", "UNITY_2022_3_OR_NEWER" },
-        };
-
-        private static readonly HashSet<string> UnityClasses = new(StringComparer.Ordinal)
-        {
-            "Object",
-            "ScriptableObject",
-            "Component",
-            "Behaviour",
-            "MonoBehaviour",
-            "EditorWindow",
-            "Editor",
-            "AudioClip",
-            "AudioListener",
-            "AudioMixerGroup",
-            "AudioSource",
-            "GameObject",
-            "Transform",
         };
 
         public static int Check(string root)
@@ -65,7 +74,12 @@ namespace WallstopStudios.DxAudio.Tooling
                 SyntaxTree[] trees = paths
                     .Select(path => CSharpSyntaxTree.ParseText(File.ReadAllText(path), options, Path.GetRelativePath(root, path).Replace(Path.DirectorySeparatorChar, '/')))
                     .ToArray();
-                CSharpCompilation compilation = CSharpCompilation.Create("GenericNullTests", trees, references, new CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary));
+                CSharpCompilation compilation = CSharpCompilation.Create(
+                    "GenericNullTests",
+                    trees.Append(CSharpSyntaxTree.ParseText(UnityClasses, options)),
+                    references,
+                    new CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary)
+                );
 
                 foreach (SyntaxTree tree in trees)
                 {
@@ -83,13 +97,13 @@ namespace WallstopStudios.DxAudio.Tooling
                     {
                         SyntaxNode test = node is PatternSyntax ? node.Ancestors().First(ancestor => ancestor is not PatternSyntax) : node;
                         SyntaxNode whole = Whole(test);
-                        if (Tested(node, test, model) is ITypeParameterSymbol parameter && !CannotBeAStruct(parameter) && !Guarded(whole, parameter, model))
+                        if (Tested(node, test, model) is ITypeParameterSymbol parameter && !parameter.IsReferenceType && !Guarded(whole, parameter, model))
                         {
                             string unresolved = parameter.ConstraintTypes.FirstOrDefault(constraint => constraint.TypeKind == TypeKind.Error)?.Name;
                             findings.Add(
                                 $"{Location(whole)}: '{whole}' tests a {parameter.Name} for null, and {parameter.Name} can be a struct, so the test boxes it (#207). "
                                     + $"Put the test on the right of 'TypeTraits<{parameter.Name}>.CanBeNull &&', or constrain {parameter.Name} to a class."
-                                    + (unresolved == null ? string.Empty : $" If '{unresolved}' is a Unity class, add it to GenericNullTests.UnityClasses.")
+                                    + (unresolved == null ? string.Empty : $" If '{unresolved}' is a Unity class, declare it in GenericNullTests.UnityClasses.")
                             );
                         }
                     }
@@ -198,18 +212,6 @@ namespace WallstopStudios.DxAudio.Tooling
         private static ExpressionSyntax Unwrap(ExpressionSyntax expression)
         {
             return expression is ParenthesizedExpressionSyntax parenthesized ? Unwrap(parenthesized.Expression) : expression;
-        }
-
-        private static bool CannotBeAStruct(ITypeParameterSymbol parameter)
-        {
-            return parameter.IsReferenceType || DerivesFromAUnityClass(parameter);
-        }
-
-        private static bool DerivesFromAUnityClass(ITypeParameterSymbol parameter)
-        {
-            return parameter.ConstraintTypes.Any(constraint =>
-                constraint.TypeKind == TypeKind.Error ? UnityClasses.Contains(constraint.Name) : constraint is ITypeParameterSymbol other && DerivesFromAUnityClass(other)
-            );
         }
 
         private static bool Guarded(SyntaxNode node, ITypeParameterSymbol parameter, SemanticModel model)
