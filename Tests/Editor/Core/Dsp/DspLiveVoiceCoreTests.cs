@@ -4,7 +4,7 @@ namespace WallstopStudios.DxAudio.Tests
     using System.Collections.Generic;
     using System.Threading;
     using NUnit.Framework;
-    using WallstopStudios.DxAudio.Tests.Editor;
+    using AllocationCounter = WallstopStudios.DxAudio.Tests.Editor.AllocationCounter;
 
     public sealed class DspLiveVoiceCoreTests
     {
@@ -279,11 +279,11 @@ namespace WallstopStudios.DxAudio.Tests
             long readCount = 0L;
 
             // One game-loop step and one audio callback. Each phase is counted alone, so a failure names the phase that allocated.
-            void Step(int step)
+            void Step(int step, float cutoff)
             {
                 if ((step & 7) == 0)
                 {
-                    cutoffHz = 900f + ((step & 31) * 50f);
+                    cutoffHz = cutoff;
                     writeCount += AllocationCounter.Count(write, 1);
                     drainCount += AllocationCounter.Count(drain, 1);
                     notifyCount += AllocationCounter.Count(notify, 1);
@@ -299,7 +299,7 @@ namespace WallstopStudios.DxAudio.Tests
             // Warm every path, its delegate and the counter, with >= 30 notify calls to clear .NET tiered-JIT promotion.
             for (int step = 0; step < 320; ++step)
             {
-                Step(step);
+                Step(step, 1_000f + (step * 10f));
             }
 
             Assert.That(notified, Is.EqualTo(40), "every warm-up write reaches the producer and notifies the pump");
@@ -309,9 +309,10 @@ namespace WallstopStudios.DxAudio.Tests
             notifyCount = 0L;
             pumpCount = 0L;
             readCount = 0L;
+            // Warm-up wrote 1,000-4,120 Hz, so these 900-2,100 Hz writes are new values, as in a game, and a per-value allocation shows.
             for (int step = 0; step < 256; ++step)
             {
-                Step(step);
+                Step(step, 900f + ((step & 31) * 50f));
             }
 
             long counted = writeCount + drainCount + notifyCount + pumpCount + readCount;

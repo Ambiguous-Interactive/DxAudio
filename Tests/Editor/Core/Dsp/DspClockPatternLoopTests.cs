@@ -3,7 +3,7 @@ namespace WallstopStudios.DxAudio.Tests
     using System;
     using System.Collections.Generic;
     using NUnit.Framework;
-    using WallstopStudios.DxAudio.Tests.Editor;
+    using AllocationCounter = WallstopStudios.DxAudio.Tests.Editor.AllocationCounter;
 
     public sealed class DspClockPatternLoopTests
     {

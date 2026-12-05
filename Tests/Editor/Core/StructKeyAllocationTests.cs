@@ -27,13 +27,14 @@ namespace WallstopStudios.DxAudio.Tests.Editor
         }
 #endif
 
-        [Test]
-        public void TheCounterSeesAnAllocation()
+        [TestCase(1, TestName = "The counter sees one allocation in a one-call window")]
+        [TestCase(Calls, TestName = "The counter sees allocations in a many-call window")]
+        public void TheCounterSeesAnAllocation(int calls)
         {
             Action allocate = static () => _sink = new object();
             allocate();
 
-            long counted = AllocationCounter.Count(allocate, Calls);
+            long counted = AllocationCounter.Count(allocate, calls);
 
             Assert.That(counted, Is.Positive, "a counter that misses this allocation would pass every test here");
             Assert.That(_sink != null);
