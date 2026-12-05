@@ -35,16 +35,41 @@ CORE_HELPERS = (
     "SfxRandomSeeds.cs",
     "SfxRandomStreamState.cs",
     "SfxXoshiro256StarStar.cs",
+    "TruePeakFilter.cs",
 )
 
 
+DECLARATION = re.compile(r"\b(?:class|struct|enum|interface)\s+([A-Za-z_]\w*)")
+
+
+def helpers_used(runtime: Path, roots: list[Path]) -> list[Path]:
+    """Return the core helpers whose types the roots use, directly or through another helper.
+
+    Each build compiles only what its own revision uses, so a helper that the base revision
+    has but does not use cannot break the base build.
+    """
+    text = "\n".join(path.read_text(encoding="utf-8") for path in roots)
+    pending = {
+        runtime / name: DECLARATION.findall((runtime / name).read_text(encoding="utf-8"))
+        for name in CORE_HELPERS
+        if (runtime / name).is_file()
+    }
+    used: list[Path] = []
+    grew = True
+    while grew:
+        grew = False
+        for helper, types in list(pending.items()):
+            if any(re.search(rf"\b{re.escape(name)}\b", text) for name in types):
+                del pending[helper]
+                used.append(helper)
+                text += "\n" + helper.read_text(encoding="utf-8")
+                grew = True
+    return used
+
+
 def build(runtime: Path, output: Path, refs: Path, compiler: Path) -> None:
-    sources = [
-        *(runtime / name for name in CORE_HELPERS if (runtime / name).is_file()),
-        *sorted((runtime / "Dsp").glob("*.cs")),
-        WORKLOAD,
-        HERE / "Program.cs",
-    ]
+    roots = [*sorted((runtime / "Dsp").glob("*.cs")), WORKLOAD, HERE / "Program.cs"]
+    sources = [*helpers_used(runtime, roots), *roots]
     references = [refs / name for name in ("mscorlib.dll", "System.dll", "System.Core.dll")]
     subprocess.run(  # noqa: S603 - local build or profiling tool with argv only
         [

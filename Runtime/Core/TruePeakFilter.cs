@@ -1,7 +1,6 @@
 namespace WallstopStudios.DxAudio
 {
     using System;
-    using System.Numerics;
 
     /// <summary>Estimates the highest peak across a block's channels, including between samples.</summary>
     /// <remarks>
@@ -16,21 +15,69 @@ namespace WallstopStudios.DxAudio
         /// <summary>How many samples the filter reads for one frame's points, newest first.</summary>
         internal const int Taps = 12;
 
-        // ITU-R BS.1770-5, Annex 2. Each row contains the four phases for one history sample.
-        private static readonly Vector4[] Coefficients =
+        // ITU-R BS.1770-5, Annex 2: the four phases' coefficients, one per history sample, newest first.
+        private static readonly float[] PhaseZero =
         {
-            new(0.001708984375f, -0.0291748046875f, -0.0189208984375f, -0.00830078125f),
-            new(0.010986328125f, 0.029296875f, 0.0330810546875f, 0.014892578125f),
-            new(-0.0196533203125f, -0.0517578125f, -0.0582275390625f, -0.026611328125f),
-            new(0.033203125f, 0.089111328125f, 0.1015625f, 0.047607421875f),
-            new(-0.0594482421875f, -0.16650390625f, -0.2003173828125f, -0.102294921875f),
-            new(0.1373291015625f, 0.465087890625f, 0.77978515625f, 0.97216796875f),
-            new(0.97216796875f, 0.77978515625f, 0.465087890625f, 0.1373291015625f),
-            new(-0.102294921875f, -0.2003173828125f, -0.16650390625f, -0.0594482421875f),
-            new(0.047607421875f, 0.1015625f, 0.089111328125f, 0.033203125f),
-            new(-0.026611328125f, -0.0582275390625f, -0.0517578125f, -0.0196533203125f),
-            new(0.014892578125f, 0.0330810546875f, 0.029296875f, 0.010986328125f),
-            new(-0.00830078125f, -0.0189208984375f, -0.0291748046875f, 0.001708984375f),
+            0.001708984375f,
+            0.010986328125f,
+            -0.0196533203125f,
+            0.033203125f,
+            -0.0594482421875f,
+            0.1373291015625f,
+            0.97216796875f,
+            -0.102294921875f,
+            0.047607421875f,
+            -0.026611328125f,
+            0.014892578125f,
+            -0.00830078125f,
+        };
+
+        private static readonly float[] PhaseOne =
+        {
+            -0.0291748046875f,
+            0.029296875f,
+            -0.0517578125f,
+            0.089111328125f,
+            -0.16650390625f,
+            0.465087890625f,
+            0.77978515625f,
+            -0.2003173828125f,
+            0.1015625f,
+            -0.0582275390625f,
+            0.0330810546875f,
+            -0.0189208984375f,
+        };
+
+        private static readonly float[] PhaseTwo =
+        {
+            -0.0189208984375f,
+            0.0330810546875f,
+            -0.0582275390625f,
+            0.1015625f,
+            -0.2003173828125f,
+            0.77978515625f,
+            0.465087890625f,
+            -0.16650390625f,
+            0.089111328125f,
+            -0.0517578125f,
+            0.029296875f,
+            -0.0291748046875f,
+        };
+
+        private static readonly float[] PhaseThree =
+        {
+            -0.00830078125f,
+            0.014892578125f,
+            -0.026611328125f,
+            0.047607421875f,
+            -0.102294921875f,
+            0.97216796875f,
+            0.1373291015625f,
+            -0.0594482421875f,
+            0.033203125f,
+            -0.0196533203125f,
+            0.010986328125f,
+            0.001708984375f,
         };
 
         private static readonly float[] SpreadWeights = BuildSpreadWeights();
@@ -54,10 +101,11 @@ namespace WallstopStudios.DxAudio
             float[] weights = new float[Taps];
             for (int tap = 0; tap < Taps; ++tap)
             {
-                Vector4 row = Vector4.Abs(Coefficients[tap]);
                 float near6 = Math.Abs(tap - 6);
                 float near5 = Math.Abs(tap - 5);
-                weights[tap] = Math.Max(Math.Max(row.X * near6, row.Y * near6), Math.Max(row.Z * near5, row.W * near5));
+                float early = Math.Max(Math.Abs(PhaseZero[tap]), Math.Abs(PhaseOne[tap])) * near6;
+                float late = Math.Max(Math.Abs(PhaseTwo[tap]), Math.Abs(PhaseThree[tap])) * near5;
+                weights[tap] = Math.Max(early, late);
             }
 
             return weights;
@@ -167,11 +215,10 @@ namespace WallstopStudios.DxAudio
             for (int tap = 0; tap < Taps; ++tap)
             {
                 float input = _history[start + tap];
-                Vector4 taps = Coefficients[tap];
-                phase0 += input * taps.X;
-                phase1 += input * taps.Y;
-                phase2 += input * taps.Z;
-                phase3 += input * taps.W;
+                phase0 += input * PhaseZero[tap];
+                phase1 += input * PhaseOne[tap];
+                phase2 += input * PhaseTwo[tap];
+                phase3 += input * PhaseThree[tap];
             }
 
             float peak = Math.Abs(phase0);
