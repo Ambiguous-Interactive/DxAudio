@@ -28,11 +28,38 @@ namespace WallstopStudios.DxAudio.Tests.Editor
 #endif
 
 #if !UNITY_5_3_OR_NEWER
-        // Called only inside the window of TheCounterSeesCodeThatTheJitCompilesInsideTheWindow, so the JIT compiles it there.
+        private static int _coldCalls;
+
+        // Each cold method runs once, in one control, so the JIT compiles it on that call.
         [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]
-        private static void ColdUntilTheWindow()
+        private static void ColdInTheWindow()
         {
-            _sink = null;
+            ++_coldCalls;
+        }
+
+        [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]
+        private static void ColdOnAnotherThreadInTheWarmUp()
+        {
+            ++_coldCalls;
+        }
+
+        [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]
+        private static void ColdOnAnotherThreadInTheWindow()
+        {
+            ++_coldCalls;
+        }
+
+        // The loop makes the JIT optimize this fully on its first call, and the array never leaves it.
+        [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]
+        private static int SumThroughALocalArray(int count)
+        {
+            int[] local = new int[1];
+            for (int index = 0; index < count; ++index)
+            {
+                local[0] += index;
+            }
+
+            return local[0];
         }
 #endif
 
@@ -51,11 +78,42 @@ namespace WallstopStudios.DxAudio.Tests.Editor
 
 #if !UNITY_5_3_OR_NEWER
         [Test]
-        public void TheCounterSeesCodeThatTheJitCompilesInsideTheWindow()
+        public void AWindowThatCompilesCodeFailsItsAllocationCheck()
         {
-            AllocationCounter.Count(ColdUntilTheWindow, 1, out long compiled);
+            AssertionException failure = Assert.Throws<AssertionException>(() => AllocationCounter.AssertNoAllocations(ColdInTheWindow, 1, "A cold call"));
 
-            Assert.That(compiled, Is.Positive, "a counter blind to compilation lets a cold path's runtime tables pass as the action's allocations (#277)");
+            Assert.That(failure.Message, Does.Contain("the JIT compiled code on this thread"), "blind to compiles, the check would count runtime tables as allocations (#277)");
+        }
+
+        [Test]
+        public void TheCounterIgnoresCodeThatAnotherThreadCompilesInsideTheWindow()
+        {
+            System.Threading.ThreadStart[] colds = { ColdOnAnotherThreadInTheWarmUp, ColdOnAnotherThreadInTheWindow };
+            int next = 0;
+            Action compileElsewhere = () =>
+            {
+                System.Threading.Thread other = new(colds[next++]);
+                other.Start();
+                other.Join();
+            };
+            int coldCallsBefore = _coldCalls;
+            compileElsewhere();
+
+            AllocationCounter.Count(compileElsewhere, 1, out long compiled);
+
+            Assert.That(_coldCalls - coldCallsBefore, Is.EqualTo(2), "the other thread ran both cold methods");
+            Assert.That(compiled, Is.Zero, "the background tier-up thread compiles all the time, so counting other threads makes the check flaky");
+        }
+
+        [Test]
+        public void TheCounterSeesAnAllocationThatNeverLeavesItsMethod()
+        {
+            Action sum = static () => _ = SumThroughALocalArray(4);
+            sum();
+
+            long counted = AllocationCounter.Count(sum, Calls);
+
+            Assert.That(counted, Is.Positive, "Unity allocates this array; run through the test project, whose DxAudio.runsettings keeps .NET from putting it on the stack");
         }
 #endif
 

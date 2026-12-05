@@ -9,9 +9,8 @@ namespace WallstopStudios.DxAudio.Tests.Editor
     /// this counts samples of the <c>GC.Alloc</c> profiler marker on the calling thread only, because the process heap also
     /// holds other editor threads' allocations. On .NET it counts allocated bytes, which CoreCLR keeps exactly. The units
     /// differ, but zero means no allocation on both. Warm the action first, so that first-call work is not counted.
-    /// On .NET, <see cref="AssertNoAllocations"/> also fails a window in which the JIT compiled code on the calling thread.
-    /// The runtime grows shared tables, such as its cast cache, on the thread that compiles, so that window can count
-    /// kilobytes that the action never allocated (#277).
+    /// On .NET, <see cref="AssertNoAllocations"/> also fails a window in which the JIT compiled code on the calling thread,
+    /// because compiling can make that thread grow a shared runtime table, such as the cast cache (#277).
     /// </remarks>
     public static class AllocationCounter
     {
@@ -41,7 +40,8 @@ namespace WallstopStudios.DxAudio.Tests.Editor
                 compiled,
                 Is.Zero,
                 $"{what}: the JIT compiled code on this thread inside the window (methods: {compiled}; counted: {counted} {Unit}). "
-                    + "Compilation can grow a runtime table on this thread (#277), so warm the path that the measured calls take."
+                    + "Compiling can grow a runtime table on this thread (#277). Warm the path that the measured calls take; "
+                    + "if a loop compiled, check that the test project still turns off quick JIT for loops."
             );
             Assert.That(counted, Is.Zero, $"{what} allocated {counted} {Unit} over {calls:N0} calls.");
         }

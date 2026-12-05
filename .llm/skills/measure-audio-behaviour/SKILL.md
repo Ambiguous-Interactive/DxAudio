@@ -44,10 +44,12 @@ long allocated = GC.GetAllocatedBytesForCurrentThread() - before;
   `GC.Alloc` with a `ProfilerRecorder` (`SumAllSamplesInFrame | CollectOnlyOnCurrentThread`) around the synchronous
   loop; on .NET it counts allocated bytes. Zero means no allocation on both. Never read
   `GC.GetAllocatedBytesForCurrentThread` in a shared test, and never compile an allocation check out of Unity.
-- On .NET, `AssertNoAllocations` also fails a window in which the JIT compiled code on the calling thread. The runtime
-  grows shared tables, such as its cast cache, on the thread that compiles, so that window can count kilobytes that the
-  action never allocated (#277). The .NET test project turns off quick JIT for loops, so on-stack replacement never
-  compiles inside a window. `StructKeyAllocationTests` checks that the counter sees a compile.
+- On .NET, `AssertNoAllocations` also fails a window in which the JIT compiled code on the calling thread (#277).
+  Compiling adds entries to shared runtime tables such as the cast cache, and the thread whose entry fills a table
+  allocates its larger copy, so that window can count kilobytes that the action never allocated. The .NET test project
+  turns off quick JIT for loops, so on-stack replacement never compiles inside a window. Its `DxAudio.runsettings` turns
+  off stack allocation, which would let that fully optimized code hide an allocation that Mono and IL2CPP make, so run
+  tests through the project, not the built DLL. `StructKeyAllocationTests` holds a control for each of these.
 - Plant a known allocation as a positive control: `StructKeyAllocationTests` checks one-call and many-call windows, and
   `AllocationTests.TheProfilerSeesASingleTransientAllocation` checks one transient allocation in Unity.
 - Warm the subject and the delegate before recording. Use at least eight calls. Warm the path that the measured calls

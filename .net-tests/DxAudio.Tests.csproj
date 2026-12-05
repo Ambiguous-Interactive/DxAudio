@@ -12,8 +12,10 @@
     <!--
       Compile methods with loops fully on their first call. Otherwise the JIT replaces a hot loop's code while it runs
       (on-stack replacement), on the test thread and inside an allocation window, which AllocationCounter refuses (#277).
+      Fully optimized code can keep a new object on the stack, so DxAudio.runsettings turns that off for the test host.
     -->
     <TieredCompilationQuickJitForLoops>false</TieredCompilationQuickJitForLoops>
+    <RunSettingsFilePath>$(MSBuildThisFileDirectory)DxAudio.runsettings</RunSettingsFilePath>
   </PropertyGroup>
   <ItemGroup>
     <Compile Include="../Runtime/Core/**/*.cs" />
