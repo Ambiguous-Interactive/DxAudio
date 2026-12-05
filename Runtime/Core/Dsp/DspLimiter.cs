@@ -29,8 +29,8 @@ namespace WallstopStudios.DxAudio
         /// <remarks>
         /// A shorter delay leaves a shorter gain ramp, which costs level. The ramp is 10 samples shorter than the delay,
         /// and a ramp of <c>n</c> samples turns a limited peak down by up to a factor of 1 + 3.2 / <c>n</c> more than
-        /// the ceiling needs: about 0.7 dB at 48 samples of delay and 0.12 dB at the 5 ms default, however hard the
-        /// limiter works up to about 120 dB of reduction.
+        /// the ceiling needs: about 0.7 dB at 48 samples of delay and 0.12 dB at 240 (5 ms at 48 kHz), however hard
+        /// the limiter works up to about 120 dB of reduction.
         /// </remarks>
         public const int MinimumTruePeakLatencySamples = 48;
 

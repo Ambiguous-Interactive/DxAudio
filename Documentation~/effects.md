@@ -75,7 +75,7 @@ loud sample leaves.
 ### True-peak mode
 
 Without **True Peak**, the ceiling applies to samples, in dBFS. A true-peak meter can still read a peak between two
-samples above it: 3 dB above for a sine at a quarter of the sample rate, and more for some sounds.
+samples above it: up to 3 dB above for a sine at a quarter of the sample rate, and more for some sounds.
 
 With **True Peak**, the ceiling is in dBTP. The limiter reads the signal at four times the sample rate, as an ITU-R
 BS.1770 meter does, and the output's true peak stays at or under the ceiling for any finite signal.
@@ -83,9 +83,9 @@ BS.1770 meter does, and the output's true peak stays at or under the ceiling for
 - The delay is at least 48 samples (1 ms at 48 kHz). The limiter raises a shorter lookahead to that, and
   `LatencySamples` reports the delay it uses.
 - The mode turns a limited signal down a little more than the ceiling needs, so that a moving gain cannot push a peak
-  over it. The extra depends on the lookahead, not on how hard the limiter works: about 0.12 dB at the 5 ms default,
-  0.06 dB at 10 ms and 0.7 dB at 1 ms. A signal more than about 120 dB over the ceiling is turned down further, and one
-  more than 180 dB over is silenced.
+  over it. The extra depends on the lookahead, not on how hard the limiter works: at 48 kHz, about 0.12 dB at the 5 ms
+  default, 0.06 dB at 10 ms and 0.7 dB at 1 ms. A signal more than about 120 dB over the ceiling is turned down
+  further, and one more than 180 dB over is silenced.
 - It uses more than 10 times the CPU of sample-peak mode. Put it on an Audio Mix Bus, not on every voice.
 - `TryReadTruePeak` reads the loudest true peak, in dBTP, that left the limiter since the last read, for a meter or a
   test. Sample-peak mode does not measure it.

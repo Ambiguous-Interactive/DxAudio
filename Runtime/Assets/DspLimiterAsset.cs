@@ -40,12 +40,13 @@ namespace WallstopStudios.DxAudio
         private bool _truePeak;
 
         /// <summary>Builds a limiter asset in code, for tests and for games that author audio at runtime.</summary>
-        public static DspLimiterAsset Create(
-            float ceilingDecibels = DspLimiter.DefaultCeilingDecibels,
-            float lookaheadSeconds = 0.005f,
-            float releaseSeconds = 0.05f,
-            bool truePeak = false
-        )
+        public static DspLimiterAsset Create(float ceilingDecibels = DspLimiter.DefaultCeilingDecibels, float lookaheadSeconds = 0.005f, float releaseSeconds = 0.05f)
+        {
+            return Create(ceilingDecibels, lookaheadSeconds, releaseSeconds, false);
+        }
+
+        /// <summary>Builds a limiter asset in code; <paramref name="truePeak"/> holds the peaks between samples under the ceiling too.</summary>
+        public static DspLimiterAsset Create(float ceilingDecibels, float lookaheadSeconds, float releaseSeconds, bool truePeak)
         {
             DspLimiterAsset asset = CreateInstance<DspLimiterAsset>();
             asset._ceilingDecibels = Mathf.Clamp(ceilingDecibels, -48f, 0f);

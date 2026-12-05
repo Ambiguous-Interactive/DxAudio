@@ -17,8 +17,8 @@ namespace WallstopStudios.DxAudio.Tests.Editor
 
         /*
             Found by a hill-climb on the meter's reading after a ceiling drops from full scale to -20 dB. In flight
-            when it drops, these samples are turned down one by one, which reads 1.2 dB over the new ceiling at the
-            minimum delay until the meter's window has passed them.
+            when it drops, these samples are turned down one by one and read over the new ceiling until the meter's
+            window has passed them.
         */
         private static readonly float[] InFlightPattern =
         {
@@ -131,25 +131,51 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             {
                 for (int frame = firstFrame; frame < endFrame; ++frame)
                 {
-                    peak = Math.Max(peak, Math.Abs(samples[(frame * channels) + channel]));
-                    double zero = 0.0;
-                    double one = 0.0;
-                    double two = 0.0;
-                    double three = 0.0;
-                    for (int tap = 0; tap < 12 && tap <= frame; ++tap)
-                    {
-                        double sample = samples[((frame - tap) * channels) + channel];
-                        zero += PhaseZero[tap] * sample;
-                        one += PhaseOne[tap] * sample;
-                        two += PhaseOne[11 - tap] * sample;
-                        three += PhaseZero[11 - tap] * sample;
-                    }
-
-                    peak = Math.Max(peak, Math.Max(Math.Max(Math.Abs(zero), Math.Abs(one)), Math.Max(Math.Abs(two), Math.Abs(three))));
+                    peak = Math.Max(peak, ReferenceFramePeak(samples, channels, channel, frame));
                 }
             }
 
             return peak;
+        }
+
+        // One channel's sample at a frame, and the four points the meter finds there.
+        private static double ReferenceFramePeak(float[] samples, int channels, int channel, int frame)
+        {
+            double zero = 0.0;
+            double one = 0.0;
+            double two = 0.0;
+            double three = 0.0;
+            for (int tap = 0; tap < 12 && tap <= frame; ++tap)
+            {
+                double sample = samples[((frame - tap) * channels) + channel];
+                zero += PhaseZero[tap] * sample;
+                one += PhaseOne[tap] * sample;
+                two += PhaseOne[11 - tap] * sample;
+                three += PhaseZero[11 - tap] * sample;
+            }
+
+            double points = Math.Max(Math.Max(Math.Abs(zero), Math.Abs(one)), Math.Max(Math.Abs(two), Math.Abs(three)));
+            return Math.Max(Math.Abs(samples[(frame * channels) + channel]), points);
+        }
+
+        /*
+            How far a gain that changes by s a sample can lift a mono frame's points: s times this sum. A sample's
+            weight is the largest, over the phases, of its coefficient's size times its distance from the phase's
+            centre: sample 6 for phases 0 and 1, sample 5 for phases 2 and 3.
+        */
+        private static double ReferenceSpread(float[] samples, int frame)
+        {
+            double spread = 0.0;
+            for (int tap = 0; tap < 12 && tap <= frame; ++tap)
+            {
+                double nearSix = Math.Abs(tap - 6);
+                double nearFive = Math.Abs(tap - 5);
+                double early = Math.Max(Math.Abs(PhaseZero[tap]), Math.Abs(PhaseOne[tap])) * nearSix;
+                double late = Math.Max(Math.Abs(PhaseOne[11 - tap]), Math.Abs(PhaseZero[11 - tap])) * nearFive;
+                spread += Math.Max(early, late) * Math.Abs(samples[frame - tap]);
+            }
+
+            return spread;
         }
 
         private static double ReferenceTruePeak(float[] samples, int channels)
@@ -371,20 +397,20 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             float[] output = Render(limiter, source, 1, BlockFrames);
 
             int delay = limiter.LatencySamples;
-            float slope = 1f / (delay - (TruePeakFilter.Taps - 2));
-            TruePeakFilter detector = new(1);
+            // The ramp is the delay less 10 samples, as MinimumTruePeakLatencySamples documents.
+            double slope = 1.0 / (delay - 10);
             int checkedSamples = 0;
             int violations = 0;
             string first = string.Empty;
             for (int frame = 0, length = source.Length; frame < length; ++frame)
             {
-                float lifted = detector.ObserveFrame(source, frame, 1, out float spread) + (spread * slope);
+                double lifted = ReferenceFramePeak(source, 1, 0, frame) + (ReferenceSpread(source, frame) * slope);
                 if (lifted <= ceiling)
                 {
                     continue;
                 }
 
-                float needed = ceiling / lifted;
+                double needed = ceiling / lifted;
                 for (int sample = Math.Max(0, frame - TruePeakFilter.Taps + 1); sample <= frame; ++sample)
                 {
                     int leaves = sample + delay;
@@ -412,13 +438,13 @@ namespace WallstopStudios.DxAudio.Tests.Editor
         }
 
         // The ramp is the delay less 10 samples, and costs up to a factor of 1 + 3.2 / ramp: 0.70, 0.12 and 0.06 dB.
-        [TestCase(1f, 0f, 0.75)]
-        [TestCase(1f, 0.005f, 0.15)]
-        [TestCase(6f, 0.005f, 0.15)]
-        [TestCase(12f, 0.005f, 0.15)]
-        [TestCase(20f, 0.005f, 0.15)]
-        [TestCase(120f, 0.005f, 0.15)]
-        [TestCase(20f, 0.01f, 0.07)]
+        [TestCase(1f, 0f, 0.71)]
+        [TestCase(1f, 0.005f, 0.13)]
+        [TestCase(6f, 0.005f, 0.13)]
+        [TestCase(12f, 0.005f, 0.13)]
+        [TestCase(20f, 0.005f, 0.13)]
+        [TestCase(120f, 0.005f, 0.13)]
+        [TestCase(20f, 0.01f, 0.065)]
         public void TrueModeCostsTheSameLevelHoweverHardItLimits(float decibelsOver, float lookaheadSeconds, double mostCost)
         {
             float ceiling = AudioMath.DecibelsToLinear(-1f);
@@ -636,9 +662,13 @@ namespace WallstopStudios.DxAudio.Tests.Editor
         {
             const float lowered = 0.1f;
             const int loweredAt = 4 * BlockFrames;
-            float[] output = new float[loweredAt * 2];
+            const int resumesAt = loweredAt + (2 * BlockFrames);
+            float[] output = new float[loweredAt * 3];
             int patternLength = InFlightPattern.Length;
             Array.Copy(InFlightPattern, 0, output, loweredAt - patternLength, patternLength);
+
+            // After a gap longer than the delay, the signal plays on with peaks between its samples for the new ceiling.
+            Array.Copy(Signal("rising bursts"), 0, output, resumesAt, output.Length - resumesAt);
             DspLimiter limiter = new()
             {
                 TruePeak = true,
@@ -666,11 +696,9 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             // From here on, every sample the meter reads left after being measured against the lowered ceiling.
             int settled = loweredAt + limiter.LatencySamples + TruePeakFilter.Taps - 1;
             Assert.That(samplePeak, Is.LessThanOrEqualTo(lowered * (1f + RoundingAllowance)), "samples hold the lowered ceiling at once");
-            Assert.That(
-                ReferenceTruePeak(output, 1, settled, output.Length),
-                Is.LessThanOrEqualTo(lowered * (1.0 + RoundingAllowance)),
-                "true peaks hold it after the lookahead and the meter's window"
-            );
+            double settledPeak = ReferenceTruePeak(output, 1, settled, output.Length);
+            Assert.That(settledPeak, Is.LessThanOrEqualTo(lowered * (1.0 + RoundingAllowance)), "true peaks hold it after the lookahead and the meter's window");
+            Assert.That(settledPeak, Is.GreaterThan(lowered * 0.5), "the signal is turned down to the new ceiling, not off");
         }
     }
 }

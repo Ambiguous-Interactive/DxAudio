@@ -175,7 +175,7 @@ namespace WallstopStudios.DxAudio.Tests.Editor
         public void ATruePeakLimiterAssetHoldsTheMasterTruePeakUnderItsCeiling()
         {
             using MadeObjects made = new();
-            DspLimiterAsset limiter = made.Track(DspLimiterAsset.Create(ceilingDecibels: -6f, truePeak: true));
+            DspLimiterAsset limiter = made.Track(DspLimiterAsset.Create(-6f, 0.005f, 0.05f, truePeak: true));
             Assert.That(limiter.Describe(), Does.Contain("dBTP"));
             AudioMixBus bus = Bus(made, Chain(made, limiter));
             StereoPeakTap tap = AttachSyntheticTap(bus);
