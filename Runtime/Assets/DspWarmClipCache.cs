@@ -16,7 +16,7 @@ namespace WallstopStudios.DxAudio
 
         private const int MaximumFailedEntries = 256;
 
-        private static readonly Action<AudioClip> DestroyClipAction = DestroyClip;
+        private static readonly Action<AudioClip> DestroyClipAction = DspClipSink.DestroyClip;
 
 #if UNITY_EDITOR
         private static readonly HashSet<DspGraphAsset> ContentVersionVisited = new();
@@ -154,23 +154,6 @@ namespace WallstopStudios.DxAudio
         }
 #endif
 
-        private static void DestroyClip(AudioClip clip)
-        {
-            if (clip == null)
-            {
-                return;
-            }
-
-            if (Application.isPlaying)
-            {
-                UnityEngine.Object.Destroy(clip);
-            }
-            else
-            {
-                UnityEngine.Object.DestroyImmediate(clip);
-            }
-        }
-
         /// <summary>Updates <see cref="BudgetBytes"/> and evicts least-recently-used clips above the new budget.</summary>
         public void SetBudgetBytes(long budgetBytes)
         {
@@ -286,7 +269,7 @@ namespace WallstopStudios.DxAudio
             RecipeKey storedKey = RecipeKey.CreateStored(recipe);
             if (!_cache.TryPut(in storedKey, rendered, estimatedBytes, _onEvict))
             {
-                DestroyClip(rendered);
+                DspClipSink.DestroyClip(rendered);
                 const string CacheRejectedError = "Warm clip cache rejected the rendered clip.";
                 RecordFailure(recipe, CacheRejectedError);
                 clip = null;
@@ -323,7 +306,7 @@ namespace WallstopStudios.DxAudio
                 }
 
                 RemoveRetiredAtSwapBack(index);
-                DestroyClip(retired);
+                DspClipSink.DestroyClip(retired);
             }
         }
 
@@ -350,7 +333,7 @@ namespace WallstopStudios.DxAudio
             _cache.Clear(DestroyClipAction);
             foreach (AudioClip retired in _retiredClips)
             {
-                DestroyClip(retired);
+                DspClipSink.DestroyClip(retired);
             }
 
             _retiredClips.Clear();
@@ -375,7 +358,7 @@ namespace WallstopStudios.DxAudio
                 return;
             }
 
-            DestroyClip(clip);
+            DspClipSink.DestroyClip(clip);
         }
 
         private void RemoveRetiredAtSwapBack(int index)

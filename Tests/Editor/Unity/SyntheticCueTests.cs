@@ -37,6 +37,15 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             return made.Track(AudioClip.Create("test clip", 400, 1, 8_000, stream: false));
         }
 
+        private static IEnumerable<TestCaseData> ClipStreamCases()
+        {
+            // TryRender writes the clip in chunks of DspClipSink.ClipChunkFrames: less than one, exactly two, and two plus a tail.
+            yield return new TestCaseData(DspClipSink.ClipChunkFrames / 2, 1, 0f).SetName("ClipStream.BelowOneChunk");
+            yield return new TestCaseData(2 * DspClipSink.ClipChunkFrames, 1, 0f).SetName("ClipStream.TwoWholeChunks");
+            yield return new TestCaseData((2 * DspClipSink.ClipChunkFrames) + 1_000, 1, 0f).SetName("ClipStream.ChunksAndTail");
+            yield return new TestCaseData((2 * DspClipSink.ClipChunkFrames) + 1_000, 2, -6f).SetName("ClipStream.StereoTailAttenuated");
+        }
+
         [Test]
         public void SourceAssetsBuildConfiguredSourcesAndDescribeTheirSettings()
         {
@@ -165,6 +174,42 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             Assert.That(clip.samples, Is.EqualTo(1_600));
             Assert.That(clip.channels, Is.EqualTo(1));
             Assert.That(clip.frequency, Is.EqualTo(16_000));
+        }
+
+        [TestCaseSource(nameof(ClipStreamCases))]
+        public void ClipSinkStreamsTheSameSamplesIntoTheClipAsTryRenderPcm(int frames, int channels, float attenuationDecibels)
+        {
+            const int SampleRate = 16_000;
+            using MadeObjects made = new();
+            DspNoiseAsset noise = made.Track(DspNoiseAsset.Create(DspNoiseColor.Pink, 0.5f));
+            DspGraphAsset graph = made.Track(
+                DspGraphAsset.CreateSourceGraph(new[] { DspGraphNode.ForSource("noise", noise), new DspGraphNode("out", null) }, new[] { new DspGraphEdge("noise", "out") }, "out")
+            );
+            SfxRenderRecipe recipe = new(
+                graph,
+                seed: 31UL,
+                lengthSeconds: (float)frames / SampleRate,
+                knobs: null,
+                attenuationDecibels: attenuationDecibels,
+                sampleRate: SampleRate,
+                channels: channels
+            );
+
+            Assert.That(DspClipSink.TryRenderPcm(recipe, out float[] pcm, out int renderedFrames, out _, out _, out string pcmError), Is.True, pcmError);
+            Assert.That(DspClipSink.TryRender(recipe, out AudioClip clip, out string clipError), Is.True, clipError);
+            made.Track(clip);
+
+            Assert.That(renderedFrames, Is.EqualTo(frames));
+            Assert.That(
+                0.01f < AudioMeasure.MeasureLevel(pcm, pcm.Length - (1_000 * channels), 1_000 * channels, channels).Peak,
+                Is.True,
+                "the tail must be loud enough to show a bad write"
+            );
+            // A lost, short, or wrapped chunk moves samples by about 0.1. The tolerance only allows for how Unity stores clip samples.
+            float[] clipSamples = new float[pcm.Length];
+            Assert.That(clip.samples, Is.EqualTo(frames));
+            Assert.That(clip.GetData(clipSamples, 0), Is.True);
+            Assert.That(clipSamples, Is.EqualTo(pcm).Within(1e-4f));
         }
 
         [Test]

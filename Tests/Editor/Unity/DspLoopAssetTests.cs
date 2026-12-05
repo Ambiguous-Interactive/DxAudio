@@ -2,6 +2,7 @@ namespace WallstopStudios.DxAudio.Tests.Editor
 {
     using System.Collections.Generic;
     using NUnit.Framework;
+    using UnityEngine;
 
     public sealed class DspLoopAssetTests
     {
@@ -79,6 +80,13 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             Assert.That(0.01f < fullLevel.Rms, Is.True);
             Assert.That(AudioMeasure.TryMeasureLoopSeam(pcm, out AudioLoopSeam seam, 1), Is.True);
             Assert.That(seam.SeamStep <= seam.Percentile99Step, Is.True);
+
+            // The clip path skips the same warm-up loop and streams the same samples in chunks.
+            Assert.That(DspClipSink.TryRender(recipe, out AudioClip clip, out string clipError), Is.True, clipError);
+            made.Track(clip);
+            float[] clipSamples = new float[pcm.Length];
+            Assert.That(clip.GetData(clipSamples, 0), Is.True);
+            Assert.That(clipSamples, Is.EqualTo(pcm).Within(1e-4f));
         }
 
         [Test]
