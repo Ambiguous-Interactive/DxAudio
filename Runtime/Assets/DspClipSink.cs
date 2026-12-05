@@ -11,6 +11,9 @@ namespace WallstopStudios.DxAudio
         /// <summary>Internal block size used by <see cref="DspRenderer"/> while rendering clips.</summary>
         public const int RenderBlockFrames = 256;
 
+        /// <summary>Most frames <see cref="TryRender"/> passes to one <see cref="AudioClip.SetData(float[], int)"/> call: 16 render blocks.</summary>
+        internal const int ClipChunkFrames = 16 * RenderBlockFrames;
+
         /// <summary>Validates <paramref name="recipe"/> against its graph and parameter bindings without allocating a clip.</summary>
         public static bool TryValidate(SfxRenderRecipe recipe, out string error)
         {
@@ -48,67 +51,15 @@ namespace WallstopStudios.DxAudio
                 return false;
             }
 
-            if (0L < warmupFrames)
-            {
-                float[] discard = new float[RenderBlockFrames * channelCount];
-                long skipped = 0L;
-                while (!renderer.IsComplete && skipped < warmupFrames)
-                {
-                    long remainingWarmup = warmupFrames - skipped;
-                    int step = remainingWarmup < RenderBlockFrames ? (int)remainingWarmup : RenderBlockFrames;
-                    int wrote = renderer.Render(step, discard, 0);
-                    if (wrote <= 0)
-                    {
-                        samples = null;
-                        frameCount = 0;
-                        channels = 0;
-                        sampleRate = 0;
-                        error = "DSP renderer stalled during loop warm-up pass.";
-                        return false;
-                    }
-
-                    skipped += wrote;
-                }
-            }
-
             float[] pcm = new float[(int)totalSamples];
-            int renderedFrames = 0;
-            while (!renderer.IsComplete && renderedFrames < frames)
-            {
-                int remaining = frames - renderedFrames;
-                int wrote = renderer.Render(remaining, pcm, renderedFrames * channelCount);
-                if (wrote <= 0)
-                {
-                    samples = null;
-                    frameCount = 0;
-                    channels = 0;
-                    sampleRate = 0;
-                    error = "DSP renderer stalled before finishing the clip.";
-                    return false;
-                }
-
-                renderedFrames += wrote;
-            }
-
-            if (renderedFrames != frames)
+            if (!DspRenderStream.TryFill(renderer, warmupFrames, GainOf(recipe), pcm, out string renderError))
             {
                 samples = null;
                 frameCount = 0;
                 channels = 0;
                 sampleRate = 0;
-                error = $"DSP renderer wrote {renderedFrames} of {frames} frames.";
+                error = renderError;
                 return false;
-            }
-
-            float attenuation = recipe.AttenuationDecibels;
-            if (attenuation < 0f)
-            {
-                float gain = AudioMath.DecibelsToLinear(attenuation);
-                int pcmLength = pcm.Length;
-                for (int index = 0; index < pcmLength; ++index)
-                {
-                    pcm[index] *= gain;
-                }
             }
 
             samples = pcm;
@@ -119,17 +70,22 @@ namespace WallstopStudios.DxAudio
             return true;
         }
 
-        /// <summary>Renders <paramref name="recipe"/> into a non-streaming Unity <see cref="AudioClip"/> via <see cref="AudioClip.Create(string, int, int, int, bool)"/> and <see cref="AudioClip.SetData(float[], int)"/>.</summary>
+        /// <summary>
+        /// Renders <paramref name="recipe"/> into a non-streaming Unity <see cref="AudioClip"/> via
+        /// <see cref="AudioClip.Create(string, int, int, int, bool)"/> and <see cref="AudioClip.SetData(float[], int)"/>. It
+        /// writes the clip through one chunk of at most <see cref="ClipChunkFrames"/> frames, so its scratch memory does not
+        /// grow with the clip. A WebGL player ignores the offset, so there the chunk is the whole clip and one write fills it.
+        /// </summary>
         public static bool TryRender(SfxRenderRecipe recipe, out AudioClip clip, out string error)
         {
-            if (!TryRenderPcm(recipe, out float[] pcm, out int frames, out int channels, out int sampleRate, out string renderError))
+            if (!TryPrepareRenderer(recipe, out DspRenderer renderer, out int frames, out long warmupFrames, out int channels, out int sampleRate, out string prepareError))
             {
                 clip = null;
-                error = renderError;
+                error = prepareError;
                 return false;
             }
 
-            string graphName = recipe.Graph != null ? recipe.Graph.name : string.Empty;
+            string graphName = recipe.Graph.name;
             string clipName = string.IsNullOrWhiteSpace(graphName) ? "DxAudio Synthetic Clip" : $"DxAudio Synthetic ({graphName})";
             AudioClip created = AudioClip.Create(clipName, frames, channels, sampleRate, stream: false);
             if (created == null)
@@ -140,25 +96,26 @@ namespace WallstopStudios.DxAudio
             }
 
             created.hideFlags = HideFlags.DontSave;
-            if (!created.SetData(pcm, 0))
+            int chunkLimit = DxAudioAudioCapabilities.SupportsClipWriteOffsets ? ClipChunkFrames : frames;
+            int chunkFrames = frames < chunkLimit ? frames : chunkLimit;
+            ClipWriter writer = new(created);
+            if (!DspRenderStream.TryStream(renderer, warmupFrames, frames, GainOf(recipe), new float[chunkFrames * channels], ref writer, out string renderError))
             {
-                if (Application.isPlaying)
-                {
-                    UnityEngine.Object.Destroy(created);
-                }
-                else
-                {
-                    UnityEngine.Object.DestroyImmediate(created);
-                }
-
+                UnityObjectLifetime.SmartDestroy(created);
                 clip = null;
-                error = "AudioClip.SetData failed while populating the rendered clip.";
+                error = renderError;
                 return false;
             }
 
             clip = created;
             error = string.Empty;
             return true;
+        }
+
+        private static float GainOf(SfxRenderRecipe recipe)
+        {
+            float attenuation = recipe.AttenuationDecibels;
+            return attenuation < 0f ? AudioMath.DecibelsToLinear(attenuation) : 1f;
         }
 
         private static bool TryPrepareRenderer(
@@ -415,6 +372,38 @@ namespace WallstopStudios.DxAudio
             sampleRate = rate;
             error = string.Empty;
             return true;
+        }
+
+        /// <summary>
+        /// Writes each chunk into the clip, refusing a missing or destroyed one. <see cref="AudioClip.SetData(float[], int)"/> takes its
+        /// offset in frames.
+        /// </summary>
+        internal readonly struct ClipWriter : IDspFrameSink
+        {
+            private readonly AudioClip _clip;
+
+            internal ClipWriter(AudioClip clip)
+            {
+                _clip = clip;
+            }
+
+            public bool TryWrite(float[] samples, int startFrame, out string error)
+            {
+                if (_clip == null)
+                {
+                    error = "The rendered clip is missing or was destroyed before it was filled.";
+                    return false;
+                }
+
+                if (!_clip.SetData(samples, startFrame))
+                {
+                    error = "AudioClip.SetData failed while populating the rendered clip.";
+                    return false;
+                }
+
+                error = string.Empty;
+                return true;
+            }
         }
     }
 }

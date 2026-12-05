@@ -10,6 +10,10 @@ All notable changes to this package are documented here. The format follows
 
 - Add a true-peak mode to the limiter (`DspLimiter.TruePeak` and **True Peak** on the limiter asset) that holds the 4x oversampled ITU-R BS.1770 true peak under a dBTP ceiling, and a `TryReadTruePeak` readout ([#202](https://github.com/Ambiguous-Interactive/DxAudio/issues/202)).
 
+### Changed
+
+- Render synthetic clips into the `AudioClip` through one chunk of at most 4,096 frames outside Web players, so a warm clip cache miss no longer allocates a managed copy of the whole clip ([#227](https://github.com/Ambiguous-Interactive/DxAudio/issues/227)).
+
 ## [0.5.0] - 2026-12-04
 
 ### Added

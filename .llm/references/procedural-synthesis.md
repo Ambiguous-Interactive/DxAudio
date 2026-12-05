@@ -25,8 +25,11 @@ clips are unsupported, non-streaming `AudioClip.Create` with `SetData` is partia
 `PlayScheduled` is supported. Mixer support on Web is volume only. Verified against Unity
 documentation; the first two sinks are therefore the only paths that run everywhere today, with one
 documented Web caveat: the 2021.3 manual describes `AudioClip.SetData` only for Decompress-on-Load
-clips, so whether a runtime-created clip can be populated on Web is verified by the Web CI lane before
-step R5 relies on it, and the capability report turns any gap into a validator problem. Sources:
+clips, and the 2020.3 manual says Web only replaces a clip's contents and ignores the offset. So
+`DspClipSink.TryRender` streams a clip in chunks of at most 4,096 frames elsewhere but fills it with one
+whole-clip write on a WebGL player (`DxAudioAudioCapabilities.SupportsClipWriteOffsets`, #227). The WebGL
+drive checks that the synthetic clip Web plays has the length and RMS of the player's own render within 1%,
+on 6000.5.2f1 only; the capability report turns any other gap into a validator problem. Sources:
 [OnAudioFilterRead](https://docs.unity3d.com/2021.3/Documentation/ScriptReference/MonoBehaviour.OnAudioFilterRead.html),
 [AudioClip.Create](https://docs.unity3d.com/2021.3/Documentation/ScriptReference/AudioClip.Create.html),
 [AudioClip.SetData](https://docs.unity3d.com/2021.3/Documentation/ScriptReference/AudioClip.SetData.html), and

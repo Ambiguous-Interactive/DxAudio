@@ -63,6 +63,13 @@
                 warmClips: 0,
                 started: 0,
                 peakRms: 0.0,
+                // The loudest clip buffer the synthetic phase started, apart
+                // from mixed script-processor output, and what the player
+                // rendered for it.
+                clipRms: 0.0,
+                clipSeconds: 0.0,
+                expectedRms: null,
+                expectedSeconds: null,
             };
             return report.synthetic;
         }
@@ -325,6 +332,10 @@
                     if (rms > synthEntry.peakRms) {
                         synthEntry.peakRms = rms;
                     }
+                    if (rms > synthEntry.clipRms) {
+                        synthEntry.clipRms = rms;
+                        synthEntry.clipSeconds = duration;
+                    }
                 }
                 if (phase === "live") {
                     if (liveContext === null && context) {
@@ -463,6 +474,12 @@
                         }
                         if (typeof parsed.warmClips === "number") {
                             synthSummary.warmClips = parsed.warmClips;
+                        }
+                        if (typeof parsed.expectedRms === "number") {
+                            synthSummary.expectedRms = parsed.expectedRms;
+                        }
+                        if (typeof parsed.expectedSeconds === "number") {
+                            synthSummary.expectedSeconds = parsed.expectedSeconds;
                         }
                     } else if (parsed && parsed.event === "live-param-change") {
                         var liveTarget = ensureLiveReport();

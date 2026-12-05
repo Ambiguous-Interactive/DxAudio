@@ -9,6 +9,7 @@ namespace WallstopStudios.DxAudio.Tests.Editor
     using UnityEngine.UIElements;
     using WallstopStudios.DxAudio.Editor;
     using static WallstopStudios.DxAudio.Editor.DxAudioValidation;
+    using Stopwatch = System.Diagnostics.Stopwatch;
 
     /// <summary>Covers R5 source assets, source-rooted graph assets, clip sink, warm cache, synthetic cues, and Web capability diagnostics.</summary>
     public sealed class SyntheticCueTests
@@ -35,6 +36,60 @@ namespace WallstopStudios.DxAudio.Tests.Editor
         private static AudioClip Clip(MadeObjects made)
         {
             return made.Track(AudioClip.Create("test clip", 400, 1, 8_000, stream: false));
+        }
+
+        private static DspGraphAsset CreateNoiseGraph(MadeObjects made)
+        {
+            DspNoiseAsset noise = made.Track(DspNoiseAsset.Create(DspNoiseColor.Pink, 0.5f));
+            return made.Track(
+                DspGraphAsset.CreateSourceGraph(new[] { DspGraphNode.ForSource("noise", noise), new DspGraphNode("out", null) }, new[] { new DspGraphEdge("noise", "out") }, "out")
+            );
+        }
+
+        /// <summary>
+        /// Managed heap growth across <paramref name="action"/>, counting garbage it leaves uncollected. A collection inside can only
+        /// lower the reading; <paramref name="collections"/> reports how many completed there, for a failure to explain itself.
+        /// </summary>
+        private static long HeapGrowth(Action action, out int collections)
+        {
+            GC.Collect();
+            GC.WaitForPendingFinalizers();
+            GC.Collect();
+            int collectionsBefore = GC.CollectionCount(0);
+            long before = GC.GetTotalMemory(false);
+            action();
+            long growth = GC.GetTotalMemory(false) - before;
+            collections = GC.CollectionCount(0) - collectionsBefore;
+            return growth;
+        }
+
+        /// <summary>
+        /// What <see cref="DspClipSink.TryRender"/> did before #227: render a managed copy of the whole clip, write it once, drop it.
+        /// Nothing allocates after the copy dies.
+        /// </summary>
+        private static bool TryRenderThroughOneWholeCopy(SfxRenderRecipe recipe, out AudioClip clip, out string error)
+        {
+            if (!DspClipSink.TryRenderPcm(recipe, out float[] pcm, out int frames, out int channels, out int rate, out string renderError))
+            {
+                clip = null;
+                error = renderError;
+                return false;
+            }
+
+            AudioClip created = AudioClip.Create("whole copy", frames, channels, rate, stream: false);
+            bool written = created.SetData(pcm, 0);
+            clip = created;
+            error = written ? string.Empty : "AudioClip.SetData refused the whole copy.";
+            return written;
+        }
+
+        private static IEnumerable<TestCaseData> ClipStreamCases()
+        {
+            // TryRender writes the clip in chunks of DspClipSink.ClipChunkFrames: less than one, exactly two, and two plus a tail.
+            yield return new TestCaseData(DspClipSink.ClipChunkFrames / 2, 1, 0f).SetName("ClipStream.BelowOneChunk");
+            yield return new TestCaseData(2 * DspClipSink.ClipChunkFrames, 1, 0f).SetName("ClipStream.TwoWholeChunks");
+            yield return new TestCaseData((2 * DspClipSink.ClipChunkFrames) + 1_000, 1, 0f).SetName("ClipStream.ChunksAndTail");
+            yield return new TestCaseData((2 * DspClipSink.ClipChunkFrames) + 1_000, 2, -6f).SetName("ClipStream.StereoTailAttenuated");
         }
 
         [Test]
@@ -165,6 +220,142 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             Assert.That(clip.samples, Is.EqualTo(1_600));
             Assert.That(clip.channels, Is.EqualTo(1));
             Assert.That(clip.frequency, Is.EqualTo(16_000));
+        }
+
+        [TestCaseSource(nameof(ClipStreamCases))]
+        public void ClipSinkStreamsTheSameSamplesIntoTheClipAsTryRenderPcm(int frames, int channels, float attenuationDecibels)
+        {
+            const int SampleRate = 16_000;
+            using MadeObjects made = new();
+            DspGraphAsset graph = CreateNoiseGraph(made);
+            SfxRenderRecipe recipe = new(
+                graph,
+                seed: 31UL,
+                lengthSeconds: (float)frames / SampleRate,
+                knobs: null,
+                attenuationDecibels: attenuationDecibels,
+                sampleRate: SampleRate,
+                channels: channels
+            );
+
+            Assert.That(DspClipSink.TryRenderPcm(recipe, out float[] pcm, out int renderedFrames, out _, out _, out string pcmError), Is.True, pcmError);
+            Assert.That(DspClipSink.TryRender(recipe, out AudioClip clip, out string clipError), Is.True, clipError);
+            made.Track(clip);
+
+            Assert.That(renderedFrames, Is.EqualTo(frames));
+            Assert.That(
+                0.01f < AudioMeasure.MeasureLevel(pcm, pcm.Length - (1_000 * channels), 1_000 * channels, channels).Peak,
+                Is.True,
+                "the tail must be loud enough to show a bad write"
+            );
+            // A lost, short, or wrapped chunk moves samples by about 0.1. The tolerance only allows for how Unity stores clip samples.
+            float[] clipSamples = new float[pcm.Length];
+            Assert.That(clip.samples, Is.EqualTo(frames));
+            Assert.That(clip.GetData(clipSamples, 0), Is.True);
+            Assert.That(clipSamples, Is.EqualTo(pcm).Within(1e-4f));
+        }
+
+        [Test]
+        public void ClipSinkStreamingCostsAboutAsMuchAsOneWholeClipWrite()
+        {
+            /*
+                30 s of mono at 48 kHz streams as 352 chunks. If each SetData cost grew with the clip, streaming would cost 352
+                whole-clip copies (about 2 GB) against one; a fixed cost per call stays far inside the bound.
+            */
+            const int SampleRate = 48_000;
+            using MadeObjects made = new();
+            DspGraphAsset graph = CreateNoiseGraph(made);
+            SfxRenderRecipe recipe = new(graph, seed: 5UL, lengthSeconds: 30f, knobs: null, attenuationDecibels: 0f, sampleRate: SampleRate, channels: 1);
+            double streamedMilliseconds = double.MaxValue;
+            double wholeMilliseconds = double.MaxValue;
+            for (int round = 0; round < 3; ++round)
+            {
+                Stopwatch watch = Stopwatch.StartNew();
+                Assert.That(DspClipSink.TryRender(recipe, out AudioClip streamed, out string error), Is.True, error);
+                streamedMilliseconds = Math.Min(streamedMilliseconds, watch.Elapsed.TotalMilliseconds);
+                made.Track(streamed);
+
+                watch.Restart();
+                Assert.That(DspClipSink.TryRenderPcm(recipe, out float[] pcm, out int frames, out int channels, out int rate, out string pcmError), Is.True, pcmError);
+                AudioClip whole = made.Track(AudioClip.Create("whole clip", frames, channels, rate, stream: false));
+                Assert.That(whole.SetData(pcm, 0), Is.True);
+                wholeMilliseconds = Math.Min(wholeMilliseconds, watch.Elapsed.TotalMilliseconds);
+            }
+
+            TestContext.Out.WriteLine($"30 s mono clip, best of 3: streamed {streamedMilliseconds:0.0} ms, one whole write {wholeMilliseconds:0.0} ms");
+            Assert.That(
+                streamedMilliseconds <= (2d * wholeMilliseconds) + 50d,
+                Is.True,
+                $"streamed {streamedMilliseconds:0.0} ms against one whole write {wholeMilliseconds:0.0} ms"
+            );
+        }
+
+        [Test]
+        public void ClipSinkRenderLeavesNoManagedCopyOfTheWholeClip()
+        {
+            const int SampleRate = 48_000;
+            const long WholeClipBytes = 60L * SampleRate * sizeof(float);
+            using MadeObjects made = new();
+            SfxRenderRecipe recipe = new(CreateNoiseGraph(made), seed: 9UL, lengthSeconds: 60f, knobs: null, attenuationDecibels: 0f, sampleRate: SampleRate, channels: 1);
+
+            /*
+                Positive control: the probe must see the dead 11.5 MB copy that the old path left for the collector. Both actions only
+                store their results, so nothing on this thread allocates between a copy dying and the closing read, and Boehm
+                collects only when something allocates. The assertions run after both readings.
+            */
+            bool copied = false;
+            AudioClip copyClip = null;
+            string copyError = null;
+            long wholeCopy = HeapGrowth(
+                () =>
+                {
+                    copied = TryRenderThroughOneWholeCopy(recipe, out copyClip, out copyError);
+                },
+                out int copyCollections
+            );
+            if (copyClip != null)
+            {
+                made.Track(copyClip);
+            }
+
+            bool rendered = false;
+            AudioClip streamedClip = null;
+            string streamedError = null;
+            long streamed = HeapGrowth(
+                () =>
+                {
+                    rendered = DspClipSink.TryRender(recipe, out streamedClip, out streamedError);
+                },
+                out int streamedCollections
+            );
+            if (streamedClip != null)
+            {
+                made.Track(streamedClip);
+            }
+
+            TestContext.Out.WriteLine(
+                $"60 s mono clip, heap growth: whole copy {wholeCopy:N0} B ({copyCollections} collections inside), streamed {streamed:N0} B ({streamedCollections})"
+            );
+            Assert.That(copied, Is.True, copyError);
+            Assert.That(rendered, Is.True, streamedError);
+            Assert.That((WholeClipBytes * 2L / 3L) < wholeCopy, Is.True, $"the heap probe missed a whole-clip copy: {wholeCopy:N0} B, {copyCollections} collection(s) inside");
+            Assert.That(streamed < (WholeClipBytes / 6L), Is.True, $"TryRender grew the heap by {streamed:N0} B, {streamedCollections} collection(s) inside");
+        }
+
+        [Test]
+        public void ClipWriterRefusesAMissingOrDestroyedClip()
+        {
+            using MadeObjects made = new();
+            float[] samples = new float[8];
+            DspClipSink.ClipWriter missing = new(null);
+            Assert.That(missing.TryWrite(samples, 0, out string missingError), Is.False);
+            Assert.That(missingError, Does.Contain("missing or was destroyed"));
+
+            AudioClip clip = made.Track(AudioClip.Create("destroyed before fill", 8, 1, 48_000, stream: false));
+            DspClipSink.ClipWriter destroyed = new(clip);
+            UnityObjectLifetime.SmartDestroy(clip);
+            Assert.That(destroyed.TryWrite(samples, 0, out string destroyedError), Is.False);
+            Assert.That(destroyedError, Does.Contain("missing or was destroyed"));
         }
 
         [Test]

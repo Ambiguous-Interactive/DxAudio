@@ -215,6 +215,13 @@ namespace WallstopStudios.DxAudio.Tests.Editor
         }
 
         [Test]
+        public void ClipWritesHonourTheirOffsetOffWebPlayers()
+        {
+            // DspClipSink.TryRender writes the clip in chunks only where this holds; a WebGL player gets one whole-clip write.
+            Assert.That(DxAudioAudioCapabilities.SupportsClipWriteOffsets, Is.True);
+        }
+
+        [Test]
         public void CapabilitiesFormatNamesTheAssetAndRecommendsBaking()
         {
             string named = DxAudioAudioCapabilities.FormatUnsupportedPerBlockDspMessage("Cue", "Explosion");

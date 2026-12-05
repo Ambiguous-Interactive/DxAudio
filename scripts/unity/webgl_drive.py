@@ -87,6 +87,11 @@ WEBSOCKET_GUID = "258EAFA5-E914-47DA-95CA-C5AB0DC85B11"
 EXPECTED_RATIO = 0.5
 INERT_BAND = (0.35, 0.65)
 SILENT_RMS = 0.01
+# The synthetic clip Web plays must match the player's one-pass render in length
+# and level. Float samples match exactly; the band only allows for resampling. A
+# clip that Web fills wrongly moves either by more: the smallest case, a lost
+# final 1,884 of 26,460 frames, moves the level by 3.6%.
+SYNTHETIC_CLIP_TOLERANCE = 0.01
 SHAPED_SILENCE_DIVISOR = 20.0
 LIVE_MINIMUM_CHUNKS = 10
 LIVE_MAX_LEAD_MS = 150.0
@@ -397,6 +402,41 @@ def evaluate_live_report(live: Mapping[str, object]) -> list[Finding]:
     return findings
 
 
+def _evaluate_synthetic_clip(synthetic: Mapping[str, object]) -> list[Finding]:
+    """Compare the synthetic clip buffer Web played with the player's render."""
+    expected_rms = _optional_finite_float(synthetic.get("expectedRms"))
+    expected_seconds = _optional_finite_float(synthetic.get("expectedSeconds"))
+    if (
+        expected_rms is None
+        or expected_seconds is None
+        or expected_rms < SILENT_RMS
+        or expected_seconds <= 0.0
+    ):
+        return [
+            _fail(
+                "the WebGL smoke player did not report the synthetic clip's expected RMS and length"
+            )
+        ]
+    clip_rms = _coerce_float(synthetic.get("clipRms"))
+    clip_seconds = _coerce_float(synthetic.get("clipSeconds"))
+    findings: list[Finding] = []
+    if expected_seconds * SYNTHETIC_CLIP_TOLERANCE < abs(clip_seconds - expected_seconds):
+        findings.append(
+            _fail(
+                f"the WebGL synthetic clip lasted {clip_seconds:.4f} s; "
+                f"the player rendered {expected_seconds:.4f} s"
+            )
+        )
+    if expected_rms * SYNTHETIC_CLIP_TOLERANCE < abs(clip_rms - expected_rms):
+        findings.append(
+            _fail(
+                f"the WebGL synthetic clip measured RMS {clip_rms:.4f}; "
+                f"the player rendered RMS {expected_rms:.4f}"
+            )
+        )
+    return findings
+
+
 def evaluate_synthetic_report(synthetic: Mapping[str, object]) -> list[Finding]:
     """Judge the R5 warmed synthetic cue phase on WebGL."""
     findings: list[Finding] = []
@@ -422,11 +462,13 @@ def evaluate_synthetic_report(synthetic: Mapping[str, object]) -> list[Finding]:
                 f"(peak RMS {peak_rms:.4f} under {SILENT_RMS})"
             )
         )
+    findings.extend(_evaluate_synthetic_clip(synthetic))
     if not findings:
         findings.append(
             _note(
                 f"WebGL synthetic cue passed: {warm_clips} warm clip(s), "
-                f"peak RMS {peak_rms:.4f}, SupportsPerBlockDsp=false"
+                f"peak RMS {peak_rms:.4f}, clip RMS {_coerce_float(synthetic.get('clipRms')):.4f} "
+                f"over {_coerce_float(synthetic.get('clipSeconds')):.4f} s, SupportsPerBlockDsp=false"
             )
         )
     return findings

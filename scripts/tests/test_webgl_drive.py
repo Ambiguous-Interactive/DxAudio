@@ -336,6 +336,10 @@ class EvaluateReportTests(unittest.TestCase):
             "warmClips": 1,
             "started": 4,
             "peakRms": 0.24,
+            "clipRms": 0.2748,
+            "clipSeconds": 0.6,
+            "expectedRms": 0.2748,
+            "expectedSeconds": 0.6,
         }
         report = _report(synthetic=synthetic)
         assert "fail" not in self._findings(report)
@@ -348,11 +352,32 @@ class EvaluateReportTests(unittest.TestCase):
             "warmClips": 1,
             "started": 4,
             "peakRms": 0.24,
+            "clipRms": 0.2748,
+            "clipSeconds": 0.6,
+            "expectedRms": 0.2748,
+            "expectedSeconds": 0.6,
         }
+        assert "fail" not in self._findings(_report(synthetic=base))
         assert "fail" in self._findings(_report(synthetic={**base, "played": False}))
         assert "fail" in self._findings(_report(synthetic={**base, "supportsPerBlockDsp": True}))
         assert "fail" in self._findings(_report(synthetic={**base, "warmClips": 0}))
         assert "fail" in self._findings(_report(synthetic={**base, "peakRms": 0.0001}))
+        # A clip filled wrongly: chunks written at offset 0 leave one of seven
+        # chunks of a steady tone (RMS falls to about 0.38x), a lost final 1,884
+        # of 26,460 frames moves it by 3.6%, and a buffer cut to the last chunk
+        # keeps the level but not the length.
+        assert "fail" in self._findings(_report(synthetic={**base, "clipRms": 0.2748 * 0.38}))
+        assert "fail" in self._findings(_report(synthetic={**base, "clipRms": 0.2748 * 0.964}))
+        assert "fail" in self._findings(_report(synthetic={**base, "clipSeconds": 4096 / 44100}))
+        assert "fail" in self._findings(_report(synthetic={**base, "clipRms": 0.0}))
+        assert "fail" in self._findings(_report(synthetic={**base, "expectedRms": None}))
+        assert "fail" in self._findings(
+            _report(synthetic={**base, "expectedSeconds": float("nan")})
+        )
+        # Within the band: resampling may move the level and length slightly.
+        assert "fail" not in self._findings(
+            _report(synthetic={**base, "clipRms": 0.2748 * 1.008, "clipSeconds": 0.6 * 0.995})
+        )
         assert "fail" in self._findings(_report(synthetic=None))
         assert "fail" in self._findings(
             _report(events=[], contexts=[], processors=0, worklets=0, synthetic=None)
