@@ -36,13 +36,16 @@ long allocated = GC.GetAllocatedBytesForCurrentThread() - before;
   `Tests/Editor/Unity/DiagnosticsTests.cs` (`HeapGrowth`) is the worked example.
 - To prove a path does nothing at all, assert the observable state it must not change, such as an empty report or an idle
   voice. That check fails deterministically; a byte ceiling only fails once its slack is spent.
-- For a Unity path that must allocate nothing, record `GC.Alloc` with `ProfilerRecorder`. Use
-  `SumAllSamplesInFrame | CollectOnlyOnCurrentThread` around a warmed, synchronous loop. Check that the recorder is valid.
-  Stop it before reading. An empty recorder reports zero events. Otherwise, read the event count from `GetSample(0).Count`.
-  `Tests/Editor/Unity/AllocationTests.cs` checks the recorder with one transient allocation.
-- A shared test in `Tests/Editor/Core` counts with `AllocationCounter.Count`: `GC.Alloc` samples through
-  `AllocationTests.AllocationEvents` in Unity, allocated bytes on .NET. Zero means no allocation on both. Plant a known
-  allocation as a positive control, as `StructKeyAllocationTests` does.
+- Every test under `Tests/` checks allocations through `Tests/Editor/Core/AllocationCounter.cs`, the one owner of the
+  counter; the DxMessaging integration tests reference its assembly for it. The .NET-only probes in
+  `.net-tests/*AllocationTests.cs` still read the byte count directly until #275 moves them.
+  `AllocationCounter.AssertNoAllocations(run, calls, what)` fails with the count and its unit when a warmed path
+  allocates; `AllocationCounter.Count` returns the count for timed windows, comparisons and positive controls. In Unity it records
+  `GC.Alloc` with a `ProfilerRecorder` (`SumAllSamplesInFrame | CollectOnlyOnCurrentThread`) around the synchronous
+  loop; on .NET it counts allocated bytes. Zero means no allocation on both. Never read
+  `GC.GetAllocatedBytesForCurrentThread` in a shared test, and never compile an allocation check out of Unity.
+- Plant a known allocation as a positive control: `StructKeyAllocationTests` checks one-call and many-call windows, and
+  `AllocationTests.TheProfilerSeesASingleTransientAllocation` checks one transient allocation in Unity.
 - Warm the subject and the delegate before recording. Use at least eight calls. If a state transition must also allocate
   nothing, recreate that state after warming the code path. Keep inputs representative throughout the loop.
 - A process-wide heap reading includes other editor threads. It can fail an allocation-free callback or miss allocations

@@ -3,7 +3,6 @@ namespace WallstopStudios.DxAudio.Tests.Editor
     using System;
     using System.Text.RegularExpressions;
     using NUnit.Framework;
-    using Unity.Profiling;
     using UnityEngine;
     using UnityEngine.TestTools;
     using WallstopStudios.DxAudio.Editor;
@@ -14,26 +13,6 @@ namespace WallstopStudios.DxAudio.Tests.Editor
     {
         private const int MeasuredCalls = 100_000;
         private const int WarmupCalls = 1_024;
-
-        internal static long AllocationEvents(Action run, int count)
-        {
-            // The process heap also includes allocations from other editor threads.
-            using ProfilerRecorder recorder = new(
-                ProfilerCategory.Internal,
-                "GC.Alloc",
-                1,
-                ProfilerRecorderOptions.SumAllSamplesInFrame | ProfilerRecorderOptions.CollectOnlyOnCurrentThread
-            );
-            Assert.That(recorder.Valid, Is.True, "Unity must expose the GC.Alloc marker.");
-            recorder.Start();
-            for (int index = 0; index < count; ++index)
-            {
-                run();
-            }
-
-            recorder.Stop();
-            return recorder.Count == 0 ? 0 : recorder.GetSample(0).Count;
-        }
 
         private static SfxPlayer SfxPlayer(MadeObjects made, SfxLibrary library)
         {
@@ -78,10 +57,9 @@ namespace WallstopStudios.DxAudio.Tests.Editor
 
             Assert.That(started, Is.EqualTo(WarmupCalls));
             started = 0;
-            long allocations = AllocationEvents(PlayAndRelease, MeasuredCalls);
+            AllocationCounter.AssertNoAllocations(PlayAndRelease, MeasuredCalls, "A pooled Play and release");
 
             Assert.That(started, Is.EqualTo(MeasuredCalls), "Every measured play must reach the DSP host.");
-            Assert.That(allocations, Is.Zero);
         }
 
         [TestCase(false)]
@@ -112,9 +90,7 @@ namespace WallstopStudios.DxAudio.Tests.Editor
                 play();
             }
 
-            long allocations = AllocationEvents(play, MeasuredCalls);
-
-            Assert.That(allocations, Is.Zero, $"Play allocated {allocations} times over {MeasuredCalls:N0} plays.");
+            AllocationCounter.AssertNoAllocations(play, MeasuredCalls, "Play on a full pool");
         }
 
         [Test]
@@ -129,9 +105,7 @@ namespace WallstopStudios.DxAudio.Tests.Editor
                 play();
             }
 
-            long allocations = AllocationEvents(play, MeasuredCalls);
-
-            Assert.That(allocations, Is.Zero, $"Keyed Play allocated {allocations} times over {MeasuredCalls:N0} plays.");
+            AllocationCounter.AssertNoAllocations(play, MeasuredCalls, "Keyed Play");
         }
 
         [Test]
@@ -188,7 +162,7 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             monitor.SamplePlayer();
             int before = monitor.Capture.Counts.notPlayable;
             steals = 0;
-            long allocations = AllocationEvents(PlayStealAndDrop, MeasuredCalls);
+            AllocationCounter.AssertNoAllocations(PlayStealAndDrop, MeasuredCalls, "A monitored play, steal and drop");
             monitor.SamplePlayer();
             player.Paused = true;
             Assert.That(player.Play(cue), Is.True);
@@ -201,12 +175,10 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             Assert.That(monitor.Timeline.VoicePeaks(monitor.Timeline.Count - 1, 0) != null, Is.True);
             Assert.That(monitor.Timeline.Deck(monitor.Timeline.Count - 1, 0).track, Is.SameAs(track));
             Assert.That(monitor.Timeline.DuckHold(monitor.Timeline.Count - 1, monitor.Timeline.DuckCapacity - 1).reason, Is.SameAs(duck));
-            long samplingAllocations = AllocationEvents(monitor.SamplePlayer, MeasuredCalls);
+            AllocationCounter.AssertNoAllocations(monitor.SamplePlayer, MeasuredCalls, "A Mix Monitor sample");
 
             Assert.That(steals, Is.EqualTo(MeasuredCalls));
             Assert.That(monitor.Capture.Counts.notPlayable - before, Is.EqualTo(MeasuredCalls));
-            Assert.That(allocations, Is.Zero, $"Play and steal allocated {allocations} times over {MeasuredCalls:N0} cue pairs.");
-            Assert.That(samplingAllocations, Is.Zero, $"Sampling allocated {samplingAllocations} times over {MeasuredCalls:N0} reads.");
         }
 
         [Test]
@@ -240,7 +212,7 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             Action play = PlayAndStop;
             started = 0;
             Stopwatch elapsed = Stopwatch.StartNew();
-            long unmeasured = AllocationEvents(play, MeasuredCalls);
+            long unmeasured = AllocationCounter.Count(play, MeasuredCalls);
             double unmeasuredMilliseconds = elapsed.Elapsed.TotalMilliseconds;
             Assert.That(started, Is.EqualTo(MeasuredCalls));
             monitor.SetPerformanceCapture(true);
@@ -251,7 +223,7 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             }
             started = 0;
             elapsed.Restart();
-            long measured = AllocationEvents(play, MeasuredCalls);
+            long measured = AllocationCounter.Count(play, MeasuredCalls);
             elapsed.Stop();
 
             monitor.SamplePlayer();
@@ -346,7 +318,7 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             }
 
             Stopwatch elapsed = Stopwatch.StartNew();
-            long unmeasured = AllocationEvents(run, WarmupCalls);
+            long unmeasured = AllocationCounter.Count(run, WarmupCalls);
             double unmeasuredMilliseconds = elapsed.Elapsed.TotalMilliseconds;
             monitor.SetPerformanceCapture(true);
             for (int index = 0; index < WarmupCalls; ++index)
@@ -355,7 +327,7 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             }
             monitor.SamplePlayer();
             elapsed.Restart();
-            long allocations = AllocationEvents(run, WarmupCalls);
+            long allocations = AllocationCounter.Count(run, WarmupCalls);
             elapsed.Stop();
             monitor.SamplePlayer();
             double dspMilliseconds = monitor.DspMilliseconds;
@@ -422,14 +394,12 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             _ = tap.TryRead(out _, out _);
             peak = 0f;
             Debug.Log($"Measure listener tap allocations over {MeasuredCalls} blocks of 512 frames and {channels} channels.");
-            long allocations = AllocationEvents(ProcessBlock, MeasuredCalls);
-            Debug.Log($"Listener tap recorded {allocations} allocation events.");
+            AllocationCounter.AssertNoAllocations(ProcessBlock, MeasuredCalls, "A listener peak tap block");
             Assert.That(tap.TryRead(out float left, out float right), Is.True);
             Assert.That(left, Is.EqualTo(0.5f * gain));
             Assert.That(right, Is.EqualTo(0.25f * gain));
             Assert.That(peak, Is.EqualTo(0.5f * gain));
             Assert.That(lostAudio, Is.False);
-            Assert.That(allocations, Is.Zero);
         }
 
         [TestCase("Distortion")]
@@ -500,12 +470,8 @@ namespace WallstopStudios.DxAudio.Tests.Editor
                 render();
             };
             resetAndRepeat();
-            long resetAllocations = AllocationEvents(resetAndRepeat, Blocks);
-            long allocations = AllocationEvents(render, Blocks);
-
-            Assert.That(resetAllocations, Is.Zero, "Reset and the first render must stay allocation-free.");
-
-            Assert.That(allocations, Is.Zero, "Rendering must stay allocation-free after the effect resets.");
+            AllocationCounter.AssertNoAllocations(resetAndRepeat, Blocks, "A reset and its first render");
+            AllocationCounter.AssertNoAllocations(render, Blocks, "A render after the effect resets");
         }
 
         [Test]
@@ -533,9 +499,7 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             }
 
             gate.Reset();
-            long allocations = AllocationEvents(render, MeasuredCalls);
-
-            Assert.That(allocations, Is.Zero);
+            AllocationCounter.AssertNoAllocations(render, MeasuredCalls, "A noise gate render through open and close");
         }
 
         [Test]
@@ -588,7 +552,7 @@ namespace WallstopStudios.DxAudio.Tests.Editor
                 Render();
             }
 
-            Assert.That(AllocationEvents(Render, 256), Is.Zero);
+            AllocationCounter.AssertNoAllocations(Render, 256, "A full-capacity audition render with meters and spectrum");
             Assert.That(processor.ProcessedBlocks, Is.EqualTo(288));
             Assert.That(captured, Is.EqualTo(288));
             Assert.That(output[Frames], Is.Positive);
@@ -654,9 +618,7 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             // Reselect the prepared slot so recording includes its first block and reset.
             bus.Chain = null;
             bus.Chain = chain;
-            long allocations = AllocationEvents(render, MeasuredCalls);
-
-            Assert.That(allocations, Is.Zero, $"The mix bus allocated {allocations} times over {MeasuredCalls:N0} blocks.");
+            AllocationCounter.AssertNoAllocations(render, MeasuredCalls, "A mix bus block");
             Assert.That(bus.SkippedBlocks, Is.Zero, "Every block must reach the chain.");
             Assert.That(block[0], Is.GreaterThan(0f).And.LessThan(0.95f), "The chain must attenuate the full-scale block.");
         }
@@ -743,8 +705,7 @@ namespace WallstopStudios.DxAudio.Tests.Editor
                 render();
             }
 
-            long allocations = AllocationEvents(render, 2_000);
-            Assert.That(allocations, Is.Zero, $"Impact sources and source graph allocated {allocations} times over 2,000 blocks.");
+            AllocationCounter.AssertNoAllocations(render, 2_000, "An impact source and source graph block");
         }
 
         [Test]
@@ -812,9 +773,8 @@ namespace WallstopStudios.DxAudio.Tests.Editor
                 Assert.That(stalled, Is.False, "warmup Render must make progress");
             }
 
-            long allocations = AllocationEvents(run, 128);
+            AllocationCounter.AssertNoAllocations(run, 128, "A DspRenderer render-and-reset pass");
             Assert.That(stalled, Is.False, "measured Render stalled before completion");
-            Assert.That(allocations, Is.Zero, $"DspRenderer allocated {allocations} times over 128 render-and-reset passes.");
 
             DspGraph inputGraph = new();
             DspChain inputChain = new();
@@ -847,9 +807,8 @@ namespace WallstopStudios.DxAudio.Tests.Editor
                 Assert.That(inputStalled, Is.False, "warmup external-input Render must make progress");
             }
 
-            long inputAllocations = AllocationEvents(runInput, 128);
+            AllocationCounter.AssertNoAllocations(runInput, 128, "A DspRenderer external-input pass");
             Assert.That(inputStalled, Is.False, "measured external-input Render stalled before completion");
-            Assert.That(inputAllocations, Is.Zero, $"DspRenderer external-input Render allocated {inputAllocations} times over 128 passes.");
         }
 
         [Test]
@@ -928,11 +887,10 @@ namespace WallstopStudios.DxAudio.Tests.Editor
 
             const int Plays = 1_000;
             started = 0;
-            long allocations = AllocationEvents(play, Plays);
+            AllocationCounter.AssertNoAllocations(play, Plays, "A warmed synthetic Play");
 
             Assert.That(started, Is.EqualTo(Plays), "Every warmed synthetic Play must succeed.");
             Assert.That(hadClip, Is.True, "Every synthetic Play must assign a rendered AudioClip.");
-            Assert.That(allocations, Is.Zero, $"Warmed synthetic Play allocated {allocations} times over {Plays:N0} plays.");
 
             // Reference cue warmed via SfxPlayer.Warm(cue) and an invalid-recipe cue must also allocate zero on Play.
             SfxCue referenceCue = made.Track(
@@ -960,9 +918,8 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             }
 
             referenceStarted = 0;
-            long refAllocations = AllocationEvents(playReference, Plays);
+            AllocationCounter.AssertNoAllocations(playReference, Plays, "A warmed reference synthetic Play");
             Assert.That(referenceStarted, Is.EqualTo(Plays));
-            Assert.That(refAllocations, Is.Zero, $"Warmed reference synthetic Play allocated {refAllocations} times.");
 
             SfxCue invalidCue = made.Track(
                 SfxCue.Create(
@@ -987,9 +944,8 @@ namespace WallstopStudios.DxAudio.Tests.Editor
                 playInvalid();
             }
 
-            long invalidAllocations = AllocationEvents(playInvalid, Plays);
+            AllocationCounter.AssertNoAllocations(playInvalid, Plays, "Playing a failed synthetic cue");
             Assert.That(invalidStarted, Is.Zero);
-            Assert.That(invalidAllocations, Is.Zero, $"Playing a failed synthetic cue allocated {invalidAllocations} times.");
         }
 
         [Test]
@@ -1046,8 +1002,7 @@ namespace WallstopStudios.DxAudio.Tests.Editor
                 processSources();
             }
 
-            long sourceAllocations = AllocationEvents(processSources, 500);
-            Assert.That(sourceAllocations, Is.Zero, $"R6 sources allocated {sourceAllocations} times across 500 blocks.");
+            AllocationCounter.AssertNoAllocations(processSources, 500, "An R6 source block");
 
             using MadeObjects made = new();
             DspKarplusStringAsset pluckAsset = made.Track(DspKarplusStringAsset.Create(frequencyHz: 260f, decaySeconds: 0.3f));
@@ -1077,9 +1032,8 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             }
 
             started = 0;
-            long playAllocations = AllocationEvents(play, 1_000);
+            AllocationCounter.AssertNoAllocations(play, 1_000, "A multi-variant synthetic Play");
             Assert.That(started, Is.EqualTo(1_000));
-            Assert.That(playAllocations, Is.Zero, $"Multi-variant synthetic Play allocated {playAllocations} times.");
         }
 
         [Test]
@@ -1087,7 +1041,7 @@ namespace WallstopStudios.DxAudio.Tests.Editor
         {
             Action allocate = static () => GC.KeepAlive(new byte[16]);
             allocate();
-            long allocations = AllocationEvents(allocate, 1);
+            long allocations = AllocationCounter.Count(allocate, 1);
 
             Assert.That(allocations, Is.EqualTo(1));
         }

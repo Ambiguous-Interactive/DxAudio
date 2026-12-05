@@ -3,6 +3,7 @@ namespace WallstopStudios.DxAudio.Tests
     using System;
     using System.Collections.Generic;
     using NUnit.Framework;
+    using AllocationCounter = WallstopStudios.DxAudio.Tests.Editor.AllocationCounter;
 
     public sealed class DspClockPatternLoopTests
     {
@@ -449,30 +450,18 @@ namespace WallstopStudios.DxAudio.Tests
             Assert.That(graph.TryPrepare(SampleRate, 256, 2, flatten.InputNode, flatten.OutputNode, out string error), Is.True, error);
 
             float[] buffer = new float[512];
+            Action block = () =>
+            {
+                Array.Clear(buffer, 0, buffer.Length);
+                graph.Process(buffer, 0, buffer.Length, 2);
+            };
             // Warm up more than one full bar (96,000 frames) so kick, snare, hat, chance, and reverb all execute.
             for (int warm = 0; warm < 400; ++warm)
             {
-                Array.Clear(buffer, 0, buffer.Length);
-                graph.Process(buffer, 0, buffer.Length, 2);
+                block();
             }
 
-#if !UNITY_5_3_OR_NEWER
-            long allocated = 0L;
-#endif
-            for (int block = 0; block < 400; ++block)
-            {
-                Array.Clear(buffer, 0, buffer.Length);
-#if !UNITY_5_3_OR_NEWER
-                long blockBefore = GC.GetAllocatedBytesForCurrentThread();
-#endif
-                graph.Process(buffer, 0, buffer.Length, 2);
-#if !UNITY_5_3_OR_NEWER
-                allocated += GC.GetAllocatedBytesForCurrentThread() - blockBefore;
-#endif
-            }
-#if !UNITY_5_3_OR_NEWER
-            Assert.That(allocated, Is.Zero, $"400 drum-pattern blocks allocated {allocated} bytes.");
-#endif
+            AllocationCounter.AssertNoAllocations(block, 400, "A drum-pattern block");
             Assert.That(AudioMeasure.MeasureLevel(buffer, 2).HasNonFinite, Is.False);
         }
     }

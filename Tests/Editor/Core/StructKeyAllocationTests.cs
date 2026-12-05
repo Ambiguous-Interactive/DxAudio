@@ -27,13 +27,14 @@ namespace WallstopStudios.DxAudio.Tests.Editor
         }
 #endif
 
-        [Test]
-        public void TheCounterSeesAnAllocation()
+        [TestCase(1, TestName = "The counter sees one allocation in a one-call window")]
+        [TestCase(Calls, TestName = "The counter sees allocations in a many-call window")]
+        public void TheCounterSeesAnAllocation(int calls)
         {
             Action allocate = static () => _sink = new object();
             allocate();
 
-            long counted = AllocationCounter.Count(allocate, Calls);
+            long counted = AllocationCounter.Count(allocate, calls);
 
             Assert.That(counted, Is.Positive, "a counter that misses this allocation would pass every test here");
             Assert.That(_sink != null);
@@ -108,10 +109,9 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             Assert.That(worked, Is.EqualTo(1), "the warm-up call takes its working path");
 
             worked = 0;
-            long counted = AllocationCounter.Count(measured, Calls);
+            AllocationCounter.AssertNoAllocations(measured, Calls, call);
 
             Assert.That(worked, Is.EqualTo(Calls), "every measured call takes its working path");
-            Assert.That(counted, Is.Zero, $"{Calls} warmed calls allocated ({counted} GC.Alloc samples in Unity, bytes on .NET)");
         }
 
         private enum DuckReason
