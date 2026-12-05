@@ -87,6 +87,7 @@ namespace WallstopStudios.DxAudio.Tests
         {
             DspChain chain = new();
             chain.Add(new DspLimiter());
+            chain.Add(new DspLimiter { TruePeak = true, Ceiling = 0.5f });
             chain.Add(new DspCompressor());
             chain.Add(new DspDistortion { Drive = 6f });
             chain.Add(new DspBitCrusher { Bits = 6, RateReduction = 2 });

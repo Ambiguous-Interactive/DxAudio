@@ -803,7 +803,7 @@ namespace WallstopStudios.DxAudio.Editor
 
             if (effect is DspLimiter limiter)
             {
-                return DspLimiterAsset.Create(AudioMath.LinearToDecibels(limiter.Ceiling), limiter.LookaheadSeconds, limiter.ReleaseSeconds);
+                return DspLimiterAsset.Create(AudioMath.LinearToDecibels(limiter.Ceiling), limiter.LookaheadSeconds, limiter.ReleaseSeconds, limiter.TruePeak);
             }
 
             if (effect is DspNoiseGate gate)
