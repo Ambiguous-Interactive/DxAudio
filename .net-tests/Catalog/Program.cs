@@ -17,6 +17,11 @@ namespace WallstopStudios.DxAudio.Tooling
                 return ContractSnapshot.Print(args[1]);
             }
 
+            if (args.Length == 2 && args[0] == "--generic-null-tests")
+            {
+                return GenericNullTests.Check(args[1]);
+            }
+
             Assembly assembly = Assembly.LoadFrom(args[0]);
             HashSet<string> expected = new(StringComparer.Ordinal);
 
