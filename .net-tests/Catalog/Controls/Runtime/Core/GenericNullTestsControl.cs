@@ -1,6 +1,7 @@
 namespace WallstopStudios.DxAudio.Controls
 {
     using System;
+    using System.Collections.Generic;
 
     // The generic null-test check must report each line that ends in "flagged" and no other line (run_checks.py).
     internal sealed class GenericNullTestsControl<T>
@@ -18,6 +19,12 @@ namespace WallstopStudios.DxAudio.Controls
             return key == null; // flagged
         }
 
+        internal static bool UnresolvedInterface<TMessage>(TMessage message)
+            where TMessage : IBroadcastMessage
+        {
+            return message == null; // flagged
+        }
+
         internal static bool NotNull<TKey>(TKey key)
             where TKey : notnull
         {
@@ -31,12 +38,15 @@ namespace WallstopStudios.DxAudio.Controls
             return key is null; // flagged
         }
 
-        internal static bool Allowed<TClass, TException, TStruct>(TClass a, TException b, TStruct? c, object d)
+        internal static bool Allowed<TClass, TException, TStruct, TComponent, TBase, TDerived>(TClass a, TException b, TStruct? c, object d, TComponent e, TDerived f)
             where TClass : class
             where TException : Exception
             where TStruct : struct
+            where TComponent : UnityEngine.Component
+            where TBase : UnityEngine.Object
+            where TDerived : TBase
         {
-            return a == null || b == null || c == null || d is null;
+            return a == null || ReferenceEquals(a, null) || b == null || c == null || d is null || e == null || f is null;
         }
 
 #if UNITY_WEBGL && !UNITY_EDITOR
@@ -63,13 +73,23 @@ namespace WallstopStudios.DxAudio.Controls
         }
 #endif
 
-        internal bool Forms(T key)
+        internal bool Forms(T key, KeyValuePair<T, int> pair)
         {
             bool result = key == null; // flagged
             result |= null != key; // flagged
             result |= (key) == (null); // flagged
+            result |= (object)key == null; // flagged
             result |= key is null; // flagged
             result |= key is not null; // flagged
+            result |= (object)key is null; // flagged
+            result |= key is { }; // flagged
+            result |= key is not { }; // flagged
+            result |= key is object; // flagged
+            result |= key is object boxed; // flagged
+            result |= key is not object; // flagged
+            result |= pair is { Key: null }; // flagged
+            result |= ReferenceEquals(key, null); // flagged
+            result |= Equals(null, key); // flagged
             result |= _value == null; // flagged
             switch (key)
             {
@@ -80,14 +100,25 @@ namespace WallstopStudios.DxAudio.Controls
             }
         }
 
+        internal int Arms(T key)
+        {
+            return key switch
+            {
+                null => 0, // flagged
+                _ => 1,
+            };
+        }
+
         internal bool Guards(T key, T other, bool ready)
         {
             bool result = TypeTraits<T>.CanBeNull && key == null;
             result |= TypeTraits<T>.CanBeNull && (key == null || other is null);
             result |= ready && (TypeTraits<T>.CanBeNull) && !(key != null);
+            result |= (ready && TypeTraits<T>.CanBeNull) && key is { };
             result |= !TypeTraits<T>.CanBeNull && key == null; // flagged
             result |= TypeTraits<T>.CanBeNull || key == null; // flagged
             result |= key == null && TypeTraits<T>.CanBeNull; // flagged
+            result |= key == null && TypeTraits<T>.CanBeNull && ready; // flagged
             result |= TypeTraits<T>.IsReferenceType && key == null; // flagged
             return result;
         }
