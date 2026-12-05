@@ -82,42 +82,12 @@ namespace WallstopStudios.DxAudio
                 return false;
             }
 
-            long warmupFrames = loopFrames * warmupLoops;
-            if (0L < warmupFrames)
-            {
-                float[] discard = new float[blockFrames * channels];
-                long skipped = 0L;
-                while (skipped < warmupFrames)
-                {
-                    long remaining = warmupFrames - skipped;
-                    int step = remaining < blockFrames ? (int)remaining : blockFrames;
-                    int wrote = renderer.Render(step, discard, 0);
-                    if (wrote <= 0)
-                    {
-                        loopSamples = null;
-                        error = "Loop renderer stalled during warm-up pass.";
-                        return false;
-                    }
-
-                    skipped += wrote;
-                }
-            }
-
             float[] kept = new float[loopSampleCount];
-            long captured = 0L;
-            while (captured < loopFrames)
+            if (!DspRenderStream.TryFill(renderer, loopFrames * warmupLoops, 1f, kept, out string renderError))
             {
-                long remaining = loopFrames - captured;
-                int step = remaining < blockFrames ? (int)remaining : blockFrames;
-                int wrote = renderer.Render(step, kept, (int)(captured * channels));
-                if (wrote <= 0)
-                {
-                    loopSamples = null;
-                    error = "Loop renderer stalled during capture pass.";
-                    return false;
-                }
-
-                captured += wrote;
+                loopSamples = null;
+                error = renderError;
+                return false;
             }
 
             loopSamples = kept;

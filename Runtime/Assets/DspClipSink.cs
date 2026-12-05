@@ -48,67 +48,15 @@ namespace WallstopStudios.DxAudio
                 return false;
             }
 
-            if (0L < warmupFrames)
-            {
-                float[] discard = new float[RenderBlockFrames * channelCount];
-                long skipped = 0L;
-                while (!renderer.IsComplete && skipped < warmupFrames)
-                {
-                    long remainingWarmup = warmupFrames - skipped;
-                    int step = remainingWarmup < RenderBlockFrames ? (int)remainingWarmup : RenderBlockFrames;
-                    int wrote = renderer.Render(step, discard, 0);
-                    if (wrote <= 0)
-                    {
-                        samples = null;
-                        frameCount = 0;
-                        channels = 0;
-                        sampleRate = 0;
-                        error = "DSP renderer stalled during loop warm-up pass.";
-                        return false;
-                    }
-
-                    skipped += wrote;
-                }
-            }
-
             float[] pcm = new float[(int)totalSamples];
-            int renderedFrames = 0;
-            while (!renderer.IsComplete && renderedFrames < frames)
-            {
-                int remaining = frames - renderedFrames;
-                int wrote = renderer.Render(remaining, pcm, renderedFrames * channelCount);
-                if (wrote <= 0)
-                {
-                    samples = null;
-                    frameCount = 0;
-                    channels = 0;
-                    sampleRate = 0;
-                    error = "DSP renderer stalled before finishing the clip.";
-                    return false;
-                }
-
-                renderedFrames += wrote;
-            }
-
-            if (renderedFrames != frames)
+            if (!DspRenderStream.TryFill(renderer, warmupFrames, GainOf(recipe), pcm, out string renderError))
             {
                 samples = null;
                 frameCount = 0;
                 channels = 0;
                 sampleRate = 0;
-                error = $"DSP renderer wrote {renderedFrames} of {frames} frames.";
+                error = renderError;
                 return false;
-            }
-
-            float attenuation = recipe.AttenuationDecibels;
-            if (attenuation < 0f)
-            {
-                float gain = AudioMath.DecibelsToLinear(attenuation);
-                int pcmLength = pcm.Length;
-                for (int index = 0; index < pcmLength; ++index)
-                {
-                    pcm[index] *= gain;
-                }
             }
 
             samples = pcm;
@@ -159,6 +107,12 @@ namespace WallstopStudios.DxAudio
             clip = created;
             error = string.Empty;
             return true;
+        }
+
+        private static float GainOf(SfxRenderRecipe recipe)
+        {
+            float attenuation = recipe.AttenuationDecibels;
+            return attenuation < 0f ? AudioMath.DecibelsToLinear(attenuation) : 1f;
         }
 
         private static bool TryPrepareRenderer(
