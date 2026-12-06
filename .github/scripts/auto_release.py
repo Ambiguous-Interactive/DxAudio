@@ -308,7 +308,7 @@ def promote(branch: str, sha: str, *, retry: bool, dispatch_missing: bool = Fals
                 api(f"actions/runs/{check['id']}/rerun", method="POST")
             else:
                 failed.append(f"{workflow} {check['conclusion']}: {check['html_url']}")
-    # Only resume and the weekly start re-run a check: reconciliation stays red until then (#265).
+    # Only resume and prepare re-run a check: reconciliation stays red until one does (#265).
     if failed:
         raise ValueError(
             f"Validation failed on {sha}: {'; '.join(failed)}. Find the cause, then run "

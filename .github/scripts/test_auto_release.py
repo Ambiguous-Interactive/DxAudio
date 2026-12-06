@@ -345,6 +345,7 @@ class PromotionTests(unittest.TestCase):
             (None, late, "success", None, "npm"),
             # A failed Release fails reconciliation with its link; only resume re-runs it (#265).
             (listed, 600, "failure", None, "release"),
+            (listed, 600, "failure", None, "rerun"),
             (listed, 600, None, None, "wait"),
             (listed, 600, "success", {"draft": False}, "idle"),
         ):
@@ -386,18 +387,19 @@ class PromotionTests(unittest.TestCase):
                 patch("auto_release.dispatch") as dispatch,
                 patch("auto_release.summary"),
             ):
+                retry = outcome == "rerun"
                 if outcome in errors:
                     with self.assertRaisesRegex(ValueError, errors[outcome]):
-                        promote(self.branch, self.sha, retry=False, dispatch_missing=True)
+                        promote(self.branch, self.sha, retry=retry, dispatch_missing=True)
                 else:
-                    promote(self.branch, self.sha, retry=False, dispatch_missing=True)
+                    promote(self.branch, self.sha, retry=retry, dispatch_missing=True)
                 if outcome == "dispatch":
                     dispatch.assert_called_once_with(
                         "release.yml", "v0.4.0", {"expected_sha": self.sha}
                     )
                 else:
                     dispatch.assert_not_called()
-                assert "actions/runs/23/rerun" not in paths
+                assert ("actions/runs/23/rerun" in paths) == retry
 
     def test_reconciliation_routes_a_draft_release_to_promotion(self) -> None:
         def git(*args: str) -> str:
@@ -545,6 +547,26 @@ class PromotionTests(unittest.TestCase):
                 else:
                     api.assert_not_called()
                     dispatch.assert_not_called()
+
+    def test_a_failed_check_fails_after_the_missing_checks_start(self) -> None:
+        checks: dict[str, WorkflowRun | None] = dict.fromkeys(WORKFLOWS, self.run_data("success"))
+        checks["ci.yml"] = self.run_data("failure")
+        checks["doc-links.yml"] = None
+        with (
+            patch.dict("os.environ", {"GITHUB_REPOSITORY": self.repository}),
+            patch("auto_release.verify_edits"),
+            patch("auto_release.read_version", return_value="0.4.0"),
+            patch("auto_release.ref_sha", side_effect=[self.sha, self.base]),
+            patch("auto_release.git", return_value=f"{self.sha} {self.base}"),
+            patch("auto_release.validation_runs", return_value=checks),
+            patch("auto_release.api") as api,
+            patch("auto_release.dispatch") as dispatch,
+            patch("auto_release.summary"),
+            self.assertRaisesRegex(ValueError, r"ci\.yml failure: https://example\.com/run\. "),
+        ):
+            promote(self.branch, self.sha, retry=False, dispatch_missing=True)
+        dispatch.assert_called_once_with("doc-links.yml", self.branch)
+        api.assert_not_called()
 
     def test_required_job_must_succeed_on_the_candidate_sha(self) -> None:
         runs: dict[str, WorkflowRun | None] = dict.fromkeys(WORKFLOWS, self.run_data("success"))
