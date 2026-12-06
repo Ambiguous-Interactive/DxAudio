@@ -104,9 +104,8 @@ namespace UnityEditor
                 Console.WriteLine(finding);
             }
 
-            Console.WriteLine(
-                $"Kept default for {kept.Values.Count(kind => kind == "enum")} enum and {kept.Values.Count(kind => kind == "type-parameter")} type-parameter values, as rule 18 allows."
-            );
+            int enums = kept.Values.Count(kind => kind == "enum");
+            Console.WriteLine($"Kept default for {enums} enum and {kept.Count - enums} type-parameter values, as rule 18 allows.");
             if (0 < findings.Count)
             {
                 return 1;

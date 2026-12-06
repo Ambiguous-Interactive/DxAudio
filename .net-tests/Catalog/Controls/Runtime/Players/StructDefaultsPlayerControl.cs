@@ -9,7 +9,7 @@ namespace WallstopStudios.DxAudio.Controls
         private Transform _anchor = default; // flagged: default
         private Vector3 _origin = new();
 
-        private Length Read()
+        private StructDefaultsControl<int, int, string, int>.Length Read()
         {
             return default; // flagged: default
         }

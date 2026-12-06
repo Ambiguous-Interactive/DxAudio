@@ -139,8 +139,12 @@ def check_sources(environment: dict[str, str] | None) -> None:
             if (marker := MARKER.search(line))
             for rule in marker.group(1).split(", ")
         }
-        result = run_dotnet(*RUN_CATALOG, "--source-checks", str(root), check=False, capture_output=True)
-        found = {match.groups() for match in map(FINDING.match, result.stdout.splitlines()) if match}
+        result = run_dotnet(
+            *RUN_CATALOG, "--source-checks", str(root), check=False, capture_output=True
+        )
+        found = {
+            match.groups() for match in map(FINDING.match, result.stdout.splitlines()) if match
+        }
         if result.returncode != 1 or found != expected:
             raise SystemExit(
                 f"The source-check control must report exactly {sorted(expected)}.\n{result.stdout}\n{result.stderr}"

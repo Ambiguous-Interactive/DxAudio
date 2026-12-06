@@ -4,28 +4,6 @@ namespace WallstopStudios.DxAudio.Controls
     using System.Collections.Generic;
 
     // Test data that nothing compiles or ships: run_checks.py checks that the source checks report each line marked "flagged: <rule>" for that rule, and no other.
-    internal enum Mode
-    {
-        [Obsolete("Unset default.", true)]
-        Unknown = 0,
-        On = 1,
-    }
-
-    internal readonly struct Length
-    {
-        public static readonly Length None = default; // flagged: default
-        public static readonly Length Empty = new();
-
-        public readonly int Value;
-
-        public Length(int value)
-        {
-            Value = value;
-        }
-
-        public static Length Zero => default; // flagged: default
-    }
-
     internal sealed class StructDefaultsControl<T, TStruct, TClass, TKey>
         where TStruct : struct
         where TClass : class
@@ -118,5 +96,27 @@ namespace WallstopStudios.DxAudio.Controls
             return default; // flagged: default
         }
 #endif
+
+        internal enum Mode
+        {
+            [Obsolete("Unset default.", true)]
+            Unknown = 0,
+            On = 1,
+        }
+
+        internal readonly struct Length
+        {
+            public static Length Zero => default; // flagged: default
+
+            public static readonly Length None = default; // flagged: default
+            public static readonly Length Empty = new();
+
+            public readonly int Value;
+
+            public Length(int value)
+            {
+                Value = value;
+            }
+        }
     }
 }
