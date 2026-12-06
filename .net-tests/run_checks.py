@@ -167,19 +167,25 @@ def listed_sources(repository: Path, env: dict[str, str] | None = None) -> list[
 
 def check_listing() -> None:
     """Prove on a scratch repository that listed_sources returns what the source checks must read."""
-    # Git variables from a hook, and user or system settings, must not reach the scratch repository.
-    isolated = {name: value for name, value in os.environ.items() if not name.startswith("GIT_")}
-    isolated |= {"GIT_CONFIG_NOSYSTEM": "1", "GIT_CONFIG_GLOBAL": os.devnull}
     control = CONTROLS.relative_to(ROOT.parent).as_posix() + "/Runtime/Control.cs"
     tracked = [
         "Runtime/Tracked.cs",
         "Runtime/Deleted.cs",
         "Runtime/Notes.txt",
         ".net-tests/Tool.cs",
+        ".net-tests/Catalog/ControlsNear.cs",
         control,
     ]
     with tempfile.TemporaryDirectory(prefix="dxaudio-listing-") as directory:
-        repository = Path(directory)
+        home = Path(directory) / "home"
+        repository = Path(directory) / "repository"
+        home.mkdir()
+        # Git variables from a hook, and system or user settings and ignore files, must not reach the
+        # scratch repository. An empty home hides the user's files from every git version.
+        isolated = {
+            name: value for name, value in os.environ.items() if not name.startswith("GIT_")
+        }
+        isolated |= {"GIT_CONFIG_NOSYSTEM": "1", "HOME": str(home), "XDG_CONFIG_HOME": str(home)}
         for path in [
             *tracked,
             "Runtime/obj/Forced.cs",
@@ -189,12 +195,18 @@ def check_listing() -> None:
             (repository / path).parent.mkdir(parents=True, exist_ok=True)
             (repository / path).write_text("", encoding="utf-8")
         (repository / ".gitignore").write_text("obj/\n", encoding="utf-8")
-        git("init", "-q", cwd=repository, env=isolated)
-        git("add", ".gitignore", *tracked, cwd=repository, env=isolated)
-        git("add", "-f", "Runtime/obj/Forced.cs", cwd=repository, env=isolated)
-        (repository / "Runtime" / "Deleted.cs").unlink()
-        listed = listed_sources(repository, env=isolated)
+        try:
+            git("init", "-q", cwd=repository, env=isolated)
+            git("add", ".gitignore", *tracked, cwd=repository, env=isolated)
+            git("add", "-f", "Runtime/obj/Forced.cs", cwd=repository, env=isolated)
+            (repository / "Runtime" / "Deleted.cs").unlink()
+            listed = listed_sources(repository, env=isolated)
+        except SystemExit as error:
+            raise SystemExit(
+                f"The listing control failed on its scratch repository.\n{error}"
+            ) from error
     expected = [
+        ".net-tests/Catalog/ControlsNear.cs",
         ".net-tests/Tool.cs",
         "Runtime/Tracked.cs",
         "Runtime/obj/Forced.cs",
@@ -206,7 +218,8 @@ def check_listing() -> None:
 
 
 def check_sources(environment: dict[str, str] | None) -> None:
-    """Prove the Roslyn source checks on their control tree, then run them on the repository (#240).
+    """Prove the Roslyn source checks on their control tree and the listing on a scratch repository,
+    then run the checks on the repository (#240).
 
     The control tree mirrors the package and gets the real TypeTraits guard. The checks must
     report exactly the control lines that end in "// flagged: <rule>[, <rule>]", for those rules.
