@@ -120,6 +120,12 @@ LANES: Tuple[Tuple[str, Tuple[Step, ...]], ...] = (
                 (*_PYTHON_LAUNCHER, "scripts/lint_atomic_state.py"),
                 ("csharp.format",),
             ),
+            Step(
+                "csharp.allocation-counters",
+                "C# allocation-counter lint",
+                (*_PYTHON_LAUNCHER, "scripts/lint_allocation_counters.py"),
+                ("csharp.format",),
+            ),
         ),
     ),
     (
@@ -242,6 +248,7 @@ CSHARP_LINT_STEPS: Dict[str, str] = {
     "csharp.usings": "scripts/lint_csharp_usings.py",
     "csharp.enum-defaults": "scripts/lint_enum_defaults.py",
     "csharp.atomic-state": "scripts/lint_atomic_state.py",
+    "csharp.allocation-counters": "scripts/lint_allocation_counters.py",
 }
 
 

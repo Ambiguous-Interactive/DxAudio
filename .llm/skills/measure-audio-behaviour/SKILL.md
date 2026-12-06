@@ -9,21 +9,17 @@ metadata:
 
 ## Allocation probes
 
-- In `.net-tests` (plain .NET), measure with `GC.GetAllocatedBytesForCurrentThread()` around a warmed region:
+- Count allocations with `Tests/Editor/Core/AllocationCounter.cs`, in `.net-tests` as in `Tests/`. Warm the action
+  that the window runs, then assert:
 
 ```csharp
+Action play = () => subject.Play(cue);
 for (int i = 0; i < 8; i++)
 {
-    subject.Play(cue);
+    play();
 }
 
-long before = GC.GetAllocatedBytesForCurrentThread();
-for (int i = 0; i < 1000; i++)
-{
-    subject.Play(cue);
-}
-
-long allocated = GC.GetAllocatedBytesForCurrentThread() - before;
+AllocationCounter.AssertNoAllocations(play, 1_000, "A pooled Play");
 ```
 
 - `GC.GetAllocatedBytesForCurrentThread` is exact on plain .NET but reports 0 for every call under Unity's Mono, so in
@@ -36,21 +32,22 @@ long allocated = GC.GetAllocatedBytesForCurrentThread() - before;
   `Tests/Editor/Unity/DiagnosticsTests.cs` (`HeapGrowth`) is the worked example.
 - To prove a path does nothing at all, assert the observable state it must not change, such as an empty report or an idle
   voice. That check fails deterministically; a byte ceiling only fails once its slack is spent.
-- Every test under `Tests/` checks allocations through `Tests/Editor/Core/AllocationCounter.cs`, the one owner of the
-  counter; the DxMessaging integration tests reference its assembly for it. The .NET-only probes in
-  `.net-tests/*AllocationTests.cs` still read the byte count directly until #275 moves them.
+- Every allocation count under `Tests/` and `.net-tests/` goes through `Tests/Editor/Core/AllocationCounter.cs`, the one
+  owner of the counter; the DxMessaging integration tests reference its assembly for it.
   `AllocationCounter.AssertNoAllocations(run, calls, what)` fails with the count and its unit when a warmed path
   allocates; `AllocationCounter.Count` returns the count for timed windows, comparisons and positive controls. In Unity it records
   `GC.Alloc` with a `ProfilerRecorder` (`SumAllSamplesInFrame | CollectOnlyOnCurrentThread`) around the synchronous
-  loop; on .NET it counts allocated bytes. Zero means no allocation on both. Never read
-  `GC.GetAllocatedBytesForCurrentThread` in a shared test, and never compile an allocation check out of Unity.
+  loop; on .NET it counts allocated bytes. Zero means no allocation on both. Never compile an allocation check out of
+  Unity. `scripts/lint_allocation_counters.py` fails any other file there that names a counter, even in a comment, so
+  explain the counters in `AllocationCounter.cs` and name `AllocationCounter` elsewhere.
 - On .NET, two runtime events can add bytes to a window that the action never allocated (#277).
   `StructKeyAllocationTests` holds a control for each setting below. Run tests through the project, not the built DLL.
   - A background GC ends its mark phase by voiding every thread's allocation context, and the count then includes the
     thread's unused tail, up to 8 KB. The project turns concurrent collection off.
   - Compiling adds entries to shared runtime tables such as the cast cache, and the thread whose entry fills a table
     allocates its larger copy. Only `AssertNoAllocations` fails a window in which the JIT compiled code on the calling
-    thread: `AllocationCounter.Count` and the direct readers in `.net-tests` pass such a window until #275 moves them.
+    thread. To count phases or calls in separate windows, sum `Count(run, calls, out compiled)` and pass both sums to
+    `AssertNoAllocations(counted, compiled, what)`, as `DspLiveVoiceCoreTests` does.
     The project turns off quick JIT for loops, so on-stack replacement never compiles inside a window. Its
     `DxAudio.runsettings` turns off stack allocation, which that fully optimized code would use to hide an allocation
     that Mono and IL2CPP make. That code still folds some boxes, such as `Enum.HasFlag`; the Debug pass catches those.
