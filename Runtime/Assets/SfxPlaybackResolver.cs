@@ -108,7 +108,7 @@ namespace WallstopStudios.DxAudio
         {
             if (cue == null)
             {
-                play = default;
+                play = new();
                 return false;
             }
 
@@ -120,7 +120,7 @@ namespace WallstopStudios.DxAudio
             int count = cue == null ? 0 : cue.PlayableVariantCount;
             if (count == 0)
             {
-                play = default;
+                play = new();
                 return false;
             }
 
@@ -140,14 +140,14 @@ namespace WallstopStudios.DxAudio
                 RestartBag(cue);
                 if (!_selection.TryNext(cue, count, Draw(_takeAndPitch), out index))
                 {
-                    play = default;
+                    play = new();
                     return false;
                 }
             }
 
             if (!cue.TryGetPlayableVariant(index, out SfxVariant variant))
             {
-                play = default;
+                play = new();
                 return false;
             }
 
@@ -156,7 +156,7 @@ namespace WallstopStudios.DxAudio
             {
                 if (!variant.HasRecipe || !_warmClips.TryGetOrRender(variant.Recipe, out clip))
                 {
-                    play = default;
+                    play = new();
                     return false;
                 }
             }

@@ -261,13 +261,14 @@ def build_steps(plan: FastCheckPlan) -> Tuple[Tuple[CheckStep, ...], Tuple[Check
             quick.append(
                 CheckStep(name, name, (*_PYTHON_LAUNCHER, script, "--paths", *plan.csharp), ("csharp.format",))
             )
-        # A null test on a type parameter needs the type's constraints, so this
-        # check compiles the whole tree instead of the changed files (#240).
+        # The Roslyn source checks need types: a null test needs its type
+        # parameter's constraints (#240), and a default needs the type it
+        # makes (#271). So they compile the whole tree, not the changed files.
         quick.append(
             CheckStep(
-                "csharp.generic-null-tests",
-                "generic null-test check",
-                (*_PYTHON_LAUNCHER, ".net-tests/run_checks.py", "--generic-null-tests"),
+                "csharp.source-checks",
+                "Roslyn source checks",
+                (*_PYTHON_LAUNCHER, ".net-tests/run_checks.py", "--source-checks"),
                 ("csharp.format",),
             )
         )

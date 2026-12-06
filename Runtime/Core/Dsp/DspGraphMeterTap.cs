@@ -78,7 +78,7 @@ namespace WallstopStudios.DxAudio
         internal (bool Active, float Left, float Right, float HeldLeft, float HeldRight, bool Clipped) ReadNode(int authored)
         {
             int node = PreparedNode(authored);
-            return node < 0 ? default : _nodePeaks[node].Read();
+            return node < 0 ? (false, 0f, 0f, 0f, 0f, false) : _nodePeaks[node].Read();
         }
 
         internal (bool Active, float Left, float Right) ReadEdge(int authored)
@@ -86,7 +86,7 @@ namespace WallstopStudios.DxAudio
             int edge = _edges[authored];
             if (edge < 0)
             {
-                return default;
+                return (false, 0f, 0f);
             }
 
             (float left, float right) = Unpack(Interlocked.Read(ref _edgePeaks[edge]));

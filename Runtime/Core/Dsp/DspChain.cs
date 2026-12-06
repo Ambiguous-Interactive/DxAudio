@@ -258,7 +258,7 @@ namespace WallstopStudios.DxAudio
                 }
             }
 
-            descriptor = default;
+            descriptor = new();
             return false;
         }
 
@@ -270,7 +270,7 @@ namespace WallstopStudios.DxAudio
                 return _effects[effectIndex].TryGetParameterDescriptor(parameterKey, out descriptor);
             }
 
-            descriptor = default;
+            descriptor = new();
             return false;
         }
     }

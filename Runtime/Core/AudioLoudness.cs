@@ -40,7 +40,7 @@ namespace WallstopStudios.DxAudio
         {
             if (gain <= 0f)
             {
-                heardLufs = default;
+                heardLufs = 0f;
                 return false;
             }
 

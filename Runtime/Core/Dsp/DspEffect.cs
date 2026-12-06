@@ -103,7 +103,7 @@ namespace WallstopStudios.DxAudio
                 return true;
             }
 
-            descriptor = default;
+            descriptor = new();
             return false;
         }
 
@@ -115,7 +115,7 @@ namespace WallstopStudios.DxAudio
                 return true;
             }
 
-            descriptor = default;
+            descriptor = new();
             return false;
         }
 

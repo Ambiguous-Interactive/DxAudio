@@ -17,9 +17,9 @@ namespace WallstopStudios.DxAudio.Tooling
                 return ContractSnapshot.Print(args[1]);
             }
 
-            if (args.Length == 2 && args[0] == "--generic-null-tests")
+            if (args.Length == 2 && args[0] == "--source-checks")
             {
-                return GenericNullTests.Check(args[1]);
+                return SourceChecks.Run(args[1]);
             }
 
             Assembly assembly = Assembly.LoadFrom(args[0]);

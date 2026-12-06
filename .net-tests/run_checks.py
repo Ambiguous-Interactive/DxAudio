@@ -19,7 +19,9 @@ COMPATIBILITY = Path("Compatibility/DxAudio.Core.Compatibility.csproj")
 TESTS = Path("DxAudio.Tests.csproj")
 CATALOG = Path("Catalog/DxAudio.AnalyzerCatalog.csproj")
 RUN_CATALOG = ("run", "--project", str(CATALOG), "-c", "Release", "--no-restore", "--")
-FINDING = re.compile(r"^([^:\s]+\.cs:\d+):")
+FINDING = re.compile(r"^([^:\s]+\.cs:\d+):\d+: \[([a-z-]+)\] ")
+MARKER = re.compile(r"// flagged: ([a-z-]+(?:, [a-z-]+)*)$")
+LOCATED = re.compile(r"^[^:\s]+\.cs:\d+")
 
 
 def dotnet(
@@ -120,35 +122,37 @@ def verify_red_controls(environment: dict[str, str]) -> None:
         print("Compiler and analyzer negative controls passed.", flush=True)
 
 
-def check_generic_null_tests(environment: dict[str, str] | None) -> None:
-    """Prove the generic null-test check on its control tree, then run it on the package (#240).
+def check_sources(environment: dict[str, str] | None) -> None:
+    """Prove the Roslyn source checks on their control tree, then run them on the package (#240).
 
-    The control tree mirrors the package and gets the real TypeTraits guard. The check must
-    report exactly the control lines that end in "// flagged".
+    The control tree mirrors the package and gets the real TypeTraits guard. The checks must
+    report exactly the control lines that end in "// flagged: <rule>[, <rule>]", for those rules.
     """
     run_dotnet = partial(dotnet, env=environment)
-    with tempfile.TemporaryDirectory(prefix="dxaudio-generic-null-tests-") as directory:
+    with tempfile.TemporaryDirectory(prefix="dxaudio-source-checks-") as directory:
         root = Path(directory)
         shutil.copytree(ROOT / "Catalog" / "Controls", root, dirs_exist_ok=True)
         shutil.copy2(ROOT.parent / "Runtime" / "Core" / "TypeTraits.cs", root / "Runtime" / "Core")
         expected = {
-            f"{path.relative_to(root).as_posix()}:{number}"
+            (f"{path.relative_to(root).as_posix()}:{number}", rule)
             for path in root.rglob("*.cs")
             for number, line in enumerate(path.read_text(encoding="utf-8").splitlines(), 1)
-            if line.endswith("// flagged")
+            if (marker := MARKER.search(line))
+            for rule in marker.group(1).split(", ")
         }
         result = run_dotnet(
-            *RUN_CATALOG, "--generic-null-tests", str(root), check=False, capture_output=True
+            *RUN_CATALOG, "--source-checks", str(root), check=False, capture_output=True
         )
-        found = {
-            match.group(1) for match in map(FINDING.match, result.stdout.splitlines()) if match
-        }
-        if result.returncode != 1 or found != expected:
+        lines = result.stdout.splitlines()
+        found = {match.groups() for match in map(FINDING.match, lines) if match}
+        # A finding that FINDING cannot read would otherwise pass as no finding.
+        stray = [line for line in lines if LOCATED.match(line) and not FINDING.match(line)]
+        if result.returncode != 1 or found != expected or stray:
             raise SystemExit(
-                f"The generic null-test control must report exactly {sorted(expected)}.\n{result.stdout}\n{result.stderr}"
+                f"The source-check control must report exactly {sorted(expected)}.\n{result.stdout}\n{result.stderr}"
             )
-    print("Generic null-test control passed.", flush=True)
-    run_dotnet(*RUN_CATALOG, "--generic-null-tests", str(ROOT.parent))
+    print("Source-check control passed.", flush=True)
+    run_dotnet(*RUN_CATALOG, "--source-checks", str(ROOT.parent))
 
 
 def run_checks(*, test_only: bool, inventory: bool, scratch: Path | None = None) -> int:
@@ -202,7 +206,7 @@ def run_checks(*, test_only: bool, inventory: bool, scratch: Path | None = None)
             str(analyzers / "WallstopStudios.UnityHelpers.Analyzers.dll"),
             "UnityHelpers.ruleset",
         )
-        check_generic_null_tests(environment)
+        check_sources(environment)
         verify_red_controls(environment)
         run_dotnet("build", str(COMPATIBILITY), "-c", "Release", "--no-restore", "-warnaserror")
     test_artifacts.mkdir(parents=True, exist_ok=True)
@@ -233,16 +237,16 @@ def main() -> int:
         help="use fresh build artifacts and disable shared compilation",
     )
     parser.add_argument(
-        "--generic-null-tests",
+        "--source-checks",
         action="store_true",
-        help="run only the generic null-test check and its control",
+        help="run only the Roslyn source checks and their control",
     )
     options = parser.parse_args()
-    if options.generic_null_tests:
+    if options.source_checks:
         if options.test_only or options.inventory or options.clean:
-            parser.error("--generic-null-tests runs alone")
+            parser.error("--source-checks runs alone")
         dotnet("restore", str(CATALOG), "--locked-mode", "-warnaserror")
-        check_generic_null_tests(None)
+        check_sources(None)
         return 0
     if options.clean:
         if options.test_only or options.inventory:

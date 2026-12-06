@@ -487,7 +487,7 @@ namespace WallstopStudios.DxAudio
         {
             if (voice < 0 || _voices.Length <= voice)
             {
-                state = default;
+                state = new();
                 lease = 0;
                 return false;
             }
@@ -562,13 +562,13 @@ namespace WallstopStudios.DxAudio
         {
             if (cue == null || !cue.IsPlayable)
             {
-                handle = default;
+                handle = new();
                 return Drop(cue, SfxDropReason.NotPlayable);
             }
 
             if (cue.IsLooping != looping)
             {
-                handle = default;
+                handle = new();
                 return Drop(cue, SfxDropReason.WrongPlayMethod);
             }
 
@@ -577,7 +577,7 @@ namespace WallstopStudios.DxAudio
                 BuildVoices();
                 if (_voices.Length == 0)
                 {
-                    handle = default;
+                    handle = new();
                     return Drop(cue, SfxDropReason.NoVoice);
                 }
             }
@@ -589,7 +589,7 @@ namespace WallstopStudios.DxAudio
             double now = Time.unscaledTimeAsDouble;
             if (!looping && !_throttle.IsReady(cue, now, cue.MinimumIntervalSeconds))
             {
-                handle = default;
+                handle = new();
                 return Drop(cue, SfxDropReason.Throttled);
             }
 
@@ -598,20 +598,20 @@ namespace WallstopStudios.DxAudio
             int loopingLimit = _library != null ? _library.LoopingVoiceLimit : _voices.Length;
             if (looping && loopingLimit <= _heldCount)
             {
-                handle = default;
+                handle = new();
                 return Drop(cue, SfxDropReason.LoopLimit);
             }
 
             ReadStates();
             if (!SfxVoiceArbiter.TryChoose(_states, cue.Priority, _roundRobin, out int index, out bool interrupts))
             {
-                handle = default;
+                handle = new();
                 return Drop(cue, SfxDropReason.NoVoice);
             }
 
             if (!_playback.TryResolve(cue, out SfxPlayback play))
             {
-                handle = default;
+                handle = new();
                 return Drop(cue, SfxDropReason.NotPlayable);
             }
 
@@ -647,7 +647,7 @@ namespace WallstopStudios.DxAudio
             }
 #endif
             _leases[index] = ++_nextLease;
-            SfxLoopHandle started = default;
+            SfxLoopHandle started = new();
             if (looping)
             {
                 _held[index] = true;
