@@ -101,10 +101,10 @@ class PromotionTests(unittest.TestCase):
     base = "b" * 40
     branch = f"release-verify/v0.4.0-{base}"
 
-    def run_data(self, conclusion: str | None) -> WorkflowRun:
+    def run_data(self, conclusion: str | None, status: str = "completed") -> WorkflowRun:
         return {
             "id": 17,
-            "status": "completed",
+            "status": status,
             "conclusion": conclusion,
             "event": "workflow_dispatch",
             "head_sha": self.sha,
@@ -334,19 +334,25 @@ class PromotionTests(unittest.TestCase):
         checks: dict[str, WorkflowRun | None] = dict.fromkeys(WORKFLOWS, self.run_data("success"))
         listed = {"version": "0.4.0", "dist": {"integrity": "sha512-x"}}
         late = NPM_LISTING_GRACE + 1
+        errors = {
+            "npm": "npm has not listed 0.4.0",
+            "release": r"Release failure for v0\.4\.0: https://example\.com/release\. .*resume",
+        }
         for npm, age, conclusion, release, outcome in (
             (listed, 600, "success", None, "dispatch"),
             (listed, late, "success", None, "dispatch"),
             (None, 600, "success", None, "wait"),
-            (None, late, "success", None, "fail"),
-            # A failed Release is a defect: reconciliation neither re-runs nor re-dispatches it.
-            (listed, 600, "failure", None, "idle"),
+            (None, late, "success", None, "npm"),
+            # A failed Release fails reconciliation with its link; only resume re-runs it (#265).
+            (listed, 600, "failure", None, "release"),
+            (listed, 600, None, None, "wait"),
             (listed, 600, "success", {"draft": False}, "idle"),
         ):
             run = {
                 "id": 23,
                 "head_branch": "v0.4.0",
-                "status": "completed",
+                "html_url": "https://example.com/release",
+                "status": "completed" if conclusion else "in_progress",
                 "conclusion": conclusion,
                 "updated_at": "2026-12-06T12:00:00Z",
             }
@@ -380,8 +386,8 @@ class PromotionTests(unittest.TestCase):
                 patch("auto_release.dispatch") as dispatch,
                 patch("auto_release.summary"),
             ):
-                if outcome == "fail":
-                    with self.assertRaisesRegex(ValueError, "npm has not listed 0.4.0"):
+                if outcome in errors:
+                    with self.assertRaisesRegex(ValueError, errors[outcome]):
                         promote(self.branch, self.sha, retry=False, dispatch_missing=True)
                 else:
                     promote(self.branch, self.sha, retry=False, dispatch_missing=True)
@@ -470,12 +476,25 @@ class PromotionTests(unittest.TestCase):
                 )
 
     def test_cannot_tag_until_every_check_passes(self) -> None:
-        for conclusion in (None, "failure", "cancelled", "skipped", "success"):
-            with self.subTest(conclusion=conclusion):
+        # A failed check fails reconciliation with its link until resume re-runs it (#265).
+        for status, conclusion, retry in (
+            (None, None, False),
+            ("in_progress", None, False),
+            ("completed", "failure", False),
+            ("completed", "cancelled", False),
+            ("completed", "skipped", False),
+            ("completed", "failure", True),
+            ("completed", "success", False),
+        ):
+            with self.subTest(status=status, conclusion=conclusion, retry=retry):
                 checks: dict[str, WorkflowRun | None] = dict.fromkeys(
                     WORKFLOWS, self.run_data("success")
                 )
-                checks["unity-tests.yml"] = self.run_data(conclusion) if conclusion else None
+                unity = self.run_data(conclusion, status or "completed")
+                unity["id"] = 29
+                unity["html_url"] = "https://example.com/unity"
+                checks["unity-tests.yml"] = unity if status else None
+                failed = status == "completed" and conclusion != "success"
                 with (
                     patch.dict(
                         "os.environ",
@@ -490,7 +509,15 @@ class PromotionTests(unittest.TestCase):
                     patch("auto_release.dispatch") as dispatch,
                     patch("auto_release.summary"),
                 ):
-                    promote(self.branch, self.sha, retry=False)
+                    if failed and not retry:
+                        error = (
+                            rf"{self.sha}: unity-tests\.yml {conclusion}: "
+                            r"https://example\.com/unity\. .*resume"
+                        )
+                        with self.assertRaisesRegex(ValueError, error):
+                            promote(self.branch, self.sha, retry=False)
+                    else:
+                        promote(self.branch, self.sha, retry=retry)
                 if conclusion == "success":
                     api.assert_any_call(
                         f"statuses/{self.sha}",
@@ -512,6 +539,9 @@ class PromotionTests(unittest.TestCase):
                     dispatch.assert_called_once_with(
                         "release.yml", "v0.4.0", {"expected_sha": self.sha}
                     )
+                elif retry:
+                    api.assert_called_once_with("actions/runs/29/rerun", method="POST")
+                    dispatch.assert_not_called()
                 else:
                     api.assert_not_called()
                     dispatch.assert_not_called()

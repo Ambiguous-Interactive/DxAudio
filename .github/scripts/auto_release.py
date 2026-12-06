@@ -284,6 +284,7 @@ def promote(branch: str, sha: str, *, retry: bool, dispatch_missing: bool = Fals
     tag = f"v{version}"
     runs = validation_runs(branch, sha)
     ready = True
+    failed: list[str] = []
     for workflow, check in runs.items():
         if check is None:
             if retry or dispatch_missing:
@@ -301,8 +302,19 @@ def promote(branch: str, sha: str, *, retry: bool, dispatch_missing: bool = Fals
         summary(f"{workflow}: {check['conclusion'] or check['status']} — {check['html_url']}")
         if check["status"] != "completed" or check["conclusion"] != "success":
             ready = False
-            if retry and check["status"] == "completed":
+            if check["status"] != "completed":
+                continue
+            if retry:
                 api(f"actions/runs/{check['id']}/rerun", method="POST")
+            else:
+                failed.append(f"{workflow} {check['conclusion']}: {check['html_url']}")
+    # Only resume and the weekly start re-run a check: reconciliation stays red until then (#265).
+    if failed:
+        raise ValueError(
+            f"Validation failed on {sha}: {'; '.join(failed)}. Find the cause, then run "
+            "Weekly auto-release with resume to re-run the checks, or with prepare after "
+            "a fix lands on main."
+        )
     if not ready:
         return
     tag_sha = ref_sha(f"tags/{tag}")
@@ -333,7 +345,12 @@ def promote(branch: str, sha: str, *, retry: bool, dispatch_missing: bool = Fals
     latest = next((release for release in releases if release["head_branch"] == tag), None)
     if latest is None:
         dispatch("release.yml", tag, {"expected_sha": sha})
-    elif retry and latest["status"] == "completed" and latest["conclusion"] != "success":
+    elif latest["status"] == "completed" and latest["conclusion"] != "success":
+        if not retry:
+            raise ValueError(
+                f"Release {latest['conclusion']} for {tag}: {latest['html_url']}. "
+                "Find the cause, then run Weekly auto-release with resume."
+            )
         api(f"actions/runs/{latest['id']}/rerun", method="POST")
         summary(f"Retried publication for {tag}. {latest['html_url']}")
     elif (
