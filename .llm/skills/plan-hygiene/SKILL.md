@@ -22,19 +22,21 @@ metadata:
 | Raw captures and benchmark output                             | `.artifacts/`                     |
 
 `PLAN.md`, `GOAL.md`, `progress/`, and their Unity metas are local-only and gitignored. Never force-add, package, or publish
-them. The one copy is the tracker issue, which carries only the queue sections of `PLAN.md`.
+them. The one copy is the tracker issue: it carries `PLAN.md` from `## Queue` to the end, which includes the owner list.
 
 ## Plan contract
 
 - An ordered queue of checkbox lines. A session takes the first unchecked line that is not blocked, and at most one
   line is marked `in progress (PR #N)`.
 - Each line states the remaining action, its issue, and its gate. Include a blocker only when it changes execution.
-- Blocked lines move to a "Waiting on the owner" list that names the decision or action each needs.
+- Blocked lines move to a "Waiting on the owner" list that names the decision or action each needs. Each session
+  checks that list first; a line whose block the owner resolved returns to the queue at its earlier position.
 - Tick a line after its pull request merges and its gate passes. Delete ticked lines at the next re-triage. Do not
   keep landed PRs or session summaries.
 - Re-triage when no line is unblocked or new issues pile up: inventory open issues and their last comments, then
   reorder.
-- A tracker issue mirrors the queue. `PLAN.md` stays the source; replace the issue body after each change.
+- A tracker issue mirrors the queue. `PLAN.md` stays the source. After each change, replace the issue body with the
+  `DISCLOSURE: LLM-GENERATED TEXT` line followed by `PLAN.md` from `## Queue` to the end.
 - Omit standing constraints, command catalogs, and repeated status sections.
 - Do not copy an issue or skill into the plan. Link the authoritative source.
 - Target 60 lines; review before exceeding 80.

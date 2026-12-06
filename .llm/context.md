@@ -198,7 +198,7 @@ prints its scopes in the `X-OAuth-Scopes` header.
 ### Planning and session records
 
 - `PLAN.md` holds the ordered work queue, its selection rules, and the items waiting on the owner. A tracker issue
-  mirrors it. Follow [plan-hygiene](./skills/plan-hygiene/SKILL.md).
+  mirrors it from `## Queue` to the end. Follow [plan-hygiene](./skills/plan-hygiene/SKILL.md).
 - `GOAL.md` holds the tracks, the session loop, and the done check that `/goal Achieve GOAL.md` uses: one queue item
   per session, landed as one merged pull request.
 - Completed work, measurements and validation evidence go to `progress/session-NNN-brief-description.md`.
