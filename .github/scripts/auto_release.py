@@ -373,10 +373,13 @@ def plan(base: str, version: str, day: date) -> tuple[str, str, str] | None:
     _, notes, _ = split_changelog(changelog)
     candidate, reason = classify(version, notes)
     if candidate is None:
+        # The changelog records user-facing changes only, so a test or refactor has no notes (#289).
         changed = git("diff", "--name-only", f"v{version}^{{commit}}", base, "--", *PRODUCT_PATHS)
-        if changed:
-            raise ValueError(f"Package changes need release notes:\n{changed}")
-        summary(reason)
+        summary(
+            f"{reason}. The next release with notes ships these changes since v{version}:\n{changed}"
+            if changed
+            else reason
+        )
         return None
     if not re.search(rf"(?m)^## \[{re.escape(version)}\] - ", changelog):
         raise ValueError("Current package version has no dated changelog section")

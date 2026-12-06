@@ -9,6 +9,7 @@ import re
 import tarfile
 import tempfile
 import unittest
+from contextlib import redirect_stdout
 from datetime import UTC, date, datetime, timedelta
 from email.message import Message
 from pathlib import Path
@@ -25,6 +26,7 @@ from auto_release import (
     candidates,
     classify,
     dispatch,
+    plan,
     prepare,
     promote,
     release_edits,
@@ -63,6 +65,32 @@ class ReleaseDecisionTests(unittest.TestCase):
         ):
             with self.subTest(current=current, notes=notes), self.assertRaises(ValueError):
                 classify(current, notes)
+
+    def test_package_changes_without_notes_skip_the_release(self) -> None:
+        # Tests and refactors ship without notes, so they must not fail reconciliation (#289).
+        changelog = "# Changelog\n\n## [Unreleased]\n\n## [0.6.0] - 2026-12-06\n"
+        files = "Editor/DspAssetBaker.cs\nTests/Editor/Core/SfxSelectionTests.cs"
+        for changed, expected in (
+            (
+                files,
+                f"No release notes. The next release with notes ships these changes since v0.6.0:\n{files}\n",
+            ),
+            ("", "No release notes\n"),
+        ):
+            output = io.StringIO()
+            with (
+                self.subTest(changed=changed),
+                patch("auto_release.git", side_effect=[changelog, changed]) as git,
+                redirect_stdout(output),
+            ):
+                assert plan("base", "0.6.0", date(2026, 12, 6)) is None
+                assert git.call_args_list[1].args[:4] == (
+                    "diff",
+                    "--name-only",
+                    "v0.6.0^{commit}",
+                    "base",
+                )
+                assert output.getvalue() == expected
 
     def test_rotate_keeps_notes_and_history(self) -> None:
         source = "# Changelog\n\n## [Unreleased]\n\n### Added\n\n- Add a feature.\n\n## [0.3.0] - 2026-11-15\n"
