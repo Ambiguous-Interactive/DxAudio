@@ -27,17 +27,23 @@ namespace WallstopStudios.DxAudio.Tooling
                     continue;
                 }
 
-                ITypeSymbol type = model.GetTypeInfo(node).Type;
+                ITypeSymbol type = Target(model, node, model.GetTypeInfo(node).Type);
                 string location = SourceChecks.Location(node);
-                ITypeSymbol unresolved = type == null ? null : Unresolved(type);
-                if (type == null || unresolved != null)
+                if (type is null or { TypeKind: TypeKind.Error, Name: "" or "var" })
                 {
-                    string named = Named(model, node, unresolved ?? type);
                     findings.Add(
-                        named is null or "" or "?"
-                            ? $"{location}: [unnamed-default] '{node}' takes its type from code that does not resolve here, such as an NUnit call, so the check cannot name it. "
-                                + "Write the value it stands for: new Foo(), null or a literal (rule 18, #271)."
-                            : $"{location}: [default] '{node}' needs '{named}', which does not resolve here. Declare it in SourceChecks.UnityTypes as the class, struct, enum or interface it is."
+                        $"{location}: [unnamed-default] '{node}' takes its type from code that does not resolve here, such as an NUnit call, so the check cannot name it. "
+                            + "Write the value it stands for: new Foo(), null or a literal, or default(Foo) for an enum or a type parameter (rule 18, #271)."
+                    );
+                    continue;
+                }
+
+                ITypeSymbol unresolved = Unresolved(type);
+                if (unresolved != null)
+                {
+                    findings.Add(
+                        $"{location}: [default] '{node}' needs '{unresolved.ToDisplayString()}', which does not resolve here. "
+                            + "Declare it in SourceChecks.UnityTypes as the class, struct, enum or interface it is."
                     );
                     continue;
                 }
@@ -53,8 +59,8 @@ namespace WallstopStudios.DxAudio.Tooling
             }
         }
 
-        // When an assignment or a conditional gives a default a type that does not resolve, Roslyn types the default as a nameless error type, so the assignment or the conditional names it.
-        private static string Named(SemanticModel model, SyntaxNode node, ITypeSymbol type)
+        // When the code around a default does not resolve, Roslyn types the default as a nameless error type. An assignment or a conditional around it can still give the type it makes.
+        private static ITypeSymbol Target(SemanticModel model, SyntaxNode node, ITypeSymbol type)
         {
             for (
                 SyntaxNode outer = node.Parent;
@@ -65,7 +71,7 @@ namespace WallstopStudios.DxAudio.Tooling
                 type = model.GetTypeInfo(outer).Type;
             }
 
-            return type?.ToDisplayString();
+            return type;
         }
 
         // A type parameter that is neither a class nor a struct rests on its constraints, and in Unity a constraint to an undeclared class makes it a class.

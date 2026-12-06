@@ -49,7 +49,8 @@ namespace UnityEditor
             new[] { "UNITY_5_3_OR_NEWER", "UNITY_EDITOR", "UNITY_EDITOR_WIN", "UNITY_2022_3_OR_NEWER", "DXMESSAGING_PRESENT" },
         };
 
-        public static int Run(string root)
+        // listed is the set of files the run must read. For the package, run_checks.py passes the .cs files that git lists outside the control tree.
+        public static int Run(string root, string[] listed)
         {
             string[] paths = GenericNullTests
                 .Scope.Union(StructDefaults.Scope)
@@ -65,6 +66,18 @@ namespace UnityEditor
             SortedSet<string> findings = new(StringComparer.Ordinal);
             Dictionary<string, bool> branches = new(StringComparer.Ordinal);
             Dictionary<string, string> kept = new(StringComparer.Ordinal);
+            findings.UnionWith(
+                listed
+                    .Except(paths, StringComparer.Ordinal)
+                    .Select(path =>
+                        $"{path}:1:1: [scope] git lists this file, but the source checks skip it. Add its directory to StructDefaults.Scope, or ignore it in .gitignore if it is build output."
+                    )
+            );
+            findings.UnionWith(
+                paths
+                    .Except(listed, StringComparer.Ordinal)
+                    .Select(path => $"{path}:1:1: [scope] the source checks read this file, but git ignores it. Skip it in SourceChecks.Run, or stop ignoring it.")
+            );
 
             foreach (string[] symbols in Configurations)
             {

@@ -14,6 +14,15 @@ namespace WallstopStudios.DxAudio.Tests.Editor.Controls
             Assert.That(span, Is.EqualTo(default)); // flagged: unnamed-default
             (long Callback, long Drain) peaks = span.Ticks < 1L ? (1L, 2L) : default; // flagged: default
             Assert.That(peaks.Drain, Is.EqualTo(2L));
+
+            // An assignment names the type that unresolved code hides: a primitive gets its literal and an enum keeps default. A var from such code stays unnamed.
+            double ratio;
+            ratio = span.Ticks < 1L ? default : TestContext.CurrentContext.Random.NextDouble(); // flagged: default
+            DayOfWeek day;
+            day = span.Ticks < 1L ? default : TestContext.CurrentContext.Random.NextEnum<DayOfWeek>();
+            var (low, high) = TestContext.CurrentContext.Random.NextRange();
+            low = default; // flagged: unnamed-default
+            Assert.That(ratio + day + low + high, Is.Not.Null);
         }
 
 #if DEBUG && !UNITY_5_3_OR_NEWER
