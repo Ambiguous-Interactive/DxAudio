@@ -21,6 +21,13 @@ namespace WallstopStudios.DxAudio.Controls
             return default; // flagged: default
         }
 
+        private static TFirst Chained<TFirst, TSecond>()
+            where TFirst : TSecond
+            where TSecond : AudioClip
+        {
+            return default; // flagged: default
+        }
+
         private static TMessage Message<TMessage>()
             where TMessage : IBroadcastMessage
         {

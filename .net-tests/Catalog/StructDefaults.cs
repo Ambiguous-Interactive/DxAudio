@@ -33,7 +33,7 @@ namespace WallstopStudios.DxAudio.Tooling
                 {
                     findings.Add(
                         $"{location}: [default] '{node}' needs '{(unresolved ?? type)?.ToDisplayString()}', which does not resolve here. "
-                            + "Declare it in SourceChecks.UnityTypes as the class, struct or enum it is."
+                            + "Declare it in SourceChecks.UnityTypes as the class, struct, enum or interface it is."
                     );
                     continue;
                 }
@@ -80,9 +80,11 @@ namespace WallstopStudios.DxAudio.Tooling
                 case SpecialType.System_Int16:
                 case SpecialType.System_UInt16:
                 case SpecialType.System_Int32:
-                case SpecialType.System_IntPtr when type.IsNativeIntegerType:
-                case SpecialType.System_UIntPtr when type.IsNativeIntegerType:
                     return "0";
+                case SpecialType.System_IntPtr:
+                    return "0 for an nint, or IntPtr.Zero";
+                case SpecialType.System_UIntPtr:
+                    return "0 for an nuint, or UIntPtr.Zero";
                 case SpecialType.System_UInt32:
                     return "0u";
                 case SpecialType.System_Int64:
