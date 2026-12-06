@@ -95,8 +95,8 @@ namespace WallstopStudios.DxAudio.Editor
 
         internal void Clear()
         {
-            _left = default;
-            _right = default;
+            _left = new();
+            _right = new();
             Array.Clear(_spectrum, 0, _spectrum.Length);
             ClearMix();
         }

@@ -50,8 +50,8 @@ namespace WallstopStudios.DxAudio.Editor
         {
             if (clip == null || clip.loadType != AudioClipLoadType.DecompressOnLoad || clip.loadState != AudioDataLoadState.Loaded)
             {
-                level = default;
-                peak = default;
+                level = 0f;
+                peak = 0f;
                 return false;
             }
 
@@ -60,8 +60,8 @@ namespace WallstopStudios.DxAudio.Editor
             long count = (long)clip.samples * channels;
             if (count <= 0 || MaximumSamples < count || (long)frequency * MaximumDurationSeconds < clip.samples)
             {
-                level = default;
-                peak = default;
+                level = 0f;
+                peak = 0f;
                 return false;
             }
 
@@ -71,8 +71,8 @@ namespace WallstopStudios.DxAudio.Editor
             {
                 if (!clip.GetData(samples, 0))
                 {
-                    level = default;
-                    peak = default;
+                    level = 0f;
+                    peak = 0f;
                     return false;
                 }
 
@@ -109,8 +109,8 @@ namespace WallstopStudios.DxAudio.Editor
             double rms = Math.Sqrt(loudest / window);
             if (!(SilenceRms <= rms) || !AudioMath.IsFinite(highest))
             {
-                level = default;
-                peak = default;
+                level = 0f;
+                peak = 0f;
                 return false;
             }
 

@@ -146,7 +146,7 @@ or `Feature`. Bodies stay under 300 lines; bulk material moves to `.llm/referenc
     that a value is made. Primitives take a literal; an enum's unset value stays `default`, because rule 16 makes
     `Unknown` unnameable; nullable value types and reference types take `null`; a type parameter keeps `default`
     unless a `class` or base-class constraint makes it a reference type. `.net-tests/Catalog/StructDefaults.cs`
-    enforces this in `Runtime/` in the fast check, the gate, and CI. `Editor/` and the tests still use `default`;
+    enforces this in `Runtime/` and `Editor/` in the fast check, the gate, and CI. The tests still use `default`;
     [#271](https://github.com/Ambiguous-Interactive/DxAudio/issues/271) tracks their sweep.
 
 ### Testing

@@ -22,6 +22,7 @@ RUN_CATALOG = ("run", "--project", str(CATALOG), "-c", "Release", "--no-restore"
 FINDING = re.compile(r"^([^:\s]+\.cs:\d+):\d+: \[([a-z-]+)\] ")
 MARKER = re.compile(r"// flagged: ([a-z-]+(?:, [a-z-]+)*)$")
 LOCATED = re.compile(r"^[^:\s]+\.cs:\d+")
+UNNAMED = re.compile(r"needs '\??'")
 
 
 def dotnet(
@@ -147,9 +148,12 @@ def check_sources(environment: dict[str, str] | None) -> None:
         found = {match.groups() for match in map(FINDING.match, lines) if match}
         # A finding that FINDING cannot read would otherwise pass as no finding.
         stray = [line for line in lines if LOCATED.match(line) and not FINDING.match(line)]
-        if result.returncode != 1 or found != expected or stray:
+        # A finding for a type that does not resolve must name it, or the hint cannot be followed.
+        unnamed = [line for line in lines if UNNAMED.search(line)]
+        if result.returncode != 1 or found != expected or stray or unnamed:
             raise SystemExit(
-                f"The source-check control must report exactly {sorted(expected)}.\n{result.stdout}\n{result.stderr}"
+                f"The source-check control must report exactly {sorted(expected)}, and name each type"
+                f" that does not resolve.\n{result.stdout}\n{result.stderr}"
             )
     print("Source-check control passed.", flush=True)
     run_dotnet(*RUN_CATALOG, "--source-checks", str(ROOT.parent))

@@ -318,7 +318,7 @@ namespace WallstopStudios.DxAudio.Editor
 
         private static Band FindBand(float[] frequencies, double[] warped, double[] residual, double[] shape, double[] weights, int sampleRate, ref double bestError)
         {
-            Band best = default;
+            Band best = new();
             float maximumCenter = GetMaximumCenterHz(sampleRate);
             TryCenter(DspFilter.MinimumFrequencyHz, sampleRate, warped, residual, shape, weights, ref best, ref bestError);
             // Keep the seed grid at the drawing resolution. Score each seed at the finer resolution.

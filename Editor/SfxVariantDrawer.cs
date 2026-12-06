@@ -22,7 +22,7 @@ namespace WallstopStudios.DxAudio.Editor
                 index = parsed;
                 return 0 <= parsed;
             }
-            index = default;
+            index = 0; // UNH-SUPPRESS: the out value for a path with no take index, not a clamped selection.
             return false;
         }
 

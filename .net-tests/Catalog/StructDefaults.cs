@@ -4,8 +4,9 @@ namespace WallstopStudios.DxAudio.Tooling
     using System.Linq;
     using Microsoft.CodeAnalysis;
     using Microsoft.CodeAnalysis.CSharp;
+    using Microsoft.CodeAnalysis.CSharp.Syntax;
 
-    /// <summary>Refuses a <c>default</c> that rule 18 in <c>.llm/context.md</c> replaces, in <c>Runtime/</c> (#271).</summary>
+    /// <summary>Refuses a <c>default</c> that rule 18 in <c>.llm/context.md</c> replaces, in <c>Runtime/</c> and <c>Editor/</c> (#271).</summary>
     /// <remarks>
     /// Rule 18 makes a struct with <c>new()</c> or <c>new Foo(...)</c>, a primitive with a literal, and a nullable value or a reference
     /// with <c>null</c>, because <c>default</c> hides that a value is made. A <c>default</c> literal or <c>default(T)</c> keeps its form
@@ -15,7 +16,7 @@ namespace WallstopStudios.DxAudio.Tooling
     /// </remarks>
     internal static class StructDefaults
     {
-        public static readonly string[] Scope = { "Runtime" };
+        public static readonly string[] Scope = { "Runtime", "Editor" };
 
         public static void Check(SyntaxTree tree, SemanticModel model, ISet<string> findings, IDictionary<string, string> kept)
         {
@@ -32,7 +33,7 @@ namespace WallstopStudios.DxAudio.Tooling
                 if (type == null || unresolved != null)
                 {
                     findings.Add(
-                        $"{location}: [default] '{node}' needs '{(unresolved ?? type)?.ToDisplayString()}', which does not resolve here. "
+                        $"{location}: [default] '{node}' needs '{Named(model, node, unresolved ?? type)}', which does not resolve here. "
                             + "Declare it in SourceChecks.UnityTypes as the class, struct, enum or interface it is."
                     );
                     continue;
@@ -47,6 +48,21 @@ namespace WallstopStudios.DxAudio.Tooling
                 string name = type.ToDisplayString(SymbolDisplayFormat.MinimallyQualifiedFormat);
                 findings.Add($"{location}: [default] '{node}' makes a value of type {name}. Write {Replacement(type, name)} instead (rule 18, #271).");
             }
+        }
+
+        // When an assignment or a conditional gives a default a type that does not resolve, Roslyn types the default as a nameless error type, so the assignment or the conditional names it.
+        private static string Named(SemanticModel model, SyntaxNode node, ITypeSymbol type)
+        {
+            for (
+                SyntaxNode outer = node.Parent;
+                type is { TypeKind: TypeKind.Error, Name: "" } && outer is AssignmentExpressionSyntax or ConditionalExpressionSyntax;
+                outer = outer.Parent
+            )
+            {
+                type = model.GetTypeInfo(outer).Type;
+            }
+
+            return type?.ToDisplayString();
         }
 
         // A type parameter that is neither a class nor a struct rests on its constraints, and in Unity a constraint to an undeclared class makes it a class.

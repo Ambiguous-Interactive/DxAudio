@@ -39,7 +39,7 @@ namespace WallstopStudios.DxAudio.Editor
         {
             if (!(0f < graph.width && 0f < graph.height && 0f < map.width && 0f < map.height))
             {
-                origin = default;
+                origin = new();
                 scale = 0f;
                 return false;
             }
@@ -48,7 +48,7 @@ namespace WallstopStudios.DxAudio.Editor
             Vector2 offset = map.center - graph.center * fit;
             if (!AudioMath.IsFinite(offset.x) || !AudioMath.IsFinite(offset.y) || !(0f < fit && AudioMath.IsFinite(fit)))
             {
-                origin = default;
+                origin = new();
                 scale = 0f;
                 return false;
             }

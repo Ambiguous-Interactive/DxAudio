@@ -114,7 +114,7 @@ namespace WallstopStudios.DxAudio.Editor
             if (graph == null)
             {
                 bakedClip = null;
-                entry = default;
+                entry = new();
                 error = "Graph asset is null.";
                 return false;
             }
@@ -123,7 +123,7 @@ namespace WallstopStudios.DxAudio.Editor
             if (string.IsNullOrEmpty(graphAssetPath))
             {
                 bakedClip = null;
-                entry = default;
+                entry = new();
                 error = $"Graph asset '{graph.name}' must be saved on disk before baking to WAV.";
                 return false;
             }
@@ -135,7 +135,7 @@ namespace WallstopStudios.DxAudio.Editor
             if (!TryBakeRecipeToPath(graphAssetPath, recipe, wavAssetPath, bitDepth, forceRebake, out AudioClip clip, out DspBakeLogEntry logEntry, out string bakeError))
             {
                 bakedClip = null;
-                entry = default;
+                entry = new();
                 error = bakeError;
                 return false;
             }
@@ -628,7 +628,7 @@ namespace WallstopStudios.DxAudio.Editor
             if (!DspClipSink.TryRenderPcm(recipe, out float[] pcm, out int frames, out int channels, out int sampleRate, out string renderError))
             {
                 bakedClip = null;
-                entry = default;
+                entry = new();
                 error = renderError;
                 return false;
             }
@@ -636,7 +636,7 @@ namespace WallstopStudios.DxAudio.Editor
             if (!TryWriteAndImportWav(wavAssetPath, fullWavPath, pcm, frames, channels, sampleRate, bitDepth, hash, out AudioClip importedClip, out string writeError))
             {
                 bakedClip = null;
-                entry = default;
+                entry = new();
                 error = writeError;
                 return false;
             }

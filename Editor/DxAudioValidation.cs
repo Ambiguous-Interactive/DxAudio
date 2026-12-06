@@ -308,7 +308,7 @@ namespace WallstopStudios.DxAudio.Editor
                     rule = Rule.ThrottledDrop;
                     break;
                 default:
-                    finding = default;
+                    finding = new();
                     return false;
             }
 

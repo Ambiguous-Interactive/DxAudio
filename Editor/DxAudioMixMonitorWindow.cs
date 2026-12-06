@@ -526,7 +526,7 @@ namespace WallstopStudios.DxAudio.Editor
 
         internal (AudioClip clip, float seconds) SelectedClip()
         {
-            return 0 <= _selectedVoice ? Timeline.Clip(Cursor, _selectedVoice) : default;
+            return 0 <= _selectedVoice ? Timeline.Clip(Cursor, _selectedVoice) : (null, 0f);
         }
 
         private void ResetHistory(int voiceCount)
@@ -906,8 +906,8 @@ namespace WallstopStudios.DxAudio.Editor
             }
 
             _auditionOwner = null;
-            _sfxAudition = default;
-            _musicAudition = default;
+            _sfxAudition = (0f, false, false);
+            _musicAudition = (0f, false, false);
             ApplyPlayerAudition();
         }
 
@@ -1189,7 +1189,7 @@ namespace WallstopStudios.DxAudio.Editor
             {
                 for (int frame = 0; frame < Timeline.Count; ++frame)
                 {
-                    (MusicTrack track, float fade) = 0 <= deck ? Timeline.Deck(frame, deck) : default;
+                    (MusicTrack track, float fade) = 0 <= deck ? Timeline.Deck(frame, deck) : (null, 0f);
                     float? value = 0 <= deck ? (track != null ? fade : (float?)null) : Timeline.DuckGain(frame);
                     if (!value.HasValue || previousTrack != track || !Timeline.CanJoin(frame, MaxSampleGapSeconds))
                     {
