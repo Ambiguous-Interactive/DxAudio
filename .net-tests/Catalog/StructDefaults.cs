@@ -50,7 +50,7 @@ namespace WallstopStudios.DxAudio.Tooling
             }
         }
 
-        // Roslyn types a default that an assignment or a conditional targets as a nameless error type, and that assignment or conditional names it.
+        // When an assignment or a conditional gives a default a type that does not resolve, Roslyn types the default as a nameless error type, so the assignment or the conditional names it.
         private static string Named(SemanticModel model, SyntaxNode node, ITypeSymbol type)
         {
             for (

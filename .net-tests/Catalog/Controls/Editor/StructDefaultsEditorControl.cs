@@ -20,6 +20,13 @@ namespace WallstopStudios.DxAudio.Editor.Controls
                 return false;
             }
 
+            if (graph.height <= 0f)
+            {
+                origin = 0f < graph.width ? default : default; // flagged: default
+                scale = 0f;
+                return false;
+            }
+
             origin = new();
             scale = 1f;
             return true;
