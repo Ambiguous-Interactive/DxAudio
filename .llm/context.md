@@ -144,9 +144,10 @@ or `Feature`. Bodies stay under 300 lines; bulk material moves to `.llm/referenc
     `scripts/lint_atomic_state.py` enforces the banned forms in the fast check, the gate, and CI.
 18. Make a value of a non-primitive, non-enum struct with `new()` or `new Foo(...)`, never `default`: `default` hides
     that a value is made. Primitives take a literal; an enum's unset value stays `default`, because rule 16 makes
-    `Unknown` unnameable; nullable value types and reference types take `null`; an unconstrained generic `T` keeps
-    `default`. Older code still uses `default`; [#271](https://github.com/Ambiguous-Interactive/DxAudio/issues/271)
-    tracks the sweep and its lint.
+    `Unknown` unnameable; nullable value types and reference types take `null`; a type parameter keeps `default`
+    unless a `class` constraint makes it a reference. `.net-tests/Catalog/StructDefaults.cs` enforces this in
+    `Runtime/` in the fast check, the gate, and CI. `Editor/` and the tests still use `default`;
+    [#271](https://github.com/Ambiguous-Interactive/DxAudio/issues/271) tracks their sweep.
 
 ### Testing
 
