@@ -98,7 +98,7 @@ namespace WallstopStudios.DxAudio
             GridResolution = gridResolution;
             QualityGate = qualityGate ?? DspVibeQualityGate.Default;
             HasReferenceFeatures = referenceFeatures.HasValue;
-            ReferenceFeatures = referenceFeatures ?? default;
+            ReferenceFeatures = referenceFeatures ?? new DspVibeFeatures();
         }
     }
 }

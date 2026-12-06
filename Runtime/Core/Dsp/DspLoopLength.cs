@@ -18,7 +18,7 @@ namespace WallstopStudios.DxAudio
         public const float MaximumLoopSeconds = 300f;
 
         /// <summary>Unset loop length (non-looped graph or module).</summary>
-        public static DspLoopLength None => default;
+        public static DspLoopLength None => new();
 
         /// <summary>Whether this declaration specifies a loop length (either bars or explicit seconds).</summary>
         public readonly bool IsLooped => 0 < Bars || 0f < LoopSeconds;

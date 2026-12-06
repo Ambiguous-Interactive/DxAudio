@@ -68,8 +68,8 @@ namespace WallstopStudios.DxAudio
 
             if (victim < 0)
             {
-                index = default;
-                interrupts = default;
+                index = 0;
+                interrupts = false;
                 return false;
             }
 

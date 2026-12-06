@@ -40,7 +40,7 @@ namespace WallstopStudios.DxAudio
             string outputNode,
             IReadOnlyList<DspExposedKnob> exposedKnobs = null,
             object identity = null,
-            DspLoopLength loopLength = default
+            DspLoopLength loopLength = new()
         )
         {
             Name = string.IsNullOrWhiteSpace(name) ? "Module" : name;

@@ -522,13 +522,13 @@ namespace WallstopStudios.DxAudio
         {
             if (node < 0 || NodeCount <= node || string.IsNullOrWhiteSpace(parameterKey))
             {
-                socket = default;
+                socket = new();
                 return false;
             }
 
             if (!TryResolveTargetParameter(node, targetEffectIndex, parameterKey, out DspParameterDescriptor descriptor))
             {
-                socket = default;
+                socket = new();
                 return false;
             }
 
@@ -1320,7 +1320,7 @@ namespace WallstopStudios.DxAudio
             {
                 if (0 <= targetEffectIndex)
                 {
-                    descriptor = default;
+                    descriptor = new();
                     return false;
                 }
 
@@ -1334,7 +1334,7 @@ namespace WallstopStudios.DxAudio
                     : _chains[node].TryGetParameterDescriptor(parameterKey, out descriptor);
             }
 
-            descriptor = default;
+            descriptor = new();
             return false;
         }
 

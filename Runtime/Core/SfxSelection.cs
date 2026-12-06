@@ -56,7 +56,7 @@ namespace WallstopStudios.DxAudio
         {
             if ((TypeTraits<TKey>.CanBeNull && key == null) || variantCount <= 0)
             {
-                index = default;
+                index = 0;
                 return false;
             }
 
@@ -114,7 +114,7 @@ namespace WallstopStudios.DxAudio
                 || variantCount <= last
             )
             {
-                index = default;
+                index = 0;
                 return false;
             }
 

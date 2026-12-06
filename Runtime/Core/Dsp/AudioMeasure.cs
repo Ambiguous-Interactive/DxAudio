@@ -51,7 +51,7 @@ namespace WallstopStudios.DxAudio
         {
             if (!TryGetFrameCount(samples, offset, count, channels, out int frameCount))
             {
-                return default;
+                return new();
             }
 
             bool hasNonFinite = false;
@@ -982,7 +982,7 @@ namespace WallstopStudios.DxAudio
         {
             if (!TryGetFrameCount(samples, offset, count, channels, out int frameCount) || frameCount < 2 || !AreAllSamplesFinite(samples, offset, count))
             {
-                seam = default;
+                seam = new();
                 return false;
             }
 

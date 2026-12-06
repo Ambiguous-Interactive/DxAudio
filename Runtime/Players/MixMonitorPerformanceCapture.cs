@@ -52,7 +52,7 @@ namespace WallstopStudios.DxAudio
             MixMonitorPerformanceCapture capture = _active;
             if (capture == null || !ReferenceEquals(capture._player, player) || capture._measuringPlay || !capture._canMeasurePlay)
             {
-                return default;
+                return new();
             }
 
             capture._measuringPlay = true;
@@ -63,7 +63,7 @@ namespace WallstopStudios.DxAudio
         internal static DspScope MeasureDsp()
         {
             MixMonitorPerformanceCapture capture = _active;
-            return capture == null ? default : new DspScope(capture, Stopwatch.GetTimestamp());
+            return capture == null ? new DspScope() : new DspScope(capture, Stopwatch.GetTimestamp());
         }
 
         internal double ReadDspMilliseconds()

@@ -7,7 +7,7 @@ namespace WallstopStudios.DxAudio
     /// </remarks>
     public readonly struct SfxDropCounts
     {
-        public static readonly SfxDropCounts None = default;
+        public static readonly SfxDropCounts None = new();
 
         /// <summary>Every cue that did not play, whatever the reason.</summary>
         public int Total => notPlayable + throttled + noVoice + loopLimit + wrongPlayMethod;
