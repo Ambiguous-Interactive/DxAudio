@@ -88,21 +88,43 @@ namespace WallstopStudios.DxAudio.Tests.Editor
         [Test]
         public void TheCounterIgnoresCodeThatAnotherThreadCompilesInsideTheWindow()
         {
+            int[] flags = new int[2];
             System.Threading.ThreadStart[] colds = { ColdOnAnotherThreadInTheWarmUp, ColdOnAnotherThreadInTheWindow };
-            int next = 0;
+            System.Threading.Thread other = new(() =>
+            {
+                for (int round = 1; round <= 2; ++round)
+                {
+                    while (System.Threading.Volatile.Read(ref flags[0]) < round) { }
+
+                    colds[round - 1]();
+                    System.Threading.Volatile.Write(ref flags[1], round);
+                }
+            });
+            other.Start();
             Action compileElsewhere = () =>
             {
-                System.Threading.Thread other = new(colds[next++]);
-                other.Start();
-                other.Join();
+                int round = flags[0] + 1;
+                System.Threading.Volatile.Write(ref flags[0], round);
+                while (System.Threading.Volatile.Read(ref flags[1]) < round) { }
             };
             int coldCallsBefore = _coldCalls;
             compileElsewhere();
 
             AllocationCounter.Count(compileElsewhere, 1, out long compiled);
 
+            other.Join();
             Assert.That(_coldCalls - coldCallsBefore, Is.EqualTo(2), "the other thread ran both cold methods");
             Assert.That(compiled, Is.Zero, "the background tier-up thread compiles all the time, so counting other threads makes the check flaky");
+        }
+
+        [Test]
+        public void TheTestHostRunsNoBackgroundCollection()
+        {
+            Assert.That(
+                System.Runtime.GCSettings.LatencyMode,
+                Is.EqualTo(System.Runtime.GCLatencyMode.Batch),
+                "a background GC counts a thread's unused allocation tail as allocated (#277), so the test project turns concurrent collection off"
+            );
         }
 
         [Test]

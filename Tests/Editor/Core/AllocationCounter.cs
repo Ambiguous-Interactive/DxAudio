@@ -7,10 +7,11 @@ namespace WallstopStudios.DxAudio.Tests.Editor
     /// <remarks>
     /// <c>GC.GetAllocatedBytesForCurrentThread</c> reports 0 under Unity's Mono, and IL2CPP has no such count. So in Unity
     /// this counts samples of the <c>GC.Alloc</c> profiler marker on the calling thread only, because the process heap also
-    /// holds other editor threads' allocations. On .NET it counts allocated bytes, which CoreCLR keeps exactly. The units
+    /// holds other editor threads' allocations. On .NET it counts allocated bytes, which CoreCLR keeps exactly unless a
+    /// background GC voids the thread's allocation context, so the .NET test project turns those off (#277). The units
     /// differ, but zero means no allocation on both. Warm the action first, so that first-call work is not counted.
     /// On .NET, <see cref="AssertNoAllocations"/> also fails a window in which the JIT compiled code on the calling thread,
-    /// because compiling can make that thread grow a shared runtime table, such as the cast cache (#277).
+    /// because compiling can make that thread grow a shared runtime table, such as the cast cache.
     /// </remarks>
     public static class AllocationCounter
     {
