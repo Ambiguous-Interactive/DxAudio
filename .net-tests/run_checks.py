@@ -124,36 +124,85 @@ def verify_red_controls(environment: dict[str, str]) -> None:
         print("Compiler and analyzer negative controls passed.", flush=True)
 
 
-def listed_sources() -> list[str]:
-    """Return the .cs files outside the control tree that git tracks or would add, and that exist.
-
-    Untracked files count and ignored ones (build output) do not. A deleted file stays in the
-    index until its deletion is staged, so only files on disk count.
-    """
-    git = shutil.which("git")
-    if git is None:
+def git(*arguments: str, cwd: Path, env: dict[str, str] | None = None) -> str:
+    """Run git in cwd and return its output, or stop with its error."""
+    executable = shutil.which("git")
+    if executable is None:
         raise SystemExit("git is required to list the .cs files that the source checks must read.")
     result = subprocess.run(  # noqa: S603 - git resolved from PATH and fixed arguments.
-        [str(Path(git).resolve()), "ls-files", "-z", "--cached", "--others", "--exclude-standard"],
-        cwd=ROOT.parent,
+        [str(Path(executable).resolve()), *arguments],
+        cwd=cwd,
+        env=env,
         check=False,
         capture_output=True,
         encoding="utf-8",
     )
     if result.returncode != 0:
         raise SystemExit(
-            f"git could not list the files that the source checks must read.\n{result.stderr}"
+            f"git {arguments[0]} failed, so the source checks cannot run.\n{result.stderr}"
         )
+    return result.stdout
+
+
+def listed_sources(repository: Path, env: dict[str, str] | None = None) -> list[str]:
+    """Return the .cs files outside the control tree that git tracks or would add, and that exist.
+
+    Untracked files count and ignored ones (build output) do not, unless git tracks them. A deleted
+    file stays in the index until its deletion is staged, so only files on disk count.
+    """
+    listing = git(
+        "ls-files", "-z", "--cached", "--others", "--exclude-standard", cwd=repository, env=env
+    )
     controls = CONTROLS.relative_to(ROOT.parent).as_posix() + "/"
     return sorted(
         {
             path
-            for path in result.stdout.split("\0")
+            for path in listing.split("\0")
             if path.endswith(".cs")
             and not path.startswith(controls)
-            and (ROOT.parent / path).is_file()
+            and (repository / path).is_file()
         }
     )
+
+
+def check_listing() -> None:
+    """Prove on a scratch repository that listed_sources returns what the source checks must read."""
+    # Git variables from a hook, and user or system settings, must not reach the scratch repository.
+    isolated = {name: value for name, value in os.environ.items() if not name.startswith("GIT_")}
+    isolated |= {"GIT_CONFIG_NOSYSTEM": "1", "GIT_CONFIG_GLOBAL": os.devnull}
+    control = CONTROLS.relative_to(ROOT.parent).as_posix() + "/Runtime/Control.cs"
+    tracked = [
+        "Runtime/Tracked.cs",
+        "Runtime/Deleted.cs",
+        "Runtime/Notes.txt",
+        ".net-tests/Tool.cs",
+        control,
+    ]
+    with tempfile.TemporaryDirectory(prefix="dxaudio-listing-") as directory:
+        repository = Path(directory)
+        for path in [
+            *tracked,
+            "Runtime/obj/Forced.cs",
+            "Runtime/obj/Ignored.cs",
+            "Tests/Untracked.cs",
+        ]:
+            (repository / path).parent.mkdir(parents=True, exist_ok=True)
+            (repository / path).write_text("", encoding="utf-8")
+        (repository / ".gitignore").write_text("obj/\n", encoding="utf-8")
+        git("init", "-q", cwd=repository, env=isolated)
+        git("add", ".gitignore", *tracked, cwd=repository, env=isolated)
+        git("add", "-f", "Runtime/obj/Forced.cs", cwd=repository, env=isolated)
+        (repository / "Runtime" / "Deleted.cs").unlink()
+        listed = listed_sources(repository, env=isolated)
+    expected = [
+        ".net-tests/Tool.cs",
+        "Runtime/Tracked.cs",
+        "Runtime/obj/Forced.cs",
+        "Tests/Untracked.cs",
+    ]
+    if listed != expected:
+        raise SystemExit(f"The listing control must list exactly {expected}, not {listed}.")
+    print("Listing control passed.", flush=True)
 
 
 def check_sources(environment: dict[str, str] | None) -> None:
@@ -182,7 +231,7 @@ def check_sources(environment: dict[str, str] | None) -> None:
             encoding="utf-8",
         )
         # A file left out of the list must not be read, so its default reports nothing.
-        unlisted = root / "Unlisted" / "Unread.cs"
+        unlisted = root / "Runtime" / "Unlisted" / "Unread.cs"
         unlisted.parent.mkdir()
         unlisted.write_text(
             "internal static class Unread\n{\n    internal static System.TimeSpan Zero() => default;\n}\n",
@@ -208,8 +257,14 @@ def check_sources(environment: dict[str, str] | None) -> None:
                 f" that does not resolve.\n{result.stdout}\n{result.stderr}"
             )
         print("Source-check control passed.", flush=True)
+        check_listing()
+        listed = listed_sources(ROOT.parent)
+        if not listed:
+            raise SystemExit(
+                "git lists no .cs file outside the control tree, so the source checks would read nothing."
+            )
         sources = Path(directory) / "sources.txt"
-        sources.write_text("\n".join(listed_sources()), encoding="utf-8")
+        sources.write_text("\n".join(listed), encoding="utf-8")
         run_dotnet(*RUN_CATALOG, "--source-checks", str(ROOT.parent), str(sources))
 
 

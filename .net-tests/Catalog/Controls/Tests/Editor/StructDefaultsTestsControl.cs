@@ -15,6 +15,16 @@ namespace WallstopStudios.DxAudio.Tests.Editor.Controls
             return value;
         }
 
+        // A type parameter constrained to a struct is a value type, but not a struct the check can name.
+        private static TStruct PickStruct<TStruct>(bool first)
+            where TStruct : struct
+        {
+            TStruct value;
+            value = first ? default : TestContext.CurrentContext.Random.NextValue<TStruct>(); // flagged: unnamed-default
+            value = first ? default(TStruct) : value;
+            return value;
+        }
+
         [Test]
         public void ATestMakesAStructWithNew()
         {
