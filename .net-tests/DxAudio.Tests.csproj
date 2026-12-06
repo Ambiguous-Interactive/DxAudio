@@ -9,6 +9,18 @@
     <EnableDefaultCompileItems>false</EnableDefaultCompileItems>
     <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
     <RootNamespace>WallstopStudios.DxAudio</RootNamespace>
+    <!--
+      Compile methods with loops fully on their first call. Otherwise the JIT replaces a hot loop's code while it runs
+      (on-stack replacement), on the test thread and inside an allocation window, which AllocationCounter refuses (#277).
+      Fully optimized code can keep a new object on the stack, so DxAudio.runsettings turns that off for the test host.
+    -->
+    <TieredCompilationQuickJitForLoops>false</TieredCompilationQuickJitForLoops>
+    <RunSettingsFilePath>$(MSBuildThisFileDirectory)DxAudio.runsettings</RunSettingsFilePath>
+    <!--
+      Collect without background GCs. One ends its mark phase by voiding every thread's allocation context, and the
+      runtime then counts that thread's unused tail, up to 8 KB, as allocated, which fails an empty allocation window (#277).
+    -->
+    <ConcurrentGarbageCollection>false</ConcurrentGarbageCollection>
   </PropertyGroup>
   <ItemGroup>
     <Compile Include="../Runtime/Core/**/*.cs" />

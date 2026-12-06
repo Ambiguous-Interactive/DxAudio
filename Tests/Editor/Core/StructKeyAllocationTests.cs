@@ -27,6 +27,42 @@ namespace WallstopStudios.DxAudio.Tests.Editor
         }
 #endif
 
+#if !UNITY_5_3_OR_NEWER
+        private static int _coldCalls;
+
+        // Each cold method runs once, in one control, so the JIT compiles it on that call.
+        [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]
+        private static void ColdInTheWindow()
+        {
+            ++_coldCalls;
+        }
+
+        [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]
+        private static void ColdOnAnotherThreadInTheWarmUp()
+        {
+            ++_coldCalls;
+        }
+
+        [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]
+        private static void ColdOnAnotherThreadInTheWindow()
+        {
+            ++_coldCalls;
+        }
+
+        // The loop makes the JIT optimize this fully on its first call, and the array never leaves it.
+        [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]
+        private static int SumThroughALocalArray(int count)
+        {
+            int[] local = new int[1];
+            for (int index = 0; index < count; ++index)
+            {
+                local[0] += index;
+            }
+
+            return local[0];
+        }
+#endif
+
         [TestCase(1, TestName = "The counter sees one allocation in a one-call window")]
         [TestCase(Calls, TestName = "The counter sees allocations in a many-call window")]
         public void TheCounterSeesAnAllocation(int calls)
@@ -39,6 +75,73 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             Assert.That(counted, Is.Positive, "a counter that misses this allocation would pass every test here");
             Assert.That(_sink != null);
         }
+
+#if !UNITY_5_3_OR_NEWER
+        [Test]
+        public void AWindowThatCompilesCodeFailsItsAllocationCheck()
+        {
+            AssertionException failure = Assert.Throws<AssertionException>(() => AllocationCounter.AssertNoAllocations(ColdInTheWindow, 1, "A cold call"));
+
+            Assert.That(failure.Message, Does.Contain("the JIT compiled code on this thread"), "blind to compiles, the check would count runtime tables as allocations (#277)");
+        }
+
+        [Test]
+        public void TheCounterIgnoresCodeThatAnotherThreadCompilesInsideTheWindow()
+        {
+            int[] flags = new int[2];
+            System.Threading.ThreadStart[] colds = { ColdOnAnotherThreadInTheWarmUp, ColdOnAnotherThreadInTheWindow };
+            System.Threading.Thread other = new(() =>
+            {
+                for (int round = 1; round <= 2; ++round)
+                {
+                    while (System.Threading.Volatile.Read(ref flags[0]) < round) { }
+
+                    colds[round - 1]();
+                    System.Threading.Volatile.Write(ref flags[1], round);
+                }
+            })
+            {
+                IsBackground = true,
+            };
+            other.Start();
+            Action compileElsewhere = () =>
+            {
+                int round = flags[0] + 1;
+                System.Threading.Volatile.Write(ref flags[0], round);
+                while (System.Threading.Volatile.Read(ref flags[1]) < round) { }
+            };
+            int coldCallsBefore = _coldCalls;
+            compileElsewhere();
+
+            AllocationCounter.Count(compileElsewhere, 1, out long compiled);
+
+            other.Join();
+            Assert.That(_coldCalls - coldCallsBefore, Is.EqualTo(2), "the other thread ran both cold methods");
+            Assert.That(compiled, Is.Zero, "the background tier-up thread compiles all the time, so counting other threads makes the check flaky");
+        }
+
+        [Test]
+        public void TheTestHostRunsNoBackgroundCollection()
+        {
+            Assert.That(
+                System.Runtime.GCSettings.LatencyMode,
+                Is.EqualTo(System.Runtime.GCLatencyMode.Batch),
+                "a background GC counts a thread's unused allocation tail as allocated (#277), so the test project turns concurrent collection off"
+            );
+            Assert.That(GC.GetGCMemoryInfo(GCKind.Background).Index, Is.Zero, "no background GC has run in this process");
+        }
+
+        [Test]
+        public void TheCounterSeesAnAllocationThatNeverLeavesItsMethod()
+        {
+            Action sum = static () => _ = SumThroughALocalArray(4);
+            sum();
+
+            long counted = AllocationCounter.Count(sum, Calls);
+
+            Assert.That(counted, Is.Positive, "Unity allocates this array; run through the test project, whose DxAudio.runsettings keeps .NET from putting it on the stack");
+        }
+#endif
 
 #if DEBUG && !UNITY_5_3_OR_NEWER
         [Test]
@@ -73,6 +176,7 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             float floatClock = 1f;
             Assert.That(throttle.TryBegin(footstep, 0d, 0.05d), Is.True, "the key has a window to look up");
             Assert.That(selection.TryNext(pickup, 4, 0.5f, out _), Is.True, "the leader has a take to follow");
+            Assert.That(reasons.Of(DuckReason.Dialogue) != null, "the key has a reason to look up, so the warm-up call takes the measured path");
 
             // Each call returns whether it took its working path; a TryBegin moves its clock a second, past the window.
             Func<bool> run = call switch

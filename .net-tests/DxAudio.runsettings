@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  Mono and IL2CPP put every new object on the heap. .NET can keep one that never leaves its method on the stack,
+  which would hide that per-call allocation from the Release pass. JIT settings come only from the environment.
+-->
+<RunSettings>
+  <RunConfiguration>
+    <EnvironmentVariables>
+      <DOTNET_JitObjectStackAllocation>0</DOTNET_JitObjectStackAllocation>
+    </EnvironmentVariables>
+  </RunConfiguration>
+</RunSettings>
