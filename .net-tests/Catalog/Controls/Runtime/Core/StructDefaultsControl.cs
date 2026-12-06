@@ -104,8 +104,12 @@ namespace WallstopStudios.DxAudio.Controls
             };
             string forgiven = default!; // flagged: default
             nint native = default; // flagged: default
-            Length Local() => default; // flagged: default
             return Local();
+
+            Length Local()
+            {
+                return default; // flagged: default
+            }
         }
 
 #if UNITY_EDITOR
