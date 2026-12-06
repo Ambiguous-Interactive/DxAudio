@@ -641,7 +641,12 @@ namespace WallstopStudios.DxAudio.Tests
             int madeGraphs = 0;
             Action makeEmptyGraph = () => emptyGraphs[madeGraphs++] = new DspGraph();
             makeEmptyGraph();
-            long emptyGraphBytes = AllocationCounter.Count(makeEmptyGraph, 64) / 64;
+            long emptyGraphBytes = AllocationCounter.Count(makeEmptyGraph, 64, out long emptyGraphCompiled) / 64;
+            Assert.That(
+                emptyGraphCompiled,
+                Is.Zero,
+                $"The JIT compiled {emptyGraphCompiled} method(s) while the empty graphs were counted, so the reported bytes would include a runtime table (#277)."
+            );
 
             DspModuleDefinition drumModule = CreateThreeDrumModule("Drums");
             DspModuleDefinition singleRoot = new(
