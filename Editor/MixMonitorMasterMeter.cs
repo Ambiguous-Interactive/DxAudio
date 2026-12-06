@@ -94,7 +94,7 @@ namespace WallstopStudios.DxAudio.Editor
             {
                 TruePeakOverrun = true;
                 TruePeak = null;
-                _truePeak = default;
+                _truePeak = new();
                 return;
             }
             if (receivedTruePeak)
@@ -118,9 +118,9 @@ namespace WallstopStudios.DxAudio.Editor
             FaderDecibels = 0f;
             Muted = false;
             HasSignal = false;
-            _left = default;
-            _right = default;
-            _truePeak = default;
+            _left = new();
+            _right = new();
+            _truePeak = new();
             _loudness.Reset();
             TruePeak = null;
             TruePeakOverrun = false;

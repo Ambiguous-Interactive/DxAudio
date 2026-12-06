@@ -147,7 +147,9 @@ def check_sources(environment: dict[str, str] | None) -> None:
         found = {match.groups() for match in map(FINDING.match, lines) if match}
         # A finding that FINDING cannot read would otherwise pass as no finding.
         stray = [line for line in lines if LOCATED.match(line) and not FINDING.match(line)]
-        if result.returncode != 1 or found != expected or stray:
+        # A finding for a type that does not resolve must name it, or the hint cannot be followed.
+        unnamed = [line for line in lines if "needs '?'" in line]
+        if result.returncode != 1 or found != expected or stray or unnamed:
             raise SystemExit(
                 f"The source-check control must report exactly {sorted(expected)}.\n{result.stdout}\n{result.stderr}"
             )

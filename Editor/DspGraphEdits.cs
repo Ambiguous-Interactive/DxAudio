@@ -26,7 +26,7 @@ namespace WallstopStudios.DxAudio.Editor
                 }
             }
 
-            exposed = default;
+            exposed = new();
             return false;
         }
 

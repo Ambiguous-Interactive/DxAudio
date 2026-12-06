@@ -383,7 +383,7 @@ namespace WallstopStudios.DxAudio.Editor
             SetGraphNodeSolo(_soloedGraphNode, false);
             RefreshGraphAudition();
             _compareResolver.ClearShuffleBags();
-            _lastTake = default;
+            _lastTake = new();
             _lastClip = null;
             _shownClip = null;
             _baseline = null;
@@ -725,7 +725,7 @@ namespace WallstopStudios.DxAudio.Editor
         {
             Stop();
             _resolver.Reset(_seed.value);
-            _lastTake = default;
+            _lastTake = new();
             _lastClip = null;
             _shownClip = null;
             _take.text = "Take";

@@ -434,7 +434,7 @@ namespace WallstopStudios.DxAudio.Editor
 
         internal void FrameSelection()
         {
-            Rect bounds = default;
+            Rect bounds = new();
             bool hasBounds = false;
             for (int index = 0; index < _positions.Length; ++index)
             {
