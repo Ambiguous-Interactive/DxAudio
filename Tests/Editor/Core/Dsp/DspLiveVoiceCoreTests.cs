@@ -277,6 +277,14 @@ namespace WallstopStudios.DxAudio.Tests
             long notifyCount = 0L;
             long pumpCount = 0L;
             long readCount = 0L;
+            long compiled = 0L;
+
+            long CountPhase(Action phase)
+            {
+                long counted = AllocationCounter.Count(phase, 1, out long compiledInPhase);
+                compiled += compiledInPhase;
+                return counted;
+            }
 
             // One game-loop step and one audio callback. Each phase is counted alone, so a failure names the phase that allocated.
             void Step(int step, float cutoff)
@@ -284,16 +292,16 @@ namespace WallstopStudios.DxAudio.Tests
                 if ((step & 7) == 0)
                 {
                     cutoffHz = cutoff;
-                    writeCount += AllocationCounter.Count(write, 1);
-                    drainCount += AllocationCounter.Count(drain, 1);
-                    notifyCount += AllocationCounter.Count(notify, 1);
+                    writeCount += CountPhase(write);
+                    drainCount += CountPhase(drain);
+                    notifyCount += CountPhase(notify);
                 }
                 else
                 {
-                    pumpCount += AllocationCounter.Count(pumpBlock, 1);
+                    pumpCount += CountPhase(pumpBlock);
                 }
 
-                readCount += AllocationCounter.Count(read, 1);
+                readCount += CountPhase(read);
             }
 
             // Warm every path, its delegate and the counter, with >= 30 notify calls to clear .NET tiered-JIT promotion.
@@ -309,6 +317,7 @@ namespace WallstopStudios.DxAudio.Tests
             notifyCount = 0L;
             pumpCount = 0L;
             readCount = 0L;
+            compiled = 0L;
             // Warm-up wrote 1,000-4,120 Hz, so these 900-2,100 Hz writes are new values, as in a game, and a per-value allocation shows.
             for (int step = 0; step < 256; ++step)
             {
@@ -317,7 +326,11 @@ namespace WallstopStudios.DxAudio.Tests
 
             long counted = writeCount + drainCount + notifyCount + pumpCount + readCount;
             Assert.That(notified, Is.EqualTo(32), "every measured write reaches the producer and notifies the pump");
-            Assert.That(counted, Is.Zero, $"{AllocationCounter.Unit} by phase: write={writeCount}, drain={drainCount}, notify={notifyCount}, pump={pumpCount}, read={readCount}");
+            AllocationCounter.AssertNoAllocations(
+                counted,
+                compiled,
+                $"256 live-audio steps ({AllocationCounter.Unit} by phase: write={writeCount}, drain={drainCount}, notify={notifyCount}, pump={pumpCount}, read={readCount})"
+            );
             Assert.That(sink.UnderrunCount, Is.EqualTo(0));
         }
 

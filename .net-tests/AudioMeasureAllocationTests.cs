@@ -2,9 +2,10 @@ namespace WallstopStudios.DxAudio.Tests
 {
     using System;
     using NUnit.Framework;
+    using AllocationCounter = WallstopStudios.DxAudio.Tests.Editor.AllocationCounter;
 
     /// <summary>
-    /// Verifies that the single-pass level and attack measurements allocate zero bytes on the managed heap
+    /// Verifies that the single-pass level and attack measurements allocate nothing on the managed heap
     /// for mono and stereo buffers.
     /// </summary>
     public sealed class AudioMeasureAllocationTests
@@ -29,23 +30,7 @@ namespace WallstopStudios.DxAudio.Tests
                 }
             }
 
-            // Warm up JIT before sampling heap growth.
-            for (int warmup = 0; warmup < 32; ++warmup)
-            {
-                AudioMeasure.MeasureLevel(mono, channels: 1);
-                AudioMeasure.TryMeasureAttackSeconds(mono, 48_000, out _, channels: 1);
-                AudioMeasure.MeasureLevel(stereo, channels: 2);
-                AudioMeasure.TryMeasureAttackSeconds(stereo, 48_000, out _, channels: 2);
-                AudioMeasure.MeasureLevel(wide, channels: wideChannels);
-                AudioMeasure.TryMeasureAttackSeconds(wide, 48_000, out _, channels: wideChannels);
-            }
-
-            GC.Collect(2, GCCollectionMode.Forced, blocking: true);
-            GC.WaitForPendingFinalizers();
-            GC.Collect(2, GCCollectionMode.Forced, blocking: true);
-
-            long before = GC.GetAllocatedBytesForCurrentThread();
-            for (int iteration = 0; iteration < 2_000; ++iteration)
+            Action measure = () =>
             {
                 AudioLevelSummary monoLevel = AudioMeasure.MeasureLevel(mono, channels: 1);
                 bool hasMonoAttack = AudioMeasure.TryMeasureAttackSeconds(mono, 48_000, out float monoAttack, channels: 1);
@@ -67,16 +52,13 @@ namespace WallstopStudios.DxAudio.Tests
                 {
                     Assert.Fail("Unexpected measurement failure during allocation probe.");
                 }
+            };
+            for (int warmup = 0; warmup < 32; ++warmup)
+            {
+                measure();
             }
 
-            long allocated = GC.GetAllocatedBytesForCurrentThread() - before;
-
-            long controlBefore = GC.GetAllocatedBytesForCurrentThread();
-            GC.KeepAlive(new byte[32]);
-            long control = GC.GetAllocatedBytesForCurrentThread() - controlBefore;
-
-            Assert.That(control, Is.GreaterThanOrEqualTo(32L), "the allocation probe must detect a planted array");
-            Assert.That(allocated, Is.Zero, $"level and attack measurement allocated {allocated} bytes");
+            AllocationCounter.AssertNoAllocations(measure, 2_000, "Level and attack measurement of mono, stereo and wide buffers");
         }
     }
 }

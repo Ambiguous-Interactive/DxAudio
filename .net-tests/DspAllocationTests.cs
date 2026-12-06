@@ -5,11 +5,12 @@ namespace WallstopStudios.DxAudio.Tests
     using System.Diagnostics;
     using NUnit.Framework;
     using WallstopStudios.DxAudio.Editor;
+    using AllocationCounter = WallstopStudios.DxAudio.Tests.Editor.AllocationCounter;
 
     /// <summary>
     /// A DSP chain and a DSP graph run on the audio thread, so neither may allocate per block (DxAudio#27, DxAudio#69,
-    /// DxAudio#78). Runs on .NET only: <c>GC.GetAllocatedBytesForCurrentThread</c> is not something every Unity runtime
-    /// offers.
+    /// DxAudio#78). A window is warmed with its own calls, so no method it takes compiles inside it (#277), and then its
+    /// fixture is reset, so it measures from the first block again.
     /// </summary>
     public sealed class DspAllocationTests
     {
@@ -17,6 +18,7 @@ namespace WallstopStudios.DxAudio.Tests
         private const int BlockFrames = 256;
         private const int Channels = 2;
         private const int Blocks = 10_000;
+        private const int WarmupCalls = 64;
 
         private static int AddNode(DspGraph graph, DspChain chain)
         {
@@ -60,15 +62,19 @@ namespace WallstopStudios.DxAudio.Tests
             return new DspAuditionProcessor.Revision(number, shapes);
         }
 
-        private static long AllocatedBy(DspChain chain, float[] block)
+        /// <param name="run">One call of the window, such as one block.</param>
+        /// <param name="reset">Returns the fixture to the state of the first call; a window that keeps no state passes an empty action.</param>
+        /// <param name="calls">How many calls the window counts.</param>
+        /// <param name="what">What one call does, for the failure message.</param>
+        private static void AssertWarmedCallsAllocateNothing(Action run, Action reset, int calls, string what)
         {
-            long before = GC.GetAllocatedBytesForCurrentThread();
-            for (int pass = 0; pass < Blocks; ++pass)
+            for (int warmup = 0; warmup < WarmupCalls; ++warmup)
             {
-                chain.Process(block, 0, block.Length, Channels);
+                run();
             }
 
-            return GC.GetAllocatedBytesForCurrentThread() - before;
+            reset();
+            AllocationCounter.AssertNoAllocations(run, calls, what);
         }
 
         private static float[] Sine()
@@ -106,10 +112,7 @@ namespace WallstopStudios.DxAudio.Tests
             chain.TryPrepare(SampleRate, BlockFrames, Channels);
 
             float[] block = Sine();
-            chain.Process(block, 0, block.Length, Channels);
-
-            long allocated = AllocatedBy(chain, block);
-            Assert.That(allocated, Is.Zero, $"{Blocks} blocks through the effect chain allocated {allocated} bytes");
+            AssertWarmedCallsAllocateNothing(() => chain.Process(block, 0, block.Length, Channels), chain.Reset, Blocks, "A block through every effect");
         }
 
         [Test]
@@ -134,16 +137,7 @@ namespace WallstopStudios.DxAudio.Tests
             Assert.That(graph.TryPrepare(SampleRate, BlockFrames, Channels, input, output), Is.True);
 
             float[] block = Sine();
-            graph.Process(block, 0, block.Length, Channels);
-
-            long before = GC.GetAllocatedBytesForCurrentThread();
-            for (int pass = 0; pass < Blocks; ++pass)
-            {
-                graph.Process(block, 0, block.Length, Channels);
-            }
-
-            long allocated = GC.GetAllocatedBytesForCurrentThread() - before;
-            Assert.That(allocated, Is.Zero, $"{Blocks} blocks through two branches allocated {allocated} bytes");
+            AssertWarmedCallsAllocateNothing(() => graph.Process(block, 0, block.Length, Channels), graph.Reset, Blocks, "A block through two effect branches");
         }
 
         [Test]
@@ -160,34 +154,29 @@ namespace WallstopStudios.DxAudio.Tests
                 input[index] = 0.05f * (float)Math.Sin(2d * Math.PI * 1_000 * (index / Channels) / SampleRate);
             }
 
+            Action process = () => processor.Process(block, Channels);
             for (int index = 0; index < Warmup; ++index)
             {
                 processor.Publish(FullGraphRevision(index + 1, PreviewFrames));
                 Array.Copy(input, block, input.Length);
-                processor.Process(block, Channels);
+                _ = AllocationCounter.Count(process, 1);
             }
 
-            GC.Collect(2, GCCollectionMode.Forced, blocking: true);
-            GC.WaitForPendingFinalizers();
-            GC.Collect(2, GCCollectionMode.Forced, blocking: true);
             long[] times = new long[Samples];
-            long allocated = 0;
+            long allocated = 0L;
+            long compiled = 0L;
             for (int index = 0; index < Samples; ++index)
             {
+                // Publishing builds the next graph on this thread, so only the callback is inside a window.
                 processor.Publish(FullGraphRevision(Warmup + index + 1, PreviewFrames));
                 Array.Copy(input, block, input.Length);
                 long start = Stopwatch.GetTimestamp();
-                long before = GC.GetAllocatedBytesForCurrentThread();
-                processor.Process(block, Channels);
-                allocated += GC.GetAllocatedBytesForCurrentThread() - before;
+                allocated += AllocationCounter.Count(process, 1, out long compiledInCall);
                 times[index] = Stopwatch.GetTimestamp() - start;
+                compiled += compiledInCall;
             }
 
-            long controlStart = GC.GetAllocatedBytesForCurrentThread();
-            GC.KeepAlive(new byte[32]);
-            long control = GC.GetAllocatedBytesForCurrentThread() - controlStart;
-            Assert.That(control, Is.GreaterThanOrEqualTo(32), "the allocation probe must detect a planted array");
-            Assert.That(allocated, Is.Zero, "the audition callback must allocate nothing during a graph swap");
+            AllocationCounter.AssertNoAllocations(allocated, compiled, $"An audition callback that swaps in a new graph ({Samples} calls)");
             Assert.That(processor.ActiveRevision, Is.EqualTo(Warmup + Samples));
 
             Array.Sort(times);
@@ -196,7 +185,7 @@ namespace WallstopStudios.DxAudio.Tests
             double p95 = times[(int)Math.Ceiling(Samples * 0.95d) - 1] * tickMilliseconds;
             TestContext.Out.WriteLine(
                 $"{Samples} warmed swaps at {SampleRate} Hz, {Channels} channels, {PreviewFrames} frames: "
-                    + $"p50 {p50:F3} ms, p95 {p95:F3} ms, callback allocations {allocated} bytes, planted allocation {control} bytes."
+                    + $"p50 {p50:F3} ms, p95 {p95:F3} ms, callback allocations {allocated} {AllocationCounter.Unit}."
             );
         }
 
@@ -251,28 +240,8 @@ namespace WallstopStudios.DxAudio.Tests
 
             float[] block = new float[BlockFrames * Channels];
             DspWaveform[] waveforms = { DspWaveform.Saw, DspWaveform.Square, DspWaveform.Triangle, DspWaveform.Pulse };
-
-            // Warm up every source and waveform path before measuring.
-            for (int warmup = 0; warmup < 32; ++warmup)
-            {
-                envelope.Trigger(0);
-                envelope.Process(block, 0, block.Length, Channels);
-                whiteNoise.Process(block, 0, block.Length, Channels);
-                pinkNoise.Process(block, 0, block.Length, Channels);
-                oscillator.Waveform = waveforms[warmup % waveforms.Length];
-                oscillator.Process(block, 0, block.Length, Channels);
-                resonator.Trigger(0, 0.8f);
-                resonator.Process(block, 0, block.Length, Channels);
-                graphResonator.Trigger(0, 0.8f);
-                sourceGraph.Process(block, 0, block.Length, Channels);
-            }
-
-            GC.Collect(2, GCCollectionMode.Forced, blocking: true);
-            GC.WaitForPendingFinalizers();
-            GC.Collect(2, GCCollectionMode.Forced, blocking: true);
-
-            long before = GC.GetAllocatedBytesForCurrentThread();
-            for (int pass = 0; pass < 2_000; ++pass)
+            int pass = 0;
+            Action render = () =>
             {
                 if (pass % 64 == 0)
                 {
@@ -288,32 +257,32 @@ namespace WallstopStudios.DxAudio.Tests
                 oscillator.Process(block, 0, block.Length, Channels);
                 resonator.Process(block, 0, block.Length, Channels);
                 sourceGraph.Process(block, 0, block.Length, Channels);
-            }
-
-            long allocated = GC.GetAllocatedBytesForCurrentThread() - before;
-
-            long controlBefore = GC.GetAllocatedBytesForCurrentThread();
-            GC.KeepAlive(new byte[32]);
-            long control = GC.GetAllocatedBytesForCurrentThread() - controlBefore;
-
-            Assert.That(control, Is.GreaterThanOrEqualTo(32L), "the allocation probe must detect a planted array");
-            Assert.That(allocated, Is.Zero, $"2000 blocks across all R3 sources and source graph allocated {allocated} bytes");
+                ++pass;
+            };
+            Action reset = () =>
+            {
+                envelope.Reset();
+                whiteNoise.Reset();
+                pinkNoise.Reset();
+                oscillator.Reset();
+                resonator.Reset();
+                sourceGraph.Reset();
+                pass = 0;
+            };
+            AssertWarmedCallsAllocateNothing(render, reset, 2_000, "A block of every impact source and the source graph");
 
             // Re-preparing with an unchanged channel count reuses pre-existing internal buffers without reallocating.
-            long reprepareBefore = GC.GetAllocatedBytesForCurrentThread();
             bool reprepareOk = true;
-            for (int pass = 0; pass < 128; ++pass)
+            Action reprepare = () =>
             {
                 bool noiseReady = pinkNoise.TryPrepare(SampleRate, BlockFrames, Channels);
                 bool oscReady = oscillator.TryPrepare(SampleRate, BlockFrames, Channels);
                 bool resReady = resonator.TryPrepare(SampleRate, BlockFrames, Channels);
                 bool envReady = envelope.TryPrepare(SampleRate, BlockFrames, Channels);
                 reprepareOk = reprepareOk && noiseReady && oscReady && resReady && envReady;
-            }
-
-            long reprepareAllocated = GC.GetAllocatedBytesForCurrentThread() - reprepareBefore;
+            };
+            AssertWarmedCallsAllocateNothing(reprepare, () => { }, 128, "An unchanged re-prepare of the impact sources");
             Assert.That(reprepareOk, Is.True);
-            Assert.That(reprepareAllocated, Is.Zero, $"re-preparing with unchanged layout allocated {reprepareAllocated} bytes");
         }
 
         [Test]
@@ -355,26 +324,9 @@ namespace WallstopStudios.DxAudio.Tests
             Assert.That(renderer.TryScheduleParameter(1_025L, "bed", "gain", 0.05f), Is.True);
 
             float[] chunk = new float[113 * Channels];
-
-            // Warm up full render + reset passes before measuring.
-            for (int warmup = 0; warmup < 8; ++warmup)
-            {
-                renderer.Reset();
-                while (!renderer.IsComplete)
-                {
-                    int wrote = renderer.Render(113, chunk, 0);
-                    Assert.That(0 < wrote, Is.True, "warmup Render must make progress");
-                }
-            }
-
-            GC.Collect(2, GCCollectionMode.Forced, blocking: true);
-            GC.WaitForPendingFinalizers();
-            GC.Collect(2, GCCollectionMode.Forced, blocking: true);
-
-            long before = GC.GetAllocatedBytesForCurrentThread();
             long renderedTotal = 0L;
             bool stalled = false;
-            for (int pass = 0; pass < 128 && !stalled; ++pass)
+            Action pass = () =>
             {
                 renderer.Reset();
                 while (!renderer.IsComplete)
@@ -383,23 +335,22 @@ namespace WallstopStudios.DxAudio.Tests
                     if (wrote <= 0)
                     {
                         stalled = true;
-                        break;
+                        return;
                     }
 
                     renderedTotal += wrote;
                 }
+            };
+            for (int warmup = 0; warmup < 8; ++warmup)
+            {
+                pass();
             }
 
-            long allocated = GC.GetAllocatedBytesForCurrentThread() - before;
-
-            long controlBefore = GC.GetAllocatedBytesForCurrentThread();
-            GC.KeepAlive(new byte[32]);
-            long control = GC.GetAllocatedBytesForCurrentThread() - controlBefore;
-
+            Assert.That(stalled, Is.False, "warm-up Render must make progress");
+            renderedTotal = 0L;
+            AllocationCounter.AssertNoAllocations(pass, 128, "A full render-and-reset pass");
             Assert.That(stalled, Is.False, "measured Render stalled before completion");
             Assert.That(renderedTotal, Is.EqualTo(128L * TotalFrames));
-            Assert.That(control, Is.GreaterThanOrEqualTo(32L), "the allocation probe must detect a planted array");
-            Assert.That(allocated, Is.Zero, $"128 full render-and-reset passes allocated {allocated} bytes");
 
             // Also verify the 5-argument external-input Render overload allocates nothing once prepared.
             DspGraph inputGraph = new();
@@ -410,20 +361,9 @@ namespace WallstopStudios.DxAudio.Tests
             Assert.That(inputRenderer.TryPrepare(inputGraph, inNode, inNode, SampleRate, BlockFrames, Channels, 9UL, TotalFrames, out _), Is.True);
             Assert.That(inputRenderer.TryScheduleParameter(200L, "in", "frequencyHz", 4_000f), Is.True);
             float[] sourceChunk = new float[113 * Channels];
-            for (int warmup = 0; warmup < 8; ++warmup)
-            {
-                inputRenderer.Reset();
-                while (!inputRenderer.IsComplete)
-                {
-                    int wrote = inputRenderer.Render(113, sourceChunk, 0, chunk, 0);
-                    Assert.That(0 < wrote, Is.True, "warmup external-input Render must make progress");
-                }
-            }
-
-            long inputBefore = GC.GetAllocatedBytesForCurrentThread();
             long inputRenderedTotal = 0L;
             bool inputStalled = false;
-            for (int pass = 0; pass < 128 && !inputStalled; ++pass)
+            Action inputPass = () =>
             {
                 inputRenderer.Reset();
                 while (!inputRenderer.IsComplete)
@@ -432,17 +372,22 @@ namespace WallstopStudios.DxAudio.Tests
                     if (wrote <= 0)
                     {
                         inputStalled = true;
-                        break;
+                        return;
                     }
 
                     inputRenderedTotal += wrote;
                 }
+            };
+            for (int warmup = 0; warmup < 8; ++warmup)
+            {
+                inputPass();
             }
 
-            long inputAllocated = GC.GetAllocatedBytesForCurrentThread() - inputBefore;
+            Assert.That(inputStalled, Is.False, "warm-up external-input Render must make progress");
+            inputRenderedTotal = 0L;
+            AllocationCounter.AssertNoAllocations(inputPass, 128, "An external-input render-and-reset pass");
             Assert.That(inputStalled, Is.False, "measured external-input Render stalled before completion");
             Assert.That(inputRenderedTotal, Is.EqualTo(128L * TotalFrames));
-            Assert.That(inputAllocated, Is.Zero, $"128 external-input render-and-reset passes allocated {inputAllocated} bytes");
         }
 
         [Test]
@@ -454,16 +399,8 @@ namespace WallstopStudios.DxAudio.Tests
             Assert.That(cache.TryPut(in first, "clip-a", 128L), Is.True);
             Assert.That(cache.TryPut(in second, "clip-b", 128L), Is.True);
 
-            for (int warmup = 0; warmup < 64; ++warmup)
-            {
-                Assert.That(cache.TryGet(in first, out _), Is.True);
-                Assert.That(cache.TryGet(in second, out _), Is.True);
-            }
-
-            GC.Collect(2, GCCollectionMode.Forced, blocking: true);
-            long before = GC.GetAllocatedBytesForCurrentThread();
             int hits = 0;
-            for (int iteration = 0; iteration < Blocks; ++iteration)
+            Action lookup = () =>
             {
                 if (cache.TryGet(in first, out string firstClip) && firstClip != null)
                 {
@@ -474,17 +411,9 @@ namespace WallstopStudios.DxAudio.Tests
                 {
                     ++hits;
                 }
-            }
-
-            long allocated = GC.GetAllocatedBytesForCurrentThread() - before;
-
-            long controlBefore = GC.GetAllocatedBytesForCurrentThread();
-            GC.KeepAlive(new byte[32]);
-            long control = GC.GetAllocatedBytesForCurrentThread() - controlBefore;
-
-            Assert.That(hits, Is.EqualTo(Blocks * 2));
-            Assert.That(control, Is.GreaterThanOrEqualTo(32L), "the allocation probe must detect a planted array");
-            Assert.That(allocated, Is.Zero, $"{Blocks * 2} warm cache hits allocated {allocated} bytes");
+            };
+            AssertWarmedCallsAllocateNothing(lookup, () => { }, Blocks, "Two warm cache hits");
+            Assert.That(hits, Is.EqualTo((WarmupCalls + Blocks) * 2));
         }
 
         [Test]
@@ -494,32 +423,8 @@ namespace WallstopStudios.DxAudio.Tests
             IReadOnlyList<int> array = new[] { 5, 6, 7, 8 };
             IReadOnlyList<int> custom = new System.Collections.ObjectModel.ReadOnlyCollection<int>(new[] { 9, 10, 11, 12 });
 
-            int warmupSum = 0;
-            for (int iteration = 0; iteration < 16; ++iteration)
-            {
-                foreach (int value in list.AsDxAudioEnumerable())
-                {
-                    warmupSum += value;
-                }
-
-                foreach (int value in array.AsDxAudioEnumerable())
-                {
-                    warmupSum += value;
-                }
-
-                foreach (int value in custom.AsDxAudioEnumerable())
-                {
-                    warmupSum += value;
-                }
-            }
-
-            GC.Collect(2, GCCollectionMode.Forced, blocking: true);
-            GC.WaitForPendingFinalizers();
-            GC.Collect(2, GCCollectionMode.Forced, blocking: true);
-
-            long before = GC.GetAllocatedBytesForCurrentThread();
             int total = 0;
-            for (int iteration = 0; iteration < Blocks; ++iteration)
+            Action iterate = () =>
             {
                 foreach (int value in list.AsDxAudioEnumerable())
                 {
@@ -535,18 +440,9 @@ namespace WallstopStudios.DxAudio.Tests
                 {
                     total += value;
                 }
-            }
-
-            long allocated = GC.GetAllocatedBytesForCurrentThread() - before;
-
-            long controlBefore = GC.GetAllocatedBytesForCurrentThread();
-            GC.KeepAlive(new byte[32]);
-            long control = GC.GetAllocatedBytesForCurrentThread() - controlBefore;
-
-            Assert.That(warmupSum, Is.EqualTo(16 * 78));
-            Assert.That(total, Is.EqualTo(Blocks * 78));
-            Assert.That(control, Is.GreaterThanOrEqualTo(32L), "the allocation probe must detect a planted array");
-            Assert.That(allocated, Is.Zero, $"AsDxAudioEnumerable allocated {allocated} bytes across {Blocks} iterations");
+            };
+            AssertWarmedCallsAllocateNothing(iterate, () => { }, Blocks, "Iterating a list, an array and a fallback collection");
+            Assert.That(total, Is.EqualTo((WarmupCalls + Blocks) * 78));
         }
 
         [Test]
@@ -586,13 +482,8 @@ namespace WallstopStudios.DxAudio.Tests
                 source.Process(block, 0, block.Length, Channels);
             }
 
-            GC.Collect(2, GCCollectionMode.Forced, blocking: true);
-            GC.WaitForPendingFinalizers();
-            GC.Collect(2, GCCollectionMode.Forced, blocking: true);
-
-            const int MeasuredBlocks = 2_000;
-            long before = GC.GetAllocatedBytesForCurrentThread();
-            for (int iteration = 0; iteration < MeasuredBlocks; ++iteration)
+            int iteration = 0;
+            Action render = () =>
             {
                 if (iteration % 256 == 0)
                 {
@@ -610,13 +501,22 @@ namespace WallstopStudios.DxAudio.Tests
                 {
                     source.Process(block, 0, block.Length, Channels);
                 }
-            }
 
-            long processAllocated = GC.GetAllocatedBytesForCurrentThread() - before;
+                ++iteration;
+            };
+            Action reset = () =>
+            {
+                foreach (DspSource source in sources)
+                {
+                    source.Reset();
+                }
+
+                iteration = 0;
+            };
+            AssertWarmedCallsAllocateNothing(render, reset, 2_000, "A block of every R6 source");
 
             bool allPrepared = true;
-            long reprepareBefore = GC.GetAllocatedBytesForCurrentThread();
-            for (int iteration = 0; iteration < 128; ++iteration)
+            Action reprepare = () =>
             {
                 foreach (DspSource source in sources)
                 {
@@ -625,18 +525,9 @@ namespace WallstopStudios.DxAudio.Tests
                         allPrepared = false;
                     }
                 }
-            }
-
-            long reprepareAllocated = GC.GetAllocatedBytesForCurrentThread() - reprepareBefore;
+            };
+            AssertWarmedCallsAllocateNothing(reprepare, () => { }, 128, "An unchanged re-prepare of every R6 source");
             Assert.That(allPrepared, Is.True);
-
-            long controlBefore = GC.GetAllocatedBytesForCurrentThread();
-            GC.KeepAlive(new byte[32]);
-            long control = GC.GetAllocatedBytesForCurrentThread() - controlBefore;
-
-            Assert.That(control, Is.GreaterThanOrEqualTo(32L), "the allocation probe must detect a planted array");
-            Assert.That(processAllocated, Is.Zero, $"R6 sources allocated {processAllocated} bytes across {MeasuredBlocks} blocks");
-            Assert.That(reprepareAllocated, Is.Zero, $"R6 unchanged re-prepare allocated {reprepareAllocated} bytes");
         }
 
         [Test]
@@ -684,14 +575,9 @@ namespace WallstopStudios.DxAudio.Tests
             modulatedGraph.Process(block, 0, block.Length, Channels);
 
             SfxXoshiro256StarStar pickRng = new(42UL);
-            GC.Collect(2, GCCollectionMode.Forced, blocking: true);
-            GC.WaitForPendingFinalizers();
-            GC.Collect(2, GCCollectionMode.Forced, blocking: true);
-
-            const int MeasuredBlocks = 2_000;
             int sinkIndex = 0;
-            long before = GC.GetAllocatedBytesForCurrentThread();
-            for (int iteration = 0; iteration < MeasuredBlocks; ++iteration)
+            int iteration = 0;
+            Action render = () =>
             {
                 if (iteration % 64 == 0)
                 {
@@ -710,16 +596,20 @@ namespace WallstopStudios.DxAudio.Tests
                 modulatedGraph.Process(block, 0, block.Length, Channels);
                 _ = chance.Evaluate();
                 sinkIndex += DspPick.PickIndex(weights, weights.Length, 1.2f, scratch, ref pickRng);
-            }
+                ++iteration;
+            };
+            Action reset = () =>
+            {
+                foreach (DspSource source in sources)
+                {
+                    source.Reset();
+                }
 
-            long allocated = GC.GetAllocatedBytesForCurrentThread() - before;
-            long controlBefore = GC.GetAllocatedBytesForCurrentThread();
-            GC.KeepAlive(new byte[32]);
-            long control = GC.GetAllocatedBytesForCurrentThread() - controlBefore;
-
+                modulatedGraph.Reset();
+                iteration = 0;
+            };
+            AssertWarmedCallsAllocateNothing(render, reset, 2_000, "A block of every R7 modulation source and the modulated graph");
             Assert.That(0 <= sinkIndex, Is.True);
-            Assert.That(control, Is.GreaterThanOrEqualTo(32L), "the allocation probe must detect a planted array");
-            Assert.That(allocated, Is.Zero, $"R7 modulation hot path allocated {allocated} bytes across {MeasuredBlocks} blocks");
         }
 
         [Test]
@@ -729,15 +619,11 @@ namespace WallstopStudios.DxAudio.Tests
             const int MeasuredBlocks = 2_000;
             const int TimingBlocks = 5_000;
 
-            long beforeGraph = GC.GetAllocatedBytesForCurrentThread();
-            DspGraph[] emptyGraphs = new DspGraph[64];
-            for (int i = 0; i < 64; ++i)
-            {
-                emptyGraphs[i] = new DspGraph();
-            }
-
-            long emptyGraphBytes = (GC.GetAllocatedBytesForCurrentThread() - beforeGraph) / 64;
-            GC.KeepAlive(emptyGraphs);
+            DspGraph[] emptyGraphs = new DspGraph[65];
+            int madeGraphs = 0;
+            Action makeEmptyGraph = () => emptyGraphs[madeGraphs++] = new DspGraph();
+            makeEmptyGraph();
+            long emptyGraphBytes = AllocationCounter.Count(makeEmptyGraph, 64) / 64;
 
             DspModuleDefinition drumModule = CreateThreeDrumModule("Drums");
             DspModuleDefinition singleRoot = new(
@@ -755,9 +641,10 @@ namespace WallstopStudios.DxAudio.Tests
             int singleBytes256 = singleGraph.PreparedBytes;
 
             float[] block = new float[BlockFrames * Channels];
+            Action processSingle = () => singleGraph.Process(block, 0, block.Length, Channels);
             for (int w = 0; w < WarmupBlocks; ++w)
             {
-                singleGraph.Process(block, 0, block.Length, Channels);
+                processSingle();
             }
 
             System.Diagnostics.Stopwatch sw = System.Diagnostics.Stopwatch.StartNew();
@@ -768,27 +655,12 @@ namespace WallstopStudios.DxAudio.Tests
 
             sw.Stop();
             double singleUsPerBlock = sw.Elapsed.TotalMilliseconds * 1_000.0 / TimingBlocks;
-
-            GC.Collect(2, GCCollectionMode.Forced, blocking: true);
-            GC.WaitForPendingFinalizers();
-            GC.Collect(2, GCCollectionMode.Forced, blocking: true);
-
-            long before = GC.GetAllocatedBytesForCurrentThread();
-            for (int pass = 0; pass < MeasuredBlocks; ++pass)
-            {
-                singleGraph.Process(block, 0, block.Length, Channels);
-            }
-
-            long allocated = GC.GetAllocatedBytesForCurrentThread() - before;
-            long controlBefore = GC.GetAllocatedBytesForCurrentThread();
-            GC.KeepAlive(new byte[32]);
-            long control = GC.GetAllocatedBytesForCurrentThread() - controlBefore;
-
             TestContext.Progress.WriteLine(
                 $"[Budget {DspGraph.MaximumNodes}/{DspGraph.MaximumEdges}] emptyGraph={emptyGraphBytes} B, "
                     + $"12-node PreparedBytes(256st)={singleBytes256} B, PreparedBytes(1024st)={singleBytes1024} B, "
                     + $"12-node cpu={singleUsPerBlock:F2} us/block"
             );
+            AllocationCounter.AssertNoAllocations(processSingle, MeasuredBlocks, "A block through the flattened 12-node module graph");
 
             DspModuleDefinition bedRoot = new(
                 "BedRoot",
@@ -817,9 +689,10 @@ namespace WallstopStudios.DxAudio.Tests
             Assert.That(bedGraph.TryPrepare(SampleRate, BlockFrames, Channels, bedResult.InputNode, bedResult.OutputNode), Is.True);
             int bedBytes256 = bedGraph.PreparedBytes;
 
+            Action processBed = () => bedGraph.Process(block, 0, block.Length, Channels);
             for (int w = 0; w < WarmupBlocks; ++w)
             {
-                bedGraph.Process(block, 0, block.Length, Channels);
+                processBed();
             }
 
             sw.Restart();
@@ -830,27 +703,11 @@ namespace WallstopStudios.DxAudio.Tests
 
             sw.Stop();
             double bedUsPerBlock = sw.Elapsed.TotalMilliseconds * 1_000.0 / TimingBlocks;
-
-            GC.Collect(2, GCCollectionMode.Forced, blocking: true);
-            GC.WaitForPendingFinalizers();
-            GC.Collect(2, GCCollectionMode.Forced, blocking: true);
-
-            long bedBefore = GC.GetAllocatedBytesForCurrentThread();
-            for (int pass = 0; pass < MeasuredBlocks; ++pass)
-            {
-                bedGraph.Process(block, 0, block.Length, Channels);
-            }
-
-            long bedAllocated = GC.GetAllocatedBytesForCurrentThread() - bedBefore;
-
             TestContext.Progress.WriteLine(
                 $"[Budget {DspGraph.MaximumNodes}/{DspGraph.MaximumEdges}] 37-node/36-edge bed PreparedBytes(256st)={bedBytes256} B, "
                     + $"PreparedBytes(1024st)={bedBytes1024} B, 37-node cpu={bedUsPerBlock:F2} us/block"
             );
-
-            Assert.That(control, Is.GreaterThanOrEqualTo(32L), "the allocation probe must detect a planted array");
-            Assert.That(allocated, Is.Zero, $"Flattened 12-node module graph allocated {allocated} bytes across {MeasuredBlocks} blocks");
-            Assert.That(bedAllocated, Is.Zero, $"Flattened 37-node 3-module bed allocated {bedAllocated} bytes across {MeasuredBlocks} blocks");
+            AllocationCounter.AssertNoAllocations(processBed, MeasuredBlocks, "A block through the flattened 37-node bed of three modules");
 
             static DspModuleDefinition CreateThreeDrumModule(string name)
             {

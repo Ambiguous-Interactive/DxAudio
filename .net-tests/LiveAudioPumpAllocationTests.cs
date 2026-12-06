@@ -2,10 +2,11 @@ namespace WallstopStudios.DxAudio.Tests
 {
     using System;
     using NUnit.Framework;
+    using AllocationCounter = WallstopStudios.DxAudio.Tests.Editor.AllocationCounter;
 
     /// <summary>
     /// Verifies that warmed live-audio pump ticks, volume/pan updates, and flush-ahead parameter updates allocate
-    /// zero bytes on the managed heap (PLAN W1, design contract 4).
+    /// nothing on the managed heap (PLAN W1, design contract 4).
     /// </summary>
     public sealed class LiveAudioPumpAllocationTests
     {
@@ -17,41 +18,24 @@ namespace WallstopStudios.DxAudio.Tests
 
             SilentProducer producer = new();
             MeteredSink sink = new(44100, 1);
-
-            for (int warmup = 0; warmup < 64; ++warmup)
-            {
-                sink.AdvanceTime(0.016d);
-                pump.Pump(producer, sink);
-                pump.TrySetVolume(sink, 0.8f);
-                pump.TrySetPan(sink, 0.1f);
-                pump.TryNotifyParameterChanged(producer, sink);
-            }
-
-            GC.Collect(2, GCCollectionMode.Forced, blocking: true);
-            GC.WaitForPendingFinalizers();
-            GC.Collect(2, GCCollectionMode.Forced, blocking: true);
-
-            long before = GC.GetAllocatedBytesForCurrentThread();
-            for (int tick = 0; tick < 5_000; ++tick)
+            int tick = 0;
+            Action step = () =>
             {
                 sink.AdvanceTime(0.016d);
                 pump.Pump(producer, sink);
                 pump.TrySetVolume(sink, 0.75f);
                 pump.TrySetPan(sink, -0.2f);
-                if ((tick & 63) == 0)
+                if ((tick++ & 63) == 0)
                 {
                     pump.TryNotifyParameterChanged(producer, sink);
                 }
+            };
+            for (int warmup = 0; warmup < 64; ++warmup)
+            {
+                step();
             }
 
-            long allocated = GC.GetAllocatedBytesForCurrentThread() - before;
-
-            long controlBefore = GC.GetAllocatedBytesForCurrentThread();
-            GC.KeepAlive(new byte[32]);
-            long control = GC.GetAllocatedBytesForCurrentThread() - controlBefore;
-
-            Assert.That(control, Is.GreaterThanOrEqualTo(32L), "the allocation probe must detect a planted array");
-            Assert.That(allocated, Is.Zero, $"warmed live-audio pump allocated {allocated} bytes");
+            AllocationCounter.AssertNoAllocations(step, 5_000, "A live-audio pump tick with volume, pan and parameter updates");
         }
 
         private sealed class SilentProducer : ILiveAudioProducer
