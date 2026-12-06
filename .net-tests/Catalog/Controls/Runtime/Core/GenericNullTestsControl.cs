@@ -113,9 +113,9 @@ namespace WallstopStudios.DxAudio.Controls
             result |= ReferenceEquals(key, (object)null); // flagged: null-test
             result |= Equals(null, key); // flagged: null-test
             result |= ReferenceEquals(key, null as object); // flagged: null-test
-            result |= ReferenceEquals(key, default(object)); // flagged: null-test
+            result |= ReferenceEquals(key, default(object)); // flagged: null-test, default
             result |= ReferenceEquals(key, (object)(int?)null); // flagged: null-test
-            result |= Equals(key, default); // flagged: null-test
+            result |= Equals(key, default); // flagged: null-test, default
             result |= _value == null; // flagged: null-test
             switch (key)
             {

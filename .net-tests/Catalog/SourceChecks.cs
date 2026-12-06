@@ -48,7 +48,8 @@ namespace UnityEditor
         public static int Run(string root)
         {
             string[] paths = GenericNullTests
-                .Scope.SelectMany(directory => Directory.EnumerateFiles(Path.Combine(root, directory), "*.cs", SearchOption.AllDirectories))
+                .Scope.Union(StructDefaults.Scope)
+                .SelectMany(directory => Directory.EnumerateFiles(Path.Combine(root, directory), "*.cs", SearchOption.AllDirectories))
                 .OrderBy(path => path, StringComparer.Ordinal)
                 .ToArray();
             MetadataReference[] references = ((string)AppContext.GetData("TRUSTED_PLATFORM_ASSEMBLIES"))
@@ -57,6 +58,7 @@ namespace UnityEditor
                 .ToArray();
             SortedSet<string> findings = new(StringComparer.Ordinal);
             Dictionary<string, bool> branches = new(StringComparer.Ordinal);
+            Dictionary<string, string> kept = new(StringComparer.Ordinal);
 
             foreach (string[] symbols in Configurations)
             {
@@ -88,6 +90,11 @@ namespace UnityEditor
                     {
                         GenericNullTests.Check(tree, model, findings);
                     }
+
+                    if (InScope(tree, StructDefaults.Scope))
+                    {
+                        StructDefaults.Check(tree, model, findings, kept);
+                    }
                 }
             }
 
@@ -97,12 +104,15 @@ namespace UnityEditor
                 Console.WriteLine(finding);
             }
 
+            Console.WriteLine(
+                $"Kept default for {kept.Values.Count(kind => kind == "enum")} enum and {kept.Values.Count(kind => kind == "type-parameter")} type-parameter values, as rule 18 allows."
+            );
             if (0 < findings.Count)
             {
                 return 1;
             }
 
-            Console.WriteLine($"Checked {paths.Length} files: no null test on a type parameter that can be a struct.");
+            Console.WriteLine($"Checked {paths.Length} files: no null test on a type parameter that can be a struct, and no default that rule 18 replaces.");
             return 0;
         }
 
