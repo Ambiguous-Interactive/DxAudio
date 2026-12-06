@@ -38,6 +38,8 @@ namespace WallstopStudios.DxAudio.Editor.Controls
             Rect frame = 0f < bounds.width ? default : bounds; // flagged: default
             _bounds = frame == default ? bounds : frame; // flagged: unnamed-default
             object boxed;
+
+            // A chained assignment stops at its first type that does not resolve.
             boxed = bounds = default; // flagged: default
             _take = (boxed as Object, 0f);
             _best = new Band(1f);

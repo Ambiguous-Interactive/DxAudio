@@ -32,8 +32,9 @@ namespace WallstopStudios.DxAudio.Tooling
                 if (type is null or { TypeKind: TypeKind.Error, Name: "" or "var" })
                 {
                     findings.Add(
-                        $"{location}: [unnamed-default] '{node}' takes its type from code that does not resolve here, such as an NUnit call, so the check cannot name it. "
-                            + "Write the value it stands for: new Foo(), null or a literal, or default(Foo) for an enum or a type parameter (rule 18, #271)."
+                        $"{location}: [unnamed-default] '{node}' takes its type from code that does not resolve here, such as an NUnit call or the other branch of a conditional, "
+                            + "so the check cannot name it. Write the value it stands for, in that code's type: new Foo(), a literal or null, or default(Foo) for an enum or a type "
+                            + "parameter (rule 18, #271)."
                     );
                     continue;
                 }
@@ -62,7 +63,8 @@ namespace WallstopStudios.DxAudio.Tooling
         /*
             When the code around a default does not resolve, Roslyn types the default as a nameless error type. An assignment or a conditional around it can still give the
             type it makes. Across a conditional whose other branch does not resolve, the default has that branch's type, which only converts to the target. A conversion to a
-            non-nullable value type or a type parameter keeps a zero a zero, but a nullable, object or interface target can hide a boxed or wrapped value, so it names nothing.
+            non-nullable value type or a type parameter keeps a zero a zero, short of a user-defined conversion. A reference or nullable target can hide a boxed or wrapped
+            value, and a deconstruction or an event subscription has type void, so those name nothing.
         */
         private static ITypeSymbol Target(SemanticModel model, SyntaxNode node, ITypeSymbol type)
         {
@@ -79,7 +81,9 @@ namespace WallstopStudios.DxAudio.Tooling
 
             return
                 !walked
-                || type is { TypeKind: TypeKind.Error or TypeKind.TypeParameter } or { IsValueType: true, OriginalDefinition: { SpecialType: not SpecialType.System_Nullable_T } }
+                || type
+                    is { TypeKind: TypeKind.Error or TypeKind.TypeParameter }
+                        or { IsValueType: true, SpecialType: not SpecialType.System_Void, OriginalDefinition: { SpecialType: not SpecialType.System_Nullable_T } }
                 ? type
                 : null;
         }
