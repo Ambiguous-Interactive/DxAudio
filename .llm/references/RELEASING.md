@@ -81,7 +81,11 @@ GitHub can suppress completion callbacks for checks dispatched by its built-in
 token. The Sunday run prepares the candidate at 4 a.m. Pacific time.
 Reconciliation checks it at :20 and :50 through Sunday and at 4:20 a.m.
 Monday through Saturday. It can start missing checks and publish once all
-checks pass. It leaves failed checks for `resume` or the next weekly run.
+checks pass. A failed check fails each reconciliation and completion
+callback with that run's link. A failed Release run fails each
+reconciliation the same way. Both stay red until `resume` or the next
+weekly run re-runs the failed run. Find the cause first. If a check's fix
+lands on `main`, run `prepare` instead to validate a new candidate.
 Check run summaries for the exact commit, the validation run links, and
 the archive digests. If a tag or digest disagrees, resolve the conflict
 before retrying. A published version can be corrected with a new release.
