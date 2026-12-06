@@ -1,6 +1,7 @@
 namespace WallstopStudios.DxAudio.Tooling
 {
     using System.Collections.Generic;
+    using System.Linq;
     using Microsoft.CodeAnalysis;
     using Microsoft.CodeAnalysis.CSharp;
 
@@ -9,7 +10,8 @@ namespace WallstopStudios.DxAudio.Tooling
     /// Rule 18 makes a struct with <c>new()</c> or <c>new Foo(...)</c>, a primitive with a literal, and a nullable value or a reference
     /// with <c>null</c>, because <c>default</c> hides that a value is made. A <c>default</c> literal or <c>default(T)</c> keeps its form
     /// only for an enum, whose unset value rule 16 makes unnameable, and for a type parameter that can be a struct. The check counts
-    /// those, and fails on a type that does not resolve, so an undeclared Unity type cannot pass unseen.
+    /// those. It fails on a type that does not resolve, and on a type parameter whose kind rests on a constraint that does not resolve,
+    /// so an undeclared Unity type cannot pass unseen.
     /// </remarks>
     internal static class StructDefaults
     {
@@ -26,10 +28,12 @@ namespace WallstopStudios.DxAudio.Tooling
 
                 ITypeSymbol type = model.GetTypeInfo(node).Type;
                 string location = SourceChecks.Location(node);
-                if (type == null || type.TypeKind == TypeKind.Error)
+                ITypeSymbol unresolved = type == null ? null : Unresolved(type);
+                if (type == null || unresolved != null)
                 {
                     findings.Add(
-                        $"{location}: [default] '{node}' makes a '{type?.ToDisplayString()}', which does not resolve here. If it is a Unity type, declare it in SourceChecks.UnityTypes."
+                        $"{location}: [default] '{node}' needs '{(unresolved ?? type)?.ToDisplayString()}', which does not resolve here. "
+                            + "Declare it in SourceChecks.UnityTypes as the class, struct or enum it is."
                     );
                     continue;
                 }
@@ -43,6 +47,19 @@ namespace WallstopStudios.DxAudio.Tooling
                 string name = type.ToDisplayString(SymbolDisplayFormat.MinimallyQualifiedFormat);
                 findings.Add($"{location}: [default] '{node}' makes a value of type {name}. Write {Replacement(type, name)} instead (rule 18, #271).");
             }
+        }
+
+        // A type parameter that is neither a class nor a struct rests on its constraints, and in Unity a constraint to an undeclared class makes it a class.
+        private static ITypeSymbol Unresolved(ITypeSymbol type)
+        {
+            if (type.TypeKind == TypeKind.Error)
+            {
+                return type;
+            }
+
+            return type is ITypeParameterSymbol { IsReferenceType: false, IsValueType: false } parameter
+                ? parameter.ConstraintTypes.Select(Unresolved).FirstOrDefault(constraint => constraint != null)
+                : null;
         }
 
         private static string Replacement(ITypeSymbol type, string name)
@@ -63,6 +80,8 @@ namespace WallstopStudios.DxAudio.Tooling
                 case SpecialType.System_Int16:
                 case SpecialType.System_UInt16:
                 case SpecialType.System_Int32:
+                case SpecialType.System_IntPtr when type.IsNativeIntegerType:
+                case SpecialType.System_UIntPtr when type.IsNativeIntegerType:
                     return "0";
                 case SpecialType.System_UInt32:
                     return "0u";

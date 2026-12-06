@@ -21,6 +21,7 @@ CATALOG = Path("Catalog/DxAudio.AnalyzerCatalog.csproj")
 RUN_CATALOG = ("run", "--project", str(CATALOG), "-c", "Release", "--no-restore", "--")
 FINDING = re.compile(r"^([^:\s]+\.cs:\d+):\d+: \[([a-z-]+)\] ")
 MARKER = re.compile(r"// flagged: ([a-z-]+(?:, [a-z-]+)*)$")
+KEPT = "Kept default for "
 
 
 def dotnet(
@@ -142,10 +143,11 @@ def check_sources(environment: dict[str, str] | None) -> None:
         result = run_dotnet(
             *RUN_CATALOG, "--source-checks", str(root), check=False, capture_output=True
         )
-        found = {
-            match.groups() for match in map(FINDING.match, result.stdout.splitlines()) if match
-        }
-        if result.returncode != 1 or found != expected:
+        lines = result.stdout.splitlines()
+        found = {match.groups() for match in map(FINDING.match, lines) if match}
+        # A finding this regex cannot read would otherwise pass as no finding.
+        stray = [line for line in lines if not FINDING.match(line) and not line.startswith(KEPT)]
+        if result.returncode != 1 or found != expected or stray:
             raise SystemExit(
                 f"The source-check control must report exactly {sorted(expected)}.\n{result.stdout}\n{result.stderr}"
             )

@@ -9,6 +9,8 @@ namespace WallstopStudios.DxAudio.Controls
         where TClass : class
         where TKey : notnull
     {
+        private const int Count = default; // flagged: default
+
         private T _value = default;
         private Length _length = default; // flagged: default
         private Mode _mode = default;
@@ -83,6 +85,27 @@ namespace WallstopStudios.DxAudio.Controls
                 default:
                     return;
             }
+        }
+
+        internal static TBase Based<TBase>()
+            where TBase : Exception
+        {
+            return default; // flagged: default
+        }
+
+        [System.ComponentModel.DefaultValue(default(int))] // flagged: default
+        internal static Length Nested(bool flag)
+        {
+            Func<Length> make = () => default; // flagged: default
+            int arm = flag switch
+            {
+                true => 1,
+                _ => default, // flagged: default
+            };
+            string forgiven = default!; // flagged: default
+            nint native = default; // flagged: default
+            Length Local() => default; // flagged: default
+            return Local();
         }
 
 #if UNITY_EDITOR

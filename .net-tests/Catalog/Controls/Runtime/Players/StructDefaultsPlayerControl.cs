@@ -9,6 +9,30 @@ namespace WallstopStudios.DxAudio.Controls
         private Transform _anchor = default; // flagged: default
         private Vector3 _origin = new();
 
+        private static TObject Unity<TObject>()
+            where TObject : Object
+        {
+            return default; // flagged: default
+        }
+
+        private static TClip Clip<TClip>()
+            where TClip : AudioClip
+        {
+            return default; // flagged: default
+        }
+
+        private static TMessage Message<TMessage>()
+            where TMessage : IBroadcastMessage
+        {
+            return default; // flagged: default
+        }
+
+        private static TMessage Kept<TMessage>()
+            where TMessage : struct, IBroadcastMessage
+        {
+            return default;
+        }
+
         private StructDefaultsControl<int, int, string, int>.Length Read()
         {
             return default; // flagged: default
