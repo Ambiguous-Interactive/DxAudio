@@ -376,7 +376,8 @@ def plan(base: str, version: str, day: date) -> tuple[str, str, str] | None:
         # The changelog records user-facing changes only, so a test or refactor has no notes (#289).
         changed = git("diff", "--name-only", f"v{version}^{{commit}}", base, "--", *PRODUCT_PATHS)
         summary(
-            f"{reason}. The next release with notes ships these changes since v{version}:\n{changed}"
+            f"{reason}. The next release with notes ships these changes since v{version}:\n\n"
+            f"```text\n{changed}\n```"
             if changed
             else reason
         )
