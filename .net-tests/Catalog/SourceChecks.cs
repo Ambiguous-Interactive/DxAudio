@@ -70,13 +70,15 @@ namespace UnityEditor
                 listed
                     .Except(paths, StringComparer.Ordinal)
                     .Select(path =>
-                        $"{path}:1:1: [scope] git lists this file, but the source checks skip it. Add its directory to StructDefaults.Scope, or ignore it in .gitignore if it is build output."
+                        $"{path}:1:1: [skipped] git lists this file, but the source checks skip it. Add its directory to StructDefaults.Scope, or ignore it in .gitignore if it is build output."
                     )
             );
             findings.UnionWith(
                 paths
                     .Except(listed, StringComparer.Ordinal)
-                    .Select(path => $"{path}:1:1: [scope] the source checks read this file, but git ignores it. Skip it in SourceChecks.Run, or stop ignoring it.")
+                    .Select(path =>
+                        $"{path}:1:1: [unlisted] the source checks read this file, but git does not list it: it is ignored, or in a nested repository or a linked folder. Skip it in SourceChecks.Run, or let git list it."
+                    )
             );
 
             foreach (string[] symbols in Configurations)

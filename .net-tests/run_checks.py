@@ -183,7 +183,7 @@ def check_sources(environment: dict[str, str] | None) -> None:
             "\n".join([*(path for path in controls if path != left_out), "Listed/Missing.cs"]),
             encoding="utf-8",
         )
-        expected |= {("Listed/Missing.cs:1", "scope"), (f"{left_out}:1", "scope")}
+        expected |= {("Listed/Missing.cs:1", "skipped"), (f"{left_out}:1", "unlisted")}
         result = run_dotnet(
             *RUN_CATALOG,
             "--source-checks",

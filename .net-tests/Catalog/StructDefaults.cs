@@ -59,9 +59,14 @@ namespace WallstopStudios.DxAudio.Tooling
             }
         }
 
-        // When the code around a default does not resolve, Roslyn types the default as a nameless error type. An assignment or a conditional around it can still give the type it makes.
+        /*
+            When the code around a default does not resolve, Roslyn types the default as a nameless error type. An assignment or a conditional around it can still give the
+            type it makes. Across a conditional whose other branch does not resolve, the default has that branch's type, which only converts to the target. A conversion to a
+            non-nullable value type or a type parameter keeps a zero a zero, but a nullable, object or interface target can hide a boxed or wrapped value, so it names nothing.
+        */
         private static ITypeSymbol Target(SemanticModel model, SyntaxNode node, ITypeSymbol type)
         {
+            bool walked = false;
             for (
                 SyntaxNode outer = node.Parent;
                 type is { TypeKind: TypeKind.Error, Name: "" } && outer is AssignmentExpressionSyntax or ConditionalExpressionSyntax;
@@ -69,9 +74,14 @@ namespace WallstopStudios.DxAudio.Tooling
             )
             {
                 type = model.GetTypeInfo(outer).Type;
+                walked = true;
             }
 
-            return type;
+            return
+                !walked
+                || type is { TypeKind: TypeKind.Error or TypeKind.TypeParameter } or { IsValueType: true, OriginalDefinition: { SpecialType: not SpecialType.System_Nullable_T } }
+                ? type
+                : null;
         }
 
         // A type parameter that is neither a class nor a struct rests on its constraints, and in Unity a constraint to an undeclared class makes it a class.
