@@ -192,7 +192,6 @@ namespace WallstopStudios.DxAudio.Validation
         private static Sample Measure(VisualElement canvas, Action<Event> repaint, Action render, Event redraw, Action<Vector2> center)
         {
             double[] milliseconds = new double[Frames];
-            long allocated = GC.GetAllocatedBytesForCurrentThread();
             for (int index = 0; index < Frames; ++index)
             {
                 long start = Stopwatch.GetTimestamp();
@@ -201,7 +200,6 @@ namespace WallstopStudios.DxAudio.Validation
                 milliseconds[index] = (Stopwatch.GetTimestamp() - start) * (1000.0 / Stopwatch.Frequency);
             }
 
-            allocated = GC.GetAllocatedBytesForCurrentThread() - allocated;
             Array.Sort(milliseconds);
             return new Sample
             {
@@ -209,7 +207,6 @@ namespace WallstopStudios.DxAudio.Validation
                 medianMs = (milliseconds[Frames / 2 - 1] + milliseconds[Frames / 2]) * 0.5,
                 p95Ms = milliseconds[(int)Math.Ceiling(Frames * 0.95) - 1],
                 maximumMs = milliseconds[Frames - 1],
-                managedBytes = allocated,
             };
         }
 
@@ -333,7 +330,6 @@ namespace WallstopStudios.DxAudio.Validation
             public double medianMs;
             public double p95Ms;
             public double maximumMs;
-            public long managedBytes;
         }
 
         [Serializable]

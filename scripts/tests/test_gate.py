@@ -72,7 +72,7 @@ def case_plan_prints_the_full_lane_table(python: str) -> None:
         f"the plan must list the five lanes in order, got: {','.join(names)}",
     )
     steps = step_names(plan)
-    assert_true(len(steps) == 27, f"the plan must list 27 steps, got {len(steps)}")
+    assert_true(len(steps) == 28, f"the plan must list 28 steps, got {len(steps)}")
     assert_true(len(steps) == len(set(steps)), "step names must be unique")
     for name in steps:
         assert_true(
@@ -395,6 +395,7 @@ def case_scoped_lane_table_drops_the_csharp_lane_when_no_csharp_changed(python: 
     assert_true(
         sorted(result["dropped"])
         == [
+            "csharp.allocation-counters",
             "csharp.atomic-state",
             "csharp.enum-defaults",
             "csharp.format",

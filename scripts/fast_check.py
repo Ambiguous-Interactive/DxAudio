@@ -256,6 +256,7 @@ def build_steps(plan: FastCheckPlan) -> Tuple[Tuple[CheckStep, ...], Tuple[Check
             ("csharp.usings", "scripts/lint_csharp_usings.py"),
             ("csharp.enum-defaults", "scripts/lint_enum_defaults.py"),
             ("csharp.atomic-state", "scripts/lint_atomic_state.py"),
+            ("csharp.allocation-counters", "scripts/lint_allocation_counters.py"),
         ):
             quick.append(
                 CheckStep(name, name, (*_PYTHON_LAUNCHER, script, "--paths", *plan.csharp), ("csharp.format",))

@@ -37,14 +37,23 @@ namespace WallstopStudios.DxAudio.Tests.Editor
         public static void AssertNoAllocations(Action run, int calls, string what)
         {
             long counted = Count(run, calls, out long compiled);
+            AssertNoAllocations(counted, compiled, $"{what} ({calls:N0} calls)");
+        }
+
+        /// <summary>Fails unless the windows that <see cref="Count(Action, int, out long)"/> measured, summed, allocated nothing and compiled nothing.</summary>
+        /// <param name="counted">The summed <see cref="Unit"/> of the windows.</param>
+        /// <param name="compiled">The summed methods that the JIT compiled on the calling thread inside the windows.</param>
+        /// <param name="what">What the windows ran, for the failure message, such as "Keyed Play (1,000 calls)".</param>
+        internal static void AssertNoAllocations(long counted, long compiled, string what)
+        {
             Assert.That(
                 compiled,
                 Is.Zero,
-                $"{what}: the JIT compiled code on this thread inside the window (methods: {compiled}; counted: {counted} {Unit}). "
+                $"{what}: the JIT compiled code on this thread inside the measured calls (methods: {compiled}; counted: {counted} {Unit}). "
                     + "Compiling can grow a runtime table on this thread (#277). Warm the path that the measured calls take; "
                     + "if a loop compiled, check that the test project still turns off quick JIT for loops."
             );
-            Assert.That(counted, Is.Zero, $"{what} allocated {counted} {Unit} over {calls:N0} calls.");
+            Assert.That(counted, Is.Zero, $"{what} allocated {counted} {Unit}.");
         }
 
         /// <param name="run">The warmed action to count.</param>

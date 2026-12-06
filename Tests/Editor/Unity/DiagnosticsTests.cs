@@ -14,7 +14,7 @@ namespace WallstopStudios.DxAudio.Tests.Editor
 
         /// <summary>
         /// The heap growth of <paramref name="samples"/> samples of an enabled overlay, after a collection. Unity's Mono
-        /// reports zero from <c>GC.GetAllocatedBytesForCurrentThread</c>, so the heap is the probe that can move here.
+        /// reports no per-thread allocated bytes, so this probe reads the live bytes that the kept reports hold.
         /// </summary>
         /// <remarks>
         /// Every sampled report is kept and both ends of the window force a collection, so the probe reads live bytes.
