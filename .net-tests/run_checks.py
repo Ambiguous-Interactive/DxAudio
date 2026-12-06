@@ -161,7 +161,8 @@ def check_sources(environment: dict[str, str] | None) -> None:
 
     The control tree mirrors the package and gets the real TypeTraits guard. The checks must
     report exactly the control lines that end in "// flagged: <rule>[, <rule>]", for those rules.
-    The repository run must read exactly the .cs files that git lists outside the control tree.
+    The checks read only the files they are given; the repository run gives them the .cs files that
+    git lists outside the control tree.
     """
     run_dotnet = partial(dotnet, env=environment)
     with tempfile.TemporaryDirectory(prefix="dxaudio-source-checks-") as directory:
@@ -175,15 +176,18 @@ def check_sources(environment: dict[str, str] | None) -> None:
             if (marker := MARKER.search(line))
             for rule in marker.group(1).split(", ")
         }
-        # The control's list names a file that does not exist and leaves out one that the checks read.
-        left_out = "Runtime/Core/TypeTraits.cs"
-        controls = [path.relative_to(root).as_posix() for path in root.rglob("*.cs")]
         listing = Path(directory) / "controls.txt"
         listing.write_text(
-            "\n".join([*(path for path in controls if path != left_out), "Listed/Missing.cs"]),
+            "\n".join(path.relative_to(root).as_posix() for path in root.rglob("*.cs")),
             encoding="utf-8",
         )
-        expected |= {("Listed/Missing.cs:1", "skipped"), (f"{left_out}:1", "unlisted")}
+        # A file left out of the list must not be read, so its default reports nothing.
+        unlisted = root / "Unlisted" / "Unread.cs"
+        unlisted.parent.mkdir()
+        unlisted.write_text(
+            "internal static class Unread\n{\n    internal static System.TimeSpan Zero() => default;\n}\n",
+            encoding="utf-8",
+        )
         result = run_dotnet(
             *RUN_CATALOG,
             "--source-checks",

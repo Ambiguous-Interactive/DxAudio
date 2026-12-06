@@ -3,7 +3,7 @@ namespace WallstopStudios.DxAudio.Editor.Controls
     using UnityEditor;
     using UnityEngine;
 
-    // Editor files are in the default check's scope (run_checks.py). A Unity struct that does not resolve still fails, and a type parameter that can be a struct keeps default.
+    // A Unity struct that does not resolve still fails, and a type parameter that can be a struct keeps default.
     internal sealed class StructDefaultsEditorControl<TClip> : EditorWindow
     {
         private (Object clip, float seconds) _take = default; // flagged: default

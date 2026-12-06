@@ -2,7 +2,7 @@ namespace WallstopStudios.DxAudio.Tooling.Controls
 {
     using System.Collections.Generic;
 
-    // .net-tests files are in the default check's scope (run_checks.py). The package run skips build output and the control tree (SourceChecks.cs).
+    // Tooling is checked like every file that git lists. The package run leaves out only this control tree, which run_checks.py checks on its own.
     internal static class StructDefaultsToolingControl
     {
         internal static KeyValuePair<string, int> First()

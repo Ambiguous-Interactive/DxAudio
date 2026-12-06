@@ -146,7 +146,9 @@ or `Feature`. Bodies stay under 300 lines; bulk material moves to `.llm/referenc
     that a value is made. Primitives take a literal; an enum's unset value stays `default`, because rule 16 makes
     `Unknown` unnameable; nullable value types and reference types take `null`; a type parameter keeps `default`
     unless a `class` or base-class constraint makes it a reference type. `.net-tests/Catalog/StructDefaults.cs`
-    enforces this in every `.cs` file of the repository in the fast check, the gate, and CI.
+    enforces this in every `.cs` file that git lists, in the fast check, the gate, and CI. Its control tree,
+    `.net-tests/Catalog/Controls/`, is left out of that run: `.net-tests/run_checks.py` checks it against its
+    `// flagged:` markers instead.
 
 ### Testing
 

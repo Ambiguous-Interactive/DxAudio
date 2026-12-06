@@ -6,7 +6,7 @@ namespace WallstopStudios.DxAudio.Tooling
     using Microsoft.CodeAnalysis.CSharp;
     using Microsoft.CodeAnalysis.CSharp.Syntax;
 
-    /// <summary>Refuses a <c>default</c> that rule 18 in <c>.llm/context.md</c> replaces, in every <c>.cs</c> file of the repository (#271).</summary>
+    /// <summary>Refuses a <c>default</c> that rule 18 in <c>.llm/context.md</c> replaces, in every <c>.cs</c> file that the source checks read: for the package, every one that git lists (#271).</summary>
     /// <remarks>
     /// Rule 18 makes a struct with <c>new()</c> or <c>new Foo(...)</c>, a primitive with a literal, and a nullable value or a reference
     /// with <c>null</c>, because <c>default</c> hides that a value is made. A <c>default</c> literal or <c>default(T)</c> keeps its form
@@ -16,8 +16,6 @@ namespace WallstopStudios.DxAudio.Tooling
     /// </remarks>
     internal static class StructDefaults
     {
-        public static readonly string[] Scope = { "Runtime", "Editor", "Tests", ".net-tests", "Samples~" };
-
         public static void Check(SyntaxTree tree, SemanticModel model, ISet<string> findings, IDictionary<string, string> kept)
         {
             foreach (SyntaxNode node in tree.GetRoot().DescendantNodes())
@@ -62,9 +60,9 @@ namespace WallstopStudios.DxAudio.Tooling
 
         /*
             When the code around a default does not resolve, Roslyn types the default as a nameless error type. An assignment or a conditional around it can still give the
-            type it makes. Across a conditional whose other branch does not resolve, the default has that branch's type, which only converts to the target. A conversion to a
-            non-nullable value type or a type parameter keeps a zero a zero, short of a user-defined conversion. A reference or nullable target can hide a boxed or wrapped
-            value, and a deconstruction or an event subscription has type void, so those name nothing.
+            type it makes, but across a conditional whose other branch does not resolve, the default has that branch's type, which only converts to the target. So a walked
+            type only shapes a finding, and never keeps a default: an unresolved type or a struct is named, while an enum, a type parameter, a reference, a nullable, and the
+            void of a deconstruction or an event subscription name nothing. A struct target names the struct made, short of a user-defined conversion.
         */
         private static ITypeSymbol Target(SemanticModel model, SyntaxNode node, ITypeSymbol type)
         {
@@ -82,8 +80,8 @@ namespace WallstopStudios.DxAudio.Tooling
             return
                 !walked
                 || type
-                    is { TypeKind: TypeKind.Error or TypeKind.TypeParameter }
-                        or { IsValueType: true, SpecialType: not SpecialType.System_Void, OriginalDefinition: { SpecialType: not SpecialType.System_Nullable_T } }
+                    is { TypeKind: TypeKind.Error }
+                        or { TypeKind: TypeKind.Struct, SpecialType: not SpecialType.System_Void, OriginalDefinition: { SpecialType: not SpecialType.System_Nullable_T } }
                 ? type
                 : null;
         }

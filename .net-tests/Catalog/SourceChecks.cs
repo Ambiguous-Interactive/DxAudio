@@ -8,7 +8,7 @@ namespace WallstopStudios.DxAudio.Tooling
     using Microsoft.CodeAnalysis.CSharp;
     using Microsoft.CodeAnalysis.CSharp.Syntax;
 
-    /// <summary>Compiles the repository's C# sources once per preprocessor configuration and runs each source rule on the trees in its scope.</summary>
+    /// <summary>Compiles the C# files it is given once per preprocessor configuration and runs the source rules on them.</summary>
     /// <remarks>
     /// Each finding reads <c>path:line:column: [rule] message</c>. Unity, NUnit and optional-package types do not resolve here, so
     /// <see cref="UnityTypes"/> declares the Unity types a rule must see. Each <c>#if</c> branch must be active in one of
@@ -38,9 +38,6 @@ namespace UnityEditor
     public class EditorWindow : UnityEngine.ScriptableObject { }
 }";
 
-        // run_checks.py copies this tree to the root of its control run.
-        private const string ControlTree = ".net-tests/Catalog/Controls/";
-
         // Plain .NET in Debug IL (the second .net-tests pass), a WebGL player, and a Windows editor with DxMessaging.
         private static readonly string[][] Configurations =
         {
@@ -49,16 +46,10 @@ namespace UnityEditor
             new[] { "UNITY_5_3_OR_NEWER", "UNITY_EDITOR", "UNITY_EDITOR_WIN", "UNITY_2022_3_OR_NEWER", "DXMESSAGING_PRESENT" },
         };
 
-        // listed is the set of files the run must read. For the package, run_checks.py passes the .cs files that git lists outside the control tree.
+        // listed names the files to read, relative to root, and the checks read no other. For the package, run_checks.py passes the .cs files that git lists outside the control tree.
         public static int Run(string root, string[] listed)
         {
-            string[] paths = GenericNullTests
-                .Scope.Union(StructDefaults.Scope)
-                .SelectMany(directory => Directory.EnumerateFiles(Path.Combine(root, directory), "*.cs", SearchOption.AllDirectories))
-                .Select(path => Path.GetRelativePath(root, path).Replace(Path.DirectorySeparatorChar, '/'))
-                .Where(path => !path.StartsWith(ControlTree, StringComparison.Ordinal) && !path.Split('/').Any(part => part is "bin" or "obj"))
-                .OrderBy(path => path, StringComparer.Ordinal)
-                .ToArray();
+            string[] paths = listed.OrderBy(path => path, StringComparer.Ordinal).ToArray();
             MetadataReference[] references = ((string)AppContext.GetData("TRUSTED_PLATFORM_ASSEMBLIES"))
                 .Split(Path.PathSeparator)
                 .Select(path => (MetadataReference)MetadataReference.CreateFromFile(path))
@@ -66,21 +57,6 @@ namespace UnityEditor
             SortedSet<string> findings = new(StringComparer.Ordinal);
             Dictionary<string, bool> branches = new(StringComparer.Ordinal);
             Dictionary<string, string> kept = new(StringComparer.Ordinal);
-            findings.UnionWith(
-                listed
-                    .Except(paths, StringComparer.Ordinal)
-                    .Select(path =>
-                        $"{path}:1:1: [skipped] git lists this file, but the source checks skip it. Add its directory to StructDefaults.Scope, or ignore it in .gitignore if it is build output."
-                    )
-            );
-            findings.UnionWith(
-                paths
-                    .Except(listed, StringComparer.Ordinal)
-                    .Select(path =>
-                        $"{path}:1:1: [unlisted] the source checks read this file, but git does not list it: it is ignored, or in a nested repository or a linked folder. Skip it in SourceChecks.Run, or let git list it."
-                    )
-            );
-
             foreach (string[] symbols in Configurations)
             {
                 CSharpParseOptions options = new(LanguageVersion.CSharp9, preprocessorSymbols: symbols);
@@ -110,10 +86,7 @@ namespace UnityEditor
                         GenericNullTests.Check(tree, model, findings);
                     }
 
-                    if (InScope(tree, StructDefaults.Scope))
-                    {
-                        StructDefaults.Check(tree, model, findings, kept);
-                    }
+                    StructDefaults.Check(tree, model, findings, kept);
                 }
             }
 

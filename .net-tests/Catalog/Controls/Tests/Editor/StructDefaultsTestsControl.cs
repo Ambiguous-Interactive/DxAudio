@@ -3,14 +3,15 @@ namespace WallstopStudios.DxAudio.Tests.Editor.Controls
     using System;
     using NUnit.Framework;
 
-    // Test files are in the default check's scope (run_checks.py). NUnit does not resolve there: a typed default in an assertion still fails, and an untyped one fails as unnamed.
+    // NUnit does not resolve in the source checks: a typed default in an assertion still fails, and an untyped one fails as unnamed.
     public sealed class StructDefaultsTestsControl
     {
-        // A type parameter that an assignment names keeps default.
+        // A type parameter keeps default only when the default itself names it.
         private static T Pick<T>(bool first)
         {
             T value;
-            value = first ? default : TestContext.CurrentContext.Random.NextValue<T>();
+            value = first ? default : TestContext.CurrentContext.Random.NextValue<T>(); // flagged: unnamed-default
+            value = first ? default(T) : value;
             return value;
         }
 
@@ -23,11 +24,12 @@ namespace WallstopStudios.DxAudio.Tests.Editor.Controls
             (long Callback, long Drain) peaks = span.Ticks < 1L ? (1L, 2L) : default; // flagged: default
             Assert.That(peaks.Drain, Is.EqualTo(2L));
 
-            // An assignment names the type that unresolved code hides: a primitive gets its literal and an enum keeps default. A reference, nullable or void target stays unnamed.
+            // An assignment names, for the finding, the struct that unresolved code hides: a primitive gets its literal. Any other target stays unnamed, so it never keeps a default.
             double ratio;
             ratio = span.Ticks < 1L ? default : TestContext.CurrentContext.Random.NextDouble(); // flagged: default
             DayOfWeek day;
-            day = span.Ticks < 1L ? default : TestContext.CurrentContext.Random.NextEnum<DayOfWeek>();
+            day = span.Ticks < 1L ? default : TestContext.CurrentContext.Random.NextEnum<DayOfWeek>(); // flagged: unnamed-default
+            day = span.Ticks < 1L ? default(DayOfWeek) : day;
             double? maybe;
             maybe = span.Ticks < 1L ? default : TestContext.CurrentContext.Random.NextDouble(); // flagged: unnamed-default
             object boxed;
