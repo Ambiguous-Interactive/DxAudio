@@ -197,8 +197,10 @@ prints its scopes in the `X-OAuth-Scopes` header.
 
 ### Planning and session records
 
-- `PLAN.md` holds the current task and selection rules only. Follow [plan-hygiene](./skills/plan-hygiene/SKILL.md).
-- `GOAL.md` holds session scope and work style.
+- `PLAN.md` holds the ordered work queue, its selection rules, and the items waiting on the owner. A tracker issue
+  mirrors it. Follow [plan-hygiene](./skills/plan-hygiene/SKILL.md).
+- `GOAL.md` holds the tracks, the session loop, and the done check that `/goal Achieve GOAL.md` uses: one queue item
+  per session, landed as one merged pull request.
 - Completed work, measurements and validation evidence go to `progress/session-NNN-brief-description.md`.
 - `PLAN.md`, `GOAL.md`, `progress/`, and their Unity metas are local-only and gitignored. Never force-add them.
 

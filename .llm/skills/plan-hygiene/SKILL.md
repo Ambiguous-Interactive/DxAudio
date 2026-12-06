@@ -14,20 +14,27 @@ metadata:
 | Content                                                       | Home                              |
 | ------------------------------------------------------------- | --------------------------------- |
 | Ordered open tasks, blockers, dependencies, acceptance        | `PLAN.md`                         |
-| Session scope and work style                                  | `GOAL.md`                         |
+| Tracks, session loop, done check, work style                  | `GOAL.md`                         |
 | Standing repository rules                                     | `.llm/context.md`                 |
 | Durable constraints, roadmap, decisions                       | `.llm/references/`                |
 | Reusable procedures                                           | `.llm/skills/*/SKILL.md`          |
 | Completed work, gate results, measurements, audit trail       | `progress/session-NNN-slug.md`    |
 | Raw captures and benchmark output                             | `.artifacts/`                     |
 
-`PLAN.md`, `GOAL.md`, `progress/`, and their Unity metas are local-only and gitignored. Never force-add, package, or publish them.
+`PLAN.md`, `GOAL.md`, `progress/`, and their Unity metas are local-only and gitignored. Never force-add, package, or publish
+them. The one copy is the tracker issue, which carries only the queue sections of `PLAN.md`.
 
 ## Plan contract
 
-- One current task, or `No task selected.`
-- Each task states the remaining action and its acceptance. Include a blocker only when it changes execution.
-- Delete completed tasks immediately. Do not keep checked boxes, landed PRs, or session summaries.
+- An ordered queue of checkbox lines. A session takes the first unchecked line that is not blocked, and at most one
+  line is marked `in progress (PR #N)`.
+- Each line states the remaining action, its issue, and its gate. Include a blocker only when it changes execution.
+- Blocked lines move to a "Waiting on the owner" list that names the decision or action each needs.
+- Tick a line after its pull request merges and its gate passes. Delete ticked lines at the next re-triage. Do not
+  keep landed PRs or session summaries.
+- Re-triage when no line is unblocked or new issues pile up: inventory open issues and their last comments, then
+  reorder.
+- A tracker issue mirrors the queue. `PLAN.md` stays the source; replace the issue body after each change.
 - Omit standing constraints, command catalogs, and repeated status sections.
 - Do not copy an issue or skill into the plan. Link the authoritative source.
 - Target 60 lines; review before exceeding 80.
