@@ -127,7 +127,8 @@ steps above for it. A cancellation with no such annotation is a defect. Check th
 
 ## Close the planning record
 
-Move completed work and evidence to `progress/`. Remove landed plan entries; leave `No task selected.` when the task ends. See [plan-hygiene](../plan-hygiene/SKILL.md).
+Move completed work and evidence to `progress/`. Tick the landed item in the `PLAN.md` queue, name the next item, and
+mirror the queue to its tracker issue. See [plan-hygiene](../plan-hygiene/SKILL.md).
 
 ## Related
 
