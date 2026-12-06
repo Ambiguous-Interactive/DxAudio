@@ -1,0 +1,120 @@
+namespace WallstopStudios.DxAudio.Tooling
+{
+    using System;
+    using System.Collections.Generic;
+    using System.IO;
+    using System.Linq;
+    using Microsoft.CodeAnalysis;
+    using Microsoft.CodeAnalysis.CSharp;
+    using Microsoft.CodeAnalysis.CSharp.Syntax;
+
+    /// <summary>Compiles the package sources once per preprocessor configuration and runs each source rule on the trees in its scope.</summary>
+    /// <remarks>
+    /// Each finding reads <c>path:line:column: [rule] message</c>. Unity and optional-package types do not resolve here, so
+    /// <see cref="UnityTypes"/> declares the Unity types a rule must see. Each <c>#if</c> branch must be active in one of
+    /// <see cref="Configurations"/>, or the check names it.
+    /// </remarks>
+    internal static class SourceChecks
+    {
+        private const string UnityTypes =
+            @"namespace UnityEngine
+{
+    public class Object { }
+    public class Component : Object { }
+    public class Behaviour : Component { }
+    public class MonoBehaviour : Behaviour { }
+    public class ScriptableObject : Object { }
+    public class Transform : Component { }
+}
+
+namespace UnityEngine.Audio
+{
+    public class AudioMixerGroup : UnityEngine.Object { }
+}
+
+namespace UnityEditor
+{
+    public class Editor : UnityEngine.ScriptableObject { }
+    public class EditorWindow : UnityEngine.ScriptableObject { }
+}";
+
+        private static readonly string[][] Configurations =
+        {
+            Array.Empty<string>(),
+            new[] { "UNITY_5_3_OR_NEWER", "UNITY_WEBGL" },
+            new[] { "UNITY_5_3_OR_NEWER", "UNITY_EDITOR", "UNITY_2022_3_OR_NEWER" },
+        };
+
+        public static int Run(string root)
+        {
+            string[] paths = GenericNullTests
+                .Scope.SelectMany(directory => Directory.EnumerateFiles(Path.Combine(root, directory), "*.cs", SearchOption.AllDirectories))
+                .OrderBy(path => path, StringComparer.Ordinal)
+                .ToArray();
+            MetadataReference[] references = ((string)AppContext.GetData("TRUSTED_PLATFORM_ASSEMBLIES"))
+                .Split(Path.PathSeparator)
+                .Select(path => (MetadataReference)MetadataReference.CreateFromFile(path))
+                .ToArray();
+            SortedSet<string> findings = new(StringComparer.Ordinal);
+            Dictionary<string, bool> branches = new(StringComparer.Ordinal);
+
+            foreach (string[] symbols in Configurations)
+            {
+                CSharpParseOptions options = new(LanguageVersion.CSharp9, preprocessorSymbols: symbols);
+                SyntaxTree[] trees = paths
+                    .Select(path => CSharpSyntaxTree.ParseText(File.ReadAllText(path), options, Path.GetRelativePath(root, path).Replace(Path.DirectorySeparatorChar, '/')))
+                    .ToArray();
+                CSharpCompilation compilation = CSharpCompilation.Create(
+                    "SourceChecks",
+                    trees.Append(CSharpSyntaxTree.ParseText(UnityTypes, options)),
+                    references,
+                    new CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary)
+                );
+
+                foreach (SyntaxTree tree in trees)
+                {
+                    foreach (
+                        BranchingDirectiveTriviaSyntax branch in tree.GetRoot().DescendantTrivia().Select(trivia => trivia.GetStructure()).OfType<BranchingDirectiveTriviaSyntax>()
+                    )
+                    {
+                        string key =
+                            $"{Location(branch)}: [branch] '{branch.ToString().Trim()}' is inactive in every configuration, so the source checks cannot see it. "
+                            + "Add a configuration to SourceChecks.Configurations, or remove the branch.";
+                        branches[key] = (branches.TryGetValue(key, out bool taken) && taken) || branch.BranchTaken;
+                    }
+
+                    SemanticModel model = compilation.GetSemanticModel(tree);
+                    if (InScope(tree, GenericNullTests.Scope))
+                    {
+                        GenericNullTests.Check(tree, model, findings);
+                    }
+                }
+            }
+
+            findings.UnionWith(branches.Where(branch => !branch.Value).Select(branch => branch.Key));
+            foreach (string finding in findings)
+            {
+                Console.WriteLine(finding);
+            }
+
+            if (0 < findings.Count)
+            {
+                return 1;
+            }
+
+            Console.WriteLine($"Checked {paths.Length} files: no null test on a type parameter that can be a struct.");
+            return 0;
+        }
+
+        public static string Location(SyntaxNode node)
+        {
+            FileLinePositionSpan span = node.GetLocation().GetLineSpan();
+            return $"{span.Path}:{span.StartLinePosition.Line + 1}:{span.StartLinePosition.Character + 1}";
+        }
+
+        private static bool InScope(SyntaxTree tree, string[] scope)
+        {
+            return scope.Any(directory => tree.FilePath.StartsWith(directory + "/", StringComparison.Ordinal));
+        }
+    }
+}

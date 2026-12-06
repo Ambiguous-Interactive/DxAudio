@@ -24,7 +24,7 @@ namespace WallstopStudios.DxAudio.Editor.Controls
 
         private void OnGUI()
         {
-            if (_selection == null) // flagged
+            if (_selection == null) // flagged: null-test
             {
                 return;
             }
