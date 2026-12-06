@@ -3,7 +3,7 @@ namespace WallstopStudios.DxAudio.Tests.Editor.Controls
     using System;
     using NUnit.Framework;
 
-    // Test files are in the default check's scope (run_checks.py). NUnit does not resolve there, so a typed default in an assertion must still fail.
+    // Test files are in the default check's scope (run_checks.py). NUnit does not resolve there: a typed default in an assertion still fails, and an untyped one fails as unnamed.
     public sealed class StructDefaultsTestsControl
     {
         [Test]
@@ -11,6 +11,7 @@ namespace WallstopStudios.DxAudio.Tests.Editor.Controls
         {
             TimeSpan span = default; // flagged: default
             Assert.That(span, Is.EqualTo(default(TimeSpan))); // flagged: default
+            Assert.That(span, Is.EqualTo(default)); // flagged: unnamed-default
             (long Callback, long Drain) peaks = span.Ticks < 1L ? (1L, 2L) : default; // flagged: default
             Assert.That(peaks.Drain, Is.EqualTo(2L));
         }

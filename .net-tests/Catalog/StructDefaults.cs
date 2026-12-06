@@ -6,7 +6,7 @@ namespace WallstopStudios.DxAudio.Tooling
     using Microsoft.CodeAnalysis.CSharp;
     using Microsoft.CodeAnalysis.CSharp.Syntax;
 
-    /// <summary>Refuses a <c>default</c> that rule 18 in <c>.llm/context.md</c> replaces, in every C# file of the repository (#271).</summary>
+    /// <summary>Refuses a <c>default</c> that rule 18 in <c>.llm/context.md</c> replaces, in every <c>.cs</c> file of the repository (#271).</summary>
     /// <remarks>
     /// Rule 18 makes a struct with <c>new()</c> or <c>new Foo(...)</c>, a primitive with a literal, and a nullable value or a reference
     /// with <c>null</c>, because <c>default</c> hides that a value is made. A <c>default</c> literal or <c>default(T)</c> keeps its form
@@ -32,9 +32,12 @@ namespace WallstopStudios.DxAudio.Tooling
                 ITypeSymbol unresolved = type == null ? null : Unresolved(type);
                 if (type == null || unresolved != null)
                 {
+                    string named = Named(model, node, unresolved ?? type);
                     findings.Add(
-                        $"{location}: [default] '{node}' needs '{Named(model, node, unresolved ?? type)}', which does not resolve here. "
-                            + "Declare it in SourceChecks.UnityTypes as the class, struct, enum or interface it is."
+                        named is null or "" or "?"
+                            ? $"{location}: [unnamed-default] '{node}' takes its type from code that does not resolve here, such as an NUnit call, so the check cannot name it. "
+                                + "Write the value it stands for: new Foo(), null or a literal (rule 18, #271)."
+                            : $"{location}: [default] '{node}' needs '{named}', which does not resolve here. Declare it in SourceChecks.UnityTypes as the class, struct, enum or interface it is."
                     );
                     continue;
                 }

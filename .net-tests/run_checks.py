@@ -18,11 +18,12 @@ ROOT = Path(__file__).resolve().parent
 COMPATIBILITY = Path("Compatibility/DxAudio.Core.Compatibility.csproj")
 TESTS = Path("DxAudio.Tests.csproj")
 CATALOG = Path("Catalog/DxAudio.AnalyzerCatalog.csproj")
+CONTROLS = ROOT / "Catalog" / "Controls"
 RUN_CATALOG = ("run", "--project", str(CATALOG), "-c", "Release", "--no-restore", "--")
 FINDING = re.compile(r"^([^:\s]+\.cs:\d+):\d+: \[([a-z-]+)\] ")
 MARKER = re.compile(r"// flagged: ([a-z-]+(?:, [a-z-]+)*)$")
 LOCATED = re.compile(r"^[^:\s]+\.cs:\d+")
-UNNAMED = re.compile(r"needs '\??'")
+CHECKED = re.compile(r"^Checked (\d+) files: ", re.MULTILINE)
 
 
 def dotnet(
@@ -124,15 +125,16 @@ def verify_red_controls(environment: dict[str, str]) -> None:
 
 
 def check_sources(environment: dict[str, str] | None) -> None:
-    """Prove the Roslyn source checks on their control tree, then run them on the package (#240).
+    """Prove the Roslyn source checks on their control tree, then run them on the repository (#240).
 
     The control tree mirrors the package and gets the real TypeTraits guard. The checks must
     report exactly the control lines that end in "// flagged: <rule>[, <rule>]", for those rules.
+    The repository run must read every .cs file that git lists outside the control tree (#271).
     """
     run_dotnet = partial(dotnet, env=environment)
     with tempfile.TemporaryDirectory(prefix="dxaudio-source-checks-") as directory:
         root = Path(directory)
-        shutil.copytree(ROOT / "Catalog" / "Controls", root, dirs_exist_ok=True)
+        shutil.copytree(CONTROLS, root, dirs_exist_ok=True)
         shutil.copy2(ROOT.parent / "Runtime" / "Core" / "TypeTraits.cs", root / "Runtime" / "Core")
         expected = {
             (f"{path.relative_to(root).as_posix()}:{number}", rule)
@@ -148,15 +150,44 @@ def check_sources(environment: dict[str, str] | None) -> None:
         found = {match.groups() for match in map(FINDING.match, lines) if match}
         # A finding that FINDING cannot read would otherwise pass as no finding.
         stray = [line for line in lines if LOCATED.match(line) and not FINDING.match(line)]
-        # A finding for a type that does not resolve must name it, or the hint cannot be followed.
-        unnamed = [line for line in lines if UNNAMED.search(line)]
-        if result.returncode != 1 or found != expected or stray or unnamed:
+        if result.returncode != 1 or found != expected or stray:
             raise SystemExit(
-                f"The source-check control must report exactly {sorted(expected)}, and name each type"
-                f" that does not resolve.\n{result.stdout}\n{result.stderr}"
+                f"The source-check control must report exactly {sorted(expected)}.\n{result.stdout}\n{result.stderr}"
             )
     print("Source-check control passed.", flush=True)
-    run_dotnet(*RUN_CATALOG, "--source-checks", str(ROOT.parent))
+    result = run_dotnet(
+        *RUN_CATALOG, "--source-checks", str(ROOT.parent), check=False, capture_output=True
+    )
+    print(result.stdout, end="", flush=True)
+    print(result.stderr, end="", file=sys.stderr, flush=True)
+    if result.returncode != 0:
+        raise SystemExit(result.returncode)
+    # Untracked files count and ignored ones (build output) do not. A deleted file stays listed
+    # until its deletion is staged, so only files on disk count.
+    git = shutil.which("git")
+    if git is None:
+        raise SystemExit("git is required to list the .cs files that the source checks must read.")
+    listed = subprocess.run(  # noqa: S603 - git resolved from PATH and fixed arguments.
+        [str(Path(git).resolve()), "ls-files", "-z", "-co", "--exclude-standard", "--", "*.cs"],
+        cwd=ROOT.parent,
+        check=True,
+        capture_output=True,
+        text=True,
+    ).stdout.split("\0")
+    controls = CONTROLS.relative_to(ROOT.parent).as_posix() + "/"
+    sources = {
+        path
+        for path in listed
+        if path and not path.startswith(controls) and (ROOT.parent / path).is_file()
+    }
+    checked = CHECKED.search(result.stdout)
+    count = checked.group(1) if checked else "no"
+    if count != str(len(sources)):
+        raise SystemExit(
+            f"The source checks read {count} files, but git lists {len(sources)} .cs files outside"
+            " the control tree. Add each directory that holds C# to StructDefaults.Scope, and keep"
+            " build output out of the checks."
+        )
 
 
 def run_checks(*, test_only: bool, inventory: bool, scratch: Path | None = None) -> int:

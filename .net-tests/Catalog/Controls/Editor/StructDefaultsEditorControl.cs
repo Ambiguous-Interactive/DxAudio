@@ -36,7 +36,7 @@ namespace WallstopStudios.DxAudio.Editor.Controls
         {
             Rect bounds = default; // flagged: default
             Rect frame = 0f < bounds.width ? default : bounds; // flagged: default
-            _bounds = frame;
+            _bounds = frame == default ? bounds : frame; // flagged: unnamed-default
             _take = (null, 0f);
             _best = new Band(1f);
         }
