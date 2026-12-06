@@ -45,8 +45,8 @@ long allocated = GC.GetAllocatedBytesForCurrentThread() - before;
   loop; on .NET it counts allocated bytes. Zero means no allocation on both. Never read
   `GC.GetAllocatedBytesForCurrentThread` in a shared test, and never compile an allocation check out of Unity.
 - On .NET, two runtime events can add bytes to a window that the action never allocated (#277). The .NET test project
-  closes both, and `StructKeyAllocationTests` holds a control for each setting. Run tests through the project, not the
-  built DLL.
+  and the counter keep both out of a passing window, and `StructKeyAllocationTests` holds a control for each setting.
+  Run tests through the project, not the built DLL.
   - A background GC ends its mark phase by voiding every thread's allocation context, and the count then includes the
     thread's unused tail, up to 8 KB. The project turns concurrent collection off.
   - Compiling adds entries to shared runtime tables such as the cast cache, and the thread whose entry fills a table

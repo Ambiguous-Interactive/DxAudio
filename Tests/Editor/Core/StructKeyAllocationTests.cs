@@ -99,7 +99,10 @@ namespace WallstopStudios.DxAudio.Tests.Editor
                     colds[round - 1]();
                     System.Threading.Volatile.Write(ref flags[1], round);
                 }
-            });
+            })
+            {
+                IsBackground = true,
+            };
             other.Start();
             Action compileElsewhere = () =>
             {
@@ -125,6 +128,7 @@ namespace WallstopStudios.DxAudio.Tests.Editor
                 Is.EqualTo(System.Runtime.GCLatencyMode.Batch),
                 "a background GC counts a thread's unused allocation tail as allocated (#277), so the test project turns concurrent collection off"
             );
+            Assert.That(GC.GetGCMemoryInfo(GCKind.Background).Index, Is.Zero, "no background GC has run in this process");
         }
 
         [Test]
