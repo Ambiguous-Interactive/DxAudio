@@ -11,15 +11,17 @@ namespace WallstopStudios.DxAudio.Tests
     public sealed class SfxRandomStreamAllocationTests
     {
         private const int Draws = 1_000_000;
-        private const int WarmupDraws = 1;
+        private const int WarmupDraws = 64;
 
-        private static void AssertWarmedDrawsAllocateNothing(Action draw, int draws, string what)
+        /// <summary>Warms every draw path, then reseeds, so the window measures from the first draw again.</summary>
+        private static void AssertWarmedDrawsAllocateNothing(Action draw, Action reset, int draws, string what)
         {
             for (int warmup = 0; warmup < WarmupDraws; ++warmup)
             {
                 draw();
             }
 
+            reset();
             AllocationCounter.AssertNoAllocations(draw, draws, what);
         }
 
@@ -29,7 +31,7 @@ namespace WallstopStudios.DxAudio.Tests
             SfxRandomStream stream = new(42UL);
             double sink = 0d;
 
-            AssertWarmedDrawsAllocateNothing(() => sink += stream.NextDouble(), Draws, "A stream draw");
+            AssertWarmedDrawsAllocateNothing(() => sink += stream.NextDouble(), stream.Reset, Draws, "A stream draw");
         }
 
         [Test]
@@ -38,7 +40,7 @@ namespace WallstopStudios.DxAudio.Tests
             SfxXoshiro256StarStar generator = new(42UL);
             ulong sink = 0UL;
 
-            AssertWarmedDrawsAllocateNothing(() => sink += generator.NextUInt64(), Draws, "A struct draw");
+            AssertWarmedDrawsAllocateNothing(() => sink += generator.NextUInt64(), () => generator.Reset(), Draws, "A struct draw");
         }
 
         [Test]
@@ -56,7 +58,7 @@ namespace WallstopStudios.DxAudio.Tests
                 sink += plain.NextDouble();
             };
 
-            AssertWarmedDrawsAllocateNothing(draw, 200_000, "A distributed draw through both interfaces");
+            AssertWarmedDrawsAllocateNothing(draw, stream.Reset, 200_000, "A distributed draw through both interfaces");
         }
     }
 }

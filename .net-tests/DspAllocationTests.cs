@@ -63,7 +63,9 @@ namespace WallstopStudios.DxAudio.Tests
         }
 
         /// <param name="run">One call of the window, such as one block.</param>
-        /// <param name="reset">Returns the fixture to the state of the first call; a window that keeps no state passes an empty action.</param>
+        /// <param name="reset">Returns the fixture to the state that the window's first call meets: a render window resets its
+        /// sources, a re-prepare window resets them and renders one triggered block so its voices sound, and a window that
+        /// changes no state passes an empty action.</param>
         /// <param name="calls">How many calls the window counts.</param>
         /// <param name="what">What one call does, for the failure message.</param>
         private static void AssertWarmedCallsAllocateNothing(Action run, Action reset, int calls, string what)
@@ -281,7 +283,12 @@ namespace WallstopStudios.DxAudio.Tests
                 bool envReady = envelope.TryPrepare(SampleRate, BlockFrames, Channels);
                 reprepareOk = reprepareOk && noiseReady && oscReady && resReady && envReady;
             };
-            AssertWarmedCallsAllocateNothing(reprepare, () => { }, 128, "An unchanged re-prepare of the impact sources");
+            Action sounding = () =>
+            {
+                reset();
+                render();
+            };
+            AssertWarmedCallsAllocateNothing(reprepare, sounding, 128, "An unchanged re-prepare of the impact sources");
             Assert.That(reprepareOk, Is.True);
         }
 
@@ -526,7 +533,12 @@ namespace WallstopStudios.DxAudio.Tests
                     }
                 }
             };
-            AssertWarmedCallsAllocateNothing(reprepare, () => { }, 128, "An unchanged re-prepare of every R6 source");
+            Action sounding = () =>
+            {
+                reset();
+                render();
+            };
+            AssertWarmedCallsAllocateNothing(reprepare, sounding, 128, "An unchanged re-prepare of every R6 source");
             Assert.That(allPrepared, Is.True);
         }
 

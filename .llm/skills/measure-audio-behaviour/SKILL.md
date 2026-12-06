@@ -38,8 +38,9 @@ AllocationCounter.AssertNoAllocations(play, 1_000, "A pooled Play");
   allocates; `AllocationCounter.Count` returns the count for timed windows, comparisons and positive controls. In Unity it records
   `GC.Alloc` with a `ProfilerRecorder` (`SumAllSamplesInFrame | CollectOnlyOnCurrentThread`) around the synchronous
   loop; on .NET it counts allocated bytes. Zero means no allocation on both. Never compile an allocation check out of
-  Unity. `scripts/lint_allocation_counters.py` fails any other file there that names a counter, even in a comment, so
-  explain the counters in `AllocationCounter.cs` and name `AllocationCounter` elsewhere.
+  Unity. `scripts/lint_allocation_counters.py` fails any other file there that names either byte-count method, even in a
+  comment, or the quoted `"GC.Alloc"` marker, so explain the counters in `AllocationCounter.cs` and name
+  `AllocationCounter` elsewhere. Unquoted `GC.Alloc`, as a unit in prose, passes.
 - On .NET, two runtime events can add bytes to a window that the action never allocated (#277).
   `StructKeyAllocationTests` holds a control for each setting below. Run tests through the project, not the built DLL.
   - A background GC ends its mark phase by voiding every thread's allocation context, and the count then includes the
