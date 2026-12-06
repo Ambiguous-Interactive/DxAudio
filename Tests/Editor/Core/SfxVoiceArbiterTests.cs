@@ -28,9 +28,7 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             yield return new TestCaseData(new[] { Paused(SfxPriority.High) }, SfxPriority.Low, 0, -1, false).SetName("A lower cue never takes a paused voice");
             yield return new TestCaseData(new[] { Paused(SfxPriority.Medium) }, SfxPriority.Medium, 0, 0, true).SetName("An equal cue may reuse a paused voice");
             yield return new TestCaseData(new[] { Paused(SfxPriority.Low) }, SfxPriority.High, 0, 0, true).SetName("A higher cue may take a paused voice");
-            yield return new TestCaseData(new[] { default(SfxVoiceState), Busy(SfxPriority.Low, 0f) }, SfxPriority.High, 0, 1, true).SetName(
-                "An undescribed voice is never chosen"
-            );
+            yield return new TestCaseData(new[] { new SfxVoiceState(), Busy(SfxPriority.Low, 0f) }, SfxPriority.High, 0, 1, true).SetName("An undescribed voice is never chosen");
         }
 
         private static SfxVoiceState Busy(SfxPriority priority, float startedAt)

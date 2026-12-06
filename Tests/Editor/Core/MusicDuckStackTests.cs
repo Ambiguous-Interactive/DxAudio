@@ -70,13 +70,13 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             MusicDuckLease lease = stack.Take(menu, Half);
             MusicDuckLease foreign = other.Take(menu, Half);
 
-            Assert.That(default(MusicDuckLease).IsValid, Is.False);
-            Assert.That(stack.Release(default), Is.False);
+            Assert.That(new MusicDuckLease().IsValid, Is.False);
+            Assert.That(stack.Release(new MusicDuckLease()), Is.False);
             Assert.That(stack.Release(foreign), Is.False, "another stack's lease, though its id matches");
             Assert.That(stack.IsActive(menu), Is.True);
             Assert.That(stack.IsHeld(lease), Is.True);
             Assert.That(stack.IsHeld(foreign), Is.False, "another stack's lease is not a hold here");
-            Assert.That(stack.IsHeld(default), Is.False);
+            Assert.That(stack.IsHeld(new MusicDuckLease()), Is.False);
             Assert.That(stack.Release(lease), Is.True);
             Assert.That(stack.IsHeld(lease), Is.False, "a released lease is no longer held");
             _ = stack.Take(menu, Quiet);

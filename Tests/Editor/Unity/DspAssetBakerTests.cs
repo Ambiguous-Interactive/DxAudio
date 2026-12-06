@@ -59,7 +59,7 @@ namespace WallstopStudios.DxAudio.Tests
         {
             if (log == null)
             {
-                return default;
+                return new();
             }
 
             int count = log.Count;
@@ -71,7 +71,7 @@ namespace WallstopStudios.DxAudio.Tests
                 }
             }
 
-            return default;
+            return new();
         }
 
         [Test]

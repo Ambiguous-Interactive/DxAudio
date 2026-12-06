@@ -6,7 +6,7 @@ namespace WallstopStudios.DxAudio.Tooling
     using Microsoft.CodeAnalysis.CSharp;
     using Microsoft.CodeAnalysis.CSharp.Syntax;
 
-    /// <summary>Refuses a <c>default</c> that rule 18 in <c>.llm/context.md</c> replaces, in <c>Runtime/</c> and <c>Editor/</c> (#271).</summary>
+    /// <summary>Refuses a <c>default</c> that rule 18 in <c>.llm/context.md</c> replaces, in every C# file of the repository (#271).</summary>
     /// <remarks>
     /// Rule 18 makes a struct with <c>new()</c> or <c>new Foo(...)</c>, a primitive with a literal, and a nullable value or a reference
     /// with <c>null</c>, because <c>default</c> hides that a value is made. A <c>default</c> literal or <c>default(T)</c> keeps its form
@@ -16,7 +16,7 @@ namespace WallstopStudios.DxAudio.Tooling
     /// </remarks>
     internal static class StructDefaults
     {
-        public static readonly string[] Scope = { "Runtime", "Editor" };
+        public static readonly string[] Scope = { "Runtime", "Editor", "Tests", ".net-tests", "Samples~" };
 
         public static void Check(SyntaxTree tree, SemanticModel model, ISet<string> findings, IDictionary<string, string> kept)
         {

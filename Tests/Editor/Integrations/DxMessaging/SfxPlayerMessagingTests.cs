@@ -224,7 +224,7 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             EmitLoop(relay, "hum");
             Assert.That(player.HeldVoiceCount, Is.EqualTo(2));
 
-            SfxStopAllRequest stop = default;
+            SfxStopAllRequest stop = new();
             stop.EmitGameObjectTargeted(relay.Player.gameObject, _bus);
 
             Assert.That(player.HeldVoiceCount, Is.Zero);
