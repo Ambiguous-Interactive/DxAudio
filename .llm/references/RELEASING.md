@@ -11,11 +11,16 @@ The workflow uses GitHub's built-in token and the existing npm trusted publisher
 | Breaking or removed API                      | Major from 1.0.0. Minor during 0.x. |
 | Added or deprecated features                 | Minor                               |
 | Compatible changes, fixes, or security fixes | Patch                               |
-| No entries and no package changes            | Skip                                |
+| No entries                                   | Skip                                |
 
 Use a `Breaking` section or start an entry with `**Breaking:**` and include
 migration instructions. The largest applicable bump wins. Maintainers cut
 the first 1.0.0 release through the manual workflow.
+
+A change that users cannot see, such as a test, CI or a refactor, gets no
+entry ([ship changes](../skills/ship-changes/SKILL.md#changelog)). When
+`Unreleased` has no entries, the run skips the release and lists the package
+files changed since the last tag. The next release with notes ships them.
 
 ## Preview and rehearsal
 
