@@ -19,8 +19,10 @@ is out of scope, because the Mix Monitor's performance capture records
 
 '--paths' scans only the named C# files that sit under the scan roots;
 '--verbose' prints the scanned file count when clean.
-``ALLOCATION_COUNTER_ROOTS`` overrides the scan roots for the self-test. Exit
-codes: 0 = clean, 1 = a direct read remains, 2 = usage error.
+``ALLOCATION_COUNTER_ROOTS`` and ``ALLOCATION_COUNTER_OWNER`` override the scan
+roots and the owner file for the self-test. Only the owner file itself is
+exempt: a copy with the same name elsewhere is checked. Exit codes: 0 = clean,
+1 = a direct read remains, 2 = usage error.
 """
 
 from __future__ import annotations
@@ -39,6 +41,7 @@ SCAN_ROOTS = (
 )
 
 OWNER = "Tests/Editor/Core/AllocationCounter.cs"
+OWNER_PATH = Path(os.environ.get("ALLOCATION_COUNTER_OWNER") or REPO_ROOT / OWNER).resolve()
 BUILD_OUTPUT = frozenset(("bin", "obj"))
 COUNTER = re.compile(
     r'\bGetAllocatedBytesForCurrentThread\b|\bGetTotalAllocatedBytes\b|"GC\.Alloc"'
@@ -58,7 +61,7 @@ def in_scope(path: Path) -> bool:
 
 
 def is_owner(path: Path) -> bool:
-    return path.resolve().as_posix().endswith("/" + OWNER)
+    return path.resolve() == OWNER_PATH
 
 
 def display(path: Path) -> str:

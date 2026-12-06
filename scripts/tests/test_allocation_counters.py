@@ -73,6 +73,7 @@ def run_fixture(
         env["ALLOCATION_COUNTER_ROOTS"] = os.pathsep.join(
             (str(root / "Tests"), str(root / ".net-tests"))
         )
+        env["ALLOCATION_COUNTER_OWNER"] = str(root / "Tests/Editor/Core/AllocationCounter.cs")
         resolved: list[str] = [
             str(root / value) if value.endswith(".cs") else value for value in arguments
         ]
@@ -143,6 +144,19 @@ def case_fails_on_a_counter_named_in_prose() -> None:
         [],
         1,
         ["ProbeTests.cs:3: names GetAllocatedBytesForCurrentThread."],
+    )
+
+
+def case_fails_on_a_copy_that_shares_the_owner_name() -> None:
+    copy = "Tests/Editor/Core/AllocationCounter.cs"
+    run_fixture(
+        [(f".net-tests/Fixtures/{copy}", OWNER), (f"Tests/Editor/Unity/{copy}", OWNER)],
+        [],
+        1,
+        [
+            f".net-tests/Fixtures/{copy}:7: names GetAllocatedBytesForCurrentThread.",
+            f'Tests/Editor/Unity/{copy}:10: names "GC.Alloc".',
+        ],
     )
 
 
@@ -219,6 +233,10 @@ def main() -> int:
                 case_fails_on_the_profiler_marker_outside_the_owner,
             ),
             ("Fails_OnACounterNamedInProse", case_fails_on_a_counter_named_in_prose),
+            (
+                "Fails_OnACopyThatSharesTheOwnerName",
+                case_fails_on_a_copy_that_shares_the_owner_name,
+            ),
             ("Ignores_TheMarkerNamedAsAUnit", case_ignores_the_marker_named_as_a_unit),
             ("Skips_BuildOutput", case_skips_build_output),
             (

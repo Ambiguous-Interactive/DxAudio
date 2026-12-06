@@ -156,7 +156,14 @@ namespace WallstopStudios.DxAudio.Tests
                 input[index] = 0.05f * (float)Math.Sin(2d * Math.PI * 1_000 * (index / Channels) / SampleRate);
             }
 
-            Action process = () => processor.Process(block, Channels);
+            // The callback times itself, so a sample excludes the counter's own reads around it.
+            long callbackTicks = 0L;
+            Action process = () =>
+            {
+                long start = Stopwatch.GetTimestamp();
+                processor.Process(block, Channels);
+                callbackTicks = Stopwatch.GetTimestamp() - start;
+            };
             for (int index = 0; index < Warmup; ++index)
             {
                 processor.Publish(FullGraphRevision(index + 1, PreviewFrames));
@@ -172,9 +179,8 @@ namespace WallstopStudios.DxAudio.Tests
                 // Publishing builds the next graph on this thread, so only the callback is inside a window.
                 processor.Publish(FullGraphRevision(Warmup + index + 1, PreviewFrames));
                 Array.Copy(input, block, input.Length);
-                long start = Stopwatch.GetTimestamp();
                 allocated += AllocationCounter.Count(process, 1, out long compiledInCall);
-                times[index] = Stopwatch.GetTimestamp() - start;
+                times[index] = callbackTicks;
                 compiled += compiledInCall;
             }
 
