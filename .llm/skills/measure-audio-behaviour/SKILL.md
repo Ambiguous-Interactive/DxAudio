@@ -44,14 +44,14 @@ long allocated = GC.GetAllocatedBytesForCurrentThread() - before;
   `GC.Alloc` with a `ProfilerRecorder` (`SumAllSamplesInFrame | CollectOnlyOnCurrentThread`) around the synchronous
   loop; on .NET it counts allocated bytes. Zero means no allocation on both. Never read
   `GC.GetAllocatedBytesForCurrentThread` in a shared test, and never compile an allocation check out of Unity.
-- On .NET, two runtime events can add bytes to a window that the action never allocated (#277). The .NET test project
-  and the counter keep both out of a passing window, and `StructKeyAllocationTests` holds a control for each setting.
-  Run tests through the project, not the built DLL.
+- On .NET, two runtime events can add bytes to a window that the action never allocated (#277).
+  `StructKeyAllocationTests` holds a control for each setting below. Run tests through the project, not the built DLL.
   - A background GC ends its mark phase by voiding every thread's allocation context, and the count then includes the
     thread's unused tail, up to 8 KB. The project turns concurrent collection off.
   - Compiling adds entries to shared runtime tables such as the cast cache, and the thread whose entry fills a table
-    allocates its larger copy. `AssertNoAllocations` fails a window in which the JIT compiled code on the calling
-    thread. The project turns off quick JIT for loops, so on-stack replacement never compiles inside a window. Its
+    allocates its larger copy. Only `AssertNoAllocations` fails a window in which the JIT compiled code on the calling
+    thread: `AllocationCounter.Count` and the direct readers in `.net-tests` pass such a window until #275 moves them.
+    The project turns off quick JIT for loops, so on-stack replacement never compiles inside a window. Its
     `DxAudio.runsettings` turns off stack allocation, which that fully optimized code would use to hide an allocation
     that Mono and IL2CPP make. That code still folds some boxes, such as `Enum.HasFlag`; the Debug pass catches those.
 - Plant a known allocation as a positive control: `StructKeyAllocationTests` checks one-call and many-call windows, and
