@@ -17,7 +17,8 @@ each in its own project, and prints each run's output in its own group. With
 ``--webgl-build`` it also builds the WebGL player alongside them; a failed
 build fails only its step output, not the command. It writes each run's
 outcome to the step outputs. The ``activate`` command runs only that
-activation.
+activation. ``run --il2cpp-build`` builds a Windows x64 IL2CPP development
+player and reports its build time.
 
 The ``tail`` command prints a redacted log tail and the failed NUnit cases
 for a run. It is safe to call from a ``failure()`` step, which a regular
@@ -31,6 +32,7 @@ Examples::
     uv run --no-project scripts/unity/unity_validation.py run
     uv run --no-project scripts/unity/unity_validation.py concurrent --dxmessaging-version 3.3.0
     uv run --no-project scripts/unity/unity_validation.py run --archive-smoke
+    uv run --no-project scripts/unity/unity_validation.py run --il2cpp-build --label il2cpp
     uv run --no-project scripts/unity/unity_validation.py run --graph-canvas-capture
     uv run --no-project scripts/unity/unity_validation.py tail
 """
@@ -73,6 +75,8 @@ ACTIVATION_SECONDS = 600.0
 CONCURRENT_SECONDS = 2700.0
 # How long a stopped run gets to stop its editor before it is killed.
 STOP_SECONDS = 10.0
+# The IL2CPP player build's editor, from launch to exit, activation retries included.
+IL2CPP_BUILD_SECONDS = 1200.0
 CREDENTIALS = ("UNITY_SERIAL", "UNITY_EMAIL", "UNITY_PASSWORD")
 COMPLETION_PATTERN = re.compile(
     r"^Test run completed\. Exiting with code (?P<code>[0-9]{1,3})(?:[ .(][^\r\n]*)?$"
@@ -150,6 +154,30 @@ ENVIRONMENT_WARNINGS: tuple[tuple[str, str], ...] = (
 
 class ValidationFailure(Exception):
     """A rejected validation run."""
+
+
+@dataclass(frozen=True)
+class PlayerBuild:
+    """One smoke player build: its name, Unity target, entry point, file prefix and editor time limit."""
+
+    kind: str
+    target: str
+    method: str
+    prefix: str
+    seconds: float
+
+    @property
+    def receipt(self) -> str:
+        return f"DxAudio {self.kind} build validation passed."
+
+    @property
+    def folder(self) -> str:
+        return f"{self.prefix}-build"
+
+
+WEBGL_BUILD = PlayerBuild("WebGL", "WebGL", "WebGl", "webgl", 3600.0)
+IL2CPP_BUILD = PlayerBuild("IL2CPP", "Win64", "Il2Cpp", "il2cpp", IL2CPP_BUILD_SECONDS)
+IL2CPP_TIME_PATTERN = re.compile(r"DxAudio IL2CPP build took [0-9]+(?:\.[0-9]+)? s\.")
 
 
 @dataclass
@@ -840,13 +868,14 @@ def _run_smoke(
     return [], "", 0.0
 
 
-def _stage_webgl_build(
+def _stage_player_build(
+    build: PlayerBuild,
     package_root: Path,
     project_path: Path,
     assets_path: Path,
     manifest: dict[str, object],
-) -> tuple[list[str], str]:
-    """Stage the package and the smoke scripts for one WebGL player build."""
+) -> list[str]:
+    """Stage the package and the smoke scripts for one player build, and return its Unity arguments."""
     prepare_script = Path(__file__).resolve().parents[2] / "scripts/unity/prepare-package.py"
     prepare_args = [
         sys.executable,
@@ -874,22 +903,40 @@ def _stage_webgl_build(
         raise ValidationFailure("The package manifest has no dependency table.")
     dependencies["com.wallstop-studios.dxaudio"] = "file:../DxAudio"
     sources = (
-        (package_root / ".net-tests/UnityValidation/WebGlSmokeScene.cs", assets_path / "Editor"),
+        (package_root / ".net-tests/UnityValidation/SmokePlayerBuild.cs", assets_path / "Editor"),
         (package_root / ".net-tests/UnityValidation/WebGlSmokePlayer.cs", assets_path),
     )
     for source, destination in sources:
         if not source.is_file():
-            raise ValidationFailure(f"The WebGL smoke script is missing: {source.name}")
+            raise ValidationFailure(f"The {build.kind} smoke script is missing: {source.name}")
         destination.mkdir(parents=True, exist_ok=True)
         (destination / source.name).write_bytes(source.read_bytes())
-    return (
-        [
-            "-quit",
-            "-executeMethod",
-            "WallstopStudios.DxAudio.Validation.WebGlSmokeScene.Run",
-        ],
-        "DxAudio WebGL build validation passed.",
-    )
+    return [
+        "-buildTarget",
+        build.target,
+        "-quit",
+        "-executeMethod",
+        f"WallstopStudios.DxAudio.Validation.SmokePlayerBuild.{build.method}",
+    ]
+
+
+def _validate_il2cpp_build(
+    build_path: Path, log_path: Path, observation: ProcessObservation
+) -> None:
+    """Verify that IL2CPP built the Windows player, and print its build time and inventory."""
+    if not (build_path / "GameAssembly.dll").is_file():
+        raise ValidationFailure(
+            f"The IL2CPP build has no GameAssembly.dll, so Unity did not build it with IL2CPP: {build_path}"
+        )
+    for line in log_path.read_text(encoding="utf-8", errors="replace").splitlines():
+        if IL2CPP_TIME_PATTERN.fullmatch(line) is not None:
+            print(line, flush=True)
+    if observation.ended_utc is not None:
+        seconds = (observation.ended_utc - observation.started_utc).total_seconds()
+        print(f"IL2CPP build editor time: {seconds:.0f} s.", flush=True)
+    files = [path for path in build_path.rglob("*") if path.is_file()]
+    total_bytes = sum(path.stat().st_size for path in files)
+    print(f"IL2CPP build inventory: {len(files)} file(s), {total_bytes} byte(s).", flush=True)
 
 
 def _validate_capture_png(path: Path, dimensions: tuple[object, object]) -> None:
@@ -1016,9 +1063,13 @@ def run(options: argparse.Namespace) -> int:
     if artifacts_path.exists():
         shutil.rmtree(artifacts_path)
     artifacts_path.mkdir(parents=True)
-    webgl_mode = bool(options.webgl_build)
+    if options.webgl_build and options.il2cpp_build:
+        raise ValidationFailure("Pass one player build: --webgl-build or --il2cpp-build.")
+    build = WEBGL_BUILD if options.webgl_build else IL2CPP_BUILD if options.il2cpp_build else None
     capture_mode = bool(options.graph_canvas_capture)
-    log_name = "graph-canvas.log" if capture_mode else "webgl.log" if webgl_mode else "editmode.log"
+    log_name = (
+        "graph-canvas.log" if capture_mode else f"{build.prefix}.log" if build else "editmode.log"
+    )
     results_path = artifacts_path / "editmode-results.xml"
     log_path = artifacts_path / log_name
 
@@ -1038,19 +1089,19 @@ def run(options: argparse.Namespace) -> int:
     if capture_mode and (
         player_smoke
         or import_smoke
-        or webgl_mode
+        or build
         or options.with_unity_helpers
         or options.dxmessaging_version
     ):
         raise ValidationFailure("Graph canvas capture runs on its own.")
-    if options.with_unity_helpers and (player_smoke or import_smoke or webgl_mode):
+    if options.with_unity_helpers and (player_smoke or import_smoke or build):
         raise ValidationFailure("Unity Helpers validation requires EditMode.")
-    if webgl_mode and (player_smoke or import_smoke or options.dxmessaging_version):
+    if build and (player_smoke or import_smoke or options.dxmessaging_version):
         raise ValidationFailure(
-            "The WebGL build runs on its own: pass --webgl-build without the archive, "
+            f"The {build.kind} build runs on its own: pass --{build.prefix}-build without the archive, "
             "import, or DxMessaging modes."
         )
-    webgl_args: list[str] = []
+    build_args: list[str] = []
     smoke_args: list[str] = []
     receipt = ""
     smoke_timeout = 0.0
@@ -1058,8 +1109,9 @@ def run(options: argparse.Namespace) -> int:
         smoke_args, receipt, smoke_timeout = _run_smoke(
             options, package_root, assets_path, packages_path, manifest
         )
-    elif webgl_mode:
-        webgl_args, receipt = _stage_webgl_build(package_root, project_path, assets_path, manifest)
+    elif build:
+        build_args = _stage_player_build(build, package_root, project_path, assets_path, manifest)
+        receipt = build.receipt
     else:
         staged_package = project_path / "DxAudio"
         sample_path = assets_path / "BasicUsage"
@@ -1143,10 +1195,9 @@ def run(options: argparse.Namespace) -> int:
             ["-executeMethod", "WallstopStudios.DxAudio.Validation.GraphCanvasCapture.Run", "-quit"]
         )
         editor_timeout = float(options.editor_timeout_seconds)
-    elif webgl_mode:
-        unity_args.extend(["-buildTarget", "WebGL"])
-        unity_args.extend(webgl_args)
-        editor_timeout = float(min(options.editor_timeout_seconds, 3600))
+    elif build:
+        unity_args.extend(build_args)
+        editor_timeout = float(min(options.editor_timeout_seconds, build.seconds))
     else:
         unity_args.extend(
             ["-runTests", "-testPlatform", "EditMode", "-testResults", str(results_path)]
@@ -1159,8 +1210,8 @@ def run(options: argparse.Namespace) -> int:
     environment["DXAUDIO_WITH_UNITY_HELPERS"] = "1" if options.with_unity_helpers else ""
     if options.unity_import_archive:
         environment["DXAUDIO_UNITYPACKAGE"] = options.unity_import_archive
-    if webgl_mode:
-        environment["DXAUDIO_WEBGL_OUTPUT"] = str(artifacts_path / "webgl-build")
+    if build:
+        environment["DXAUDIO_PLAYER_OUTPUT"] = str(artifacts_path / build.folder)
     if capture_mode:
         git_executable = shutil.which("git")
         if git_executable is None:
@@ -1191,7 +1242,7 @@ def run(options: argparse.Namespace) -> int:
             float(options.activation_retry_budget_seconds),
             options.editor_stall_seconds,
             options.completion_grace_seconds,
-            not (player_smoke or import_smoke or webgl_mode or capture_mode),
+            not (player_smoke or import_smoke or build or capture_mode),
         )
     except Exception as error:
         write_redacted_tail(log_path)
@@ -1228,9 +1279,12 @@ def run(options: argparse.Namespace) -> int:
     if import_smoke or player_smoke:
         _check_receipt(log_path, receipt, import_smoke)
         return 0
-    if webgl_mode:
-        _check_receipt(log_path, receipt, import_smoke, "WebGL build")
-        _validate_webgl_build(artifacts_path / "webgl-build")
+    if build:
+        _check_receipt(log_path, receipt, import_smoke, f"{build.kind} build")
+        if build is WEBGL_BUILD:
+            _validate_webgl_build(artifacts_path / build.folder)
+        else:
+            _validate_il2cpp_build(artifacts_path / build.folder, log_path, observation)
         return 0
     if capture_mode:
         _check_receipt(log_path, receipt, False, "graph canvas capture")
@@ -1595,6 +1649,7 @@ def build_parser() -> argparse.ArgumentParser:
     run_parser.add_argument("--integration-player-smoke", action="store_true")
     run_parser.add_argument("--unity-import-archive", default="")
     run_parser.add_argument("--webgl-build", action="store_true")
+    run_parser.add_argument("--il2cpp-build", action="store_true")
     run_parser.add_argument(
         "--activated",
         action="store_true",
