@@ -1,17 +1,17 @@
 #!/usr/bin/env python3
-"""Fail with one line when the dotnet on PATH runs an SDK of an older major version than the pin (#244).
+"""Fail with one line when the dotnet on PATH cannot run the C# tools that the pinned SDK runs (#244).
 
 ``.net-tests/global.json`` pins the SDK with ``rollForward: disable``. The
 C# tool steps (``dotnet tool restore`` and CSharpier) run at the repository
 root, where dotnet picks its newest SDK unless a ``global.json`` above the
-repository picks another. A tool package targets an SDK major version
-(CSharpier 1.4.2 ships net10.0 and net11.0 builds that roll forward to a
-newer major), so an SDK of an older major fails the restore with a packaging
-error that names no SDK. This check runs before the tool steps in the gate
-and the fast check, and names the versions and the fix instead. Any SDK of
-the pinned major or newer passes, except a preview of the pinned major,
-whose runtime is older than the release the tools need. So CI runner images
-need no exact SDK. A
+repository picks another. A tool package targets runtime major versions
+(CSharpier 1.4.2 ships net10.0 and net11.0 builds that need the 10.0.0 and
+11.0.0 releases, and roll forward to a newer major). So an SDK of an older
+major fails the restore with a packaging error that names no SDK, and a
+preview SDK of the first feature band, which ships a preview runtime, fails
+CSharpier. This check runs before the tool steps in the gate and the fast
+check, and names the versions and the fix instead. Any other SDK of the
+pinned major or newer passes, so CI runner images need no exact SDK. A
 missing pinned SDK still fails the analysis, which builds under global.json,
 and dotnet's error there names the pinned SDK and that file.
 """
@@ -54,19 +54,23 @@ def selected_version(dotnet: str, directory: Path) -> str | None:
     return version if completed.returncode == 0 and version else None
 
 
-def major(version: str | None) -> int | None:
-    """Return the major version number of an SDK version, or None when there is none."""
-    match = re.match(r"(\d+)\.", version or "")
-    return None if match is None else int(match[1])
+def sdk_release(version: str | None) -> tuple[int, bool] | None:
+    """Return an SDK version's major number, and whether it ships a preview runtime, or None for no version.
+
+    Only the first feature band (x.0.1xx) of a major version ships previews of its runtime. A later band's preview
+    runs on a released runtime.
+    """
+    match = re.match(r"(\d+)\.\d+\.(\d+)(-?)", version or "")
+    if match is None:
+        return None
+    return int(match[1]), int(match[2]) // 100 == 1 and match[3] == "-"
 
 
 def runs_the_tools(active: str | None, pinned: str) -> bool:
-    """Return whether an SDK runs the C# tools: a newer major, or a release of the pinned major."""
-    floor = major(pinned)
-    picked = major(active)
-    if floor is None or picked is None or active is None:
-        return False
-    return picked > floor or (picked == floor and "-" not in active)
+    """Return whether an SDK runs the C# tools: the pinned major or newer, with a released runtime."""
+    floor = sdk_release(pinned)
+    picked = sdk_release(active)
+    return floor is not None and picked is not None and picked[0] >= floor[0] and not picked[1]
 
 
 def main() -> int:
@@ -81,6 +85,14 @@ def main() -> int:
             f"dotnet SDK {active} ({dotnet}) runs the C# tools; .net-tests/global.json pins SDK {pinned}"
         )
         return 0
+    release = sdk_release(active)
+    if release is not None and release[1]:
+        print(
+            f"The dotnet on PATH ({dotnet}) picks preview SDK {active} at the repository root, and the C# tools "
+            f"need a released runtime; .net-tests/global.json pins SDK {pinned}. Put a dotnet whose newest SDK is a "
+            "release first on PATH."
+        )
+        return 1
     # A dotnet that has the pinned SDK but picks an older one at the root follows a global.json above the repository.
     if selected_version(dotnet, GLOBAL_JSON.parent) == pinned:
         print(

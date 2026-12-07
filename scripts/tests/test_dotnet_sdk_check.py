@@ -6,7 +6,7 @@ A fake dotnet on PATH acts like the real muxer. In a folder with a
 does not. Elsewhere it reports its newest SDK (the first one listed), or the
 SDK that a ``global.json`` above the repository would pick. The cases cover
 the pinned SDK, a newer SDK or an older band of the pinned major, a stale
-SDK or a preview of the pinned major first on PATH, an older SDK or none
+SDK or a first-band preview first on PATH, an older SDK or none
 picked above the repository, and no dotnet at all. A missing SDK prints the
 installed SDKs on stdout and exits 155, as the .NET 10 muxer does, so a check
 that ignores the exit code fails a case.
@@ -41,9 +41,15 @@ GLOBAL_JSON = REPO_ROOT / ".net-tests" / "global.json"
 PINNED = str(json.loads(GLOBAL_JSON.read_text(encoding="utf-8"))["sdk"]["version"])
 STALE = "9.0.306"
 NEWER = "99.0.100"
-# An older feature band of the pinned major still runs the tools; a preview of it does not.
-SAME_MAJOR = PINNED.split(".")[0] + ".0.100"
-SAME_MAJOR_PREVIEW = SAME_MAJOR + "-rc.2.25502.107"
+# An older feature band of the pinned major runs the tools, and so does a preview of a later band, which runs on a
+# released runtime. A first-band preview ships a preview runtime, which does not run them, in any major version.
+PINNED_MAJOR = int(PINNED.split(".")[0])
+SAME_MAJOR = f"{PINNED_MAJOR}.0.100"
+LATER_BAND_PREVIEW = f"{PINNED_MAJOR}.0.500-preview.0.26101.1"
+FIRST_BAND_PREVIEWS = (
+    f"{PINNED_MAJOR}.0.100-rc.2.25502.107",
+    f"{PINNED_MAJOR + 1}.0.100-rc.2.26502.1",
+)
 
 FAKE_DOTNET = """import json
 import os
@@ -120,7 +126,7 @@ def case_passes_when_the_dotnet_on_path_runs_the_pinned_sdk() -> None:
 def case_passes_when_the_root_sdk_has_the_pinned_major_or_newer() -> None:
     # The tools need only the pinned major, so the check passes without the pinned SDK too: CI runner images pick their
     # newest SDK at the root. The analysis, which builds under global.json, reports a missing pinned SDK itself.
-    for sdks in ((NEWER, PINNED), (NEWER,), (SAME_MAJOR,)):
+    for sdks in ((NEWER, PINNED), (NEWER,), (SAME_MAJOR,), (LATER_BAND_PREVIEW, PINNED)):
         lines, exit_code, _ = run_check(sdks)
         assert_exit_code(0, f"the root SDK {sdks[0]} must pass: {lines}", exit_code)
         assert_true(
@@ -161,13 +167,20 @@ def case_names_no_root_sdk_when_a_global_json_above_picks_a_missing_one() -> Non
     )
 
 
-def case_names_both_versions_when_a_preview_of_the_pinned_major_runs_the_tools() -> None:
-    lines, exit_code, _ = run_check((SAME_MAJOR_PREVIEW,))
-    assert_exit_code(1, f"a preview of the pinned major must fail: {lines}", exit_code)
-    assert_true(len(lines) == 1, f"the failure must be one line: {lines}")
-    line = lines[0]
-    assert_true(f"runs SDK {SAME_MAJOR_PREVIEW}" in line, f"the line must name the preview: {line}")
-    assert_true(f"pins SDK {PINNED}" in line, f"the line must name the pinned SDK: {line}")
+def case_names_both_versions_when_a_first_band_preview_runs_the_tools() -> None:
+    for preview in FIRST_BAND_PREVIEWS:
+        for sdks in ((preview,), (preview, PINNED)):
+            lines, exit_code, _ = run_check(sdks)
+            assert_exit_code(1, f"a first-band preview must fail with {sdks}: {lines}", exit_code)
+            assert_true(len(lines) == 1, f"the failure must be one line: {lines}")
+            line = lines[0]
+            assert_true(
+                f"picks preview SDK {preview}" in line, f"the line must name the preview: {line}"
+            )
+            assert_true(f"pins SDK {PINNED}" in line, f"the line must name the pinned SDK: {line}")
+            assert_true(
+                "whose newest SDK is a release" in line, f"the line must name the fix: {line}"
+            )
 
 
 def case_names_the_pin_when_no_dotnet_is_on_path() -> None:
@@ -204,8 +217,8 @@ def main() -> int:
         case_names_no_root_sdk_when_a_global_json_above_picks_a_missing_one,
     )
     run_case(
-        "NamesBothVersions_WhenAPreviewOfThePinnedMajorRunsTheTools",
-        case_names_both_versions_when_a_preview_of_the_pinned_major_runs_the_tools,
+        "NamesBothVersions_WhenAFirstBandPreviewRunsTheTools",
+        case_names_both_versions_when_a_first_band_preview_runs_the_tools,
     )
     run_case("NamesThePin_WhenNoDotnetIsOnPath", case_names_the_pin_when_no_dotnet_is_on_path)
 
