@@ -267,7 +267,8 @@ jobs:
       # The command stops the editor at IL2CPP_BUILD's limit, activation retries
       # included, and the player at ALLOCATION_RUN_SECONDS, and prints the build
       # errors or the failed cases before the step limit. It runs nightly, not
-      # per pull request, to keep licensed time down (#259). A missing module or
+      # per pull request, to keep licensed time down (#259); its measured cost
+      # is in .llm/references/il2cpp-allocation-lane.md. A missing module or
       # C++ toolchain is runner maintenance (#272).
       - name: Run the allocation tests in an IL2CPP player
         if: ${{ github.event_name == 'schedule' || inputs.il2cpp_player }}
