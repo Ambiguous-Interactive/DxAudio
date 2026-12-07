@@ -2,6 +2,7 @@
 
 import json
 import os
+import re
 import shlex
 import socket
 import subprocess
@@ -12,7 +13,7 @@ from pathlib import Path
 from runpy import run_path
 from tempfile import TemporaryDirectory
 from time import monotonic
-from unittest import TestCase, main, mock
+from unittest import TestCase, main, mock, skipIf
 
 import unity_helpers_coverage as coverage
 import unity_helpers_source_checks as source_checks
@@ -151,6 +152,10 @@ while chunk := os.read(child.stdout.fileno(), 65536):
 """
 
 
+def git_version() -> tuple[int, ...]:
+    return tuple(int(part) for part in re.findall(r"[0-9]+", subprocess.check_output(["git", "--version"], text=True))[:2])
+
+
 def unreachable() -> str:
     """A URL whose port refuses every connection."""
     with socket.socket() as probe:
@@ -224,7 +229,9 @@ class UpstreamFetchTests(TestCase):
             capture_output=True, text=True, env=source_checks.offline(),
         )
         self.assertNotEqual(missed.returncode, 0)
-        self.assertNotIn("unable to access", missed.stderr)
+        # git before 2.44 ignores GIT_NO_LAZY_FETCH, and tries the remote.
+        if (2, 44) <= git_version():
+            self.assertNotIn("unable to access", missed.stderr)
         self.sleep.assert_not_called()
 
     def test_the_inventory_needs_the_network_only_for_its_one_fetch(self) -> None:
@@ -235,6 +242,17 @@ class UpstreamFetchTests(TestCase):
         self.assertEqual(found["checks"]["diagnostic"], ["WUH001"])
         # A second inventory finds every file already in the clone, so it needs no network at all.
         self.assertEqual(coverage.inventory(self.clone, self.revision), found)
+
+    def test_the_caller_repository_stays_out_of_the_clone(self) -> None:
+        caller = self.folder / "caller"
+        subprocess.run(["git", "init", "--quiet", str(caller)], check=True)
+        with mock.patch.dict(os.environ, {"GIT_DIR": str(caller / ".git")}):
+            self.fetch(self.url)
+            source_checks.stage_paths(self.clone, self.revision, self.folder / "staged", ("scripts",))
+        self.assertTrue((self.folder / "staged/scripts/a.py").is_file())
+        self.assertFalse((caller / ".git/shallow").exists())
+        remotes = subprocess.run(["git", "-C", str(caller), "remote"], capture_output=True, text=True, check=True)
+        self.assertEqual(remotes.stdout, "")
 
     def test_a_fetch_tries_again_after_a_refused_connection(self) -> None:
         self.sleep.side_effect = lambda _: self.point_origin_at(self.url)
@@ -249,6 +267,7 @@ class UpstreamFetchTests(TestCase):
             self.fetch(unreachable())
         self.assertEqual(self.sleep.call_args_list, [mock.call(pause) for pause in source_checks.FETCH_PAUSES])
 
+    @skipIf(sys.platform == "win32", "Windows has no stop that git can handle, so git can leave its shallow.lock")
     def test_a_first_fetch_stopped_inside_its_pack_can_try_again(self) -> None:
         # git holds its shallow.lock while the pack arrives. A stop that git can handle lets it remove the lock, so the
         # next attempt can take it; a lock left behind would fail every later attempt at once.
@@ -256,8 +275,10 @@ class UpstreamFetchTests(TestCase):
         script = self.folder / "stalling_upload_pack.py"
         script.write_text(STALLING_UPLOAD_PACK, encoding="utf-8")
         program = " ".join(shlex.quote(part) for part in (sys.executable, str(script), str(marker)))
-        config = {"GIT_CONFIG_COUNT": "1", "GIT_CONFIG_KEY_0": "remote.origin.uploadpack", "GIT_CONFIG_VALUE_0": program}
-        with mock.patch.dict(os.environ, config), mock.patch.object(source_checks, "FETCH_SECONDS", 2.0):
+        # A global setting, because the fetch leaves out the caller's repository settings.
+        config = self.folder / "gitconfig"
+        config.write_text(f'[remote "origin"]\n\tuploadpack = {program}\n', encoding="utf-8")
+        with mock.patch.dict(os.environ, {"GIT_CONFIG_GLOBAL": str(config)}), mock.patch.object(source_checks, "FETCH_SECONDS", 2.0):
             self.fetch(self.url)
         self.assertTrue(marker.exists())
         self.assertEqual(self.sleep.call_args_list, [mock.call(source_checks.FETCH_PAUSES[0])])

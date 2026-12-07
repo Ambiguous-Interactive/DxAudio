@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import functools
 import importlib
 import json
 import os
@@ -54,14 +55,27 @@ def check_pinned_sdk(root: Path) -> None:
 
 def fetch(upstream: Path, revision: str) -> None:
     """Clone the commit with no file contents: `prefetch` fetches the files that a step reads."""
-    subprocess.run(["git", "init", "--quiet", str(upstream)], check=True)
-    subprocess.run(["git", "-C", str(upstream), "remote", "add", "origin", UPSTREAM], check=True)
+    subprocess.run(["git", "init", "--quiet", str(upstream)], check=True, env=environment())
+    subprocess.run(["git", "-C", str(upstream), "remote", "add", "origin", UPSTREAM], check=True, env=environment())
     fetch_retried(upstream, ("--depth=1", "--filter=blob:none", "origin", revision))
+
+
+@functools.cache
+def local_variables() -> frozenset[str]:
+    """The variables, such as GIT_DIR, that point git at the caller's repository."""
+    return frozenset(subprocess.check_output(["git", "rev-parse", "--local-env-vars"], text=True).split())
+
+
+def environment(**extra: str) -> dict[str, str]:
+    """The environment for git in a clone of these checks: without the caller's repository, and with no credential
+    prompt, which would wait to the limit."""
+    kept = {name: value for name, value in os.environ.items() if name not in local_variables()}
+    return {**kept, "GIT_TERMINAL_PROMPT": "0", **extra}
 
 
 def offline() -> dict[str, str]:
     """The environment for a read from the clone: git's own fetch of a missing file has no retry and no limit (#279)."""
-    return dict(os.environ, GIT_NO_LAZY_FETCH="1")
+    return environment(GIT_NO_LAZY_FETCH="1")
 
 
 def prefetch(upstream: Path, revision: str, paths: tuple[str, ...]) -> None:
@@ -69,11 +83,15 @@ def prefetch(upstream: Path, revision: str, paths: tuple[str, ...]) -> None:
     listed = subprocess.check_output(["git", "-C", str(upstream), "ls-tree", "-r", revision, "--", *paths], text=True, env=offline())
     entries = (line.partition("\t")[0].split() for line in listed.splitlines())
     blobs = {name for _, kind, name in entries if kind == "blob"}
-    # The objects in the clone. Unlike a lookup of each blob, this list never fetches, whatever the git version.
-    local = subprocess.check_output(
-        ["git", "-C", str(upstream), "cat-file", "--batch-all-objects", "--batch-check=%(objectname)"], text=True
+    # The objects in the clone. Unlike a lookup of each blob, this list never fetches, whatever the git version. In a
+    # partial clone it always warns that some objects are not there, which is why it runs here, so keep that quiet.
+    local = subprocess.run(
+        ["git", "-C", str(upstream), "cat-file", "--batch-all-objects", "--batch-check=%(objectname)"],
+        capture_output=True, text=True, env=environment(), check=False,
     )
-    missing = sorted(blobs.difference(local.split()))
+    if local.returncode != 0:
+        raise ValueError(f"git cat-file in {upstream} failed: {local.stderr.strip()}")
+    missing = sorted(blobs.difference(local.stdout.split()))
     if missing:
         flags = ("--no-tags", "--no-write-fetch-head", "--recurse-submodules=no", "--filter=blob:none", "--stdin")
         fetch_retried(upstream, (*flags, "origin"), "".join(f"{name}\n" for name in missing))
@@ -96,9 +114,8 @@ def fetch_retried(upstream: Path, arguments: tuple[str, ...], objects: str = "")
 
 def fetch_once(command: list[str], objects: str) -> str | None:
     """Run one fetch attempt, and return why it failed, or None when it worked."""
-    # A session of its own lets `stop` reach git's transport helper too. A credential prompt would wait to the limit.
-    environment = dict(os.environ, GIT_TERMINAL_PROMPT="0")
-    process = subprocess.Popen(command, stdin=subprocess.PIPE, text=True, env=environment, start_new_session=True)
+    # A session of its own lets `stop` reach git's transport helper too.
+    process = subprocess.Popen(command, stdin=subprocess.PIPE, text=True, env=environment(), start_new_session=True)
     try:
         process.communicate(objects, timeout=FETCH_SECONDS)
     except subprocess.TimeoutExpired:
@@ -115,7 +132,7 @@ def stop(process: subprocess.Popen[str]) -> None:
     git removes its lock files, such as shallow.lock, when it gets SIGTERM; one left behind fails each later attempt.
     """
     if sys.platform == "win32":
-        # Windows has no such signal, so end the whole process tree.
+        # Windows has no such signal, so end the whole process tree. A lock that git leaves fails the next attempts.
         subprocess.run(["taskkill", "/F", "/T", "/PID", str(process.pid)], capture_output=True, check=False)
     else:
         os.killpg(process.pid, signal.SIGTERM)

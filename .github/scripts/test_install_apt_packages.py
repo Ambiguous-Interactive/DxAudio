@@ -513,7 +513,7 @@ class InstallTests(unittest.TestCase):
 
     def test_mirrors_that_all_fail_stop_without_a_refresh(self) -> None:
         system = FakeSystem(
-            self.mirror_file, mirrors={FIRST: "down", SECOND: "slow", THIRD: "corrupt"}
+            self.mirror_file, mirrors={FIRST: "down", SECOND: "silent", THIRD: "corrupt"}
         )
         code, output = self.install(system)
         assert (code, system.steps()) == (1, ["plan", "fetch", "fetch", "fetch"])
@@ -521,7 +521,7 @@ class InstallTests(unittest.TestCase):
         assert "::error::Could not download the archives for mono-runtime valgrind" in output
         assert self.cache_files() == [], "no partial or unchecked archive may stay in the cache"
 
-    def test_mirrors_that_are_all_slow_give_the_first_one_more_try_at_any_speed(self) -> None:
+    def test_mirrors_that_are_all_slow_give_one_more_try_at_any_speed(self) -> None:
         # Mirrors that all send below MIN_RATE, which curl leaves on a large archive, though the budget could take it (#247).
         system = FakeSystem(self.mirror_file, mirrors=everywhere("slow"))
         code, output = self.install(system)
@@ -558,16 +558,18 @@ class InstallTests(unittest.TestCase):
         assert not any(system.any_speed())
         assert f"::error::No mirror gave {MONO.name}." in output
 
-    def test_a_mirror_that_fails_for_another_reason_stops_the_try_at_any_speed(self) -> None:
+    def test_a_mirror_that_fails_for_another_reason_leaves_the_try_to_a_slow_one(self) -> None:
         for behaviour in ("down", "refused", "corrupt"):
             with self.subTest(behaviour):
                 shutil.rmtree(self.cache, ignore_errors=True)
                 system = FakeSystem(
-                    self.mirror_file, mirrors={FIRST: "slow", SECOND: "slow", THIRD: behaviour}
+                    self.mirror_file, mirrors={FIRST: behaviour, SECOND: "slow", THIRD: "slow"}
                 )
                 code, _ = self.install(system)
-                assert (code, system.steps()) == (1, ["plan", "fetch", "fetch", "fetch"])
-                assert not any(system.any_speed())
+                assert code == 0
+                tried = zip(system.fetched(), system.any_speed(), strict=True)
+                assert [mirror for (mirror, _), fast in tried if fast] == [SECOND, SECOND]
+                self.assert_downloaded(MONO, VALGRIND)
 
     def test_archives_that_every_mirror_refuses_refresh_the_lists_once(self) -> None:
         stale = replace(VALGRIND, stale=True)

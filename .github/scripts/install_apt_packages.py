@@ -5,8 +5,8 @@ fails, not when it is slow. A mirror that sent a few bytes at a time held one CI
 stopped a cache miss. So a run installs the archives that an earlier run cached when each one matches apt's lists,
 and apt sees no package source while it does, so that install cannot use the network. Only a cache miss downloads: apt names each archive, its size and its
 SHA-256 from its signed package lists, and curl downloads it from the runner's mirrors. A transfer that stays slower
-than MIN_RATE goes to the next mirror. When every mirror is that slow, the first one gets one more try with no speed
-limit and the time that is left (#247). A miss then installs from the cache in the same way as a hit, so CI caches only
+than MIN_RATE goes to the next mirror. When no mirror delivers, the one that sent the most before it was left as too
+slow gets one more try with no speed limit and the time that is left (#247). A miss then installs from the cache in the same way as a hit, so CI caches only
 archives that installed.
 """
 
@@ -457,16 +457,15 @@ def fetch_archive(
 ) -> tuple[str, float]:
     """Download one archive into the cache from its mirrors in `order`, as `fetch_all` does.
 
-    When curl left every mirror as too slow, the mirror that sent the most gets one more try at any speed, with what
-    is left of the budget (#247). curl also gives up on a mirror that does not connect in time as too slow, but such a
-    mirror sent nothing. Returns `done`, `stale` or `failed`, and the seconds used in all.
+    When no mirror delivers, the mirror that sent the most before curl left it as too slow gets one more try at any
+    speed, with what is left of the budget (#247). curl also gives up on a mirror that does not connect in time as too
+    slow, but such a mirror sent nothing. Returns `done`, `stale` or `failed`, and the seconds used in all.
     """
     part = cache / PARTIAL / archive.name
     mirrors = [mirror for mirror in order if mirror in archive.mirrors]
     tries = [(mirror, False) for mirror in mirrors]
     # The bytes that each mirror sent before curl left it as too slow.
     sent: dict[str, int] = {}
-    slow = True
     refused = True
     while tries:
         mirror, any_speed = tries.pop(0)
@@ -489,15 +488,13 @@ def fetch_archive(
             return "done", spent
         if result.returncode == CURL_TOO_SLOW:
             sent[mirror] = part.stat().st_size if part.is_file() else 0
-        else:
-            slow = False
         part.unlink(missing_ok=True)
         if result.returncode != CURL_HTTP_ERROR:
             refused = False
             order.remove(mirror)
             order.append(mirror)
-        if not tries and not any_speed and slow and any(sent.values()):
-            tries.append((max(mirrors, key=sent.__getitem__), True))
+        if not tries and not any_speed and any(sent.values()):
+            tries.append((max(sent, key=sent.__getitem__), True))
         print(
             f"::warning::{archive.name} from {mirror}: {why}{'; trying the next mirror' if tries else ''}."
         )

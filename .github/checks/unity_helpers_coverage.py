@@ -369,10 +369,11 @@ def main() -> int:
                 if not problems:
                     run_contract_controls(ROOT, staged)
                 if not problems:
+                    # No limit here: each step inside has its own, and a retried fetch can need more than one limit.
                     subprocess.run([
                         "uv", "run", "--no-project", *PYYAML_DEPENDENCIES, "python",
                         str(CHECKS / "portable_build_lock.py"), "--root", str(ROOT), "--modules", str(modules),
-                    ], check=True, timeout=90)
+                    ], check=True)
                 if options.analyzer_fixtures and not problems:
                     run_language_fixtures(staged)
                     run_unsafe_checks(ROOT, upstream, coverage["revision"], scratch / "fixtures")
