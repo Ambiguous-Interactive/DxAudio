@@ -234,8 +234,8 @@ class FakeSystem:
         by_mirror = self.mirrors.get(mirror, "ok")
         by_package = self.mirrors.get(archive.package, by_mirror)
         behaviour = "refused" if archive.stale and not self.refreshed else by_package
-        if any_speed and behaviour == "slow":
-            behaviour = "patient"
+        if any_speed and behaviour in ("slow", "sluggish"):
+            behaviour = "patient" if behaviour == "slow" else "stall"
         results = {
             "ok": (0, archive.content, 1.0),
             # A transfer that ends as its limit ends: the longest that a download that works can take.
@@ -244,6 +244,8 @@ class FakeSystem:
             "short": (0, archive.content[:3], 1.0),
             "slow": (apt.CURL_TOO_SLOW, b"some", 15.0),
             "slower": (apt.CURL_TOO_SLOW, b"so", 15.0),
+            # Like a slow mirror, but with no speed limit it stalls.
+            "sluggish": (apt.CURL_TOO_SLOW, b"some", 15.0),
             # curl also exits with 28 when a mirror does not connect in time, and then it has written nothing.
             "silent": (apt.CURL_TOO_SLOW, None, apt.CONNECT_SECONDS),
             # A slow mirror with no speed limit finishes.
@@ -533,7 +535,7 @@ class InstallTests(unittest.TestCase):
         # The try at any speed gets only what is left of the budget: 45 s went to the slow tries before it.
         assert system.limits("fetch") == [300.0, 285.0, 270.0, 255.0, 195.0, 180.0, 165.0, 150.0]
         assert (
-            f"::warning::Every mirror was too slow for {MONO.name}; trying {FIRST}, which sent the most, again"
+            f"::warning::No mirror gave {MONO.name}; trying {FIRST}, which sent the most before it was left"
             in output
         )
         self.assert_downloaded(MONO, VALGRIND)
@@ -550,6 +552,14 @@ class InstallTests(unittest.TestCase):
         ]
         assert system.any_speed() == [False, False, False, True] * 2
         self.assert_downloaded(MONO, VALGRIND)
+
+    def test_a_try_at_any_speed_that_fails_is_the_last_try(self) -> None:
+        system = FakeSystem(self.mirror_file, mirrors=everywhere("sluggish"))
+        code, output = self.install(system)
+        assert (code, system.steps()) == (1, ["plan", *["fetch"] * 4])
+        assert system.any_speed() == [False, False, False, True]
+        assert f"from {FIRST}: stopped at its 255 s limit." in output
+        assert f"::error::No mirror gave {MONO.name}." in output
 
     def test_mirrors_that_send_nothing_get_no_try_at_any_speed(self) -> None:
         system = FakeSystem(self.mirror_file, mirrors=everywhere("silent"))

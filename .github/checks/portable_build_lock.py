@@ -10,7 +10,7 @@ import sys
 import tempfile
 from pathlib import Path
 
-from unity_helpers_source_checks import fetch_retried, prefetch
+from unity_helpers_source_checks import environment, fetch_retried, prefetch
 
 POLICY_REPOSITORY = "https://github.com/Ambiguous-Interactive/ambiguous-organization-build-lock.git"
 APPROVAL_REF = "refs/remotes/origin/main"
@@ -27,9 +27,9 @@ CLEANUP_RUNTIMES = (
 
 def verify_cleanup_behavior(root: Path, modules: Path, scratch: Path, policy: Path, revision: str) -> None:
     """Run the exact upstream classifier cases and consumer workflow assertions."""
-    subprocess.run(["git", "sparse-checkout", "set", "--no-cone", *(f"/{path}" for path in CLEANUP_RUNTIMES)],
-                   cwd=policy, check=True, timeout=90)
-    subprocess.run(["git", "checkout", "--quiet", "--detach", revision], cwd=policy, check=True, timeout=90)
+    git = {"cwd": policy, "check": True, "env": environment(), "timeout": 90}
+    subprocess.run(["git", "sparse-checkout", "set", "--no-cone", *(f"/{path}" for path in CLEANUP_RUNTIMES)], **git)
+    subprocess.run(["git", "checkout", "--quiet", "--detach", revision], **git)
     source = (modules / "tests/test-portable-cleanup-classifier.js").read_text(encoding="utf-8")
     for before, after in (
         ('const root = path.resolve(__dirname, "../..");', "const root = process.argv[2];"),

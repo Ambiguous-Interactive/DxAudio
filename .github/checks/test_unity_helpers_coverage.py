@@ -249,7 +249,9 @@ class UpstreamFetchTests(TestCase):
         with mock.patch.dict(os.environ, {"GIT_DIR": str(caller / ".git")}):
             self.fetch(self.url)
             source_checks.stage_paths(self.clone, self.revision, self.folder / "staged", ("scripts",))
+            found = coverage.inventory(self.clone, self.revision)
         self.assertTrue((self.folder / "staged/scripts/a.py").is_file())
+        self.assertEqual(found["checks"]["diagnostic"], ["WUH001"])
         self.assertFalse((caller / ".git/shallow").exists())
         remotes = subprocess.run(["git", "-C", str(caller), "remote"], capture_output=True, text=True, check=True)
         self.assertEqual(remotes.stdout, "")

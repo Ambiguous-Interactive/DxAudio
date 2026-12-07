@@ -21,6 +21,7 @@ from portable_tool_checks import PORTABLE_TOOL_PATHS, run_tool_checks
 from unity_helpers_source_checks import (
     PYYAML_DEPENDENCIES,
     check_pinned_sdk,
+    environment,
     fetch,
     offline,
     prefetch,
@@ -84,7 +85,7 @@ def read_json(path: Path) -> dict:
 
 
 def git(path: Path, *args: str) -> str:
-    return subprocess.check_output(["git", "-C", str(path), *args], encoding="utf-8")
+    return subprocess.check_output(["git", "-C", str(path), *args], encoding="utf-8", env=environment())
 
 
 def workflow_steps(source: str) -> dict[str, list[dict[str, str]]]:

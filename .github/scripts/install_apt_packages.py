@@ -475,8 +475,8 @@ def fetch_archive(
             return "failed", spent
         if any_speed:
             print(
-                f"::warning::Every mirror was too slow for {archive.name}; trying {mirror}, which sent the most,"
-                f" again with no speed limit and the {left:.0f} s that are left."
+                f"::warning::No mirror gave {archive.name}; trying {mirror}, which sent the most before it was left"
+                f" as too slow, again with no speed limit and the {left:.0f} s that are left."
             )
         result = system.fetch(f"{mirror}/{archive.pool}", part, left, any_speed=any_speed)
         spent += result.seconds
