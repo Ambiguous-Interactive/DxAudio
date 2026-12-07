@@ -153,7 +153,7 @@ while chunk := os.read(child.stdout.fileno(), 65536):
 
 
 def git_version() -> tuple[int, ...]:
-    return tuple(int(part) for part in re.findall(r"[0-9]+", subprocess.check_output(["git", "--version"], text=True))[:2])
+    return tuple(int(part) for part in re.findall(r"[0-9]+", subprocess.check_output(["git", "--version"], text=True))[:3])
 
 
 def unreachable() -> str:
@@ -167,6 +167,10 @@ class UpstreamFetchTests(TestCase):
     """The upstream fetch against a local remote that refuses, one that never answers, and one that goes away (#279)."""
 
     def setUp(self) -> None:
+        # The fixture's own git calls must not reach a repository that the caller names, as a git hook can.
+        isolated = mock.patch.dict(os.environ, source_checks.environment(), clear=True)
+        isolated.start()
+        self.addCleanup(isolated.stop)
         scratch = TemporaryDirectory()
         self.addCleanup(scratch.cleanup)
         self.folder = Path(scratch.name)
@@ -229,8 +233,8 @@ class UpstreamFetchTests(TestCase):
             capture_output=True, text=True, env=source_checks.offline(),
         )
         self.assertNotEqual(missed.returncode, 0)
-        # git before 2.44 ignores GIT_NO_LAZY_FETCH, and tries the remote.
-        if (2, 44) <= git_version():
+        # git reads GIT_NO_LAZY_FETCH from 2.44.1. 2.44.0 and older lines before their fix releases try the remote.
+        if (2, 44, 1) <= git_version():
             self.assertNotIn("unable to access", missed.stderr)
         self.sleep.assert_not_called()
 
