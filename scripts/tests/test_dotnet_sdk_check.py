@@ -96,9 +96,14 @@ def case_passes_when_the_dotnet_on_path_runs_the_pinned_sdk() -> None:
 
 
 def case_passes_when_a_newer_sdk_runs_the_tool_steps() -> None:
-    lines, exit_code, _ = run_check((NEWER, PINNED))
-    assert_exit_code(0, f"a newer SDK beside the pinned one must pass: {lines}", exit_code)
-    assert_true(len(lines) == 1 and NEWER in lines[0], f"the pass must name the root SDK: {lines}")
+    # A newer SDK runs the tools, so the check passes without the pinned SDK too: CI runner images pick their newest
+    # SDK at the root. The analysis, which builds under global.json, reports a missing pinned SDK itself.
+    for sdks in ((NEWER, PINNED), (NEWER,)):
+        lines, exit_code, _ = run_check(sdks)
+        assert_exit_code(0, f"a newer SDK at the root must pass with {sdks}: {lines}", exit_code)
+        assert_true(
+            len(lines) == 1 and NEWER in lines[0], f"the pass must name the root SDK: {lines}"
+        )
 
 
 def case_names_both_versions_when_another_sdk_is_first_on_path() -> None:
@@ -123,6 +128,15 @@ def case_names_the_root_sdk_when_a_global_json_above_picks_an_older_one() -> Non
         f"the line must name the root SDK: {line}",
     )
     assert_true("global.json above the repository" in line, f"the line must name the cause: {line}")
+
+
+def case_names_no_root_sdk_when_a_global_json_above_picks_a_missing_one() -> None:
+    lines, exit_code, _ = run_check((PINNED,), picked_above="")
+    assert_exit_code(1, f"no SDK at the repository root must fail: {lines}", exit_code)
+    assert_true(len(lines) == 1, f"the failure must be one line: {lines}")
+    assert_true(
+        "picks SDK none at the repository root" in lines[0], f"the line must say no SDK: {lines[0]}"
+    )
 
 
 def case_names_the_pin_when_no_dotnet_is_on_path() -> None:
@@ -152,6 +166,10 @@ def main() -> int:
     run_case(
         "NamesTheRootSdk_WhenAGlobalJsonAbovePicksAnOlderOne",
         case_names_the_root_sdk_when_a_global_json_above_picks_an_older_one,
+    )
+    run_case(
+        "NamesNoRootSdk_WhenAGlobalJsonAbovePicksAMissingOne",
+        case_names_no_root_sdk_when_a_global_json_above_picks_a_missing_one,
     )
     run_case("NamesThePin_WhenNoDotnetIsOnPath", case_names_the_pin_when_no_dotnet_is_on_path)
 

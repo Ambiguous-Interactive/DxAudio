@@ -1,14 +1,16 @@
 #!/usr/bin/env python3
-"""Fail with one line when the dotnet on PATH cannot run the pinned .NET SDK (#244).
+"""Fail with one line when the dotnet on PATH runs an SDK older than the pin (#244).
 
 ``.net-tests/global.json`` pins the SDK with ``rollForward: disable``. The
-CSharpier tool package has builds only for net10.0 and later, so an older
-SDK first on PATH fails ``dotnet tool restore`` with a packaging error that
-names no SDK. The check asks the dotnet on PATH for two SDKs: the one it
-picks inside ``.net-tests``, which must be the pin, and the one it picks at
-the repository root, where the tool steps run, which must be no older than
-the pin. The gate and the fast check run it before the C# tool steps, so a
-failure names the versions and the fix.
+C# tool steps (``dotnet tool restore`` and CSharpier) run at the repository
+root, where dotnet picks its newest SDK unless a ``global.json`` above the
+repository picks another. CSharpier's tool package has builds only for
+net10.0 and later, so an older SDK there fails the restore with a packaging
+error that names no SDK. This check runs before the tool steps in the gate
+and the fast check, and names the versions and the fix instead. A newer SDK
+passes, because it runs the tools. A missing pinned SDK still fails the
+analysis, which builds under global.json, and dotnet's error there names the
+pinned SDK and that file.
 """
 
 from __future__ import annotations
@@ -61,24 +63,26 @@ def main() -> int:
     if dotnet is None:
         print(f"No dotnet is on PATH, and .net-tests/global.json pins SDK {pinned}. {FIX}")
         return 1
-    # Without a global.json, dotnet picks its newest SDK. A global.json above the repository can pick another one.
     active = selected_version(dotnet, REPO_ROOT)
-    if selected_version(dotnet, GLOBAL_JSON.parent) != pinned:
-        print(
-            f"The dotnet on PATH ({dotnet}) runs SDK {active or 'unknown'}, "
-            f"but .net-tests/global.json pins SDK {pinned}. {FIX}"
-        )
-        return 1
     floor = release(pinned)
     picked = release(active)
-    if floor is None or picked is None or picked < floor:
+    if floor is not None and picked is not None and floor <= picked:
+        print(
+            f"dotnet SDK {active} ({dotnet}), no older than SDK {pinned}, which .net-tests/global.json pins"
+        )
+        return 0
+    # A dotnet that has the pinned SDK but picks an older one at the root follows a global.json above the repository.
+    if selected_version(dotnet, GLOBAL_JSON.parent) == pinned:
         print(
             f"The dotnet on PATH ({dotnet}) has SDK {pinned}, which .net-tests/global.json pins, but picks SDK "
             f"{active or 'none'} at the repository root. Remove the global.json above the repository that picks it."
         )
         return 1
-    print(f"dotnet SDK {pinned} ({dotnet}); SDK {active} at the repository root")
-    return 0
+    print(
+        f"The dotnet on PATH ({dotnet}) runs SDK {active or 'unknown'}, "
+        f"but .net-tests/global.json pins SDK {pinned}. {FIX}"
+    )
+    return 1
 
 
 if __name__ == "__main__":

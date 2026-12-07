@@ -119,15 +119,10 @@ def case_plan_carries_commands_and_dependencies(python: str) -> None:
         steps["csharp.sdk"]["args"][1:] == ["scripts/dotnet_sdk_check.py"],
         f"the SDK step must run the SDK check, got: {steps['csharp.sdk']['args']}",
     )
-    # The analysis builds under global.json, so `--only csharp.analysis` must run the check too. The restore runs on
-    # any SDK as new as the pin, and the execution cases run it on CI runner images, so lane order alone covers it.
+    # An --only run of any C# tool step, and the execution cases below, must name an old SDK before the restore fails.
     assert_true(
-        steps["csharp.analysis"]["after"] == ["csharp.sdk", "csharp.format"],
-        f"the analysis must wait for the SDK check, got: {steps['csharp.analysis']['after']}",
-    )
-    assert_true(
-        steps["csharp.tool-restore"]["after"] == [],
-        f"the restore must not depend on the SDK check, got: {steps['csharp.tool-restore']['after']}",
+        steps["csharp.tool-restore"]["after"] == ["csharp.sdk"],
+        f"the restore must wait for the SDK check, got: {steps['csharp.tool-restore']['after']}",
     )
     # CI runs the same npm script, so the gate and CI lint workflows with the same pinned tools (#256).
     assert_true(
@@ -205,9 +200,10 @@ def case_launch_failure_surfaces_the_reason_in_console_and_report(python: str) -
         f"the console must name the missing program: {output}",
     )
     assert_true("Traceback" not in output, f"a launch failure must not crash with a traceback: {output}")
+    assert_true("No dotnet is on PATH" in output, f"the restore's SDK check must name the missing dotnet: {output}")
     assert_true(report_path.exists(), "the report must still be written after a launch failure")
     report = json.loads(report_path.read_text(encoding="utf-8"))
-    step = report["steps"][0]
+    step = next(step for step in report["steps"] if step["name"] == "csharp.tool-restore")
     assert_true(step["ok"] is False, "the launch-failed step must be recorded as failed")
     assert_true(step["exit_code"] is None, f"a step that never ran must have no exit code, got {step['exit_code']}")
     assert_true("dotnet" in step["failure"], "the report must carry the failure reason")
@@ -295,9 +291,10 @@ def case_lane_crash_surfaces_the_reason_in_console_and_report(python: str) -> No
             "no result recorded" in output,
             f"the console must carry the belt's failure reason, got: {output}",
         )
+        # The restore brings its SDK check, and the belt records both steps the dead lane never ran.
         assert_true(
-            "failed: 1 of 1 step" in output,
-            f"the summary must count the belt record, got: {output}",
+            "failed: 2 of 2 step" in output,
+            f"the summary must count the belt records, got: {output}",
         )
         report = json.loads(report_path.read_text(encoding="utf-8"))
         step = report["steps"][0]
@@ -412,9 +409,7 @@ def case_scoped_lane_table_drops_the_csharp_lane_when_no_csharp_changed(python: 
             "scoped = gate.scoped_lanes(gate.DiffScope(changed_csharp=()))",
             "steps = [step.name for _, lane in scoped for step in lane]",
             "dropped = [name for name in ['csharp.sdk', 'csharp.tool-restore', 'csharp.format', *gate.CSHARP_LINT_STEPS] if name not in steps]",
-            "analysis = gate.scoped_lanes(gate.DiffScope(changed_csharp=(), analysis_changed=True))",
-            "csharp = [[step.name, list(step.after)] for name, lane in analysis if name == 'csharp' for step in lane]",
-            'print(json.dumps({"steps": steps, "dropped": dropped, "lanes": [name for name, _ in scoped], "analysis": csharp}))',
+            'print(json.dumps({"steps": steps, "dropped": dropped, "lanes": [name for name, _ in scoped]}))',
         ],
     )
     assert_exit_code(0, f"the driver must succeed (got {exit_code}): {output}", exit_code)
@@ -434,11 +429,6 @@ def case_scoped_lane_table_drops_the_csharp_lane_when_no_csharp_changed(python: 
         f"the whole C# lane must be scoped out, got {result['dropped']}",
     )
     assert_true("csharp" not in result["lanes"], "the emptied C# lane must leave the table")
-    # A .net-tests change with no C# change still runs the analysis, which needs the pinned SDK (#244).
-    assert_true(
-        result["analysis"] == [["csharp.sdk", []], ["csharp.analysis", ["csharp.sdk"]]],
-        f"the SDK check must stay while the analysis runs, got: {result['analysis']}",
-    )
     assert_true("tests.self-tests" in result["steps"], "the suite must stay")
 
 

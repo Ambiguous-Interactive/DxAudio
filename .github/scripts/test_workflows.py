@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import os
 import re
 import shutil
 import subprocess
@@ -55,15 +56,25 @@ jobs:
 
 
 def lint(workflow: str) -> tuple[int, str]:
-    """Run `npm run lint:workflows` on one workflow file, and return its exit code and output."""
+    """Run `npm run lint:workflows` on one workflow file, and return its exit code and output.
+
+    actionlint finds shellcheck and pyflakes on PATH, and a runner image has its own shellcheck. Silent stubs of both
+    go first on PATH here, and `uv run` puts the locked tools ahead of them, so only the locked tools can report.
+    """
     npm = shutil.which("npm")
     assert npm is not None, "npm must be on PATH"
     with tempfile.TemporaryDirectory() as folder:
+        stubs = Path(folder) / "stubs"
+        stubs.mkdir()
+        for name, report in (("shellcheck", "[]"), ("pyflakes", "")):
+            (stubs / name).write_text(f"#!/bin/sh\nprintf '%s' '{report}'\n", encoding="utf-8")
+            (stubs / name).chmod(0o755)
         path = Path(folder) / "workflow.yml"
         path.write_text(workflow, encoding="utf-8")
         completed = subprocess.run(
             [npm, "run", "--silent", "lint:workflows", "--", str(path)],
             cwd=ROOT,
+            env={**os.environ, "PATH": f"{stubs}{os.pathsep}{os.environ['PATH']}"},
             stdin=subprocess.DEVNULL,
             capture_output=True,
             text=True,
