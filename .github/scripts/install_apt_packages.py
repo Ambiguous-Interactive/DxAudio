@@ -432,12 +432,10 @@ def fetch_all(
     """Download every archive that the cache does not hold into it, from the `budget` seconds of which `spent` are used.
 
     `order` holds the mirrors in the order to try them, and lasts for the whole run: a mirror that delivers moves to the
-    front, and a mirror that fails moves to the end, so that the next archives and a refresh try it last. When every
-    mirror was too slow for an archive, the first one gets one more try at any speed with what is left of the budget.
-    Returns `done`, `stale` or `failed`, and the seconds used in all.
+    front, and a mirror that fails moves to the end, so that the next archives and a refresh try it last. Returns
+    `done`, `stale` or `failed`, and the seconds used in all.
     """
-    partial = cache / PARTIAL
-    partial.mkdir(exist_ok=True)
+    (cache / PARTIAL).mkdir(exist_ok=True)
     order.extend(m for archive in archives for m in archive.mirrors if m not in order)
     missing = [archive for archive in archives if not matches(cache / archive.name, archive)]
     megabytes = sum(archive.size for archive in missing) / 1e6
@@ -445,45 +443,66 @@ def fetch_all(
         f"Downloading {len(missing)} of {len(archives)} archives ({megabytes:.1f} MB) from {', '.join(order)}."
     )
     for archive in missing:
-        target = cache / archive.name
-        refused = True
-        slow = True
-        mirrors = [mirror for mirror in order if mirror in archive.mirrors]
-        for mirror, any_speed in [*((mirror, False) for mirror in mirrors), (mirrors[0], True)]:
-            if any_speed and not slow:
-                continue
-            left = budget - spent
-            if left <= 0:
-                print(f"::error::The downloads used their {budget:g} s budget.")
-                return "failed", spent
-            if any_speed:
-                print(
-                    f"::warning::Every mirror was too slow for {archive.name}; trying {mirror} again with no speed"
-                    f" limit and the {left:.0f} s that are left."
-                )
-            part = partial / archive.name
-            result = system.fetch(f"{mirror}/{archive.pool}", part, left, any_speed=any_speed)
-            spent += result.seconds
-            why = problem(result, part, archive, left)
-            if why is None:
-                part.replace(target)
-                order.remove(mirror)
-                order.insert(0, mirror)
-                break
-            part.unlink(missing_ok=True)
-            print(f"::warning::{archive.name} from {mirror}: {why}; trying the next mirror.")
-            slow = slow and result.returncode == CURL_TOO_SLOW
-            if result.returncode != CURL_HTTP_ERROR:
-                refused = False
-                order.remove(mirror)
-                order.append(mirror)
-        else:
-            print(f"::error::No mirror gave {archive.name}.")
-            return ("stale" if refused else "failed"), spent
+        outcome, spent = fetch_archive(archive, cache, system, budget, spent, order)
+        if outcome != "done":
+            return outcome, spent
     print(
         f"Downloaded and checked {len(missing)} archives; the downloads took {spent:.0f} s in all."
     )
     return "done", spent
+
+
+def fetch_archive(
+    archive: Archive, cache: Path, system: System, budget: float, spent: float, order: list[str]
+) -> tuple[str, float]:
+    """Download one archive into the cache from its mirrors in `order`, as `fetch_all` does.
+
+    When curl left every mirror as too slow, the mirror that sent the most gets one more try at any speed, with what
+    is left of the budget (#247). curl also gives up on a mirror that does not connect in time as too slow, but such a
+    mirror sent nothing. Returns `done`, `stale` or `failed`, and the seconds used in all.
+    """
+    part = cache / PARTIAL / archive.name
+    mirrors = [mirror for mirror in order if mirror in archive.mirrors]
+    tries = [(mirror, False) for mirror in mirrors]
+    # The bytes that each mirror sent before curl left it as too slow.
+    sent: dict[str, int] = {}
+    slow = True
+    refused = True
+    while tries:
+        mirror, any_speed = tries.pop(0)
+        left = budget - spent
+        if left <= 0:
+            print(f"::error::The downloads used their {budget:g} s budget.")
+            return "failed", spent
+        if any_speed:
+            print(
+                f"::warning::Every mirror was too slow for {archive.name}; trying {mirror}, which sent the most,"
+                f" again with no speed limit and the {left:.0f} s that are left."
+            )
+        result = system.fetch(f"{mirror}/{archive.pool}", part, left, any_speed=any_speed)
+        spent += result.seconds
+        why = problem(result, part, archive, left)
+        if why is None:
+            part.replace(cache / archive.name)
+            order.remove(mirror)
+            order.insert(0, mirror)
+            return "done", spent
+        if result.returncode == CURL_TOO_SLOW:
+            sent[mirror] = part.stat().st_size if part.is_file() else 0
+        else:
+            slow = False
+        part.unlink(missing_ok=True)
+        if result.returncode != CURL_HTTP_ERROR:
+            refused = False
+            order.remove(mirror)
+            order.append(mirror)
+        if not tries and not any_speed and slow and any(sent.values()):
+            tries.append((max(mirrors, key=sent.__getitem__), True))
+        print(
+            f"::warning::{archive.name} from {mirror}: {why}{'; trying the next mirror' if tries else ''}."
+        )
+    print(f"::error::No mirror gave {archive.name}.")
+    return ("stale" if refused else "failed"), spent
 
 
 def prefer(archives: Sequence[Archive], order: Sequence[str], system: System) -> None:

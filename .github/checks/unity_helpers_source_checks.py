@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import contextlib
 import importlib
 import json
 import os
@@ -21,6 +20,8 @@ UPSTREAM = "https://github.com/Ambiguous-Interactive/unity-helpers.git"
 # 21 s connect timeout in #279, and still end soon when GitHub stays out of reach.
 FETCH_SECONDS = 30.0
 FETCH_PAUSES = (5.0, 15.0)
+# The time that a stopped git gets to remove its lock files before it is killed.
+STOP_GRACE = 5.0
 PYYAML_DEPENDENCIES = (
     "--with", "pyyaml==6.0.3; python_version < '3.10'",
     "--with", "pyyaml==6.0.4; python_version >= '3.10'",
@@ -65,18 +66,17 @@ def offline() -> dict[str, str]:
 
 def prefetch(upstream: Path, revision: str, paths: tuple[str, ...]) -> None:
     """Fetch every file under `paths` at `revision` that the clone lacks, in one call."""
-    listed = subprocess.check_output(
-        ["git", "-C", str(upstream), "ls-tree", "-r", "--format=%(objecttype) %(objectname)", revision, "--", *paths],
-        text=True, env=offline(),
+    listed = subprocess.check_output(["git", "-C", str(upstream), "ls-tree", "-r", revision, "--", *paths], text=True, env=offline())
+    entries = (line.partition("\t")[0].split() for line in listed.splitlines())
+    blobs = {name for _, kind, name in entries if kind == "blob"}
+    # The objects in the clone. Unlike a lookup of each blob, this list never fetches, whatever the git version.
+    local = subprocess.check_output(
+        ["git", "-C", str(upstream), "cat-file", "--batch-all-objects", "--batch-check=%(objectname)"], text=True
     )
-    blobs = "".join(f"{line.split()[1]}\n" for line in listed.splitlines() if line.startswith("blob "))
-    checked = subprocess.check_output(
-        ["git", "-C", str(upstream), "cat-file", "--batch-check"], input=blobs, text=True, env=offline()
-    )
-    missing = "".join(f"{line.split()[0]}\n" for line in checked.splitlines() if line.endswith(" missing"))
+    missing = sorted(blobs.difference(local.split()))
     if missing:
         flags = ("--no-tags", "--no-write-fetch-head", "--recurse-submodules=no", "--filter=blob:none", "--stdin")
-        fetch_retried(upstream, (*flags, "origin"), missing)
+        fetch_retried(upstream, (*flags, "origin"), "".join(f"{name}\n" for name in missing))
 
 
 def fetch_retried(upstream: Path, arguments: tuple[str, ...], objects: str = "") -> None:
@@ -89,28 +89,42 @@ def fetch_retried(upstream: Path, arguments: tuple[str, ...], objects: str = "")
         if why is None:
             return
         if pause is None:
-            raise ValueError(f"git fetch from {UPSTREAM} failed {attempt} times; the last attempt {why}")
+            raise ValueError(f"git fetch in {upstream} failed {attempt} times; the last attempt {why}")
         print(f"[unity-helpers-coverage] git fetch attempt {attempt} {why}; trying again in {pause:g} s", file=sys.stderr, flush=True)
         sleep(pause)
 
 
 def fetch_once(command: list[str], objects: str) -> str | None:
     """Run one fetch attempt, and return why it failed, or None when it worked."""
-    # A session of its own lets the limit stop git's transport helper too, which could hold the gate's output open.
-    process = subprocess.Popen(command, stdin=subprocess.PIPE, text=True, start_new_session=True)
+    # A session of its own lets `stop` reach git's transport helper too. A credential prompt would wait to the limit.
+    environment = dict(os.environ, GIT_TERMINAL_PROMPT="0")
+    process = subprocess.Popen(command, stdin=subprocess.PIPE, text=True, env=environment, start_new_session=True)
     try:
         process.communicate(objects, timeout=FETCH_SECONDS)
     except subprocess.TimeoutExpired:
         return f"stopped at its {FETCH_SECONDS:g} s limit"
     finally:
         if process.poll() is None:
-            if sys.platform == "win32":
-                process.kill()
-            else:
-                with contextlib.suppress(ProcessLookupError):
-                    os.killpg(process.pid, signal.SIGKILL)
-            process.wait()
+            stop(process)
     return None if process.returncode == 0 else f"failed with exit code {process.returncode}"
+
+
+def stop(process: subprocess.Popen[str]) -> None:
+    """Stop git and its transport helper, which could otherwise hold the gate's output open.
+
+    git removes its lock files, such as shallow.lock, when it gets SIGTERM; one left behind fails each later attempt.
+    """
+    if sys.platform == "win32":
+        # Windows has no such signal, so end the whole process tree.
+        subprocess.run(["taskkill", "/F", "/T", "/PID", str(process.pid)], capture_output=True, check=False)
+    else:
+        os.killpg(process.pid, signal.SIGTERM)
+        try:
+            process.wait(timeout=STOP_GRACE)
+            return
+        except subprocess.TimeoutExpired:
+            os.killpg(process.pid, signal.SIGKILL)
+    process.wait()
 
 
 def stage_paths(upstream: Path, revision: str, destination: Path, paths: tuple[str, ...]) -> None:

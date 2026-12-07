@@ -10,17 +10,24 @@ import sys
 import tempfile
 from pathlib import Path
 
+from unity_helpers_source_checks import fetch_retried, prefetch
+
 POLICY_REPOSITORY = "https://github.com/Ambiguous-Interactive/ambiguous-organization-build-lock.git"
 APPROVAL_REF = "refs/remotes/origin/main"
+# The files that the checks read from the policy clone: the approval list at APPROVAL_REF, and the actions and cleanup
+# runtimes at each pinned commit. The checkout of the runtimes also reads the attributes file.
+APPROVAL_POLICY = "unity-enrollment-policy.json"
+ACTIONS = ".github/actions"
+ATTRIBUTES = ".gitattributes"
+CLEANUP_RUNTIMES = (
+    ".github/dist/classify-unity-cleanup-evidence.js",
+    ".github/dist/require-confirmed-unity-cleanup.js",
+)
 
 
 def verify_cleanup_behavior(root: Path, modules: Path, scratch: Path, policy: Path, revision: str) -> None:
     """Run the exact upstream classifier cases and consumer workflow assertions."""
-    runtimes = (
-        ".github/dist/classify-unity-cleanup-evidence.js",
-        ".github/dist/require-confirmed-unity-cleanup.js",
-    )
-    subprocess.run(["git", "sparse-checkout", "set", "--no-cone", *(f"/{path}" for path in runtimes)],
+    subprocess.run(["git", "sparse-checkout", "set", "--no-cone", *(f"/{path}" for path in CLEANUP_RUNTIMES)],
                    cwd=policy, check=True, timeout=90)
     subprocess.run(["git", "checkout", "--quiet", "--detach", revision], cwd=policy, check=True, timeout=90)
     source = (modules / "tests/test-portable-cleanup-classifier.js").read_text(encoding="utf-8")
@@ -73,17 +80,14 @@ def main() -> int:
         git = {"check": True, "env": git_environment(), "timeout": 90}
         subprocess.run(["git", "init", "-q", str(policy)], **git)
         subprocess.run(["git", "remote", "add", "origin", POLICY_REPOSITORY], cwd=policy, **git)
-        subprocess.run(
-            ["git", "fetch", "-q", "--filter=blob:none", "--depth=1", "origin", f"main:{APPROVAL_REF}"],
-            cwd=policy,
-            **git,
-        )
-        for revision in sorted({call.ref for call in calls}):
-            subprocess.run(
-                ["git", "fetch", "-q", "--filter=blob:none", "--depth=1", "origin", revision],
-                cwd=policy,
-                **git,
-            )
+        revisions = sorted({call.ref for call in calls})
+        fetch_retried(policy, ("--filter=blob:none", "--depth=1", "origin", f"main:{APPROVAL_REF}"))
+        for revision in revisions:
+            fetch_retried(policy, ("--filter=blob:none", "--depth=1", "origin", revision))
+        # git reads below would fetch each missing file on its own, with no retry (#279).
+        prefetch(policy, APPROVAL_REF, (APPROVAL_POLICY,))
+        for revision in revisions:
+            prefetch(policy, revision, (ACTIONS, ATTRIBUTES, *CLEANUP_RUNTIMES))
         result = validate_build_lock_action_inputs(options.root, policy, APPROVAL_REF)
         if result.failures:
             print("\n".join(result.failures), file=sys.stderr)

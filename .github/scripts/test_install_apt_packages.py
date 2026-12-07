@@ -243,6 +243,9 @@ class FakeSystem:
             "corrupt": (0, archive.content.upper(), 1.0),
             "short": (0, archive.content[:3], 1.0),
             "slow": (apt.CURL_TOO_SLOW, b"some", 15.0),
+            "slower": (apt.CURL_TOO_SLOW, b"so", 15.0),
+            # curl also exits with 28 when a mirror does not connect in time, and then it has written nothing.
+            "silent": (apt.CURL_TOO_SLOW, None, apt.CONNECT_SECONDS),
             # A slow mirror with no speed limit finishes.
             "patient": (0, archive.content, 60.0),
             "refused": (apt.CURL_HTTP_ERROR, None, 0.5),
@@ -530,10 +533,30 @@ class InstallTests(unittest.TestCase):
         # The try at any speed gets only what is left of the budget: 45 s went to the slow tries before it.
         assert system.limits("fetch") == [300.0, 285.0, 270.0, 255.0, 195.0, 180.0, 165.0, 150.0]
         assert (
-            f"::warning::Every mirror was too slow for {MONO.name}; trying {FIRST} again with no speed limit"
+            f"::warning::Every mirror was too slow for {MONO.name}; trying {FIRST}, which sent the most, again"
             in output
         )
         self.assert_downloaded(MONO, VALGRIND)
+
+    def test_the_try_at_any_speed_goes_to_the_mirror_that_sent_the_most(self) -> None:
+        system = FakeSystem(
+            self.mirror_file, mirrors={FIRST: "silent", SECOND: "slower", THIRD: "slow"}
+        )
+        code, _ = self.install(system)
+        assert code == 0
+        assert [mirror for mirror, _ in system.fetched()] == [
+            *[FIRST, SECOND, THIRD, THIRD],
+            *[THIRD, FIRST, SECOND, THIRD],
+        ]
+        assert system.any_speed() == [False, False, False, True] * 2
+        self.assert_downloaded(MONO, VALGRIND)
+
+    def test_mirrors_that_send_nothing_get_no_try_at_any_speed(self) -> None:
+        system = FakeSystem(self.mirror_file, mirrors=everywhere("silent"))
+        code, output = self.install(system)
+        assert (code, system.steps()) == (1, ["plan", "fetch", "fetch", "fetch"])
+        assert not any(system.any_speed())
+        assert f"::error::No mirror gave {MONO.name}." in output
 
     def test_a_mirror_that_fails_for_another_reason_stops_the_try_at_any_speed(self) -> None:
         for behaviour in ("down", "refused", "corrupt"):
@@ -1019,17 +1042,16 @@ class MirrorTests(unittest.TestCase):
         assert len(fast.requests) == 2
 
     def test_mirrors_that_are_all_slow_still_deliver_within_the_budget(self) -> None:
-        # Every mirror sends below the speed limit, as #247 supposes. The archive takes 2 s at that speed, and curl
-        # leaves each mirror after about 1 s, so only the try at any speed after them can deliver it.
-        mirrors = [self.mirror("steady") for _ in range(3)]
+        # Every mirror sends below the speed limit, as #247 supposes. curl leaves each one after about 1 s. The steady
+        # mirror sent the most by then, so it gets the try at any speed, and its 2 s transfer finishes.
+        mirrors = [self.mirror("trickle"), self.mirror("steady"), self.mirror("trickle")]
         host = apt.Host(grace=1.0, min_rate=50_000, slow_seconds=1.0)
         archive = self.archives(*mirrors)[0]
         outcome, elapsed = self.fetch_all([archive], host, 20.0)
         assert outcome == "done"
-        assert (self.cache / archive.name).read_bytes() == self.ARCHIVES[
-            "pool/main/a/a/a_1_all.deb"
-        ]
-        assert [len(mirror.requests) for mirror in mirrors] == [2, 1, 1]
+        content = self.ARCHIVES["pool/main/a/a/a_1_all.deb"]
+        assert (self.cache / archive.name).read_bytes() == content
+        assert [len(mirror.requests) for mirror in mirrors] == [1, 2, 1]
         assert elapsed < 15.0
 
     def test_without_a_speed_limit_the_slow_mirror_uses_the_whole_budget(self) -> None:

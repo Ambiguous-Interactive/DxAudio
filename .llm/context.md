@@ -190,9 +190,10 @@ downloads each archive that apt names, moves to the next mirror when a transfer 
 every mirror is slow, the first one gets one more try with no speed limit, in the time that is left (#247). A list
 refresh starts with the mirror that worked.
 
-The upstream coverage step fetches the files that it reads from unity-helpers in one call for each step. Each call has 3
-attempts and a 30 s limit for each attempt. It then reads the clone with `GIT_NO_LAZY_FETCH=1`, because a lazy fetch
-has no retry (#279). A new read needs its path in the prefetch, or it fails with `bad object`.
+The upstream coverage step fetches the files that it reads from unity-helpers and the build-lock repository in one
+call for each step. Each call has 3 attempts and a 30 s limit for each attempt. It then reads the unity-helpers clone
+with `GIT_NO_LAZY_FETCH=1`, because a lazy fetch has no retry (#279). A new read needs its path in a prefetch, or it
+fails at once.
 
 ### Credentials
 

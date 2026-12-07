@@ -1,8 +1,11 @@
 """Negative controls for the pinned coverage audit."""
 
 import json
+import os
+import shlex
 import socket
 import subprocess
+import sys
 from contextlib import contextmanager
 from copy import deepcopy
 from pathlib import Path
@@ -127,6 +130,27 @@ class CoverageTests(TestCase):
         self.assertEqual(policy["spelling_problems"](["DxAudio", "dxaudio"]), ["case-redundant spelling word: dxaudio"])
 
 
+# An upload-pack that, on its first run, sends everything before the pack and then nothing; later runs are normal.
+STALLING_UPLOAD_PACK = """
+import os, subprocess, sys, time
+marker, repository = sys.argv[1], sys.argv[2]
+if os.path.exists(marker):
+    os.execvp("git", ["git", "upload-pack", repository])
+open(marker, "w").close()
+child = subprocess.Popen(["git", "upload-pack", repository], stdout=subprocess.PIPE)
+sent = b""
+while chunk := os.read(child.stdout.fileno(), 65536):
+    tail = sent[-8:]
+    at = (tail + chunk).find(b"packfile\\n")
+    if at < 0:
+        os.write(1, chunk)
+        sent += chunk
+        continue
+    os.write(1, chunk[: at - len(tail) + 9])
+    time.sleep(600)
+"""
+
+
 def unreachable() -> str:
     """A URL whose port refuses every connection."""
     with socket.socket() as probe:
@@ -225,6 +249,20 @@ class UpstreamFetchTests(TestCase):
             self.fetch(unreachable())
         self.assertEqual(self.sleep.call_args_list, [mock.call(pause) for pause in source_checks.FETCH_PAUSES])
 
+    def test_a_first_fetch_stopped_inside_its_pack_can_try_again(self) -> None:
+        # git holds its shallow.lock while the pack arrives. A stop that git can handle lets it remove the lock, so the
+        # next attempt can take it; a lock left behind would fail every later attempt at once.
+        marker = self.folder / "stalled-once"
+        script = self.folder / "stalling_upload_pack.py"
+        script.write_text(STALLING_UPLOAD_PACK, encoding="utf-8")
+        program = " ".join(shlex.quote(part) for part in (sys.executable, str(script), str(marker)))
+        config = {"GIT_CONFIG_COUNT": "1", "GIT_CONFIG_KEY_0": "remote.origin.uploadpack", "GIT_CONFIG_VALUE_0": program}
+        with mock.patch.dict(os.environ, config), mock.patch.object(source_checks, "FETCH_SECONDS", 2.0):
+            self.fetch(self.url)
+        self.assertTrue(marker.exists())
+        self.assertEqual(self.sleep.call_args_list, [mock.call(source_checks.FETCH_PAUSES[0])])
+        self.assertFalse((self.clone / ".git/shallow.lock").exists())
+
     def test_a_remote_that_never_answers_stops_each_attempt_at_its_limit(self) -> None:
         # The server takes each connection into its queue, and never answers.
         server = socket.create_server(("127.0.0.1", 0))
@@ -240,7 +278,7 @@ class UpstreamFetchTests(TestCase):
         while True:
             try:
                 connection, _ = server.accept()
-            except TimeoutError:
+            except socket.timeout:
                 break
             with connection:
                 connection.settimeout(2.0)
