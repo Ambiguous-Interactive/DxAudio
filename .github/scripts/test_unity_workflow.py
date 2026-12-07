@@ -21,7 +21,7 @@ FLOOR_STEP = "Run EditMode tests with and without the optional integration"
 FLOOR = "2021.3.45f1"
 MODERN = "6000.5.2f1"
 ARCHIVE_STEP = "Verify standalone player scripts with and without the optional integration"
-IL2CPP_STEP = "Build the IL2CPP player"
+IL2CPP_STEP = "Run the allocation tests in an IL2CPP player"
 CAPTURE_STEPS = {
     "Checkout graph capture baseline",
     "Capture graph canvas with batch graphics",
@@ -173,7 +173,7 @@ class ConcurrentStepTests(unittest.TestCase):
                     self.assertTrue(
                         any(
                             flag in line
-                            for flag in ("--archive-smoke", "--integration-player-smoke", "--unity-import-archive", "--graph-canvas-capture", "--il2cpp-build")
+                            for flag in ("--archive-smoke", "--integration-player-smoke", "--unity-import-archive", "--graph-canvas-capture", "--il2cpp-allocations")
                         ),
                         line,
                     )
@@ -222,20 +222,20 @@ class OtherLaneTests(unittest.TestCase):
                 }
                 self.assertEqual(expected, run_script(step["run"], **results))
 
-    def test_the_il2cpp_player_builds_only_on_a_manual_dispatch(self):
+    def test_the_il2cpp_allocation_lane_runs_nightly_and_on_a_dispatch(self):
         dispatch = yaml.load(WORKFLOW.read_text(encoding="utf-8"), Loader=yaml.BaseLoader)["on"]["workflow_dispatch"]
         self.assertEqual({"type": "boolean", "default": "false"}, {key: dispatch["inputs"]["il2cpp_player"][key] for key in ("type", "default")})
         steps = self.jobs["unity-tests"]["steps"]
         names = [step["name"] for step in steps]
         step = steps[names.index(IL2CPP_STEP)]
-        # Only an explicit request builds it, so no pull request, push or nightly run pays its licensed time.
-        self.assertEqual("${{ inputs.il2cpp_player }}", step["if"])
-        self.assertEqual("uv run --no-project scripts/unity/unity_validation.py run --il2cpp-build --label il2cpp", step["run"])
+        # The nightly run and an explicit request pay its licensed time; a pull request or a push does not (#259).
+        self.assertEqual("${{ github.event_name == 'schedule' || inputs.il2cpp_player }}", step["if"])
+        self.assertEqual("uv run --no-project scripts/unity/unity_validation.py run --il2cpp-allocations --label il2cpp", step["run"])
         self.assertLess(names.index("Require acquired Unity lock"), names.index(IL2CPP_STEP))
         self.assertLess(names.index(IL2CPP_STEP), names.index("Return Unity license"))
         self.assertEqual(MODERN, step["env"]["UNITY_VERSION"])
-        # The command stops the editor and prints its errors before the step limit ends the job.
-        needed = unity_validation.IL2CPP_BUILD.seconds + 2 * unity_validation.STOP_SECONDS + 30
+        # The command stops the editor and then the player, and prints their errors, before the step limit ends the job.
+        needed = unity_validation.IL2CPP_BUILD.seconds + unity_validation.ALLOCATION_RUN_SECONDS + 4 * unity_validation.STOP_SECONDS + 60
         self.assertGreaterEqual(int(step["timeout-minutes"]) * 60, needed)
 
     def test_the_webgl_lane_drives_the_build_of_the_licensed_job(self):

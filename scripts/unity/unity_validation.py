@@ -17,8 +17,9 @@ each in its own project, and prints each run's output in its own group. With
 ``--webgl-build`` it also builds the WebGL player alongside them; a failed
 build fails only its step output, not the command. It writes each run's
 outcome to the step outputs. The ``activate`` command runs only that
-activation. ``run --il2cpp-build`` builds a Windows x64 IL2CPP development
-player and reports its build time.
+activation. ``run --il2cpp-allocations`` builds the allocation tests into a
+Windows x64 IL2CPP development player, runs it headless, and requires every
+case and positive control to pass (#272).
 
 The ``tail`` command prints a redacted log tail and the failed NUnit cases
 for a run. It is safe to call from a ``failure()`` step, which a regular
@@ -32,7 +33,7 @@ Examples::
     uv run --no-project scripts/unity/unity_validation.py run
     uv run --no-project scripts/unity/unity_validation.py concurrent --dxmessaging-version 3.3.0
     uv run --no-project scripts/unity/unity_validation.py run --archive-smoke
-    uv run --no-project scripts/unity/unity_validation.py run --il2cpp-build --label il2cpp
+    uv run --no-project scripts/unity/unity_validation.py run --il2cpp-allocations --label il2cpp
     uv run --no-project scripts/unity/unity_validation.py run --graph-canvas-capture
     uv run --no-project scripts/unity/unity_validation.py tail
 """
@@ -156,11 +157,10 @@ class ValidationFailure(Exception):
 
 @dataclass(frozen=True)
 class PlayerBuild:
-    """One smoke player build: its name, Unity target, entry point, file prefix and editor time limit."""
+    """One player build: its name, Unity target, file prefix and editor time limit."""
 
     kind: str
     target: str
-    method: str
     prefix: str
     seconds: float
 
@@ -173,10 +173,37 @@ class PlayerBuild:
         return f"{self.prefix}-build"
 
 
-WEBGL_BUILD = PlayerBuild("WebGL", "WebGL", "WebGl", "webgl", 3600.0)
-# The IL2CPP editor gets 1200 s from launch to exit, activation retries included.
-IL2CPP_BUILD = PlayerBuild("IL2CPP", "Win64", "Il2Cpp", "il2cpp", 1200.0)
+WEBGL_BUILD = PlayerBuild("WebGL", "WebGL", "webgl", 3600.0)
+# The IL2CPP editor gets 900 s from launch to exit, activation retries included; A5's smoke build took 36 s.
+IL2CPP_BUILD = PlayerBuild("IL2CPP", "Win64", "il2cpp", 900.0)
 IL2CPP_TIME_PATTERN = re.compile(r"DxAudio IL2CPP build took [0-9]+(?:\.[0-9]+)? s\.")
+# The IL2CPP allocation lane (#272): the player that AllocationPlayerBuild.cs writes, and the limit on its run.
+# EditMode spends 173 s in AllocationTests, 161 s of it in the listener peak-tap cases (#259).
+ALLOCATION_PLAYER = "DxAudioAllocations.exe"
+ALLOCATION_RUN_SECONDS = 600.0
+# The test sources the allocation player holds, relative to Tests/Editor. None may use the editor assembly;
+# staging removes every other test source. Each file holds one type of its own name, and each "Tests" type is a
+# fixture that must pass at least one case, so a source that drops out of the build fails the lane.
+ALLOCATION_SUITE = (
+    "Core/AllocationCounter.cs",
+    "Core/StructKeyAllocationTests.cs",
+    "Core/Dsp/DspWarmCacheTests.cs",
+    "Core/Dsp/DspClockPatternLoopTests.cs",
+    "Core/Dsp/DspLiveVoiceCoreTests.cs",
+    "Unity/AllocationTests.cs",
+    "Unity/MadeObjects.cs",
+)
+ALLOCATION_FIXTURES = tuple(
+    Path(source).stem for source in ALLOCATION_SUITE if Path(source).stem.endswith("Tests")
+)
+# Cases that must count an allocation: a counter that reads 0 in the player fails them, and so the lane.
+POSITIVE_CONTROLS = (
+    "The counter sees one allocation in a one-call window",
+    "The counter sees allocations in a many-call window",
+    "TheProfilerSeesASingleTransientAllocation",
+)
+# The player's test assembly keeps its name, which the runtime's InternalsVisibleTo names, and only player references.
+ALLOCATION_TEST_REFERENCES = ("UnityEngine.TestRunner", "WallstopStudios.DxAudio")
 
 
 @dataclass
@@ -294,15 +321,17 @@ def parse_nunit_result(path: Path) -> ET.Element:
     return parse_nunit_result_from_text(path.read_text(encoding="utf-8", errors="replace"))
 
 
-def assert_passing_nunit_result(root: ET.Element) -> int:
-    """Validate that one NUnit test-run accounts for every case and passed."""
-    if root.tag != "test-run" or root.get("result") != "Passed":
-        raise ValidationFailure("Unity did not report a passing EditMode run.")
+def assert_passing_nunit_result(
+    root: ET.Element, tag: str = "test-run", lane: str = "EditMode"
+) -> int:
+    """Validate that one NUnit result element accounts for every case and passed."""
+    if root.tag != tag or root.get("result") != "Passed":
+        raise ValidationFailure(f"Unity did not report a passing {lane} run.")
     counts: dict[str, int] = {}
     for name in ("total", "passed", "failed", "inconclusive", "skipped"):
         value = root.get(name, "")
         if COUNT_PATTERN.fullmatch(value) is None:
-            raise ValidationFailure(f"Unity EditMode result has an invalid {name} count.")
+            raise ValidationFailure(f"Unity {lane} result has an invalid {name} count.")
         counts[name] = int(value)
     cases = root.findall(".//test-case")
     passed_cases = [case for case in cases if case.get("result") == "Passed"]
@@ -317,7 +346,7 @@ def assert_passing_nunit_result(root: ET.Element) -> int:
         or len(skipped_cases) != counts["skipped"]
     ):
         raise ValidationFailure(
-            "Unity EditMode result does not account for each test in the passing run."
+            f"Unity {lane} result does not account for each test in the passing run."
         )
     return counts["passed"]
 
@@ -867,14 +896,8 @@ def _run_smoke(
     return [], "", 0.0
 
 
-def _stage_player_build(
-    build: PlayerBuild,
-    package_root: Path,
-    project_path: Path,
-    assets_path: Path,
-    manifest: dict[str, object],
-) -> list[str]:
-    """Stage the package and the smoke scripts for one player build, and return its Unity arguments."""
+def _stage_package(package_root: Path, project_path: Path, manifest: dict[str, object]) -> None:
+    """Stage the package beside the project and point the manifest at it."""
     prepare_script = Path(__file__).resolve().parents[2] / "scripts/unity/prepare-package.py"
     prepare_args = [
         sys.executable,
@@ -901,21 +924,132 @@ def _stage_player_build(
     if not isinstance(dependencies, dict):
         raise ValidationFailure("The package manifest has no dependency table.")
     dependencies["com.wallstop-studios.dxaudio"] = "file:../DxAudio"
-    sources = (
-        (package_root / ".net-tests/UnityValidation/SmokePlayerBuild.cs", assets_path / "Editor"),
-        (package_root / ".net-tests/UnityValidation/WebGlSmokePlayer.cs", assets_path),
-    )
-    for source, destination in sources:
+
+
+def _copy_sources(package_root: Path, sources: Sequence[tuple[str, Path]], kind: str) -> None:
+    """Copy validation sources from .net-tests/UnityValidation into the disposable project."""
+    for name, destination in sources:
+        source = package_root / ".net-tests/UnityValidation" / name
         if not source.is_file():
-            raise ValidationFailure(f"The {build.kind} smoke script is missing: {source.name}")
+            raise ValidationFailure(f"The {kind} script is missing: {name}")
         destination.mkdir(parents=True, exist_ok=True)
-        (destination / source.name).write_bytes(source.read_bytes())
+        (destination / name).write_bytes(source.read_bytes())
+
+
+def _stage_player_build(
+    build: PlayerBuild,
+    package_root: Path,
+    project_path: Path,
+    assets_path: Path,
+    manifest: dict[str, object],
+) -> list[str]:
+    """Stage the package and the WebGL smoke scripts, and return the build's Unity arguments."""
+    _stage_package(package_root, project_path, manifest)
+    editor = assets_path / "Editor"
+    _copy_sources(
+        package_root,
+        (
+            ("SmokePlayerBuild.cs", editor),
+            ("PlayerBuildErrors.cs", editor),
+            ("WebGlSmokePlayer.cs", assets_path),
+        ),
+        f"{build.kind} smoke",
+    )
     return [
         "-buildTarget",
         build.target,
         "-quit",
         "-executeMethod",
-        f"WallstopStudios.DxAudio.Validation.SmokePlayerBuild.{build.method}",
+        "WallstopStudios.DxAudio.Validation.SmokePlayerBuild.WebGl",
+    ]
+
+
+def _assembly_definition(
+    name: str, references: Sequence[str], platforms: Sequence[str]
+) -> dict[str, object]:
+    """A test-only assembly definition that compiles against NUnit."""
+    return {
+        "name": name,
+        "references": list(references),
+        "includePlatforms": list(platforms),
+        "excludePlatforms": [],
+        "allowUnsafeCode": False,
+        "overrideReferences": True,
+        "precompiledReferences": ["nunit.framework.dll"],
+        "autoReferenced": False,
+        "defineConstraints": ["UNITY_INCLUDE_TESTS"],
+        "versionDefines": [],
+        "noEngineReferences": False,
+    }
+
+
+def _stage_allocation_player(
+    package_root: Path,
+    project_path: Path,
+    assets_path: Path,
+    artifacts_path: Path,
+    manifest: dict[str, object],
+) -> list[str]:
+    """Stage the allocation suite as a player test assembly, and return the editor's arguments."""
+    _stage_package(package_root, project_path, manifest)
+    tests = project_path / "DxAudio/Tests/Editor"
+    for source in sorted(tests.rglob("*.cs")):
+        if source.relative_to(tests).as_posix() not in ALLOCATION_SUITE:
+            source.unlink()
+            source.with_name(source.name + ".meta").unlink(missing_ok=True)
+    missing = [name for name in ALLOCATION_SUITE if not (tests / name).is_file()]
+    if missing:
+        raise ValidationFailure(f"The allocation suite is missing: {', '.join(missing)}")
+    definition_path = tests / "WallstopStudios.DxAudio.Tests.Editor.asmdef"
+    definition = cast(
+        "dict[str, object]", json.loads(definition_path.read_text(encoding="utf-8-sig"))
+    )
+    # A player holds only assemblies for every platform, and no player has an editor assembly.
+    definition["includePlatforms"] = []
+    definition["references"] = list(ALLOCATION_TEST_REFERENCES)
+    _write_json(definition_path, definition)
+    rig = assets_path / "DxAudioAllocations"
+    _copy_sources(
+        package_root,
+        (
+            ("AllocationPlayerBuild.cs", rig / "Editor"),
+            ("PlayerBuildErrors.cs", rig / "Editor"),
+            ("AllocationPlayerResults.cs", rig / "Player"),
+        ),
+        "IL2CPP allocation",
+    )
+    rig_name = "WallstopStudios.DxAudio.Validation.Allocations"
+    _write_json(
+        rig / "Editor" / f"{rig_name}.Editor.asmdef",
+        _assembly_definition(
+            f"{rig_name}.Editor", ("UnityEngine.TestRunner", "UnityEditor.TestRunner"), ("Editor",)
+        ),
+    )
+    _write_json(
+        rig / "Player" / f"{rig_name}.asmdef",
+        _assembly_definition(rig_name, ("UnityEngine.TestRunner",), ()),
+    )
+    # Code stripping must keep the result callback, which only an assembly attribute names, and the tests.
+    (rig / "link.xml").write_text(
+        "<linker>\n"
+        f'  <assembly fullname="{rig_name}" preserve="all" />\n'
+        '  <assembly fullname="WallstopStudios.DxAudio.Tests.Editor" preserve="all" />\n'
+        "</linker>\n",
+        encoding="utf-8",
+    )
+    dependencies = cast("dict[str, str]", manifest["dependencies"])
+    dependencies["com.unity.test-framework"] = "1.4.6"
+    manifest["testables"] = ["com.wallstop-studios.dxaudio"]
+    settings = artifacts_path / "il2cpp-test-settings.json"
+    _write_json(settings, {"scriptingBackend": "IL2CPP"})
+    return [
+        "-buildTarget",
+        IL2CPP_BUILD.target,
+        "-runTests",
+        "-testPlatform",
+        "StandaloneWindows64",
+        "-testSettingsFile",
+        str(settings),
     ]
 
 
@@ -943,6 +1077,91 @@ def _validate_il2cpp_build(build_path: Path, log_path: Path, editor_seconds: flo
     files = [path for path in build_path.rglob("*") if path.is_file()]
     total_bytes = sum(path.stat().st_size for path in files)
     print(f"IL2CPP build inventory: {len(files)} file(s), {total_bytes} byte(s).", flush=True)
+
+
+def write_failed_cases(root: ET.Element) -> int:
+    """Print each failed NUnit case with its message on one redacted line, and return the count."""
+    failed = 0
+    for case in root.iter("test-case"):
+        if case.get("result") not in ("Failed", "Error"):
+            continue
+        failed += 1
+        message = ""
+        failure = case.find("failure/message")
+        if failure is not None:
+            message = WHITESPACE_PATTERN.sub(" ", safe_report("".join(failure.itertext()))).strip()
+        name = WHITESPACE_PATTERN.sub(" ", safe_report(case.get("fullname", ""))).strip()
+        print(f"  | {name}: {message}", flush=True)
+    return failed
+
+
+def check_allocation_result(root: ET.Element) -> int:
+    """Require a passing allocation suite in which every fixture and positive control ran."""
+    if root.tag == "test-suite" and root.get("result") != "Passed":
+        print("IL2CPP allocation failures:", flush=True)
+        failed = write_failed_cases(root)
+        raise ValidationFailure(f"The IL2CPP allocation player failed {failed} case(s).")
+    passed = assert_passing_nunit_result(root, "test-suite", "IL2CPP allocation")
+    for fixture in ALLOCATION_FIXTURES:
+        if not any(
+            suite.get("type") == "TestFixture"
+            and suite.get("name") == fixture
+            and any(case.get("result") == "Passed" for case in suite.iter("test-case"))
+            for suite in root.iter("test-suite")
+        ):
+            raise ValidationFailure(f"The IL2CPP allocation player ran no {fixture} case.")
+    for control in POSITIVE_CONTROLS:
+        if not any(
+            case.get("name") == control and case.get("result") == "Passed"
+            for case in root.iter("test-case")
+        ):
+            raise ValidationFailure(
+                f"The IL2CPP allocation player did not pass its positive control: {control}"
+            )
+    print(
+        f"IL2CPP allocation suite: {passed} case(s) passed in {len(ALLOCATION_FIXTURES)} "
+        f"fixture(s), with {len(POSITIVE_CONTROLS)} positive control(s).",
+        flush=True,
+    )
+    return passed
+
+
+def _run_allocation_player(build_path: Path, artifacts_path: Path) -> None:
+    """Run the IL2CPP allocation player headless and judge the result it writes."""
+    results_path = artifacts_path / "il2cpp-results.xml"
+    log_path = artifacts_path / "il2cpp-player.log"
+    environment = dict(os.environ)
+    environment["DXAUDIO_PLAYER_RESULTS"] = str(results_path)
+    command = [
+        str(build_path / ALLOCATION_PLAYER),
+        "-batchmode",
+        "-nographics",
+        "-logFile",
+        str(log_path),
+    ]
+    started = time.monotonic()
+    observation = invoke_unity(
+        command,
+        environment,
+        log_path,
+        artifacts_path / "il2cpp-player-observation.json",
+        ALLOCATION_RUN_SECONDS,
+        0,
+        0,
+        False,
+    )
+    print(f"IL2CPP allocation player time: {time.monotonic() - started:.0f} s.", flush=True)
+    if observation.origin == "wall-timeout":
+        write_redacted_tail(log_path)
+        raise ValidationFailure(
+            f"The IL2CPP allocation player did not exit within {ALLOCATION_RUN_SECONDS:.0f} seconds."
+        )
+    if not results_path.is_file():
+        write_redacted_tail(log_path)
+        raise ValidationFailure(
+            f"The IL2CPP allocation player wrote no result (exit code {observation.exit_code})."
+        )
+    check_allocation_result(parse_nunit_result(results_path))
 
 
 def _validate_capture_png(path: Path, dimensions: tuple[object, object]) -> None:
@@ -1069,9 +1288,11 @@ def run(options: argparse.Namespace) -> int:
     if artifacts_path.exists():
         shutil.rmtree(artifacts_path)
     artifacts_path.mkdir(parents=True)
-    if options.webgl_build and options.il2cpp_build:
-        raise ValidationFailure("Pass one player build: --webgl-build or --il2cpp-build.")
-    build = WEBGL_BUILD if options.webgl_build else IL2CPP_BUILD if options.il2cpp_build else None
+    if options.webgl_build and options.il2cpp_allocations:
+        raise ValidationFailure("Pass one player build: --webgl-build or --il2cpp-allocations.")
+    build = (
+        WEBGL_BUILD if options.webgl_build else IL2CPP_BUILD if options.il2cpp_allocations else None
+    )
     capture_mode = bool(options.graph_canvas_capture)
     log_name = (
         "graph-canvas.log" if capture_mode else f"{build.prefix}.log" if build else "editmode.log"
@@ -1104,8 +1325,8 @@ def run(options: argparse.Namespace) -> int:
         raise ValidationFailure("Unity Helpers validation requires EditMode.")
     if build and (player_smoke or import_smoke or options.dxmessaging_version):
         raise ValidationFailure(
-            f"The {build.kind} build runs on its own: pass --{build.prefix}-build without the archive, "
-            "import, or DxMessaging modes."
+            f"The {build.kind} build runs on its own, without the archive, import, or DxMessaging "
+            "modes."
         )
     build_args: list[str] = []
     smoke_args: list[str] = []
@@ -1116,7 +1337,13 @@ def run(options: argparse.Namespace) -> int:
             options, package_root, assets_path, packages_path, manifest
         )
     elif build:
-        build_args = _stage_player_build(build, package_root, project_path, assets_path, manifest)
+        build_args = (
+            _stage_player_build(build, package_root, project_path, assets_path, manifest)
+            if build is WEBGL_BUILD
+            else _stage_allocation_player(
+                package_root, project_path, assets_path, artifacts_path, manifest
+            )
+        )
         receipt = build.receipt
     else:
         staged_package = project_path / "DxAudio"
@@ -1293,6 +1520,7 @@ def run(options: argparse.Namespace) -> int:
             _validate_webgl_build(artifacts_path / build.folder)
         else:
             _validate_il2cpp_build(artifacts_path / build.folder, log_path, editor_seconds)
+            _run_allocation_player(artifacts_path / build.folder, artifacts_path)
         return 0
     if capture_mode:
         _check_receipt(log_path, receipt, False, "graph canvas capture")
@@ -1588,19 +1816,7 @@ def tail(options: argparse.Namespace) -> int:
     print(f"Unity {lane} failures:", flush=True)
     try:
         root = parse_nunit_result(results_path)
-        failed = 0
-        for case in root.findall(".//test-case"):
-            if case.get("result") not in ("Failed", "Error"):
-                continue
-            failed += 1
-            message = ""
-            failure = case.find("failure/message")
-            if failure is not None:
-                message = WHITESPACE_PATTERN.sub(
-                    " ", safe_report("".join(failure.itertext()))
-                ).strip()
-            name = WHITESPACE_PATTERN.sub(" ", safe_report(case.get("fullname", ""))).strip()
-            print(f"  | {name}: {message}", flush=True)
+        failed = write_failed_cases(root)
         print(f"  {failed} failed case(s).", flush=True)
         write_nunit_timings(root)
     except (ValidationFailure, ET.ParseError) as error:
@@ -1657,7 +1873,7 @@ def build_parser() -> argparse.ArgumentParser:
     run_parser.add_argument("--integration-player-smoke", action="store_true")
     run_parser.add_argument("--unity-import-archive", default="")
     run_parser.add_argument("--webgl-build", action="store_true")
-    run_parser.add_argument("--il2cpp-build", action="store_true")
+    run_parser.add_argument("--il2cpp-allocations", action="store_true")
     run_parser.add_argument(
         "--activated",
         action="store_true",

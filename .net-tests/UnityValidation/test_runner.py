@@ -13,6 +13,8 @@ import unittest
 
 
 ROOT = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(ROOT / "scripts" / "unity"))
+import unity_validation  # noqa: E402 - the validator's folder is on the path only from here.
 VERSION = "2021.3.45f1"
 FAKE_EDITOR = r"""import json
 import os
@@ -122,6 +124,31 @@ if control == "timeout":
         stream.write("Started descendant\n")
     time.sleep(20)
     raise SystemExit(0)
+if "-runTests" in args and "-testPlatform" in args and value("-testPlatform") == "StandaloneWindows64":
+    # The IL2CPP allocation lane: the test framework builds the player, and the build modifier's cleanup exits.
+    settings = json.loads(Path(value("-testSettingsFile")).read_text(encoding="utf-8"))
+    if "-quit" in args or "-executeMethod" in args or value("-buildTarget") != "Win64" or settings != {"scriptingBackend": "IL2CPP"}:
+        raise SystemExit(2)
+    if control == "il2cpp-build-error":
+        # The error comes long before the end of the log, as it does after Unity's shutdown output.
+        with log.open("a", encoding="utf-8") as stream:
+            stream.write("DxAudio IL2CPP build error: Currently selected scripting backend (IL2CPP) is not installed.\n")
+            stream.write("shutdown noise\n" * 50)
+        raise SystemExit(1)
+    if control != "il2cpp-missing-receipt":
+        build = Path(os.environ["DXAUDIO_PLAYER_OUTPUT"])
+        (build / "DxAudioAllocations_Data").mkdir(parents=True, exist_ok=True)
+        player = build / "DxAudioAllocations.exe"
+        player.write_text(f"#!{sys.executable}\n" + Path(__file__).with_name("fake-player.py").read_text(encoding="utf-8"), encoding="utf-8")
+        player.chmod(0o755)
+        if control == "il2cpp-mono-output":
+            (build / "MonoBleedingEdge").mkdir()
+        else:
+            (build / "GameAssembly.dll").write_bytes(b"il2cpp")
+        with log.open("a", encoding="utf-8") as stream:
+            stream.write("DxAudio IL2CPP build took 12.5 s.\n")
+            stream.write("DxAudio IL2CPP build validation passed.\n")
+    raise SystemExit(0)
 if "-runTests" in args:
     if "-quit" in args or "-executeMethod" in args:
         raise SystemExit(2)
@@ -217,25 +244,6 @@ elif "-buildTarget" in args:
         raise SystemExit(1)
     method = value("-executeMethod")
     output = os.environ.get("DXAUDIO_PLAYER_OUTPUT", "")
-    if method.endswith(".SmokePlayerBuild.Il2Cpp") and value("-buildTarget") == "Win64":
-        if control == "il2cpp-build-error":
-            # The error comes long before the end of the log, as it does after Unity's shutdown output.
-            with log.open("a", encoding="utf-8") as stream:
-                stream.write("DxAudio IL2CPP build error: Currently selected scripting backend (IL2CPP) is not installed.\n")
-                stream.write("shutdown noise\n" * 50)
-            raise SystemExit(1)
-        if control != "il2cpp-missing-receipt":
-            build = Path(output)
-            (build / "DxAudioSmoke_Data").mkdir(parents=True, exist_ok=True)
-            (build / "DxAudioSmoke.exe").write_bytes(b"exe")
-            if control == "il2cpp-mono-output":
-                (build / "MonoBleedingEdge").mkdir()
-            else:
-                (build / "GameAssembly.dll").write_bytes(b"il2cpp")
-            with log.open("a", encoding="utf-8") as stream:
-                stream.write("DxAudio IL2CPP build took 12.5 s.\n")
-                stream.write("DxAudio IL2CPP build validation passed.\n")
-        raise SystemExit(0)
     if not method.endswith(".SmokePlayerBuild.WebGl") or value("-buildTarget") != "WebGL":
         raise SystemExit(2)
     if control != "webgl-missing-receipt":
@@ -263,6 +271,65 @@ elif control != "missing-receipt":
         else:
             stream.write("DxAudio archive and player script validation passed.\n")
 raise SystemExit(0)
+"""
+
+# The IL2CPP allocation player: it runs the suite and writes the NUnit result the way AllocationPlayerResults.cs does.
+FAKE_PLAYER = r"""import os
+import sys
+from pathlib import Path
+
+args = sys.argv[1:]
+control = os.environ.get("CONTROL", "")
+if args[:2] != ["-batchmode", "-nographics"] or "-logFile" not in args:
+    raise SystemExit(2)
+Path(args[args.index("-logFile") + 1]).write_text("Fake IL2CPP player\n" + "player noise\n" * 5, encoding="utf-8")
+if control == "il2cpp-no-result":
+    raise SystemExit(0)
+fixtures = {
+    "StructKeyAllocationTests": [
+        "The counter sees one allocation in a one-call window",
+        "The counter sees allocations in a many-call window",
+        "A struct key does not allocate in SfxThrottle.IsReady on a double clock",
+    ],
+    "DspWarmCacheTests": ["StructKeyCacheHitsStayAllocationFreeAndReuseFreedSlots"],
+    "DspClockPatternLoopTests": ["WarmedDrumPatternGraphProcessesWithoutAllocations"],
+    "DspLiveVoiceCoreTests": ["WarmedLiveAudioPathAllocatesZeroBytesAcrossPumpControlAndCallback"],
+    "AllocationTests": ["PlayingByKeyDoesNotAllocate", "TheProfilerSeesASingleTransientAllocation"],
+}
+if control == "il2cpp-missing-fixture":
+    del fixtures["DspWarmCacheTests"]
+if control == "il2cpp-missing-control":
+    fixtures["AllocationTests"].remove("TheProfilerSeesASingleTransientAllocation")
+failing, message = {
+    "il2cpp-counter-zero": ("The counter sees one allocation in a one-call window", "a counter that misses this allocation would pass every test here Expected: greater than 0 But was: 0"),
+    "il2cpp-planted": ("A struct key does not allocate in SfxThrottle.IsReady on a double clock", "SfxThrottle.IsReady, double clock (1,000 calls) allocated 1000 GC.Alloc samples."),
+}.get(control, ("", ""))
+
+
+def suite(kind, name, children, passed, failed):
+    result = "Failed" if failed else "Passed"
+    counts = f'total="{passed + failed}" passed="{passed}" failed="{failed}" inconclusive="0" skipped="0"'
+    return f'<test-suite type="{kind}" name="{name}" result="{result}" {counts}>{"".join(children)}</test-suite>'
+
+
+fixture_parts = []
+all_passed = all_failed = 0
+for fixture, cases in fixtures.items():
+    parts = []
+    passed = failed = 0
+    for case in cases:
+        fullname = f"WallstopStudios.DxAudio.Tests.Editor.{fixture}.{case}"
+        if case == failing:
+            failed += 1
+            parts.append(f'<test-case name="{case}" fullname="{fullname}" result="Failed"><failure><message><![CDATA[{message}]]></message></failure></test-case>')
+        else:
+            passed += 1
+            parts.append(f'<test-case name="{case}" fullname="{fullname}" result="Passed" />')
+    fixture_parts.append(suite("TestFixture", fixture, parts, passed, failed))
+    all_passed += passed
+    all_failed += failed
+assembly = suite("Assembly", "WallstopStudios.DxAudio.Tests.Editor.dll", fixture_parts, all_passed, all_failed)
+Path(os.environ["DXAUDIO_PLAYER_RESULTS"]).write_text(suite("TestSuite", "DxAudioAllocations", [assembly], all_passed, all_failed), encoding="utf-8")
 """
 
 FAKE_FETCH = '''
@@ -313,6 +380,9 @@ class UnityRunnerTests(unittest.TestCase):
             "UnityValidation/AnalyzerActivation.cs",
             "UnityValidation/SmokePlayerBuild.cs",
             "UnityValidation/WebGlSmokePlayer.cs",
+            "UnityValidation/PlayerBuildErrors.cs",
+            "UnityValidation/AllocationPlayerBuild.cs",
+            "UnityValidation/AllocationPlayerResults.cs",
         ):
             shutil.copy2(ROOT / ".net-tests" / path, self.fixture / ".net-tests" / path)
         (self.fixture / ".github/scripts").mkdir(parents=True)
@@ -321,6 +391,7 @@ class UnityRunnerTests(unittest.TestCase):
         shutil.copytree(ROOT / "Documentation~", self.fixture / "Documentation~")
         self.editor = self.root / "fake-editor.py"
         self.editor.write_text(FAKE_EDITOR, encoding="utf-8")
+        (self.root / "fake-player.py").write_text(FAKE_PLAYER, encoding="utf-8")
         self.archive = self.root / "archive.tgz"
         self.archive.touch()
 
@@ -570,6 +641,7 @@ class UnityRunnerTests(unittest.TestCase):
         self.assertEqual(status, 0, log)
         project = self.root / f"dxaudio-unity-{VERSION}-control"
         self.assertTrue((project / "Assets/Editor/SmokePlayerBuild.cs").is_file())
+        self.assertTrue((project / "Assets/Editor/PlayerBuildErrors.cs").is_file())
         self.assertTrue((project / "Assets/WebGlSmokePlayer.cs").is_file())
         manifest = json.loads((project / "Packages/manifest.json").read_text(encoding="utf-8-sig"))
         self.assertNotIn("testables", manifest)
@@ -607,42 +679,86 @@ class UnityRunnerTests(unittest.TestCase):
                 self.assertNotEqual(status, 0, log)
                 self.assertIn(expected, log)
 
-    def test_il2cpp_build_requires_receipt_and_game_assembly(self):
-        status, log = self.run_validation("--il2cpp-build")
+    def stage_allocation_suite(self):
+        # The real suite sources and test assembly definition, plus sources that the player must not hold.
+        tests = self.fixture / "Tests/Editor"
+        shutil.copy2(ROOT / "Tests/Editor/WallstopStudios.DxAudio.Tests.Editor.asmdef", tests)
+        for name in (*unity_validation.ALLOCATION_SUITE, "Unity/EditorAllocationTests.cs", "Integrations/DxMessaging/SfxPlayerMessagingTests.cs"):
+            (tests / name).parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(ROOT / "Tests/Editor" / name, tests / name)
+
+    @unittest.skipIf(os.name == "nt", "The fake IL2CPP player is a script that runs through its shebang line.")
+    def test_il2cpp_allocations_build_the_suite_into_a_player_and_judge_its_result(self):
+        self.stage_allocation_suite()
+        status, log = self.run_validation("--il2cpp-allocations")
         self.assertEqual(status, 0, log)
         project = self.root / f"dxaudio-unity-{VERSION}-control"
-        self.assertTrue((project / "Assets/Editor/SmokePlayerBuild.cs").is_file())
-        self.assertTrue((project / "Assets/WebGlSmokePlayer.cs").is_file())
+        rig = project / "Assets/DxAudioAllocations"
+        for path in ("Editor/AllocationPlayerBuild.cs", "Editor/PlayerBuildErrors.cs", "Player/AllocationPlayerResults.cs", "link.xml"):
+            self.assertTrue((rig / path).is_file(), path)
+        name = "WallstopStudios.DxAudio.Validation.Allocations"
+        editor = json.loads((rig / f"Editor/{name}.Editor.asmdef").read_text(encoding="utf-8"))
+        player = json.loads((rig / f"Player/{name}.asmdef").read_text(encoding="utf-8"))
+        self.assertEqual((["Editor"], ["UnityEngine.TestRunner", "UnityEditor.TestRunner"]), (editor["includePlatforms"], editor["references"]))
+        self.assertEqual(([], ["UnityEngine.TestRunner"]), (player["includePlatforms"], player["references"]))
+        self.assertIn(f'<assembly fullname="{name}" preserve="all" />', (rig / "link.xml").read_text(encoding="utf-8"))
+        # The player holds the suite alone, in a test assembly that keeps its name and drops every editor reference.
+        tests = project / "DxAudio/Tests/Editor"
+        self.assertEqual(sorted(unity_validation.ALLOCATION_SUITE), sorted(path.relative_to(tests).as_posix() for path in tests.rglob("*.cs")))
+        definition = json.loads((tests / "WallstopStudios.DxAudio.Tests.Editor.asmdef").read_text(encoding="utf-8"))
+        self.assertEqual("WallstopStudios.DxAudio.Tests.Editor", definition["name"])
+        self.assertEqual(([], ["UnityEngine.TestRunner", "WallstopStudios.DxAudio"]), (definition["includePlatforms"], definition["references"]))
+        self.assertEqual(["UNITY_INCLUDE_TESTS"], definition["defineConstraints"])
         manifest = json.loads((project / "Packages/manifest.json").read_text(encoding="utf-8-sig"))
-        self.assertNotIn("testables", manifest)
-        self.assertEqual(manifest["dependencies"]["com.wallstop-studios.dxaudio"], "file:../DxAudio")
+        self.assertEqual(["com.wallstop-studios.dxaudio"], manifest["testables"])
+        self.assertEqual("file:../DxAudio", manifest["dependencies"]["com.wallstop-studios.dxaudio"])
         results = self.root / f"dxaudio-results-{VERSION}-control"
-        self.assertTrue((results / "il2cpp-build" / "GameAssembly.dll").is_file())
-        self.assertTrue((results / "il2cpp.log").is_file())
+        for path in ("il2cpp-build/GameAssembly.dll", "il2cpp.log", "il2cpp-player.log", "il2cpp-results.xml"):
+            self.assertTrue((results / path).is_file(), path)
         self.assertFalse((results / "editmode-results.xml").exists())
-        # The build time comes from Unity's build report, and the editor time from the run.
         self.assertIn("DxAudio IL2CPP build took 12.5 s.", log)
         self.assertRegex(log, r"IL2CPP build editor time: [0-9]+ s\.")
-        self.assertIn("IL2CPP build inventory:", log)
+        self.assertRegex(log, r"IL2CPP allocation player time: [0-9]+ s\.")
+        self.assertIn("IL2CPP allocation suite: 8 case(s) passed in 5 fixture(s), with 3 positive control(s).", log)
         for control, expected in (
             ("il2cpp-missing-receipt", "did not emit the expected IL2CPP build validation receipt"),
             ("il2cpp-mono-output", "The IL2CPP build has no GameAssembly.dll"),
             ("il2cpp-build-error", "DxAudio IL2CPP build error: Currently selected scripting backend (IL2CPP) is not installed."),
+            ("il2cpp-no-result", "The IL2CPP allocation player wrote no result (exit code 0)."),
+            ("il2cpp-counter-zero", "StructKeyAllocationTests.The counter sees one allocation in a one-call window: a counter that misses"),
+            ("il2cpp-planted", "SfxThrottle.IsReady, double clock (1,000 calls) allocated 1000 GC.Alloc samples."),
+            ("il2cpp-missing-fixture", "The IL2CPP allocation player ran no DspWarmCacheTests case."),
+            ("il2cpp-missing-control", "did not pass its positive control: TheProfilerSeesASingleTransientAllocation"),
         ):
             with self.subTest(control=control):
-                status, log = self.run_validation("--il2cpp-build", control=control)
+                status, log = self.run_validation("--il2cpp-allocations", control=control)
                 self.assertNotEqual(status, 0, log)
                 self.assertIn(expected, log)
+        for control in ("il2cpp-counter-zero", "il2cpp-planted"):
+            with self.subTest(control=control):
+                status, log = self.run_validation("--il2cpp-allocations", control=control)
+                self.assertIn("The IL2CPP allocation player failed 1 case(s).", log)
         for arguments, expected in (
-            (("--il2cpp-build", "--webgl-build"), "Pass one player build"),
-            (("--il2cpp-build", "--archive-smoke"), "The IL2CPP build runs on its own"),
-            (("--il2cpp-build", "--dxmessaging-version", "3.3.0"), "The IL2CPP build runs on its own"),
-            (("--il2cpp-build", "--with-unity-helpers"), "Unity Helpers validation requires EditMode"),
+            (("--il2cpp-allocations", "--webgl-build"), "Pass one player build"),
+            (("--il2cpp-allocations", "--archive-smoke"), "The IL2CPP build runs on its own"),
+            (("--il2cpp-allocations", "--dxmessaging-version", "3.3.0"), "The IL2CPP build runs on its own"),
+            (("--il2cpp-allocations", "--with-unity-helpers"), "Unity Helpers validation requires EditMode"),
         ):
             with self.subTest(arguments=arguments):
                 status, log = self.run_validation(*arguments, archive=self.archive)
                 self.assertNotEqual(status, 0, log)
                 self.assertIn(expected, log)
+
+    def test_the_allocation_suite_compiles_without_the_editor_assembly(self):
+        # Only a licensed run compiles the player, so the suite's sources are checked here.
+        for name in unity_validation.ALLOCATION_SUITE:
+            text = (ROOT / "Tests/Editor" / name).read_text(encoding="utf-8")
+            for symbol in ("UnityEditor", "DxAudio.Editor", "#if UNITY_EDITOR"):
+                self.assertNotIn(symbol, text, name)
+        self.assertEqual(
+            ("StructKeyAllocationTests", "DspWarmCacheTests", "DspClockPatternLoopTests", "DspLiveVoiceCoreTests", "AllocationTests"),
+            unity_validation.ALLOCATION_FIXTURES,
+        )
 
     def test_archive_is_pristine_and_requires_compilation_receipt(self):
         status, log = self.run_validation("-ArchiveSmoke", archive=self.archive)
