@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import json
 import os
+import shlex
 import sys
 from pathlib import Path
 
@@ -79,12 +80,15 @@ else:
 def install_fake_dotnet(root: Path) -> Path:
     """Write a fake dotnet into its own folder and return that folder."""
     folder = root / "bin"
-    write_fixture_file(root, "fake_dotnet.py", FAKE_DOTNET)
+    fixture = root / "fake_dotnet.py"
+    write_fixture_file(root, fixture.name, FAKE_DOTNET)
     python = find_python()
     if os.name == "nt":
-        write_fixture_file(folder, "dotnet.cmd", f'@"{python}" "{root / "fake_dotnet.py"}" %*\r\n')
+        write_fixture_file(folder, "dotnet.cmd", f'@"{python}" "{fixture}" %*\r\n')
     else:
-        write_fixture_file(folder, "dotnet", f"#!{python}\n" + FAKE_DOTNET)
+        # A `#!` line ends the interpreter at the first space, so a shell launcher quotes both paths.
+        launcher = f'#!/bin/sh\nexec {shlex.quote(python)} {shlex.quote(str(fixture))} "$@"\n'
+        write_fixture_file(folder, "dotnet", launcher)
         (folder / "dotnet").chmod(0o755)
     return folder
 
