@@ -110,6 +110,9 @@ def fetch_retried(upstream: Path, arguments: tuple[str, ...], objects: str = "")
         if pause is None:
             raise ValueError(f"git fetch in {upstream} failed {attempt} times; the last attempt {why}")
         print(f"[unity-helpers-coverage] git fetch attempt {attempt} {why}; trying again in {pause:g} s", file=sys.stderr, flush=True)
+        # A git that stopped with no chance to clean up, as on Windows, leaves its shallow.lock, which would fail every
+        # later attempt. git has stopped, and nothing else uses the clone, so the lock is stale.
+        (upstream / ".git" / "shallow.lock").unlink(missing_ok=True)
         sleep(pause)
 
 
@@ -130,10 +133,10 @@ def fetch_once(command: list[str], objects: str) -> str | None:
 def stop(process: subprocess.Popen[str]) -> None:
     """Stop git and its transport helper, which could otherwise hold the gate's output open.
 
-    git removes its lock files, such as shallow.lock, when it gets SIGTERM; one left behind fails each later attempt.
+    git removes its lock files, such as shallow.lock, when it gets SIGTERM.
     """
     if sys.platform == "win32":
-        # Windows has no such signal, so end the whole process tree. A lock that git leaves fails the next attempts.
+        # Windows has no such signal, so end the whole process tree. git then leaves its lock, which fetch_retried removes.
         subprocess.run(["taskkill", "/F", "/T", "/PID", str(process.pid)], capture_output=True, check=False)
     else:
         # Some systems refuse a signal to a group whose processes have all stopped, which is the result we want.

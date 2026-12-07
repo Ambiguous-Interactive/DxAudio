@@ -4,6 +4,7 @@ import json
 import os
 import re
 import shlex
+import signal
 import socket
 import subprocess
 import sys
@@ -273,10 +274,23 @@ class UpstreamFetchTests(TestCase):
             self.fetch(unreachable())
         self.assertEqual(self.sleep.call_args_list, [mock.call(pause) for pause in source_checks.FETCH_PAUSES])
 
-    @skipIf(sys.platform == "win32", "Windows has no stop that git can handle, so git can leave its shallow.lock")
+    @skipIf(sys.platform == "win32", "No Windows host has run the stalling upload-pack; the forced stop covers Windows")
     def test_a_first_fetch_stopped_inside_its_pack_can_try_again(self) -> None:
-        # git holds its shallow.lock while the pack arrives. A stop that git can handle lets it remove the lock, so the
-        # next attempt can take it; a lock left behind would fail every later attempt at once.
+        # git holds its shallow.lock while the pack arrives. A stop that git can handle lets it remove the lock.
+        self.stall_inside_the_pack_once()
+
+    @skipIf(sys.platform == "win32", "No Windows host has run the stalling upload-pack")
+    def test_a_first_fetch_forced_to_stop_inside_its_pack_can_try_again(self) -> None:
+        def force(process: subprocess.Popen[str]) -> None:
+            # As taskkill /F does on Windows: git has no chance to remove its shallow.lock.
+            os.killpg(process.pid, signal.SIGKILL)
+            process.wait()
+
+        with mock.patch.object(source_checks, "stop", side_effect=force):
+            self.stall_inside_the_pack_once()
+
+    def stall_inside_the_pack_once(self) -> None:
+        """Stall the first fetch inside its pack until its limit, then check that the next attempt works."""
         marker = self.folder / "stalled-once"
         script = self.folder / "stalling_upload_pack.py"
         script.write_text(STALLING_UPLOAD_PACK, encoding="utf-8")

@@ -193,7 +193,8 @@ the time that is left (#247). A list refresh starts with the mirror that worked.
 The upstream coverage step fetches the files that it reads from unity-helpers and the build-lock repository in one
 call for each step. Each call has 3 attempts and a 30 s limit for each attempt. It then reads the unity-helpers clone
 with `GIT_NO_LAZY_FETCH=1`, because a lazy fetch has no retry (#279). A new read needs its path in a prefetch. Without
-one, git 2.44.1 or newer fails the read at once, and an older git fetches the file with no retry.
+one, a git that supports `GIT_NO_LAZY_FETCH` (2.44.1 or newer, and fix releases of older lines, such as 2.43.4) fails
+the read at once. A git without that support fetches the file with no retry.
 
 ### Credentials
 
