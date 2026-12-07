@@ -186,8 +186,13 @@ a flake is a defect with a cause. Follow [When a check fails](./skills/ship-chan
 Install apt packages in CI only through `.github/scripts/install_apt_packages.py`. apt's timeout ends a silent
 connection but not a slow one, and apt does not leave a slow mirror, so a slow Ubuntu mirror once held Core tests until
 the job limit (#242). The script installs cached archives and limits each network step. On a cache miss, curl
-downloads each archive that apt names, moves to the next mirror when a transfer stays slow, and checks the SHA-256. A
-list refresh starts with the mirror that worked.
+downloads each archive that apt names, moves to the next mirror when a transfer stays slow, and checks the SHA-256. When
+every mirror is slow, the first one gets one more try with no speed limit, in the time that is left (#247). A list
+refresh starts with the mirror that worked.
+
+The upstream coverage step fetches the files that it reads from unity-helpers in one call for each step. Each call has 3
+attempts and a 30 s limit for each attempt. It then reads the clone with `GIT_NO_LAZY_FETCH=1`, because a lazy fetch
+has no retry (#279). A new read needs its path in the prefetch, or it fails with `bad object`.
 
 ### Credentials
 

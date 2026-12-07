@@ -22,6 +22,8 @@ from unity_helpers_source_checks import (
     PYYAML_DEPENDENCIES,
     check_pinned_sdk,
     fetch,
+    offline,
+    prefetch,
     run_analyzer_fixtures,
     run_contract_controls,
     run_language_fixtures,
@@ -44,6 +46,10 @@ REGISTRIES = {
     "typecheck": "scripts/typecheck-projects.json",
 }
 DIAGNOSTICS = "Generator~/WallstopStudios.UnityHelpers.Analyzers/UnityHelpersDiagnostics.cs"
+PACKAGE = "package.json"
+WORKFLOWS = ".github/workflows"
+# Every upstream file that the inventory reads.
+INVENTORY_PATHS = (*REGISTRIES.values(), DIAGNOSTICS, PACKAGE, WORKFLOWS)
 CHECK_COMMAND = re.compile(r"^(?:(?:check|lint|test|typecheck|validate|verify)(?::|$)|format:.*:check$|unity:(?:compile|test|validate)(?::|$))")
 JOB = re.compile(r"^  ([a-zA-Z0-9_-]+):\s*(?:#.*)?$")
 STEP = re.compile(r"^      - ([a-zA-Z0-9_-]+):\s*(.*)$")
@@ -135,9 +141,10 @@ def inventory(upstream: Path, revision: str) -> dict:
     digests: dict[str, str] = {}
     invocations: dict[str, set[str]] = {}
     aliases: dict[str, dict[str, str]] = {}
+    prefetch(upstream, revision, INVENTORY_PATHS)
 
     def read(path: str) -> str:
-        contents = subprocess.check_output(["git", "-C", str(upstream), "show", f"{revision}:{path}"])
+        contents = subprocess.check_output(["git", "-C", str(upstream), "show", f"{revision}:{path}"], env=offline())
         digests[path] = hashlib.sha256(contents).hexdigest()
         return contents.decode("utf-8-sig")
 
@@ -148,7 +155,7 @@ def inventory(upstream: Path, revision: str) -> dict:
             if "run" in row:
                 invocations.setdefault(row["run"].strip(), set()).add(f"{kind}/{row['id']}")
     ids["diagnostic"] = sorted(re.findall(r'"(WUH[0-9]{3})"', read(DIAGNOSTICS)))
-    scripts = json.loads(read("package.json"))["scripts"]
+    scripts = json.loads(read(PACKAGE))["scripts"]
     ids["command"] = []
     command_operations = []
     for name in sorted(scripts):
@@ -166,7 +173,7 @@ def inventory(upstream: Path, revision: str) -> dict:
             if not candidates:
                 invocations[invocation] = {f"command/{name}"}
     operations: dict[str, list[str]] = {}
-    paths = git(upstream, "ls-tree", "-r", "--name-only", revision, ".github/workflows").splitlines()
+    paths = git(upstream, "ls-tree", "-r", "--name-only", revision, WORKFLOWS).splitlines()
     for path in paths:
         if Path(path).suffix not in (".yml", ".yaml"):
             continue

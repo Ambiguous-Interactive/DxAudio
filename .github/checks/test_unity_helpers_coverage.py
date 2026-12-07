@@ -1,11 +1,18 @@
 """Negative controls for the pinned coverage audit."""
 
+import json
+import socket
+import subprocess
+from contextlib import contextmanager
 from copy import deepcopy
 from pathlib import Path
 from runpy import run_path
 from tempfile import TemporaryDirectory
-from unittest import TestCase, main
+from time import monotonic
+from unittest import TestCase, main, mock
 
+import unity_helpers_coverage as coverage
+import unity_helpers_source_checks as source_checks
 from unity_helpers_coverage import action_pin_violations, audit, is_support_operation, workflow_command_exists
 
 
@@ -118,6 +125,131 @@ class CoverageTests(TestCase):
         )
         self.assertEqual(policy["spelling_problems"](["DxAudio", "SoundCue"]), [])
         self.assertEqual(policy["spelling_problems"](["DxAudio", "dxaudio"]), ["case-redundant spelling word: dxaudio"])
+
+
+def unreachable() -> str:
+    """A URL whose port refuses every connection."""
+    with socket.socket() as probe:
+        probe.bind(("127.0.0.1", 0))
+        return f"http://127.0.0.1:{probe.getsockname()[1]}/unity-helpers.git"
+
+
+class UpstreamFetchTests(TestCase):
+    """The upstream fetch against a local remote that refuses, one that never answers, and one that goes away (#279)."""
+
+    def setUp(self) -> None:
+        scratch = TemporaryDirectory()
+        self.addCleanup(scratch.cleanup)
+        self.folder = Path(scratch.name)
+        origin = self.folder / "origin"
+        files = {
+            "scripts/a.py": "a\n",
+            "scripts/b.py": "b\n",
+            "docs/c.md": "c\n",
+            **{path: "[]\n" for path in coverage.REGISTRIES.values()},
+            coverage.DIAGNOSTICS: 'Id = "WUH001";\n',
+            coverage.PACKAGE: json.dumps({"scripts": {"lint": "node lint.js"}}) + "\n",
+            f"{coverage.WORKFLOWS}/ci.yml": "jobs:\n  check:\n    steps:\n      - run: npm run lint\n",
+        }
+        for name, text in files.items():
+            (origin / name).parent.mkdir(parents=True, exist_ok=True)
+            (origin / name).write_text(text, encoding="utf-8")
+        git = ["git", "-C", str(origin), "-c", "user.name=DxAudio", "-c", "user.email=ci@example.invalid"]
+        subprocess.run(["git", "init", "--quiet", str(origin)], check=True)
+        subprocess.run([*git, "add", "."], check=True)
+        subprocess.run([*git, "commit", "--quiet", "-m", "origin"], check=True)
+        # The settings that let a blob-less clone fetch a commit, and then single files, by name, as GitHub does.
+        subprocess.run([*git, "config", "uploadpack.allowFilter", "true"], check=True)
+        subprocess.run([*git, "config", "uploadpack.allowAnySHA1InWant", "true"], check=True)
+        self.url = origin.as_uri()
+        self.revision = subprocess.check_output([*git, "rev-parse", "HEAD"], text=True).strip()
+        self.clone = self.folder / "clone"
+        pause = mock.patch.object(source_checks, "sleep")
+        self.sleep = pause.start()
+        self.addCleanup(pause.stop)
+
+    def fetch(self, url: str) -> None:
+        with mock.patch.object(source_checks, "UPSTREAM", url):
+            source_checks.fetch(self.clone, self.revision)
+
+    def point_origin_at(self, url: str) -> None:
+        subprocess.run(["git", "-C", str(self.clone), "remote", "set-url", "origin", url], check=True)
+
+    @contextmanager
+    def cut_after_prefetch(self, module: object):
+        """Make the remote unreachable right after each prefetch, so that what follows must need no network."""
+        real = source_checks.prefetch
+
+        def prefetch_then_cut(*args: object) -> None:
+            real(*args)
+            self.point_origin_at(unreachable())
+
+        with mock.patch.object(module, "prefetch", side_effect=prefetch_then_cut):
+            yield
+
+    def test_staging_needs_the_network_only_for_its_one_fetch(self) -> None:
+        self.fetch(self.url)
+        staged = self.folder / "staged"
+        with self.cut_after_prefetch(source_checks):
+            source_checks.stage_paths(self.clone, self.revision, staged, ("scripts",))
+        self.assertEqual((staged / "scripts/a.py").read_text(encoding="utf-8"), "a\n")
+        self.assertEqual((staged / "scripts/b.py").read_text(encoding="utf-8"), "b\n")
+        # A read of a file that no prefetch asked for fails at once, and does not try the network.
+        missed = subprocess.run(
+            ["git", "-C", str(self.clone), "show", f"{self.revision}:docs/c.md"],
+            capture_output=True, text=True, env=source_checks.offline(),
+        )
+        self.assertNotEqual(missed.returncode, 0)
+        self.assertNotIn("unable to access", missed.stderr)
+        self.sleep.assert_not_called()
+
+    def test_the_inventory_needs_the_network_only_for_its_one_fetch(self) -> None:
+        self.fetch(self.url)
+        with self.cut_after_prefetch(coverage):
+            found = coverage.inventory(self.clone, self.revision)
+        self.assertEqual(set(found["sources"]), {*coverage.REGISTRIES.values(), coverage.DIAGNOSTICS, coverage.PACKAGE, f"{coverage.WORKFLOWS}/ci.yml"})
+        self.assertEqual(found["checks"]["diagnostic"], ["WUH001"])
+        # A second inventory finds every file already in the clone, so it needs no network at all.
+        self.assertEqual(coverage.inventory(self.clone, self.revision), found)
+
+    def test_a_fetch_tries_again_after_a_refused_connection(self) -> None:
+        self.sleep.side_effect = lambda _: self.point_origin_at(self.url)
+        self.fetch(unreachable())
+        self.assertEqual(self.sleep.call_args_list, [mock.call(source_checks.FETCH_PAUSES[0])])
+        staged = self.folder / "staged"
+        source_checks.stage_paths(self.clone, self.revision, staged, ("docs",))
+        self.assertEqual((staged / "docs/c.md").read_text(encoding="utf-8"), "c\n")
+
+    def test_a_remote_that_stays_unreachable_fails_after_three_attempts(self) -> None:
+        with self.assertRaisesRegex(ValueError, "failed 3 times; the last attempt failed with exit code 128"):
+            self.fetch(unreachable())
+        self.assertEqual(self.sleep.call_args_list, [mock.call(pause) for pause in source_checks.FETCH_PAUSES])
+
+    def test_a_remote_that_never_answers_stops_each_attempt_at_its_limit(self) -> None:
+        # The server takes each connection into its queue, and never answers.
+        server = socket.create_server(("127.0.0.1", 0))
+        self.addCleanup(server.close)
+        start = monotonic()
+        with mock.patch.object(source_checks, "FETCH_SECONDS", 1.0):
+            with self.assertRaisesRegex(ValueError, "failed 3 times; the last attempt stopped at its 1 s limit"):
+                self.fetch(f"http://127.0.0.1:{server.getsockname()[1]}/unity-helpers.git")
+        self.assertLess(monotonic() - start, 10.0)
+        # The limit stops git's transport helper too, so each connection that it opened is closed, not left waiting.
+        server.settimeout(1.0)
+        closed = 0
+        while True:
+            try:
+                connection, _ = server.accept()
+            except TimeoutError:
+                break
+            with connection:
+                connection.settimeout(2.0)
+                request = b""
+                while chunk := connection.recv(65536):
+                    request += chunk
+            self.assertIn(b"/unity-helpers.git/info/refs", request)
+            closed += 1
+        self.assertGreaterEqual(closed, 1)
 
 
 if __name__ == "__main__":
