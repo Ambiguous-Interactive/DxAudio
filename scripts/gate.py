@@ -88,8 +88,10 @@ LANES: Tuple[Tuple[str, Tuple[Step, ...]], ...] = (
     (
         "csharp",
         (
-            # A lane runs its steps in order, so a stale SDK on PATH fails here with both versions named before
-            # the restore fails with a CSharpier packaging error (#244).
+            # A stale SDK on PATH fails here with the versions named, before the restore fails with a CSharpier
+            # packaging error that names no SDK (#244). A lane runs its steps in order, so the restore needs no
+            # dependency on it: CSharpier runs on any SDK as new as the pin, and the execution self-tests run the
+            # restore on CI runner images. The analysis builds under global.json, so it waits for the check.
             Step("csharp.sdk", "Pinned .NET SDK", (*_PYTHON_LAUNCHER, "scripts/dotnet_sdk_check.py")),
             Step("csharp.tool-restore", "dotnet tool restore", ("dotnet", "tool", "restore")),
             Step(
@@ -98,7 +100,7 @@ LANES: Tuple[Tuple[str, Tuple[Step, ...]], ...] = (
                 ("dotnet", "tool", "run", "csharpier", "--", "format", "."),
                 ("csharp.tool-restore",),
             ),
-            Step("csharp.analysis", "Locked C# compatibility and tests", (*_PYTHON_LAUNCHER, ".net-tests/run_checks.py"), ("csharp.format",)),
+            Step("csharp.analysis", "Locked C# compatibility and tests", (*_PYTHON_LAUNCHER, ".net-tests/run_checks.py"), ("csharp.sdk", "csharp.format")),
             Step(
                 "csharp.null-assertions",
                 "C# null-assertions lint",
@@ -405,7 +407,7 @@ def scoped_lanes(scope: DiffScope) -> Tuple[Tuple[str, Tuple[Step, ...]], ...]:
                 }
             )
         else:
-            drops.update({"csharp.sdk", "csharp.tool-restore", "csharp.format", *CSHARP_LINT_STEPS})
+            drops.update({"csharp.tool-restore", "csharp.format", *CSHARP_LINT_STEPS})
     if scope.analysis_changed is False or (scope.analysis_changed is None and scope.changed_csharp == ()):
         drops.add("csharp.analysis")
     if scope.markdown_changed is False:
@@ -428,6 +430,10 @@ def scoped_lanes(scope: DiffScope) -> Tuple[Tuple[str, Tuple[Step, ...]], ...]:
         drops.add("docs.links")
     if scope.package_changed is False:
         drops.add("pack.npm-pack")
+
+    if {"csharp.tool-restore", "csharp.analysis"} <= drops:
+        # The SDK check guards only the steps that run dotnet, so it stays while either of them stays.
+        drops.add("csharp.sdk")
 
     if not drops and not rewrites:
         return LANES

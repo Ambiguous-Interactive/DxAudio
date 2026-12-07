@@ -12,6 +12,20 @@ workflows = ["actionlint-py==1.7.12.25", "pyflakes==4.1.0", "shellcheck-py==0.11
 
 [tool.uv]
 package = false
+# actionlint-py has no wheel, and shellcheck-py has none for Linux on Arm, so uv builds them from their sdists. Exact
+# build versions keep a new setuptools or wheel release from breaking that build in CI and the gate at once (#256).
+build-constraint-dependencies = [
+    "certifi==2026.11.20",
+    "charset-normalizer==3.5.3",
+    "idna==3.21",
+    "packaging==26.4",
+    "requests==2.34.2",
+    "semver==3.2.1",
+    "setuptools==84.2.1",
+    "setuptools-download==1.1.0",
+    "urllib3==2.8.0",
+    "wheel==0.48.0",
+]
 
 [tool.ruff]
 target-version = "py311"

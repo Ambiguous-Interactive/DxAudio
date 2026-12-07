@@ -1,10 +1,12 @@
 #!/usr/bin/env python3
 """Pinned .NET SDK check self-tests (#244).
 
-A fake dotnet on PATH acts like the real muxer: outside a folder with a
-``global.json`` it reports its one SDK, and inside one that pins another SDK
-it fails. The cases cover the pinned SDK, a stale SDK first on PATH, and no
-dotnet at all.
+A fake dotnet on PATH acts like the real muxer. In a folder with a
+``global.json`` it reports the pinned SDK when it has it, and fails when it
+does not. Elsewhere it reports its newest SDK (the first one listed), or the
+SDK that a ``global.json`` above the repository would pick. The cases cover
+the pinned SDK, a newer SDK beside it, a stale SDK first on PATH, an older
+SDK picked above the repository, and no dotnet at all.
 """
 
 from __future__ import annotations
@@ -31,26 +33,28 @@ from _test_helpers import (  # noqa: E402 - helpers are imported after the bytec
 TESTS_DIR = Path(__file__).resolve().parent
 REPO_ROOT = TESTS_DIR.parent.parent
 CHECK_SCRIPT = REPO_ROOT / "scripts" / "dotnet_sdk_check.py"
-PINNED = str(
-    json.loads((REPO_ROOT / ".net-tests" / "global.json").read_text(encoding="utf-8"))["sdk"][
-        "version"
-    ]
-)
+GLOBAL_JSON = REPO_ROOT / ".net-tests" / "global.json"
+PINNED = str(json.loads(GLOBAL_JSON.read_text(encoding="utf-8"))["sdk"]["version"])
 STALE = "9.0.306"
+NEWER = "99.0.100"
 
 FAKE_DOTNET = """import json
 import os
 import sys
 from pathlib import Path
 
-installed = os.environ["FAKE_DOTNET_SDK"]
+installed = os.environ["FAKE_DOTNET_SDKS"].split(",")
 pin = Path.cwd() / "global.json"
 if sys.argv[1:] != ["--version"]:
     sys.exit(2)
-if pin.is_file() and json.loads(pin.read_text(encoding="utf-8"))["sdk"]["version"] != installed:
-    print("A compatible .NET SDK was not found.", file=sys.stderr)
-    sys.exit(145)
-print(installed)
+if pin.is_file():
+    wanted = json.loads(pin.read_text(encoding="utf-8"))["sdk"]["version"]
+    if wanted not in installed:
+        print("A compatible .NET SDK was not found.", file=sys.stderr)
+        sys.exit(145)
+    print(wanted)
+else:
+    print(os.environ.get("FAKE_DOTNET_PICKED_ABOVE", installed[0]))
 """
 
 
@@ -67,53 +71,68 @@ def install_fake_dotnet(root: Path) -> Path:
     return folder
 
 
-def run_check(path: str, sdk: str) -> tuple[list[str], int]:
-    """Run the check with only the given PATH, and return its output lines and exit code."""
-    env = dict(os.environ, PATH=path, FAKE_DOTNET_SDK=sdk)
-    output, exit_code = run_tool_output([find_python(), str(CHECK_SCRIPT)], env=env)
-    return output.strip().splitlines(), exit_code
+def run_check(
+    sdks: tuple[str, ...], picked_above: str | None = None, *, with_dotnet: bool = True
+) -> tuple[list[str], int, str]:
+    """Run the check with only a fake dotnet on PATH, and return its lines, exit code and PATH."""
+    root = new_temp_root(prefix="dotnet-sdk-")
+    try:
+        path = str(install_fake_dotnet(root)) if with_dotnet else str(root)
+        env = dict(os.environ, PATH=path, FAKE_DOTNET_SDKS=",".join(sdks))
+        if picked_above is not None:
+            env["FAKE_DOTNET_PICKED_ABOVE"] = picked_above
+        output, exit_code = run_tool_output([find_python(), str(CHECK_SCRIPT)], env=env)
+    finally:
+        remove_temp_root(root)
+    return output.strip().splitlines(), exit_code, path
 
 
 def case_passes_when_the_dotnet_on_path_runs_the_pinned_sdk() -> None:
-    root = new_temp_root(prefix="dotnet-sdk-pinned-")
-    try:
-        lines, exit_code = run_check(str(install_fake_dotnet(root)), PINNED)
-        assert_exit_code(0, f"the pinned SDK must pass: {lines}", exit_code)
-        assert_true(
-            len(lines) == 1 and PINNED in lines[0], f"the pass must name the pinned SDK: {lines}"
-        )
-    finally:
-        remove_temp_root(root)
+    lines, exit_code, _ = run_check((PINNED,))
+    assert_exit_code(0, f"the pinned SDK must pass: {lines}", exit_code)
+    assert_true(
+        len(lines) == 1 and PINNED in lines[0], f"the pass must name the pinned SDK: {lines}"
+    )
+
+
+def case_passes_when_a_newer_sdk_runs_the_tool_steps() -> None:
+    lines, exit_code, _ = run_check((NEWER, PINNED))
+    assert_exit_code(0, f"a newer SDK beside the pinned one must pass: {lines}", exit_code)
+    assert_true(len(lines) == 1 and NEWER in lines[0], f"the pass must name the root SDK: {lines}")
 
 
 def case_names_both_versions_when_another_sdk_is_first_on_path() -> None:
-    root = new_temp_root(prefix="dotnet-sdk-stale-")
-    try:
-        folder = install_fake_dotnet(root)
-        lines, exit_code = run_check(str(folder), STALE)
-        assert_exit_code(1, f"a stale SDK must fail: {lines}", exit_code)
-        assert_true(len(lines) == 1, f"the failure must be one line: {lines}")
-        line = lines[0]
-        assert_true(f"runs SDK {STALE}" in line, f"the line must name the active SDK: {line}")
-        assert_true(f"pins SDK {PINNED}" in line, f"the line must name the pinned SDK: {line}")
-        assert_true(str(folder) in line, f"the line must name the dotnet it found: {line}")
-        assert_true("Rebuild the devcontainer" in line, f"the line must name the fix: {line}")
-    finally:
-        remove_temp_root(root)
+    lines, exit_code, path = run_check((STALE,))
+    assert_exit_code(1, f"a stale SDK must fail: {lines}", exit_code)
+    assert_true(len(lines) == 1, f"the failure must be one line: {lines}")
+    line = lines[0]
+    assert_true(f"runs SDK {STALE}" in line, f"the line must name the active SDK: {line}")
+    assert_true(f"pins SDK {PINNED}" in line, f"the line must name the pinned SDK: {line}")
+    assert_true(path in line, f"the line must name the dotnet it found: {line}")
+    assert_true("Rebuild the devcontainer" in line, f"the line must name the fix: {line}")
+
+
+def case_names_the_root_sdk_when_a_global_json_above_picks_an_older_one() -> None:
+    lines, exit_code, _ = run_check((PINNED, STALE), picked_above=STALE)
+    assert_exit_code(1, f"an older SDK at the repository root must fail: {lines}", exit_code)
+    assert_true(len(lines) == 1, f"the failure must be one line: {lines}")
+    line = lines[0]
+    assert_true(f"has SDK {PINNED}" in line, f"the line must name the pinned SDK: {line}")
+    assert_true(
+        f"picks SDK {STALE} at the repository root" in line,
+        f"the line must name the root SDK: {line}",
+    )
+    assert_true("global.json above the repository" in line, f"the line must name the cause: {line}")
 
 
 def case_names_the_pin_when_no_dotnet_is_on_path() -> None:
-    root = new_temp_root(prefix="dotnet-sdk-missing-")
-    try:
-        lines, exit_code = run_check(str(root), PINNED)
-        assert_exit_code(1, f"a missing dotnet must fail: {lines}", exit_code)
-        assert_true(len(lines) == 1, f"the failure must be one line: {lines}")
-        assert_true(
-            "No dotnet is on PATH" in lines[0] and f"pins SDK {PINNED}" in lines[0],
-            f"the line must name the missing dotnet and the pin: {lines[0]}",
-        )
-    finally:
-        remove_temp_root(root)
+    lines, exit_code, _ = run_check((PINNED,), with_dotnet=False)
+    assert_exit_code(1, f"a missing dotnet must fail: {lines}", exit_code)
+    assert_true(len(lines) == 1, f"the failure must be one line: {lines}")
+    assert_true(
+        "No dotnet is on PATH" in lines[0] and f"pins SDK {PINNED}" in lines[0],
+        f"the line must name the missing dotnet and the pin: {lines[0]}",
+    )
 
 
 def main() -> int:
@@ -124,8 +143,15 @@ def main() -> int:
         case_passes_when_the_dotnet_on_path_runs_the_pinned_sdk,
     )
     run_case(
+        "Passes_WhenANewerSdkRunsTheToolSteps", case_passes_when_a_newer_sdk_runs_the_tool_steps
+    )
+    run_case(
         "NamesBothVersions_WhenAnotherSdkIsFirstOnPath",
         case_names_both_versions_when_another_sdk_is_first_on_path,
+    )
+    run_case(
+        "NamesTheRootSdk_WhenAGlobalJsonAbovePicksAnOlderOne",
+        case_names_the_root_sdk_when_a_global_json_above_picks_an_older_one,
     )
     run_case("NamesThePin_WhenNoDotnetIsOnPath", case_names_the_pin_when_no_dotnet_is_on_path)
 

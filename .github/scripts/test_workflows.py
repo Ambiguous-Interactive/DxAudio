@@ -29,6 +29,19 @@ jobs:
           echo $GITHUB_SHA
 """
 
+# actionlint runs pyflakes on a `shell: python` step only when pyflakes is on PATH.
+PYTHON_STEP = """name: Python step
+on: push
+permissions:
+  contents: read
+jobs:
+  lint:
+    runs-on: ubuntu-latest
+    steps:
+      - shell: python
+        run: print(undefined_name)
+"""
+
 CLEAN = """name: Clean
 on: push
 permissions:
@@ -68,6 +81,12 @@ class WorkflowLintTests(unittest.TestCase):
         assert "SC2283" in output, output
         assert "[shellcheck]" in output, output
 
+    def test_a_python_problem_fails_the_workflow_lint(self) -> None:
+        exit_code, output = lint(PYTHON_STEP)
+        assert exit_code == 1, output
+        assert "undefined name" in output, output
+        assert "[pyflakes]" in output, output
+
     def test_a_clean_workflow_passes_the_workflow_lint(self) -> None:
         exit_code, output = lint(CLEAN)
         assert exit_code == 0, output
@@ -80,10 +99,12 @@ class WorkflowLintTests(unittest.TestCase):
 
 class CiShellTests(unittest.TestCase):
     def test_every_ci_step_fails_on_a_failed_command_anywhere_in_a_pipe(self) -> None:
-        # Only a named bash adds pipefail, and any other shell key (a job default or a step) would override it.
+        # Only a named bash adds pipefail, and any other shell key (a job default or a step, in block or flow style)
+        # would override it. A comment line holds no key.
         workflow = CI.read_text(encoding="utf-8")
         assert re.search(r"(?m)^defaults:\n  run:\n    shell: bash\n", workflow) is not None
-        shells = re.findall(r"(?m)^\s*shell:", workflow)
+        keys = [line for line in workflow.splitlines() if not line.lstrip().startswith("#")]
+        shells = re.findall(r"\bshell\s*:", "\n".join(keys))
         assert len(shells) == 1, f"ci.yml sets a shell {len(shells)} times"
 
 

@@ -119,6 +119,16 @@ def case_plan_carries_commands_and_dependencies(python: str) -> None:
         steps["csharp.sdk"]["args"][1:] == ["scripts/dotnet_sdk_check.py"],
         f"the SDK step must run the SDK check, got: {steps['csharp.sdk']['args']}",
     )
+    # The analysis builds under global.json, so `--only csharp.analysis` must run the check too. The restore runs on
+    # any SDK as new as the pin, and the execution cases run it on CI runner images, so lane order alone covers it.
+    assert_true(
+        steps["csharp.analysis"]["after"] == ["csharp.sdk", "csharp.format"],
+        f"the analysis must wait for the SDK check, got: {steps['csharp.analysis']['after']}",
+    )
+    assert_true(
+        steps["csharp.tool-restore"]["after"] == [],
+        f"the restore must not depend on the SDK check, got: {steps['csharp.tool-restore']['after']}",
+    )
     # CI runs the same npm script, so the gate and CI lint workflows with the same pinned tools (#256).
     assert_true(
         steps["harness.workflows"]["args"] == ["npm", "run", "lint:workflows"],
@@ -402,7 +412,9 @@ def case_scoped_lane_table_drops_the_csharp_lane_when_no_csharp_changed(python: 
             "scoped = gate.scoped_lanes(gate.DiffScope(changed_csharp=()))",
             "steps = [step.name for _, lane in scoped for step in lane]",
             "dropped = [name for name in ['csharp.sdk', 'csharp.tool-restore', 'csharp.format', *gate.CSHARP_LINT_STEPS] if name not in steps]",
-            'print(json.dumps({"steps": steps, "dropped": dropped, "lanes": [name for name, _ in scoped]}))',
+            "analysis = gate.scoped_lanes(gate.DiffScope(changed_csharp=(), analysis_changed=True))",
+            "csharp = [[step.name, list(step.after)] for name, lane in analysis if name == 'csharp' for step in lane]",
+            'print(json.dumps({"steps": steps, "dropped": dropped, "lanes": [name for name, _ in scoped], "analysis": csharp}))',
         ],
     )
     assert_exit_code(0, f"the driver must succeed (got {exit_code}): {output}", exit_code)
@@ -422,6 +434,11 @@ def case_scoped_lane_table_drops_the_csharp_lane_when_no_csharp_changed(python: 
         f"the whole C# lane must be scoped out, got {result['dropped']}",
     )
     assert_true("csharp" not in result["lanes"], "the emptied C# lane must leave the table")
+    # A .net-tests change with no C# change still runs the analysis, which needs the pinned SDK (#244).
+    assert_true(
+        result["analysis"] == [["csharp.sdk", []], ["csharp.analysis", ["csharp.sdk"]]],
+        f"the SDK check must stay while the analysis runs, got: {result['analysis']}",
+    )
     assert_true("tests.self-tests" in result["steps"], "the suite must stay")
 
 
