@@ -28,6 +28,8 @@ Escalate on failure. Never relax a budget, skip a lane, or delete a test to get 
 5. `scripts/**` or `.devcontainer/**` changed: `uv run scripts/tests/run_all.py`.
 6. `package.json`, `files`, or shipped assets changed: `npm run package:check` (or `npm pack --dry-run`) and confirm the tarball ships only `Runtime`, `Tests`, and metadata.
 7. Unity suites: `npm run unity:tests` when runtime, asset, or player behavior changed.
+8. `.github/workflows/` changed: `npm run lint:workflows`. It runs the actionlint, shellcheck, and pyflakes versions
+   that `scripts/python~/uv.lock` pins, as CI and the gate do.
 
 ## Commit shape
 

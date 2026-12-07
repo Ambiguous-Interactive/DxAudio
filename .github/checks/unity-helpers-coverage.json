@@ -167,8 +167,8 @@
     "actionlint": {
       "path": ".github/workflows/ci.yml",
       "job": "package-checks",
-      "uses": "raven-actions/actionlint",
-      "files": []
+      "run": "npm run lint:workflows",
+      "files": ["package.json", "scripts/python~/pyproject.toml", "scripts/python~/uv.lock"]
     },
     "external-links": {
       "path": ".github/workflows/doc-links.yml",
@@ -1194,7 +1194,7 @@
     {
       "status": "enforced",
       "gate": "actionlint",
-      "evidence": "Pinned actionlint validates all workflow execution expressions.",
+      "evidence": "Locked actionlint, shellcheck and pyflakes validate every workflow, and the gate runs the same script.",
       "checks": {
         "workflow:repo-lint/repo-lint": ["8 actionlint"]
       }
