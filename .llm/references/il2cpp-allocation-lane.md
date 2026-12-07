@@ -12,8 +12,9 @@ NUnit result (#272).
 - `.net-tests/UnityValidation/AllocationPlayerBuild.cs` stops the framework from launching the player.
   `AllocationPlayerResults.cs` writes the player's result and quits. The validator runs the player headless
   (`-batchmode -nographics`) and gives it no license credentials.
-- The lane fails on any failed case, on a suite fixture that passed no case, and on a positive control in
-  `POSITIVE_CONTROLS` that did not pass. A counter that reads 0 in the player therefore fails the lane.
+- The lane fails on any failed or skipped case, on a suite fixture that passed no case, on a positive control in
+  `POSITIVE_CONTROLS` that did not pass, and on a nonzero player exit. A counter that reads 0 in the player therefore
+  fails the lane.
 - A suite source must not use the editor assembly, or a Runtime member declared only under `#if UNITY_EDITOR`.
   `.net-tests/UnityValidation/test_runner.py` checks both. Put an editor-only case in `EditorAllocationTests`.
 

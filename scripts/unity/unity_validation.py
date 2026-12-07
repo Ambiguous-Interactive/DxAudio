@@ -1115,6 +1115,11 @@ def check_allocation_result(root: ET.Element) -> int:
             f"The IL2CPP allocation player failed {failed} case(s); the run result is {detail}."
         )
     passed = assert_passing_nunit_result(root, "test-suite", "IL2CPP allocation")
+    # An explicit or ignored case is skipped under a passing root, and so would go unmeasured.
+    if root.get("skipped") != "0":
+        raise ValidationFailure(
+            f"The IL2CPP allocation player skipped {root.get('skipped')} case(s); every suite case must run."
+        )
     for fixture in ALLOCATION_FIXTURES:
         if not any(
             suite.get("type") == "TestFixture"
@@ -1176,6 +1181,12 @@ def _run_allocation_player(build_path: Path, artifacts_path: Path) -> None:
             f"The IL2CPP allocation player wrote no result (exit code {observation.exit_code})."
         )
     check_allocation_result(parse_nunit_result(results_path))
+    # A crash after the callback wrote a passing result is still a failed run.
+    if observation.exit_code != 0:
+        write_redacted_tail(log_path)
+        raise ValidationFailure(
+            f"The IL2CPP allocation player passed its cases but exited with code {observation.exit_code}."
+        )
 
 
 def _validate_capture_png(path: Path, dimensions: tuple[object, object]) -> None:

@@ -310,17 +310,21 @@ failing, message = {
 }.get(control, ("", ""))
 
 
-def suite(kind, name, children, passed, failed):
+def suite(kind, name, children, passed, failed, skipped=0):
     result = "Failed" if failed else "Passed"
-    counts = f'total="{passed + failed}" passed="{passed}" failed="{failed}" inconclusive="0" skipped="0"'
+    counts = f'total="{passed + failed + skipped}" passed="{passed}" failed="{failed}" inconclusive="0" skipped="{skipped}"'
     return f'<test-suite type="{kind}" name="{name}" result="{result}" {counts}>{"".join(children)}</test-suite>'
 
 
 fixture_parts = []
-all_passed = all_failed = 0
+all_passed = all_failed = all_skipped = 0
 for fixture, cases in fixtures.items():
     parts = []
-    passed = failed = 0
+    passed = failed = skipped = 0
+    if control == "il2cpp-skipped" and fixture == "DspClockPatternLoopTests":
+        # An [Explicit] case is skipped, and its root still passes.
+        skipped += 1
+        parts.append(f'<test-case name="ExplicitCase" fullname="WallstopStudios.DxAudio.Tests.Editor.{fixture}.ExplicitCase" result="Skipped" label="Explicit" />')
     for case in cases:
         fullname = f"WallstopStudios.DxAudio.Tests.Editor.{fixture}.{case}"
         if case == failing:
@@ -329,15 +333,19 @@ for fixture, cases in fixtures.items():
         else:
             passed += 1
             parts.append(f'<test-case name="{case}" fullname="{fullname}" result="Passed" />')
-    fixture_parts.append(suite("TestFixture", fixture, parts, passed, failed))
+    fixture_parts.append(suite("TestFixture", fixture, parts, passed, failed, skipped))
     all_passed += passed
     all_failed += failed
-assembly = suite("Assembly", "WallstopStudios.DxAudio.Tests.Editor.dll", fixture_parts, all_passed, all_failed)
-root = suite("TestSuite", "DxAudioAllocations", [assembly], all_passed, all_failed)
+    all_skipped += skipped
+assembly = suite("Assembly", "WallstopStudios.DxAudio.Tests.Editor.dll", fixture_parts, all_passed, all_failed, all_skipped)
+root = suite("TestSuite", "DxAudioAllocations", [assembly], all_passed, all_failed, all_skipped)
 if control == "il2cpp-ignored":
     # NUnit marks the run Skipped when a case is ignored, with no failed case.
     root = root.replace('result="Passed"', 'result="Skipped" label="Ignored" site="Child"', 1)
 Path(os.environ["DXAUDIO_PLAYER_RESULTS"]).write_text(root, encoding="utf-8")
+if control == "il2cpp-exit-code":
+    # The player wrote a passing result, then crashed on the way out.
+    raise SystemExit(3)
 """
 
 FAKE_FETCH = '''
@@ -763,6 +771,8 @@ class UnityRunnerTests(unittest.TestCase):
             ("il2cpp-missing-fixture", "The IL2CPP allocation player ran no DspWarmCacheTests case."),
             ("il2cpp-missing-control", "did not pass its positive control: TheProfilerSeesASingleTransientAllocation"),
             ("il2cpp-ignored", "The IL2CPP allocation player failed 0 case(s); the run result is Skipped Ignored Child."),
+            ("il2cpp-skipped", "The IL2CPP allocation player skipped 1 case(s); every suite case must run."),
+            ("il2cpp-exit-code", "The IL2CPP allocation player passed its cases but exited with code 3."),
         ):
             with self.subTest(control=control):
                 status, log = self.run_validation("--il2cpp-allocations", control=control)
