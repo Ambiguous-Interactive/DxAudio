@@ -17,7 +17,7 @@ namespace WallstopStudios.DxAudio.Tests.Editor
         [Test]
         public void DefaultVariationPreservesLegacyPitchAndVolume()
         {
-            SfxVariation variation = default;
+            SfxVariation variation = new();
             Assert.That(variation.Pitch(0.08f, 0f), Is.EqualTo(0.92f));
             Assert.That(variation.Pitch(0.08f, 1f), Is.EqualTo(1.08f));
             Assert.That(variation.Volume(0.5f, 0.7f, out _), Is.EqualTo(0.5f));
@@ -50,7 +50,7 @@ namespace WallstopStudios.DxAudio.Tests.Editor
         [Test]
         public void LowPassBypassesInvalidValuesAndUsesSafeOrderedBounds()
         {
-            SfxVariation variation = default;
+            SfxVariation variation = new();
             Assert.That(variation.LowPassHertz(0.5f), Is.Zero);
             variation.UseLowPass = true;
             variation.MinimumLowPassHertz = 30_000f;

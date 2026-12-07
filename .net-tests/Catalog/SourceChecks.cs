@@ -8,9 +8,9 @@ namespace WallstopStudios.DxAudio.Tooling
     using Microsoft.CodeAnalysis.CSharp;
     using Microsoft.CodeAnalysis.CSharp.Syntax;
 
-    /// <summary>Compiles the package sources once per preprocessor configuration and runs each source rule on the trees in its scope.</summary>
+    /// <summary>Compiles the C# files it is given once per preprocessor configuration and runs the source rules on them.</summary>
     /// <remarks>
-    /// Each finding reads <c>path:line:column: [rule] message</c>. Unity and optional-package types do not resolve here, so
+    /// Each finding reads <c>path:line:column: [rule] message</c>. Unity, NUnit and optional-package types do not resolve here, so
     /// <see cref="UnityTypes"/> declares the Unity types a rule must see. Each <c>#if</c> branch must be active in one of
     /// <see cref="Configurations"/>, or the check names it.
     /// </remarks>
@@ -38,20 +38,18 @@ namespace UnityEditor
     public class EditorWindow : UnityEngine.ScriptableObject { }
 }";
 
+        // Plain .NET in Debug IL (the second .net-tests pass), a WebGL player, and a Windows editor with DxMessaging.
         private static readonly string[][] Configurations =
         {
-            Array.Empty<string>(),
+            new[] { "DEBUG" },
             new[] { "UNITY_5_3_OR_NEWER", "UNITY_WEBGL" },
-            new[] { "UNITY_5_3_OR_NEWER", "UNITY_EDITOR", "UNITY_2022_3_OR_NEWER" },
+            new[] { "UNITY_5_3_OR_NEWER", "UNITY_EDITOR", "UNITY_EDITOR_WIN", "UNITY_2022_3_OR_NEWER", "DXMESSAGING_PRESENT" },
         };
 
-        public static int Run(string root)
+        // listed names the files to read, relative to root, and the checks read no other. For the package, run_checks.py passes the .cs files that git lists outside the control tree.
+        public static int Run(string root, string[] listed)
         {
-            string[] paths = GenericNullTests
-                .Scope.Union(StructDefaults.Scope)
-                .SelectMany(directory => Directory.EnumerateFiles(Path.Combine(root, directory), "*.cs", SearchOption.AllDirectories))
-                .OrderBy(path => path, StringComparer.Ordinal)
-                .ToArray();
+            string[] paths = listed.OrderBy(path => path, StringComparer.Ordinal).ToArray();
             MetadataReference[] references = ((string)AppContext.GetData("TRUSTED_PLATFORM_ASSEMBLIES"))
                 .Split(Path.PathSeparator)
                 .Select(path => (MetadataReference)MetadataReference.CreateFromFile(path))
@@ -59,13 +57,10 @@ namespace UnityEditor
             SortedSet<string> findings = new(StringComparer.Ordinal);
             Dictionary<string, bool> branches = new(StringComparer.Ordinal);
             Dictionary<string, string> kept = new(StringComparer.Ordinal);
-
             foreach (string[] symbols in Configurations)
             {
                 CSharpParseOptions options = new(LanguageVersion.CSharp9, preprocessorSymbols: symbols);
-                SyntaxTree[] trees = paths
-                    .Select(path => CSharpSyntaxTree.ParseText(File.ReadAllText(path), options, Path.GetRelativePath(root, path).Replace(Path.DirectorySeparatorChar, '/')))
-                    .ToArray();
+                SyntaxTree[] trees = paths.Select(path => CSharpSyntaxTree.ParseText(File.ReadAllText(Path.Combine(root, path)), options, path)).ToArray();
                 CSharpCompilation compilation = CSharpCompilation.Create(
                     "SourceChecks",
                     trees.Append(CSharpSyntaxTree.ParseText(UnityTypes, options)),
@@ -91,10 +86,7 @@ namespace UnityEditor
                         GenericNullTests.Check(tree, model, findings);
                     }
 
-                    if (InScope(tree, StructDefaults.Scope))
-                    {
-                        StructDefaults.Check(tree, model, findings, kept);
-                    }
+                    StructDefaults.Check(tree, model, findings, kept);
                 }
             }
 

@@ -127,7 +127,7 @@ namespace WallstopStudios.DxAudio.Tooling
         {
             return member switch
             {
-                BaseMethodDeclarationSyntax method => method.WithBody(null).WithExpressionBody(null).WithSemicolonToken(default).ToString(),
+                BaseMethodDeclarationSyntax method => method.WithBody(null).WithExpressionBody(null).WithSemicolonToken(new SyntaxToken()).ToString(),
                 PropertyDeclarationSyntax property => $"{property.AttributeLists} {property.Modifiers} {property.Type} {property.Identifier} {Accessors(property.AccessorList)}",
                 IndexerDeclarationSyntax indexer => $"{indexer.AttributeLists} {indexer.Modifiers} {indexer.Type} this{indexer.ParameterList} {Accessors(indexer.AccessorList)}",
                 EventDeclarationSyntax declaredEvent => $"{declaredEvent.AttributeLists} {declaredEvent.Modifiers} {declaredEvent.Type} {declaredEvent.Identifier}",

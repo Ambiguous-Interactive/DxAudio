@@ -358,7 +358,7 @@ namespace WallstopStudios.DxAudio.Tests.Editor
         [Test]
         public void TheDefaultStructSeedsItselfOnItsFirstDraw()
         {
-            SfxXoshiro256StarStar generator = default;
+            SfxXoshiro256StarStar generator = new();
             SfxXoshiro256StarStar zeroSeeded = new(0UL);
             for (int index = 0; index < 100; ++index)
             {
@@ -373,7 +373,7 @@ namespace WallstopStudios.DxAudio.Tests.Editor
         [Test]
         public void ACaptureBeforeTheFirstDrawIsRestorable()
         {
-            SfxXoshiro256StarStar generator = default;
+            SfxXoshiro256StarStar generator = new();
             RandomStreamState saved = generator.Capture();
             Assert.That(saved.S0 == 0UL && saved.S1 == 0UL && saved.S2 == 0UL && saved.S3 == 0UL, Is.False, "the capture holds the seeded position, not zeros");
 
@@ -439,7 +439,7 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             stream.NextGaussian(0d, 1d); // a pending spare must survive a refused restore
             RandomStreamState before = stream.Capture();
 
-            stream.Restore(default);
+            stream.Restore(new RandomStreamState());
 
             Assert.That(stream.Capture(), Is.EqualTo(before), "the refused restore changed nothing");
 
@@ -447,7 +447,7 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             generator.NextUInt64();
             RandomStreamState saved = generator.Capture();
 
-            generator.Restore(default);
+            generator.Restore(new RandomStreamState());
 
             Assert.That(generator.Capture(), Is.EqualTo(saved), "the struct refused the zeroed state");
         }

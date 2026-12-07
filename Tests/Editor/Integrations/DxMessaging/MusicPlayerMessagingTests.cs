@@ -104,7 +104,7 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             MusicPlayContextRequest play = new("town");
             play.EmitUntargeted(_bus);
 
-            MusicStopRequest stop = default;
+            MusicStopRequest stop = new();
             stop.EmitUntargeted(_bus);
 
             Assert.That(player.Current == null, "the stop clears the selection");

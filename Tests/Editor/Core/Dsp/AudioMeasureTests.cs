@@ -285,7 +285,7 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             Assert.That(AudioMeasure.TryMeasureAttackSeconds(signal, SampleRate, out float attack), Is.False);
             Assert.That(attack, Is.Zero);
             Assert.That(AudioMeasure.TryMeasureLoopSeam(signal, out AudioLoopSeam seam), Is.False);
-            Assert.That(seam, Is.EqualTo(default(AudioLoopSeam)));
+            Assert.That(seam, Is.EqualTo(new AudioLoopSeam()));
         }
 
         [Test]

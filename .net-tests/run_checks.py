@@ -18,6 +18,7 @@ ROOT = Path(__file__).resolve().parent
 COMPATIBILITY = Path("Compatibility/DxAudio.Core.Compatibility.csproj")
 TESTS = Path("DxAudio.Tests.csproj")
 CATALOG = Path("Catalog/DxAudio.AnalyzerCatalog.csproj")
+CONTROLS = ROOT / "Catalog" / "Controls"
 RUN_CATALOG = ("run", "--project", str(CATALOG), "-c", "Release", "--no-restore", "--")
 FINDING = re.compile(r"^([^:\s]+\.cs:\d+):\d+: \[([a-z-]+)\] ")
 MARKER = re.compile(r"// flagged: ([a-z-]+(?:, [a-z-]+)*)$")
@@ -123,16 +124,112 @@ def verify_red_controls(environment: dict[str, str]) -> None:
         print("Compiler and analyzer negative controls passed.", flush=True)
 
 
+def git(*arguments: str, cwd: Path, env: dict[str, str] | None = None) -> str:
+    """Run git in cwd and return its output, or stop with its error."""
+    executable = shutil.which("git")
+    if executable is None:
+        raise SystemExit("git is required to list the .cs files that the source checks must read.")
+    result = subprocess.run(  # noqa: S603 - git resolved from PATH and fixed arguments.
+        [str(Path(executable).resolve()), *arguments],
+        cwd=cwd,
+        env=env,
+        check=False,
+        capture_output=True,
+        encoding="utf-8",
+    )
+    if result.returncode != 0:
+        raise SystemExit(
+            f"git {arguments[0]} failed, so the source checks cannot run.\n{result.stderr}"
+        )
+    return result.stdout
+
+
+def listed_sources(repository: Path, env: dict[str, str] | None = None) -> list[str]:
+    """Return the .cs files outside the control tree that git tracks or would add, and that exist.
+
+    Untracked files count and ignored ones (build output) do not, unless git tracks them. A deleted
+    file stays in the index until its deletion is staged, so only files on disk count.
+    """
+    listing = git(
+        "ls-files", "-z", "--cached", "--others", "--exclude-standard", cwd=repository, env=env
+    )
+    controls = CONTROLS.relative_to(ROOT.parent).as_posix() + "/"
+    return sorted(
+        {
+            path
+            for path in listing.split("\0")
+            if path.endswith(".cs")
+            and not path.startswith(controls)
+            and (repository / path).is_file()
+        }
+    )
+
+
+def check_listing() -> None:
+    """Prove on a scratch repository that listed_sources returns what the source checks must read."""
+    control = CONTROLS.relative_to(ROOT.parent).as_posix() + "/Runtime/Control.cs"
+    tracked = [
+        "Runtime/Tracked.cs",
+        "Runtime/Deleted.cs",
+        "Runtime/Notes.txt",
+        ".net-tests/Tool.cs",
+        ".net-tests/Catalog/ControlsNear.cs",
+        control,
+    ]
+    with tempfile.TemporaryDirectory(prefix="dxaudio-listing-") as directory:
+        home = Path(directory) / "home"
+        repository = Path(directory) / "repository"
+        home.mkdir()
+        # Git variables from a hook, and system or user settings and ignore files, must not reach the
+        # scratch repository. An empty home hides the user's files from every git version.
+        isolated = {
+            name: value for name, value in os.environ.items() if not name.startswith("GIT_")
+        }
+        isolated |= {"GIT_CONFIG_NOSYSTEM": "1", "HOME": str(home), "XDG_CONFIG_HOME": str(home)}
+        for path in [
+            *tracked,
+            "Runtime/obj/Forced.cs",
+            "Runtime/obj/Ignored.cs",
+            "Tests/Untracked.cs",
+        ]:
+            (repository / path).parent.mkdir(parents=True, exist_ok=True)
+            (repository / path).write_text("", encoding="utf-8")
+        (repository / ".gitignore").write_text("obj/\n", encoding="utf-8")
+        try:
+            git("init", "-q", cwd=repository, env=isolated)
+            git("add", ".gitignore", *tracked, cwd=repository, env=isolated)
+            git("add", "-f", "Runtime/obj/Forced.cs", cwd=repository, env=isolated)
+            (repository / "Runtime" / "Deleted.cs").unlink()
+            listed = listed_sources(repository, env=isolated)
+        except SystemExit as error:
+            raise SystemExit(
+                f"The listing control failed on its scratch repository.\n{error}"
+            ) from error
+    expected = [
+        ".net-tests/Catalog/ControlsNear.cs",
+        ".net-tests/Tool.cs",
+        "Runtime/Tracked.cs",
+        "Runtime/obj/Forced.cs",
+        "Tests/Untracked.cs",
+    ]
+    if listed != expected:
+        raise SystemExit(f"The listing control must list exactly {expected}, not {listed}.")
+    print("Listing control passed.", flush=True)
+
+
 def check_sources(environment: dict[str, str] | None) -> None:
-    """Prove the Roslyn source checks on their control tree, then run them on the package (#240).
+    """Prove the Roslyn source checks on their control tree and the listing on a scratch repository,
+    then run the checks on the repository (#240).
 
     The control tree mirrors the package and gets the real TypeTraits guard. The checks must
     report exactly the control lines that end in "// flagged: <rule>[, <rule>]", for those rules.
+    The checks read only the files they are given; the repository run gives them the .cs files that
+    git lists outside the control tree.
     """
     run_dotnet = partial(dotnet, env=environment)
     with tempfile.TemporaryDirectory(prefix="dxaudio-source-checks-") as directory:
-        root = Path(directory)
-        shutil.copytree(ROOT / "Catalog" / "Controls", root, dirs_exist_ok=True)
+        root = Path(directory) / "controls"
+        shutil.copytree(CONTROLS, root)
         shutil.copy2(ROOT.parent / "Runtime" / "Core" / "TypeTraits.cs", root / "Runtime" / "Core")
         expected = {
             (f"{path.relative_to(root).as_posix()}:{number}", rule)
@@ -141,8 +238,25 @@ def check_sources(environment: dict[str, str] | None) -> None:
             if (marker := MARKER.search(line))
             for rule in marker.group(1).split(", ")
         }
+        listing = Path(directory) / "controls.txt"
+        listing.write_text(
+            "\n".join(path.relative_to(root).as_posix() for path in root.rglob("*.cs")),
+            encoding="utf-8",
+        )
+        # A file left out of the list must not be read, so its default reports nothing.
+        unlisted = root / "Runtime" / "Unlisted" / "Unread.cs"
+        unlisted.parent.mkdir()
+        unlisted.write_text(
+            "internal static class Unread\n{\n    internal static System.TimeSpan Zero() => default;\n}\n",
+            encoding="utf-8",
+        )
         result = run_dotnet(
-            *RUN_CATALOG, "--source-checks", str(root), check=False, capture_output=True
+            *RUN_CATALOG,
+            "--source-checks",
+            str(root),
+            str(listing),
+            check=False,
+            capture_output=True,
         )
         lines = result.stdout.splitlines()
         found = {match.groups() for match in map(FINDING.match, lines) if match}
@@ -155,8 +269,16 @@ def check_sources(environment: dict[str, str] | None) -> None:
                 f"The source-check control must report exactly {sorted(expected)}, and name each type"
                 f" that does not resolve.\n{result.stdout}\n{result.stderr}"
             )
-    print("Source-check control passed.", flush=True)
-    run_dotnet(*RUN_CATALOG, "--source-checks", str(ROOT.parent))
+        print("Source-check control passed.", flush=True)
+        check_listing()
+        listed = listed_sources(ROOT.parent)
+        if not listed:
+            raise SystemExit(
+                "git lists no .cs file outside the control tree, so the source checks would read nothing."
+            )
+        sources = Path(directory) / "sources.txt"
+        sources.write_text("\n".join(listed), encoding="utf-8")
+        run_dotnet(*RUN_CATALOG, "--source-checks", str(ROOT.parent), str(sources))
 
 
 def run_checks(*, test_only: bool, inventory: bool, scratch: Path | None = None) -> int:

@@ -371,7 +371,7 @@ namespace WallstopStudios.DxAudio.Tests.Editor
 
             Undo.PerformUndo();
             Assert.That(authored.Variation, Is.EqualTo(variation));
-            Assert.That(untouched.Variation, Is.EqualTo(default(SfxVariation)));
+            Assert.That(untouched.Variation, Is.EqualTo(new SfxVariation()));
         }
 
         [Test]

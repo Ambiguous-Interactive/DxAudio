@@ -6,7 +6,7 @@ namespace WallstopStudios.DxAudio.Tooling
     using Microsoft.CodeAnalysis.CSharp;
     using Microsoft.CodeAnalysis.CSharp.Syntax;
 
-    /// <summary>Refuses a <c>default</c> that rule 18 in <c>.llm/context.md</c> replaces, in <c>Runtime/</c> and <c>Editor/</c> (#271).</summary>
+    /// <summary>Refuses a <c>default</c> that rule 18 in <c>.llm/context.md</c> replaces, in every <c>.cs</c> file that the source checks read: for the package, every one that git lists (#271).</summary>
     /// <remarks>
     /// Rule 18 makes a struct with <c>new()</c> or <c>new Foo(...)</c>, a primitive with a literal, and a nullable value or a reference
     /// with <c>null</c>, because <c>default</c> hides that a value is made. A <c>default</c> literal or <c>default(T)</c> keeps its form
@@ -16,8 +16,6 @@ namespace WallstopStudios.DxAudio.Tooling
     /// </remarks>
     internal static class StructDefaults
     {
-        public static readonly string[] Scope = { "Runtime", "Editor" };
-
         public static void Check(SyntaxTree tree, SemanticModel model, ISet<string> findings, IDictionary<string, string> kept)
         {
             foreach (SyntaxNode node in tree.GetRoot().DescendantNodes())
@@ -27,13 +25,23 @@ namespace WallstopStudios.DxAudio.Tooling
                     continue;
                 }
 
-                ITypeSymbol type = model.GetTypeInfo(node).Type;
+                ITypeSymbol type = Target(model, node, model.GetTypeInfo(node).Type);
                 string location = SourceChecks.Location(node);
-                ITypeSymbol unresolved = type == null ? null : Unresolved(type);
-                if (type == null || unresolved != null)
+                if (type is null or { TypeKind: TypeKind.Error, Name: "" or "var" })
                 {
                     findings.Add(
-                        $"{location}: [default] '{node}' needs '{Named(model, node, unresolved ?? type)}', which does not resolve here. "
+                        $"{location}: [unnamed-default] '{node}' takes its type from code that does not resolve here, such as an NUnit call or the other branch of a conditional, "
+                            + "so the check cannot name it. Write the value it stands for, in that code's type: new Foo(), a literal or null, or default(Foo) for an enum or a type "
+                            + "parameter (rule 18, #271)."
+                    );
+                    continue;
+                }
+
+                ITypeSymbol unresolved = Unresolved(type);
+                if (unresolved != null)
+                {
+                    findings.Add(
+                        $"{location}: [default] '{node}' needs '{unresolved.ToDisplayString()}', which does not resolve here. "
                             + "Declare it in SourceChecks.UnityTypes as the class, struct, enum or interface it is."
                     );
                     continue;
@@ -50,9 +58,15 @@ namespace WallstopStudios.DxAudio.Tooling
             }
         }
 
-        // When an assignment or a conditional gives a default a type that does not resolve, Roslyn types the default as a nameless error type, so the assignment or the conditional names it.
-        private static string Named(SemanticModel model, SyntaxNode node, ITypeSymbol type)
+        /*
+            When the code around a default does not resolve, Roslyn types the default as a nameless error type. An assignment or a conditional around it can still give the
+            type it makes, but across a conditional whose other branch does not resolve, the default has that branch's type, which only converts to the target. So a walked
+            type only shapes a finding, and never keeps a default: an unresolved type or a struct is named, while an enum, a type parameter, a reference, a nullable, and the
+            void of a deconstruction or an event subscription name nothing. A struct target names the struct made, short of a user-defined conversion.
+        */
+        private static ITypeSymbol Target(SemanticModel model, SyntaxNode node, ITypeSymbol type)
         {
+            bool walked = false;
             for (
                 SyntaxNode outer = node.Parent;
                 type is { TypeKind: TypeKind.Error, Name: "" } && outer is AssignmentExpressionSyntax or ConditionalExpressionSyntax;
@@ -60,9 +74,16 @@ namespace WallstopStudios.DxAudio.Tooling
             )
             {
                 type = model.GetTypeInfo(outer).Type;
+                walked = true;
             }
 
-            return type?.ToDisplayString();
+            return
+                !walked
+                || type
+                    is { TypeKind: TypeKind.Error }
+                        or { TypeKind: TypeKind.Struct, SpecialType: not SpecialType.System_Void, OriginalDefinition: { SpecialType: not SpecialType.System_Nullable_T } }
+                ? type
+                : null;
         }
 
         // A type parameter that is neither a class nor a struct rests on its constraints, and in Unity a constraint to an undeclared class makes it a class.

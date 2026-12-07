@@ -519,8 +519,8 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             for (int batch = 0; batch < Batches; ++batch)
             {
                 bool baselineFirst = batch % 2 == 0;
-                (long Callback, long Drain) passThrough = baselineFirst ? Measure(false) : default;
-                (long Callback, long Drain) peaks = baselineFirst ? Measure(true) : default;
+                (long Callback, long Drain) passThrough = baselineFirst ? Measure(false) : (0L, 0L);
+                (long Callback, long Drain) peaks = baselineFirst ? Measure(true) : (0L, 0L);
                 (long Callback, long Drain) full = Measure(true, new MasterLoudness());
                 if (!baselineFirst)
                 {

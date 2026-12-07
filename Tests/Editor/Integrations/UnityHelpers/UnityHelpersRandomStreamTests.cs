@@ -99,7 +99,7 @@ namespace WallstopStudios.DxAudio.Tests.Editor
 
             stream.Restore(nativePosition);
             stream.Restore(other.Capture());
-            stream.Restore(default);
+            stream.Restore(new RandomStreamState());
             native.Restore(saved);
 
             Assert.That(stream.Capture(), Is.EqualTo(saved));
