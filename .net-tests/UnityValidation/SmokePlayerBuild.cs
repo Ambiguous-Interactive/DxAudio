@@ -1,9 +1,9 @@
 namespace WallstopStudios.DxAudio.Validation
 {
     using System;
+    using System.Collections.Generic;
     using System.Globalization;
     using System.IO;
-    using System.Text;
     using UnityEditor;
     using UnityEditor.Build;
     using UnityEditor.Build.Reporting;
@@ -59,11 +59,41 @@ namespace WallstopStudios.DxAudio.Validation
                 target = target,
                 options = buildOptions,
             };
-            BuildReport report = BuildPipeline.BuildPlayer(options);
+
+            // A pre-build check, such as a missing module, logs its error outside the report's steps, from any thread.
+            List<string> errors = new List<string>();
+            Application.LogCallback record = (condition, _, type) => AddError(errors, type, condition);
+            BuildReport report;
+            Application.logMessageReceivedThreaded += record;
+            try
+            {
+                report = BuildPipeline.BuildPlayer(options);
+            }
+            finally
+            {
+                Application.logMessageReceivedThreaded -= record;
+            }
+
             if (report.summary.result != BuildResult.Succeeded)
             {
-                // The first errors name a missing module or toolchain, so they go in the exception the log tail shows.
-                throw new InvalidOperationException($"The {kind} build reported {report.summary.result} with {report.summary.totalErrors} error(s).{FirstErrors(report)}");
+                foreach (BuildStep step in report.steps)
+                {
+                    foreach (BuildStepMessage message in step.messages)
+                    {
+                        AddError(errors, message.type, message.content);
+                    }
+                }
+
+                // One prefixed line per error, so the validator prints each one however long the log runs on after it.
+                lock (errors)
+                {
+                    foreach (string error in errors)
+                    {
+                        Debug.Log($"DxAudio {kind} build error: {error}");
+                    }
+                }
+
+                throw new InvalidOperationException($"The {kind} build reported {report.summary.result} with {report.summary.totalErrors} error(s).");
             }
 
             long totalBytes = 0;
@@ -80,23 +110,27 @@ namespace WallstopStudios.DxAudio.Validation
             Debug.Log($"DxAudio {kind} build validation passed.");
         }
 
-        private static string FirstErrors(BuildReport report)
+        private static void AddError(List<string> errors, LogType type, string content)
         {
-            StringBuilder errors = new StringBuilder();
-            int count = 0;
-            foreach (BuildStep step in report.steps)
+            if (type != LogType.Error && type != LogType.Exception)
             {
-                foreach (BuildStepMessage message in step.messages)
-                {
-                    if ((message.type == LogType.Error || message.type == LogType.Exception) && count < 5)
-                    {
-                        ++count;
-                        errors.Append(Environment.NewLine).Append("  ").Append(message.content);
-                    }
-                }
+                return;
             }
 
-            return errors.ToString();
+            // A C++ compiler error can run to many lines and many kilobytes; one bounded line keeps the report readable.
+            string line = content.Replace("\r", " ").Replace("\n", " ").Trim();
+            if (1000 < line.Length)
+            {
+                line = line.Substring(0, 1000) + " ...";
+            }
+
+            lock (errors)
+            {
+                if (errors.Count < 20 && !errors.Contains(line))
+                {
+                    errors.Add(line);
+                }
+            }
         }
     }
 }

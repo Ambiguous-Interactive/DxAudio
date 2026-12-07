@@ -218,6 +218,12 @@ elif "-buildTarget" in args:
     method = value("-executeMethod")
     output = os.environ.get("DXAUDIO_PLAYER_OUTPUT", "")
     if method.endswith(".SmokePlayerBuild.Il2Cpp") and value("-buildTarget") == "Win64":
+        if control == "il2cpp-build-error":
+            # The error comes long before the end of the log, as it does after Unity's shutdown output.
+            with log.open("a", encoding="utf-8") as stream:
+                stream.write("DxAudio IL2CPP build error: Currently selected scripting backend (IL2CPP) is not installed.\n")
+                stream.write("shutdown noise\n" * 50)
+            raise SystemExit(1)
         if control != "il2cpp-missing-receipt":
             build = Path(output)
             (build / "DxAudioSmoke_Data").mkdir(parents=True, exist_ok=True)
@@ -621,6 +627,7 @@ class UnityRunnerTests(unittest.TestCase):
         for control, expected in (
             ("il2cpp-missing-receipt", "did not emit the expected IL2CPP build validation receipt"),
             ("il2cpp-mono-output", "The IL2CPP build has no GameAssembly.dll"),
+            ("il2cpp-build-error", "DxAudio IL2CPP build error: Currently selected scripting backend (IL2CPP) is not installed."),
         ):
             with self.subTest(control=control):
                 status, log = self.run_validation("--il2cpp-build", control=control)

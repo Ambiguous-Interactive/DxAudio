@@ -263,9 +263,9 @@ jobs:
             if ($LASTEXITCODE -ne 0) { throw "Unity validation failed with exit code $LASTEXITCODE." }
           }
 
-      # The editor stops itself at IL2CPP_BUILD_SECONDS, activation retries
-      # included, so the command can report the build error before the step
-      # limit. A missing module or C++ toolchain is runner maintenance (#272).
+      # The command stops the editor at IL2CPP_BUILD's limit, activation retries
+      # included, and prints the build errors before the step limit. A missing
+      # module or C++ toolchain is runner maintenance (#272).
       - name: Build the IL2CPP player
         if: ${{ inputs.il2cpp_player }}
         timeout-minutes: 25

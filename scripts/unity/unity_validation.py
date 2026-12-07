@@ -75,8 +75,6 @@ ACTIVATION_SECONDS = 600.0
 CONCURRENT_SECONDS = 2700.0
 # How long a stopped run gets to stop its editor before it is killed.
 STOP_SECONDS = 10.0
-# The IL2CPP player build's editor, from launch to exit, activation retries included.
-IL2CPP_BUILD_SECONDS = 1200.0
 CREDENTIALS = ("UNITY_SERIAL", "UNITY_EMAIL", "UNITY_PASSWORD")
 COMPLETION_PATTERN = re.compile(
     r"^Test run completed\. Exiting with code (?P<code>[0-9]{1,3})(?:[ .(][^\r\n]*)?$"
@@ -176,7 +174,8 @@ class PlayerBuild:
 
 
 WEBGL_BUILD = PlayerBuild("WebGL", "WebGL", "WebGl", "webgl", 3600.0)
-IL2CPP_BUILD = PlayerBuild("IL2CPP", "Win64", "Il2Cpp", "il2cpp", IL2CPP_BUILD_SECONDS)
+# The IL2CPP editor gets 1200 s from launch to exit, activation retries included.
+IL2CPP_BUILD = PlayerBuild("IL2CPP", "Win64", "Il2Cpp", "il2cpp", 1200.0)
 IL2CPP_TIME_PATTERN = re.compile(r"DxAudio IL2CPP build took [0-9]+(?:\.[0-9]+)? s\.")
 
 
@@ -920,9 +919,18 @@ def _stage_player_build(
     ]
 
 
-def _validate_il2cpp_build(
-    build_path: Path, log_path: Path, observation: ProcessObservation
-) -> None:
+def _print_build_errors(log_path: Path, build: PlayerBuild) -> None:
+    """Print every error the smoke builder recorded, which a long log can push out of its tail."""
+    if not log_path.is_file():
+        return
+    prefix = f"DxAudio {build.kind} build error: "
+    text = safe_report(log_path.read_text(encoding="utf-8", errors="replace"))
+    for line in text.splitlines():
+        if line.startswith(prefix):
+            print(line, flush=True)
+
+
+def _validate_il2cpp_build(build_path: Path, log_path: Path, editor_seconds: float) -> None:
     """Verify that IL2CPP built the Windows player, and print its build time and inventory."""
     if not (build_path / "GameAssembly.dll").is_file():
         raise ValidationFailure(
@@ -931,9 +939,7 @@ def _validate_il2cpp_build(
     for line in log_path.read_text(encoding="utf-8", errors="replace").splitlines():
         if IL2CPP_TIME_PATTERN.fullmatch(line) is not None:
             print(line, flush=True)
-    if observation.ended_utc is not None:
-        seconds = (observation.ended_utc - observation.started_utc).total_seconds()
-        print(f"IL2CPP build editor time: {seconds:.0f} s.", flush=True)
+    print(f"IL2CPP build editor time: {editor_seconds:.0f} s.", flush=True)
     files = [path for path in build_path.rglob("*") if path.is_file()]
     total_bytes = sum(path.stat().st_size for path in files)
     print(f"IL2CPP build inventory: {len(files)} file(s), {total_bytes} byte(s).", flush=True)
@@ -1232,6 +1238,7 @@ def run(options: argparse.Namespace) -> int:
         environment["DXAUDIO_CANVAS_CAPTURE"] = str(artifacts_path / "graph-canvas")
         environment["DXAUDIO_CANVAS_REVISION"] = revision
 
+    launched = time.monotonic()
     try:
         observation = invoke_with_retry(
             command,
@@ -1251,9 +1258,7 @@ def run(options: argparse.Namespace) -> int:
     write_environment_warnings(log_path)
     if observation.origin == "wall-timeout":
         write_redacted_tail(log_path)
-        raise ValidationFailure(
-            f"Unity did not exit within {options.editor_timeout_seconds} seconds."
-        )
+        raise ValidationFailure(f"Unity did not exit within {editor_timeout:.0f} seconds.")
     if observation.origin == "stall-timeout":
         write_redacted_tail(log_path)
         raise ValidationFailure(
@@ -1266,9 +1271,12 @@ def run(options: argparse.Namespace) -> int:
             "grace period. The NUnit result remains mandatory.",
             flush=True,
         )
+    editor_seconds = time.monotonic() - launched
     exit_code = observation.exit_code or 0
     if exit_code != 0:
         write_redacted_tail(log_path)
+        if build:
+            _print_build_errors(log_path, build)
         raise ValidationFailure(f"Unity failed with exit code {exit_code}. Log: {log_path}")
     if not log_path.is_file():
         raise ValidationFailure("Unity did not write a compiler log.")
@@ -1284,7 +1292,7 @@ def run(options: argparse.Namespace) -> int:
         if build is WEBGL_BUILD:
             _validate_webgl_build(artifacts_path / build.folder)
         else:
-            _validate_il2cpp_build(artifacts_path / build.folder, log_path, observation)
+            _validate_il2cpp_build(artifacts_path / build.folder, log_path, editor_seconds)
         return 0
     if capture_mode:
         _check_receipt(log_path, receipt, False, "graph canvas capture")

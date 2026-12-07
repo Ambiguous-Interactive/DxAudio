@@ -234,8 +234,8 @@ class OtherLaneTests(unittest.TestCase):
         self.assertLess(names.index("Require acquired Unity lock"), names.index(IL2CPP_STEP))
         self.assertLess(names.index(IL2CPP_STEP), names.index("Return Unity license"))
         self.assertEqual(MODERN, step["env"]["UNITY_VERSION"])
-        # The editor stops itself, and the command stops the editor, before the step limit ends the job.
-        needed = unity_validation.IL2CPP_BUILD_SECONDS + 2 * unity_validation.STOP_SECONDS + 30
+        # The command stops the editor and prints its errors before the step limit ends the job.
+        needed = unity_validation.IL2CPP_BUILD.seconds + 2 * unity_validation.STOP_SECONDS + 30
         self.assertGreaterEqual(int(step["timeout-minutes"]) * 60, needed)
 
     def test_the_webgl_lane_drives_the_build_of_the_licensed_job(self):
