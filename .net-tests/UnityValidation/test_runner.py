@@ -216,10 +216,29 @@ elif "-buildTarget" in args:
     if not (project / "DxAudio").is_dir():
         raise SystemExit(1)
     method = value("-executeMethod")
-    if not method.endswith(".WebGlSmokeScene.Run") or value("-buildTarget") != "WebGL":
+    output = os.environ.get("DXAUDIO_PLAYER_OUTPUT", "")
+    if method.endswith(".SmokePlayerBuild.Il2Cpp") and value("-buildTarget") == "Win64":
+        if control == "il2cpp-build-error":
+            # The error comes long before the end of the log, as it does after Unity's shutdown output.
+            with log.open("a", encoding="utf-8") as stream:
+                stream.write("DxAudio IL2CPP build error: Currently selected scripting backend (IL2CPP) is not installed.\n")
+                stream.write("shutdown noise\n" * 50)
+            raise SystemExit(1)
+        if control != "il2cpp-missing-receipt":
+            build = Path(output)
+            (build / "DxAudioSmoke_Data").mkdir(parents=True, exist_ok=True)
+            (build / "DxAudioSmoke.exe").write_bytes(b"exe")
+            if control == "il2cpp-mono-output":
+                (build / "MonoBleedingEdge").mkdir()
+            else:
+                (build / "GameAssembly.dll").write_bytes(b"il2cpp")
+            with log.open("a", encoding="utf-8") as stream:
+                stream.write("DxAudio IL2CPP build took 12.5 s.\n")
+                stream.write("DxAudio IL2CPP build validation passed.\n")
+        raise SystemExit(0)
+    if not method.endswith(".SmokePlayerBuild.WebGl") or value("-buildTarget") != "WebGL":
         raise SystemExit(2)
     if control != "webgl-missing-receipt":
-        output = os.environ.get("DXAUDIO_WEBGL_OUTPUT", "")
         if control != "webgl-missing-artifacts" and output:
             build = Path(output)
             (build / "Build").mkdir(parents=True, exist_ok=True)
@@ -292,7 +311,7 @@ class UnityRunnerTests(unittest.TestCase):
             "UnityHelpers.ruleset",
             "UnityValidation/ArchiveSmoke.cs",
             "UnityValidation/AnalyzerActivation.cs",
-            "UnityValidation/WebGlSmokeScene.cs",
+            "UnityValidation/SmokePlayerBuild.cs",
             "UnityValidation/WebGlSmokePlayer.cs",
         ):
             shutil.copy2(ROOT / ".net-tests" / path, self.fixture / ".net-tests" / path)
@@ -550,7 +569,7 @@ class UnityRunnerTests(unittest.TestCase):
         status, log = self.run_validation("--webgl-build")
         self.assertEqual(status, 0, log)
         project = self.root / f"dxaudio-unity-{VERSION}-control"
-        self.assertTrue((project / "Assets/Editor/WebGlSmokeScene.cs").is_file())
+        self.assertTrue((project / "Assets/Editor/SmokePlayerBuild.cs").is_file())
         self.assertTrue((project / "Assets/WebGlSmokePlayer.cs").is_file())
         manifest = json.loads((project / "Packages/manifest.json").read_text(encoding="utf-8-sig"))
         self.assertNotIn("testables", manifest)
@@ -582,6 +601,43 @@ class UnityRunnerTests(unittest.TestCase):
             (("--webgl-build", "--archive-smoke"), "The WebGL build runs on its own"),
             (("--webgl-build", "--integration-player-smoke"), "The WebGL build runs on its own"),
             (("--webgl-build", "--dxmessaging-version", "3.3.0"), "The WebGL build runs on its own"),
+        ):
+            with self.subTest(arguments=arguments):
+                status, log = self.run_validation(*arguments, archive=self.archive)
+                self.assertNotEqual(status, 0, log)
+                self.assertIn(expected, log)
+
+    def test_il2cpp_build_requires_receipt_and_game_assembly(self):
+        status, log = self.run_validation("--il2cpp-build")
+        self.assertEqual(status, 0, log)
+        project = self.root / f"dxaudio-unity-{VERSION}-control"
+        self.assertTrue((project / "Assets/Editor/SmokePlayerBuild.cs").is_file())
+        self.assertTrue((project / "Assets/WebGlSmokePlayer.cs").is_file())
+        manifest = json.loads((project / "Packages/manifest.json").read_text(encoding="utf-8-sig"))
+        self.assertNotIn("testables", manifest)
+        self.assertEqual(manifest["dependencies"]["com.wallstop-studios.dxaudio"], "file:../DxAudio")
+        results = self.root / f"dxaudio-results-{VERSION}-control"
+        self.assertTrue((results / "il2cpp-build" / "GameAssembly.dll").is_file())
+        self.assertTrue((results / "il2cpp.log").is_file())
+        self.assertFalse((results / "editmode-results.xml").exists())
+        # The build time comes from Unity's build report, and the editor time from the run.
+        self.assertIn("DxAudio IL2CPP build took 12.5 s.", log)
+        self.assertRegex(log, r"IL2CPP build editor time: [0-9]+ s\.")
+        self.assertIn("IL2CPP build inventory:", log)
+        for control, expected in (
+            ("il2cpp-missing-receipt", "did not emit the expected IL2CPP build validation receipt"),
+            ("il2cpp-mono-output", "The IL2CPP build has no GameAssembly.dll"),
+            ("il2cpp-build-error", "DxAudio IL2CPP build error: Currently selected scripting backend (IL2CPP) is not installed."),
+        ):
+            with self.subTest(control=control):
+                status, log = self.run_validation("--il2cpp-build", control=control)
+                self.assertNotEqual(status, 0, log)
+                self.assertIn(expected, log)
+        for arguments, expected in (
+            (("--il2cpp-build", "--webgl-build"), "Pass one player build"),
+            (("--il2cpp-build", "--archive-smoke"), "The IL2CPP build runs on its own"),
+            (("--il2cpp-build", "--dxmessaging-version", "3.3.0"), "The IL2CPP build runs on its own"),
+            (("--il2cpp-build", "--with-unity-helpers"), "Unity Helpers validation requires EditMode"),
         ):
             with self.subTest(arguments=arguments):
                 status, log = self.run_validation(*arguments, archive=self.archive)

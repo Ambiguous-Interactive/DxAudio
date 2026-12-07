@@ -242,6 +242,81 @@ class GraphCanvasCaptureTests(unittest.TestCase):
         (path / "module.png").write_bytes(png)
 
 
+class PlayerBuildTests(unittest.TestCase):
+    def test_the_il2cpp_editor_limit_caps_the_default_timeout(self) -> None:
+        limits: list[float] = []
+
+        def editor(
+            command: Sequence[str],
+            environment: dict[str, str],
+            log_path: Path,
+            _observation_path: Path,
+            timeout: float,
+            _stall: int,
+            _grace: int,
+            _watch_tests: bool,
+        ) -> validation.ProcessObservation:
+            limits.append(timeout)
+            assert command[command.index("-buildTarget") + 1] == "Win64"
+            output = Path(environment["DXAUDIO_PLAYER_OUTPUT"])
+            output.mkdir(parents=True)
+            (output / "GameAssembly.dll").write_bytes(b"il2cpp")
+            log_path.write_text("DxAudio IL2CPP build validation passed.\n", encoding="utf-8")
+            return validation.ProcessObservation(
+                origin="process-exit", raw_exit_code=0, exit_code=0
+            )
+
+        with (
+            tempfile.TemporaryDirectory() as directory,
+            patch.dict(
+                os.environ,
+                {
+                    "RUNNER_TEMP": directory,
+                    "UNITY_SERIAL": "a",
+                    "UNITY_EMAIL": "b",
+                    "UNITY_PASSWORD": "c",
+                },
+            ),
+            patch.object(validation, "invoke_unity", side_effect=editor),
+            contextlib.redirect_stdout(io.StringIO()),
+        ):
+            arguments = [
+                "run",
+                "--unity-version",
+                "6000.5.2f1",
+                "--unity-editor-path",
+                "Fixture",
+                "--package-root",
+                str(REPO_ROOT),
+                "--il2cpp-build",
+            ]
+            assert validation.main(arguments) == 0
+        # The default editor limit (2400 s) is longer than the workflow step, so the build's own limit must apply.
+        assert len(limits) == 1
+        assert validation.IL2CPP_BUILD.seconds - 60 < limits[0] <= validation.IL2CPP_BUILD.seconds
+
+    def test_the_builder_has_each_entry_point_and_log_line_the_validator_reads(self) -> None:
+        # Only a licensed run compiles the builder, so its names and log lines are checked here.
+        source = (REPO_ROOT / ".net-tests/UnityValidation/SmokePlayerBuild.cs").read_text(
+            encoding="utf-8"
+        )
+        for build in (validation.WEBGL_BUILD, validation.IL2CPP_BUILD):
+            assert f"public static void {build.method}()" in source, build.method
+            assert f'Build("{build.kind}", ' in source, build.kind
+        for line in (
+            'Environment.GetEnvironmentVariable("DXAUDIO_PLAYER_OUTPUT")',
+            '$"DxAudio {kind} build validation passed."',
+            '$"DxAudio {kind} build took {seconds} s."',
+            '$"DxAudio {kind} build error: {error}"',
+        ):
+            assert line in source, line
+        assert (
+            validation.IL2CPP_TIME_PATTERN.fullmatch("DxAudio IL2CPP build took 75.3 s.")
+            is not None
+        )
+        assert validation.IL2CPP_BUILD.receipt == "DxAudio IL2CPP build validation passed."
+
+
 @unittest.skipIf(sys.platform == "win32", "taskkill /T stops the whole tree on Windows.")
 class StopTests(unittest.TestCase):
     def test_a_run_that_ignores_sigint_still_loses_its_editor(self) -> None:

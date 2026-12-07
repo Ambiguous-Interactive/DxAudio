@@ -7,7 +7,8 @@ name: Unity Tests
 # WebGL build or drive fails only the optional "WebGL CI Success" context. The
 # nightly schedule and a manual dispatch add a second licensed job for the
 # oldest supported editor. That lane runs for no pull request, so its own
-# "Unity Floor Success" aggregate is not a required check.
+# "Unity Floor Success" aggregate is not a required check. Only a manual
+# dispatch with il2cpp_player builds the Windows IL2CPP player (#272).
 on:
   pull_request:
   push:
@@ -30,6 +31,10 @@ on:
         description: Baseline revision for the graph comparison (default main)
         type: string
         default: main
+      il2cpp_player:
+        description: Build the Windows IL2CPP development player and report its build time
+        type: boolean
+        default: false
 
 concurrency:
   # The organization enrollment contract (build-lock #274) requires literal
@@ -257,6 +262,21 @@ jobs:
             uv run --no-project scripts/unity/unity_validation.py run --unity-import-archive=$archive --label=unitypackage-import
             if ($LASTEXITCODE -ne 0) { throw "Unity validation failed with exit code $LASTEXITCODE." }
           }
+
+      # The command stops the editor at IL2CPP_BUILD's limit, activation retries
+      # included, and prints the build errors before the step limit. A missing
+      # module or C++ toolchain is runner maintenance (#272).
+      - name: Build the IL2CPP player
+        if: ${{ inputs.il2cpp_player }}
+        timeout-minutes: 25
+        shell: pwsh
+        env:
+          UNITY_VERSION: 6000.5.2f1
+          UNITY_EDITOR_PATH: ${{ steps.ensure_unity_editor.outputs.editor-path }}
+          UNITY_SERIAL: ${{ secrets.UNITY_SERIAL }}
+          UNITY_EMAIL: ${{ secrets.UNITY_EMAIL }}
+          UNITY_PASSWORD: ${{ secrets.UNITY_PASSWORD }}
+        run: uv run --no-project scripts/unity/unity_validation.py run --il2cpp-build --label il2cpp
 
       - name: Capture graph canvas with batch graphics
         id: capture_graphics
