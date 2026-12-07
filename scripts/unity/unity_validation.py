@@ -178,7 +178,8 @@ WEBGL_BUILD = PlayerBuild("WebGL", "WebGL", "webgl", 3600.0)
 IL2CPP_BUILD = PlayerBuild("IL2CPP", "Win64", "il2cpp", 900.0)
 IL2CPP_TIME_PATTERN = re.compile(r"DxAudio IL2CPP build took [0-9]+(?:\.[0-9]+)? s\.")
 # The IL2CPP allocation lane (#272): the player that AllocationPlayerBuild.cs writes, and the limit on its run.
-# EditMode spends 173 s in AllocationTests, 161 s of it in the listener peak-tap cases (#259).
+# EditMode spends about 12 s in the AllocationTests cases the player runs; the 161 s listener peak-tap cases are
+# editor-only and stay in EditorAllocationTests (#259).
 ALLOCATION_PLAYER = "DxAudioAllocations.exe"
 ALLOCATION_RUN_SECONDS = 600.0
 # The test sources the allocation player holds, relative to Tests/Editor. None may use the editor assembly;
@@ -1100,7 +1101,19 @@ def check_allocation_result(root: ET.Element) -> int:
     if root.tag == "test-suite" and root.get("result") != "Passed":
         print("IL2CPP allocation failures:", flush=True)
         failed = write_failed_cases(root)
-        raise ValidationFailure(f"The IL2CPP allocation player failed {failed} case(s).")
+        # An ignored case or a fixture setup error fails the root without a failed case.
+        reason = root.find("failure/message")
+        parts = (
+            root.get("result", "no result"),
+            root.get("label", ""),
+            root.get("site", ""),
+            "" if reason is None else "".join(reason.itertext()),
+        )
+        detail = " ".join(part for part in parts if part)
+        detail = WHITESPACE_PATTERN.sub(" ", safe_report(detail)).strip()
+        raise ValidationFailure(
+            f"The IL2CPP allocation player failed {failed} case(s); the run result is {detail}."
+        )
     passed = assert_passing_nunit_result(root, "test-suite", "IL2CPP allocation")
     for fixture in ALLOCATION_FIXTURES:
         if not any(
@@ -1130,7 +1143,8 @@ def _run_allocation_player(build_path: Path, artifacts_path: Path) -> None:
     """Run the IL2CPP allocation player headless and judge the result it writes."""
     results_path = artifacts_path / "il2cpp-results.xml"
     log_path = artifacts_path / "il2cpp-player.log"
-    environment = dict(os.environ)
+    # The player needs no license, so it gets no credentials.
+    environment = {key: value for key, value in os.environ.items() if key not in CREDENTIALS}
     environment["DXAUDIO_PLAYER_RESULTS"] = str(results_path)
     command = [
         str(build_path / ALLOCATION_PLAYER),

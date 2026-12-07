@@ -6,12 +6,61 @@ namespace WallstopStudios.DxAudio.Tests.Editor
     using WallstopStudios.DxAudio.Editor;
     using Stopwatch = System.Diagnostics.Stopwatch;
 
-    /// <summary>Checks managed allocations in the editor's Mix Monitor and graph audition, which no player build holds.</summary>
+    /// <summary>Checks managed allocations in the editor's Mix Monitor, listener peak tap and graph audition, which no player build holds.</summary>
     /// <remarks><see cref="AllocationTests"/> keeps the runtime cases, so a player build can run them (#272).</remarks>
     public sealed class EditorAllocationTests
     {
         private const int MeasuredCalls = AllocationTests.MeasuredCalls;
         private const int WarmupCalls = AllocationTests.WarmupCalls;
+
+        [TestCase(2, 1f)]
+        [TestCase(8, 1f)]
+        [TestCase(2, 0.5f)]
+        [TestCase(8, 0.5f)]
+        public void AListenerPeakTapDoesNotAllocate(int channels, float gain)
+        {
+            using MadeObjects made = new();
+            GameObject host = made.Track(new GameObject("listener tap probe"));
+            host.SetActive(false);
+            AudioMixBus bus = host.AddComponent<AudioMixBus>();
+            Assert.That(bus.TryAttachPeakTap(out StereoPeakTap tap), Is.True);
+            tap.AuditionGain = gain;
+            float[] block = new float[512 * channels];
+            int queuedBlocks = 0;
+            bool lostAudio = false;
+            float peak = 0f;
+            void ProcessBlock()
+            {
+                block[0] = 0.5f;
+                block[1] = -0.25f;
+                bus.ProcessBuffer(block, channels);
+                if (++queuedBlocks == 16)
+                {
+                    queuedBlocks = 0;
+                    if (tap.TryReadTruePeak(out float value, out bool overrun))
+                    {
+                        peak = Math.Max(peak, value);
+                    }
+
+                    lostAudio = lostAudio || overrun;
+                }
+            }
+
+            for (int index = 0; index < WarmupCalls; ++index)
+            {
+                ProcessBlock();
+            }
+
+            _ = tap.TryRead(out _, out _);
+            peak = 0f;
+            Debug.Log($"Measure listener tap allocations over {MeasuredCalls} blocks of 512 frames and {channels} channels.");
+            AllocationCounter.AssertNoAllocations(ProcessBlock, MeasuredCalls, "A listener peak tap block");
+            Assert.That(tap.TryRead(out float left, out float right), Is.True);
+            Assert.That(left, Is.EqualTo(0.5f * gain));
+            Assert.That(right, Is.EqualTo(0.25f * gain));
+            Assert.That(peak, Is.EqualTo(0.5f * gain));
+            Assert.That(lostAudio, Is.False);
+        }
 
         [Test]
         public void PlayingWithTheMixMonitorEnabledDoesNotAllocate()

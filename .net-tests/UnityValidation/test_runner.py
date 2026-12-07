@@ -3,6 +3,7 @@
 import json
 import os
 from pathlib import Path
+import re
 import shutil
 import signal
 import subprocess
@@ -283,6 +284,9 @@ control = os.environ.get("CONTROL", "")
 if args[:2] != ["-batchmode", "-nographics"] or "-logFile" not in args:
     raise SystemExit(2)
 Path(args[args.index("-logFile") + 1]).write_text("Fake IL2CPP player\n" + "player noise\n" * 5, encoding="utf-8")
+# The player needs no license, so the validator must not hand it the credentials.
+if any(key in os.environ for key in ("UNITY_SERIAL", "UNITY_EMAIL", "UNITY_PASSWORD")):
+    raise SystemExit(4)
 if control == "il2cpp-no-result":
     raise SystemExit(0)
 fixtures = {
@@ -329,7 +333,11 @@ for fixture, cases in fixtures.items():
     all_passed += passed
     all_failed += failed
 assembly = suite("Assembly", "WallstopStudios.DxAudio.Tests.Editor.dll", fixture_parts, all_passed, all_failed)
-Path(os.environ["DXAUDIO_PLAYER_RESULTS"]).write_text(suite("TestSuite", "DxAudioAllocations", [assembly], all_passed, all_failed), encoding="utf-8")
+root = suite("TestSuite", "DxAudioAllocations", [assembly], all_passed, all_failed)
+if control == "il2cpp-ignored":
+    # NUnit marks the run Skipped when a case is ignored, with no failed case.
+    root = root.replace('result="Passed"', 'result="Skipped" label="Ignored" site="Child"', 1)
+Path(os.environ["DXAUDIO_PLAYER_RESULTS"]).write_text(root, encoding="utf-8")
 """
 
 FAKE_FETCH = '''
@@ -339,6 +347,31 @@ out = pathlib.Path(sys.argv[sys.argv.index("--output-dir") + 1])
 for name in ("WallstopStudios.UnityHelpers.Analyzers.dll", "nunit.analyzers.dll"):
     (out / name).write_bytes(b"fake binary")
 '''
+
+
+# A public or internal member or type that a Runtime file declares only under #if UNITY_EDITOR, which no player has.
+ACCESSIBLE_DECLARATION = re.compile(r"^\s*(?:\[[^\]]*\]\s*)*(?:(?:public|internal)\s+)(?:(?:static|readonly|sealed|abstract|override|virtual|partial|const|new)\s+)*[\w<>\[\],.? ]*?\b(\w+)\s*(?:<[^>]*>)?\s*(?:\(|=|;|\{|$)")
+
+
+def editor_only_runtime_names(root):
+    """Return the names that Runtime declares only inside #if UNITY_EDITOR blocks."""
+    inside, outside = set(), set()
+    for path in root.rglob("*.cs"):
+        editor_blocks = []
+        for line in path.read_text(encoding="utf-8").splitlines():
+            directive = line.strip()
+            if directive.startswith("#if"):
+                condition = directive[3:].strip()
+                editor_blocks.append(condition == "UNITY_EDITOR" or condition.startswith("UNITY_EDITOR &&"))
+            elif directive.startswith(("#else", "#elif")):
+                editor_blocks[-1] = False
+            elif directive.startswith("#endif"):
+                editor_blocks.pop()
+            else:
+                match = ACCESSIBLE_DECLARATION.match(line)
+                if match is not None:
+                    (inside if any(editor_blocks) else outside).add(match.group(1))
+    return inside - outside
 
 
 def process_is_alive(pid: int) -> bool:
@@ -729,6 +762,7 @@ class UnityRunnerTests(unittest.TestCase):
             ("il2cpp-planted", "SfxThrottle.IsReady, double clock (1,000 calls) allocated 1000 GC.Alloc samples."),
             ("il2cpp-missing-fixture", "The IL2CPP allocation player ran no DspWarmCacheTests case."),
             ("il2cpp-missing-control", "did not pass its positive control: TheProfilerSeesASingleTransientAllocation"),
+            ("il2cpp-ignored", "The IL2CPP allocation player failed 0 case(s); the run result is Skipped Ignored Child."),
         ):
             with self.subTest(control=control):
                 status, log = self.run_validation("--il2cpp-allocations", control=control)
@@ -737,7 +771,7 @@ class UnityRunnerTests(unittest.TestCase):
         for control in ("il2cpp-counter-zero", "il2cpp-planted"):
             with self.subTest(control=control):
                 status, log = self.run_validation("--il2cpp-allocations", control=control)
-                self.assertIn("The IL2CPP allocation player failed 1 case(s).", log)
+                self.assertIn("The IL2CPP allocation player failed 1 case(s); the run result is Failed.", log)
         for arguments, expected in (
             (("--il2cpp-allocations", "--webgl-build"), "Pass one player build"),
             (("--il2cpp-allocations", "--archive-smoke"), "The IL2CPP build runs on its own"),
@@ -751,10 +785,13 @@ class UnityRunnerTests(unittest.TestCase):
 
     def test_the_allocation_suite_compiles_without_the_editor_assembly(self):
         # Only a licensed run compiles the player, so the suite's sources are checked here.
+        editor_only = editor_only_runtime_names(ROOT / "Runtime")
+        self.assertIn("TryAttachPeakTap", editor_only, "the scan must see the members that only the editor compiles")
         for name in unity_validation.ALLOCATION_SUITE:
             text = (ROOT / "Tests/Editor" / name).read_text(encoding="utf-8")
             for symbol in ("UnityEditor", "DxAudio.Editor", "#if UNITY_EDITOR"):
                 self.assertNotIn(symbol, text, name)
+            self.assertEqual([], sorted(member for member in editor_only if re.search(rf"\b{member}\b", text)), name)
         self.assertEqual(
             ("StructKeyAllocationTests", "DspWarmCacheTests", "DspClockPatternLoopTests", "DspLiveVoiceCoreTests", "AllocationTests"),
             unity_validation.ALLOCATION_FIXTURES,
