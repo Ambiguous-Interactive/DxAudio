@@ -5,8 +5,9 @@ A fake dotnet on PATH acts like the real muxer. In a folder with a
 ``global.json`` it reports the pinned SDK when it has it, and fails when it
 does not. Elsewhere it reports its newest SDK (the first one listed), or the
 SDK that a ``global.json`` above the repository would pick. The cases cover
-the pinned SDK, a newer SDK beside it, a stale SDK first on PATH, an older
-SDK picked above the repository, and no dotnet at all.
+the pinned SDK, a newer SDK or an older band of the pinned major, a stale
+SDK first on PATH, an older SDK or none picked above the repository, and no
+dotnet at all.
 """
 
 from __future__ import annotations
@@ -37,6 +38,8 @@ GLOBAL_JSON = REPO_ROOT / ".net-tests" / "global.json"
 PINNED = str(json.loads(GLOBAL_JSON.read_text(encoding="utf-8"))["sdk"]["version"])
 STALE = "9.0.306"
 NEWER = "99.0.100"
+# An older feature band of the pinned major still runs the tools.
+SAME_MAJOR = PINNED.split(".")[0] + ".0.100"
 
 FAKE_DOTNET = """import json
 import os
@@ -54,7 +57,11 @@ if pin.is_file():
         sys.exit(145)
     print(wanted)
 else:
-    print(os.environ.get("FAKE_DOTNET_PICKED_ABOVE", installed[0]))
+    picked = os.environ.get("FAKE_DOTNET_PICKED_ABOVE", installed[0])
+    if picked == "none":
+        print("A compatible .NET SDK was not found.", file=sys.stderr)
+        sys.exit(145)
+    print(picked)
 """
 
 
@@ -95,14 +102,14 @@ def case_passes_when_the_dotnet_on_path_runs_the_pinned_sdk() -> None:
     )
 
 
-def case_passes_when_a_newer_sdk_runs_the_tool_steps() -> None:
-    # A newer SDK runs the tools, so the check passes without the pinned SDK too: CI runner images pick their newest
-    # SDK at the root. The analysis, which builds under global.json, reports a missing pinned SDK itself.
-    for sdks in ((NEWER, PINNED), (NEWER,)):
+def case_passes_when_the_root_sdk_has_the_pinned_major_or_newer() -> None:
+    # The tools need only the pinned major, so the check passes without the pinned SDK too: CI runner images pick their
+    # newest SDK at the root. The analysis, which builds under global.json, reports a missing pinned SDK itself.
+    for sdks in ((NEWER, PINNED), (NEWER,), (SAME_MAJOR,)):
         lines, exit_code, _ = run_check(sdks)
-        assert_exit_code(0, f"a newer SDK at the root must pass with {sdks}: {lines}", exit_code)
+        assert_exit_code(0, f"the root SDK {sdks[0]} must pass: {lines}", exit_code)
         assert_true(
-            len(lines) == 1 and NEWER in lines[0], f"the pass must name the root SDK: {lines}"
+            len(lines) == 1 and sdks[0] in lines[0], f"the pass must name the root SDK: {lines}"
         )
 
 
@@ -131,7 +138,7 @@ def case_names_the_root_sdk_when_a_global_json_above_picks_an_older_one() -> Non
 
 
 def case_names_no_root_sdk_when_a_global_json_above_picks_a_missing_one() -> None:
-    lines, exit_code, _ = run_check((PINNED,), picked_above="")
+    lines, exit_code, _ = run_check((PINNED,), picked_above="none")
     assert_exit_code(1, f"no SDK at the repository root must fail: {lines}", exit_code)
     assert_true(len(lines) == 1, f"the failure must be one line: {lines}")
     assert_true(
@@ -157,7 +164,8 @@ def main() -> int:
         case_passes_when_the_dotnet_on_path_runs_the_pinned_sdk,
     )
     run_case(
-        "Passes_WhenANewerSdkRunsTheToolSteps", case_passes_when_a_newer_sdk_runs_the_tool_steps
+        "Passes_WhenTheRootSdkHasThePinnedMajorOrNewer",
+        case_passes_when_the_root_sdk_has_the_pinned_major_or_newer,
     )
     run_case(
         "NamesBothVersions_WhenAnotherSdkIsFirstOnPath",

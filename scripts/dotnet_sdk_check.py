@@ -1,16 +1,17 @@
 #!/usr/bin/env python3
-"""Fail with one line when the dotnet on PATH runs an SDK older than the pin (#244).
+"""Fail with one line when the dotnet on PATH runs an SDK of an older major version than the pin (#244).
 
 ``.net-tests/global.json`` pins the SDK with ``rollForward: disable``. The
 C# tool steps (``dotnet tool restore`` and CSharpier) run at the repository
 root, where dotnet picks its newest SDK unless a ``global.json`` above the
-repository picks another. CSharpier's tool package has builds only for
-net10.0 and later, so an older SDK there fails the restore with a packaging
+repository picks another. A tool package targets an SDK major version
+(CSharpier 1.4.2 ships net10.0 and net11.0 builds that roll forward to a
+newer major), so an SDK of an older major fails the restore with a packaging
 error that names no SDK. This check runs before the tool steps in the gate
-and the fast check, and names the versions and the fix instead. A newer SDK
-passes, because it runs the tools. A missing pinned SDK still fails the
-analysis, which builds under global.json, and dotnet's error there names the
-pinned SDK and that file.
+and the fast check, and names the versions and the fix instead. Any SDK of
+the pinned major or newer passes, so CI runner images need no exact SDK. A
+missing pinned SDK still fails the analysis, which builds under global.json,
+and dotnet's error there names the pinned SDK and that file.
 """
 
 from __future__ import annotations
@@ -51,10 +52,10 @@ def selected_version(dotnet: str, directory: Path) -> str | None:
     return version if completed.returncode == 0 and version else None
 
 
-def release(version: str | None) -> tuple[int, int, int] | None:
-    """Return the major, minor and patch numbers of an SDK version, without a preview label."""
-    match = re.match(r"(\d+)\.(\d+)\.(\d+)", version or "")
-    return None if match is None else (int(match[1]), int(match[2]), int(match[3]))
+def major(version: str | None) -> int | None:
+    """Return the major version number of an SDK version, or None when there is none."""
+    match = re.match(r"(\d+)\.", version or "")
+    return None if match is None else int(match[1])
 
 
 def main() -> int:
@@ -64,11 +65,11 @@ def main() -> int:
         print(f"No dotnet is on PATH, and .net-tests/global.json pins SDK {pinned}. {FIX}")
         return 1
     active = selected_version(dotnet, REPO_ROOT)
-    floor = release(pinned)
-    picked = release(active)
+    floor = major(pinned)
+    picked = major(active)
     if floor is not None and picked is not None and floor <= picked:
         print(
-            f"dotnet SDK {active} ({dotnet}), no older than SDK {pinned}, which .net-tests/global.json pins"
+            f"dotnet SDK {active} ({dotnet}) runs the C# tools; .net-tests/global.json pins SDK {pinned}"
         )
         return 0
     # A dotnet that has the pinned SDK but picks an older one at the root follows a global.json above the repository.
