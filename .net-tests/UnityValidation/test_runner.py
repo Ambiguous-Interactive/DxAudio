@@ -179,7 +179,7 @@ if "-runTests" in args:
             "<output>DxAudio DSP render: Noise Gate, added p95 534.00 us, wall-time reference 426.67 us (over).</output></test-case>"
         )
         parts.append(
-            '<test-case fullname="WallstopStudios.DxAudio.Tests.Editor.AllocationTests.MixMonitorMeasuresOnlyTheSelectedPlayersPlayCalls" result="Passed" duration="0.300">'
+            '<test-case fullname="WallstopStudios.DxAudio.Tests.Editor.EditorAllocationTests.MixMonitorMeasuresOnlyTheSelectedPlayersPlayCalls" result="Passed" duration="0.300">'
             "<output>Mix Monitor Play probe over 100000 single-voice plays. Off 230.000 ms. On 299.000 ms.</output></test-case>"
         )
         parts.append(

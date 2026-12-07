@@ -128,7 +128,7 @@ MEASUREMENTS: tuple[tuple[str, str, str, bool], ...] = (
         True,
     ),
     (
-        "AllocationTests.MixMonitor",
+        "EditorAllocationTests.MixMonitor",
         "Mix Monitor ",
         "Mix Monitor timings",
         False,
