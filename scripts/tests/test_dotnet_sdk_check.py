@@ -6,8 +6,10 @@ A fake dotnet on PATH acts like the real muxer. In a folder with a
 does not. Elsewhere it reports its newest SDK (the first one listed), or the
 SDK that a ``global.json`` above the repository would pick. The cases cover
 the pinned SDK, a newer SDK or an older band of the pinned major, a stale
-SDK first on PATH, an older SDK or none picked above the repository, and no
-dotnet at all.
+SDK or a preview of the pinned major first on PATH, an older SDK or none
+picked above the repository, and no dotnet at all. A missing SDK prints the
+installed SDKs on stdout and exits 155, as the .NET 10 muxer does, so a check
+that ignores the exit code fails a case.
 """
 
 from __future__ import annotations
@@ -38,8 +40,9 @@ GLOBAL_JSON = REPO_ROOT / ".net-tests" / "global.json"
 PINNED = str(json.loads(GLOBAL_JSON.read_text(encoding="utf-8"))["sdk"]["version"])
 STALE = "9.0.306"
 NEWER = "99.0.100"
-# An older feature band of the pinned major still runs the tools.
+# An older feature band of the pinned major still runs the tools; a preview of it does not.
 SAME_MAJOR = PINNED.split(".")[0] + ".0.100"
+SAME_MAJOR_PREVIEW = SAME_MAJOR + "-rc.2.25502.107"
 
 FAKE_DOTNET = """import json
 import os
@@ -48,19 +51,27 @@ from pathlib import Path
 
 installed = os.environ["FAKE_DOTNET_SDKS"].split(",")
 pin = Path.cwd() / "global.json"
+
+
+def missing():
+    # Like the .NET 10 muxer: the installed SDKs go to stdout, the error to stderr, and the exit code is 155.
+    for version in installed:
+        print(f"{version} [/fake/sdk]")
+    print("A compatible .NET SDK was not found.", file=sys.stderr)
+    sys.exit(155)
+
+
 if sys.argv[1:] != ["--version"]:
     sys.exit(2)
 if pin.is_file():
     wanted = json.loads(pin.read_text(encoding="utf-8"))["sdk"]["version"]
     if wanted not in installed:
-        print("A compatible .NET SDK was not found.", file=sys.stderr)
-        sys.exit(145)
+        missing()
     print(wanted)
 else:
     picked = os.environ.get("FAKE_DOTNET_PICKED_ABOVE", installed[0])
-    if picked == "none":
-        print("A compatible .NET SDK was not found.", file=sys.stderr)
-        sys.exit(145)
+    if picked == "MISSING":
+        missing()
     print(picked)
 """
 
@@ -138,12 +149,21 @@ def case_names_the_root_sdk_when_a_global_json_above_picks_an_older_one() -> Non
 
 
 def case_names_no_root_sdk_when_a_global_json_above_picks_a_missing_one() -> None:
-    lines, exit_code, _ = run_check((PINNED,), picked_above="none")
+    lines, exit_code, _ = run_check((PINNED,), picked_above="MISSING")
     assert_exit_code(1, f"no SDK at the repository root must fail: {lines}", exit_code)
     assert_true(len(lines) == 1, f"the failure must be one line: {lines}")
     assert_true(
         "picks SDK none at the repository root" in lines[0], f"the line must say no SDK: {lines[0]}"
     )
+
+
+def case_names_both_versions_when_a_preview_of_the_pinned_major_runs_the_tools() -> None:
+    lines, exit_code, _ = run_check((SAME_MAJOR_PREVIEW,))
+    assert_exit_code(1, f"a preview of the pinned major must fail: {lines}", exit_code)
+    assert_true(len(lines) == 1, f"the failure must be one line: {lines}")
+    line = lines[0]
+    assert_true(f"runs SDK {SAME_MAJOR_PREVIEW}" in line, f"the line must name the preview: {line}")
+    assert_true(f"pins SDK {PINNED}" in line, f"the line must name the pinned SDK: {line}")
 
 
 def case_names_the_pin_when_no_dotnet_is_on_path() -> None:
@@ -178,6 +198,10 @@ def main() -> int:
     run_case(
         "NamesNoRootSdk_WhenAGlobalJsonAbovePicksAMissingOne",
         case_names_no_root_sdk_when_a_global_json_above_picks_a_missing_one,
+    )
+    run_case(
+        "NamesBothVersions_WhenAPreviewOfThePinnedMajorRunsTheTools",
+        case_names_both_versions_when_a_preview_of_the_pinned_major_runs_the_tools,
     )
     run_case("NamesThePin_WhenNoDotnetIsOnPath", case_names_the_pin_when_no_dotnet_is_on_path)
 

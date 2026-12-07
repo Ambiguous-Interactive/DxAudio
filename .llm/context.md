@@ -250,11 +250,12 @@ See [llm-attribution](./skills/llm-attribution/SKILL.md).
 - The devcontainer installs `nanocoder`, OpenCode v2, Codex, Claude Code, and the Antigravity CLI (`agy`) as the
   non-root user. Never use `sudo npm`; rerun `uv run .devcontainer/install_npm_tools.py` for npm tools,
   `python3 .devcontainer/antigravity_cli.py` for `agy`, or rebuild.
-- The C# analysis builds with the SDK that `.net-tests/global.json` pins, and the C# tools need that SDK's major
-  version or newer, from the first `dotnet` on `PATH`. A devcontainer built before that pin has an older SDK at
-  `/usr/bin/dotnet`. Then `scripts/dotnet_sdk_check.py` fails before the tool restore, in the fast check and the
-  gate, and names both versions. Rebuild the devcontainer, or install the pinned SDK and put its `dotnet` first on
-  `PATH`.
+- The C# analysis builds with the SDK that `.net-tests/global.json` pins, and the C# tools need a release of that
+  SDK's major version or newer, from the first `dotnet` on `PATH`. A devcontainer built before the pin has SDK 9 at
+  `/usr/bin/dotnet`. Then `scripts/dotnet_sdk_check.py` fails before the C# tools run, in the fast check and the
+  gate, and names both versions. After a pin bump within one major version, the analysis fails instead, and
+  dotnet's error names the pinned SDK and `global.json`. For either, rebuild the devcontainer, or install the
+  pinned SDK and put its `dotnet` first on `PATH`.
 - Secrets live in gitignored `.env.local` (template `.env.local.example`). Generated agent and MCP configs are
   gitignored and reference environment variables, never literals.
 - `npm run mcp:sync` writes the seven frontend configs; `npm run mcp:doctor` checks credentials and endpoints.

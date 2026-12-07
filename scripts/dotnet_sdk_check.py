@@ -9,7 +9,9 @@ repository picks another. A tool package targets an SDK major version
 newer major), so an SDK of an older major fails the restore with a packaging
 error that names no SDK. This check runs before the tool steps in the gate
 and the fast check, and names the versions and the fix instead. Any SDK of
-the pinned major or newer passes, so CI runner images need no exact SDK. A
+the pinned major or newer passes, except a preview of the pinned major,
+whose runtime is older than the release the tools need. So CI runner images
+need no exact SDK. A
 missing pinned SDK still fails the analysis, which builds under global.json,
 and dotnet's error there names the pinned SDK and that file.
 """
@@ -58,6 +60,15 @@ def major(version: str | None) -> int | None:
     return None if match is None else int(match[1])
 
 
+def runs_the_tools(active: str | None, pinned: str) -> bool:
+    """Return whether an SDK runs the C# tools: a newer major, or a release of the pinned major."""
+    floor = major(pinned)
+    picked = major(active)
+    if floor is None or picked is None or active is None:
+        return False
+    return picked > floor or (picked == floor and "-" not in active)
+
+
 def main() -> int:
     pinned = pinned_version()
     dotnet = shutil.which("dotnet")
@@ -65,9 +76,7 @@ def main() -> int:
         print(f"No dotnet is on PATH, and .net-tests/global.json pins SDK {pinned}. {FIX}")
         return 1
     active = selected_version(dotnet, REPO_ROOT)
-    floor = major(pinned)
-    picked = major(active)
-    if floor is not None and picked is not None and floor <= picked:
+    if runs_the_tools(active, pinned):
         print(
             f"dotnet SDK {active} ({dotnet}) runs the C# tools; .net-tests/global.json pins SDK {pinned}"
         )
