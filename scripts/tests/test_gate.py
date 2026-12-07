@@ -72,7 +72,7 @@ def case_plan_prints_the_full_lane_table(python: str) -> None:
         f"the plan must list the five lanes in order, got: {','.join(names)}",
     )
     steps = step_names(plan)
-    assert_true(len(steps) == 28, f"the plan must list 28 steps, got {len(steps)}")
+    assert_true(len(steps) == 30, f"the plan must list 30 steps, got {len(steps)}")
     assert_true(len(steps) == len(set(steps)), "step names must be unique")
     for name in steps:
         assert_true(
@@ -109,6 +109,21 @@ def case_plan_carries_commands_and_dependencies(python: str) -> None:
     )
     for dependency in steps["harness.skills-index-drift"]["after"]:
         assert_true(dependency in steps, f"dependency {dependency} must exist")
+    # A lane runs its steps in order: the SDK check names a stale SDK before the restore fails without naming it (#244).
+    csharp = [step["name"] for step in next(lane for lane in plan["lanes"] if lane["name"] == "csharp")["steps"]]
+    assert_true(
+        csharp[:2] == ["csharp.sdk", "csharp.tool-restore"],
+        f"the SDK check must run first in the C# lane, right before the tool restore, got: {csharp}",
+    )
+    assert_true(
+        steps["csharp.sdk"]["args"][1:] == ["scripts/dotnet_sdk_check.py"],
+        f"the SDK step must run the SDK check, got: {steps['csharp.sdk']['args']}",
+    )
+    # CI runs the same npm script, so the gate and CI lint workflows with the same pinned tools (#256).
+    assert_true(
+        steps["harness.workflows"]["args"] == ["npm", "run", "lint:workflows"],
+        f"the workflow step must run the script that CI runs, got: {steps['harness.workflows']['args']}",
+    )
 
 
 def case_plan_marks_the_drift_check_as_an_empty_output_check(python: str) -> None:
@@ -386,7 +401,7 @@ def case_scoped_lane_table_drops_the_csharp_lane_when_no_csharp_changed(python: 
         [
             "scoped = gate.scoped_lanes(gate.DiffScope(changed_csharp=()))",
             "steps = [step.name for _, lane in scoped for step in lane]",
-            "dropped = [name for name in ['csharp.tool-restore', 'csharp.format', *gate.CSHARP_LINT_STEPS] if name not in steps]",
+            "dropped = [name for name in ['csharp.sdk', 'csharp.tool-restore', 'csharp.format', *gate.CSHARP_LINT_STEPS] if name not in steps]",
             'print(json.dumps({"steps": steps, "dropped": dropped, "lanes": [name for name, _ in scoped]}))',
         ],
     )
@@ -400,6 +415,7 @@ def case_scoped_lane_table_drops_the_csharp_lane_when_no_csharp_changed(python: 
             "csharp.enum-defaults",
             "csharp.format",
             "csharp.null-assertions",
+            "csharp.sdk",
             "csharp.tool-restore",
             "csharp.usings",
         ],
@@ -699,6 +715,11 @@ def case_fast_check_steps_run_the_gate_ladder(python: str) -> None:
     assert_true(
         result["gateOrder"].get("assembly.warnings") == ["assembly.policy"],
         f"the gate's policy lint must wait for the sync, got: {result['gateOrder'].get('assembly.warnings')}",
+    )
+    # CSharpier fails without naming a stale SDK, so the fast check names it first (#244).
+    assert_true(
+        result["order"].get("csharp.format") == ["csharp.sdk"],
+        f"the fast check's C# format must wait for the SDK check, got: {result['order'].get('csharp.format')}",
     )
 
 

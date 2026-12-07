@@ -239,11 +239,14 @@ def build_steps(plan: FastCheckPlan) -> Tuple[Tuple[CheckStep, ...], Tuple[Check
     quick: List[CheckStep] = []
 
     if plan.csharp:
+        # A stale SDK first on PATH fails CSharpier without naming the SDK, so this check names it first (#244).
+        quick.append(CheckStep("csharp.sdk", "pinned .NET SDK", (*_PYTHON_LAUNCHER, "scripts/dotnet_sdk_check.py")))
         quick.append(
             CheckStep(
                 "csharp.format",
                 "CSharpier format",
                 ("dotnet", "tool", "run", "csharpier", "--", "format", *plan.csharp),
+                ("csharp.sdk",),
             )
         )
         # The source lints are independent read-only scans of the same

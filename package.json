@@ -72,6 +72,7 @@
     "lint:changelog-length": "uv run --no-project scripts/uv_environment.py --repair && uv run scripts/lint_changelog_length.py",
     "lint:release-secrets": "uv run --no-project scripts/uv_environment.py --repair && uv run scripts/lint_release_secrets.py",
     "lint:python": "uv run --no-project scripts/uv_environment.py --repair && uv run --project scripts/python~ --isolated --locked python scripts/python~/check.py",
+    "lint:workflows": "uv run --no-project scripts/uv_environment.py --repair && uv run --project scripts/python~ --isolated --locked --only-group workflows actionlint",
     "lint:spelling": "cspell --config .github/scripts/cspell.json --no-progress README.md \"Documentation~/**/*.md\" \"Samples~/**/*.md\"",
     "format:md": "prettier --write \"**/*.md\"",
     "format:md:check": "prettier --check \"**/*.md\"",

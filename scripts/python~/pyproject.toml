@@ -6,6 +6,9 @@ dependencies = []
 
 [dependency-groups]
 dev = ["mypy==2.4.1", "pyright==1.1.414", "ruff==0.17.6"]
+# The workflow lint that CI and the gate share (`npm run lint:workflows`, #256). actionlint finds shellcheck and
+# pyflakes on PATH, and the two sdists check the SHA-256 of the binaries they download.
+workflows = ["actionlint-py==1.7.12.25", "pyflakes==4.1.0", "shellcheck-py==0.11.0.1"]
 
 [tool.uv]
 package = false
@@ -55,12 +58,15 @@ include = [
     "../../.github/scripts/sync_docs_version.py",
     "../../.github/scripts/test_auto_release.py",
     "../../.github/scripts/test_install_apt_packages.py",
+    "../../.github/scripts/test_workflows.py",
     "../../.net-tests/prepare_analyzers.py",
     "../../.net-tests/run_checks.py",
     "../../.net-tests/DspInstructions/check_dsp_instructions.py",
     "check.py",
     "../../.devcontainer/antigravity_cli.py",
     "../brand_check.py",
+    "../dotnet_sdk_check.py",
+    "../tests/test_dotnet_sdk_check.py",
     "../lint_atomic_state.py",
     "../tests/test_atomic_state.py",
     "../lint_allocation_counters.py",

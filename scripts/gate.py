@@ -88,6 +88,9 @@ LANES: Tuple[Tuple[str, Tuple[Step, ...]], ...] = (
     (
         "csharp",
         (
+            # A lane runs its steps in order, so a stale SDK on PATH fails here with both versions named before
+            # the restore fails with a CSharpier packaging error (#244).
+            Step("csharp.sdk", "Pinned .NET SDK", (*_PYTHON_LAUNCHER, "scripts/dotnet_sdk_check.py")),
             Step("csharp.tool-restore", "dotnet tool restore", ("dotnet", "tool", "restore")),
             Step(
                 "csharp.format",
@@ -204,6 +207,8 @@ LANES: Tuple[Tuple[str, Tuple[Step, ...]], ...] = (
                 ("assembly.policy",),
             ),
             Step("harness.python", "Strict Python policy", ("npm", "run", "lint:python")),
+            # CI runs the same script, so a workflow that CI's actionlint rejects fails here first (#256).
+            Step("harness.workflows", "Workflow lint (actionlint, shellcheck)", ("npm", "run", "lint:workflows")),
             Step("harness.text", "Repository text checks", (*_PYTHON_LAUNCHER, ".github/scripts/check_text_files.py"), ("markdown.format",)),
             Step("harness.spelling", "Product documentation spelling", ("npm", "run", "lint:spelling"), ("markdown.format",)),
             Step("harness.upstream-coverage", "Pinned upstream checks", (*_PYTHON_LAUNCHER, ".github/checks/unity_helpers_coverage.py", "--validate", "--require-complete"), ("csharp.format",)),
@@ -366,6 +371,7 @@ def scan_diff_scope(base_sha: str) -> DiffScope:
 SCOPED_STEP_NAMES: frozenset[str] = frozenset(
     {
         "csharp.analysis",
+        "csharp.sdk",
         "csharp.tool-restore",
         "csharp.format",
         *CSHARP_LINT_STEPS,
@@ -399,7 +405,7 @@ def scoped_lanes(scope: DiffScope) -> Tuple[Tuple[str, Tuple[Step, ...]], ...]:
                 }
             )
         else:
-            drops.update({"csharp.tool-restore", "csharp.format", *CSHARP_LINT_STEPS})
+            drops.update({"csharp.sdk", "csharp.tool-restore", "csharp.format", *CSHARP_LINT_STEPS})
     if scope.analysis_changed is False or (scope.analysis_changed is None and scope.changed_csharp == ()):
         drops.add("csharp.analysis")
     if scope.markdown_changed is False:

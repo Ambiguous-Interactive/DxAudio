@@ -10,6 +10,12 @@ on:
 permissions:
   contents: read
 
+# The implicit shell is `bash -e {0}`, where only the last command of a pipe sets the result. A named bash runs as
+# `bash --noprofile --norc -eo pipefail {0}`, so a failed command anywhere in a pipe fails its step (#258).
+defaults:
+  run:
+    shell: bash
+
 concurrency:
   group: ci-${{ github.event.pull_request.number || github.ref }}
   cancel-in-progress: true
@@ -123,8 +129,6 @@ jobs:
           package-manager-cache: false
       - name: Install the pinned formatter
         run: npm install --ignore-scripts --no-audit --no-fund
-      - name: Validate workflow expressions
-        uses: raven-actions/actionlint@3d39aea434753780c3b3d4a1a31c854b4dbf49d7
       - name: Lint workflow YAML
         uses: ibiqlik/action-yamllint@2576378a8e339169678f9939646ee3ee325e845c
         with:
@@ -150,6 +154,11 @@ jobs:
         with:
           version: "0.13.12"
           enable-cache: false
+      # The gate runs the same script: actionlint, shellcheck and pyflakes at the versions scripts/python~/uv.lock pins.
+      - name: Lint workflows with actionlint and shellcheck
+        run: npm run lint:workflows
+      - name: Check the workflow lint and shells
+        run: python3 .github/scripts/test_workflows.py
       - name: Check Unity workflow decisions
         run: uv run --no-project --with pyyaml==6.0.4 python .github/scripts/test_unity_workflow.py
       - name: Check strict Python policy
