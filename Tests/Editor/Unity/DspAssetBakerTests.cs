@@ -7,6 +7,8 @@ namespace WallstopStudios.DxAudio.Tests
     using UnityEditor;
     using UnityEngine;
     using WallstopStudios.DxAudio.Editor;
+    using AllocationCounter = WallstopStudios.DxAudio.Tests.Editor.AllocationCounter;
+    using MadeObjects = WallstopStudios.DxAudio.Tests.Editor.MadeObjects;
 
     public sealed class DspAssetBakerTests
     {
@@ -52,6 +54,45 @@ namespace WallstopStudios.DxAudio.Tests
             );
             AssetDatabase.CreateAsset(graph, $"{folder}/TestSynthGraph.asset");
             AssetDatabase.SaveAssets();
+            return graph;
+        }
+
+        /// <summary>Builds a graph that fills every list the bake hash walks, with no leaf asset, so no Unity JSON enters its hash.</summary>
+        private static DspGraphAsset CreateLeafFreeGraph(MadeObjects made, out DspChainAsset chain, out DspGraphAsset module)
+        {
+            module = made.Track(
+                DspGraphAsset.Create(
+                    new[] { new DspGraphNode("in", null), new DspGraphNode("mix", null) },
+                    new[] { new DspGraphEdge("in", "mix") },
+                    "in",
+                    "mix",
+                    new[] { new DspExposedKnob("Level", "mix", "gain", 0.5f, 0f, 1f) }
+                )
+            );
+            chain = made.Track(DspChainAsset.Create(new DspEffectAsset[] { null, null, null }));
+            DspGraphAsset graph = made.Track(
+                DspGraphAsset.Create(
+                    new[]
+                    {
+                        new DspGraphNode("in", chain),
+                        null,
+                        DspGraphNode.ForModule("mod", module, new[] { new DspKnobValue("Level", 0.25f), new DspKnobValue("Tone", -3f) }),
+                        new DspGraphNode("out", null),
+                    },
+                    new[] { new DspGraphEdge("in", "mod"), null, DspGraphEdge.ForModulation("in", "out", "1.cutoff", 0.5f, 0.125f, 1), new DspGraphEdge("mod", "out") },
+                    "in",
+                    "out",
+                    new[] { new DspExposedKnob("Drive", "in", "0.drive", 0.2f, 0f, 1f), new DspExposedKnob("Mix", "out", "mix", 1f, 0f, 1f) },
+                    new DspLoopLength
+                    {
+                        Bars = 2,
+                        BeatsPerBar = 3,
+                        StepsPerBeat = 4,
+                        Bpm = 96f,
+                    }
+                )
+            );
+            graph.SetInitialParameters(new List<SfxRenderKnob> { new("in", "0.drive", 0.3f), new("mod/mix", "gain", 0.75f) });
             return graph;
         }
 
@@ -331,6 +372,52 @@ namespace WallstopStudios.DxAudio.Tests
                     DeleteTempAssetFolder(folder);
                 }
             }
+        }
+
+        [Test]
+        public void BakeHashesKeepTheirValuesSoStoredBakeTagsStillMatch()
+        {
+            using MadeObjects made = new();
+            DspGraphAsset graph = CreateLeafFreeGraph(made, out DspChainAsset chain, out _);
+            SfxRenderRecipe recipe = new(graph, 42UL, 1.5f, new[] { new SfxRenderKnob("in", "0.drive", 0.6f), new SfxRenderKnob("out", "mix", 0.9f) }, -6f, 44_100, 2);
+
+            // A new value re-bakes every stored WAV: change one only with a HashFormatVersion bump.
+            Assert.That(DspBakeHash.FormatHex(DspAssetBaker.ComputeGraphHash(graph)), Is.EqualTo("bc99ad39c1f7b511"));
+            Assert.That(DspBakeHash.FormatHex(DspAssetBaker.ComputeChainHash(chain)), Is.EqualTo("2e2781a3d7b5fd74"));
+            Assert.That(DspBakeHash.FormatHex(DspAssetBaker.ComputeRecipeHash(recipe, DspWavBitDepth.Pcm24)), Is.EqualTo("82870b4005188c90"));
+            Assert.That(
+                DspBakeHash.FormatHex(DspAssetBaker.ComputeWebClipHash(new[] { 0.5f, -0.25f, 0f, 1f }, 2, 48_000, chain, graph, DspWavBitDepth.Pcm16)),
+                Is.EqualTo("4828cbd4bee22f70")
+            );
+        }
+
+        [Test]
+        public void HashingAGraphAllocatesOnlyItsVisitedSet()
+        {
+            const int Calls = 64;
+            using MadeObjects made = new();
+            DspGraphAsset graph = CreateLeafFreeGraph(made, out _, out DspGraphAsset module);
+
+            void Hash()
+            {
+                _ = DspAssetBaker.ComputeGraphHash(graph);
+            }
+
+            void VisitedSetOnly()
+            {
+                HashSet<DspGraphAsset> visited = new();
+                _ = visited.Add(graph);
+                _ = visited.Add(module);
+                _ = visited.Remove(module);
+                _ = visited.Remove(graph);
+            }
+
+            Hash();
+            VisitedSetOnly();
+            long hashed = AllocationCounter.Count(Hash, Calls);
+            long visitedOnly = AllocationCounter.Count(VisitedSetOnly, Calls);
+
+            Assert.That(hashed, Is.EqualTo(visitedOnly), $"{Calls} graph hashes allocated {hashed} {AllocationCounter.Unit}; their visited sets alone allocate {visitedOnly}.");
         }
     }
 }
