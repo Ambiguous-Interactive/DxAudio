@@ -286,6 +286,14 @@ class UpstreamFetchTests(TestCase):
         self.assertEqual(self.sleep.call_args_list, [mock.call(source_checks.FETCH_PAUSES[0])])
         self.assertFalse((self.clone / ".git/shallow.lock").exists())
 
+    @skipIf(sys.platform == "win32", "Windows stops the process tree with taskkill")
+    def test_a_stop_after_the_fetch_ended_still_returns(self) -> None:
+        process = subprocess.Popen([sys.executable, "-c", "pass"], text=True, start_new_session=True)
+        # As on a system that refuses a signal to a group whose processes have all stopped.
+        with mock.patch.object(source_checks.os, "killpg", side_effect=ProcessLookupError):
+            source_checks.stop(process)
+        self.assertEqual(process.returncode, 0)
+
     def test_a_remote_that_never_answers_stops_each_attempt_at_its_limit(self) -> None:
         # The server takes each connection into its queue, and never answers.
         server = socket.create_server(("127.0.0.1", 0))
