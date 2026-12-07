@@ -2,18 +2,28 @@
 
 from __future__ import annotations
 
+import contextlib
+import functools
 import importlib
 import json
 import os
 import re
 import shutil
+import signal
 import subprocess
 import sys
 import tempfile
 import xml.etree.ElementTree as ET
 from pathlib import Path
+from time import sleep
 
 UPSTREAM = "https://github.com/Ambiguous-Interactive/unity-helpers.git"
+# Each fetch from the upstream took 0.3 to 0.6 s. Three attempts of at most 30 s ride out a short outage, such as the
+# 21 s connect timeout in #279, and still end soon when GitHub stays out of reach.
+FETCH_SECONDS = 30.0
+FETCH_PAUSES = (5.0, 15.0)
+# The time that a stopped git gets to remove its lock files before it is killed.
+STOP_GRACE = 5.0
 PYYAML_DEPENDENCIES = (
     "--with", "pyyaml==6.0.3; python_version < '3.10'",
     "--with", "pyyaml==6.0.4; python_version >= '3.10'",
@@ -45,20 +55,108 @@ def check_pinned_sdk(root: Path) -> None:
 
 
 def fetch(upstream: Path, revision: str) -> None:
-    subprocess.run(["git", "init", "--quiet", str(upstream)], check=True)
-    subprocess.run(["git", "-C", str(upstream), "remote", "add", "origin", UPSTREAM], check=True)
-    subprocess.run(
-        ["git", "-C", str(upstream), "fetch", "--quiet", "--depth=1", "--filter=blob:none", "origin", revision],
-        check=True,
+    """Clone the commit with no file contents: `prefetch` fetches the files that a step reads."""
+    subprocess.run(["git", "init", "--quiet", str(upstream)], check=True, env=environment())
+    subprocess.run(["git", "-C", str(upstream), "remote", "add", "origin", UPSTREAM], check=True, env=environment())
+    fetch_retried(upstream, ("--depth=1", "--filter=blob:none", "origin", revision))
+
+
+@functools.cache
+def local_variables() -> frozenset[str]:
+    """The variables, such as GIT_DIR, that point git at the caller's repository."""
+    return frozenset(subprocess.check_output(["git", "rev-parse", "--local-env-vars"], text=True).split())
+
+
+def environment(**extra: str) -> dict[str, str]:
+    """The environment for git in a clone of these checks: without the caller's repository, and with no credential
+    prompt, which would wait to the limit."""
+    kept = {name: value for name, value in os.environ.items() if name not in local_variables()}
+    return {**kept, "GIT_TERMINAL_PROMPT": "0", **extra}
+
+
+def offline() -> dict[str, str]:
+    """The environment for a read from the clone: git's own fetch of a missing file has no retry and no limit (#279)."""
+    return environment(GIT_NO_LAZY_FETCH="1")
+
+
+def prefetch(upstream: Path, revision: str, paths: tuple[str, ...]) -> None:
+    """Fetch every file under `paths` at `revision` that the clone lacks, in one call."""
+    listed = subprocess.check_output(["git", "-C", str(upstream), "ls-tree", "-r", revision, "--", *paths], text=True, env=offline())
+    entries = (line.partition("\t")[0].split() for line in listed.splitlines())
+    blobs = {name for _, kind, name in entries if kind == "blob"}
+    # The objects in the clone. Unlike a lookup of each blob, this list never fetches, whatever the git version. In a
+    # partial clone it always warns that some objects are not there, which is why it runs here, so keep that quiet.
+    local = subprocess.run(
+        ["git", "-C", str(upstream), "cat-file", "--batch-all-objects", "--batch-check=%(objectname)"],
+        capture_output=True, text=True, env=environment(), check=False,
     )
+    if local.returncode != 0:
+        raise ValueError(f"git cat-file in {upstream} failed: {local.stderr.strip()}")
+    missing = sorted(blobs.difference(local.stdout.split()))
+    if missing:
+        flags = ("--no-tags", "--no-write-fetch-head", "--recurse-submodules=no", "--filter=blob:none", "--stdin")
+        fetch_retried(upstream, (*flags, "origin"), "".join(f"{name}\n" for name in missing))
+
+
+def fetch_retried(upstream: Path, arguments: tuple[str, ...], objects: str = "") -> None:
+    """Run `git fetch` with `objects` on its input, each attempt stopped at its limit, and try again after a failure."""
+    # As in git's own fetch of missing files, the request names no commit that the clone has, so the server sends
+    # every file that it names.
+    command = ["git", "-C", str(upstream), "-c", "fetch.negotiationAlgorithm=noop", "fetch", "--quiet", *arguments]
+    for attempt, pause in enumerate((*FETCH_PAUSES, None), 1):
+        why = fetch_once(command, objects)
+        if why is None:
+            return
+        if pause is None:
+            raise ValueError(f"git fetch in {upstream} failed {attempt} times; the last attempt {why}")
+        print(f"[unity-helpers-coverage] git fetch attempt {attempt} {why}; trying again in {pause:g} s", file=sys.stderr, flush=True)
+        # A git that stopped with no chance to clean up, as on Windows, leaves its shallow.lock, which would fail every
+        # later attempt. git has stopped, and nothing else uses the clone, so the lock is stale.
+        (upstream / ".git" / "shallow.lock").unlink(missing_ok=True)
+        sleep(pause)
+
+
+def fetch_once(command: list[str], objects: str) -> str | None:
+    """Run one fetch attempt, and return why it failed, or None when it worked."""
+    # A session of its own lets `stop` reach git's transport helper too.
+    process = subprocess.Popen(command, stdin=subprocess.PIPE, text=True, env=environment(), start_new_session=True)
+    try:
+        process.communicate(objects, timeout=FETCH_SECONDS)
+    except subprocess.TimeoutExpired:
+        return f"stopped at its {FETCH_SECONDS:g} s limit"
+    finally:
+        if process.poll() is None:
+            stop(process)
+    return None if process.returncode == 0 else f"failed with exit code {process.returncode}"
+
+
+def stop(process: subprocess.Popen[str]) -> None:
+    """Stop git and its transport helper, which could otherwise hold the gate's output open.
+
+    git removes its lock files, such as shallow.lock, when it gets SIGTERM.
+    """
+    if sys.platform == "win32":
+        # Windows has no such signal, so end the whole process tree. git then leaves its lock, which fetch_retried removes.
+        subprocess.run(["taskkill", "/F", "/T", "/PID", str(process.pid)], capture_output=True, check=False)
+    else:
+        # Some systems refuse a signal to a group whose processes have all stopped, which is the result we want.
+        with contextlib.suppress(ProcessLookupError):
+            os.killpg(process.pid, signal.SIGTERM)
+            try:
+                process.wait(timeout=STOP_GRACE)
+                return
+            except subprocess.TimeoutExpired:
+                os.killpg(process.pid, signal.SIGKILL)
+    process.wait()
 
 
 def stage_paths(upstream: Path, revision: str, destination: Path, paths: tuple[str, ...]) -> None:
     destination.mkdir(exist_ok=True)
-    # Fetch the sources and their internal helper modules together.
+    # Fetch the sources and their internal helper modules together, then write them with no network.
+    prefetch(upstream, revision, paths)
     subprocess.run(
         ["git", "-C", str(upstream), f"--work-tree={destination}", "restore", "--source", revision, "--worktree", "--", *paths],
-        check=True,
+        check=True, env=offline(),
     )
 
 

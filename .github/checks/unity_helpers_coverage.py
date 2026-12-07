@@ -21,7 +21,10 @@ from portable_tool_checks import PORTABLE_TOOL_PATHS, run_tool_checks
 from unity_helpers_source_checks import (
     PYYAML_DEPENDENCIES,
     check_pinned_sdk,
+    environment,
     fetch,
+    offline,
+    prefetch,
     run_analyzer_fixtures,
     run_contract_controls,
     run_language_fixtures,
@@ -44,6 +47,10 @@ REGISTRIES = {
     "typecheck": "scripts/typecheck-projects.json",
 }
 DIAGNOSTICS = "Generator~/WallstopStudios.UnityHelpers.Analyzers/UnityHelpersDiagnostics.cs"
+PACKAGE = "package.json"
+WORKFLOWS = ".github/workflows"
+# Every upstream file that the inventory reads.
+INVENTORY_PATHS = (*REGISTRIES.values(), DIAGNOSTICS, PACKAGE, WORKFLOWS)
 CHECK_COMMAND = re.compile(r"^(?:(?:check|lint|test|typecheck|validate|verify)(?::|$)|format:.*:check$|unity:(?:compile|test|validate)(?::|$))")
 JOB = re.compile(r"^  ([a-zA-Z0-9_-]+):\s*(?:#.*)?$")
 STEP = re.compile(r"^      - ([a-zA-Z0-9_-]+):\s*(.*)$")
@@ -78,7 +85,7 @@ def read_json(path: Path) -> dict:
 
 
 def git(path: Path, *args: str) -> str:
-    return subprocess.check_output(["git", "-C", str(path), *args], encoding="utf-8")
+    return subprocess.check_output(["git", "-C", str(path), *args], encoding="utf-8", env=environment())
 
 
 def workflow_steps(source: str) -> dict[str, list[dict[str, str]]]:
@@ -135,9 +142,10 @@ def inventory(upstream: Path, revision: str) -> dict:
     digests: dict[str, str] = {}
     invocations: dict[str, set[str]] = {}
     aliases: dict[str, dict[str, str]] = {}
+    prefetch(upstream, revision, INVENTORY_PATHS)
 
     def read(path: str) -> str:
-        contents = subprocess.check_output(["git", "-C", str(upstream), "show", f"{revision}:{path}"])
+        contents = subprocess.check_output(["git", "-C", str(upstream), "show", f"{revision}:{path}"], env=offline())
         digests[path] = hashlib.sha256(contents).hexdigest()
         return contents.decode("utf-8-sig")
 
@@ -148,7 +156,7 @@ def inventory(upstream: Path, revision: str) -> dict:
             if "run" in row:
                 invocations.setdefault(row["run"].strip(), set()).add(f"{kind}/{row['id']}")
     ids["diagnostic"] = sorted(re.findall(r'"(WUH[0-9]{3})"', read(DIAGNOSTICS)))
-    scripts = json.loads(read("package.json"))["scripts"]
+    scripts = json.loads(read(PACKAGE))["scripts"]
     ids["command"] = []
     command_operations = []
     for name in sorted(scripts):
@@ -166,7 +174,7 @@ def inventory(upstream: Path, revision: str) -> dict:
             if not candidates:
                 invocations[invocation] = {f"command/{name}"}
     operations: dict[str, list[str]] = {}
-    paths = git(upstream, "ls-tree", "-r", "--name-only", revision, ".github/workflows").splitlines()
+    paths = git(upstream, "ls-tree", "-r", "--name-only", revision, WORKFLOWS).splitlines()
     for path in paths:
         if Path(path).suffix not in (".yml", ".yaml"):
             continue
@@ -362,10 +370,11 @@ def main() -> int:
                 if not problems:
                     run_contract_controls(ROOT, staged)
                 if not problems:
+                    # No limit here: each step inside has its own, and a retried fetch can need more than one limit.
                     subprocess.run([
                         "uv", "run", "--no-project", *PYYAML_DEPENDENCIES, "python",
                         str(CHECKS / "portable_build_lock.py"), "--root", str(ROOT), "--modules", str(modules),
-                    ], check=True, timeout=90)
+                    ], check=True)
                 if options.analyzer_fixtures and not problems:
                     run_language_fixtures(staged)
                     run_unsafe_checks(ROOT, upstream, coverage["revision"], scratch / "fixtures")
