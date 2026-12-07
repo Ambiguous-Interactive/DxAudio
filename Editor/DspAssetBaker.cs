@@ -64,11 +64,9 @@ namespace WallstopStudios.DxAudio.Editor
             hash.AddSingle(recipe.AttenuationDecibels);
 
             IReadOnlyList<SfxRenderKnob> knobs = recipe.Knobs;
-            int knobCount = knobs != null ? knobs.Count : 0;
-            hash.AddInt32(knobCount);
-            for (int index = 0; index < knobCount; ++index)
+            hash.AddInt32(knobs != null ? knobs.Count : 0);
+            foreach (SfxRenderKnob knob in knobs.AsDxAudioEnumerable())
             {
-                SfxRenderKnob knob = knobs[index];
                 hash.AddString(knob.NodePath);
                 hash.AddString(knob.ParameterKey);
                 hash.AddSingle(knob.Value);
@@ -852,11 +850,10 @@ namespace WallstopStudios.DxAudio.Editor
 
             hash.AddBool(true);
             IReadOnlyList<DspEffectAsset> effects = chain.Effects;
-            int effectCount = effects != null ? effects.Count : 0;
-            hash.AddInt32(effectCount);
-            for (int index = 0; index < effectCount; ++index)
+            hash.AddInt32(effects != null ? effects.Count : 0);
+            foreach (DspEffectAsset effect in effects.AsDxAudioEnumerable())
             {
-                HashLeafAsset(effects[index], ref hash);
+                HashLeafAsset(effect, ref hash);
             }
         }
 
@@ -903,9 +900,8 @@ namespace WallstopStudios.DxAudio.Editor
             {
                 hash.AddString("initial parameters");
                 hash.AddInt32(initial.Count);
-                for (int index = 0; index < initial.Count; ++index)
+                foreach (SfxRenderKnob knob in initial.AsDxAudioEnumerable())
                 {
-                    SfxRenderKnob knob = initial[index];
                     hash.AddString(knob.NodePath);
                     hash.AddString(knob.ParameterKey);
                     hash.AddSingle(knob.Value);
@@ -913,11 +909,9 @@ namespace WallstopStudios.DxAudio.Editor
             }
 
             IReadOnlyList<DspExposedKnob> exposedKnobs = graph.ExposedKnobs;
-            int exposedCount = exposedKnobs != null ? exposedKnobs.Count : 0;
-            hash.AddInt32(exposedCount);
-            for (int index = 0; index < exposedCount; ++index)
+            hash.AddInt32(exposedKnobs != null ? exposedKnobs.Count : 0);
+            foreach (DspExposedKnob knob in exposedKnobs.AsDxAudioEnumerable())
             {
-                DspExposedKnob knob = exposedKnobs[index];
                 hash.AddString(knob.Name);
                 hash.AddString(knob.NodePath);
                 hash.AddString(knob.ParameterKey);
@@ -927,11 +921,9 @@ namespace WallstopStudios.DxAudio.Editor
             }
 
             IReadOnlyList<DspGraphEdge> edges = graph.Edges;
-            int edgeCount = edges != null ? edges.Count : 0;
-            hash.AddInt32(edgeCount);
-            for (int index = 0; index < edgeCount; ++index)
+            hash.AddInt32(edges != null ? edges.Count : 0);
+            foreach (DspGraphEdge edge in edges.AsDxAudioEnumerable())
             {
-                DspGraphEdge edge = edges[index];
                 if (edge == null)
                 {
                     hash.AddBool(false);
@@ -949,11 +941,9 @@ namespace WallstopStudios.DxAudio.Editor
             }
 
             IReadOnlyList<DspGraphNode> nodes = graph.Nodes;
-            int nodeCount = nodes != null ? nodes.Count : 0;
-            hash.AddInt32(nodeCount);
-            for (int index = 0; index < nodeCount; ++index)
+            hash.AddInt32(nodes != null ? nodes.Count : 0);
+            foreach (DspGraphNode node in nodes.AsDxAudioEnumerable())
             {
-                DspGraphNode node = nodes[index];
                 if (node == null)
                 {
                     hash.AddBool(false);
@@ -967,13 +957,11 @@ namespace WallstopStudios.DxAudio.Editor
                 HashGraph(node.Module, visited, ref hash);
 
                 IReadOnlyList<DspKnobValue> knobValues = node.KnobValues;
-                int valueCount = knobValues != null ? knobValues.Count : 0;
-                hash.AddInt32(valueCount);
-                for (int valueIndex = 0; valueIndex < valueCount; ++valueIndex)
+                hash.AddInt32(knobValues != null ? knobValues.Count : 0);
+                foreach (DspKnobValue knobValue in knobValues.AsDxAudioEnumerable())
                 {
-                    DspKnobValue kv = knobValues[valueIndex];
-                    hash.AddString(kv.Knob);
-                    hash.AddSingle(kv.Value);
+                    hash.AddString(knobValue.Knob);
+                    hash.AddSingle(knobValue.Value);
                 }
             }
 
