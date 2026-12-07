@@ -7,8 +7,9 @@ name: Unity Tests
 # WebGL build or drive fails only the optional "WebGL CI Success" context. The
 # nightly schedule and a manual dispatch add a second licensed job for the
 # oldest supported editor. That lane runs for no pull request, so its own
-# "Unity Floor Success" aggregate is not a required check. Only a manual
-# dispatch with il2cpp_player builds the Windows IL2CPP player (#272).
+# "Unity Floor Success" aggregate is not a required check. The nightly
+# schedule and a manual dispatch with il2cpp_player also run the allocation
+# tests in a Windows IL2CPP player (#272).
 on:
   pull_request:
   push:
@@ -32,7 +33,7 @@ on:
         type: string
         default: main
       il2cpp_player:
-        description: Build the Windows IL2CPP development player and report its build time
+        description: Run the allocation tests in a Windows IL2CPP player
         type: boolean
         default: false
 
@@ -264,11 +265,14 @@ jobs:
           }
 
       # The command stops the editor at IL2CPP_BUILD's limit, activation retries
-      # included, and prints the build errors before the step limit. A missing
-      # module or C++ toolchain is runner maintenance (#272).
-      - name: Build the IL2CPP player
-        if: ${{ inputs.il2cpp_player }}
-        timeout-minutes: 25
+      # included, and the player at ALLOCATION_RUN_SECONDS, and prints the build
+      # errors or the failed cases before the step limit. It runs nightly, not
+      # per pull request, to keep licensed time down (#259); its measured cost
+      # is in .llm/references/il2cpp-allocation-lane.md. A missing module or
+      # C++ toolchain is runner maintenance (#272).
+      - name: Run the allocation tests in an IL2CPP player
+        if: ${{ github.event_name == 'schedule' || inputs.il2cpp_player }}
+        timeout-minutes: 30
         shell: pwsh
         env:
           UNITY_VERSION: 6000.5.2f1
@@ -276,7 +280,7 @@ jobs:
           UNITY_SERIAL: ${{ secrets.UNITY_SERIAL }}
           UNITY_EMAIL: ${{ secrets.UNITY_EMAIL }}
           UNITY_PASSWORD: ${{ secrets.UNITY_PASSWORD }}
-        run: uv run --no-project scripts/unity/unity_validation.py run --il2cpp-build --label il2cpp
+        run: uv run --no-project scripts/unity/unity_validation.py run --il2cpp-allocations --label il2cpp
 
       - name: Capture graph canvas with batch graphics
         id: capture_graphics

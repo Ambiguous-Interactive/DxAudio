@@ -243,10 +243,11 @@ class GraphCanvasCaptureTests(unittest.TestCase):
 
 
 class PlayerBuildTests(unittest.TestCase):
-    def test_the_il2cpp_editor_limit_caps_the_default_timeout(self) -> None:
+    def run_allocation_lane(self, player_origin: str) -> tuple[int, list[float], str]:
+        """Run the IL2CPP allocation lane with a fake editor and player, and return the limits each one got."""
         limits: list[float] = []
 
-        def editor(
+        def process(
             command: Sequence[str],
             environment: dict[str, str],
             log_path: Path,
@@ -257,6 +258,9 @@ class PlayerBuildTests(unittest.TestCase):
             _watch_tests: bool,
         ) -> validation.ProcessObservation:
             limits.append(timeout)
+            if command[0].endswith(validation.ALLOCATION_PLAYER):
+                log_path.write_text("player\n", encoding="utf-8")
+                return validation.ProcessObservation(origin=player_origin, exit_code=124)
             assert command[command.index("-buildTarget") + 1] == "Win64"
             output = Path(environment["DXAUDIO_PLAYER_OUTPUT"])
             output.mkdir(parents=True)
@@ -266,19 +270,21 @@ class PlayerBuildTests(unittest.TestCase):
                 origin="process-exit", raw_exit_code=0, exit_code=0
             )
 
+        errors = io.StringIO()
         with (
             tempfile.TemporaryDirectory() as directory,
             patch.dict(
                 os.environ,
                 {
                     "RUNNER_TEMP": directory,
-                    "UNITY_SERIAL": "a",
-                    "UNITY_EMAIL": "b",
-                    "UNITY_PASSWORD": "c",
+                    "UNITY_SERIAL": "dummy-serial",
+                    "UNITY_EMAIL": "dummy-email",
+                    "UNITY_PASSWORD": "dummy-password",
                 },
             ),
-            patch.object(validation, "invoke_unity", side_effect=editor),
+            patch.object(validation, "invoke_unity", side_effect=process),
             contextlib.redirect_stdout(io.StringIO()),
+            contextlib.redirect_stderr(errors),
         ):
             arguments = [
                 "run",
@@ -288,26 +294,40 @@ class PlayerBuildTests(unittest.TestCase):
                 "Fixture",
                 "--package-root",
                 str(REPO_ROOT),
-                "--il2cpp-build",
+                "--il2cpp-allocations",
             ]
-            assert validation.main(arguments) == 0
-        # The default editor limit (2400 s) is longer than the workflow step, so the build's own limit must apply.
-        assert len(limits) == 1
-        assert validation.IL2CPP_BUILD.seconds - 60 < limits[0] <= validation.IL2CPP_BUILD.seconds
+            status = validation.main(arguments)
+        return status, limits, errors.getvalue()
 
-    def test_the_builder_has_each_entry_point_and_log_line_the_validator_reads(self) -> None:
-        # Only a licensed run compiles the builder, so its names and log lines are checked here.
-        source = (REPO_ROOT / ".net-tests/UnityValidation/SmokePlayerBuild.cs").read_text(
-            encoding="utf-8"
-        )
-        for build in (validation.WEBGL_BUILD, validation.IL2CPP_BUILD):
-            assert f"public static void {build.method}()" in source, build.method
-            assert f'Build("{build.kind}", ' in source, build.kind
-        for line in (
-            'Environment.GetEnvironmentVariable("DXAUDIO_PLAYER_OUTPUT")',
-            '$"DxAudio {kind} build validation passed."',
-            '$"DxAudio {kind} build took {seconds} s."',
-            '$"DxAudio {kind} build error: {error}"',
+    def test_the_il2cpp_limits_cap_the_editor_and_the_player(self) -> None:
+        status, limits, errors = self.run_allocation_lane("wall-timeout")
+        assert status == 1
+        # The default editor limit (2400 s) is longer than the workflow step, so the build's own limit must apply.
+        assert len(limits) == 2, limits
+        assert validation.IL2CPP_BUILD.seconds - 60 < limits[0] <= validation.IL2CPP_BUILD.seconds
+        assert limits[1] == validation.ALLOCATION_RUN_SECONDS
+        assert "The IL2CPP allocation player did not exit within 600 seconds." in errors, errors
+
+    def test_the_rig_has_each_name_and_log_line_the_validator_reads(self) -> None:
+        # Only a licensed run compiles the rig, so its names and log lines are checked here.
+        folder = REPO_ROOT / ".net-tests/UnityValidation"
+        smoke = (folder / "SmokePlayerBuild.cs").read_text(encoding="utf-8")
+        errors = (folder / "PlayerBuildErrors.cs").read_text(encoding="utf-8")
+        build = (folder / "AllocationPlayerBuild.cs").read_text(encoding="utf-8")
+        results = (folder / "AllocationPlayerResults.cs").read_text(encoding="utf-8")
+        for source, line in (
+            (smoke, "public static void WebGl()"),
+            (smoke, f'Build("{validation.WEBGL_BUILD.kind}", '),
+            (smoke, '$"DxAudio {kind} build validation passed."'),
+            (smoke, "new PlayerBuildErrors(kind)"),
+            (errors, '$"DxAudio {_kind} build error: {error}"'),
+            (build, f'Executable = "{validation.ALLOCATION_PLAYER}"'),
+            (build, f'new PlayerBuildErrors("{validation.IL2CPP_BUILD.kind}")'),
+            (build, '$"DxAudio IL2CPP build took {seconds} s."'),
+            (build, f'Debug.Log("{validation.IL2CPP_BUILD.receipt}")'),
+            (build, 'Environment.GetEnvironmentVariable("DXAUDIO_PLAYER_OUTPUT")'),
+            (results, 'Environment.GetEnvironmentVariable("DXAUDIO_PLAYER_RESULTS")'),
+            (results, "testResults.ToXml(true).OuterXml"),
         ):
             assert line in source, line
         assert (

@@ -1,22 +1,19 @@
 namespace WallstopStudios.DxAudio.Validation
 {
     using System;
-    using System.Collections.Generic;
     using System.Globalization;
     using System.IO;
     using UnityEditor;
-    using UnityEditor.Build;
     using UnityEditor.Build.Reporting;
     using UnityEditor.SceneManagement;
     using UnityEngine;
     using UnityEngine.SceneManagement;
 
     /*
-        Builds the smoke player for the CI lanes (PLAN.md W-CI, spec map 01; #272). The disposable validation project
-        stages this script into Assets/Editor and runs one entry point with its -buildTarget. WebGl() builds the
-        uncompressed WebGL player that the next step serves with a plain static file server. Il2Cpp() builds a Windows
-        x64 IL2CPP development player, the kind an allocation lane can run. The scene is authored in code so the
-        repository carries no build-only scene asset. The receipt is the machine-checkable proof the validator requires.
+        Builds the WebGL smoke player for the CI lane (PLAN.md W-CI, spec map 01). The disposable validation project
+        stages this script into Assets/Editor and runs WebGl() with -buildTarget WebGL: an uncompressed WebGL player that
+        the next step serves with a plain static file server. The scene is authored in code so the repository carries no
+        build-only scene asset. The receipt is the machine-checkable proof the validator requires.
     */
     public static class SmokePlayerBuild
     {
@@ -26,17 +23,10 @@ namespace WallstopStudios.DxAudio.Validation
         {
             PlayerSettings.WebGL.compressionFormat = WebGLCompressionFormat.Disabled;
             PlayerSettings.WebGL.decompressionFallback = false;
-            Build("WebGL", string.Empty, BuildTarget.WebGL, BuildOptions.None);
+            Build("WebGL", BuildTarget.WebGL, BuildOptions.None);
         }
 
-        public static void Il2Cpp()
-        {
-            PlayerSettings.SetScriptingBackend(NamedBuildTarget.Standalone, ScriptingImplementation.IL2CPP);
-            Build("IL2CPP", "DxAudioSmoke.exe", BuildTarget.StandaloneWindows64, BuildOptions.Development);
-        }
-
-        // A WebGL build names its output folder; a Windows build names the executable in that folder.
-        private static void Build(string kind, string executable, BuildTarget target, BuildOptions buildOptions)
+        private static void Build(string kind, BuildTarget target, BuildOptions buildOptions)
         {
             string output = Environment.GetEnvironmentVariable("DXAUDIO_PLAYER_OUTPUT");
             if (string.IsNullOrEmpty(output))
@@ -55,45 +45,28 @@ namespace WallstopStudios.DxAudio.Validation
             BuildPlayerOptions options = new BuildPlayerOptions
             {
                 scenes = new[] { ScenePath },
-                locationPathName = string.IsNullOrEmpty(executable) ? output : Path.Combine(output, executable),
+                locationPathName = output,
                 target = target,
                 options = buildOptions,
             };
 
-            // A pre-build check, such as a missing module, logs its error outside the report's steps, from any thread.
-            List<string> errors = new List<string>();
-            Application.LogCallback record = (condition, _, type) => AddError(errors, type, condition);
             BuildReport report;
-            Application.logMessageReceivedThreaded += record;
-            try
+            using (PlayerBuildErrors errors = new PlayerBuildErrors(kind))
             {
                 report = BuildPipeline.BuildPlayer(options);
-            }
-            finally
-            {
-                Application.logMessageReceivedThreaded -= record;
-            }
-
-            if (report.summary.result != BuildResult.Succeeded)
-            {
-                foreach (BuildStep step in report.steps)
+                if (report.summary.result != BuildResult.Succeeded)
                 {
-                    foreach (BuildStepMessage message in step.messages)
+                    foreach (BuildStep step in report.steps)
                     {
-                        AddError(errors, message.type, message.content);
+                        foreach (BuildStepMessage message in step.messages)
+                        {
+                            errors.Add(message.type, message.content);
+                        }
                     }
-                }
 
-                // One prefixed line per error, so the validator prints each one however long the log runs on after it.
-                lock (errors)
-                {
-                    foreach (string error in errors)
-                    {
-                        Debug.Log($"DxAudio {kind} build error: {error}");
-                    }
+                    errors.Print();
+                    throw new InvalidOperationException($"The {kind} build reported {report.summary.result} with {report.summary.totalErrors} error(s).");
                 }
-
-                throw new InvalidOperationException($"The {kind} build reported {report.summary.result} with {report.summary.totalErrors} error(s).");
             }
 
             long totalBytes = 0;
@@ -108,29 +81,6 @@ namespace WallstopStudios.DxAudio.Validation
             Debug.Log($"DxAudio {kind} build inventory: {fileCount} file(s), {totalBytes} byte(s) in {output}");
             Debug.Log($"DxAudio {kind} build took {seconds} s.");
             Debug.Log($"DxAudio {kind} build validation passed.");
-        }
-
-        private static void AddError(List<string> errors, LogType type, string content)
-        {
-            if (type != LogType.Error && type != LogType.Exception)
-            {
-                return;
-            }
-
-            // A C++ compiler error can run to many lines and many kilobytes; one bounded line keeps the report readable.
-            string line = content.Replace("\r", " ").Replace("\n", " ").Trim();
-            if (1000 < line.Length)
-            {
-                line = line.Substring(0, 1000) + " ...";
-            }
-
-            lock (errors)
-            {
-                if (errors.Count < 20 && !errors.Contains(line))
-                {
-                    errors.Add(line);
-                }
-            }
         }
     }
 }

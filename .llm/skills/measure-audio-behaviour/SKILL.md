@@ -54,6 +54,9 @@ AllocationCounter.AssertNoAllocations(play, 1_000, "A pooled Play");
     that Mono and IL2CPP make. That code still folds some boxes, such as `Enum.HasFlag`; the Debug pass catches those.
 - Plant a known allocation as a positive control: `StructKeyAllocationTests` checks one-call and many-call windows, and
   `AllocationTests.TheProfilerSeesASingleTransientAllocation` checks one transient allocation in Unity.
+- A nightly lane runs the allocation suite in an IL2CPP player, where a path can allocate that does not allocate under
+  Mono. A new suite source goes in `ALLOCATION_SUITE` in `scripts/unity/unity_validation.py`, and an editor-only case
+  goes in `EditorAllocationTests`. See [il2cpp-allocation-lane](../../references/il2cpp-allocation-lane.md).
 - Warm the subject and the delegate before recording. Use at least eight calls. Warm the path that the measured calls
   take: a lookup's warm-up must find its key, not only add it. If a state transition must also allocate nothing,
   recreate that state after warming the code path. Keep inputs representative throughout the loop.
