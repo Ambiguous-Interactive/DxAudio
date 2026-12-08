@@ -491,6 +491,52 @@ def case_scoped_lane_table_keeps_whole_tree_without_a_base(python: str) -> None:
     assert_true(json.loads(output)["same"] is True, "a missing base must keep the whole-tree ladder byte for byte")
 
 
+def case_scoped_lane_table_formats_the_listed_csharp_roots(python: str) -> None:
+    output, exit_code = run_gate_driver(
+        python,
+        [
+            'scoped = gate.scoped_lanes(gate.DiffScope(changed_csharp=("Runtime/A.cs",), csharp_roots=("Runtime", "Tests")))',
+            "steps = {step.name: list(step.args) for _, lane in scoped for step in lane}",
+            'unchanged = gate.scoped_lanes(gate.DiffScope(changed_csharp=(), csharp_roots=("Runtime",)))',
+            'roots = gate.csharp_format_roots(["Runtime/Core/A.cs", "Runtime/B.cs", "Tests\\\\Editor\\\\C.cs", "Missing~/D.cs", "Top.cs"])',
+            'print(json.dumps({"format": steps["csharp.format"], "unchanged": [step.name for _, lane in unchanged for step in lane], "roots": roots, "none": gate.csharp_format_roots(None), "empty": gate.csharp_format_roots([])}))',
+        ],
+    )
+    assert_exit_code(0, f"the driver must succeed (got {exit_code}): {output}", exit_code)
+    result = json.loads(output)
+    assert_true(
+        result["format"] == ["dotnet", "tool", "run", "csharpier", "--", "format", "Runtime", "Tests"],
+        f"the format step must take the listed roots, got {result['format']}",
+    )
+    assert_true("csharp.format" not in result["unchanged"], "a diff with no C# must still drop the format step")
+    assert_true(result["roots"] == ["Runtime", "Tests"], f"only roots on disk may reach CSharpier, got {result['roots']}")
+    assert_true(result["none"] is None and result["empty"] is None, "no listing must keep the whole-tree '.'")
+
+
+def case_scan_lists_a_root_for_every_csharpier_file_git_lists(python: str) -> None:
+    output, exit_code = run_gate_driver(
+        python,
+        [
+            'scope = gate.scan_diff_scope(gate.resolve_base_sha("") or "HEAD")',
+            'print(json.dumps({"roots": list(scope.csharp_roots or ()), "pathspecs": list(gate.CSHARPIER_PATHSPECS)}))',
+        ],
+    )
+    assert_exit_code(0, f"the driver must succeed (got {exit_code}): {output}", exit_code)
+    result = json.loads(output)
+    roots = result["roots"]
+    assert_true(":(glob)**/*.props" in result["pathspecs"], f"a folder with only MSBuild props must count, got {result['pathspecs']}")
+    listed = subprocess.run(
+        ["git", "-C", str(REPO_ROOT), "ls-files", "-z", "--cached", "--others", "--exclude-standard", "--", *result["pathspecs"]],
+        capture_output=True,
+        check=True,
+    ).stdout.decode("utf-8").split("\0")
+    uncovered = [path for path in listed if path and path.split("/", 1)[0] not in roots]
+    assert_true("Runtime" in roots, f"the scan must list the Runtime folder, got {roots}")
+    assert_true(uncovered == [], f"every listed CSharpier file must sit under a listed root, missing: {uncovered[:5]}")
+    ignored = subprocess.run(["git", "-C", str(REPO_ROOT), "check-ignore", "--", *roots], capture_output=True, text=True, check=False)
+    assert_true(ignored.stdout.strip() == "", f"no listed root may be an ignored tree, got: {ignored.stdout}")
+
+
 def case_package_paths_changed_matches_only_the_payload(python: str) -> None:
     output, exit_code = run_gate_driver(
         python,
@@ -755,6 +801,8 @@ def main() -> int:
         ("ScopedLaneTable_DropsTheUnaffectedStepsAndRemapsDependencies", lambda: case_scoped_lane_table_drops_the_unaffected_steps_and_remaps_dependencies(python)),
         ("ScopedLaneTable_ScopesTheSuiteSelection", lambda: case_scoped_lane_table_scopes_the_suite_selection(python)),
         ("ScopedLaneTable_KeepsWholeTreeWithoutABase", lambda: case_scoped_lane_table_keeps_whole_tree_without_a_base(python)),
+        ("ScopedLaneTable_FormatsTheListedCSharpRoots", lambda: case_scoped_lane_table_formats_the_listed_csharp_roots(python)),
+        ("Scan_ListsARootForEveryCSharpierFileGitLists", lambda: case_scan_lists_a_root_for_every_csharpier_file_git_lists(python)),
         ("PackagePathsChanged_MatchesOnlyThePayload", lambda: case_package_paths_changed_matches_only_the_payload(python)),
         ("Execution_ScopesTheLintStepsToTheScannedDiff", lambda: case_execution_scopes_the_lint_steps_to_the_scanned_diff(python)),
         ("Execution_SkipsTheLintStepsWhenNoCSharpChanged", lambda: case_execution_skips_the_lint_steps_when_no_csharp_changed(python)),

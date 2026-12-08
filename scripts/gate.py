@@ -8,6 +8,13 @@ lanes run concurrently, every step reports its wall time, and ``--report``
 writes a machine-readable JSON record so gate measurements can be compared
 across runs and hosts.
 
+The two formatters take what git lists instead of the whole tree:
+CSharpier gets the top-level folders that hold the listed files it
+formats, and Prettier gets the listed Markdown files. Given a folder or a glob, both
+walk every file under it, the gitignored ``.artifacts/`` tree included,
+before they drop the ignored ones (#302). When git cannot list the files,
+both fall back to the whole-tree form.
+
 The scoped steps consult the same fail-safe diff verdicts CI's llm-lint
 scope step uses: the C# source lints are per-file policies and scan
 the branch's changed C# files when a comparison base resolves and skip
@@ -51,7 +58,9 @@ sys.dont_write_bytecode = True
 from harness_scope import (
     available_test_files,
     committed_changed_files,
+    glob_pathspecs,
     is_surface_path,
+    listed_files,
     markdown_paths_changed,
     self_test_selection,
     working_tree_changed_files,
@@ -68,6 +77,12 @@ FAILURE_OUTPUT_LINES = 60
 # child checks use only the standard library, so reuse it instead of
 # spawning uv and resolving/syncing the same environment for every step.
 _PYTHON_LAUNCHER: Tuple[str, ...] = (sys.executable,)
+
+CSHARPIER_FORMAT: Tuple[str, ...] = ("dotnet", "tool", "run", "csharpier", "--", "format")
+# Every file type CSharpier 1.4 formats: C# and the XML project files (#302). A folder that holds only a
+# Directory.Build.props still has to reach CSharpier. Recheck this list when .config/dotnet-tools.json moves CSharpier
+# or when .csharpierrc gains an `overrides` entry, which can add file types.
+CSHARPIER_PATHSPECS: Tuple[str, ...] = glob_pathspecs("cs", "csx", "csproj", "props", "targets", "xml", "config", "slnx", "xaml", "axaml")
 
 
 @dataclass(frozen=True)
@@ -96,7 +111,7 @@ LANES: Tuple[Tuple[str, Tuple[Step, ...]], ...] = (
             Step(
                 "csharp.format",
                 "CSharpier format",
-                ("dotnet", "tool", "run", "csharpier", "--", "format", "."),
+                (*CSHARPIER_FORMAT, "."),
                 ("csharp.tool-restore",),
             ),
             Step("csharp.analysis", "Locked C# compatibility and tests", (*_PYTHON_LAUNCHER, ".net-tests/run_checks.py"), ("csharp.format",)),
@@ -135,7 +150,11 @@ LANES: Tuple[Tuple[str, Tuple[Step, ...]], ...] = (
     (
         "markdown",
         (
-            Step("markdown.format", "Prettier Markdown format", ("npm", "run", "format:md")),
+            Step(
+                "markdown.format",
+                "Prettier Markdown format",
+                (*_PYTHON_LAUNCHER, "scripts/markdown_check.py", "--write", "all"),
+            ),
             Step(
                 "docs.links",
                 "Docs and sample reference lint",
@@ -268,10 +287,14 @@ class DiffScope:
     keeps the whole-tree C# scan, an empty tuple drops the C# steps, and a
     non-empty tuple scopes the per-file lint args. The boolean fields are
     ``None`` (no resolvable base: run the guarded step) or ``False`` (the
-    diff cannot affect the step: skip it).
+    diff cannot affect the step: skip it). ``csharp_roots`` is not a diff
+    verdict: it names the top-level folders that hold the files git lists
+    and CSharpier formats, which CSharpier gets instead of ``.``; ``None``
+    keeps ``.``.
     """
 
     changed_csharp: Optional[Tuple[str, ...]] = None
+    csharp_roots: Optional[Tuple[str, ...]] = None
     analysis_changed: Optional[bool] = None
     markdown_changed: Optional[bool] = None
     documentation_changed: Optional[bool] = None
@@ -333,11 +356,29 @@ def package_paths_changed(paths: Sequence[str], packaged_globs: Sequence[str]) -
     return False
 
 
+def csharp_format_roots(listed: Optional[Sequence[str]]) -> Optional[Tuple[str, ...]]:
+    """Return the top-level paths on disk that hold the listed CSharpier files, or None to keep CSharpier on ``.``.
+
+    The folders cover every listed file, a new untracked one included, and
+    CSharpier still applies the ignore files inside them. A file at the
+    repository root is its own top-level path. Only files that this
+    repository cannot commit as they are can drop out: untracked files that
+    a nested ``.gitignore``, ``.git/info/exclude`` or a global excludes file
+    ignores, and files inside a nested repository or a submodule.
+    """
+    if not listed:
+        return None
+    roots = sorted({path.replace("\\", "/").split("/", 1)[0] for path in listed})
+    existing = tuple(root for root in roots if (REPO_ROOT / root).exists())
+    return existing or None
+
+
 def scan_diff_scope(base_sha: str) -> DiffScope:
     """Classify the branch's diff for every scoped step in one scan.
 
-    The committed and working-tree scans run concurrently like the fast
-    check's (each costs about a second on bind-mounted checkouts). The
+    The committed and working-tree scans and the C# file listing run
+    concurrently like the fast check's scans (each costs about a second on
+    bind-mounted checkouts). The
     verdicts mirror CI's scope step on the same scans, so the gate and CI
     cannot disagree about what a diff can affect. Paths are filtered to
     files that exist only where a ``--paths`` scan would fail on them:
@@ -345,9 +386,11 @@ def scan_diff_scope(base_sha: str) -> DiffScope:
     """
     committed: List[str] = []
     working: List[str] = []
+    listed_csharp: List[Optional[List[str]]] = []
     threads = [
         threading.Thread(target=lambda: committed.extend(committed_changed_files(REPO_ROOT, base_sha))),
         threading.Thread(target=lambda: working.extend(working_tree_changed_files(REPO_ROOT))),
+        threading.Thread(target=lambda: listed_csharp.append(listed_files(REPO_ROOT, *CSHARPIER_PATHSPECS))),
     ]
     for thread in threads:
         thread.start()
@@ -358,6 +401,7 @@ def scan_diff_scope(base_sha: str) -> DiffScope:
     selection = self_test_selection(paths, available_test_files())
     return DiffScope(
         changed_csharp=tuple(sorted(existing_csharp)),
+        csharp_roots=csharp_format_roots(listed_csharp[0] if listed_csharp else None),
         analysis_changed=any(path.endswith(".cs") or path.startswith(".net-tests/") for path in paths),
         markdown_changed=markdown_paths_changed(paths),
         documentation_changed=documentation_paths_changed(paths),
@@ -393,10 +437,14 @@ def scoped_lanes(scope: DiffScope) -> Tuple[Tuple[str, Tuple[Step, ...]], ...]:
     changed files or selected tests. Dropped steps are removed from their
     dependents' ``after`` lists, so the scoped table stays a valid
     dependency graph: a skipped formatter rewrites nothing, and the lints
-    that waited for it read the same tree immediately.
+    that waited for it read the same tree immediately. The listed C# roots
+    rewrite the format step's ``.`` without dropping a committable file:
+    the folders hold every file git lists that CSharpier formats.
     """
     rewrites: Dict[str, Tuple[str, ...]] = {}
     drops: Set[str] = set()
+    if scope.csharp_roots:
+        rewrites["csharp.format"] = (*CSHARPIER_FORMAT, *scope.csharp_roots)
     if scope.changed_csharp is not None:
         if scope.changed_csharp:
             rewrites.update(
@@ -939,6 +987,8 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     if base_sha:
         short_base = base_sha[:12]
         scope = scan_diff_scope(base_sha)
+        if scope.csharp_roots and scope.changed_csharp != ():
+            print(f"[gate] csharp format: the folders git lists ({', '.join(scope.csharp_roots)})")
         if scope.changed_csharp:
             print(f"[gate] csharp lints: scoped to {len(scope.changed_csharp)} changed file(s) (base {short_base})")
         else:

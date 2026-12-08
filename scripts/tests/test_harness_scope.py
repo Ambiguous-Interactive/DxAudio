@@ -323,8 +323,8 @@ def case_selection_maps_the_migrated_trio_surface(python: str) -> None:
     probe = invoke_scope_probe(python, "scripts/harness_scope.py")
     assert_true(not probe["selection"]["all"], "the scope module must not select the full suite")
     assert_true(
-        ",".join(probe["selection"]["names"]) == "test_fast_check.py,test_harness_scope.py",
-        f"the scope module must select both trio test files, got: {','.join(probe['selection']['names'])}",
+        ",".join(probe["selection"]["names"]) == "test_fast_check.py,test_gate.py,test_harness_scope.py,test_markdown_check.py",
+        f"the scope module must select the trio and the two callers of its file listing, got: {','.join(probe['selection']['names'])}",
     )
     probe = invoke_scope_probe(python, "scripts/should_run_self_tests.py")
     assert_true(
@@ -527,6 +527,46 @@ def case_ci_verdicts_flag_a_working_tree_markdown_edit(python: str) -> None:
         remove_temp_root(repo)
 
 
+def case_listed_files_names_untracked_files_and_skips_ignored_trees(python: str) -> None:
+    repo = new_scope_repo()
+    # A .git file that names a missing directory makes git fail here, even when the temp folder sits inside a worktree.
+    outside = new_temp_root(prefix="harness-scope-nogit-")
+    write_fixture_file(outside, ".git", "gitdir: ./missing\n")
+    try:
+        scope_commit(repo, {".gitignore": "ignored/\n"})
+        write_fixture_file(repo, "notes/new.md", "untracked\n")
+        write_fixture_file(repo, "ignored/deep/skip.md", "ignored\n")
+        write_fixture_file(repo, "Runtime/A.cs", "class A { }\n")
+        sys.path.insert(0, str(SCOPE_PATH.parent))
+        from harness_scope import glob_pathspecs, listed_files
+
+        markdown = glob_pathspecs("md")
+        listed = listed_files(repo, *markdown)
+        assert_true(listed == ["README.md", "notes/new.md"], f"tracked and untracked Markdown, never an ignored tree: {listed}")
+        both = listed_files(repo, *glob_pathspecs("cs", "md"))
+        assert_true(both == ["README.md", "Runtime/A.cs", "notes/new.md"], f"several pathspecs must list together: {both}")
+        assert_true(listed_files(outside, *markdown) is None, "a folder git cannot list must return None, not an empty list")
+        # A bare *.md stops crossing '/' under GIT_GLOB_PATHSPECS=1; the :(glob) pathspec must not change.
+        probe = (
+            f"import json, sys; sys.path.insert(0, {str(SCOPE_PATH.parent)!r}); from harness_scope import glob_pathspecs, listed_files; "
+            f"print(json.dumps(listed_files(__import__('pathlib').Path({str(repo)!r}), *glob_pathspecs('md'))))"
+        )
+        completed = subprocess.run(
+            [python, "-c", probe], env={**os.environ, "GIT_GLOB_PATHSPECS": "1"}, capture_output=True, text=True, check=False
+        )
+        assert_exit_code(0, f"the GIT_GLOB_PATHSPECS probe failed: {completed.stderr}", completed.returncode)
+        assert_true(json.loads(completed.stdout) == listed, f"GIT_GLOB_PATHSPECS must not narrow the list: {completed.stdout}")
+        if sys.platform.startswith("linux"):
+            # Linux allows a file name that is not UTF-8; the listing must still name the file.
+            name = os.fsdecode(b"caf\xe9.md")
+            (repo / name).write_bytes(b"latin-1 name\n")
+            assert_true(name in (listed_files(repo, *markdown) or []), "a name that is not UTF-8 must stay listed")
+            assert_true((repo / name).is_file(), "the listed name must open its file")
+    finally:
+        remove_temp_root(repo)
+        remove_temp_root(outside)
+
+
 def case_ci_verdicts_fail_safe_when_the_base_cannot_be_resolved(python: str) -> None:
     repo = new_scope_repo()
     try:
@@ -637,6 +677,7 @@ def main() -> int:
         ("CiVerdicts_KeepOnlyTheRenameDestination", lambda: case_ci_verdicts_keep_only_the_rename_destination(python)),
         ("CiVerdicts_RunForAScriptsCommit", lambda: case_ci_verdicts_run_for_a_scripts_commit(python)),
         ("CiVerdicts_FlagAWorkingTreeMarkdownEdit", lambda: case_ci_verdicts_flag_a_working_tree_markdown_edit(python)),
+        ("ListedFiles_NamesUntrackedFilesAndSkipsIgnoredTrees", lambda: case_listed_files_names_untracked_files_and_skips_ignored_trees(python)),
         ("CiVerdicts_FailSafeWhenTheBaseCannotBeResolved", lambda: case_ci_verdicts_fail_safe_when_the_base_cannot_be_resolved(python)),
     ])
 
