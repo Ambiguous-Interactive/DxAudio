@@ -120,9 +120,10 @@ namespace WallstopStudios.DxAudio
             int index = offset;
             for (; index < end; index += 2)
             {
-                int rightIndex = index + 1;
-                float leftPosition = (scale * buffer[index]) + ShapeOrigin;
-                float rightPosition = (scale * buffer[rightIndex]) + ShapeOrigin;
+                ref float leftSample = ref buffer[index];
+                ref float rightSample = ref buffer[index + 1];
+                float leftPosition = (scale * leftSample) + ShapeOrigin;
+                float rightPosition = (scale * rightSample) + ShapeOrigin;
                 if (!(0f <= leftPosition && leftPosition <= ShapeEnd && 0f <= rightPosition && rightPosition <= ShapeEnd))
                 {
                     break;
@@ -132,8 +133,8 @@ namespace WallstopStudios.DxAudio
                 int rightSegment = (int)rightPosition;
                 ref readonly ShaperSegment left = ref table[leftSegment];
                 ref readonly ShaperSegment right = ref table[rightSegment];
-                buffer[index] = left.Value + ((leftPosition - leftSegment) * left.Delta);
-                buffer[rightIndex] = right.Value + ((rightPosition - rightSegment) * right.Delta);
+                leftSample = left.Value + ((leftPosition - leftSegment) * left.Delta);
+                rightSample = right.Value + ((rightPosition - rightSegment) * right.Delta);
             }
 
             return index;
@@ -245,11 +246,12 @@ namespace WallstopStudios.DxAudio
             double right = toneState[1];
             for (int index = offset; index < end; index += 2)
             {
-                int rightIndex = index + 1;
-                left += (buffer[index] - left) * toneCoefficient;
-                right += (buffer[rightIndex] - right) * toneCoefficient;
-                buffer[index] = (float)left;
-                buffer[rightIndex] = (float)right;
+                ref float leftSample = ref buffer[index];
+                ref float rightSample = ref buffer[index + 1];
+                left += (leftSample - left) * toneCoefficient;
+                right += (rightSample - right) * toneCoefficient;
+                leftSample = (float)left;
+                rightSample = (float)right;
             }
 
             toneState[0] = left;
@@ -264,13 +266,14 @@ namespace WallstopStudios.DxAudio
 
             for (int index = offset; index < end; index += 2)
             {
-                int rightIndex = index + 1;
-                double shapedLeft = Math.Tanh(drive * buffer[index]);
-                double shapedRight = Math.Tanh(drive * buffer[rightIndex]);
+                ref float leftSample = ref buffer[index];
+                ref float rightSample = ref buffer[index + 1];
+                double shapedLeft = Math.Tanh(drive * leftSample);
+                double shapedRight = Math.Tanh(drive * rightSample);
                 left += (shapedLeft - left) * toneCoefficient;
                 right += (shapedRight - right) * toneCoefficient;
-                buffer[index] = (float)left;
-                buffer[rightIndex] = (float)right;
+                leftSample = (float)left;
+                rightSample = (float)right;
             }
 
             toneState[0] = left;
