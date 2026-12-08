@@ -11,7 +11,8 @@ events and the gate check every Markdown file.
 tracked files and untracked files that are not ignored. Prettier's own
 ``**/*.md`` glob walks every folder, ignored ones such as ``.artifacts/``
 included, before it drops ignored files: 4.8 s against 1.4 s for the same
-40 files (#302). When git cannot list the files, the glob runs instead.
+40 files (#302). When git cannot list the files, the glob runs instead;
+when git lists none, there is nothing to check and Prettier does not run.
 Prettier applies ``.gitignore`` and ``.prettierignore`` to explicit paths
 too, so both forms check the same tracked files. Only files that this
 repository cannot commit as they are drop out: untracked files that a
@@ -67,11 +68,15 @@ def listed_markdown(repo_root: Path = REPO_ROOT) -> Optional[List[str]]:
     return [path for path in listed if regular_file(repo_root, path)]
 
 
-def build_command(argv: Sequence[str], list_markdown: Callable[[], Optional[List[str]]] = listed_markdown) -> List[str]:
-    """Return the Prettier command for the requested scope.
+def build_command(
+    argv: Sequence[str], list_markdown: Callable[[], Optional[List[str]]] = listed_markdown
+) -> Optional[List[str]]:
+    """Return the Prettier command for the requested scope, or None when there is no file to check.
 
     Any ``all`` scope checks every listed Markdown file; a missing or empty
     scope does too. Otherwise exactly one comma-joined token is expected.
+    Only a failed listing falls back to the glob: an empty listing is a
+    real answer, and the glob would reach files that git leaves out.
     """
     mode = "--write" if WRITE_FLAG in argv else "--check"
     tokens = [token for token in argv if token != WRITE_FLAG and token.strip()]
@@ -79,7 +84,10 @@ def build_command(argv: Sequence[str], list_markdown: Callable[[], Optional[List
         raise SystemExit(f"markdown scope must be 'all' or one comma-joined token, got: {tokens}")
     paths = [] if "all" in tokens or not tokens else [path for path in tokens[0].split(",") if path]
     if not paths:
-        paths = list_markdown() or [FULL_SWEEP_GLOB]
+        listed = list_markdown()
+        if listed is not None and not listed:
+            return None
+        paths = listed or [FULL_SWEEP_GLOB]
     return ["node", str(PRETTIER), mode, "--", *paths]
 
 
@@ -89,6 +97,9 @@ def main(argv: Sequence[str]) -> int:
     except SystemExit as error:
         print(error, file=sys.stderr)
         return 2
+    if command is None:
+        print("markdown check: git lists no Markdown file, so there is nothing to check")
+        return 0
     executable = shutil.which(command[0])
     if executable is None:
         print(f"markdown check cannot run: {command[0]} is not on PATH", file=sys.stderr)

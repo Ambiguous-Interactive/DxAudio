@@ -12,6 +12,8 @@ provides it (CI skips the npm steps when Markdown is untouched).
 
 from __future__ import annotations
 
+import contextlib
+import io
 import os
 import shutil
 import subprocess
@@ -19,6 +21,7 @@ import sys
 import unittest
 from pathlib import Path
 from typing import List, Optional
+from unittest import mock
 
 sys.dont_write_bytecode = True
 
@@ -37,10 +40,11 @@ def prettier_available() -> bool:
 
 
 sys.path.insert(0, str(SCRIPT_PATH.parent))
+import markdown_check  # noqa: E402
 from markdown_check import build_command, listed_markdown  # noqa: E402
 
 
-def invoke(arguments: List[str], listed: Optional[List[str]] = LISTED) -> List[str]:
+def invoke(arguments: List[str], listed: Optional[List[str]] = LISTED) -> Optional[List[str]]:
     """Build the command in-process with a fixed git listing and return it (or the raised SystemExit)."""
     return build_command(arguments, lambda: listed)
 
@@ -56,7 +60,13 @@ class MarkdownCheckScopeTests(unittest.TestCase):
 
     def test_the_sweep_falls_back_to_the_glob_when_git_cannot_list(self) -> None:
         self.assertEqual(invoke(["all"], listed=None), prettier("--check", "**/*.md"))
-        self.assertEqual(invoke(["all"], listed=[]), prettier("--check", "**/*.md"))
+        self.assertEqual(invoke(["--write"], listed=None), prettier("--write", "**/*.md"))
+
+    def test_an_empty_listing_checks_nothing(self) -> None:
+        # The glob would reach files git leaves out, such as ones .git/info/exclude names.
+        self.assertIsNone(invoke(["all"], listed=[]))
+        self.assertIsNone(invoke(["--write", "all"], listed=[]))
+        self.assertEqual(invoke(["README.md"], listed=[]), prettier("--check", "README.md"))
 
     def test_the_comma_joined_token_selects_exactly_its_paths(self) -> None:
         self.assertEqual(invoke(["README.md,docs/other.md"]), prettier("--check", "README.md", "docs/other.md"))
@@ -114,6 +124,12 @@ class MarkdownCheckScopeTests(unittest.TestCase):
             self.assertEqual(listed_markdown(repo), expected)
         finally:
             remove_temp_root(repo)
+
+    def test_nothing_to_check_passes_without_prettier(self) -> None:
+        output = io.StringIO()
+        with mock.patch.object(markdown_check, "build_command", return_value=None), contextlib.redirect_stdout(output):
+            self.assertEqual(markdown_check.main(["all"]), 0)
+        self.assertIn("nothing to check", output.getvalue())
 
     def test_a_missing_launcher_fails_closed(self) -> None:
         completed = subprocess.run(

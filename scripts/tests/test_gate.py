@@ -547,7 +547,7 @@ def case_scan_lists_a_root_for_every_csharpier_file_git_lists(python: str) -> No
         output, exit_code = run_gate_driver(
             python,
             [
-                f"gate.REPO_ROOT = __import__('pathlib').Path(r'{repo}')",
+                f"gate.REPO_ROOT = __import__('pathlib').Path({str(repo)!r})",
                 'scope = gate.scan_diff_scope("HEAD")',
                 'print(json.dumps({"roots": list(scope.csharp_roots or ())}))',
             ],
