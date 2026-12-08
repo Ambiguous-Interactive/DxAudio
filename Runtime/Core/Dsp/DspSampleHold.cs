@@ -75,8 +75,8 @@ namespace WallstopStudios.DxAudio
         private bool _useRandomInput = true;
         private float _slewSeconds;
         private float _heldValue;
-        private float _outputValue;
-        private float _slewCoefficient = 1f;
+        private double _outputValue;
+        private double _slewCoefficient = 1d;
         private SfxXoshiro256StarStar _rng;
         private int _sampleRate;
         private int _channels;
@@ -127,7 +127,7 @@ namespace WallstopStudios.DxAudio
         {
             _rng.Reset(Seed);
             _heldValue = 0f;
-            _outputValue = 0f;
+            _outputValue = 0d;
             _pendingTriggerFrames = -1;
             _clockPhase = 0d;
             UpdateSlewCoefficient();
@@ -142,27 +142,31 @@ namespace WallstopStudios.DxAudio
 
             int frames = count / channels;
             double clockStep = 0f < _rateHz ? _rateHz / (double)_sampleRate : 0d;
-            float slew = _slewCoefficient;
+            double slew = _slewCoefficient;
+            double outputValue = _outputValue;
+            double heldValue = _heldValue;
+            double clockPhase = _clockPhase;
+            int pendingTriggerFrames = _pendingTriggerFrames;
 
             for (int frame = 0; frame < frames; ++frame)
             {
                 bool shouldLatch = false;
-                if (_pendingTriggerFrames == 0)
+                if (pendingTriggerFrames == 0)
                 {
                     shouldLatch = true;
-                    _pendingTriggerFrames = -1;
+                    pendingTriggerFrames = -1;
                 }
-                else if (0 < _pendingTriggerFrames)
+                else if (0 < pendingTriggerFrames)
                 {
-                    --_pendingTriggerFrames;
+                    --pendingTriggerFrames;
                 }
 
                 if (0d < clockStep)
                 {
-                    _clockPhase += clockStep;
-                    if (1d <= _clockPhase)
+                    clockPhase += clockStep;
+                    if (1d <= clockPhase)
                     {
-                        _clockPhase -= Math.Floor(_clockPhase);
+                        clockPhase -= Math.Floor(clockPhase);
                         shouldLatch = true;
                     }
                 }
@@ -170,23 +174,29 @@ namespace WallstopStudios.DxAudio
                 if (shouldLatch)
                 {
                     LatchNow();
+                    heldValue = _heldValue;
                 }
 
-                if (1f <= slew)
+                if (1d <= slew)
                 {
-                    _outputValue = _heldValue;
+                    outputValue = heldValue;
                 }
                 else
                 {
-                    _outputValue += (_heldValue - _outputValue) * slew;
+                    outputValue += (heldValue - outputValue) * slew;
                 }
 
+                float sample = (float)outputValue;
                 int frameStart = offset + (frame * channels);
                 for (int ch = 0; ch < channels; ++ch)
                 {
-                    buffer[frameStart + ch] = _outputValue;
+                    buffer[frameStart + ch] = sample;
                 }
             }
+
+            _outputValue = outputValue;
+            _clockPhase = clockPhase;
+            _pendingTriggerFrames = pendingTriggerFrames;
         }
 
         protected override void PrepareCore(int sampleRate, int maxBlockSize, int channels)
@@ -225,11 +235,11 @@ namespace WallstopStudios.DxAudio
         {
             if (_sampleRate <= 0 || _slewSeconds <= 0f)
             {
-                _slewCoefficient = 1f;
+                _slewCoefficient = 1d;
                 return;
             }
 
-            _slewCoefficient = AudioMath.OnePoleCoefficient(_slewSeconds, _sampleRate);
+            _slewCoefficient = AudioMath.OnePoleCoefficientDouble(_slewSeconds, _sampleRate);
         }
     }
 }

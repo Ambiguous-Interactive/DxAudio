@@ -103,9 +103,14 @@ namespace WallstopStudios.DxAudio
         /// </remarks>
         public static float OnePoleCoefficient(float seconds, int sampleRate)
         {
-            if (seconds <= 0f || sampleRate <= 0)
+            return (float)OnePoleCoefficientDouble(seconds, sampleRate);
+        }
+
+        internal static double OnePoleCoefficientDouble(double seconds, int sampleRate)
+        {
+            if (seconds <= 0d || sampleRate <= 0)
             {
-                return 1f;
+                return 1d;
             }
 
             /*
@@ -113,8 +118,8 @@ namespace WallstopStudios.DxAudio
                 exponential then rounds to exactly one. A tiny step uses its series, 1 - exp(-x) ~ x, which keeps a
                 very long smoother moving rather than freezing it at zero.
             */
-            double step = 1.0 / ((double)seconds * sampleRate);
-            return step < 1e-8 ? (float)step : (float)(1.0 - Math.Exp(-step));
+            double step = 1.0 / (seconds * sampleRate);
+            return step < 1e-8 ? step : 1.0 - Math.Exp(-step);
         }
 
         internal static float ClampFinite(float value, float minimum, float maximum, float fallback)

@@ -96,7 +96,7 @@ namespace WallstopStudios.DxAudio
         }
 
         /// <summary>How far the gain is currently held down, in decibels; zero is untouched.</summary>
-        public override float GainReductionDecibels => _gainDecibels;
+        public override float GainReductionDecibels => _lastGainDecibels;
 
         private float _thresholdDecibels;
         private float _ratio;
@@ -105,11 +105,12 @@ namespace WallstopStudios.DxAudio
         private float _makeupDecibels;
         private int _sampleRate;
         private float _thresholdLinear;
-        private float _makeupLinear;
-        private float _attackCoefficient;
-        private float _releaseCoefficient;
+        private double _makeupLinear;
+        private double _attackCoefficient;
+        private double _releaseCoefficient;
         private int _channels;
-        private float _gainDecibels;
+        private double _gainDecibels;
+        private float _lastGainDecibels;
 
         public DspCompressor()
         {
@@ -131,7 +132,13 @@ namespace WallstopStudios.DxAudio
             int stride = channels;
 
             int frames = count / stride;
-            float slope = 1f - (1f / _ratio);
+            double slope = 1d - (1d / _ratio);
+            float thresholdLinear = _thresholdLinear;
+            double thresholdDecibels = _thresholdDecibels;
+            double makeupLinear = _makeupLinear;
+            double attack = _attackCoefficient;
+            double release = _releaseCoefficient;
+            double gainDecibels = _gainDecibels;
             for (int frame = 0; frame < frames; ++frame)
             {
                 int frameStart = offset + (frame * stride);
@@ -145,35 +152,39 @@ namespace WallstopStudios.DxAudio
                     }
                 }
 
-                float targetDecibels = 0f;
-                if (_thresholdLinear < peak)
+                double targetDecibels = 0d;
+                if (thresholdLinear < peak)
                 {
                     /*
                         Full-range decibels, not the mixer helpers: those floor a level at -80 dB, which would
                         turn a threshold below that into silence and reduce a signal under its own threshold.
                     */
-                    float levelDecibels = 20f * (float)Math.Log10(peak);
-                    targetDecibels = -(levelDecibels - _thresholdDecibels) * slope;
+                    double levelDecibels = 20d * Math.Log10(peak);
+                    targetDecibels = -(levelDecibels - thresholdDecibels) * slope;
                 }
 
                 /*
                     The time constants are decibels, so the attack reaches its reduction in the time its name says.
                     A linear gain would arrive at half of it, because 15 dB is not halfway toward a gain of zero.
                 */
-                float coefficient = targetDecibels < _gainDecibels ? _attackCoefficient : _releaseCoefficient;
-                _gainDecibels += (targetDecibels - _gainDecibels) * coefficient;
-                float gain = (float)Math.Pow(10.0, _gainDecibels / 20.0) * _makeupLinear;
+                double coefficient = targetDecibels < gainDecibels ? attack : release;
+                gainDecibels += (targetDecibels - gainDecibels) * coefficient;
+                float gain = (float)(Math.Pow(10.0, gainDecibels / 20.0) * makeupLinear);
                 for (int channel = 0; channel < stride; ++channel)
                 {
                     int index = frameStart + channel;
                     buffer[index] *= gain;
                 }
             }
+
+            _gainDecibels = gainDecibels;
+            _lastGainDecibels = (float)gainDecibels;
         }
 
         public override void Reset()
         {
-            _gainDecibels = 0f;
+            _gainDecibels = 0d;
+            _lastGainDecibels = 0f;
         }
 
         protected override void PrepareCore(int sampleRate, int maxBlockSize, int channels)
@@ -187,9 +198,9 @@ namespace WallstopStudios.DxAudio
         private void Recompute()
         {
             _thresholdLinear = (float)Math.Pow(10.0, _thresholdDecibels / 20.0);
-            _makeupLinear = (float)Math.Pow(10.0, _makeupDecibels / 20.0);
-            _attackCoefficient = AudioMath.OnePoleCoefficient(_attackSeconds, _sampleRate);
-            _releaseCoefficient = AudioMath.OnePoleCoefficient(_releaseSeconds, _sampleRate);
+            _makeupLinear = Math.Pow(10.0, _makeupDecibels / 20.0);
+            _attackCoefficient = AudioMath.OnePoleCoefficientDouble(_attackSeconds, _sampleRate);
+            _releaseCoefficient = AudioMath.OnePoleCoefficientDouble(_releaseSeconds, _sampleRate);
         }
     }
 }

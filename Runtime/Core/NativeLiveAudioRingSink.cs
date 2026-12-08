@@ -27,8 +27,8 @@ namespace WallstopStudios.DxAudio
         public const int MaximumCapacityFrames = 65_536;
 
         private const int SegmentPoolSize = 4;
-        private const float OutputSmoothingSeconds = 0.005f;
-        private const float SnapTolerance = 1e-5f;
+        private const double OutputSmoothingSeconds = 0.005d;
+        private const double SnapTolerance = 1e-5d;
 
         /// <summary>Whether <see cref="TryOpen"/> succeeded and the ring sink is accepting chunks.</summary>
         public bool IsOpen => Volatile.Read(ref _isOpen) != 0;
@@ -68,8 +68,8 @@ namespace WallstopStudios.DxAudio
         private int _consumerGeneration;
         private float _targetVolume = 1f;
         private float _targetPan;
-        private float _currentVolume = 1f;
-        private float _currentPan;
+        private double _currentVolume = 1d;
+        private double _currentPan;
         private long _totalPushedFrames;
 
         private static int NextPowerOfTwo(int value)
@@ -124,7 +124,7 @@ namespace WallstopStudios.DxAudio
             }
 
             int capacityFrames = NextPowerOfTwo((int)requestedFrames);
-            float smoothingAlpha = AudioMath.OnePoleCoefficient(OutputSmoothingSeconds, sampleRate);
+            double smoothingAlpha = AudioMath.OnePoleCoefficientDouble(OutputSmoothingSeconds, sampleRate);
             int generation = unchecked(_openGeneration + 1);
             _openGeneration = generation;
 
@@ -452,7 +452,7 @@ namespace WallstopStudios.DxAudio
 
             float targetVolume = Volatile.Read(ref _targetVolume);
             float targetPan = Volatile.Read(ref _targetPan);
-            bool unityPassThrough = destinationChannels == segment.Channels && targetVolume == 1f && _currentVolume == 1f && targetPan == 0f && _currentPan == 0f;
+            bool unityPassThrough = destinationChannels == segment.Channels && targetVolume == 1f && _currentVolume == 1d && targetPan == 0f && _currentPan == 0d;
 
             int writtenFrames = 0;
             while (writtenFrames < frameCount)
@@ -540,25 +540,28 @@ namespace WallstopStudios.DxAudio
             float[] source = segment.Samples;
             int sourceChannels = segment.Channels;
             int mask = segment.CapacityMask;
-            float alpha = segment.SmoothingAlpha;
-            float volume = _currentVolume;
-            float pan = _currentPan;
+            double alpha = segment.SmoothingAlpha;
+            double volume = _currentVolume;
+            double pan = _currentPan;
+            double targetVolumeDouble = targetVolume;
+            double targetPanDouble = targetPan;
 
             for (int frame = 0; frame < frameCount; ++frame)
             {
-                volume += (targetVolume - volume) * alpha;
-                if (Math.Abs(targetVolume - volume) <= SnapTolerance)
+                volume += (targetVolumeDouble - volume) * alpha;
+                if (Math.Abs(targetVolumeDouble - volume) <= SnapTolerance)
                 {
-                    volume = targetVolume;
+                    volume = targetVolumeDouble;
                 }
 
-                pan += (targetPan - pan) * alpha;
-                if (Math.Abs(targetPan - pan) <= SnapTolerance)
+                pan += (targetPanDouble - pan) * alpha;
+                if (Math.Abs(targetPanDouble - pan) <= SnapTolerance)
                 {
-                    pan = targetPan;
+                    pan = targetPanDouble;
                 }
 
-                ComputePanGains(pan, out float leftPan, out float rightPan);
+                float frameVolume = (float)volume;
+                ComputePanGains((float)pan, out float leftPan, out float rightPan);
 
                 int slot = (readCursor + frame) & mask;
                 int srcIndex = slot * sourceChannels;
@@ -566,7 +569,7 @@ namespace WallstopStudios.DxAudio
 
                 if (sourceChannels == 1)
                 {
-                    float mono = source[srcIndex] * volume;
+                    float mono = source[srcIndex] * frameVolume;
                     if (destinationChannels == 1)
                     {
                         destination[dstIndex] = mono;
@@ -583,8 +586,8 @@ namespace WallstopStudios.DxAudio
                 }
                 else
                 {
-                    float left = source[srcIndex] * volume * leftPan;
-                    float right = source[srcIndex + 1] * volume * rightPan;
+                    float left = source[srcIndex] * frameVolume * leftPan;
+                    float right = source[srcIndex + 1] * frameVolume * rightPan;
                     if (destinationChannels == 1)
                     {
                         destination[dstIndex] = 0.5f * (left + right);
@@ -659,7 +662,7 @@ namespace WallstopStudios.DxAudio
             public readonly int CapacityFrames;
             public readonly int CapacityMask;
             public readonly int Channels;
-            public readonly float SmoothingAlpha;
+            public readonly double SmoothingAlpha;
             public readonly int Generation;
             public int ReadCursor;
             public int WriteCursor;
@@ -668,7 +671,7 @@ namespace WallstopStudios.DxAudio
             public RingSegment NextSegment;
             public int Retired;
 
-            public RingSegment(int capacityFrames, int channels, float smoothingAlpha, int generation)
+            public RingSegment(int capacityFrames, int channels, double smoothingAlpha, int generation)
             {
                 CapacityFrames = capacityFrames;
                 CapacityMask = capacityFrames - 1;

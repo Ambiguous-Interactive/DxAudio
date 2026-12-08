@@ -36,7 +36,7 @@ namespace WallstopStudios.DxAudio
             set
             {
                 _attackSeconds = ClampTime(value, DefaultAttackSeconds);
-                _attackCoefficient = AudioMath.OnePoleCoefficient(_attackSeconds, _sampleRate);
+                _attackCoefficient = AudioMath.OnePoleCoefficientDouble(_attackSeconds, _sampleRate);
             }
         }
 
@@ -47,7 +47,7 @@ namespace WallstopStudios.DxAudio
             set
             {
                 _releaseSeconds = ClampTime(value, DefaultReleaseSeconds);
-                _releaseCoefficient = AudioMath.OnePoleCoefficient(_releaseSeconds, _sampleRate);
+                _releaseCoefficient = AudioMath.OnePoleCoefficientDouble(_releaseSeconds, _sampleRate);
             }
         }
 
@@ -55,8 +55,8 @@ namespace WallstopStudios.DxAudio
         private float _attackSeconds = DefaultAttackSeconds;
         private float _releaseSeconds = DefaultReleaseSeconds;
         private float _openThreshold;
-        private float _attackCoefficient;
-        private float _releaseCoefficient;
+        private double _attackCoefficient;
+        private double _releaseCoefficient;
         private int _sampleRate;
         private int _channels;
         private bool _open;
@@ -84,8 +84,8 @@ namespace WallstopStudios.DxAudio
 
             float openThreshold = _openThreshold;
             float closeThreshold = openThreshold * CloseThresholdRatio;
-            float attack = _attackCoefficient;
-            float release = _releaseCoefficient;
+            double attack = _attackCoefficient;
+            double release = _releaseCoefficient;
             bool open = _open;
             double gain = _gain;
             int end = offset + count;
@@ -104,7 +104,7 @@ namespace WallstopStudios.DxAudio
                 }
 
                 double target = open ? 1d : 0d;
-                float coefficient = open ? attack : release;
+                double coefficient = open ? attack : release;
                 gain += (target - gain) * coefficient;
                 if (Math.Abs(target - gain) < GainTolerance)
                 {
@@ -136,8 +136,8 @@ namespace WallstopStudios.DxAudio
             _sampleRate = sampleRate;
             _channels = channels;
             _openThreshold = AudioMath.DecibelsToLinear(_thresholdDecibels);
-            _attackCoefficient = AudioMath.OnePoleCoefficient(_attackSeconds, sampleRate);
-            _releaseCoefficient = AudioMath.OnePoleCoefficient(_releaseSeconds, sampleRate);
+            _attackCoefficient = AudioMath.OnePoleCoefficientDouble(_attackSeconds, sampleRate);
+            _releaseCoefficient = AudioMath.OnePoleCoefficientDouble(_releaseSeconds, sampleRate);
             Reset();
         }
     }

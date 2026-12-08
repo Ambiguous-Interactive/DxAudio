@@ -141,26 +141,26 @@ namespace WallstopStudios.DxAudio.Tests.Editor
         {
             public override string DisplayName => "Distortion timing control";
 
-            private float _left;
-            private float _right;
-            private float _tone;
+            private double _left;
+            private double _right;
+            private double _tone;
 
             public override void Process(float[] buffer, int offset, int count, int channels)
             {
-                float left = _left;
-                float right = _right;
-                float tone = _tone;
+                double left = _left;
+                double right = _right;
+                double tone = _tone;
                 int end = offset + count;
                 for (int index = offset; index < end; index += 2)
                 {
                     ref float leftSample = ref buffer[index];
                     ref float rightSample = ref buffer[index + 1];
-                    float shapedLeft = (float)Math.Tanh(Drive * leftSample);
-                    float shapedRight = (float)Math.Tanh(Drive * rightSample);
+                    double shapedLeft = Math.Tanh(Drive * leftSample);
+                    double shapedRight = Math.Tanh(Drive * rightSample);
                     left += (shapedLeft - left) * tone;
                     right += (shapedRight - right) * tone;
-                    leftSample = left;
-                    rightSample = right;
+                    leftSample = (float)left;
+                    rightSample = (float)right;
                 }
 
                 _left = left;
@@ -169,13 +169,13 @@ namespace WallstopStudios.DxAudio.Tests.Editor
 
             public override void Reset()
             {
-                _left = 0f;
-                _right = 0f;
+                _left = 0d;
+                _right = 0d;
             }
 
             protected override void PrepareCore(int sampleRate, int maxBlockSize, int channels)
             {
-                _tone = AudioMath.OnePoleCoefficient(1f / (2f * (float)Math.PI * ToneHz), sampleRate);
+                _tone = AudioMath.OnePoleCoefficientDouble(1d / (2d * Math.PI * ToneHz), sampleRate);
                 Reset();
             }
         }
