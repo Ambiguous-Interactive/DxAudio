@@ -96,6 +96,26 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             Assert.That(attenuation.highPassCutoffHz, Is.EqualTo(expected));
         }
 
+        // A NaN has no order, so a clamp passes it through, and the cast in Equals has no defined result for it (#299).
+        [TestCase(float.NaN, 1_000f, 100f, 1f, 1_000f, 100f, TestName = "A NaN volume leaves the volume full")]
+        [TestCase(0.5f, float.NaN, 100f, 0.5f, MusicAttenuation.OpenLowPassCutoffHz, 100f, TestName = "A NaN low-pass leaves the low-pass open")]
+        [TestCase(0.5f, 1_000f, float.NaN, 0.5f, 1_000f, MusicAttenuation.OpenHighPassCutoffHz, TestName = "A NaN high-pass leaves the high-pass open")]
+        [TestCase(float.NaN, float.NaN, float.NaN, 1f, MusicAttenuation.OpenLowPassCutoffHz, MusicAttenuation.OpenHighPassCutoffHz, TestName = "All NaN is unattenuated")]
+        [TestCase(float.NegativeInfinity, 1_000f, 100f, 1f, 1_000f, 100f, TestName = "An infinite volume leaves the volume full")]
+        [TestCase(0.5f, float.NegativeInfinity, 100f, 0.5f, MusicAttenuation.OpenLowPassCutoffHz, 100f, TestName = "An infinite low-pass leaves the low-pass open")]
+        [TestCase(0.5f, 1_000f, float.PositiveInfinity, 0.5f, 1_000f, MusicAttenuation.OpenHighPassCutoffHz, TestName = "An infinite high-pass leaves the high-pass open")]
+        public void ANonFiniteInputLeavesItsPartOpen(float volume, float lowPassHz, float highPassHz, float expectedVolume, float expectedLowPassHz, float expectedHighPassHz)
+        {
+            MusicAttenuation attenuation = new(volume, lowPassHz, highPassHz);
+            MusicAttenuation expected = new(expectedVolume, expectedLowPassHz, expectedHighPassHz);
+
+            Assert.That(attenuation.volumeScale, Is.EqualTo(expectedVolume));
+            Assert.That(attenuation.lowPassCutoffHz, Is.EqualTo(expectedLowPassHz));
+            Assert.That(attenuation.highPassCutoffHz, Is.EqualTo(expectedHighPassHz));
+            Assert.That(attenuation, Is.EqualTo(expected));
+            Assert.That(attenuation.GetHashCode(), Is.EqualTo(expected.GetHashCode()));
+        }
+
         [Test]
         public void AttenuationEqualityIsQuantizedAndAgreesWithItsHash()
         {

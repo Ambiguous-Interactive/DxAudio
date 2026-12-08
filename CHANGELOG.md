@@ -6,6 +6,10 @@ All notable changes to this package are documented here. The format follows
 
 ## [Unreleased]
 
+### Fixed
+
+- Give a NaN or infinite `MusicAttenuation` volume or cutoff its open value, so a bad duck no longer stores a NaN that equals silence on some runtimes and not on others ([#299](https://github.com/Ambiguous-Interactive/DxAudio/issues/299)).
+
 ## [0.6.0] - 2026-12-06
 
 ### Added
