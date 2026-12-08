@@ -83,11 +83,11 @@ namespace WallstopStudios.DxAudio
             return result;
         }
 
-        private static void ComputePanGains(float pan, out float leftGain, out float rightGain)
+        private static void ComputePanGains(double pan, out double leftGain, out double rightGain)
         {
             // Linear balance preserving unity center (pan == 0 => 1, 1) so default output is bit-identical.
-            leftGain = pan <= 0f ? 1f : 1f - pan;
-            rightGain = 0f <= pan ? 1f : 1f + pan;
+            leftGain = pan <= 0d ? 1d : 1d - pan;
+            rightGain = 0d <= pan ? 1d : 1d + pan;
         }
 
         private static void CopyUnityFrames(RingSegment segment, int readCursor, float[] destination, int destFrameOffset, int frameCount)
@@ -487,6 +487,10 @@ namespace WallstopStudios.DxAudio
                     {
                         CopyUnityFrames(segment, read, destination, writtenFrames, take);
                     }
+                    else if (segment.Channels == 2 && destinationChannels == 2)
+                    {
+                        CopyShapedStereoFrames(segment, read, destination, writtenFrames, take, targetVolume, targetPan);
+                    }
                     else
                     {
                         CopyShapedFrames(segment, read, destination, writtenFrames, take, destinationChannels, targetVolume, targetPan);
@@ -526,6 +530,45 @@ namespace WallstopStudios.DxAudio
             return writtenFrames;
         }
 
+        private void CopyShapedStereoFrames(RingSegment segment, int readCursor, float[] destination, int destFrameOffset, int frameCount, float targetVolume, float targetPan)
+        {
+            float[] source = segment.Samples;
+            int mask = segment.CapacityMask;
+            double alpha = segment.SmoothingAlpha;
+            double volume = _currentVolume;
+            double pan = _currentPan;
+            double targetVolumeDouble = targetVolume;
+            double targetPanDouble = targetPan;
+            int dstIndex = destFrameOffset * 2;
+
+            for (int frame = 0; frame < frameCount; ++frame)
+            {
+                volume += (targetVolumeDouble - volume) * alpha;
+                if (Math.Abs(targetVolumeDouble - volume) <= SnapTolerance)
+                {
+                    volume = targetVolumeDouble;
+                }
+
+                pan += (targetPanDouble - pan) * alpha;
+                if (Math.Abs(targetPanDouble - pan) <= SnapTolerance)
+                {
+                    pan = targetPanDouble;
+                }
+
+                double leftPan = pan <= 0d ? 1d : 1d - pan;
+                double rightPan = 0d <= pan ? 1d : 1d + pan;
+                float leftGain = (float)(volume * leftPan);
+                float rightGain = (float)(volume * rightPan);
+                int srcIndex = ((readCursor + frame) & mask) * 2;
+                destination[dstIndex] = source[srcIndex] * leftGain;
+                destination[dstIndex + 1] = source[srcIndex + 1] * rightGain;
+                dstIndex += 2;
+            }
+
+            _currentVolume = volume;
+            _currentPan = pan;
+        }
+
         private void CopyShapedFrames(
             RingSegment segment,
             int readCursor,
@@ -560,8 +603,9 @@ namespace WallstopStudios.DxAudio
                     pan = targetPanDouble;
                 }
 
-                float frameVolume = (float)volume;
-                ComputePanGains((float)pan, out float leftPan, out float rightPan);
+                ComputePanGains(pan, out double leftPan, out double rightPan);
+                float leftGain = (float)(volume * leftPan);
+                float rightGain = (float)(volume * rightPan);
 
                 int slot = (readCursor + frame) & mask;
                 int srcIndex = slot * sourceChannels;
@@ -569,15 +613,15 @@ namespace WallstopStudios.DxAudio
 
                 if (sourceChannels == 1)
                 {
-                    float mono = source[srcIndex] * frameVolume;
+                    float monoSource = source[srcIndex];
                     if (destinationChannels == 1)
                     {
-                        destination[dstIndex] = mono;
+                        destination[dstIndex] = monoSource * (float)volume;
                     }
                     else
                     {
-                        destination[dstIndex] = mono * leftPan;
-                        destination[dstIndex + 1] = mono * rightPan;
+                        destination[dstIndex] = monoSource * leftGain;
+                        destination[dstIndex + 1] = monoSource * rightGain;
                         for (int ch = 2; ch < destinationChannels; ++ch)
                         {
                             destination[dstIndex + ch] = 0f;
@@ -586,8 +630,8 @@ namespace WallstopStudios.DxAudio
                 }
                 else
                 {
-                    float left = source[srcIndex] * frameVolume * leftPan;
-                    float right = source[srcIndex + 1] * frameVolume * rightPan;
+                    float left = source[srcIndex] * leftGain;
+                    float right = source[srcIndex + 1] * rightGain;
                     if (destinationChannels == 1)
                     {
                         destination[dstIndex] = 0.5f * (left + right);

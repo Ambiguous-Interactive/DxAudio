@@ -70,8 +70,13 @@ namespace WallstopStudios.DxAudio
                 return;
             }
 
+            if (channels == 2)
+            {
+                ProcessStereo(buffer, offset, count, wet, history);
+                return;
+            }
+
             SweepState sweep = _sweep;
-            double dry = 1d - wet;
             int totalFrames = count / channels;
             // Adjacent channels share one sweep and keep independent filter histories.
             int pairs = channels / 2 + channels % 2;
@@ -131,8 +136,8 @@ namespace WallstopStudios.DxAudio
                         double right4 = coefficient * right3 + rightFourth;
                         leftFourth = left3 - coefficient * left4;
                         rightFourth = right3 - coefficient * right4;
-                        leftSample = (float)(dry * left + wet * left4);
-                        rightSample = (float)(dry * right + wet * right4);
+                        leftSample = (float)(left + wet * (left4 - left));
+                        rightSample = (float)(right + wet * (right4 - right));
                         coefficient += step;
                     } while (sample < stop);
 
@@ -193,6 +198,91 @@ namespace WallstopStudios.DxAudio
             }
 
             Reset();
+        }
+
+        private void ProcessStereo(float[] buffer, int offset, int count, double wet, ChannelHistory[] history)
+        {
+            SweepState sweep = _sweep;
+            double leftFirst = history[0].First;
+            double leftSecond = history[0].Second;
+            double leftThird = history[0].Third;
+            double leftFourth = history[0].Fourth;
+            double rightFirst = history[1].First;
+            double rightSecond = history[1].Second;
+            double rightThird = history[1].Third;
+            double rightFourth = history[1].Fourth;
+            int index = offset;
+            int framesRemaining = count / 2;
+            while (0 < framesRemaining)
+            {
+                if (sweep.FramesLeft == 0)
+                {
+                    AdvanceSweep(ref sweep);
+                }
+
+                int frames = Math.Min(sweep.FramesLeft, framesRemaining);
+                framesRemaining -= frames;
+                int stop = index + (2 * frames);
+                double coefficient = sweep.Coefficient;
+                double step = sweep.Step;
+                for (; index < stop; index += 2)
+                {
+                    ref float leftSample = ref buffer[index];
+                    ref float rightSample = ref buffer[index + 1];
+                    double left = leftSample;
+                    double right = rightSample;
+
+                    double left1 = coefficient * left + leftFirst;
+                    double right1 = coefficient * right + rightFirst;
+                    leftFirst = left - coefficient * left1;
+                    rightFirst = right - coefficient * right1;
+                    double left2 = coefficient * left1 + leftSecond;
+                    double right2 = coefficient * right1 + rightSecond;
+                    leftSecond = left1 - coefficient * left2;
+                    rightSecond = right1 - coefficient * right2;
+                    double left3 = coefficient * left2 + leftThird;
+                    double right3 = coefficient * right2 + rightThird;
+                    leftThird = left2 - coefficient * left3;
+                    rightThird = right2 - coefficient * right3;
+                    double left4 = coefficient * left3 + leftFourth;
+                    double right4 = coefficient * right3 + rightFourth;
+                    leftFourth = left3 - coefficient * left4;
+                    rightFourth = right3 - coefficient * right4;
+                    leftSample = (float)(left + wet * (left4 - left));
+                    rightSample = (float)(right + wet * (right4 - right));
+                    coefficient += step;
+                }
+
+                sweep.Coefficient = coefficient;
+                sweep.FramesLeft -= frames;
+                if (sweep.FramesLeft == 0)
+                {
+                    leftFirst = FlushTinyHistory(leftFirst);
+                    leftSecond = FlushTinyHistory(leftSecond);
+                    leftThird = FlushTinyHistory(leftThird);
+                    leftFourth = FlushTinyHistory(leftFourth);
+                    rightFirst = FlushTinyHistory(rightFirst);
+                    rightSecond = FlushTinyHistory(rightSecond);
+                    rightThird = FlushTinyHistory(rightThird);
+                    rightFourth = FlushTinyHistory(rightFourth);
+                }
+            }
+
+            history[0] = new ChannelHistory
+            {
+                First = leftFirst,
+                Second = leftSecond,
+                Third = leftThird,
+                Fourth = leftFourth,
+            };
+            history[1] = new ChannelHistory
+            {
+                First = rightFirst,
+                Second = rightSecond,
+                Third = rightThird,
+                Fourth = rightFourth,
+            };
+            _sweep = sweep;
         }
 
         private void AdvanceSweep(ref SweepState sweep)
