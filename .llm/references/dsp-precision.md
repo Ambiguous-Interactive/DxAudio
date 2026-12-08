@@ -181,14 +181,15 @@ Windows x64 IL2CPP development player. Every lane compiled the Runtime assembly 
 - So the Unity editors' float path matches float arithmetic carried in double. If that is the cause, the editor's
   float output differs from an IL2CPP player's as the two Mono options differ: by up to 2.5e-5 here, about 26 times
   2^-20. That mode reverses the CPU order, but it does not explain the whole gap in Unity.
-- [Float DSP state on Unity's Mono](./dsp-float-state.md) confirms the cause in the editor itself,
-  and shows that the option explains the whole float-double gap.
+- [Float DSP state on Unity's Mono](./dsp-float-state.md) shows that the editor itself runs with `float32` off, and that
+  the option explains most of the float-double gap. It measured shapes with fixed coefficients. The production
+  `DspFilter` did not run under both settings, so the 2.5e-5 above remains a Mono 6.8 measurement.
 
 ## Float state shapes on Unity's Mono
 
 [Float DSP state on Unity's Mono](./dsp-float-state.md) times six shapes of float state against double twins in the
 Unity editor and an IL2CPP player, for issue [#300](https://github.com/Ambiguous-Interactive/DxAudio/issues/300). The
-editor runs Mono with its `float32` option off, and that option explains the whole float-double gap. Every float shape
+editor runs Mono with its `float32` option off, and that option explains most of the float-double gap. Every float shape
 is slower there, wherever it keeps its state. In the IL2CPP player, double state costs -2% to +3%.
 
 ## Decision
@@ -214,9 +215,10 @@ is slower there, wherever it keeps its state. In the IL2CPP player, double state
       path in float, and #191 gives the editor a wider bound for it.
     - The signal benefit within one runtime stays as [measured](#recursive-filter-state): inaudible for normal
       corners and qualities.
-- Keep the other per-sample arithmetic in float: math that no recursion feeds back, such as shaping and mixing.
-  Double arithmetic costs the IL2CPP player 34.6% to 36.5% for the stream shape. The editor would run that shape 4.9
-  to 5.5 times faster, but its editor-player difference does not feed back into itself.
+- Keep the other per-sample arithmetic in float: math that no recursion feeds back, such as shaping and mixing. A double
+  version of the stream shape, which converts each float sample to double and back, costs the IL2CPP player 34.6% to
+  36.5%. The editor would run that shape 4.9 to 5.5 times faster, but its editor-player difference does not feed back
+  into itself.
 - Keep sample buffers and delay and reverb lines in float. Double lines would use twice the memory. A line's feedback
   carries the editor-player difference around the loop, so #191 must name those fixtures as not bit-exact.
 - Keep `MusicRamp` and its elapsed time in float. Its target value is exact. At 30-144 Hz a one-hour fade differs by
