@@ -62,7 +62,7 @@ has performance and efficiency cores, and the editors shared the CPU. Either can
   Mono 6.8 by default, and the editor under `-O=float32`. The other comes where it is off. The stream's inputs and
   products are exact, so its twins match everywhere.
 - For the filter with fixed coefficients, the editor's float output is within 8.6e-8 of the shared double output after
-  16 blocks, and the player's within 5.8e-8. So the two are at most 1.43e-7 apart, about 0.15 times 2^-20. On the Mono
+  16 blocks, and the player's within 5.8e-8. So the two are at most 1.44e-7 apart, about 0.15 times 2^-20. On the Mono
   6.8 proxy, the #185 probe's production filter changes by up to 2.5e-5 between the two settings. That filter also ramps
   its corner and computes its coefficients each frame in float. So most of that gap likely comes from the ramp and the
   coefficients, not from the integrators.
