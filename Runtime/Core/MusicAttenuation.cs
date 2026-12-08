@@ -34,13 +34,16 @@ namespace WallstopStudios.DxAudio
 
         /// <remarks>
         /// Every input is clamped into the audible band, and the high-pass never rises above the low-pass:
-        /// crossed filters cut everything, which is a silent duck nobody asked for.
+        /// crossed filters cut everything, which is a silent duck nobody asked for. A NaN or an infinity leaves its
+        /// part open: a NaN has no order to clamp by, and the integer cast in <see cref="Equals(MusicAttenuation)"/>
+        /// gives a different answer for one on each runtime.
         /// </remarks>
         public MusicAttenuation(float volumeScale, float lowPassCutoffHz, float highPassCutoffHz)
         {
-            this.volumeScale = AudioMath.Clamp01(volumeScale);
-            this.lowPassCutoffHz = BandedCutoffHz(lowPassCutoffHz);
-            this.highPassCutoffHz = Math.Min(BandedCutoffHz(highPassCutoffHz), this.lowPassCutoffHz);
+            this.volumeScale = AudioMath.IsFinite(volumeScale) ? AudioMath.Clamp01(volumeScale) : FullVolumeScale;
+            this.lowPassCutoffHz = AudioMath.IsFinite(lowPassCutoffHz) ? BandedCutoffHz(lowPassCutoffHz) : OpenLowPassCutoffHz;
+            float bandedHighPassHz = AudioMath.IsFinite(highPassCutoffHz) ? BandedCutoffHz(highPassCutoffHz) : OpenHighPassCutoffHz;
+            this.highPassCutoffHz = Math.Min(bandedHighPassHz, this.lowPassCutoffHz);
         }
 
         public static float BandedCutoffHz(float cutoffHz)
