@@ -406,8 +406,7 @@ namespace WallstopStudios.DxAudio.Tests
             sh.Process(block, 0, BlockFrames, 1);
             Assert.That(block[BlockFrames - 1], Is.EqualTo(0.999f));
 
-            // A 10 s slew from 0.999 toward 1 takes ~2.08e-9 per frame at 48 kHz, below half a float ULP (~2.98e-8).
-            // Double state keeps moving across blocks and also verifies deferred SlewSeconds coefficient syncing.
+            // A 10 s slew from 0.999 toward 1 moves ~2.08e-9 per frame (below half a float ULP) and exercises deferred sync.
             sh.SlewSeconds = 10f;
             sh.InputValue = 1f;
             sh.Trigger(0);
