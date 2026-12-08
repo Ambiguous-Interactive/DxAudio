@@ -11,12 +11,12 @@ shapes. Each shape has a float twin and a double twin that read the same float c
 Each shape runs 8 stereo voices of 1,024 frames: 64 warm-up passes, then 3 rounds of 240 paired passes, as in the #185
 probe. Each twin also renders 16 blocks from reset, and the probe hashes block 16. Then the probe times each
 `DspRenderWorkload.Cases` row and the production `DspFilter`. In a Windows editor, it then calls the exported
-`mono_jit_parse_options` with `-O=-float32` and runs the shapes on new generic instances, then does the same with
+`mono_jit_parse_options` with `-O=-float32`. It runs the shapes again on new generic instances, then does the same with
 `-O=float32`. Both calls start from the runtime's default set, so they differ only in `float32`.
 
 Dispatch run 47990174778 ran it in the Unity 6000.5.2f1 editor and in a Windows x64 IL2CPP development player, both on
-an i9-13900KF. The editor ran it in two projects at the same time, while a WebGL build also ran. The player ran alone.
-The raw lines are in [dsp-float-state-data.md](./dsp-float-state-data.md).
+an i9-13900KF. The editor ran it in two projects at the same time. The player ran alone. The raw lines are in
+[dsp-float-state-data.md](./dsp-float-state-data.md).
 
 Unity's Mono fork keeps `MONO_OPT_FLOAT32` in its default set (`DEFAULT_OPTIMIZATIONS` in `mono/mini/driver.c`,
 branch `unity-main` of `Unity-Technologies/mono`). With that option off, the amd64 back end adds `cvtss2sd` to each
@@ -44,25 +44,27 @@ has performance and efficiency cores, and the editors shared the CPU. Either can
 - With `float32` off, every shape is slower in float, not only the shapes with state in fields or arrays. State in
   locals is as slow as state in fields. The stream, which keeps no state, is the slowest. Moving the filter's state
   from an array into locals removes part of the cost, but that filter still takes 1.82 to 2.14 times the double time.
-- With `float32` on in the same editor, float takes 0.77 to 1.16 times the double time. The filter with its state in
-  an array, as `DspFilter` keeps it, takes 0.98 to 1.00 times. So the option explains the whole float-double gap that
-  the #185 probe left open. The editor stays slower than the player under both settings.
+- With `float32` on in the same editor, float takes 0.77 to 1.16 times the double time. The filter with its state in an
+  array, as `DspFilter` keeps it, takes 0.98 to 1.00 times. So the option explains the whole float-double gap that the
+  #185 probe left open. It does not explain the editor's gap to the player: with the option on, the editor ran the
+  filter shapes at 46.8 to 96.1 us, against 24.4 to 35.7 us in the player.
 - The Mono 6.8 proxy on ARM64 shows the same direction, but smaller. With the option off, the state shapes take 1.26
   to 1.51 times the double time, and the stream 1.09 to 1.11 times.
-- In the IL2CPP player, double state costs 0.9% to 3.2% for the one-pole shapes. It costs -2.0% to +2.8% for the
-  filter shapes (median paired difference). Double arithmetic costs 34.6% to 36.5% for the stream. Where the state is
-  held matters more there: the one-pole took 34.4 us with its state in fields, 21.1 us in an array and 12.7 us in
-  locals.
+- In the IL2CPP player, double state costs 0.9% to 3.2% for the one-pole shapes. It costs -2.0% to +2.8% for the filter
+  shapes (median paired difference). Double arithmetic costs 34.6% to 36.5% for the stream. For the one-pole, where the
+  state is held matters more: its float twin took 34.4 us with the state in fields, 21.1 to 21.2 us in an array and 12.6
+  to 12.7 us in locals. The filter showed no steady gain from locals.
 - The double twins render the same block-16 hash on every runtime here: the editor under both settings, the IL2CPP
   player, and CoreCLR 10 and Mono 6.8 on ARM64. These twins use only addition, subtraction and multiplication, with
   fixed coefficients.
 - The float twins of the five shapes with state render two signals. One comes where `float32` is on: IL2CPP, CoreCLR,
   Mono 6.8 by default, and the editor under `-O=float32`. The other comes where it is off. The stream's inputs and
   products are exact, so its twins match everywhere.
-- For the filter with fixed coefficients, the editor's float output and the player's are at most 1.4e-7 apart after
-  16 blocks, about 0.15 times 2^-20. Both are within 8.6e-8 of the shared double output. The #185 probe's production
-  filter differs by up to 2.5e-5. That filter also ramps its corner and computes its coefficients each frame in float.
-  So most of that gap likely comes from the ramp and the coefficients, not from the integrators.
+- For the filter with fixed coefficients, the editor's float output and the player's are at most 1.4e-7 apart after 16
+  blocks, about 0.15 times 2^-20. Both are within 8.6e-8 of the shared double output. On the Mono 6.8 proxy, the #185
+  probe's production filter changes by up to 2.5e-5 between the two settings. That filter also ramps its corner and
+  computes its coefficients each frame in float. So most of that gap likely comes from the ramp and the coefficients,
+  not from the integrators.
 
 The production workloads give the scale of the editor's cost, but not its cause: they did not run under the toggle.
 Cells are p50 in us at 8 stereo voices, on the same CPU. Each cell is one run of 240 passes, and editor runs vary. In
