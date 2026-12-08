@@ -507,10 +507,14 @@ def case_scoped_lane_table_formats_the_listed_csharp_roots(python: str) -> None:
             "    (fixture / 'Linked').symlink_to(fixture / 'Tests', target_is_directory=True)",
             "except OSError:",
             "    pass",
+            # On Unix a backslash is part of a name: the folder Odd\\Folder is one root, not Odd.
+            "odd = 'Odd' + chr(92) + 'Folder'",
+            "posix = __import__('os').name != 'nt'",
+            "_ = (fixture / odd).mkdir() if posix else None",
             "gate.REPO_ROOT = fixture",
-            'roots = gate.csharp_format_roots(["Runtime/Core/A.cs", "Runtime/B.cs", "Tests\\\\Editor\\\\C.cs", "Missing~/D.cs", "Top.cs", "Linked/E.cs"])',
+            'roots = gate.csharp_format_roots(["Runtime/Core/A.cs", "Runtime/B.cs", "Tests/Editor/C.cs", "Missing~/D.cs", "Top.cs", "Linked/E.cs", odd + "/F.cs"])',
             "__import__('shutil').rmtree(fixture)",
-            'print(json.dumps({"format": steps["csharp.format"], "unchanged": [step.name for _, lane in unchanged for step in lane], "roots": roots, "none": gate.csharp_format_roots(None), "empty": gate.csharp_format_roots([])}))',
+            'print(json.dumps({"format": steps["csharp.format"], "unchanged": [step.name for _, lane in unchanged for step in lane], "roots": roots, "posix": posix, "none": gate.csharp_format_roots(None), "empty": gate.csharp_format_roots([])}))',
         ],
     )
     assert_exit_code(0, f"the driver must succeed (got {exit_code}): {output}", exit_code)
@@ -520,7 +524,8 @@ def case_scoped_lane_table_formats_the_listed_csharp_roots(python: str) -> None:
         f"the format step must take the listed roots, got {result['format']}",
     )
     assert_true("csharp.format" not in result["unchanged"], "a diff with no C# must still drop the format step")
-    assert_true(result["roots"] == ["Runtime", "Tests"], f"only real folders on disk may reach CSharpier, got {result['roots']}")
+    expected = (["Odd\\Folder"] if result["posix"] else []) + ["Runtime", "Tests"]
+    assert_true(result["roots"] == expected, f"only real folders on disk may reach CSharpier, got {result['roots']}")
     assert_true(result["none"] is None and result["empty"] is None, "no listing must keep the whole-tree '.'")
 
 

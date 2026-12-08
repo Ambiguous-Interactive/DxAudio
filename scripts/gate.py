@@ -373,7 +373,8 @@ def csharp_format_roots(listed: Optional[Sequence[str]]) -> Optional[Tuple[str, 
     """
     if not listed:
         return None
-    roots = sorted({path.replace("\\", "/").split("/", 1)[0] for path in listed})
+    # git separates paths with "/" on every platform, and a backslash is part of a name on Unix.
+    roots = sorted({path.split("/", 1)[0] for path in listed})
     existing = tuple(root for root in roots if (REPO_ROOT / root).exists() and not (REPO_ROOT / root).is_symlink())
     return existing or None
 
