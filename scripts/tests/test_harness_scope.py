@@ -317,6 +317,23 @@ def case_selection_maps_the_gate_surface(python: str) -> None:
         ",".join(probe["selection"]["names"]) == "test_gate.py",
         f"the gate surface must select its test file, got: {','.join(probe['selection']['names'])}",
     )
+    available = ",".join(sorted(path.name for path in TESTS_DIR.glob("test_*.py")))
+    upstream = invoke_scope_probe(
+        python,
+        ".github/checks/unity_helpers_coverage.py,.github/checks/unity_helpers_source_checks.py",
+        available,
+    )
+    assert_true(not upstream["selection"]["all"], "the upstream coverage scripts must not select the full suite")
+    assert_true(
+        ",".join(upstream["selection"]["names"]) == "test_gate.py",
+        f"the upstream coverage scripts must select the gate parity test, got: {','.join(upstream['selection']['names'])}",
+    )
+    ci = invoke_scope_probe(python, ".github/workflows/ci.yml", available)
+    assert_true(not ci["selection"]["all"], "ci.yml must not select the full suite")
+    assert_true(
+        ",".join(ci["selection"]["names"]) == "test_gate.py,test_release_secrets.py",
+        f"ci.yml must select the gate parity and release-secrets tests, got: {','.join(ci['selection']['names'])}",
+    )
 
 
 def case_selection_maps_the_migrated_trio_surface(python: str) -> None:

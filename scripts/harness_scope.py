@@ -144,6 +144,7 @@ SUBJECTS_BY_PATH: Dict[str, Tuple[str, ...]] = {
     "scripts/uv_environment.py.meta": ("test_uv_environment.py",),
     "scripts/tests/test_uv_environment.py.meta": ("test_uv_environment.py",),
     "scripts/gate.py": ("test_gate.py",),
+    ".github/workflows/ci.yml": ("test_gate.py", "test_release_secrets.py"),
     "pyproject.toml": ("test_gate.py",),
     "uv.lock": ("test_gate.py",),
     "scripts/harness_scope.py": ("test_fast_check.py", "test_gate.py", "test_harness_scope.py", "test_markdown_check.py"),
@@ -252,6 +253,7 @@ SUBJECT_PREFIXES: Tuple[Tuple[str, Tuple[str, ...]], ...] = (
     ),
     (".llm/", ("test_lint_llm_instructions.py", "test_file_lengths.py", "test_generate_skills_index.py")),
     ("docs/images/dxaudio-", ("test_export_docs_webp.py",)),
+    (".github/checks/", ("test_gate.py",)),
     (".github/", ("test_release_workflows.py", "test_release_secrets.py")),
 )
 

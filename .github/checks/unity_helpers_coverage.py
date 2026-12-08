@@ -339,8 +339,7 @@ def main() -> int:
         expected = read_json(INVENTORY)
         problems, pending, totals = audit(ROOT, expected, coverage)
         if options.validate:
-            if options.analyzer_fixtures:
-                check_pinned_sdk(ROOT)
+            check_pinned_sdk(ROOT)
             with tempfile.TemporaryDirectory(prefix="dxaudio-unity-helpers-") as directory:
                 scratch = Path(directory)
                 upstream = options.upstream or scratch / "upstream"
@@ -375,10 +374,11 @@ def main() -> int:
                         "uv", "run", "--no-project", *PYYAML_DEPENDENCIES, "python",
                         str(CHECKS / "portable_build_lock.py"), "--root", str(ROOT), "--modules", str(modules),
                     ], check=True)
-                if options.analyzer_fixtures and not problems:
-                    run_language_fixtures(staged)
+                if not problems:
                     run_unsafe_checks(ROOT, upstream, coverage["revision"], scratch / "fixtures")
                     run_syntax_checks(ROOT, scratch / "fixtures")
+                if options.analyzer_fixtures and not problems:
+                    run_language_fixtures(staged)
                     run_analyzer_fixtures(upstream, coverage["revision"], scratch / "fixtures")
         elif options.upstream is not None and inventory(options.upstream, coverage["revision"]) != expected:
             problems.append("the pinned upstream inputs differ from the recorded inventory")

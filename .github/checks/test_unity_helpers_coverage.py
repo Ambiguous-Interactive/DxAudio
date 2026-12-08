@@ -1,5 +1,9 @@
 """Negative controls for the pinned coverage audit."""
 
+from __future__ import annotations
+
+import inspect
+import io
 import json
 import os
 import re
@@ -8,12 +12,14 @@ import signal
 import socket
 import subprocess
 import sys
-from contextlib import contextmanager
+from collections import Counter
+from contextlib import ExitStack, contextmanager, redirect_stderr, redirect_stdout
 from copy import deepcopy
 from pathlib import Path
 from runpy import run_path
 from tempfile import TemporaryDirectory
 from time import monotonic
+from typing import Sequence
 from unittest import TestCase, main, mock, skipIf
 
 import unity_helpers_coverage as coverage
@@ -337,6 +343,322 @@ class UpstreamFetchTests(TestCase):
             self.assertIn(b"/unity-helpers.git/info/refs", request)
             closed += 1
         self.assertGreaterEqual(closed, 1)
+
+
+SHELL_OPERATORS = frozenset({"&&", "||", ";", "|", "&"})
+PARITY_HELPER_NAMES = frozenset({
+    "main",
+    "read_json",
+    "workflow_steps",
+    "is_support_operation",
+    "workflow_command_exists",
+})
+
+
+def _is_redirection(token: str) -> bool:
+    return any(operator in token for operator in (">", "<"))
+
+
+def _extract_coverage_invocations(tokens: Sequence[str]) -> list[list[str]]:
+    invocations: list[list[str]] = []
+    index = 0
+    while index < len(tokens):
+        if Path(tokens[index].replace("\\", "/")).name == "unity_helpers_coverage.py":
+            args: list[str] = []
+            index += 1
+            while index < len(tokens) and tokens[index] not in SHELL_OPERATORS:
+                if _is_redirection(tokens[index]):
+                    index += 2
+                    continue
+                if tokens[index].isdigit() and index + 1 < len(tokens) and _is_redirection(tokens[index + 1]):
+                    index += 3
+                    continue
+                args.append(tokens[index])
+                index += 1
+            invocations.append(args)
+        else:
+            index += 1
+    return invocations
+
+
+def _tokenize_shell_line(line: str) -> list[str]:
+    lexer = shlex.shlex(line, posix=True, punctuation_chars=True)
+    lexer.whitespace_split = True
+    lexer.commenters = "#"
+    return list(lexer)
+
+
+def _ci_upstream_invocations(root: Path) -> list[list[str]]:
+    workflow = (root / ".github/workflows/ci.yml").read_text(encoding="utf-8")
+    disabled = ("false", "${{ false }}")
+    optional = ("true", "${{ true }}")
+    invocations: list[list[str]] = []
+    for steps in coverage.workflow_steps(workflow).values():
+        if any(step.get("job-if") in disabled or step.get("job-continue-on-error") in optional for step in steps):
+            continue
+        for step in steps:
+            if step.get("if") in disabled or step.get("continue-on-error") in optional:
+                continue
+            script = re.sub(r"\\\r?\n", " ", step.get("run", ""))
+            for line in script.splitlines():
+                if "unity_helpers_coverage.py" not in line:
+                    continue
+                invocations.extend(_extract_coverage_invocations(_tokenize_shell_line(line)))
+    return invocations
+
+
+def _gate_upstream_invocations(root: Path) -> tuple[list[list[str]], list[list[str]], list[list[str]]]:
+    scripts_dir = str(root / "scripts")
+    added = scripts_dir not in sys.path
+    previous_dont_write_bytecode = sys.dont_write_bytecode
+    if added:
+        sys.path.insert(0, scripts_dir)
+    try:
+        import gate  # type: ignore[import-not-found]
+    finally:
+        sys.dont_write_bytecode = previous_dont_write_bytecode
+        if added and scripts_dir in sys.path:
+            sys.path.remove(scripts_dir)
+
+    def collect(steps: Sequence[object]) -> list[list[str]]:
+        found: list[list[str]] = []
+        for step in steps:
+            found.extend(_extract_coverage_invocations(step.args))  # type: ignore[attr-defined]
+        return found
+
+    static = collect(gate.ALL_STEPS)
+    scoped_no_csharp = collect(
+        [
+            step
+            for _, lane in gate.scoped_lanes(
+                gate.DiffScope(
+                    changed_csharp=(),
+                    csharp_roots=(),
+                    analysis_changed=False,
+                    markdown_changed=False,
+                    documentation_changed=False,
+                    package_changed=False,
+                    self_tests_run=False,
+                )
+            )
+            for step in lane
+        ]
+    )
+    scoped_with_csharp = collect(
+        [
+            step
+            for _, lane in gate.scoped_lanes(gate.DiffScope(changed_csharp=("Runtime/Core/AudioMath.cs",)))
+            for step in lane
+        ]
+    )
+    return static, scoped_no_csharp, scoped_with_csharp
+
+
+def _references_root(value: object, root: Path, root_text: str, root_posix: str) -> bool:
+    if isinstance(value, Path):
+        return value == root or root in value.parents
+    if isinstance(value, str):
+        return root_text in value or root_posix in value.replace("\\", "/")
+    if isinstance(value, dict):
+        return any(_references_root(item, root, root_text, root_posix) for item in value.values())
+    if isinstance(value, (list, tuple, set, frozenset)):
+        return any(_references_root(item, root, root_text, root_posix) for item in value)
+    return False
+
+
+def _trace_upstream_run(
+    argv: Sequence[str], *, pending: set[tuple[str, str]] | None = None
+) -> tuple[int, set[str], set[str]]:
+    """Run unity_helpers_coverage.main with lightweight stubs and record every policy that inspects ROOT."""
+    repo_policies: set[str] = set()
+    all_calls: set[str] = set()
+    fake_coverage = {"revision": "a" * 40}
+    fake_expected = {"workflow_operations": {}}
+    pending_checks = set(pending or ())
+
+    with TemporaryDirectory(prefix="dxaudio-parity-") as folder:
+        sentinel_root = Path(folder) / "dxaudio-repo-sentinel"
+        sentinel_text = str(sentinel_root)
+        sentinel_posix = sentinel_root.as_posix()
+
+        def fake_read_json(path: Path) -> dict:
+            if path == coverage.COVERAGE:
+                return fake_coverage
+            if path == coverage.INVENTORY:
+                return fake_expected
+            raise AssertionError(f"unexpected read_json path: {path}")
+
+        def fake_subprocess_run(command: Sequence[object], *args: object, **kwargs: object) -> subprocess.CompletedProcess[str]:
+            del args
+            script = Path(str(command[0])).name if command else "unknown"
+            for token in command:
+                token_text = str(token)
+                if token_text.endswith((".py", ".js", ".cjs", ".ps1", ".sh")):
+                    script = Path(token_text).name
+                    break
+            label = f"subprocess:{script}"
+            all_calls.add(label)
+            if _references_root(command, sentinel_root, sentinel_text, sentinel_posix) or _references_root(
+                kwargs.get("cwd"), sentinel_root, sentinel_text, sentinel_posix
+            ):
+                repo_policies.add(label)
+            return subprocess.CompletedProcess(list(command), 0)
+
+        with ExitStack() as stack:
+            stack.enter_context(mock.patch.object(sys, "argv", ["unity_helpers_coverage.py", *argv]))
+            stack.enter_context(mock.patch.object(coverage, "ROOT", sentinel_root))
+            stack.enter_context(mock.patch.object(coverage, "read_json", side_effect=fake_read_json))
+            stack.enter_context(mock.patch.object(coverage.subprocess, "run", side_effect=fake_subprocess_run))
+
+            for name, attribute in list(vars(coverage).items()):
+                if name in PARITY_HELPER_NAMES or not callable(attribute):
+                    continue
+                module_name = getattr(attribute, "__module__", "")
+                if module_name not in (coverage.__name__, source_checks.__name__) and not module_name.startswith("portable_"):
+                    continue
+                if isinstance(attribute, type):
+                    continue
+                return_annotation = str(inspect.signature(attribute).return_annotation)
+
+                def make_spy(func_name: str, returns_list: bool):
+                    def spy(*args: object, **kwargs: object) -> object:
+                        all_calls.add(func_name)
+                        if _references_root((args, kwargs), sentinel_root, sentinel_text, sentinel_posix):
+                            repo_policies.add(func_name)
+                        if func_name == "audit":
+                            return ([], set(pending_checks), Counter(pending=len(pending_checks)))
+                        if func_name == "inventory":
+                            return fake_expected
+                        if returns_list:
+                            return []
+                        return None
+
+                    return spy
+
+                returns_list = "list[" in return_annotation or return_annotation == "list"
+                stack.enter_context(mock.patch.object(coverage, name, side_effect=make_spy(name, returns_list)))
+
+            stack.enter_context(redirect_stdout(io.StringIO()))
+            stack.enter_context(redirect_stderr(io.StringIO()))
+            exit_code = coverage.main()
+
+    return exit_code, repo_policies, all_calls
+
+
+def _upstream_policy_gaps(
+    ci_invocations: Sequence[Sequence[str]], gate_invocations: Sequence[Sequence[str]]
+) -> tuple[set[str], bool, set[str], set[str], set[str]]:
+    ci_policies: set[str] = set()
+    ci_all_calls: set[str] = set()
+    ci_requires_complete = False
+    for argv in ci_invocations:
+        exit_code, policies, calls = _trace_upstream_run(argv)
+        if exit_code != 0:
+            raise AssertionError(f"CI upstream invocation {list(argv)} exited {exit_code}")
+        ci_policies.update(policies)
+        ci_all_calls.update(calls)
+        pending_exit, _, _ = _trace_upstream_run(argv, pending={("lint", "pending-policy")})
+        ci_requires_complete = ci_requires_complete or pending_exit != 0
+
+    gate_policies: set[str] = set()
+    gate_all_calls: set[str] = set()
+    gate_requires_complete = False
+    for argv in gate_invocations:
+        exit_code, policies, calls = _trace_upstream_run(argv)
+        if exit_code != 0:
+            raise AssertionError(f"Gate upstream invocation {list(argv)} exited {exit_code}")
+        gate_policies.update(policies)
+        gate_all_calls.update(calls)
+        pending_exit, _, _ = _trace_upstream_run(argv, pending={("lint", "pending-policy")})
+        gate_requires_complete = gate_requires_complete or pending_exit != 0
+
+    return (
+        ci_policies - gate_policies,
+        ci_requires_complete and not gate_requires_complete,
+        gate_policies,
+        ci_all_calls,
+        gate_all_calls,
+    )
+
+
+class GateUpstreamParityTests(TestCase):
+    """The local gate must run every repository-source policy that CI's upstream step runs (#285)."""
+
+    def test_gate_runs_every_repository_source_policy_that_ci_runs(self) -> None:
+        root = Path(__file__).resolve().parents[2]
+        ci_invocations = _ci_upstream_invocations(root)
+        self.assertTrue(ci_invocations, "ci.yml must run unity_helpers_coverage.py")
+        static, scoped_no_csharp, scoped_with_csharp = _gate_upstream_invocations(root)
+        self.assertTrue(static, "scripts/gate.py must run unity_helpers_coverage.py")
+        self.assertEqual(scoped_no_csharp, static, "diff scoping must not drop or weaken the upstream step")
+        self.assertEqual(scoped_with_csharp, static, "diff scoping must keep the upstream step when C# changes")
+
+        missing, missing_complete, gate_policies, ci_all_calls, gate_all_calls = _upstream_policy_gaps(
+            ci_invocations, static
+        )
+        self.assertEqual(
+            sorted(missing),
+            [],
+            f"scripts/gate.py omits repository-source policies that ci.yml runs: {sorted(missing)}",
+        )
+        self.assertFalse(missing_complete, "scripts/gate.py must require complete coverage when ci.yml does")
+        expected_core_policies = {
+            "audit",
+            "check_pinned_sdk",
+            "action_pin_violations",
+            "run_source_checks",
+            "run_portable_checks",
+            "run_doc_checks",
+            "run_tool_checks",
+            "run_git_checks",
+            "run_test_checks",
+            "run_contract_controls",
+            "run_unsafe_checks",
+            "run_syntax_checks",
+            "subprocess:portable_build_lock.py",
+        }
+        self.assertTrue(
+            expected_core_policies <= gate_policies,
+            f"the gate parity probe missed expected policies: {sorted(expected_core_policies - gate_policies)}",
+        )
+        self.assertEqual(
+            ci_all_calls - gate_all_calls,
+            {"run_language_fixtures", "run_analyzer_fixtures"},
+            "only upstream-only fixture suites may stay outside the local gate",
+        )
+
+    def test_parity_fails_when_gate_leaves_out_a_ci_policy(self) -> None:
+        ci_invocations = [["--validate", "--analyzer-fixtures", "--require-complete"]]
+        missing_without_validate, _, _, _, _ = _upstream_policy_gaps(ci_invocations, [["--require-complete"]])
+        self.assertTrue(
+            {"run_source_checks", "run_unsafe_checks", "run_syntax_checks", "subprocess:portable_build_lock.py"}
+            <= missing_without_validate
+        )
+        _, missing_complete, _, _, _ = _upstream_policy_gaps(ci_invocations, [["--validate"]])
+        self.assertTrue(missing_complete)
+        missing_when_absent, _, _, _, _ = _upstream_policy_gaps(ci_invocations, [])
+        self.assertTrue({"run_unsafe_checks", "run_syntax_checks"} <= missing_when_absent)
+
+    def test_invocation_parser_and_root_matcher_handle_shell_forms_and_subpaths(self) -> None:
+        self.assertEqual(
+            _extract_coverage_invocations(_tokenize_shell_line("python3 .github/checks/test_unity_helpers_coverage.py")),
+            [],
+        )
+        chained = (
+            "python3 .github/checks/unity_helpers_coverage.py --validate --require-complete; "
+            "python3 .github/checks/unity_helpers_coverage.py --lint-action-pins 2>&1"
+        )
+        self.assertEqual(
+            _extract_coverage_invocations(_tokenize_shell_line(chained)),
+            [["--validate", "--require-complete"], ["--lint-action-pins"]],
+        )
+        with TemporaryDirectory(prefix="dxaudio-root-match-") as folder:
+            sentinel = Path(folder) / "dxaudio-sentinel"
+            self.assertTrue(_references_root(sentinel / "Runtime", sentinel, str(sentinel), sentinel.as_posix()))
+            backslash_child = sentinel.as_posix().replace("/", "\\") + "\\Runtime"
+            self.assertTrue(_references_root(backslash_child, sentinel, str(sentinel), sentinel.as_posix()))
+            self.assertTrue(_references_root(sentinel.as_posix() + "/Runtime", sentinel, str(sentinel), sentinel.as_posix()))
+            self.assertFalse(_references_root(Path(folder) / "other-root", sentinel, str(sentinel), sentinel.as_posix()))
 
 
 if __name__ == "__main__":

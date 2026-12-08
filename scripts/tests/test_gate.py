@@ -816,6 +816,20 @@ def case_fast_check_steps_run_the_gate_ladder(python: str) -> None:
     )
 
 
+def case_upstream_step_runs_every_ci_repository_policy(python: str) -> None:
+    completed = subprocess.run(
+        [python, "-B", "-m", "unittest", "test_unity_helpers_coverage.GateUpstreamParityTests"],
+        cwd=str(REPO_ROOT / ".github" / "checks"),
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        errors="replace",
+        check=False,
+    )
+    output = ((completed.stdout or "") + (completed.stderr or "")).rstrip()
+    assert_exit_code(0, f"the gate's upstream step must match CI's repository policies: {output}", completed.returncode)
+
+
 def main() -> int:
     print("== Gate plan self-tests ==")
 
@@ -829,6 +843,7 @@ def main() -> int:
         ("Plan_MarksTheDriftCheckAsAnEmptyOutputCheck", lambda: case_plan_marks_the_drift_check_as_an_empty_output_check(python)),
         ("Plan_ResolvesEveryProgram", lambda: case_plan_resolves_every_program(python)),
         ("Plan_RunsTheFastCheckSteps", lambda: case_fast_check_steps_run_the_gate_ladder(python)),
+        ("Plan_UpstreamStepRunsEveryCiRepositoryPolicy", lambda: case_upstream_step_runs_every_ci_repository_policy(python)),
         ("Only_SelectsTheRequestedStepsWithDependencies", lambda: case_only_selects_the_requested_steps_with_dependencies(python)),
         ("Only_FailsOnUnknownStepNames", lambda: case_only_fails_on_unknown_step_names(python)),
         ("Plan_ExcludesTheUnitySuites", lambda: case_plan_excludes_the_unity_suites(python)),
