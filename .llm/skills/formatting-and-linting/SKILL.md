@@ -22,7 +22,9 @@ Run `dotnet tool restore` first. The `dotnet-tool-restore` hook runs on every co
 ## Formatting
 
 1. Format only touched files: `dotnet tool run csharpier format <paths>`.
-2. Whole-repo check: `dotnet tool run csharpier check .`.
+2. Whole-repo check: `dotnet tool run csharpier check .`. It also walks the gitignored `.artifacts/` tree, so in a
+   working copy it takes about 7 times as long as a check of the top-level folders that hold the files (#302). The gate
+   passes those folders, and `npm run format:md` passes the Markdown files that git lists.
 3. Never hand-adjust CSharpier output. Fix the config upstream.
 4. Markdown uses Prettier at the configured width. Tables align to their widest cell and may exceed the line width.
 

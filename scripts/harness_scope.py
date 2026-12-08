@@ -19,7 +19,9 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import re
+import stat
 import subprocess
 import sys
 from dataclasses import dataclass
@@ -144,7 +146,7 @@ SUBJECTS_BY_PATH: Dict[str, Tuple[str, ...]] = {
     "scripts/gate.py": ("test_gate.py",),
     "pyproject.toml": ("test_gate.py",),
     "uv.lock": ("test_gate.py",),
-    "scripts/harness_scope.py": ("test_fast_check.py", "test_harness_scope.py"),
+    "scripts/harness_scope.py": ("test_fast_check.py", "test_gate.py", "test_harness_scope.py", "test_markdown_check.py"),
     "scripts/should_run_self_tests.py": ("test_harness_scope.py",),
     "scripts/generate_skills_index.py": ("test_generate_skills_index.py",),
     "scripts/lint_llm_instructions.py": ("test_lint_llm_instructions.py",),
@@ -313,7 +315,7 @@ def markdown_check_files(paths: Sequence[str], repo_root: Path = REPO_ROOT) -> s
 
     CI's llm-lint workflow checks these explicit paths on pull requests so
     the step does not re-scan every tracked file; push events keep the full
-    ``**/*.md`` sweep.
+    sweep of every Markdown file git lists.
     """
     files: List[str] = []
     for path in paths:
@@ -412,6 +414,65 @@ def _git_lines(repo_root: Path, args: Sequence[str]) -> List[str]:
     if completed.returncode != 0:
         return []
     return [line for line in (completed.stdout or "").splitlines() if line.strip()]
+
+
+def glob_pathspecs(*extensions: str, ignore_case: bool = False) -> Tuple[str, ...]:
+    """Return git pathspecs that match files with the given extensions at any depth.
+
+    The ``:(glob)`` magic keeps the match the same whatever
+    ``GIT_GLOB_PATHSPECS`` says: a bare ``*.md`` stops crossing ``/`` when
+    that variable is set, and would list only the root files.
+    ``ignore_case`` adds ``icase``, for a tool that matches extensions in
+    any case, such as CSharpier, which formats ``B.CS`` and ``A.PROPS``.
+    """
+    magic = "glob,icase" if ignore_case else "glob"
+    return tuple(f":({magic})**/*.{extension}" for extension in extensions)
+
+
+def is_link(path: Path) -> bool:
+    """Return whether a path is a symbolic link or, on Windows, a folder junction.
+
+    A formatter given a path through either one writes to the link's
+    target, which can lie outside the checkout. ``Path.is_symlink`` misses
+    a junction before Python 3.12, and git lists the tracked files beyond
+    one, so the reparse tag decides on Windows. Only the two link tags
+    count: a OneDrive placeholder is a reparse point too, and it is a file.
+    """
+    if path.is_symlink():
+        return True
+    if sys.platform == "win32":
+        try:
+            tag = os.lstat(path).st_reparse_tag
+        except OSError:
+            return False
+        return tag in (stat.IO_REPARSE_TAG_SYMLINK, stat.IO_REPARSE_TAG_MOUNT_POINT)
+    return False
+
+
+def listed_files(repo_root: Path, *pathspecs: str) -> Optional[List[str]]:
+    """List the files that git tracks or would track and that match the pathspecs, or None when git cannot list them.
+
+    Tracked files and untracked files that are not ignored count, so a new
+    file is listed before it is staged. git never walks an ignored tree such
+    as ``.artifacts/``, while a formatter given a folder walks all of it and
+    only then drops the ignored files, so the formatter steps take this list
+    (#302). The list can name a tracked file whose deletion is not committed
+    yet: a caller that passes the paths to a tool keeps only those on disk.
+    Paths decode with ``os.fsdecode``, so a name that is not UTF-8 still
+    names its file.
+    """
+    try:
+        completed = subprocess.run(
+            ["git", "--no-optional-locks", "ls-files", "-z", "--cached", "--others", "--exclude-standard", "--", *pathspecs],
+            cwd=str(repo_root),
+            capture_output=True,
+            check=False,
+        )
+    except OSError:
+        return None
+    if completed.returncode != 0:
+        return None
+    return sorted({os.fsdecode(path) for path in completed.stdout.split(b"\0") if path})
 
 
 def committed_changed_files(repo_root: Path, base_sha: str, head_sha: str = "HEAD") -> List[str]:

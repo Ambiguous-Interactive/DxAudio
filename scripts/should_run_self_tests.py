@@ -25,12 +25,13 @@ the llm-lint scope step consumes in one invocation:
   clean at HEAD, where the behavior matches the committed-only diff CI
   used to inline.
 - ``markdown-files=all|csv|`` — what the Markdown step checks when
-  ``markdown=run``: ``all`` keeps the full ``**/*.md`` sweep (formatter
-  config or manifest changed, or any fail-safe direction), otherwise the
-  comma-joined changed ``.md`` paths outside ``.prettierignore``, and an
-  empty value means the step is skipped anyway. The workflow checks the
-  explicit paths on pull requests and keeps the full sweep on push
-  events, so every merged commit was checked in full.
+  ``markdown=run``: ``all`` keeps the full sweep of every Markdown file
+  git lists (formatter config or manifest changed, or any fail-safe
+  direction), otherwise the comma-joined changed ``.md`` paths outside
+  ``.prettierignore``, and an empty value means the step is skipped
+  anyway. The workflow checks the explicit paths on pull requests and
+  keeps the full sweep on push events, so every merged commit was checked
+  in full.
 
 Ported from ``scripts/should-run-self-tests.ps1`` (issue #171); the verdict
 semantics are identical, only the interpreter changed.
