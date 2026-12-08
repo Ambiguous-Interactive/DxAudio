@@ -33,8 +33,8 @@ namespace WallstopStudios.DxAudio
         private float _rateHertz = DefaultRateHertz;
         private float _depth = DefaultDepth;
         private float _wet;
-        private double _lowCoefficient;
-        private double _coefficientSpan;
+        private float _lowCoefficient;
+        private float _coefficientSpan;
         private double _sweepPhaseStep;
         private int _sweepFrames;
         private SweepState _sweep;
@@ -50,33 +50,28 @@ namespace WallstopStudios.DxAudio
             return AudioMath.ClampFinite(value, 0f, 1f, DefaultDepth);
         }
 
-        private static double Coefficient(double normalizedCorner)
+        private static float Coefficient(double normalizedCorner)
         {
             double tangent = Math.Tan(Math.PI * normalizedCorner);
-            return (tangent - 1d) / (tangent + 1d);
+            return (float)((tangent - 1d) / (tangent + 1d));
         }
 
-        private static double FlushTinyHistory(double value)
+        private static float FlushTinyHistory(float value)
         {
-            return Math.Abs(value) < 1e-20d ? 0d : value;
+            return Math.Abs(value) < 1e-20f ? 0f : value;
         }
 
         public override void Process(float[] buffer, int offset, int count, int channels)
         {
             ChannelHistory[] history = _history;
-            double wet = _wet;
-            if (wet == 0d || buffer == null || channels <= 0 || channels != history.Length || offset < 0 || count <= 0 || count % channels != 0 || buffer.Length - count < offset)
+            float wet = _wet;
+            if (wet == 0f || buffer == null || channels <= 0 || channels != history.Length || offset < 0 || count <= 0 || count % channels != 0 || buffer.Length - count < offset)
             {
-                return;
-            }
-
-            if (channels == 2)
-            {
-                ProcessStereo(buffer, offset, count, wet, history);
                 return;
             }
 
             SweepState sweep = _sweep;
+            float dry = 1f - wet;
             int totalFrames = count / channels;
             // Adjacent channels share one sweep and keep independent filter histories.
             int pairs = channels / 2 + channels % 2;
@@ -86,14 +81,14 @@ namespace WallstopStudios.DxAudio
                 // In an odd layout the last pair reads the same channel twice.
                 sweep = _sweep;
                 int pairedChannel = Math.Min(channel + 1, channels - 1);
-                double leftFirst = history[channel].First;
-                double leftSecond = history[channel].Second;
-                double leftThird = history[channel].Third;
-                double leftFourth = history[channel].Fourth;
-                double rightFirst = history[pairedChannel].First;
-                double rightSecond = history[pairedChannel].Second;
-                double rightThird = history[pairedChannel].Third;
-                double rightFourth = history[pairedChannel].Fourth;
+                float leftFirst = history[channel].First;
+                float leftSecond = history[channel].Second;
+                float leftThird = history[channel].Third;
+                float leftFourth = history[channel].Fourth;
+                float rightFirst = history[pairedChannel].First;
+                float rightSecond = history[pairedChannel].Second;
+                float rightThird = history[pairedChannel].Third;
+                float rightFourth = history[pairedChannel].Fourth;
                 // Advance before each read so the cursors stop on the last valid pair.
                 int sample = offset + channel - channels;
                 int pairedSample = offset + pairedChannel - channels;
@@ -108,36 +103,36 @@ namespace WallstopStudios.DxAudio
                     int frames = Math.Min(sweep.FramesLeft, framesRemaining);
                     framesRemaining -= frames;
                     int stop = sample + channels * frames;
-                    double coefficient = sweep.Coefficient;
-                    double step = sweep.Step;
+                    float coefficient = sweep.Coefficient;
+                    float step = sweep.Step;
                     do
                     {
                         sample += channels;
                         pairedSample += channels;
                         ref float leftSample = ref buffer[sample];
                         ref float rightSample = ref buffer[pairedSample];
-                        double left = leftSample;
-                        double right = rightSample;
+                        float left = leftSample;
+                        float right = rightSample;
 
                         // Each first-order section keeps one delayed value.
-                        double left1 = coefficient * left + leftFirst;
-                        double right1 = coefficient * right + rightFirst;
+                        float left1 = coefficient * left + leftFirst;
+                        float right1 = coefficient * right + rightFirst;
                         leftFirst = left - coefficient * left1;
                         rightFirst = right - coefficient * right1;
-                        double left2 = coefficient * left1 + leftSecond;
-                        double right2 = coefficient * right1 + rightSecond;
+                        float left2 = coefficient * left1 + leftSecond;
+                        float right2 = coefficient * right1 + rightSecond;
                         leftSecond = left1 - coefficient * left2;
                         rightSecond = right1 - coefficient * right2;
-                        double left3 = coefficient * left2 + leftThird;
-                        double right3 = coefficient * right2 + rightThird;
+                        float left3 = coefficient * left2 + leftThird;
+                        float right3 = coefficient * right2 + rightThird;
                         leftThird = left2 - coefficient * left3;
                         rightThird = right2 - coefficient * right3;
-                        double left4 = coefficient * left3 + leftFourth;
-                        double right4 = coefficient * right3 + rightFourth;
+                        float left4 = coefficient * left3 + leftFourth;
+                        float right4 = coefficient * right3 + rightFourth;
                         leftFourth = left3 - coefficient * left4;
                         rightFourth = right3 - coefficient * right4;
-                        leftSample = (float)(left + wet * (left4 - left));
-                        rightSample = (float)(right + wet * (right4 - right));
+                        leftSample = dry * left + wet * left4;
+                        rightSample = dry * right + wet * right4;
                         coefficient += step;
                     } while (sample < stop);
 
@@ -200,91 +195,6 @@ namespace WallstopStudios.DxAudio
             Reset();
         }
 
-        private void ProcessStereo(float[] buffer, int offset, int count, double wet, ChannelHistory[] history)
-        {
-            SweepState sweep = _sweep;
-            double leftFirst = history[0].First;
-            double leftSecond = history[0].Second;
-            double leftThird = history[0].Third;
-            double leftFourth = history[0].Fourth;
-            double rightFirst = history[1].First;
-            double rightSecond = history[1].Second;
-            double rightThird = history[1].Third;
-            double rightFourth = history[1].Fourth;
-            int index = offset;
-            int framesRemaining = count / 2;
-            while (0 < framesRemaining)
-            {
-                if (sweep.FramesLeft == 0)
-                {
-                    AdvanceSweep(ref sweep);
-                }
-
-                int frames = Math.Min(sweep.FramesLeft, framesRemaining);
-                framesRemaining -= frames;
-                int stop = index + (2 * frames);
-                double coefficient = sweep.Coefficient;
-                double step = sweep.Step;
-                for (; index < stop; index += 2)
-                {
-                    ref float leftSample = ref buffer[index];
-                    ref float rightSample = ref buffer[index + 1];
-                    double left = leftSample;
-                    double right = rightSample;
-
-                    double left1 = coefficient * left + leftFirst;
-                    double right1 = coefficient * right + rightFirst;
-                    leftFirst = left - coefficient * left1;
-                    rightFirst = right - coefficient * right1;
-                    double left2 = coefficient * left1 + leftSecond;
-                    double right2 = coefficient * right1 + rightSecond;
-                    leftSecond = left1 - coefficient * left2;
-                    rightSecond = right1 - coefficient * right2;
-                    double left3 = coefficient * left2 + leftThird;
-                    double right3 = coefficient * right2 + rightThird;
-                    leftThird = left2 - coefficient * left3;
-                    rightThird = right2 - coefficient * right3;
-                    double left4 = coefficient * left3 + leftFourth;
-                    double right4 = coefficient * right3 + rightFourth;
-                    leftFourth = left3 - coefficient * left4;
-                    rightFourth = right3 - coefficient * right4;
-                    leftSample = (float)(left + wet * (left4 - left));
-                    rightSample = (float)(right + wet * (right4 - right));
-                    coefficient += step;
-                }
-
-                sweep.Coefficient = coefficient;
-                sweep.FramesLeft -= frames;
-                if (sweep.FramesLeft == 0)
-                {
-                    leftFirst = FlushTinyHistory(leftFirst);
-                    leftSecond = FlushTinyHistory(leftSecond);
-                    leftThird = FlushTinyHistory(leftThird);
-                    leftFourth = FlushTinyHistory(leftFourth);
-                    rightFirst = FlushTinyHistory(rightFirst);
-                    rightSecond = FlushTinyHistory(rightSecond);
-                    rightThird = FlushTinyHistory(rightThird);
-                    rightFourth = FlushTinyHistory(rightFourth);
-                }
-            }
-
-            history[0] = new ChannelHistory
-            {
-                First = leftFirst,
-                Second = leftSecond,
-                Third = leftThird,
-                Fourth = leftFourth,
-            };
-            history[1] = new ChannelHistory
-            {
-                First = rightFirst,
-                Second = rightSecond,
-                Third = rightThird,
-                Fourth = rightFourth,
-            };
-            _sweep = sweep;
-        }
-
         private void AdvanceSweep(ref SweepState sweep)
         {
             // Anchor each ramp to the triangle and keep its position across partial blocks.
@@ -295,7 +205,7 @@ namespace WallstopStudios.DxAudio
             }
 
             sweep.Coefficient = sweep.Target;
-            double triangle = 1d - Math.Abs(1d - 2d * sweep.Phase);
+            float triangle = (float)(1d - Math.Abs(1d - 2d * sweep.Phase));
             sweep.Target = _lowCoefficient + _coefficientSpan * triangle;
             sweep.Step = (sweep.Target - sweep.Coefficient) / _sweepFrames;
             sweep.FramesLeft = _sweepFrames;
@@ -304,18 +214,18 @@ namespace WallstopStudios.DxAudio
         private struct SweepState
         {
             public double Phase;
-            public double Target;
-            public double Coefficient;
-            public double Step;
+            public float Target;
+            public float Coefficient;
+            public float Step;
             public int FramesLeft;
         }
 
         private struct ChannelHistory
         {
-            public double First;
-            public double Second;
-            public double Third;
-            public double Fourth;
+            public float First;
+            public float Second;
+            public float Third;
+            public float Fourth;
         }
     }
 }

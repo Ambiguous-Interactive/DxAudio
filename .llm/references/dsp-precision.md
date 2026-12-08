@@ -198,8 +198,11 @@ is slower there, wherever it keeps its state. In the IL2CPP player, double state
   next: filter integrators, one-pole and ramp state, all-pass histories and envelope gains. It also covers the values
   that the loop derives from that state and feeds back, such as a filter's per-frame coefficients. Keep the state in
   double locals within a block and in double fields between blocks. Issue
-  [#311](https://github.com/Ambiguous-Interactive/DxAudio/issues/311) does this, before the tier test of
-  [#191](https://github.com/Ambiguous-Interactive/DxAudio/issues/191) pins its fixtures.
+  [#311](https://github.com/Ambiguous-Interactive/DxAudio/issues/311) completed this migration before the tier test of
+  [#191](https://github.com/Ambiguous-Interactive/DxAudio/issues/191) pins its fixtures;
+  [dsp-double-state.md](./dsp-double-state.md) records the complete `Runtime/Core` inventory, paired Unity timing,
+  editor-player hashes, and the `DspPhaser` exception (kept in float because all tested double variants cost 12% to
+  52% under IL2CPP).
     - Editor CPU: these shapes run 1.37 to 2.82 times faster in double in the 6000.5 editor. Mono players may gain the
       same, but they were not measured.
     - IL2CPP CPU: double state costs -2.0% to +3.2% here. The #185 probe's copy of the filter, with its ramps and
