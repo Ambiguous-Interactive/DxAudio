@@ -181,21 +181,51 @@ Windows x64 IL2CPP development player. Every lane compiled the Runtime assembly 
 - So the Unity editors' float path matches float arithmetic carried in double. If that is the cause, the editor's
   float output differs from an IL2CPP player's as the two Mono options differ: by up to 2.5e-5 here, about 26 times
   2^-20. That mode reverses the CPU order, but it does not explain the whole gap in Unity.
+- [Float DSP state on Unity's Mono](./dsp-float-state.md) shows that the editor itself runs with `float32` off, and that
+  the option explains most of the float-double gap. It measured shapes with fixed coefficients. The production
+  `DspFilter` did not run under both settings, so the 2.5e-5 above remains a Mono 6.8 measurement.
 
-Issue [#300](https://github.com/Ambiguous-Interactive/DxAudio/issues/300) measures the other float paths on Mono and
-decides whether recursive state moves to double.
+## Float state shapes on Unity's Mono
+
+[Float DSP state on Unity's Mono](./dsp-float-state.md) times six shapes of float state against double twins in the
+Unity editor and an IL2CPP player, for issue [#300](https://github.com/Ambiguous-Interactive/DxAudio/issues/300). The
+editor runs Mono with its `float32` option off, and that option explains most of the float-double gap. Every float shape
+is slower there, wherever it keeps its state. In the IL2CPP player, double state costs -2.0% to +3.2%.
 
 ## Decision
 
-- Keep the rendered sample path and filter integrators in float until #300 decides. The error is inaudible for
-  normal corners and qualities, the filter is stable for ten million samples, and a migration has no measurable
-  signal benefit in the normal range. CPU depends on the runtime: double state costs 3% to 7% under IL2CPP, which
-  favors float in that player, and saves 59% to 74% under Unity's Mono, which favors double in the editor and in
-  Mono players.
+- Move per-sample recursive state to double. This is each value that a render loop carries from one sample to the
+  next: filter integrators, one-pole and ramp state, all-pass histories and envelope gains. It also covers the values
+  that the loop derives from that state and feeds back, such as a filter's per-frame coefficients. Keep the state in
+  double locals within a block and in double fields between blocks. Issue
+  [#311](https://github.com/Ambiguous-Interactive/DxAudio/issues/311) does this, before the tier test of
+  [#191](https://github.com/Ambiguous-Interactive/DxAudio/issues/191) pins its fixtures.
+    - Editor CPU: these shapes run 1.37 to 2.82 times faster in double in the 6000.5 editor. Mono players may gain the
+      same, but they were not measured.
+    - IL2CPP CPU: double state costs -2.0% to +3.2% here. The #185 probe's copy of the filter, with its ramps and
+      coefficients in double, cost 3% to 7%. The decision accepts this cost. For the one-pole, holding the state in
+      locals instead of fields saved far more than that in the player; the filter showed no steady gain.
+    - Agreement: with double state, the editor and the player should render the same bits for these paths. The probe
+      shows this only for twins that use addition, subtraction and multiplication with fixed coefficients. #311 must
+      measure it for the migrated `DspFilter`. If they agree, #191 can hold the editor to the player's bound for these
+      paths.
+    - Scope: the IL2CPP numbers come from one Windows x64 development player. ARM64 and ARMv7 IL2CPP players were not
+      measured, and a fused multiply-add there can change the bits (#191).
+    - A path may cost more than 7% under IL2CPP, or still differ between the editor and the player. #311 keeps such a
+      path in float, and #191 gives the editor a wider bound for it.
+    - The signal benefit within one runtime stays as [measured](#recursive-filter-state): inaudible for normal
+      corners and qualities.
+- Keep the other per-sample arithmetic in float: math that no recursion feeds back, such as shaping and mixing. A double
+  version of the stream shape, which converts each float sample to double and back, costs the IL2CPP player 34.6% to
+  36.5%. The editor would run that shape 4.86 to 5.51 times faster, but its editor-player difference does not feed back
+  into itself.
+- Keep sample buffers and delay and reverb lines in float. Double lines would use twice the memory. A line's feedback
+  carries the editor-player difference around the loop, so #191 must name those fixtures as not bit-exact.
 - Keep `MusicRamp` and its elapsed time in float. Its target value is exact. At 30-144 Hz a one-hour fade differs by
   at most 0.14%; the 1000 Hz case is 1.99% late. That is below a perceptual step for a fade.
-- When long compressor or limiter releases are supported, use double for the gain state and their public time
-  inputs. At 0.1 s and below the current float state is exact.
+- The compressor and limiter gain state is per-sample recursive state, so #311 moves it to double. When long releases
+  are supported, their public time inputs move to double too. At 0.1 s and below the current float state is exact for
+  any practical purpose.
 - The rate-limit clock uses a double time source and double stored times (issue
   [#189](https://github.com/Ambiguous-Interactive/DxAudio/issues/189)). `SfxPlayer` reads
   `Time.unscaledTimeAsDouble`; the float overloads of `SfxThrottle` remain for callers that hold a float clock. This

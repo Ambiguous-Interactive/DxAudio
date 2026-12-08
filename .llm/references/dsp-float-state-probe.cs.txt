@@ -1,0 +1,682 @@
+// DxAudio float state probe (issue #300, queue item A17).
+//
+// A scratch fixture, not part of the shipped package or its test suite. It times six shapes of float DSP state against
+// double twins (a one-pole with its state in locals, an array or fields; a stream with no state; a state-variable
+// filter with its state in an array or locals), then the production DspRenderWorkload cases and DspFilter. In a
+// Windows editor it then runs the shapes again after mono_jit_parse_options("-O=-float32") and ("-O=float32").
+// To run it on the licensed runner:
+// 1. On a scratch branch, save it as Tests/Editor/Core/Dsp/DspFloatStateTimingTests.cs with a .meta file.
+// 2. In scripts/unity/unity_validation.py, add a MEASUREMENTS entry for
+//    "DspFloatStateTimingTests.RecordFloatStateCosts" with the prefix "DxAudio Float state: ". Add it and
+//    "Core/Dsp/DspRenderWorkload.cs" to ALLOCATION_SUITE, and after check_allocation_result in
+//    _run_allocation_player, print the player log lines that start with the prefix.
+// 3. Dispatch: gh workflow run unity-tests.yml --ref <branch> -f il2cpp_player=true
+// On plain .NET, after step 1: dotnet test .net-tests -c Release --filter FullyQualifiedName~DspFloatStateTimingTests
+// On Mono, compile Runtime/Core (without SfxVoiceArbiter.cs), DspRenderWorkload.cs, this file and a Main that calls
+// RunShapes and RunWorkloads with Roslyn, then run it with mono -O=-float32 and with mono. A Main that calls
+// mono_jit_parse_options through DllImport("__Internal") reproduces the editor's toggle.
+//
+namespace WallstopStudios.DxAudio.Tests.Editor
+{
+    using System;
+    using System.Diagnostics;
+    using System.Runtime.InteropServices;
+    using NUnit.Framework;
+
+    /*
+     * Probe for #300 (A17): which shapes of float DSP state Unity's Mono runs slower than double, and why. It prints
+     * its numbers and checks only that each float and double twin render the same signal.
+     */
+    public sealed class DspFloatStateTimingTests
+    {
+        internal const string Prefix = "DxAudio Float state: ";
+        private const int Frames = 1_024;
+        private const int Channels = 2;
+        private const int Samples = Frames * Channels;
+        private const int Voices = 8;
+        private const int WarmupPasses = 64;
+        private const int Passes = 240;
+        private const int Rounds = 3;
+        private const int AgreementBlocks = 16;
+        private const float Pole = 0.01f;
+
+        // A low pass at 40 Hz, Q 20 and 48 kHz: g = tan(pi * 40 / 48000), k = 1 / 20, as float literals.
+        private const float A1 = 0.999862254f;
+        private const float A2 = 0.00261763926f;
+        private const float A3 = 6.85297937e-06f;
+
+        private static readonly string[] Shapes = { "one-pole, locals", "one-pole, array", "one-pole, fields", "stream, no state", "filter, array", "filter, locals" };
+
+        internal static string Describe()
+        {
+            string text = RuntimeInformation.FrameworkDescription + ", " + (IntPtr.Size * 8) + "-bit";
+#if ENABLE_IL2CPP
+            text += ", IL2CPP";
+#endif
+#if UNITY_5_3_OR_NEWER
+            text += ", Unity " + UnityEngine.Application.unityVersion + " on " + UnityEngine.SystemInfo.processorType;
+#endif
+#if UNITY_5_3_OR_NEWER && !UNITY_EDITOR
+            text += UnityEngine.Debug.isDebugBuild ? ", development player" : ", release player";
+#endif
+            object[] attributes = typeof(DspFilter).Assembly.GetCustomAttributes(typeof(DebuggableAttribute), false);
+            if (attributes.Length == 0)
+            {
+                return text + ", Runtime assembly has no DebuggableAttribute";
+            }
+
+            return text + (((DebuggableAttribute)attributes[0]).IsJITOptimizerDisabled ? ", Runtime IL unoptimized" : ", Runtime IL optimized");
+        }
+
+        internal static void RunShapes<TTag>(string setting, Action<string> report)
+            where TTag : struct
+        {
+            report(
+                FormattableString.Invariant(
+                    $"{Prefix}shapes, {setting}: {Voices} stereo voices, {Frames} frames, {WarmupPasses} warmups, {Rounds} rounds of {Passes} paired passes on {Describe()}. Stopwatch {Stopwatch.Frequency} Hz."
+                )
+            );
+            ReportAgreement<TTag>(setting, report);
+            float[] source = new float[Samples];
+            FillSource(source);
+            double tickMicroseconds = 1_000_000d / Stopwatch.Frequency;
+            int shapes = Shapes.Length;
+            for (int shape = 0; shape < shapes; ++shape)
+            {
+                Kernel[] singles = new Kernel[Voices];
+                Kernel[] wides = new Kernel[Voices];
+                float[][] singleBuffers = new float[Voices][];
+                float[][] wideBuffers = new float[Voices][];
+                for (int voice = 0; voice < Voices; ++voice)
+                {
+                    Kernel[] pair = Pair<TTag>(shape);
+                    singles[voice] = pair[0];
+                    wides[voice] = pair[1];
+                    singleBuffers[voice] = new float[Samples];
+                    wideBuffers[voice] = new float[Samples];
+                }
+
+                long[] singleTicks = new long[Passes];
+                long[] wideTicks = new long[Passes];
+                long[] differences = new long[Passes];
+                void RunPass(int pass)
+                {
+                    for (int voice = 0; voice < Voices; ++voice)
+                    {
+                        Array.Copy(source, singleBuffers[voice], Samples);
+                        Array.Copy(source, wideBuffers[voice], Samples);
+                    }
+
+                    // Alternate the order, so neither twin always runs second on a warmer cache.
+                    if ((pass & 1) == 0)
+                    {
+                        singleTicks[pass] = Time(singles, singleBuffers);
+                        wideTicks[pass] = Time(wides, wideBuffers);
+                    }
+                    else
+                    {
+                        wideTicks[pass] = Time(wides, wideBuffers);
+                        singleTicks[pass] = Time(singles, singleBuffers);
+                    }
+                }
+
+                for (int pass = 0; pass < WarmupPasses; ++pass)
+                {
+                    RunPass(pass);
+                }
+
+                for (int round = 0; round < Rounds; ++round)
+                {
+                    for (int pass = 0; pass < Passes; ++pass)
+                    {
+                        RunPass(pass);
+                    }
+
+                    for (int pass = 0; pass < Passes; ++pass)
+                    {
+                        differences[pass] = wideTicks[pass] - singleTicks[pass];
+                    }
+
+                    Array.Sort(singleTicks);
+                    Array.Sort(wideTicks);
+                    Array.Sort(differences);
+                    double singleMedian = Median(singleTicks) * tickMicroseconds;
+                    double wideMedian = Median(wideTicks) * tickMicroseconds;
+                    double pairedMedian = Median(differences) * tickMicroseconds;
+                    report(
+                        FormattableString.Invariant(
+                            $"{Prefix}timing, {setting}, {Shapes[shape]}, round {round + 1}: float p50 {singleMedian:F2} us, double p50 {wideMedian:F2} us, median paired difference {pairedMedian:F2} us ({100d * pairedMedian / singleMedian:F1}% of float p50)."
+                        )
+                    );
+                }
+            }
+        }
+
+        internal static void RunWorkloads(Action<string> report)
+        {
+            report(
+                FormattableString.Invariant(
+                    $"{Prefix}workloads: {DspRenderWorkload.Rate} Hz, {DspRenderWorkload.Frames} frames, {DspRenderWorkload.WarmupPasses} warmups, {DspRenderWorkload.Passes} passes on {Describe()}."
+                )
+            );
+            double tickMicroseconds = 1_000_000d / Stopwatch.Frequency;
+            int cases = DspRenderWorkload.Cases.Length;
+            for (int index = -2; index < cases; ++index)
+            {
+                // Two filter rows first: the production DspFilter at the A8 probe's setting, 1 and 8 voices.
+                (int voices, string effect, bool bursts) = index < 0 ? (index == -2 ? 1 : 8, "Filter", false) : DspRenderWorkload.Cases[index];
+                Func<DspEffect> create =
+                    index < 0
+                        ? () =>
+                            new DspFilter
+                            {
+                                Mode = DspFilterMode.LowPass,
+                                FrequencyHz = 40f,
+                                Quality = 20f,
+                            }
+                        : null;
+                DspRenderWorkload workload = new(voices, effect, bursts, enabled: true, createEffect: create);
+                long[] ticks = new long[DspRenderWorkload.Passes];
+                for (int pass = -DspRenderWorkload.WarmupPasses; pass < DspRenderWorkload.Passes; ++pass)
+                {
+                    long elapsed = 0;
+                    for (int voice = 0; voice < voices; ++voice)
+                    {
+                        workload.CopyInput();
+                        long start = Stopwatch.GetTimestamp();
+                        workload.Process(voice);
+                        elapsed += Stopwatch.GetTimestamp() - start;
+                    }
+
+                    if (0 <= pass)
+                    {
+                        ticks[pass] = elapsed;
+                    }
+                }
+
+                Array.Sort(ticks);
+                int p95 = (95 * DspRenderWorkload.Passes + 99) / 100 - 1;
+                report(
+                    FormattableString.Invariant(
+                        $"{Prefix}workload, {effect} (bursts {bursts}), {voices} voices: p50 {Median(ticks) * tickMicroseconds:F2} us, p95 {ticks[p95] * tickMicroseconds:F2} us."
+                    )
+                );
+            }
+        }
+
+        private static double Median(long[] sorted)
+        {
+            int count = sorted.Length;
+            return (sorted[(count - 1) / 2] + (double)sorted[count / 2]) * 0.5d;
+        }
+
+        private static void Report(string line)
+        {
+            TestContext.Out.WriteLine(line);
+#if UNITY_5_3_OR_NEWER && !UNITY_EDITOR
+            // A player may not keep test output in its result file; its log keeps this line.
+            UnityEngine.Debug.Log(line);
+#endif
+        }
+
+        private static void FillSource(float[] source)
+        {
+            // Exact float values, so every runtime starts from the same bits.
+            for (int frame = 0; frame < Frames; ++frame)
+            {
+                source[frame * Channels] = ((frame * 7 % 64) - 32) / 64f;
+                source[frame * Channels + 1] = ((frame * 5 % 48) - 24) / 32f;
+            }
+        }
+
+        private static ulong Hash(float[] buffer)
+        {
+            ulong hash = 14695981039346656037UL;
+            foreach (float sample in buffer)
+            {
+                hash = unchecked((hash ^ (uint)BitConverter.SingleToInt32Bits(sample)) * 1099511628211UL);
+            }
+
+            return hash;
+        }
+
+        private static float MaxDifference(float[] first, float[] second)
+        {
+            float max = 0f;
+            int length = first.Length;
+            for (int index = 0; index < length; ++index)
+            {
+                float difference = Math.Abs(first[index] - second[index]);
+                if (!(difference <= max))
+                {
+                    max = difference;
+                }
+            }
+
+            return max;
+        }
+
+        private static Kernel[] Pair<TTag>(int shape)
+            where TTag : struct
+        {
+            return shape switch
+            {
+                0 => new Kernel[] { new OnePoleLocalsFloat<TTag>(), new OnePoleLocalsDouble<TTag>() },
+                1 => new Kernel[] { new OnePoleArrayFloat<TTag>(), new OnePoleArrayDouble<TTag>() },
+                2 => new Kernel[] { new OnePoleFieldsFloat<TTag>(), new OnePoleFieldsDouble<TTag>() },
+                3 => new Kernel[] { new StreamFloat<TTag>(), new StreamDouble<TTag>() },
+                4 => new Kernel[] { new FilterArrayFloat<TTag>(), new FilterArrayDouble<TTag>() },
+                5 => new Kernel[] { new FilterLocalsFloat<TTag>(), new FilterLocalsDouble<TTag>() },
+                _ => throw new ArgumentOutOfRangeException(nameof(shape)),
+            };
+        }
+
+        private static long Time(Kernel[] kernels, float[][] buffers)
+        {
+            long start = Stopwatch.GetTimestamp();
+            for (int voice = 0; voice < Voices; ++voice)
+            {
+                kernels[voice].Process(buffers[voice]);
+            }
+
+            return Stopwatch.GetTimestamp() - start;
+        }
+
+        /*
+         * Renders one twin pair from reset: the largest difference after one block and after 16, and a hash of block 16
+         * from each twin. A float local that the JIT keeps in double makes the first-block difference exactly 0.
+         */
+        private static void ReportAgreement<TTag>(string setting, Action<string> report)
+            where TTag : struct
+        {
+            float[] source = new float[Samples];
+            FillSource(source);
+            float[] single = new float[Samples];
+            float[] wide = new float[Samples];
+            int shapes = Shapes.Length;
+            for (int shape = 0; shape < shapes; ++shape)
+            {
+                Kernel[] pair = Pair<TTag>(shape);
+                float firstBlock = 0f;
+                for (int block = 0; block < AgreementBlocks; ++block)
+                {
+                    Array.Copy(source, single, Samples);
+                    Array.Copy(source, wide, Samples);
+                    pair[0].Process(single);
+                    pair[1].Process(wide);
+                    if (block == 0)
+                    {
+                        firstBlock = MaxDifference(single, wide);
+                    }
+                }
+
+                float lastBlock = MaxDifference(single, wide);
+                bool finite = true;
+                for (int index = 0; index < Samples; ++index)
+                {
+                    finite = finite && AudioMath.IsFinite(single[index]) && AudioMath.IsFinite(wide[index]);
+                }
+
+                report(
+                    FormattableString.Invariant(
+                        $"{Prefix}agreement, {setting}, {Shapes[shape]}: float-double difference {firstBlock:G4} after 1 block, {lastBlock:G4} after {AgreementBlocks}; block {AgreementBlocks} hash float {Hash(single):X16}, double {Hash(wide):X16}."
+                    )
+                );
+                Assert.That(finite, Is.True, "Both twins must stay finite.");
+                Assert.That(lastBlock, Is.LessThan(1e-3f), "The twins must render the same signal.");
+            }
+        }
+
+#if UNITY_EDITOR_WIN && !ENABLE_IL2CPP
+        [DllImport("mono-2.0-bdwgc", EntryPoint = "mono_jit_parse_options", CallingConvention = CallingConvention.Cdecl)]
+        private static extern void ParseMonoOptions(int count, [MarshalAs(UnmanagedType.LPArray, ArraySubType = UnmanagedType.LPStr)] string[] options);
+
+        /*
+         * Each setting compiles fresh generic instances, so only the methods first compiled after the call see it. Both
+         * settings start from the runtime's default set, so they differ only in float32. The run ends on "-float32".
+         */
+        private static void RunFloat32Settings()
+        {
+            try
+            {
+                ParseMonoOptions(1, new[] { "-O=-float32" });
+            }
+            catch (DllNotFoundException exception)
+            {
+                Report(Prefix + "float32 settings not run: " + exception.Message);
+                return;
+            }
+            catch (EntryPointNotFoundException exception)
+            {
+                Report(Prefix + "float32 settings not run: " + exception.Message);
+                return;
+            }
+
+            try
+            {
+                RunShapes<WithoutFloat32>("-O=-float32", Report);
+                ParseMonoOptions(1, new[] { "-O=float32" });
+                RunShapes<WithFloat32>("-O=float32", Report);
+            }
+            finally
+            {
+                ParseMonoOptions(1, new[] { "-O=-float32" });
+            }
+        }
+#endif
+
+        [Test]
+        public void RecordFloatStateCosts()
+        {
+            // One test, so the order holds: the editor's own JIT setting first, then the workloads, then the toggle.
+            RunShapes<AsIs>("as run", Report);
+            RunWorkloads(Report);
+#if UNITY_EDITOR_WIN && !ENABLE_IL2CPP
+            RunFloat32Settings();
+#endif
+        }
+
+        private readonly struct AsIs { }
+
+#if UNITY_EDITOR_WIN && !ENABLE_IL2CPP
+        private readonly struct WithoutFloat32 { }
+
+        private readonly struct WithFloat32 { }
+#endif
+
+        private abstract class Kernel
+        {
+            internal abstract void Process(float[] buffer);
+        }
+
+        private sealed class OnePoleLocalsFloat<TTag> : Kernel
+            where TTag : struct
+        {
+            private float _left;
+            private float _right;
+
+            internal override void Process(float[] buffer)
+            {
+                float left = _left;
+                float right = _right;
+                int length = buffer.Length;
+                for (int index = 0; index < length; index += 2)
+                {
+                    left += (buffer[index] - left) * Pole;
+                    right += (buffer[index + 1] - right) * Pole;
+                    buffer[index] = left;
+                    buffer[index + 1] = right;
+                }
+
+                _left = left;
+                _right = right;
+            }
+        }
+
+        private sealed class OnePoleLocalsDouble<TTag> : Kernel
+            where TTag : struct
+        {
+            private double _left;
+            private double _right;
+
+            internal override void Process(float[] buffer)
+            {
+                double left = _left;
+                double right = _right;
+                int length = buffer.Length;
+                for (int index = 0; index < length; index += 2)
+                {
+                    left += (buffer[index] - left) * Pole;
+                    right += (buffer[index + 1] - right) * Pole;
+                    buffer[index] = (float)left;
+                    buffer[index + 1] = (float)right;
+                }
+
+                _left = left;
+                _right = right;
+            }
+        }
+
+        private sealed class OnePoleArrayFloat<TTag> : Kernel
+            where TTag : struct
+        {
+            private readonly float[] _state = new float[Channels];
+
+            internal override void Process(float[] buffer)
+            {
+                float[] state = _state;
+                int length = buffer.Length;
+                for (int index = 0; index < length; index += Channels)
+                {
+                    for (int channel = 0; channel < Channels; ++channel)
+                    {
+                        state[channel] += (buffer[index + channel] - state[channel]) * Pole;
+                        buffer[index + channel] = state[channel];
+                    }
+                }
+            }
+        }
+
+        private sealed class OnePoleArrayDouble<TTag> : Kernel
+            where TTag : struct
+        {
+            private readonly double[] _state = new double[Channels];
+
+            internal override void Process(float[] buffer)
+            {
+                double[] state = _state;
+                int length = buffer.Length;
+                for (int index = 0; index < length; index += Channels)
+                {
+                    for (int channel = 0; channel < Channels; ++channel)
+                    {
+                        state[channel] += (buffer[index + channel] - state[channel]) * Pole;
+                        buffer[index + channel] = (float)state[channel];
+                    }
+                }
+            }
+        }
+
+        private sealed class OnePoleFieldsFloat<TTag> : Kernel
+            where TTag : struct
+        {
+            private float _left;
+            private float _right;
+
+            internal override void Process(float[] buffer)
+            {
+                int length = buffer.Length;
+                for (int index = 0; index < length; index += 2)
+                {
+                    _left += (buffer[index] - _left) * Pole;
+                    _right += (buffer[index + 1] - _right) * Pole;
+                    buffer[index] = _left;
+                    buffer[index + 1] = _right;
+                }
+            }
+        }
+
+        private sealed class OnePoleFieldsDouble<TTag> : Kernel
+            where TTag : struct
+        {
+            private double _left;
+            private double _right;
+
+            internal override void Process(float[] buffer)
+            {
+                int length = buffer.Length;
+                for (int index = 0; index < length; index += 2)
+                {
+                    _left += (buffer[index] - _left) * Pole;
+                    _right += (buffer[index + 1] - _right) * Pole;
+                    buffer[index] = (float)_left;
+                    buffer[index + 1] = (float)_right;
+                }
+            }
+        }
+
+        private sealed class StreamFloat<TTag> : Kernel
+            where TTag : struct
+        {
+            internal override void Process(float[] buffer)
+            {
+                int length = buffer.Length;
+                for (int index = 0; index < length; ++index)
+                {
+                    float sample = buffer[index];
+                    buffer[index] = sample * (1.5f - (0.5f * sample * sample));
+                }
+            }
+        }
+
+        private sealed class StreamDouble<TTag> : Kernel
+            where TTag : struct
+        {
+            internal override void Process(float[] buffer)
+            {
+                int length = buffer.Length;
+                for (int index = 0; index < length; ++index)
+                {
+                    double sample = buffer[index];
+                    buffer[index] = (float)(sample * (1.5d - (0.5d * sample * sample)));
+                }
+            }
+        }
+
+        private sealed class FilterArrayFloat<TTag> : Kernel
+            where TTag : struct
+        {
+            private readonly float[] _one = new float[Channels];
+            private readonly float[] _two = new float[Channels];
+
+            internal override void Process(float[] buffer)
+            {
+                float[] one = _one;
+                float[] two = _two;
+                int length = buffer.Length;
+                for (int index = 0; index < length; index += Channels)
+                {
+                    for (int channel = 0; channel < Channels; ++channel)
+                    {
+                        int at = index + channel;
+                        float input = buffer[at];
+                        float v3 = input - two[channel];
+                        float band = (A1 * one[channel]) + (A2 * v3);
+                        float low = two[channel] + (A2 * one[channel]) + (A3 * v3);
+                        one[channel] = (2f * band) - one[channel];
+                        two[channel] = (2f * low) - two[channel];
+                        buffer[at] = low;
+                    }
+                }
+            }
+        }
+
+        private sealed class FilterArrayDouble<TTag> : Kernel
+            where TTag : struct
+        {
+            private readonly double[] _one = new double[Channels];
+            private readonly double[] _two = new double[Channels];
+
+            internal override void Process(float[] buffer)
+            {
+                double[] one = _one;
+                double[] two = _two;
+                int length = buffer.Length;
+                for (int index = 0; index < length; index += Channels)
+                {
+                    for (int channel = 0; channel < Channels; ++channel)
+                    {
+                        int at = index + channel;
+                        double input = buffer[at];
+                        double v3 = input - two[channel];
+                        double band = (A1 * one[channel]) + (A2 * v3);
+                        double low = two[channel] + (A2 * one[channel]) + (A3 * v3);
+                        one[channel] = (2d * band) - one[channel];
+                        two[channel] = (2d * low) - two[channel];
+                        buffer[at] = (float)low;
+                    }
+                }
+            }
+        }
+
+        private sealed class FilterLocalsFloat<TTag> : Kernel
+            where TTag : struct
+        {
+            private float _oneLeft;
+            private float _twoLeft;
+            private float _oneRight;
+            private float _twoRight;
+
+            internal override void Process(float[] buffer)
+            {
+                float oneLeft = _oneLeft;
+                float twoLeft = _twoLeft;
+                float oneRight = _oneRight;
+                float twoRight = _twoRight;
+                int length = buffer.Length;
+                for (int index = 0; index < length; index += 2)
+                {
+                    float inputLeft = buffer[index];
+                    float inputRight = buffer[index + 1];
+                    float v3Left = inputLeft - twoLeft;
+                    float v3Right = inputRight - twoRight;
+                    float bandLeft = (A1 * oneLeft) + (A2 * v3Left);
+                    float bandRight = (A1 * oneRight) + (A2 * v3Right);
+                    float lowLeft = twoLeft + (A2 * oneLeft) + (A3 * v3Left);
+                    float lowRight = twoRight + (A2 * oneRight) + (A3 * v3Right);
+                    oneLeft = (2f * bandLeft) - oneLeft;
+                    oneRight = (2f * bandRight) - oneRight;
+                    twoLeft = (2f * lowLeft) - twoLeft;
+                    twoRight = (2f * lowRight) - twoRight;
+                    buffer[index] = lowLeft;
+                    buffer[index + 1] = lowRight;
+                }
+
+                _oneLeft = oneLeft;
+                _twoLeft = twoLeft;
+                _oneRight = oneRight;
+                _twoRight = twoRight;
+            }
+        }
+
+        private sealed class FilterLocalsDouble<TTag> : Kernel
+            where TTag : struct
+        {
+            private double _oneLeft;
+            private double _twoLeft;
+            private double _oneRight;
+            private double _twoRight;
+
+            internal override void Process(float[] buffer)
+            {
+                double oneLeft = _oneLeft;
+                double twoLeft = _twoLeft;
+                double oneRight = _oneRight;
+                double twoRight = _twoRight;
+                int length = buffer.Length;
+                for (int index = 0; index < length; index += 2)
+                {
+                    double inputLeft = buffer[index];
+                    double inputRight = buffer[index + 1];
+                    double v3Left = inputLeft - twoLeft;
+                    double v3Right = inputRight - twoRight;
+                    double bandLeft = (A1 * oneLeft) + (A2 * v3Left);
+                    double bandRight = (A1 * oneRight) + (A2 * v3Right);
+                    double lowLeft = twoLeft + (A2 * oneLeft) + (A3 * v3Left);
+                    double lowRight = twoRight + (A2 * oneRight) + (A3 * v3Right);
+                    oneLeft = (2d * bandLeft) - oneLeft;
+                    oneRight = (2d * bandRight) - oneRight;
+                    twoLeft = (2d * lowLeft) - twoLeft;
+                    twoRight = (2d * lowRight) - twoRight;
+                    buffer[index] = (float)lowLeft;
+                    buffer[index + 1] = (float)lowRight;
+                }
+
+                _oneLeft = oneLeft;
+                _twoLeft = twoLeft;
+                _oneRight = oneRight;
+                _twoRight = twoRight;
+            }
+        }
+    }
+}
