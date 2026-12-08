@@ -366,12 +366,15 @@ def csharp_format_roots(listed: Optional[Sequence[str]]) -> Optional[Tuple[str, 
     repository root is its own top-level path. Only files that this
     repository cannot commit as they are can drop out: untracked files that
     a nested ``.gitignore``, ``.git/info/exclude`` or a global excludes file
-    ignores, and files inside a nested repository or a submodule.
+    ignores, and files inside a nested repository or a submodule. A root
+    that is a symbolic link is left out too: git cannot commit the tracked
+    files beyond a link, and CSharpier would format the link's target,
+    which can lie outside the checkout.
     """
     if not listed:
         return None
     roots = sorted({path.replace("\\", "/").split("/", 1)[0] for path in listed})
-    existing = tuple(root for root in roots if (REPO_ROOT / root).exists())
+    existing = tuple(root for root in roots if (REPO_ROOT / root).exists() and not (REPO_ROOT / root).is_symlink())
     return existing or None
 
 

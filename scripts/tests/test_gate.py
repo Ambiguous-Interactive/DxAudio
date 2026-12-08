@@ -502,8 +502,13 @@ def case_scoped_lane_table_formats_the_listed_csharp_roots(python: str) -> None:
             "import tempfile, pathlib",
             "fixture = pathlib.Path(tempfile.mkdtemp(prefix='gate-roots-'))",
             "[(fixture / name).mkdir() for name in ('Runtime', 'Tests')]",
+            # A root that became a link must not reach CSharpier, which would format the link's target.
+            "try:",
+            "    (fixture / 'Linked').symlink_to(fixture / 'Tests', target_is_directory=True)",
+            "except OSError:",
+            "    pass",
             "gate.REPO_ROOT = fixture",
-            'roots = gate.csharp_format_roots(["Runtime/Core/A.cs", "Runtime/B.cs", "Tests\\\\Editor\\\\C.cs", "Missing~/D.cs", "Top.cs"])',
+            'roots = gate.csharp_format_roots(["Runtime/Core/A.cs", "Runtime/B.cs", "Tests\\\\Editor\\\\C.cs", "Missing~/D.cs", "Top.cs", "Linked/E.cs"])',
             "__import__('shutil').rmtree(fixture)",
             'print(json.dumps({"format": steps["csharp.format"], "unchanged": [step.name for _, lane in unchanged for step in lane], "roots": roots, "none": gate.csharp_format_roots(None), "empty": gate.csharp_format_roots([])}))',
         ],
@@ -515,34 +520,41 @@ def case_scoped_lane_table_formats_the_listed_csharp_roots(python: str) -> None:
         f"the format step must take the listed roots, got {result['format']}",
     )
     assert_true("csharp.format" not in result["unchanged"], "a diff with no C# must still drop the format step")
-    assert_true(result["roots"] == ["Runtime", "Tests"], f"only roots on disk may reach CSharpier, got {result['roots']}")
+    assert_true(result["roots"] == ["Runtime", "Tests"], f"only real folders on disk may reach CSharpier, got {result['roots']}")
     assert_true(result["none"] is None and result["empty"] is None, "no listing must keep the whole-tree '.'")
 
 
 def case_scan_lists_a_root_for_every_csharpier_file_git_lists(python: str) -> None:
-    output, exit_code = run_gate_driver(
-        python,
-        [
-            'scope = gate.scan_diff_scope(gate.resolve_base_sha("") or "HEAD")',
-            'print(json.dumps({"roots": list(scope.csharp_roots or ()), "pathspecs": list(gate.CSHARPIER_PATHSPECS)}))',
-        ],
-    )
-    assert_exit_code(0, f"the driver must succeed (got {exit_code}): {output}", exit_code)
-    result = json.loads(output)
-    roots = result["roots"]
-    assert_true(":(glob,icase)**/*.props" in result["pathspecs"], f"a folder with only MSBuild props must count, got {result['pathspecs']}")
-    listed = subprocess.run(
-        ["git", "-C", str(REPO_ROOT), "ls-files", "-z", "--cached", "--others", "--exclude-standard", "--", *result["pathspecs"]],
-        capture_output=True,
-        check=True,
-    ).stdout.split(b"\0")
-    # A root whose files are still in the index but not on disk (a move not yet staged) is left out, as the gate does.
-    tops = [os.fsdecode(path).split("/", 1)[0] for path in listed if path]
-    uncovered = [top for top in tops if (REPO_ROOT / top).exists() and top not in roots]
-    assert_true("Runtime" in roots, f"the scan must list the Runtime folder, got {roots}")
-    assert_true(uncovered == [], f"every listed CSharpier file must sit under a listed root, missing: {uncovered[:5]}")
-    ignored = subprocess.run(["git", "-C", str(REPO_ROOT), "check-ignore", "--", *roots], capture_output=True, text=True, check=False)
-    assert_true(ignored.stdout.strip() == "", f"no listed root may be an ignored tree, got: {ignored.stdout}")
+    # A synthetic repository, so the case reads no state that a parallel test or an edit could change.
+    repo = new_temp_root(prefix="gate-scan-")
+    try:
+        for arguments in (["init", "-q"], ["config", "user.email", "agent@example.com"], ["config", "user.name", "Agent"]):
+            subprocess.run(["git", "-C", str(repo), *arguments], check=True, capture_output=True)
+        write_fixture_file(repo, ".gitignore", "ignored/\n")
+        write_fixture_file(repo, "Runtime/Core/A.cs", "class A { }\n")
+        write_fixture_file(repo, "notes.md", "# Notes\n")
+        subprocess.run(["git", "-C", str(repo), "add", "-A"], check=True, capture_output=True)
+        subprocess.run(["git", "-C", str(repo), "commit", "-q", "-m", "base"], check=True, capture_output=True)
+        # Untracked: a folder with only MSBuild props, an upper-case extension, and an ignored tree.
+        write_fixture_file(repo, "Build/Directory.Build.props", "<Project />\n")
+        write_fixture_file(repo, "Upper/B.CS", "class B { }\n")
+        write_fixture_file(repo, "ignored/C.cs", "class C { }\n")
+        output, exit_code = run_gate_driver(
+            python,
+            [
+                f"gate.REPO_ROOT = __import__('pathlib').Path(r'{repo}')",
+                'scope = gate.scan_diff_scope("HEAD")',
+                'print(json.dumps({"roots": list(scope.csharp_roots or ())}))',
+            ],
+        )
+        assert_exit_code(0, f"the driver must succeed (got {exit_code}): {output}", exit_code)
+        roots = json.loads(output)["roots"]
+        assert_true(
+            roots == ["Build", "Runtime", "Upper"],
+            f"the scan must list every folder that holds a CSharpier file, and no ignored tree, got {roots}",
+        )
+    finally:
+        remove_temp_root(repo)
 
 
 def case_package_paths_changed_matches_only_the_payload(python: str) -> None:
