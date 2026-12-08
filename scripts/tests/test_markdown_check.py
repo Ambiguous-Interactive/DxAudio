@@ -131,6 +131,33 @@ class MarkdownCheckScopeTests(unittest.TestCase):
             self.assertEqual(markdown_check.main(["all"]), 0)
         self.assertIn("nothing to check", output.getvalue())
 
+    @unittest.skipUnless(sys.platform == "win32", "folder junctions exist only on Windows")
+    def test_the_listing_skips_a_tracked_file_beyond_a_folder_junction(self) -> None:
+        repo = new_temp_root(prefix="markdown-check-junction-")
+        try:
+            git = ["git", "-C", str(repo)]
+            subprocess.run([*git, "init", "-q"], check=True)
+            (repo / "README.md").write_bytes(b"# Readme\n")
+            (repo / "docs").mkdir()
+            (repo / "docs" / "a.md").write_bytes(b"# A\n")
+            subprocess.run([*git, "add", "-A"], check=True)
+            # The index still names docs/a.md after docs becomes a junction; --write would change the junction's target.
+            outside = repo / "outside"
+            outside.mkdir()
+            (outside / "a.md").write_bytes(b"# A\n")
+            (repo / "docs" / "a.md").unlink()
+            (repo / "docs").rmdir()
+            if sys.platform == "win32":
+                import _winapi
+
+                _winapi.CreateJunction(str(outside), str(repo / "docs"))
+            self.assertEqual(listed_markdown(repo), ["README.md", "outside/a.md"])
+        finally:
+            # Remove the junction itself first, so the tree removal never reaches through it.
+            with contextlib.suppress(OSError):
+                os.rmdir(repo / "docs")
+            remove_temp_root(repo)
+
     def test_a_missing_launcher_fails_closed(self) -> None:
         completed = subprocess.run(
             [sys.executable, str(SCRIPT_PATH), "README.md"],

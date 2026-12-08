@@ -59,6 +59,7 @@ from harness_scope import (
     available_test_files,
     committed_changed_files,
     glob_pathspecs,
+    is_link,
     is_surface_path,
     listed_files,
     markdown_paths_changed,
@@ -291,8 +292,10 @@ class DiffScope:
     ``None`` (no resolvable base: run the guarded step) or ``False`` (the
     diff cannot affect the step: skip it). ``csharp_roots`` is not a diff
     verdict: it names the top-level folders that hold the files git lists
-    and CSharpier formats, which CSharpier gets instead of ``.``; ``None``
-    keeps ``.``.
+    and CSharpier formats, which CSharpier gets instead of ``.``. ``None``
+    (git could not list) keeps ``.``; an empty tuple (git listed no file in
+    a real folder on disk) drops the step, because ``.`` would follow a
+    linked folder.
     """
 
     changed_csharp: Optional[Tuple[str, ...]] = None
@@ -359,7 +362,7 @@ def package_paths_changed(paths: Sequence[str], packaged_globs: Sequence[str]) -
 
 
 def csharp_format_roots(listed: Optional[Sequence[str]]) -> Optional[Tuple[str, ...]]:
-    """Return the top-level paths on disk that hold the listed CSharpier files, or None to keep CSharpier on ``.``.
+    """Return the top-level paths on disk that hold the listed CSharpier files, or None when git could not list them.
 
     The folders cover every listed file, a new untracked one included, and
     CSharpier still applies the ignore files inside them. A file at the
@@ -367,16 +370,17 @@ def csharp_format_roots(listed: Optional[Sequence[str]]) -> Optional[Tuple[str, 
     repository cannot commit as they are can drop out: untracked files that
     a nested ``.gitignore``, ``.git/info/exclude`` or a global excludes file
     ignores, and files inside a nested repository or a submodule. A root
-    that is a symbolic link is left out too: git cannot commit the tracked
-    files beyond a link, and CSharpier would format the link's target,
-    which can lie outside the checkout.
+    that is a symbolic link, or a folder junction on Windows, is left out
+    too: git cannot commit the tracked files beyond a link, and CSharpier
+    would format the link's target, which can lie outside the checkout. An empty tuple means no root is
+    left to format; only None keeps the whole-tree ``.``, which would
+    follow those links.
     """
-    if not listed:
+    if listed is None:
         return None
     # git separates paths with "/" on every platform, and a backslash is part of a name on Unix.
     roots = sorted({path.split("/", 1)[0] for path in listed})
-    existing = tuple(root for root in roots if (REPO_ROOT / root).exists() and not (REPO_ROOT / root).is_symlink())
-    return existing or None
+    return tuple(root for root in roots if (REPO_ROOT / root).exists() and not is_link(REPO_ROOT / root))
 
 
 def scan_diff_scope(base_sha: str) -> DiffScope:
@@ -445,12 +449,15 @@ def scoped_lanes(scope: DiffScope) -> Tuple[Tuple[str, Tuple[Step, ...]], ...]:
     dependency graph: a skipped formatter rewrites nothing, and the lints
     that waited for it read the same tree immediately. The listed C# roots
     rewrite the format step's ``.`` without dropping a committable file:
-    the folders hold every file git lists that CSharpier formats.
+    the folders hold every file git lists that CSharpier formats. No
+    listed root drops the format step, since ``.`` would follow links.
     """
     rewrites: Dict[str, Tuple[str, ...]] = {}
     drops: Set[str] = set()
     if scope.csharp_roots:
         rewrites["csharp.format"] = (*CSHARPIER_FORMAT, *scope.csharp_roots)
+    elif scope.csharp_roots is not None:
+        drops.add("csharp.format")
     if scope.changed_csharp is not None:
         if scope.changed_csharp:
             rewrites.update(
@@ -995,6 +1002,8 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         scope = scan_diff_scope(base_sha)
         if scope.csharp_roots and scope.changed_csharp != ():
             print(f"[gate] csharp format: the folders git lists ({', '.join(scope.csharp_roots)})")
+        elif scope.csharp_roots is not None and scope.changed_csharp != ():
+            print("[gate] csharp format: skipped; git lists no CSharpier file in a real folder on disk")
         if scope.changed_csharp:
             print(f"[gate] csharp lints: scoped to {len(scope.changed_csharp)} changed file(s) (base {short_base})")
         else:

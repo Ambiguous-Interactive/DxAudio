@@ -498,23 +498,29 @@ def case_scoped_lane_table_formats_the_listed_csharp_roots(python: str) -> None:
             'scoped = gate.scoped_lanes(gate.DiffScope(changed_csharp=("Runtime/A.cs",), csharp_roots=("Runtime", "Tests")))',
             "steps = {step.name: list(step.args) for _, lane in scoped for step in lane}",
             'unchanged = gate.scoped_lanes(gate.DiffScope(changed_csharp=(), csharp_roots=("Runtime",)))',
-            # A synthetic tree, so the real checkout's folders cannot change the answer: Missing~ and Top.cs are absent.
+            # Git listed files, but no root is safe: the step drops rather than fall back to ".", which follows links.
+            'unsafe = {step.name: list(step.after) for _, lane in gate.scoped_lanes(gate.DiffScope(changed_csharp=("Runtime/A.cs",), csharp_roots=())) for step in lane}',
+            'unscanned = {step.name: list(step.args) for _, lane in gate.scoped_lanes(gate.DiffScope(changed_csharp=("Runtime/A.cs",))) for step in lane}',
+            # A synthetic tree, so the real checkout's folders cannot change the answer: Missing~ is absent, Top.cs is a root file.
             "import tempfile, pathlib",
             "fixture = pathlib.Path(tempfile.mkdtemp(prefix='gate-roots-'))",
             "[(fixture / name).mkdir() for name in ('Runtime', 'Tests')]",
+            "(fixture / 'Top.cs').write_text('class Top { }', encoding='utf-8')",
             # A root that became a link must not reach CSharpier, which would format the link's target.
             "try:",
             "    (fixture / 'Linked').symlink_to(fixture / 'Tests', target_is_directory=True)",
             "except OSError:",
-            "    pass",
+            # Windows without the symlink privilege still makes a folder junction, which must count as a link.
+            "    _ = __import__('_winapi').CreateJunction(str(fixture / 'Tests'), str(fixture / 'Linked')) if __import__('os').name == 'nt' else None",
             # On Unix a backslash is part of a name: the folder Odd\\Folder is one root, not Odd.
             "odd = 'Odd' + chr(92) + 'Folder'",
             "posix = __import__('os').name != 'nt'",
             "_ = (fixture / odd).mkdir() if posix else None",
             "gate.REPO_ROOT = fixture",
             'roots = gate.csharp_format_roots(["Runtime/Core/A.cs", "Runtime/B.cs", "Tests/Editor/C.cs", "Missing~/D.cs", "Top.cs", "Linked/E.cs", odd + "/F.cs"])',
+            'linked_only = gate.csharp_format_roots(["Linked/E.cs", "Missing~/D.cs"])',
             "__import__('shutil').rmtree(fixture)",
-            'print(json.dumps({"format": steps["csharp.format"], "unchanged": [step.name for _, lane in unchanged for step in lane], "roots": roots, "posix": posix, "none": gate.csharp_format_roots(None), "empty": gate.csharp_format_roots([])}))',
+            'print(json.dumps({"format": steps["csharp.format"], "unchanged": [step.name for _, lane in unchanged for step in lane], "unsafe": unsafe, "unscanned": unscanned["csharp.format"], "roots": roots, "linked_only": linked_only, "posix": posix, "none": gate.csharp_format_roots(None), "empty": gate.csharp_format_roots([])}))',
         ],
     )
     assert_exit_code(0, f"the driver must succeed (got {exit_code}): {output}", exit_code)
@@ -524,9 +530,17 @@ def case_scoped_lane_table_formats_the_listed_csharp_roots(python: str) -> None:
         f"the format step must take the listed roots, got {result['format']}",
     )
     assert_true("csharp.format" not in result["unchanged"], "a diff with no C# must still drop the format step")
-    expected = (["Odd\\Folder"] if result["posix"] else []) + ["Runtime", "Tests"]
+    expected = (["Odd\\Folder"] if result["posix"] else []) + ["Runtime", "Tests", "Top.cs"]
     assert_true(result["roots"] == expected, f"only real folders on disk may reach CSharpier, got {result['roots']}")
-    assert_true(result["none"] is None and result["empty"] is None, "no listing must keep the whole-tree '.'")
+    assert_true(result["none"] is None, "a failed listing must keep the whole-tree '.'")
+    assert_true(
+        result["empty"] == [] and result["linked_only"] == [],
+        f"a listing with no real folder must name no root, got {result['empty']} and {result['linked_only']}",
+    )
+    assert_true("csharp.format" not in result["unsafe"], "no safe root must drop the format step, never fall back to '.'")
+    waiting = [name for name, after in result["unsafe"].items() if "csharp.format" in after]
+    assert_true(waiting == [], f"no step may wait on the dropped format step, got {waiting}")
+    assert_true(result["unscanned"][-1] == ".", f"no scan must keep the whole-tree '.', got {result['unscanned']}")
 
 
 def case_scan_lists_a_root_for_every_csharpier_file_git_lists(python: str) -> None:
@@ -542,6 +556,7 @@ def case_scan_lists_a_root_for_every_csharpier_file_git_lists(python: str) -> No
         subprocess.run(["git", "-C", str(repo), "commit", "-q", "-m", "base"], check=True, capture_output=True)
         # Untracked: a folder with only MSBuild props, an upper-case extension, and an ignored tree.
         write_fixture_file(repo, "Build/Directory.Build.props", "<Project />\n")
+        write_fixture_file(repo, "Directory.Build.props", "<Project />\n")
         write_fixture_file(repo, "Upper/B.CS", "class B { }\n")
         write_fixture_file(repo, "ignored/C.cs", "class C { }\n")
         output, exit_code = run_gate_driver(
@@ -555,7 +570,7 @@ def case_scan_lists_a_root_for_every_csharpier_file_git_lists(python: str) -> No
         assert_exit_code(0, f"the driver must succeed (got {exit_code}): {output}", exit_code)
         roots = json.loads(output)["roots"]
         assert_true(
-            roots == ["Build", "Runtime", "Upper"],
+            roots == ["Build", "Directory.Build.props", "Runtime", "Upper"],
             f"the scan must list every folder that holds a CSharpier file, and no ignored tree, got {roots}",
         )
     finally:

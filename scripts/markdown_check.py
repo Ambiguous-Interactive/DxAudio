@@ -20,7 +20,8 @@ nested ``.gitignore``, ``.git/info/exclude`` or a global excludes file
 ignores, and files inside a nested repository or a submodule.
 Prettier refuses a symbolic link named on its command line, and its glob
 skips one and never enters a linked folder, so the listing skips a path
-when the file or any folder above it is a link.
+when the file or any folder above it is a link. A folder junction on
+Windows counts as a link: Node's glob never entered one either.
 
 The path list arrives as a single argument so neither default runner shell
 (bash on Linux, PowerShell on Windows) has to split anything. ``--write``
@@ -40,7 +41,7 @@ import sys
 from pathlib import Path, PurePosixPath
 from typing import Callable, List, Optional, Sequence
 
-from harness_scope import glob_pathspecs, listed_files
+from harness_scope import glob_pathspecs, is_link, listed_files
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 PRETTIER = REPO_ROOT / "node_modules" / "prettier" / "bin" / "prettier.cjs"
@@ -57,7 +58,7 @@ def regular_file(repo_root: Path, path: str) -> bool:
     """
     relative = PurePosixPath(path)
     links = (part for part in (relative, *relative.parents) if part != PurePosixPath("."))
-    return (repo_root / path).is_file() and not any((repo_root / part).is_symlink() for part in links)
+    return (repo_root / path).is_file() and not any(is_link(repo_root / part) for part in links)
 
 
 def listed_markdown(repo_root: Path = REPO_ROOT) -> Optional[List[str]]:

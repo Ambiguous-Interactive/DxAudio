@@ -538,8 +538,24 @@ def case_listed_files_names_untracked_files_and_skips_ignored_trees(python: str)
         write_fixture_file(repo, "ignored/deep/skip.md", "ignored\n")
         write_fixture_file(repo, "Runtime/A.cs", "class A { }\n")
         sys.path.insert(0, str(SCOPE_PATH.parent))
-        from harness_scope import glob_pathspecs, listed_files
+        from harness_scope import glob_pathspecs, is_link, listed_files
 
+        # A symbolic link or a Windows folder junction is a link; a real folder, a file or a missing path is not.
+        assert_true(not is_link(repo / "notes") and not is_link(repo / "README.md"), "a real folder or file is not a link")
+        assert_true(not is_link(repo / "missing"), "a missing path is not a link")
+        try:
+            (repo / "linked").symlink_to(repo / "notes", target_is_directory=True)
+        except OSError:
+            if sys.platform == "win32":
+                import _winapi
+
+                _winapi.CreateJunction(str(repo / "notes"), str(repo / "linked"))
+        if (repo / "linked").exists():
+            assert_true(is_link(repo / "linked"), "a linked folder or a junction must count as a link")
+            if sys.platform == "win32":
+                os.rmdir(repo / "linked")
+            else:
+                (repo / "linked").unlink()
         markdown = glob_pathspecs("md")
         listed = listed_files(repo, *markdown)
         assert_true(listed == ["README.md", "notes/new.md"], f"tracked and untracked Markdown, never an ignored tree: {listed}")

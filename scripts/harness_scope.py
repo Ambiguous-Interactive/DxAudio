@@ -21,6 +21,7 @@ import argparse
 import json
 import os
 import re
+import stat
 import subprocess
 import sys
 from dataclasses import dataclass
@@ -426,6 +427,26 @@ def glob_pathspecs(*extensions: str, ignore_case: bool = False) -> Tuple[str, ..
     """
     magic = "glob,icase" if ignore_case else "glob"
     return tuple(f":({magic})**/*.{extension}" for extension in extensions)
+
+
+def is_link(path: Path) -> bool:
+    """Return whether a path is a symbolic link or, on Windows, a folder junction.
+
+    A formatter given a path through either one writes to the link's
+    target, which can lie outside the checkout. ``Path.is_symlink`` misses
+    a junction before Python 3.12, and git lists the tracked files beyond
+    one, so the reparse tag decides on Windows. Only the two link tags
+    count: a OneDrive placeholder is a reparse point too, and it is a file.
+    """
+    if path.is_symlink():
+        return True
+    if sys.platform == "win32":
+        try:
+            tag = os.lstat(path).st_reparse_tag
+        except OSError:
+            return False
+        return tag in (stat.IO_REPARSE_TAG_SYMLINK, stat.IO_REPARSE_TAG_MOUNT_POINT)
+    return False
 
 
 def listed_files(repo_root: Path, *pathspecs: str) -> Optional[List[str]]:
