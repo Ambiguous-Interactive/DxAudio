@@ -1,13 +1,12 @@
 # DSP float state probe output
 
-Raw output for issue #300 (A17), summarized in
-[Float state shapes on Unity's Mono](./dsp-precision.md#float-state-shapes-on-unitys-mono).
+Raw output for issue #300, summarized in [Float DSP state on Unity's Mono](./dsp-float-state.md).
 
 ## Unity
 
 Output of `dsp-float-state-probe.cs.txt` in dispatch run 47990174778, without timestamps. The 6000.5.2f1 editor ran it
 in two projects; the lines below are from the project without the optional integration. The project with it printed
-the same hashes, and its timings are inside the ranges in [dsp-precision.md](./dsp-precision.md). The IL2CPP player
+the same hashes, and its timings are inside the ranges in [dsp-float-state.md](./dsp-float-state.md). The IL2CPP player
 lines come next.
 
 ```text
