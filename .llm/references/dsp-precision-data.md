@@ -114,22 +114,6 @@ lines name the runtime and CPU, and leave out the fixed setup: "48000 Hz, 1024 f
 8 voices, round 2: float p50 632.00 us, p95 638.40 us; double p50 259.20 us, p95 266.10 us; median paired difference -370.50 us (-58.6% of float p50).
 8 voices, round 3: float p50 603.20 us, p95 616.30 us; double p50 247.70 us, p95 257.20 us; median paired difference -353.40 us (-58.6% of float p50).
 8 voices, 1000 warm blocks: float allocated 0 GC.Alloc samples, double 0 GC.Alloc samples.
-1 voices, round 1: float p50 12.10 us, p95 12.10 us; double p50 12.90 us, p95 12.90 us; median paired difference 0.80 us (6.6% of float p50).
-1 voices, round 1: float p50 12.10 us, p95 12.10 us; double p50 12.90 us, p95 12.90 us; median paired difference 0.80 us (6.6% of float p50).
-1 voices, round 2: float p50 12.10 us, p95 12.70 us; double p50 12.90 us, p95 13.60 us; median paired difference 0.80 us (6.6% of float p50).
-1 voices, round 2: float p50 12.10 us, p95 12.70 us; double p50 12.90 us, p95 13.60 us; median paired difference 0.80 us (6.6% of float p50).
-1 voices, round 3: float p50 12.10 us, p95 12.80 us; double p50 12.90 us, p95 13.60 us; median paired difference 0.80 us (6.6% of float p50).
-1 voices, round 3: float p50 12.10 us, p95 12.80 us; double p50 12.90 us, p95 13.60 us; median paired difference 0.80 us (6.6% of float p50).
-1 voices, 1000 warm blocks: float allocated 0 GC.Alloc samples, double 0 GC.Alloc samples.
-1 voices, 1000 warm blocks: float allocated 0 GC.Alloc samples, double 0 GC.Alloc samples.
-8 voices, round 1: float p50 99.60 us, p95 105.00 us; double p50 102.90 us, p95 108.60 us; median paired difference 3.30 us (3.3% of float p50).
-8 voices, round 1: float p50 99.60 us, p95 105.00 us; double p50 102.90 us, p95 108.60 us; median paired difference 3.30 us (3.3% of float p50).
-8 voices, round 2: float p50 99.60 us, p95 105.40 us; double p50 102.90 us, p95 108.90 us; median paired difference 3.30 us (3.3% of float p50).
-8 voices, round 2: float p50 99.60 us, p95 105.40 us; double p50 102.90 us, p95 108.90 us; median paired difference 3.30 us (3.3% of float p50).
-8 voices, round 3: float p50 99.60 us, p95 106.40 us; double p50 102.90 us, p95 108.80 us; median paired difference 3.20 us (3.2% of float p50).
-8 voices, round 3: float p50 99.60 us, p95 106.40 us; double p50 102.90 us, p95 108.80 us; median paired difference 3.20 us (3.2% of float p50).
-8 voices, 1000 warm blocks: float allocated 0 GC.Alloc samples, double 0 GC.Alloc samples.
-8 voices, 1000 warm blocks: float allocated 0 GC.Alloc samples, double 0 GC.Alloc samples.
 1 stereo voices on Mono 6.13.0 (Visual Studio built mono), 64-bit, Unity 2021.3.45f1 on 13th Gen Intel(R) Core(TM) i9-13900KF, Runtime IL optimized. Stopwatch 10000000 Hz. Maximum float-double sample difference after warm-up 5.819E-06.
 1 voices, round 1: float p50 49.30 us, p95 52.00 us; double p50 12.90 us, p95 13.60 us; median paired difference -36.50 us (-74.0% of float p50).
 1 voices, round 2: float p50 52.00 us, p95 70.50 us; double p50 13.60 us, p95 27.30 us; median paired difference -38.50 us (-74.0% of float p50).
@@ -160,4 +144,15 @@ lines name the runtime and CPU, and leave out the fixed setup: "48000 Hz, 1024 f
 8 voices, round 2: float p50 99.60 us, p95 105.40 us; double p50 102.90 us, p95 108.90 us; median paired difference 3.30 us (3.3% of float p50).
 8 voices, round 3: float p50 99.60 us, p95 106.40 us; double p50 102.90 us, p95 108.80 us; median paired difference 3.20 us (3.2% of float p50).
 8 voices, 1000 warm blocks: float allocated 0 GC.Alloc samples, double 0 GC.Alloc samples.
+```
+
+Local control on Debian Mono 6.8.0.105, x64. The same timing loop runs against the shipped `Runtime/Core`, built with
+Roslyn `-optimize+`. Only the `float32` option changes. Times are p50 in us for 8 voices over 3 rounds; "output" is
+the largest difference of the float output between the two options after 64 warm-up passes, 1 voice.
+
+```text
+-O=-float32  max_float_double_difference=5.819E-06  float 282.65-293.70  double 208.20-215.30  ratio 1.36-1.37
+-O=float32   max_float_double_difference=2.8E-05    float 189.40-191.10  double 210.90-211.70  ratio 0.90
+default      max_float_double_difference=2.8E-05    float 187.20-190.90  double 206.40-210.70  ratio 0.90-0.91
+output       samples=2048 bit_identical=1 max_abs_difference=2.475e-05
 ```

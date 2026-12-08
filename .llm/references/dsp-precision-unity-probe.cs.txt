@@ -7,7 +7,8 @@
 //    Add the file to ALLOCATION_SUITE so that the IL2CPP player runs it. A player also writes each line to its
 //    log, so print the log lines that start with the prefix after the player exits.
 // 3. Dispatch: gh workflow run unity-tests.yml --ref <branch> -f il2cpp_player=true
-// On plain .NET: dotnet test .net-tests -c Release --filter FullyQualifiedName~DspPrecisionTimingTests
+// On plain .NET, after step 1 (the test project compiles Tests/Editor/Core, not this file):
+//    dotnet test .net-tests -c Release --filter FullyQualifiedName~DspPrecisionTimingTests
 //
 namespace WallstopStudios.DxAudio.Tests.Editor
 {

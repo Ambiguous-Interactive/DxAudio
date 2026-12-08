@@ -168,12 +168,19 @@ Windows x64 IL2CPP development player. Every lane compiled the Runtime assembly 
   and the float path is 6.1 to 6.5 times slower than the same path in the IL2CPP player on the same CPU.
 - In the IL2CPP player, double state costs 3% to 7%, like CoreCLR.
 - No path allocated: 0 `GC.Alloc` samples over 1,000 warm blocks, for float and double, in every lane.
-- The largest float-double sample difference is 5.8e-6 on Unity's Mono and 2.8e-5 on IL2CPP and CoreCLR. So Unity's
-  Mono does not round each float operation to single precision, and the editor's float output differs from a
-  player's.
-- On upstream Mono 6.8 the same loop gives float at 1.36 times the double time with `-O=-float32` (float arithmetic
-  in double), and 0.90 times with `float32`, its default. Float arithmetic in double reverses the order, but it does
-  not explain the whole gap in Unity.
+- The largest float-double sample difference is 5.819e-6 in both Unity editors and 2.8e-5 in the IL2CPP player and
+  on CoreCLR.
+- A local control on upstream Mono 6.8 runs the same loop against the shipped `Runtime/Core`, and changes only its
+  `float32` option:
+    - With `-O=-float32` (float arithmetic carried in double), the difference is 5.819e-6, as in the Unity editors.
+      Float takes 1.36 times the double time.
+    - With `float32`, its default, the difference is 2.8e-5, as in IL2CPP and CoreCLR. Float takes 0.90 times the
+      double time.
+    - Between the two options, the float output itself changes by up to 2.5e-5, and 1 of 2,048 samples is
+      bit-identical.
+- So the Unity editors' float path matches float arithmetic carried in double. If that is the cause, the editor's
+  float output differs from an IL2CPP player's as the two Mono options differ: by up to 2.5e-5 here, about 26 times
+  2^-20. That mode reverses the CPU order, but it does not explain the whole gap in Unity.
 
 Issue [#300](https://github.com/Ambiguous-Interactive/DxAudio/issues/300) measures the other float paths on Mono and
 decides whether recursive state moves to double.
@@ -182,8 +189,9 @@ decides whether recursive state moves to double.
 
 - Keep the rendered sample path and filter integrators in float until #300 decides. The error is inaudible for
   normal corners and qualities, the filter is stable for ten million samples, and a migration has no measurable
-  signal benefit in the normal range. CPU does not argue for float: double state costs 3% to 7% under IL2CPP and
-  saves 59% to 74% under Unity's Mono.
+  signal benefit in the normal range. CPU depends on the runtime: double state costs 3% to 7% under IL2CPP, which
+  favors float in that player, and saves 59% to 74% under Unity's Mono, which favors double in the editor and in
+  Mono players.
 - Keep `MusicRamp` and its elapsed time in float. Its target value is exact. At 30-144 Hz a one-hour fade differs by
   at most 0.14%; the 1000 Hz case is 1.99% late. That is below a perceptual step for a fade.
 - When long compressor or limiter releases are supported, use double for the gain state and their public time
