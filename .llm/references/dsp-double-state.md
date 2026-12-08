@@ -78,10 +78,10 @@ Notes on outliers and cross-thread safety:
 
 - `DspNoiseGate` already used `double _gain` at `d28155d`; moving its two coefficients to `double` ran `-1.2%` to `-4.9%`
   in IL2CPP across runs `48152190837`, `48156614249`, and `48164205406`, while an unrelated probe growth shifted binary
-  layout in run `48168401483` (`+56.6%` on bursts with unchanged `DspNoiseGate.cs`; editor Project 2 also regressed
-  `+4.2%` to `+7.3%` steady and up to `+36.9%` on bursts).
-- Public setters on all migrated effects write only 32-bit `float` fields; each `Process` / `Reset` syncs `double`
-  targets and coefficients on the render path so 32-bit platforms cannot observe torn 64-bit writes.
+  layout in run `48168401483` (`+56.6%` on bursts with unchanged `DspNoiseGate.cs`; editor runs also regressed `+4.2%`
+  to `+7.3%` steady in Project 2 and up to `+36.9%` on bursts across Project 1 and Project 2).
+- Public setters on all migrated effects write only 32-bit `float` fields; each effect syncs its `double` targets and
+  coefficients on the render/prepare/reset path so 32-bit platforms cannot observe torn 64-bit writes.
 
 In the `DspRenderWorkload` + `DspFilter` benchmark on i9-13900KF (`48156614249`), the 8-voice `Filter` row dropped from
 `418.4-419.0 us` (editor) and `83.2 us` (IL2CPP) in [dsp-float-state.md](./dsp-float-state.md) to `77.1-163.6 us`
