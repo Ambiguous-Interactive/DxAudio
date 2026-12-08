@@ -1,0 +1,332 @@
+// DxAudio Unity precision timing probe (issue #185, queue item A8).
+//
+// A scratch fixture, not part of the shipped package or its test suite. To run it on the licensed runner:
+// 1. On a scratch branch, save it as Tests/Editor/Core/Dsp/DspPrecisionTimingTests.cs with a .meta file.
+// 2. In scripts/unity/unity_validation.py, add a MEASUREMENTS entry for
+//    "DspPrecisionTimingTests.RecordFloatAndDoubleFilterStateCost" with the prefix "DxAudio Precision timing: ".
+//    Add the file to ALLOCATION_SUITE so that the IL2CPP player runs it. A player also writes each line to its
+//    log, so print the log lines that start with the prefix after the player exits.
+// 3. Dispatch: gh workflow run unity-tests.yml --ref <branch> -f il2cpp_player=true
+// On plain .NET, after step 1 (the test project compiles Tests/Editor/Core, not this file):
+//    dotnet test .net-tests -c Release --filter FullyQualifiedName~DspPrecisionTimingTests
+//
+namespace WallstopStudios.DxAudio.Tests.Editor
+{
+    using System;
+    using System.Diagnostics;
+    using System.Runtime.InteropServices;
+    using NUnit.Framework;
+
+    /*
+     * Probe for #185 (A8): the production float filter against a copy of it with double state, timed on the runtime
+     * that runs the test. It is not a regression test: it prints its numbers and checks only that both copies agree.
+     */
+    public sealed class DspPrecisionTimingTests
+    {
+        private const int Rate = 48_000;
+        private const int Frames = 1_024;
+        private const int Channels = 2;
+        private const int WarmupPasses = 64;
+        private const int Passes = 240;
+        private const int Rounds = 3;
+        private const int AllocationBlocks = 1_000;
+        private const float CornerHz = 40f;
+        private const float FilterQuality = 20f;
+        private const string Prefix = "DxAudio Precision timing: ";
+
+        private static double Median(long[] sorted)
+        {
+            int count = sorted.Length;
+            return (sorted[(count - 1) / 2] + (double)sorted[count / 2]) * 0.5d;
+        }
+
+        private static string Describe()
+        {
+            string text = RuntimeInformation.FrameworkDescription + ", " + (IntPtr.Size * 8) + "-bit";
+#if ENABLE_IL2CPP
+            text += ", IL2CPP";
+#endif
+#if UNITY_5_3_OR_NEWER
+            text += ", Unity " + UnityEngine.Application.unityVersion + " on " + UnityEngine.SystemInfo.processorType;
+#endif
+#if UNITY_5_3_OR_NEWER && !UNITY_EDITOR
+            text += UnityEngine.Debug.isDebugBuild ? ", development player" : ", release player";
+#endif
+
+            // Unity's Debug code optimization compiles the package without IL optimization; say which IL was timed.
+            object[] attributes = typeof(DspFilter).Assembly.GetCustomAttributes(typeof(DebuggableAttribute), false);
+            if (attributes.Length == 0)
+            {
+                return text + ", Runtime assembly has no DebuggableAttribute";
+            }
+
+            return text + (((DebuggableAttribute)attributes[0]).IsJITOptimizerDisabled ? ", Runtime IL unoptimized" : ", Runtime IL optimized");
+        }
+
+        private static void Report(string line)
+        {
+            TestContext.Out.WriteLine(line);
+#if UNITY_5_3_OR_NEWER && !UNITY_EDITOR
+            // A player may not keep test output in its result file; its log keeps this line.
+            UnityEngine.Debug.Log(line);
+#endif
+        }
+
+        private static void Refill(float[][] buffers, float[] source)
+        {
+            int length = source.Length;
+            foreach (float[] buffer in buffers)
+            {
+                Array.Copy(source, buffer, length);
+            }
+        }
+
+        private static long TimeFloat(DspFilter[] filters, float[][] buffers)
+        {
+            int voices = filters.Length;
+            long start = Stopwatch.GetTimestamp();
+            for (int voice = 0; voice < voices; ++voice)
+            {
+                float[] buffer = buffers[voice];
+                filters[voice].Process(buffer, 0, buffer.Length, Channels);
+            }
+
+            return Stopwatch.GetTimestamp() - start;
+        }
+
+        private static long TimeDouble(DoubleStateFilter[] filters, float[][] buffers)
+        {
+            int voices = filters.Length;
+            long start = Stopwatch.GetTimestamp();
+            for (int voice = 0; voice < voices; ++voice)
+            {
+                float[] buffer = buffers[voice];
+                filters[voice].Process(buffer, 0, buffer.Length, Channels);
+            }
+
+            return Stopwatch.GetTimestamp() - start;
+        }
+
+        [TestCase(1)]
+        [TestCase(8)]
+        public void RecordFloatAndDoubleFilterStateCost(int voices)
+        {
+            const int Samples = Frames * Channels;
+            float[] source = new float[Samples];
+            for (int sample = 0; sample < Samples; ++sample)
+            {
+                source[sample] = (float)Math.Sin(sample * 0.01d);
+            }
+
+            DspFilter[] floats = new DspFilter[voices];
+            DoubleStateFilter[] doubles = new DoubleStateFilter[voices];
+            float[][] floatBuffers = new float[voices][];
+            float[][] doubleBuffers = new float[voices][];
+            for (int voice = 0; voice < voices; ++voice)
+            {
+                DspFilter filter = new()
+                {
+                    Mode = DspFilterMode.LowPass,
+                    FrequencyHz = CornerHz,
+                    Quality = FilterQuality,
+                };
+                Assert.That(filter.TryPrepare(Rate, Frames, Channels), Is.True);
+                floats[voice] = filter;
+                doubles[voice] = new DoubleStateFilter(Rate, CornerHz, FilterQuality, Channels);
+                floatBuffers[voice] = new float[Samples];
+                doubleBuffers[voice] = new float[Samples];
+            }
+
+            long[] floatTicks = new long[Passes];
+            long[] doubleTicks = new long[Passes];
+            void RunPass(int pass)
+            {
+                Refill(floatBuffers, source);
+                Refill(doubleBuffers, source);
+
+                // Alternate the order, so neither copy always runs second on a warmer cache.
+                if ((pass & 1) == 0)
+                {
+                    floatTicks[pass] = TimeFloat(floats, floatBuffers);
+                    doubleTicks[pass] = TimeDouble(doubles, doubleBuffers);
+                }
+                else
+                {
+                    doubleTicks[pass] = TimeDouble(doubles, doubleBuffers);
+                    floatTicks[pass] = TimeFloat(floats, floatBuffers);
+                }
+            }
+
+            for (int pass = 0; pass < WarmupPasses; ++pass)
+            {
+                RunPass(pass);
+            }
+
+            float maxDifference = 0f;
+            bool finite = true;
+            for (int voice = 0; voice < voices; ++voice)
+            {
+                for (int sample = 0; sample < Samples; ++sample)
+                {
+                    float single = floatBuffers[voice][sample];
+                    float wide = doubleBuffers[voice][sample];
+                    finite = finite && AudioMath.IsFinite(single) && AudioMath.IsFinite(wide);
+                    maxDifference = Math.Max(maxDifference, Math.Abs(single - wide));
+                }
+            }
+
+            Report(
+                FormattableString.Invariant(
+                    $"{Prefix}{voices} stereo voices, {Rate} Hz, {Frames} frames, low pass {CornerHz} Hz Q {FilterQuality}, {WarmupPasses} warmups, {Rounds} rounds of {Passes} interleaved passes on {Describe()}. Stopwatch {Stopwatch.Frequency} Hz. Maximum float-double sample difference after warm-up {maxDifference:G4}."
+                )
+            );
+
+            double tickMicroseconds = 1_000_000d / Stopwatch.Frequency;
+            long[] differences = new long[Passes];
+            for (int round = 0; round < Rounds; ++round)
+            {
+                for (int pass = 0; pass < Passes; ++pass)
+                {
+                    RunPass(pass);
+                }
+
+                for (int pass = 0; pass < Passes; ++pass)
+                {
+                    differences[pass] = doubleTicks[pass] - floatTicks[pass];
+                }
+
+                Array.Sort(floatTicks);
+                Array.Sort(doubleTicks);
+                Array.Sort(differences);
+                int p95 = (95 * Passes + 99) / 100 - 1;
+                double floatMedian = Median(floatTicks) * tickMicroseconds;
+                double doubleMedian = Median(doubleTicks) * tickMicroseconds;
+                double pairedMedian = Median(differences) * tickMicroseconds;
+                Report(
+                    FormattableString.Invariant(
+                        $"{Prefix}{voices} voices, round {round + 1}: float p50 {floatMedian:F2} us, p95 {floatTicks[p95] * tickMicroseconds:F2} us; double p50 {doubleMedian:F2} us, p95 {doubleTicks[p95] * tickMicroseconds:F2} us; median paired difference {pairedMedian:F2} us ({100d * pairedMedian / floatMedian:F1}% of float p50)."
+                    )
+                );
+            }
+
+            Action floatBlock = () =>
+            {
+                Refill(floatBuffers, source);
+                TimeFloat(floats, floatBuffers);
+            };
+            Action doubleBlock = () =>
+            {
+                Refill(doubleBuffers, source);
+                TimeDouble(doubles, doubleBuffers);
+            };
+            floatBlock();
+            doubleBlock();
+            long floatAllocations = AllocationCounter.Count(floatBlock, AllocationBlocks);
+            long doubleAllocations = AllocationCounter.Count(doubleBlock, AllocationBlocks);
+            Report(
+                FormattableString.Invariant(
+                    $"{Prefix}{voices} voices, {AllocationBlocks} warm blocks: float allocated {floatAllocations} {AllocationCounter.Unit}, double {doubleAllocations} {AllocationCounter.Unit}."
+                )
+            );
+
+            Assert.That(finite, Is.True, "Both copies must stay finite.");
+            Assert.That(maxDifference, Is.LessThan(1e-3f), "The double copy must render the same filter.");
+        }
+
+        /*
+         * DspFilter.Process line for line, with the integrators, ramps and coefficients in double. Low pass only.
+         */
+        private sealed class DoubleStateFilter
+        {
+            private readonly double _targetG;
+            private readonly double _targetK;
+            private readonly double _targetPeakGain;
+            private readonly double _smoothingCoefficient;
+            private readonly double[] _integratorOne;
+            private readonly double[] _integratorTwo;
+            private readonly DspFilterMode _mode;
+            private readonly int _channels;
+            private double _activeG;
+            private double _activeK;
+            private double _activePeakGain;
+
+            internal DoubleStateFilter(int sampleRate, float hertz, float quality, int channels)
+            {
+                _mode = DspFilterMode.LowPass;
+                _channels = channels;
+                _targetG = Math.Tan((Math.PI * hertz) / sampleRate);
+                _targetK = 1d / quality;
+                _targetPeakGain = 1d;
+                _smoothingCoefficient = AudioMath.OnePoleCoefficient(0.01f, sampleRate);
+                _integratorOne = new double[channels];
+                _integratorTwo = new double[channels];
+                _activeG = _targetG;
+                _activeK = _targetK;
+                _activePeakGain = _targetPeakGain;
+            }
+
+            private static double Shape(DspFilterMode mode, double input, double band, double low, double damping, double peakGain)
+            {
+                switch (mode)
+                {
+                    case DspFilterMode.LowPass:
+                        return low;
+                    case DspFilterMode.HighPass:
+                        return input - (damping * band) - low;
+                    case DspFilterMode.BandPass:
+                        return damping * band;
+                    case DspFilterMode.Notch:
+                        return input - (damping * band);
+                    case DspFilterMode.Peak:
+                    case DspFilterMode.Bell:
+                        return input + ((peakGain - 1d) * damping * band);
+                    default:
+                        return input;
+                }
+            }
+
+            internal void Process(float[] buffer, int offset, int count, int channels)
+            {
+                if (buffer == null || channels <= 0 || channels != _channels || offset < 0 || count <= 0 || count % channels != 0 || buffer.Length - count < offset)
+                {
+                    return;
+                }
+
+                int stride = channels;
+                int frames = count / stride;
+                double g = _activeG;
+                double k = _activeK;
+                double peakGain = _activePeakGain;
+                double smoothing = _smoothingCoefficient;
+                DspFilterMode mode = _mode;
+                for (int frame = 0; frame < frames; ++frame)
+                {
+                    g += (_targetG - g) * smoothing;
+                    k += (_targetK - k) * smoothing;
+                    peakGain += (_targetPeakGain - peakGain) * smoothing;
+                    double damping = mode == DspFilterMode.Bell ? k / Math.Sqrt(peakGain) : k;
+                    double a1 = 1d / (1d + (g * (g + damping)));
+                    double a2 = g * a1;
+                    double a3 = g * a2;
+
+                    int frameStart = offset + (frame * stride);
+                    for (int channel = 0; channel < stride; ++channel)
+                    {
+                        int index = frameStart + channel;
+                        double input = buffer[index];
+                        double v3 = input - _integratorTwo[channel];
+                        double band = (a1 * _integratorOne[channel]) + (a2 * v3);
+                        double low = _integratorTwo[channel] + (a2 * _integratorOne[channel]) + (a3 * v3);
+                        _integratorOne[channel] = (2d * band) - _integratorOne[channel];
+                        _integratorTwo[channel] = (2d * low) - _integratorTwo[channel];
+                        buffer[index] = (float)Shape(mode, input, band, low, damping, peakGain);
+                    }
+                }
+
+                _activeG = g;
+                _activeK = k;
+                _activePeakGain = peakGain;
+            }
+        }
+    }
+}
