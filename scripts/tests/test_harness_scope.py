@@ -546,6 +546,12 @@ def case_listed_files_names_untracked_files_and_skips_ignored_trees(python: str)
         both = listed_files(repo, *glob_pathspecs("cs", "md"))
         assert_true(both == ["README.md", "Runtime/A.cs", "notes/new.md"], f"several pathspecs must list together: {both}")
         assert_true(listed_files(outside, *markdown) is None, "a folder git cannot list must return None, not an empty list")
+        # CSharpier formats B.CS and Upper.PROPS, so its pathspecs ignore case; Markdown's keep git's case.
+        write_fixture_file(repo, "Upper.PROPS", "<Project />\n")
+        assert_true(glob_pathspecs("props", ignore_case=True) == (":(glob,icase)**/*.props",), "icase must be glob magic")
+        cased = listed_files(repo, *glob_pathspecs("cs", "props", ignore_case=True))
+        assert_true(cased == ["Runtime/A.cs", "Upper.PROPS"], f"an upper-case extension must be listed: {cased}")
+        assert_true(listed_files(repo, *glob_pathspecs("props")) == [], "without icase the pathspec keeps git's case")
         # A bare *.md stops crossing '/' under GIT_GLOB_PATHSPECS=1; the :(glob) pathspec must not change.
         probe = (
             f"import json, sys; sys.path.insert(0, {str(SCOPE_PATH.parent)!r}); from harness_scope import glob_pathspecs, listed_files; "

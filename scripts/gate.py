@@ -82,7 +82,9 @@ CSHARPIER_FORMAT: Tuple[str, ...] = ("dotnet", "tool", "run", "csharpier", "--",
 # Every file type CSharpier 1.4 formats: C# and the XML project files (#302). A folder that holds only a
 # Directory.Build.props still has to reach CSharpier. Recheck this list when .config/dotnet-tools.json moves CSharpier
 # or when .csharpierrc gains an `overrides` entry, which can add file types.
-CSHARPIER_PATHSPECS: Tuple[str, ...] = glob_pathspecs("cs", "csx", "csproj", "props", "targets", "xml", "config", "slnx", "xaml", "axaml")
+CSHARPIER_PATHSPECS: Tuple[str, ...] = glob_pathspecs(
+    "cs", "csx", "csproj", "props", "targets", "xml", "config", "slnx", "xaml", "axaml", ignore_case=True
+)
 
 
 @dataclass(frozen=True)

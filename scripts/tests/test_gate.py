@@ -498,7 +498,13 @@ def case_scoped_lane_table_formats_the_listed_csharp_roots(python: str) -> None:
             'scoped = gate.scoped_lanes(gate.DiffScope(changed_csharp=("Runtime/A.cs",), csharp_roots=("Runtime", "Tests")))',
             "steps = {step.name: list(step.args) for _, lane in scoped for step in lane}",
             'unchanged = gate.scoped_lanes(gate.DiffScope(changed_csharp=(), csharp_roots=("Runtime",)))',
+            # A synthetic tree, so the real checkout's folders cannot change the answer: Missing~ and Top.cs are absent.
+            "import tempfile, pathlib",
+            "fixture = pathlib.Path(tempfile.mkdtemp(prefix='gate-roots-'))",
+            "[(fixture / name).mkdir() for name in ('Runtime', 'Tests')]",
+            "gate.REPO_ROOT = fixture",
             'roots = gate.csharp_format_roots(["Runtime/Core/A.cs", "Runtime/B.cs", "Tests\\\\Editor\\\\C.cs", "Missing~/D.cs", "Top.cs"])',
+            "__import__('shutil').rmtree(fixture)",
             'print(json.dumps({"format": steps["csharp.format"], "unchanged": [step.name for _, lane in unchanged for step in lane], "roots": roots, "none": gate.csharp_format_roots(None), "empty": gate.csharp_format_roots([])}))',
         ],
     )
@@ -524,13 +530,15 @@ def case_scan_lists_a_root_for_every_csharpier_file_git_lists(python: str) -> No
     assert_exit_code(0, f"the driver must succeed (got {exit_code}): {output}", exit_code)
     result = json.loads(output)
     roots = result["roots"]
-    assert_true(":(glob)**/*.props" in result["pathspecs"], f"a folder with only MSBuild props must count, got {result['pathspecs']}")
+    assert_true(":(glob,icase)**/*.props" in result["pathspecs"], f"a folder with only MSBuild props must count, got {result['pathspecs']}")
     listed = subprocess.run(
         ["git", "-C", str(REPO_ROOT), "ls-files", "-z", "--cached", "--others", "--exclude-standard", "--", *result["pathspecs"]],
         capture_output=True,
         check=True,
-    ).stdout.decode("utf-8").split("\0")
-    uncovered = [path for path in listed if path and path.split("/", 1)[0] not in roots]
+    ).stdout.split(b"\0")
+    # A root whose files are still in the index but not on disk (a move not yet staged) is left out, as the gate does.
+    tops = [os.fsdecode(path).split("/", 1)[0] for path in listed if path]
+    uncovered = [top for top in tops if (REPO_ROOT / top).exists() and top not in roots]
     assert_true("Runtime" in roots, f"the scan must list the Runtime folder, got {roots}")
     assert_true(uncovered == [], f"every listed CSharpier file must sit under a listed root, missing: {uncovered[:5]}")
     ignored = subprocess.run(["git", "-C", str(REPO_ROOT), "check-ignore", "--", *roots], capture_output=True, text=True, check=False)

@@ -95,10 +95,22 @@ class MarkdownCheckScopeTests(unittest.TestCase):
             (repo / "ignored").mkdir()
             (repo / "ignored" / "skip.md").write_bytes(b"# Skip\n")
             expected = ["README.md", "notes/new.md"]
+            (repo / "docs").mkdir()
+            (repo / "docs" / "a.md").write_bytes(b"# A\n")
+            subprocess.run([*git, "add", "docs/a.md"], check=True)
             try:
                 (repo / "link.md").symlink_to("README.md")
+                # A tracked file under a folder that became a link: --write would change the link's target.
+                outside = repo / "outside"
+                outside.mkdir()
+                (outside / "a.md").write_bytes(b"# A\n")
+                (repo / "docs" / "a.md").unlink()
+                (repo / "docs").rmdir()
+                (repo / "docs").symlink_to("outside", target_is_directory=True)
+                expected = ["README.md", "notes/new.md", "outside/a.md"]
             except OSError:
-                print("    NOTE: this host cannot make a symbolic link; the link case is not covered here.")
+                print("    NOTE: this host cannot make a symbolic link; the link cases are not covered here.")
+                expected = ["README.md", "docs/a.md", "notes/new.md"]
             self.assertEqual(listed_markdown(repo), expected)
         finally:
             remove_temp_root(repo)

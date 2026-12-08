@@ -18,7 +18,8 @@ repository cannot commit as they are drop out: untracked files that a
 nested ``.gitignore``, ``.git/info/exclude`` or a global excludes file
 ignores, and files inside a nested repository or a submodule.
 Prettier refuses a symbolic link named on its command line, and its glob
-skips one, so the listing skips them too.
+skips one and never enters a linked folder, so the listing skips a path
+when the file or any folder above it is a link.
 
 The path list arrives as a single argument so neither default runner shell
 (bash on Linux, PowerShell on Windows) has to split anything. ``--write``
@@ -35,7 +36,7 @@ from __future__ import annotations
 import shutil
 import subprocess
 import sys
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 from typing import Callable, List, Optional, Sequence
 
 from harness_scope import glob_pathspecs, listed_files
@@ -46,12 +47,24 @@ FULL_SWEEP_GLOB = "**/*.md"
 WRITE_FLAG = "--write"
 
 
+def regular_file(repo_root: Path, path: str) -> bool:
+    """Return whether a listed path is a regular file reached through no symbolic link.
+
+    A tracked path can sit under a folder that became a link in this
+    working copy. ``--write`` would then change the link's target, which
+    can lie outside the checkout.
+    """
+    relative = PurePosixPath(path)
+    links = (part for part in (relative, *relative.parents) if part != PurePosixPath("."))
+    return (repo_root / path).is_file() and not any((repo_root / part).is_symlink() for part in links)
+
+
 def listed_markdown(repo_root: Path = REPO_ROOT) -> Optional[List[str]]:
     """Return the Markdown files git lists that are regular files on disk, or None when git cannot list them."""
     listed = listed_files(repo_root, *glob_pathspecs("md"))
     if listed is None:
         return None
-    return [path for path in listed if (repo_root / path).is_file() and not (repo_root / path).is_symlink()]
+    return [path for path in listed if regular_file(repo_root, path)]
 
 
 def build_command(argv: Sequence[str], list_markdown: Callable[[], Optional[List[str]]] = listed_markdown) -> List[str]:

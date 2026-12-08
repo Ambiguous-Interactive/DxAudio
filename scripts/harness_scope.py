@@ -415,14 +415,17 @@ def _git_lines(repo_root: Path, args: Sequence[str]) -> List[str]:
     return [line for line in (completed.stdout or "").splitlines() if line.strip()]
 
 
-def glob_pathspecs(*extensions: str) -> Tuple[str, ...]:
+def glob_pathspecs(*extensions: str, ignore_case: bool = False) -> Tuple[str, ...]:
     """Return git pathspecs that match files with the given extensions at any depth.
 
     The ``:(glob)`` magic keeps the match the same whatever
     ``GIT_GLOB_PATHSPECS`` says: a bare ``*.md`` stops crossing ``/`` when
     that variable is set, and would list only the root files.
+    ``ignore_case`` adds ``icase``, for a tool that matches extensions in
+    any case, such as CSharpier, which formats ``B.CS`` and ``A.PROPS``.
     """
-    return tuple(f":(glob)**/*.{extension}" for extension in extensions)
+    magic = "glob,icase" if ignore_case else "glob"
+    return tuple(f":({magic})**/*.{extension}" for extension in extensions)
 
 
 def listed_files(repo_root: Path, *pathspecs: str) -> Optional[List[str]]:
