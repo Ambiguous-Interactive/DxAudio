@@ -85,3 +85,79 @@ run2 voices=8 float_p50_us=128.80 float_p95_us=177.80 double_p50_us=127.40 doubl
 run3 voices=1 float_p50_us=14.90 float_p95_us=17.50 double_p50_us=15.70 double_p95_us=18.40
 run3 voices=8 float_p50_us=127.90 float_p95_us=161.50 double_p50_us=127.00 double_p95_us=172.60
 ```
+
+## Unity filter timing (issue #185, A8)
+
+Output of `dsp-precision-unity-probe.cs.txt` in dispatch run 47947923681, without timestamps. Each editor ran it
+in two projects: first without the optional integration, then with it. The IL2CPP player lines come last. Header
+lines name the runtime and CPU, and leave out the fixed setup: "48000 Hz, 1024 frames, low pass 40 Hz Q 20,
+64 warmups, 3 rounds of 240 interleaved passes".
+
+```text
+1 stereo voices on Mono 6.13.0 (Visual Studio built mono), 64-bit, Unity 6000.5.2f1 on 12th Gen Intel(R) Core(TM) i7-12700KF, Runtime IL optimized. Stopwatch 10000000 Hz. Maximum float-double sample difference after warm-up 5.819E-06.
+1 voices, round 1: float p50 79.00 us, p95 81.60 us; double p50 32.70 us, p95 32.80 us; median paired difference -46.30 us (-58.6% of float p50).
+1 voices, round 2: float p50 79.00 us, p95 79.10 us; double p50 32.70 us, p95 32.80 us; median paired difference -46.30 us (-58.6% of float p50).
+1 voices, round 3: float p50 79.00 us, p95 79.10 us; double p50 32.70 us, p95 32.70 us; median paired difference -46.30 us (-58.6% of float p50).
+1 voices, 1000 warm blocks: float allocated 0 GC.Alloc samples, double 0 GC.Alloc samples.
+8 stereo voices on Mono 6.13.0 (Visual Studio built mono), 64-bit, Unity 6000.5.2f1 on 12th Gen Intel(R) Core(TM) i7-12700KF, Runtime IL optimized. Stopwatch 10000000 Hz. Maximum float-double sample difference after warm-up 5.819E-06.
+8 voices, round 1: float p50 632.10 us, p95 638.60 us; double p50 259.90 us, p95 265.60 us; median paired difference -372.20 us (-58.9% of float p50).
+8 voices, round 2: float p50 632.10 us, p95 639.30 us; double p50 260.40 us, p95 424.30 us; median paired difference -371.60 us (-58.8% of float p50).
+8 voices, round 3: float p50 605.70 us, p95 639.80 us; double p50 252.20 us, p95 263.00 us; median paired difference -357.70 us (-59.1% of float p50).
+8 voices, 1000 warm blocks: float allocated 0 GC.Alloc samples, double 0 GC.Alloc samples.
+1 stereo voices on Mono 6.13.0 (Visual Studio built mono), 64-bit, Unity 6000.5.2f1 on 12th Gen Intel(R) Core(TM) i7-12700KF, Runtime IL optimized. Stopwatch 10000000 Hz. Maximum float-double sample difference after warm-up 5.819E-06.
+1 voices, round 1: float p50 79.00 us, p95 79.10 us; double p50 32.60 us, p95 32.70 us; median paired difference -46.40 us (-58.7% of float p50).
+1 voices, round 2: float p50 79.00 us, p95 79.20 us; double p50 32.60 us, p95 32.70 us; median paired difference -46.40 us (-58.7% of float p50).
+1 voices, round 3: float p50 79.00 us, p95 79.10 us; double p50 32.60 us, p95 32.70 us; median paired difference -46.40 us (-58.7% of float p50).
+1 voices, 1000 warm blocks: float allocated 0 GC.Alloc samples, double 0 GC.Alloc samples.
+8 stereo voices on Mono 6.13.0 (Visual Studio built mono), 64-bit, Unity 6000.5.2f1 on 12th Gen Intel(R) Core(TM) i7-12700KF, Runtime IL optimized. Stopwatch 10000000 Hz. Maximum float-double sample difference after warm-up 5.819E-06.
+8 voices, round 1: float p50 632.10 us, p95 638.70 us; double p50 261.50 us, p95 269.00 us; median paired difference -370.60 us (-58.6% of float p50).
+8 voices, round 2: float p50 632.00 us, p95 638.40 us; double p50 259.20 us, p95 266.10 us; median paired difference -370.50 us (-58.6% of float p50).
+8 voices, round 3: float p50 603.20 us, p95 616.30 us; double p50 247.70 us, p95 257.20 us; median paired difference -353.40 us (-58.6% of float p50).
+8 voices, 1000 warm blocks: float allocated 0 GC.Alloc samples, double 0 GC.Alloc samples.
+1 voices, round 1: float p50 12.10 us, p95 12.10 us; double p50 12.90 us, p95 12.90 us; median paired difference 0.80 us (6.6% of float p50).
+1 voices, round 1: float p50 12.10 us, p95 12.10 us; double p50 12.90 us, p95 12.90 us; median paired difference 0.80 us (6.6% of float p50).
+1 voices, round 2: float p50 12.10 us, p95 12.70 us; double p50 12.90 us, p95 13.60 us; median paired difference 0.80 us (6.6% of float p50).
+1 voices, round 2: float p50 12.10 us, p95 12.70 us; double p50 12.90 us, p95 13.60 us; median paired difference 0.80 us (6.6% of float p50).
+1 voices, round 3: float p50 12.10 us, p95 12.80 us; double p50 12.90 us, p95 13.60 us; median paired difference 0.80 us (6.6% of float p50).
+1 voices, round 3: float p50 12.10 us, p95 12.80 us; double p50 12.90 us, p95 13.60 us; median paired difference 0.80 us (6.6% of float p50).
+1 voices, 1000 warm blocks: float allocated 0 GC.Alloc samples, double 0 GC.Alloc samples.
+1 voices, 1000 warm blocks: float allocated 0 GC.Alloc samples, double 0 GC.Alloc samples.
+8 voices, round 1: float p50 99.60 us, p95 105.00 us; double p50 102.90 us, p95 108.60 us; median paired difference 3.30 us (3.3% of float p50).
+8 voices, round 1: float p50 99.60 us, p95 105.00 us; double p50 102.90 us, p95 108.60 us; median paired difference 3.30 us (3.3% of float p50).
+8 voices, round 2: float p50 99.60 us, p95 105.40 us; double p50 102.90 us, p95 108.90 us; median paired difference 3.30 us (3.3% of float p50).
+8 voices, round 2: float p50 99.60 us, p95 105.40 us; double p50 102.90 us, p95 108.90 us; median paired difference 3.30 us (3.3% of float p50).
+8 voices, round 3: float p50 99.60 us, p95 106.40 us; double p50 102.90 us, p95 108.80 us; median paired difference 3.20 us (3.2% of float p50).
+8 voices, round 3: float p50 99.60 us, p95 106.40 us; double p50 102.90 us, p95 108.80 us; median paired difference 3.20 us (3.2% of float p50).
+8 voices, 1000 warm blocks: float allocated 0 GC.Alloc samples, double 0 GC.Alloc samples.
+8 voices, 1000 warm blocks: float allocated 0 GC.Alloc samples, double 0 GC.Alloc samples.
+1 stereo voices on Mono 6.13.0 (Visual Studio built mono), 64-bit, Unity 2021.3.45f1 on 13th Gen Intel(R) Core(TM) i9-13900KF, Runtime IL optimized. Stopwatch 10000000 Hz. Maximum float-double sample difference after warm-up 5.819E-06.
+1 voices, round 1: float p50 49.30 us, p95 52.00 us; double p50 12.90 us, p95 13.60 us; median paired difference -36.50 us (-74.0% of float p50).
+1 voices, round 2: float p50 52.00 us, p95 70.50 us; double p50 13.60 us, p95 27.30 us; median paired difference -38.50 us (-74.0% of float p50).
+1 voices, round 3: float p50 66.00 us, p95 67.20 us; double p50 27.10 us, p95 27.10 us; median paired difference -38.90 us (-58.9% of float p50).
+1 voices, 1000 warm blocks: float allocated 0 GC.Alloc samples, double 0 GC.Alloc samples.
+8 stereo voices on Mono 6.13.0 (Visual Studio built mono), 64-bit, Unity 2021.3.45f1 on 13th Gen Intel(R) Core(TM) i9-13900KF, Runtime IL optimized. Stopwatch 10000000 Hz. Maximum float-double sample difference after warm-up 5.819E-06.
+8 voices, round 1: float p50 396.35 us, p95 531.20 us; double p50 104.45 us, p95 217.50 us; median paired difference -292.70 us (-73.8% of float p50).
+8 voices, round 2: float p50 394.20 us, p95 407.60 us; double p50 103.10 us, p95 117.60 us; median paired difference -291.05 us (-73.8% of float p50).
+8 voices, round 3: float p50 396.20 us, p95 586.20 us; double p50 105.20 us, p95 217.40 us; median paired difference -292.20 us (-73.8% of float p50).
+8 voices, 1000 warm blocks: float allocated 0 GC.Alloc samples, double 0 GC.Alloc samples.
+1 stereo voices on Mono 6.13.0 (Visual Studio built mono), 64-bit, Unity 2021.3.45f1 on 13th Gen Intel(R) Core(TM) i9-13900KF, Runtime IL optimized. Stopwatch 10000000 Hz. Maximum float-double sample difference after warm-up 5.819E-06.
+1 voices, round 1: float p50 52.00 us, p95 52.20 us; double p50 13.50 us, p95 14.70 us; median paired difference -38.40 us (-73.8% of float p50).
+1 voices, round 2: float p50 52.00 us, p95 52.20 us; double p50 13.50 us, p95 13.70 us; median paired difference -38.40 us (-73.8% of float p50).
+1 voices, round 3: float p50 52.00 us, p95 53.50 us; double p50 13.60 us, p95 13.70 us; median paired difference -38.40 us (-73.8% of float p50).
+1 voices, 1000 warm blocks: float allocated 0 GC.Alloc samples, double 0 GC.Alloc samples.
+8 stereo voices on Mono 6.13.0 (Visual Studio built mono), 64-bit, Unity 2021.3.45f1 on 13th Gen Intel(R) Core(TM) i9-13900KF, Runtime IL optimized. Stopwatch 10000000 Hz. Maximum float-double sample difference after warm-up 5.819E-06.
+8 voices, round 1: float p50 527.90 us, p95 532.20 us; double p50 217.40 us, p95 221.00 us; median paired difference -310.50 us (-58.8% of float p50).
+8 voices, round 2: float p50 419.55 us, p95 554.30 us; double p50 125.00 us, p95 221.00 us; median paired difference -308.70 us (-73.6% of float p50).
+8 voices, round 3: float p50 527.90 us, p95 531.80 us; double p50 217.40 us, p95 221.20 us; median paired difference -310.50 us (-58.8% of float p50).
+8 voices, 1000 warm blocks: float allocated 0 GC.Alloc samples, double 0 GC.Alloc samples.
+1 stereo voices on Mono Unity IL2CPP (Dec  7 2026 16:00:40), 64-bit, IL2CPP, Unity 6000.5.2f1 on 12th Gen Intel(R) Core(TM) i7-12700KF, development player, Runtime IL optimized. Stopwatch 10000000 Hz. Maximum float-double sample difference after warm-up 2.8E-05.
+1 voices, round 1: float p50 12.10 us, p95 12.10 us; double p50 12.90 us, p95 12.90 us; median paired difference 0.80 us (6.6% of float p50).
+1 voices, round 2: float p50 12.10 us, p95 12.70 us; double p50 12.90 us, p95 13.60 us; median paired difference 0.80 us (6.6% of float p50).
+1 voices, round 3: float p50 12.10 us, p95 12.80 us; double p50 12.90 us, p95 13.60 us; median paired difference 0.80 us (6.6% of float p50).
+1 voices, 1000 warm blocks: float allocated 0 GC.Alloc samples, double 0 GC.Alloc samples.
+8 stereo voices on Mono Unity IL2CPP (Dec  7 2026 16:00:40), 64-bit, IL2CPP, Unity 6000.5.2f1 on 12th Gen Intel(R) Core(TM) i7-12700KF, development player, Runtime IL optimized. Stopwatch 10000000 Hz. Maximum float-double sample difference after warm-up 2.8E-05.
+8 voices, round 1: float p50 99.60 us, p95 105.00 us; double p50 102.90 us, p95 108.60 us; median paired difference 3.30 us (3.3% of float p50).
+8 voices, round 2: float p50 99.60 us, p95 105.40 us; double p50 102.90 us, p95 108.90 us; median paired difference 3.30 us (3.3% of float p50).
+8 voices, round 3: float p50 99.60 us, p95 106.40 us; double p50 102.90 us, p95 108.80 us; median paired difference 3.20 us (3.2% of float p50).
+8 voices, 1000 warm blocks: float allocated 0 GC.Alloc samples, double 0 GC.Alloc samples.
+```

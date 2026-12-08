@@ -16,8 +16,8 @@ production path changed here. The migration, if any, is a separate change.
 - Filter CPU uses stereo 1,024-frame blocks, 64 warm-up blocks, and 240 measured blocks. Eight voices run as eight
   independent filters in one loop. Allocation uses the current thread's allocated-byte counter after 256 warm-up
   blocks and 1,000 measured blocks.
-- Unity timing is not measured in this workspace. The Unity host bridge and editor are unavailable, so the CPU rows
-  are a .NET proxy on the same Core source. A Unity run must confirm them before a migration.
+- The .NET CPU rows are a proxy. [Unity CPU and allocation](#unity-cpu-and-allocation) has the Unity timing of the
+  filter case, from a second probe that runs in the licensed Unity lanes.
 
 The probe source is in [dsp-precision-probe.cs.txt](./dsp-precision-probe.cs.txt), the summarized output used by the
 tables is in [dsp-precision-data.md](./dsp-precision-data.md), and the raw run logs are in
@@ -145,11 +145,45 @@ double state measured 2,190/2,570 us and 20,230/24,170 us. Allocation was again 
 eight-voice float p50 ranged from 19,120 to 31,880 us. Mono 6.8 is much slower than the Unity editor runtime and is
 not a Unity timing, so it is not used for the decision. The noisier runs do not support a CPU claim either way.
 
+## Unity CPU and allocation
+
+The probe [dsp-precision-unity-probe.cs.txt](./dsp-precision-unity-probe.cs.txt) is an NUnit fixture. It times the
+production `DspFilter` against a line-for-line copy with double integrators, ramps and coefficients: low pass 40 Hz,
+Q 20, 48 kHz, 1,024-frame stereo blocks. After 64 warm-up passes it runs 3 rounds of 240 passes. Each pass times the
+float copy and the double copy back to back, in an order that alternates between passes. "Paired" is the median of
+(double - float) per pass, as a share of the float p50; negative means that double is faster. It ran in dispatch run
+47947923681 at Unity 6000.5.2f1 and 2021.3.45f1 (both projects, with and without the optional integration) and in a
+Windows x64 IL2CPP development player. Every lane compiled the Runtime assembly with IL optimization.
+
+| Runtime                        | CPU        | Voices | Float p50      | Double p50     | Paired          |
+| ------------------------------ | ---------- | ------ | -------------- | -------------- | --------------- |
+| Unity 6000.5.2f1 editor, Mono  | i7-12700KF | 1      | 79.0 us        | 32.6-32.7 us   | -58.6 to -58.7% |
+| Unity 6000.5.2f1 editor, Mono  | i7-12700KF | 8      | 603.2-632.1 us | 247.7-261.5 us | -58.6 to -59.1% |
+| Unity 2021.3.45f1 editor, Mono | i9-13900KF | 1      | 49.3-66.0 us   | 12.9-27.1 us   | -58.9 to -74.0% |
+| Unity 2021.3.45f1 editor, Mono | i9-13900KF | 8      | 394.2-527.9 us | 103.1-217.4 us | -58.8 to -73.8% |
+| Unity 6000.5.2f1 IL2CPP player | i7-12700KF | 1      | 12.1 us        | 12.9 us        | +6.6%           |
+| Unity 6000.5.2f1 IL2CPP player | i7-12700KF | 8      | 99.6 us        | 102.9 us       | +3.2 to +3.3%   |
+
+- Both editors report "Mono 6.13.0". There, double state is 2.4 to 3.9 times faster than the shipped float state,
+  and the float path is 6.1 to 6.5 times slower than the same path in the IL2CPP player on the same CPU.
+- In the IL2CPP player, double state costs 3% to 7%, like CoreCLR.
+- No path allocated: 0 `GC.Alloc` samples over 1,000 warm blocks, for float and double, in every lane.
+- The largest float-double sample difference is 5.8e-6 on Unity's Mono and 2.8e-5 on IL2CPP and CoreCLR. So Unity's
+  Mono does not round each float operation to single precision, and the editor's float output differs from a
+  player's.
+- On upstream Mono 6.8 the same loop gives float at 1.36 times the double time with `-O=-float32` (float arithmetic
+  in double), and 0.90 times with `float32`, its default. Float arithmetic in double reverses the order, but it does
+  not explain the whole gap in Unity.
+
+Issue [#300](https://github.com/Ambiguous-Interactive/DxAudio/issues/300) measures the other float paths on Mono and
+decides whether recursive state moves to double.
+
 ## Decision
 
-- Keep the rendered sample path and filter integrators in float. The error is inaudible for normal corners and
-  qualities, the filter is stable for ten million samples, and a migration has no measurable signal benefit in the
-  normal range.
+- Keep the rendered sample path and filter integrators in float until #300 decides. The error is inaudible for
+  normal corners and qualities, the filter is stable for ten million samples, and a migration has no measurable
+  signal benefit in the normal range. CPU does not argue for float: double state costs 3% to 7% under IL2CPP and
+  saves 59% to 74% under Unity's Mono.
 - Keep `MusicRamp` and its elapsed time in float. Its target value is exact. At 30-144 Hz a one-hour fade differs by
   at most 0.14%; the 1000 Hz case is 1.99% late. That is below a perceptual step for a fade.
 - When long compressor or limiter releases are supported, use double for the gain state and their public time
