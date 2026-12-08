@@ -54,12 +54,12 @@ namespace WallstopStudios.DxAudio
                 }
 
                 _toneHz = Math.Max(MinimumToneHz, value);
-                _toneCoefficient = Coefficient(CappedToneHz(_toneHz, _sampleRate), _sampleRate);
             }
         }
 
         private float _drive;
         private float _toneHz;
+        private float _appliedToneHz;
         private double _toneCoefficient;
         private double _activeDrive;
         private double _activeToneCoefficient;
@@ -72,6 +72,7 @@ namespace WallstopStudios.DxAudio
         {
             _drive = 1f;
             _toneHz = OpenToneHz;
+            _appliedToneHz = float.NaN;
             _toneCoefficient = 1d;
             _activeDrive = 1d;
             _activeToneCoefficient = 1d;
@@ -145,6 +146,8 @@ namespace WallstopStudios.DxAudio
                 return;
             }
 
+            SyncToneCoefficient();
+
             if (channels == 2)
             {
                 double drive = _activeDrive;
@@ -206,6 +209,7 @@ namespace WallstopStudios.DxAudio
 
         public override void Reset()
         {
+            SyncToneCoefficient();
             _activeDrive = _drive;
             _activeToneCoefficient = _toneCoefficient;
             if (_toneState != null)
@@ -219,9 +223,19 @@ namespace WallstopStudios.DxAudio
             _sampleRate = sampleRate;
             _channels = channels;
             _toneState = new double[channels];
-            _toneCoefficient = Coefficient(CappedToneHz(_toneHz, sampleRate), sampleRate);
+            _appliedToneHz = float.NaN;
             _smoothingCoefficient = AudioMath.OnePoleCoefficientDouble(SmoothingSeconds, sampleRate);
             Reset();
+        }
+
+        private void SyncToneCoefficient()
+        {
+            float toneHz = _toneHz;
+            if (toneHz != _appliedToneHz)
+            {
+                _toneCoefficient = Coefficient(CappedToneHz(toneHz, _sampleRate), _sampleRate);
+                _appliedToneHz = toneHz;
+            }
         }
 
         private void FilterStereoPrefix(float[] buffer, int offset, int end, double toneCoefficient)

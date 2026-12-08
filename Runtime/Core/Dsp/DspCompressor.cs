@@ -30,7 +30,6 @@ namespace WallstopStudios.DxAudio
                 if (AudioMath.IsFinite(value))
                 {
                     _thresholdDecibels = value;
-                    Recompute();
                 }
             }
         }
@@ -44,7 +43,6 @@ namespace WallstopStudios.DxAudio
                 if (AudioMath.IsFinite(value))
                 {
                     _ratio = AudioMath.Clamp(value, 1f, 100f);
-                    Recompute();
                 }
             }
         }
@@ -58,7 +56,6 @@ namespace WallstopStudios.DxAudio
                 if (AudioMath.IsFinite(value))
                 {
                     _attackSeconds = Math.Max(0f, value);
-                    Recompute();
                 }
             }
         }
@@ -72,7 +69,6 @@ namespace WallstopStudios.DxAudio
                 if (AudioMath.IsFinite(value))
                 {
                     _releaseSeconds = Math.Max(0f, value);
-                    Recompute();
                 }
             }
         }
@@ -90,7 +86,6 @@ namespace WallstopStudios.DxAudio
                 if (AudioMath.IsFinite(value))
                 {
                     _makeupDecibels = AudioMath.Clamp(value, MinimumMakeupDecibels, MaximumMakeupDecibels);
-                    Recompute();
                 }
             }
         }
@@ -103,6 +98,10 @@ namespace WallstopStudios.DxAudio
         private float _attackSeconds;
         private float _releaseSeconds;
         private float _makeupDecibels;
+        private float _appliedThresholdDecibels;
+        private float _appliedAttackSeconds;
+        private float _appliedReleaseSeconds;
+        private float _appliedMakeupDecibels;
         private int _sampleRate;
         private float _thresholdLinear;
         private double _makeupLinear;
@@ -119,7 +118,11 @@ namespace WallstopStudios.DxAudio
             _attackSeconds = 0.005f;
             _releaseSeconds = 0.1f;
             _makeupDecibels = 0f;
-            Recompute();
+            _appliedThresholdDecibels = float.NaN;
+            _appliedAttackSeconds = float.NaN;
+            _appliedReleaseSeconds = float.NaN;
+            _appliedMakeupDecibels = float.NaN;
+            SyncCoefficients();
         }
 
         public override void Process(float[] buffer, int offset, int count, int channels)
@@ -129,12 +132,14 @@ namespace WallstopStudios.DxAudio
                 return;
             }
 
+            SyncCoefficients();
+
             int stride = channels;
 
             int frames = count / stride;
             double slope = 1d - (1d / _ratio);
             float thresholdLinear = _thresholdLinear;
-            double thresholdDecibels = _thresholdDecibels;
+            double thresholdDecibels = _appliedThresholdDecibels;
             double makeupLinear = _makeupLinear;
             double attack = _attackCoefficient;
             double release = _releaseCoefficient;
@@ -191,16 +196,44 @@ namespace WallstopStudios.DxAudio
         {
             _sampleRate = sampleRate;
             _channels = channels;
-            Recompute();
+            _appliedThresholdDecibels = float.NaN;
+            _appliedAttackSeconds = float.NaN;
+            _appliedReleaseSeconds = float.NaN;
+            _appliedMakeupDecibels = float.NaN;
+            SyncCoefficients();
             Reset();
         }
 
-        private void Recompute()
+        private void SyncCoefficients()
         {
-            _thresholdLinear = (float)Math.Pow(10.0, _thresholdDecibels / 20.0);
-            _makeupLinear = Math.Pow(10.0, _makeupDecibels / 20.0);
-            _attackCoefficient = AudioMath.OnePoleCoefficientDouble(_attackSeconds, _sampleRate);
-            _releaseCoefficient = AudioMath.OnePoleCoefficientDouble(_releaseSeconds, _sampleRate);
+            // Keep 64-bit coefficient writes on the render/prepare path so 32-bit setters never tear double fields.
+            float thresholdDecibels = _thresholdDecibels;
+            if (thresholdDecibels != _appliedThresholdDecibels)
+            {
+                _thresholdLinear = (float)Math.Pow(10.0, thresholdDecibels / 20.0);
+                _appliedThresholdDecibels = thresholdDecibels;
+            }
+
+            float makeupDecibels = _makeupDecibels;
+            if (makeupDecibels != _appliedMakeupDecibels)
+            {
+                _makeupLinear = Math.Pow(10.0, makeupDecibels / 20.0);
+                _appliedMakeupDecibels = makeupDecibels;
+            }
+
+            float attackSeconds = _attackSeconds;
+            if (attackSeconds != _appliedAttackSeconds)
+            {
+                _attackCoefficient = AudioMath.OnePoleCoefficientDouble(attackSeconds, _sampleRate);
+                _appliedAttackSeconds = attackSeconds;
+            }
+
+            float releaseSeconds = _releaseSeconds;
+            if (releaseSeconds != _appliedReleaseSeconds)
+            {
+                _releaseCoefficient = AudioMath.OnePoleCoefficientDouble(releaseSeconds, _sampleRate);
+                _appliedReleaseSeconds = releaseSeconds;
+            }
         }
     }
 }

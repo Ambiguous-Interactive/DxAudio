@@ -208,14 +208,13 @@ is slower there, wherever it keeps its state. In the IL2CPP player, double state
     - IL2CPP CPU: double state costs -2.0% to +3.2% here. The #185 probe's copy of the filter, with its ramps and
       coefficients in double, cost 3% to 7%. The decision accepts this cost. For the one-pole, holding the state in
       locals instead of fields saved far more than that in the player; the filter showed no steady gain.
-    - Agreement: with double state, the editor and the player should render the same bits for these paths. The probe
-      shows this only for twins that use addition, subtraction and multiplication with fixed coefficients. #311 must
-      measure it for the migrated `DspFilter`. If they agree, #191 can hold the editor to the player's bound for these
-      paths.
-    - Scope: the IL2CPP numbers come from one Windows x64 development player. ARM64 and ARMv7 IL2CPP players were not
+    - Agreement: with double state, the editor and the player render the same bits for these paths on x86-64. Issue
+      `#311` measured this for the migrated `DspFilter` and all six other migrated paths
+      ([dsp-double-state.md](./dsp-double-state.md)), so `#191` can hold the editor to the player's bound for them.
+    - Scope: the IL2CPP numbers come from Windows x64 development players. ARM64 and ARMv7 IL2CPP players were not
       measured, and a fused multiply-add there can change the bits (#191).
-    - A path may cost more than 7% under IL2CPP, or still differ between the editor and the player. #311 keeps such a
-      path in float, and #191 gives the editor a wider bound for it.
+    - A path costing more than 7% under IL2CPP, or still differing between the editor and the player, keeps float.
+      `#311` kept `DspPhaser` in float under this rule, and `#191` gives the editor a wider bound for it.
     - The signal benefit within one runtime stays as [measured](#recursive-filter-state): inaudible for normal
       corners and qualities.
 - Keep the other per-sample arithmetic in float: math that no recursion feeds back, such as shaping and mixing. A double
@@ -226,7 +225,7 @@ is slower there, wherever it keeps its state. In the IL2CPP player, double state
   carries the editor-player difference around the loop, so #191 must name those fixtures as not bit-exact.
 - Keep `MusicRamp` and its elapsed time in float. Its target value is exact. At 30-144 Hz a one-hour fade differs by
   at most 0.14%; the 1000 Hz case is 1.99% late. That is below a perceptual step for a fade.
-- The compressor and limiter gain state is per-sample recursive state, so #311 moves it to double. When long releases
+- The compressor and limiter gain state is per-sample recursive state, so `#311` moved it to double. When long releases
   are supported, their public time inputs move to double too. At 0.1 s and below the current float state is exact for
   any practical purpose.
 - The rate-limit clock uses a double time source and double stored times (issue

@@ -62,7 +62,6 @@ namespace WallstopStudios.DxAudio
                 if (AudioMath.IsFinite(value))
                 {
                     _frequencyHz = AudioMath.Clamp(value, MinimumFrequencyHz, MaximumFrequencyHz);
-                    RecomputeTargets();
                 }
             }
         }
@@ -82,7 +81,6 @@ namespace WallstopStudios.DxAudio
                 if (AudioMath.IsFinite(value))
                 {
                     _quality = AudioMath.Clamp(value, MinimumQuality, MaximumQuality);
-                    _targetK = 1d / _quality;
                 }
             }
         }
@@ -99,7 +97,6 @@ namespace WallstopStudios.DxAudio
                 if (AudioMath.IsFinite(value))
                 {
                     _peakDecibels = AudioMath.Clamp(value, MinimumPeakDecibels, MaximumPeakDecibels);
-                    _targetPeakGain = Math.Pow(10d, _peakDecibels / 20d);
                 }
             }
         }
@@ -108,6 +105,9 @@ namespace WallstopStudios.DxAudio
         private float _frequencyHz;
         private float _quality;
         private float _peakDecibels;
+        private float _appliedFrequencyHz;
+        private float _appliedQuality;
+        private float _appliedPeakDecibels;
         private double _targetG;
         private double _targetK;
         private double _targetPeakGain;
@@ -126,6 +126,9 @@ namespace WallstopStudios.DxAudio
             _frequencyHz = DefaultFrequencyHz;
             _quality = DefaultQuality;
             _peakDecibels = 0f;
+            _appliedFrequencyHz = float.NaN;
+            _appliedQuality = DefaultQuality;
+            _appliedPeakDecibels = 0f;
             _targetG = 0d;
             _targetK = 1d / DefaultQuality;
             _targetPeakGain = 1d;
@@ -184,6 +187,8 @@ namespace WallstopStudios.DxAudio
             {
                 return;
             }
+
+            SyncTargets();
 
             int stride = channels;
             int frames = count / stride;
@@ -312,6 +317,7 @@ namespace WallstopStudios.DxAudio
 
         public override void Reset()
         {
+            SyncTargets();
             _activeG = _targetG;
             _activeK = _targetK;
             _activePeakGain = _targetPeakGain;
@@ -333,21 +339,37 @@ namespace WallstopStudios.DxAudio
             _integratorOne = new double[channels];
             _integratorTwo = new double[channels];
             _smoothingCoefficient = AudioMath.OnePoleCoefficientDouble(SmoothingSeconds, sampleRate);
-            RecomputeTargets();
+            _appliedFrequencyHz = float.NaN;
+            _appliedQuality = float.NaN;
+            _appliedPeakDecibels = float.NaN;
             Reset();
         }
 
-        private void RecomputeTargets()
+        private void SyncTargets()
         {
-            if (_sampleRate <= 0)
+            // Keep 64-bit target writes on the render/reset path so 32-bit setters never tear double fields.
+            float frequencyHz = _frequencyHz;
+            if (frequencyHz != _appliedFrequencyHz && 0 < _sampleRate)
             {
-                // Nothing has prepared a rate yet; PrepareCore recomputes this before the first block.
-                return;
+                // A corner at or above Nyquist makes the tangent run away, so it stops at 45% of the rate.
+                double hertz = Math.Min((double)frequencyHz, 0.45d * _sampleRate);
+                _targetG = Math.Tan((Math.PI * hertz) / _sampleRate);
+                _appliedFrequencyHz = frequencyHz;
             }
 
-            // A corner at or above Nyquist makes the tangent run away, so it stops at 45% of the rate.
-            double hertz = Math.Min((double)_frequencyHz, 0.45d * _sampleRate);
-            _targetG = Math.Tan((Math.PI * hertz) / _sampleRate);
+            float quality = _quality;
+            if (quality != _appliedQuality)
+            {
+                _targetK = 1d / quality;
+                _appliedQuality = quality;
+            }
+
+            float peakDecibels = _peakDecibels;
+            if (peakDecibels != _appliedPeakDecibels)
+            {
+                _targetPeakGain = Math.Pow(10d, peakDecibels / 20d);
+                _appliedPeakDecibels = peakDecibels;
+            }
         }
     }
 }

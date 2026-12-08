@@ -61,11 +61,7 @@ namespace WallstopStudios.DxAudio
         public float SlewSeconds
         {
             get => _slewSeconds;
-            set
-            {
-                _slewSeconds = AudioMath.ClampFinite(value, MinimumSlewSeconds, MaximumSlewSeconds, 0f);
-                UpdateSlewCoefficient();
-            }
+            set => _slewSeconds = AudioMath.ClampFinite(value, MinimumSlewSeconds, MaximumSlewSeconds, 0f);
         }
 
         private float _inputValue;
@@ -74,6 +70,7 @@ namespace WallstopStudios.DxAudio
         private float _maximumValue = 1f;
         private bool _useRandomInput = true;
         private float _slewSeconds;
+        private float _appliedSlewSeconds = float.NaN;
         private float _heldValue;
         private double _outputValue;
         private double _slewCoefficient = 1d;
@@ -130,7 +127,8 @@ namespace WallstopStudios.DxAudio
             _outputValue = 0d;
             _pendingTriggerFrames = -1;
             _clockPhase = 0d;
-            UpdateSlewCoefficient();
+            _appliedSlewSeconds = float.NaN;
+            SyncSlewCoefficient();
         }
 
         public override void Process(float[] buffer, int offset, int count, int channels)
@@ -139,6 +137,8 @@ namespace WallstopStudios.DxAudio
             {
                 return;
             }
+
+            SyncSlewCoefficient();
 
             int frames = count / channels;
             double clockStep = 0f < _rateHz ? _rateHz / (double)_sampleRate : 0d;
@@ -231,15 +231,16 @@ namespace WallstopStudios.DxAudio
             _heldValue = (float)(low + ((high - low) * u));
         }
 
-        private void UpdateSlewCoefficient()
+        private void SyncSlewCoefficient()
         {
-            if (_sampleRate <= 0 || _slewSeconds <= 0f)
+            float slewSeconds = _slewSeconds;
+            if (slewSeconds == _appliedSlewSeconds)
             {
-                _slewCoefficient = 1d;
                 return;
             }
 
-            _slewCoefficient = AudioMath.OnePoleCoefficientDouble(_slewSeconds, _sampleRate);
+            _slewCoefficient = _sampleRate <= 0 || slewSeconds <= 0f ? 1d : AudioMath.OnePoleCoefficientDouble(slewSeconds, _sampleRate);
+            _appliedSlewSeconds = slewSeconds;
         }
     }
 }

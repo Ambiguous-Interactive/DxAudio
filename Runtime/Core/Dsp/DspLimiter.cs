@@ -104,7 +104,6 @@ namespace WallstopStudios.DxAudio
                 }
 
                 _releaseSeconds = Math.Max(0f, value);
-                _releaseCoefficient = AudioMath.OnePoleCoefficientDouble(_releaseSeconds, _sampleRate);
             }
         }
 
@@ -124,6 +123,7 @@ namespace WallstopStudios.DxAudio
         private float _ceiling;
         private float _lookaheadSeconds;
         private float _releaseSeconds;
+        private float _appliedReleaseSeconds;
         private float[] _delay;
         private int _delayFrames;
         private int _delayIndex;
@@ -146,6 +146,7 @@ namespace WallstopStudios.DxAudio
             _ceiling = AudioMath.DecibelsToLinear(DefaultCeilingDecibels);
             _lookaheadSeconds = 0.005f;
             _releaseSeconds = 0.05f;
+            _appliedReleaseSeconds = float.NaN;
             _delay = Array.Empty<float>();
             _ramp = Array.Empty<int>();
             _gain = 1d;
@@ -160,6 +161,8 @@ namespace WallstopStudios.DxAudio
             {
                 return;
             }
+
+            SyncReleaseCoefficient();
 
             int stride = channels;
             if (_detector != null)
@@ -333,8 +336,19 @@ namespace WallstopStudios.DxAudio
             }
 
             _delay = 0 < _delayFrames ? new float[_delayFrames * channels] : Array.Empty<float>();
-            _releaseCoefficient = AudioMath.OnePoleCoefficientDouble(_releaseSeconds, sampleRate);
+            _appliedReleaseSeconds = float.NaN;
+            SyncReleaseCoefficient();
             Reset();
+        }
+
+        private void SyncReleaseCoefficient()
+        {
+            float releaseSeconds = _releaseSeconds;
+            if (releaseSeconds != _appliedReleaseSeconds)
+            {
+                _releaseCoefficient = AudioMath.OnePoleCoefficientDouble(releaseSeconds, _sampleRate);
+                _appliedReleaseSeconds = releaseSeconds;
+            }
         }
 
         private void ProcessTruePeak(float[] buffer, int offset, int count, int stride)

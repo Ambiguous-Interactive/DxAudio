@@ -155,8 +155,8 @@ namespace WallstopStudios.DxAudio.Tests.Editor
                 {
                     ref float leftSample = ref buffer[index];
                     ref float rightSample = ref buffer[index + 1];
-                    double shapedLeft = Math.Tanh(Drive * leftSample);
-                    double shapedRight = Math.Tanh(Drive * rightSample);
+                    double shapedLeft = Math.Tanh((double)Drive * leftSample);
+                    double shapedRight = Math.Tanh((double)Drive * rightSample);
                     left += (shapedLeft - left) * tone;
                     right += (shapedRight - right) * tone;
                     leftSample = (float)left;
