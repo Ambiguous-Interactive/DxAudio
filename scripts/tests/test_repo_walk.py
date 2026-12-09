@@ -163,6 +163,15 @@ def case_git_linked_worktree_as_repo_root_applies_ignore_rules() -> None:
             found == ["Runtime/Audio.cs"],
             f"a linked worktree root must apply git ignore rules: {found}",
         )
+        all_files = _relatives(iter_files(linked, skip_ignored_files=True), linked)
+        assert_true(
+            ".git" not in all_files,
+            f"linked worktree .git metadata file must be skipped: {all_files}",
+        )
+        assert_true(
+            is_skipped_path(linked, linked / ".git"),
+            "is_skipped_path must skip a linked worktree .git file",
+        )
     finally:
         remove_temp_root(parent)
 
@@ -244,6 +253,16 @@ def case_non_git_fallback_and_ignored_outer_sandbox_skip_build_dirs() -> None:
             found == ["Runtime/Audio.cs"],
             f"sandbox inside an outer ignored directory must fall back cleanly: {found}",
         )
+
+        self_ignoring = root / ".self_cache"
+        write_fixture_file(self_ignoring, ".gitignore", "*\n")
+        write_fixture_file(self_ignoring, "Runtime/Audio.cs", "// ok\n")
+        write_fixture_file(self_ignoring, "obj/Skip.cs", "// skip\n")
+        cache_found = _relatives(iter_files(self_ignoring, suffixes=(".cs",)), self_ignoring)
+        assert_true(
+            cache_found == ["Runtime/Audio.cs"],
+            f"self-ignoring folder walked as root must fall back cleanly: {cache_found}",
+        )
     finally:
         remove_temp_root(root)
 
@@ -274,6 +293,10 @@ def case_is_skipped_path_matches_walk_rule() -> None:
         assert_true(
             not is_skipped_path(root, root / "ignored.cs", skip_ignored_files=False),
             "ignored file in non-ignored dir must stay visible when skip_ignored_files=False",
+        )
+        assert_true(
+            is_skipped_path(root, root / "Missing/Foo.cs", start=root / "Missing"),
+            "paths under a missing start directory must be skipped",
         )
     finally:
         remove_temp_root(root)

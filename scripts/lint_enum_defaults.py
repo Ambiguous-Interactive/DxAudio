@@ -172,13 +172,10 @@ def scan(paths: List[str]) -> List[Path]:
     """Return the files to check; --paths keeps the per-edit loop to the diff."""
     if paths:
         matchers = [
-            (
-                (Path(root) if Path(root).is_absolute() else REPO_ROOT / root).resolve(),
-                build_skip_matcher(
-                    REPO_ROOT,
-                    start=Path(root) if Path(root).is_absolute() else REPO_ROOT / root,
-                    skip_ignored_files=True,
-                ),
+            build_skip_matcher(
+                REPO_ROOT,
+                start=Path(root) if Path(root).is_absolute() else REPO_ROOT / root,
+                skip_ignored_files=True,
             )
             for root in SCAN_ROOTS
         ]
@@ -187,17 +184,8 @@ def scan(paths: List[str]) -> List[Path]:
             if not raw.lower().endswith(".cs"):
                 continue
             candidate = Path(raw) if Path(raw).is_absolute() else REPO_ROOT / raw
-            if not candidate.is_file():
-                continue
-            resolved = candidate.resolve()
-            for resolved_root, matcher in matchers:
-                try:
-                    resolved.relative_to(resolved_root)
-                except ValueError:
-                    continue
-                if not matcher.is_skipped(candidate):
-                    selected.append(candidate)
-                break
+            if candidate.is_file() and any(not matcher.is_skipped(candidate) for matcher in matchers):
+                selected.append(candidate)
         return selected
     files: List[Path] = []
     for root in SCAN_ROOTS:

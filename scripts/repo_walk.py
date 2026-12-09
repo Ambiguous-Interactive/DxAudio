@@ -111,19 +111,13 @@ def _run_git(
         return None
 
 
-def _is_git_ignored_path(git_root: Path, relative: str) -> bool:
-    """Return whether git's ignore rules match a repository-relative path."""
-    completed = _run_git(git_root, ["check-ignore", "--quiet", "--", relative])
-    return completed is not None and completed.returncode == 0
-
-
 def _find_git_root(root: Path) -> Path | None:
     """Return the enclosing git top-level directory when ``root`` belongs to it.
 
     A non-git sandbox placed inside an ignored folder of an outer repository
-    (for example ``.artifacts/``) must not inherit the outer repository's ignore
-    rules, so strict subdirectories that the outer repository ignores fall back
-    to non-git walking.
+    (for example ``.artifacts/`` or a self-ignoring cache folder) must not
+    inherit the outer repository's ignore rules, so strict subdirectories that
+    the outer repository ignores fall back to non-git walking.
     """
     completed = _run_git(root, ["rev-parse", "--show-toplevel"])
     if completed is None or completed.returncode != 0:
@@ -139,7 +133,8 @@ def _find_git_root(root: Path) -> Path | None:
         relative = resolved_root.relative_to(git_root).as_posix()
     except ValueError:
         return None
-    if _is_git_ignored_path(git_root, relative):
+    ignored = _git_ignored_entries(git_root, relative)
+    if ignored is not None and _is_directory_ignored(relative, ignored[0]):
         return None
     return git_root
 
@@ -278,7 +273,7 @@ class SkipMatcher:
                     and not (self.skip_dot_directories and name.startswith("."))
                     and _normalize_key(_join_relative(dir_relative, name)) not in self.ignored_dirs
                 ]
-                kept_names = sorted(names)
+                kept_names = [name for name in sorted(names) if name != GIT_METADATA_DIR]
                 if self.skip_ignored_files and self.ignored_files:
                     kept_names = [
                         name
@@ -297,20 +292,27 @@ class SkipMatcher:
                 and not (self.skip_tilde_directories and name.endswith("~"))
                 and not (self.skip_dot_directories and name.startswith("."))
             ]
-            yield Path(directory), subdirectories, sorted(names)
+            yield (
+                Path(directory),
+                subdirectories,
+                [name for name in sorted(names) if name != GIT_METADATA_DIR],
+            )
 
     def is_skipped(self, path: Path) -> bool:
         """Return whether ``path`` (file, symlink, or directory) is skipped by ``walk()``."""
+        if not self.walk_start.is_dir():
+            return True
         relative_from_start = _logical_relative_to(path, self.walk_start)
         if relative_from_start is None:
             return True
 
         is_directory = not path.is_symlink() and path.is_dir()
         parts = () if relative_from_start == Path() else relative_from_start.parts
+        if GIT_METADATA_DIR in parts:
+            return True
         checked_dir_parts = parts if is_directory else parts[:-1]
         if any(
-            part == GIT_METADATA_DIR
-            or (self.skip_tilde_directories and part.endswith("~"))
+            (self.skip_tilde_directories and part.endswith("~"))
             or (self.skip_dot_directories and part.startswith("."))
             for part in checked_dir_parts
         ):

@@ -331,33 +331,24 @@ def list_csharp_files(root: str) -> list[Path]:
     )
 
 
-def _root_matchers() -> list[tuple[Path, SkipMatcher]]:
-    matchers: list[tuple[Path, SkipMatcher]] = []
-    for root in SCAN_ROOTS:
-        absolute_root = Path(root) if Path(root).is_absolute() else REPO_ROOT / root
-        matchers.append(
-            (
-                absolute_root.resolve(),
-                build_skip_matcher(REPO_ROOT, start=absolute_root, skip_ignored_files=True),
-            )
+def _root_matchers() -> list[SkipMatcher]:
+    return [
+        build_skip_matcher(
+            REPO_ROOT,
+            start=Path(root) if Path(root).is_absolute() else REPO_ROOT / root,
+            skip_ignored_files=True,
         )
-    return matchers
+        for root in SCAN_ROOTS
+    ]
 
 
 def in_scan_roots(
     full_path: Path,
-    matchers: list[tuple[Path, SkipMatcher]] | None = None,
+    matchers: list[SkipMatcher] | None = None,
 ) -> bool:
     """Whether a path sits under one of the roots the whole-tree walk reads."""
-    resolved = full_path.resolve()
     root_matchers = _root_matchers() if matchers is None else matchers
-    for resolved_root, matcher in root_matchers:
-        try:
-            resolved.relative_to(resolved_root)
-        except ValueError:
-            continue
-        return not matcher.is_skipped(full_path)
-    return False
+    return any(not matcher.is_skipped(full_path) for matcher in root_matchers)
 
 
 def scoped_files(argv: Sequence[str]) -> list[Path] | None:

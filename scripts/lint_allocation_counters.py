@@ -51,32 +51,23 @@ COUNTER = re.compile(
 )
 
 
-def _root_matchers() -> list[tuple[Path, SkipMatcher]]:
-    matchers: list[tuple[Path, SkipMatcher]] = []
-    for root in SCAN_ROOTS:
-        absolute_root = Path(root) if Path(root).is_absolute() else REPO_ROOT / root
-        matchers.append(
-            (
-                absolute_root.resolve(),
-                build_skip_matcher(REPO_ROOT, start=absolute_root, skip_ignored_files=True),
-            )
+def _root_matchers() -> list[SkipMatcher]:
+    return [
+        build_skip_matcher(
+            REPO_ROOT,
+            start=Path(root) if Path(root).is_absolute() else REPO_ROOT / root,
+            skip_ignored_files=True,
         )
-    return matchers
+        for root in SCAN_ROOTS
+    ]
 
 
-def in_scope(path: Path, matchers: list[tuple[Path, SkipMatcher]] | None = None) -> bool:
+def in_scope(path: Path, matchers: list[SkipMatcher] | None = None) -> bool:
     """Return whether a C# file sits under a scan root, outside skipped paths."""
     if path.suffix.lower() != ".cs":
         return False
-    resolved = path.resolve()
     root_matchers = _root_matchers() if matchers is None else matchers
-    for resolved_root, matcher in root_matchers:
-        try:
-            resolved.relative_to(resolved_root)
-        except ValueError:
-            continue
-        return not matcher.is_skipped(path)
-    return False
+    return any(not matcher.is_skipped(path) for matcher in root_matchers)
 
 
 def is_owner(path: Path) -> bool:
