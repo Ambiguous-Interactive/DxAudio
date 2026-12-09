@@ -616,6 +616,102 @@ def case_ctrl_c_stops_active_steps_and_prevents_later_steps(python: str) -> None
         remove_temp_root(temp_root)
 
 
+# Ctrl+C on the gate sends SIGTERM first with grace so a supervisor step using
+# unity_helpers_source_checks.run_timed stops its nested session before exit (#257).
+def case_ctrl_c_stops_a_nested_run_timed_session(python: str) -> None:
+    if os.name == "nt":
+        return
+    scripts_source = TESTS_DIR.parent
+    checks_dir = REPO_ROOT / ".github" / "checks"
+    temp_root = new_temp_root(prefix="gate-sigint-nested-")
+    pid_path = temp_root / "grandchild.pid"
+    grandchild_path = temp_root / "grandchild.py"
+    child_path = temp_root / "child.py"
+    supervisor_path = temp_root / "supervisor.py"
+    driver_path = temp_root / "sigint-nested-driver.py"
+    write_fixture_file(
+        temp_root,
+        "grandchild.py",
+        "\n".join(
+            [
+                "import os, pathlib, sys, time",
+                "pathlib.Path(sys.argv[1]).write_text(str(os.getpid()), encoding='utf-8')",
+                "time.sleep(60)",
+            ]
+        )
+        + "\n",
+    )
+    write_fixture_file(
+        temp_root,
+        "child.py",
+        "\n".join(
+            [
+                "import subprocess, sys",
+                "subprocess.run([sys.executable, sys.argv[1], sys.argv[2]], check=False)",
+            ]
+        )
+        + "\n",
+    )
+    write_fixture_file(
+        temp_root,
+        "supervisor.py",
+        "\n".join(
+            [
+                "import sys",
+                f"sys.path.insert(0, {str(checks_dir)!r})",
+                "import unity_helpers_source_checks as sc",
+                f"sc.run_timed([sys.executable, {str(child_path)!r}, {str(grandchild_path)!r}, {str(pid_path)!r}], check=True, timeout=60.0)",
+            ]
+        )
+        + "\n",
+    )
+    driver = "\n".join(
+        [
+            "import sys",
+            f"sys.path.insert(0, {str(scripts_source)!r})",
+            "import gate",
+            f"step = gate.Step('fixture.nested', 'nested session step', (sys.executable, {str(supervisor_path)!r}), timeout_seconds=60.0)",
+            "try:",
+            "    gate.Gate((('fixture', (step,)),), None).run()",
+            "except KeyboardInterrupt:",
+            "    sys.exit(130)",
+        ]
+    )
+    write_fixture_file(temp_root, "sigint-nested-driver.py", driver + "\n")
+    process = subprocess.Popen(
+        [python, str(driver_path)],
+        stdin=subprocess.DEVNULL,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.STDOUT,
+        text=True,
+        encoding="utf-8",
+        errors="replace",
+    )
+    try:
+        deadline = time.monotonic() + 10.0
+        while not pid_path.is_file() or not pid_path.read_text(encoding="utf-8").strip():
+            if process.poll() is not None:
+                output = process.stdout.read() if process.stdout else ""
+                assert_true(False, f"the nested Ctrl+C driver exited early ({process.returncode}): {output}")
+            assert_true(time.monotonic() < deadline, "the nested Ctrl+C grandchild never started")
+            time.sleep(0.05)
+        grandchild_pid = int(pid_path.read_text(encoding="utf-8").strip())
+        started = time.monotonic()
+        process.send_signal(signal.SIGINT)
+        output, _ = process.communicate(timeout=10.0)
+        elapsed = time.monotonic() - started
+        assert_exit_code(130, f"Ctrl+C must abort the nested gate step: {output}", process.returncode)
+        assert_true(elapsed < 5.0, f"Ctrl+C took too long to stop the nested session ({elapsed:.2f}s): {output}")
+        _assert_process_terminated(grandchild_pid, "nested run_timed grandchild")
+    finally:
+        if process.poll() is None:
+            process.kill()
+            process.wait()
+        if process.stdout:
+            process.stdout.close()
+        remove_temp_root(temp_root)
+
+
 def run_gate_driver(python: str, statements: List[str]) -> Tuple[str, int]:
     """Run a driver that imports the gate module and executes the given statements.
 
@@ -1139,6 +1235,7 @@ def main() -> int:
         ("Step_StopsHungGrandchildAtItsTimeLimit", lambda: case_a_step_stops_a_hung_grandchild_at_its_time_limit(python)),
         ("Step_StopsOrphanedOrSigtermIgnoringGrandchild", lambda: case_a_step_stops_an_orphaned_or_sigterm_ignoring_grandchild(python)),
         ("Step_CtrlCStopsActiveStepsAndPreventsLaterSteps", lambda: case_ctrl_c_stops_active_steps_and_prevents_later_steps(python)),
+        ("Step_CtrlCStopsNestedRunTimedSession", lambda: case_ctrl_c_stops_a_nested_run_timed_session(python)),
         ("ScopedLaneTable_RewritesTheLintSteps", lambda: case_scoped_lane_table_rewrites_the_lint_steps(python)),
         ("ScopedLaneTable_DropsTheCSharpLaneWhenNoCSharpChanged", lambda: case_scoped_lane_table_drops_the_csharp_lane_when_no_csharp_changed(python)),
         ("ScopedLaneTable_DropsTheUnaffectedStepsAndRemapsDependencies", lambda: case_scoped_lane_table_drops_the_unaffected_steps_and_remaps_dependencies(python)),

@@ -62,13 +62,27 @@ class ActiveProcessRegistry:
         with self._lock:
             self._processes.discard(process)
 
-    def cancel(self, *, grace_seconds: float = 0.0) -> None:
+    def cancel(self, *, grace_seconds: float | None = None) -> None:
         """Mark cancelled and stop every registered process tree."""
         with self._lock:
             self._cancelled.set()
             active = list(self._processes)
-        for process in active:
-            stop_process_tree(process, grace_seconds=grace_seconds)
+        if len(active) <= 1:
+            for process in active:
+                stop_process_tree(process, grace_seconds=grace_seconds)
+            return
+        threads = [
+            threading.Thread(
+                target=stop_process_tree,
+                args=(process,),
+                kwargs={"grace_seconds": grace_seconds},
+            )
+            for process in active
+        ]
+        for thread in threads:
+            thread.start()
+        for thread in threads:
+            thread.join()
 
 
 def _decode_output(data: str | bytes | None) -> str:
