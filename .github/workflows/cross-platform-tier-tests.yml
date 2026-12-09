@@ -1,0 +1,98 @@
+name: Cross-Platform Tier Tests
+
+# Run the A10 cross-platform tier tests weekly across all six hosted OS/architecture
+# combinations (Linux, Windows, macOS x x64, ARM64) with plain .NET and no Unity license (#191).
+# Pull requests trigger this matrix only when this workflow, the .NET test harness, or the
+# cross-platform tier fixtures change; regular PRs run the suite on Linux x64 in ci.yml.
+on:
+  schedule:
+    # Weekly on Monday at 06:00 UTC (outside Unity nightly at 05:00 UTC and doc-links at 12:00 UTC).
+    - cron: "0 6 * * 1"
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - ".github/workflows/cross-platform-tier-tests.yml"
+      - ".net-tests/run_cross_platform_tiers.py"
+      - ".net-tests/DxAudio.Tests.csproj"
+      - ".net-tests/DxAudio.runsettings"
+      - ".net-tests/Directory.Build.props"
+      - ".net-tests/Directory.Build.targets"
+      - ".net-tests/global.json"
+      - ".net-tests/packages.lock.json"
+      - "Tests/Editor/Core/Dsp/CrossPlatform*.cs"
+
+permissions:
+  contents: read
+
+defaults:
+  run:
+    shell: bash
+
+concurrency:
+  group: cross-platform-tier-tests-${{ github.event_name }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  tier-tests:
+    name: Cross-platform tiers (${{ matrix.label }})
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - label: Linux x64
+            runner: ubuntu-24.04
+            os: linux
+            arch: x64
+          - label: Linux ARM64
+            runner: ubuntu-24.04-arm
+            os: linux
+            arch: arm64
+          - label: Windows x64
+            runner: windows-2025
+            os: windows
+            arch: x64
+          - label: Windows ARM64
+            runner: windows-11-arm
+            os: windows
+            arch: arm64
+          - label: macOS x64
+            runner: macos-15-intel
+            os: macos
+            arch: x64
+          - label: macOS ARM64
+            runner: macos-15
+            os: macos
+            arch: arm64
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        timeout-minutes: 2
+        with:
+          persist-credentials: false
+          fetch-depth: 1
+      - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
+        timeout-minutes: 5
+        env:
+          SEGMENT_DOWNLOAD_TIMEOUT_MINS: 1
+        with:
+          global-json-file: .net-tests/global.json
+          cache: true
+          cache-dependency-path: .net-tests/**/packages.lock.json
+      - name: Run CrossPlatformTierTests (Release and Debug)
+        timeout-minutes: 10
+        run: |
+          python_bin=""
+          for candidate in python3 python; do
+            if command -v "$candidate" >/dev/null 2>&1 && "$candidate" -c "import sys" >/dev/null 2>&1; then
+              python_bin="$candidate"
+              break
+            fi
+          done
+          if [ -z "$python_bin" ]; then
+            echo "Python 3 is required to run CrossPlatformTierTests." >&2
+            exit 1
+          fi
+          "$python_bin" .net-tests/run_cross_platform_tiers.py \
+            --expect-os "${{ matrix.os }}" \
+            --expect-arch "${{ matrix.arch }}"
