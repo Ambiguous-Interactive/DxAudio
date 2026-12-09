@@ -163,7 +163,7 @@ namespace WallstopStudios.DxAudio
                 return false;
             }
 
-            long computed = (long)Math.Round(seconds * sampleRate, MidpointRounding.AwayFromZero);
+            long computed = AudioMath.RoundToInt64(seconds * sampleRate, 0L, long.MaxValue, MidpointRounding.AwayFromZero);
             if (computed < 1L)
             {
                 frames = 0L;

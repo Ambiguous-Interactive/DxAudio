@@ -491,7 +491,7 @@ namespace WallstopStudios.DxAudio
             }
             else
             {
-                int burstFrames = Math.Max(1, (int)Math.Round((double)_excitationDurationSeconds * _sampleRate, MidpointRounding.AwayFromZero));
+                int burstFrames = AudioMath.RoundToInt((double)_excitationDurationSeconds * _sampleRate, 1, int.MaxValue, MidpointRounding.AwayFromZero);
                 _excitationTotalFrames = burstFrames;
                 _excitationLevel = velocity / Math.Sqrt(burstFrames);
             }

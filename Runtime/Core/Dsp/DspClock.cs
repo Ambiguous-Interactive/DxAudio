@@ -161,24 +161,19 @@ namespace WallstopStudios.DxAudio
 
             for (int frame = 0; frame < frames; ++frame)
             {
-                long scheduledSample = (long)Math.Round(_nextTickSample);
+                long scheduledSample = AudioMath.RoundToInt64(_nextTickSample, 0L, long.MaxValue);
                 if (scheduledSample <= _sampleCounter)
                 {
                     _currentTickStart = _sampleCounter;
                     _nextTickSample += intervalSamples;
-                    long nextStart = (long)Math.Round(_nextTickSample);
+                    long nextStart = AudioMath.RoundToInt64(_nextTickSample, 0L, long.MaxValue);
                     long span = nextStart - _currentTickStart;
                     if (span < 1L)
                     {
                         span = 1L;
                     }
 
-                    long pulseFrames = (long)Math.Round(span * (double)_pulseWidth);
-                    if (pulseFrames < 1L)
-                    {
-                        pulseFrames = 1L;
-                    }
-
+                    long pulseFrames = AudioMath.RoundToInt64(span * (double)_pulseWidth, 1L, span);
                     if (2L <= span && span <= pulseFrames)
                     {
                         pulseFrames = span - 1L;

@@ -8,7 +8,7 @@ namespace WallstopStudios.DxAudio.Tooling
     using Microsoft.CodeAnalysis.CSharp.Syntax;
     using Microsoft.CodeAnalysis.Operations;
 
-    /// <summary>Refuses unguarded float-to-integer conversions in <c>Runtime/</c> (#191).</summary>
+    /// <summary>Refuses unguarded float-to-integer conversions in <c>Runtime/</c> (rule 19, #191).</summary>
     /// <remarks>
     /// Converting a <c>float</c> or <c>double</c> NaN or out-of-range value to an integer produces different results across
     /// CoreCLR, Mono x64, Mono ARM64, and IL2CPP (#191, #299). A conversion in <c>Runtime/</c> must either convert a
@@ -18,11 +18,7 @@ namespace WallstopStudios.DxAudio.Tooling
     /// </remarks>
     internal static class FloatToIntCasts
     {
-        // A12a covers non-DSP Runtime directories; A12b widens this to all of Runtime/.
-        public static bool InScope(SyntaxTree tree)
-        {
-            return tree.FilePath.StartsWith("Runtime/", StringComparison.Ordinal) && !tree.FilePath.StartsWith("Runtime/Core/Dsp/", StringComparison.Ordinal);
-        }
+        public static readonly string[] Scope = { "Runtime" };
 
         public static void Check(SyntaxTree tree, SemanticModel model, ISet<string> findings)
         {

@@ -180,7 +180,7 @@ namespace WallstopStudios.DxAudio
 
             internal DelayLine(int start, int referenceFrames, double sampleRate, int channels, double gainExponent)
             {
-                int frames = Math.Max(1, (int)Math.Round(referenceFrames * sampleRate / ReferenceRate));
+                int frames = AudioMath.RoundToInt(referenceFrames * sampleRate / ReferenceRate, 1, int.MaxValue);
                 Start = start;
                 End = checked(start + frames * channels);
                 Gain = (float)Math.Pow(10d, frames * gainExponent);

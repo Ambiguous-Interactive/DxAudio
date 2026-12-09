@@ -248,11 +248,7 @@ namespace WallstopStudios.DxAudio
                 Two heads sit half a window apart, so an even window makes that gap a whole number of frames. The two
                 spare frames hold the write and the interpolated neighbour apart at the longest delay.
             */
-            int window = (int)Math.Round(_windowSeconds * sampleRate);
-            if (window < 2)
-            {
-                window = 2;
-            }
+            int window = AudioMath.RoundToInt(_windowSeconds * sampleRate, 2, int.MaxValue - 3);
 
             if (0 < (window & 1))
             {
@@ -277,7 +273,7 @@ namespace WallstopStudios.DxAudio
                 position += _capacityFrames;
             }
 
-            int lower = (int)position;
+            int lower = AudioMath.TruncateToInt(position, 0, _capacityFrames - 1);
             float fraction = position - lower;
             int upper = lower + 1;
             if (_capacityFrames == upper)

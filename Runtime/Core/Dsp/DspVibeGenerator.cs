@@ -196,11 +196,7 @@ namespace WallstopStudios.DxAudio
                 return false;
             }
 
-            long totalFramesLong = (long)Math.Round((double)vibe.RenderSeconds * vibe.SampleRate, MidpointRounding.AwayFromZero);
-            if (totalFramesLong < 1L)
-            {
-                totalFramesLong = 1L;
-            }
+            long totalFramesLong = AudioMath.RoundToInt64((double)vibe.RenderSeconds * vibe.SampleRate, 1L, (long)int.MaxValue + 1L, MidpointRounding.AwayFromZero);
 
             long totalSamplesLong = totalFramesLong * vibe.Channels;
             if (int.MaxValue < totalSamplesLong)
@@ -724,18 +720,7 @@ namespace WallstopStudios.DxAudio
             }
 
             double normalized = ((double)value - min) / span;
-            int bucket = (int)Math.Floor(normalized * resolution);
-            if (bucket < 0)
-            {
-                return 0;
-            }
-
-            if (resolution <= bucket)
-            {
-                return resolution - 1;
-            }
-
-            return bucket;
+            return AudioMath.FloorToInt(normalized * resolution, 0, resolution - 1);
         }
 
         private static bool TryBuildKnobPlans(DspVibeDefinition vibe, IReadOnlyList<DspKnobValue> currentValues, out KnobPlan[] plans, out string error)

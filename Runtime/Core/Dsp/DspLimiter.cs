@@ -320,7 +320,7 @@ namespace WallstopStudios.DxAudio
         {
             _sampleRate = sampleRate;
             _channels = channels;
-            _delayFrames = (int)Math.Round(_lookaheadSeconds * sampleRate);
+            _delayFrames = AudioMath.RoundToInt(_lookaheadSeconds * sampleRate, 0, int.MaxValue);
             if (TruePeak)
             {
                 _delayFrames = Math.Max(_delayFrames, MinimumTruePeakLatencySamples);
@@ -403,7 +403,7 @@ namespace WallstopStudios.DxAudio
                 }
 
                 // Truncation rounds down, so the ramp never averages above a held gain.
-                int units = (int)(held * RampUnit);
+                int units = AudioMath.TruncateToInt(held * RampUnit, 0, RampUnit);
                 rampSum += units - ramp[rampIndex];
                 ramp[rampIndex] = units;
                 if (++rampIndex == span)

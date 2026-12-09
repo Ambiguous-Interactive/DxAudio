@@ -66,6 +66,7 @@ namespace WallstopStudios.DxAudio
             float dryMix = 1f - wetMix;
             float[] history = _history;
             int silence = history.Length - channels;
+            int maxDelayFrames = (silence / channels) - 1;
             int write = _writeSample;
             bool primed = _primed;
             double centerDelay = _centerDelay;
@@ -84,8 +85,8 @@ namespace WallstopStudios.DxAudio
                 double secondDelay = centerDelay - sweep;
                 firstDelay = firstDelay < 1d ? 1d : firstDelay;
                 secondDelay = secondDelay < 1d ? 1d : secondDelay;
-                int firstFrames = (int)firstDelay;
-                int secondFrames = (int)secondDelay;
+                int firstFrames = AudioMath.TruncateToInt(firstDelay, 1, maxDelayFrames);
+                int secondFrames = AudioMath.TruncateToInt(secondDelay, 1, maxDelayFrames);
                 float firstFraction = (float)(firstDelay - firstFrames);
                 float secondFraction = (float)(secondDelay - secondFrames);
                 int first = write - firstFrames * channels;
@@ -160,7 +161,7 @@ namespace WallstopStudios.DxAudio
             double centerDelay = CenterDelaySeconds * sampleRate;
             double depth = (double)_depthSeconds * sampleRate;
             float wetMix = _mix;
-            int historyFrames = Math.Max(1, (int)Math.Ceiling(centerDelay + depth)) + 1;
+            int historyFrames = AudioMath.CeilingToInt(centerDelay + depth, 1, int.MaxValue - 2) + 1;
             // The final frame stays silent for reads before this voice's history starts.
             _history = wetMix == 0f ? Array.Empty<float>() : new float[checked((historyFrames + 1) * channels)];
             _centerDelay = centerDelay;

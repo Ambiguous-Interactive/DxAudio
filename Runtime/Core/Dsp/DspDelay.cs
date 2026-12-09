@@ -95,7 +95,7 @@ namespace WallstopStudios.DxAudio
 
         protected override void PrepareCore(int sampleRate, int maxBlockSize, int channels)
         {
-            int frames = Math.Max(1, (int)Math.Round((double)_delaySeconds * sampleRate, MidpointRounding.AwayFromZero));
+            int frames = AudioMath.RoundToInt((double)_delaySeconds * sampleRate, 1, int.MaxValue, MidpointRounding.AwayFromZero);
             _history = new float[checked(frames * channels)];
             _channels = channels;
             Reset();

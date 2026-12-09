@@ -12,7 +12,7 @@ All notable changes to this package are documented here. The format follows
 
 ### Fixed
 
-- Guard non-finite random draws in `SfxSelection` and `SfxShuffleBag` and oversized frame counts in `WebLiveAudioSink.TryFlushAfter`, preventing undefined float-to-integer casts across runtimes ([#191](https://github.com/Ambiguous-Interactive/DxAudio/issues/191)).
+- Guard non-finite random draws in `SfxSelection` and `SfxShuffleBag`, non-finite samples in `DspBitCrusher`, and oversized frame counts in `WebLiveAudioSink.TryFlushAfter`, preventing undefined float-to-integer casts across runtimes ([#191](https://github.com/Ambiguous-Interactive/DxAudio/issues/191)).
 - Give a NaN or infinite `MusicAttenuation` volume or cutoff its open value, so a bad duck no longer stores a NaN that equals silence on some runtimes and not on others ([#299](https://github.com/Ambiguous-Interactive/DxAudio/issues/299)).
 
 ## [0.6.0] - 2026-12-06
