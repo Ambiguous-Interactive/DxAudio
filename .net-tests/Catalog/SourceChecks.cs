@@ -31,6 +31,7 @@ namespace WallstopStudios.DxAudio.Tooling
         public static int CeilToInt(float f) => 0;
         public static int RoundToInt(float f) => 0;
         public static float Clamp(float value, float min, float max) => value;
+        public static int Clamp(int value, int min, int max) => value;
         public static float Clamp01(float value) => value;
         public static float Max(float a, float b) => a;
         public static int Max(int a, int b) => a;

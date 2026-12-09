@@ -13,7 +13,8 @@ namespace WallstopStudios.DxAudio.Tooling
     /// Converting a <c>float</c> or <c>double</c> NaN or out-of-range value to an integer produces different results across
     /// CoreCLR, Mono x64, Mono ARM64, and IL2CPP (#191, #299). A conversion in <c>Runtime/</c> must either convert a
     /// compile-time finite in-range constant, pass through <c>AudioMath.ClampFinite</c> with in-range bounds, use a shared
-    /// bounded <c>AudioMath</c> helper, or be dominated by a local NaN-rejecting range guard on the same variable.
+    /// bounded <c>AudioMath</c> helper, or be dominated by a local NaN-rejecting range guard on the same local, parameter,
+    /// or <c>readonly</c> field.
     /// </remarks>
     internal static class FloatToIntCasts
     {
@@ -57,17 +58,26 @@ namespace WallstopStudios.DxAudio.Tooling
         private static void CheckCast(CastExpressionSyntax cast, SemanticModel model, ISet<string> findings)
         {
             ITypeSymbol targetType = model.GetTypeInfo(cast).Type;
+            ITypeSymbol sourceType = model.GetTypeInfo(cast.Expression).Type;
             if (!TryGetTargetRange(targetType, out TargetRange range))
             {
+                if (UnwrapNullable(targetType) is { TypeKind: TypeKind.Error } unresolvedTarget && IsFloatingPoint(sourceType))
+                {
+                    string targetDetail = unresolvedTarget.Name is not "" ? $"unresolved type '{unresolvedTarget.ToDisplayString()}'" : "an unresolved type";
+                    findings.Add(
+                        $"{SourceChecks.Location(cast)}: [float-to-int] '{cast}' casts {sourceType.ToDisplayString(SymbolDisplayFormat.MinimallyQualifiedFormat)} to {targetDetail}, "
+                            + "so the check cannot prove it is not an unguarded float-to-integer conversion (#191)."
+                    );
+                }
+
                 return;
             }
 
-            ITypeSymbol sourceType = model.GetTypeInfo(cast.Expression).Type;
             if (!IsFloatingPoint(sourceType))
             {
-                if (sourceType is { TypeKind: TypeKind.Error })
+                if (UnwrapNullable(sourceType) is { TypeKind: TypeKind.Error } unresolvedSource)
                 {
-                    string typeDetail = sourceType.Name is not "" ? $"casts unresolved type '{sourceType.ToDisplayString()}'" : "casts an unresolved expression";
+                    string typeDetail = unresolvedSource.Name is not "" ? $"casts unresolved type '{unresolvedSource.ToDisplayString()}'" : "casts an unresolved expression";
                     findings.Add(
                         $"{SourceChecks.Location(cast)}: [float-to-int] '{cast}' {typeDetail} to {targetType.ToDisplayString(SymbolDisplayFormat.MinimallyQualifiedFormat)}, "
                             + "so the check cannot prove it is not an unguarded float-to-integer conversion (#191)."
@@ -111,7 +121,7 @@ namespace WallstopStudios.DxAudio.Tooling
             }
 
             ITypeSymbol argType = model.GetTypeInfo(invocation.ArgumentList.Arguments[0].Expression).Type;
-            if (IsFloatingPoint(argType) || argType is null or { TypeKind: TypeKind.Error })
+            if (IsFloatingPoint(argType) || UnwrapNullable(argType) is null or { TypeKind: TypeKind.Error })
             {
                 findings.Add(
                     $"{SourceChecks.Location(invocation)}: [float-to-int] '{candidates[0].ContainingType.Name}.{candidates[0].Name}' has an unresolved or floating-point argument, "
@@ -122,12 +132,11 @@ namespace WallstopStudios.DxAudio.Tooling
 
         private static void CheckResolvedInvocation(InvocationExpressionSyntax invocation, IMethodSymbol method, SemanticModel model, ISet<string> findings)
         {
-            if (invocation.ArgumentList.Arguments.Count != 1)
+            if (!TryGetBoundArgument(invocation, method, 0, model, out ExpressionSyntax argument))
             {
                 return;
             }
 
-            ExpressionSyntax argument = invocation.ArgumentList.Arguments[0].Expression;
             ITypeSymbol argumentType = model.GetTypeInfo(argument).Type;
             if (IsMathfToInt(method, out RoundingKind mathfRounding) && TryGetTargetRange(method.ReturnType, out TargetRange mathfRange))
             {
@@ -185,12 +194,12 @@ namespace WallstopStudios.DxAudio.Tooling
             }
 
             ISymbol targetSymbol = TrackedSymbol(inner, model);
-            if (targetSymbol == null)
+            if (targetSymbol == null || IsAliasedOrCapturedMutably(conversionNode, targetSymbol, model))
             {
                 return false;
             }
 
-            ITypeSymbol trackedType = model.GetTypeInfo(inner).Type ?? sourceType;
+            ITypeSymbol trackedType = UnwrapNullable(model.GetTypeInfo(inner).Type ?? sourceType);
             GuardFacts facts = CollectGuardFacts(conversionNode, targetSymbol, model);
             return facts.ProvesInRange(range, rounding, trackedType?.SpecialType == SpecialType.System_Single);
         }
@@ -199,23 +208,55 @@ namespace WallstopStudios.DxAudio.Tooling
         {
             if (
                 expression is not InvocationExpressionSyntax call
-                || call.ArgumentList.Arguments.Count != 4
                 || model.GetSymbolInfo(call).Symbol is not IMethodSymbol { Name: "ClampFinite" } method
                 || !IsAudioMath(method.ContainingType)
+                || method.Parameters.Length != 4
+                || !TryGetBoundArgument(call, method, 1, model, out ExpressionSyntax minArg)
+                || !TryGetBoundArgument(call, method, 2, model, out ExpressionSyntax maxArg)
+                || !TryGetBoundArgument(call, method, 3, model, out ExpressionSyntax fallbackArg)
             )
             {
                 return false;
             }
 
-            return TryGetBoundInterval(call.ArgumentList.Arguments[1].Expression, true, model, out double minLow, out double minHigh)
-                && TryGetBoundInterval(call.ArgumentList.Arguments[2].Expression, true, model, out double maxLow, out double maxHigh)
-                && TryGetBoundInterval(call.ArgumentList.Arguments[3].Expression, true, model, out double fallbackLow, out double fallbackHigh)
+            return TryGetBoundInterval(minArg, true, model, out double minLow, out double minHigh)
+                && TryGetBoundInterval(maxArg, true, model, out double maxLow, out double maxHigh)
+                && TryGetBoundInterval(fallbackArg, true, model, out double fallbackLow, out double fallbackHigh)
                 && ValueFits(minLow, range, rounding)
                 && ValueFits(minHigh, range, rounding)
                 && ValueFits(maxLow, range, rounding)
                 && ValueFits(maxHigh, range, rounding)
                 && ValueFits(fallbackLow, range, rounding)
                 && ValueFits(fallbackHigh, range, rounding);
+        }
+
+        private static bool IsAliasedOrCapturedMutably(SyntaxNode conversionNode, ISymbol targetSymbol, SemanticModel model)
+        {
+            if (targetSymbol is IFieldSymbol)
+            {
+                return false;
+            }
+
+            SyntaxNode scope = conversionNode.Ancestors().FirstOrDefault(ancestor => ancestor is MemberDeclarationSyntax);
+            if (scope == null)
+            {
+                return false;
+            }
+
+            foreach (SyntaxNode node in scope.DescendantNodes())
+            {
+                if (node is RefExpressionSyntax refExpression && SameSymbol(refExpression.Expression, targetSymbol, model))
+                {
+                    return true;
+                }
+
+                if (node is AnonymousFunctionExpressionSyntax or LocalFunctionStatementSyntax && !node.Span.Contains(conversionNode.Span) && MayModify(node, targetSymbol, model))
+                {
+                    return true;
+                }
+            }
+
+            return false;
         }
 
         private static GuardFacts CollectGuardFacts(SyntaxNode conversionNode, ISymbol targetSymbol, SemanticModel model)
@@ -225,12 +266,7 @@ namespace WallstopStudios.DxAudio.Tooling
             while (current != null && current is not MemberDeclarationSyntax && current is not AnonymousFunctionExpressionSyntax && current is not LocalFunctionStatementSyntax)
             {
                 SyntaxNode parent = current.Parent;
-                if (parent == null)
-                {
-                    break;
-                }
-
-                if (parent is LabeledStatementSyntax)
+                if (parent == null || parent is LabeledStatementSyntax)
                 {
                     break;
                 }
@@ -274,6 +310,8 @@ namespace WallstopStudios.DxAudio.Tooling
 
                         ExtractFacts(conditional.Condition, false, targetSymbol, model, facts);
                         break;
+                    case ExpressionSyntax when MayModifySiblingBefore(parent, current, targetSymbol, model):
+                        return facts;
                     case IfStatementSyntax ifStatement when ifStatement.Statement == current:
                         if (MayModify(ifStatement.Condition, targetSymbol, model))
                         {
@@ -290,8 +328,23 @@ namespace WallstopStudios.DxAudio.Tooling
 
                         ExtractFacts(parentIf.Condition, false, targetSymbol, model, facts);
                         break;
+                    case CatchClauseSyntax when parent.Parent is TryStatementSyntax tryForCatch && MayModify(tryForCatch.Block, targetSymbol, model):
+                        return facts;
+                    case FinallyClauseSyntax
+                        when parent.Parent is TryStatementSyntax tryForFinally
+                            && (MayModify(tryForFinally.Block, targetSymbol, model) || tryForFinally.Catches.Any(clause => MayModify(clause, targetSymbol, model))):
+                        return facts;
+                    case SwitchSectionSyntax section when current is StatementSyntax sectionStatement:
+                        if (CollectPrecedingStatementFacts(section.Statements, sectionStatement, targetSymbol, model, facts))
+                        {
+                            return facts;
+                        }
+
+                        break;
+                    case SwitchStatementSyntax switchStatement when MayModify(switchStatement, targetSymbol, model):
+                        return facts;
                     case BlockSyntax block when current is StatementSyntax statement:
-                        if (CollectPrecedingStatementFacts(block, statement, targetSymbol, model, facts))
+                        if (CollectPrecedingStatementFacts(block.Statements, statement, targetSymbol, model, facts))
                         {
                             return facts;
                         }
@@ -305,18 +358,24 @@ namespace WallstopStudios.DxAudio.Tooling
             return facts;
         }
 
-        private static bool CollectPrecedingStatementFacts(BlockSyntax block, StatementSyntax currentStatement, ISymbol targetSymbol, SemanticModel model, GuardFacts facts)
+        private static bool CollectPrecedingStatementFacts(
+            SyntaxList<StatementSyntax> statements,
+            StatementSyntax currentStatement,
+            ISymbol targetSymbol,
+            SemanticModel model,
+            GuardFacts facts
+        )
         {
             if (currentStatement is LabeledStatementSyntax)
             {
                 return true;
             }
 
-            int index = block.Statements.IndexOf(currentStatement);
+            int index = statements.IndexOf(currentStatement);
             for (int cursor = index - 1; 0 <= cursor; --cursor)
             {
-                StatementSyntax prior = block.Statements[cursor];
-                if (prior is LabeledStatementSyntax || MayModify(prior, targetSymbol, model))
+                StatementSyntax prior = statements[cursor];
+                if (HasLabel(prior) || MayModify(prior, targetSymbol, model))
                 {
                     return true;
                 }
@@ -324,6 +383,29 @@ namespace WallstopStudios.DxAudio.Tooling
                 if (prior is IfStatementSyntax ifStatement && AlwaysExits(ifStatement.Statement) && (ifStatement.Else == null || AlwaysExits(ifStatement.Else.Statement)))
                 {
                     ExtractFacts(ifStatement.Condition, false, targetSymbol, model, facts);
+                }
+            }
+
+            return false;
+        }
+
+        private static bool HasLabel(SyntaxNode node)
+        {
+            return node.DescendantNodesAndSelf().OfType<LabeledStatementSyntax>().Any();
+        }
+
+        private static bool MayModifySiblingBefore(SyntaxNode parent, SyntaxNode current, ISymbol targetSymbol, SemanticModel model)
+        {
+            foreach (SyntaxNode child in parent.ChildNodes())
+            {
+                if (child == current)
+                {
+                    break;
+                }
+
+                if (MayModify(child, targetSymbol, model))
+                {
+                    return true;
                 }
             }
 
@@ -343,12 +425,12 @@ namespace WallstopStudios.DxAudio.Tooling
 
         private static bool MayModify(SyntaxNode node, ISymbol targetSymbol, SemanticModel model)
         {
-            bool isMutableField = targetSymbol is IFieldSymbol { IsReadOnly: false };
             foreach (SyntaxNode descendant in node.DescendantNodesAndSelf())
             {
                 switch (descendant)
                 {
-                    case AssignmentExpressionSyntax assignment when SameSymbol(assignment.Left, targetSymbol, model):
+                    case AssignmentExpressionSyntax assignment
+                        when assignment.Left.DescendantNodesAndSelf().OfType<ExpressionSyntax>().Any(target => SameSymbol(target, targetSymbol, model)):
                     case PrefixUnaryExpressionSyntax prefix
                         when (prefix.IsKind(SyntaxKind.PreIncrementExpression) || prefix.IsKind(SyntaxKind.PreDecrementExpression))
                             && SameSymbol(prefix.Operand, targetSymbol, model):
@@ -359,18 +441,10 @@ namespace WallstopStudios.DxAudio.Tooling
                         when (argument.RefKindKeyword.IsKind(SyntaxKind.RefKeyword) || argument.RefKindKeyword.IsKind(SyntaxKind.OutKeyword))
                             && SameSymbol(argument.Expression, targetSymbol, model):
                         return true;
-                    case InvocationExpressionSyntax invocation when isMutableField && !IsPureMathCall(invocation, model):
-                        return true;
                 }
             }
 
             return false;
-        }
-
-        private static bool IsPureMathCall(InvocationExpressionSyntax invocation, SemanticModel model)
-        {
-            return model.GetSymbolInfo(invocation).Symbol is IMethodSymbol method
-                && (IsSystemMath(method.ContainingType) || IsAudioMath(method.ContainingType) || IsFiniteCheck(method) || IsNaNCheck(method));
         }
 
         private static void ExtractFacts(ExpressionSyntax condition, bool expected, ISymbol targetSymbol, SemanticModel model, GuardFacts facts)
@@ -404,9 +478,9 @@ namespace WallstopStudios.DxAudio.Tooling
 
             if (
                 expression is InvocationExpressionSyntax call
-                && call.ArgumentList.Arguments.Count == 1
-                && SameSymbol(call.ArgumentList.Arguments[0].Expression, targetSymbol, model)
                 && model.GetSymbolInfo(call).Symbol is IMethodSymbol method
+                && TryGetBoundArgument(call, method, 0, model, out ExpressionSyntax arg)
+                && SameSymbol(arg, targetSymbol, model)
                 && ((expected && IsFiniteCheck(method)) || (!expected && IsNaNCheck(method)))
             )
             {
@@ -445,7 +519,7 @@ namespace WallstopStudios.DxAudio.Tooling
 
             if (expected)
             {
-                // A true IEEE 754 ordered comparison always proves the operand is not NaN.
+                // A true IEEE 754 ordered comparison always proves the operand is not NaN (and not null for Nullable<T>).
                 if (isLess)
                 {
                     facts.AddUpper(boundMax, isStrict, provesNotNaN: true);
@@ -468,8 +542,8 @@ namespace WallstopStudios.DxAudio.Tooling
 
         private static bool IsFloatComparison(BinaryExpressionSyntax binary, SemanticModel model)
         {
-            ITypeSymbol leftType = model.GetTypeInfo(binary.Left).ConvertedType ?? model.GetTypeInfo(binary.Left).Type;
-            ITypeSymbol rightType = model.GetTypeInfo(binary.Right).ConvertedType ?? model.GetTypeInfo(binary.Right).Type;
+            ITypeSymbol leftType = UnwrapNullable(model.GetTypeInfo(binary.Left).ConvertedType ?? model.GetTypeInfo(binary.Left).Type);
+            ITypeSymbol rightType = UnwrapNullable(model.GetTypeInfo(binary.Right).ConvertedType ?? model.GetTypeInfo(binary.Right).Type);
             return leftType?.SpecialType == SpecialType.System_Single && rightType?.SpecialType == SpecialType.System_Single;
         }
 
@@ -487,7 +561,12 @@ namespace WallstopStudios.DxAudio.Tooling
             }
 
             ITypeSymbol type = model.GetTypeInfo(Unwrap(expression)).Type;
-            if (type != null && type.SpecialType is not (SpecialType.System_IntPtr or SpecialType.System_UIntPtr) && TryGetTargetRange(type, out TargetRange range))
+            if (
+                type != null
+                && type.OriginalDefinition.SpecialType != SpecialType.System_Nullable_T
+                && type.SpecialType is not (SpecialType.System_IntPtr or SpecialType.System_UIntPtr)
+                && TryGetTargetRange(type, out TargetRange range)
+            )
             {
                 double typeMax = range.ExclusiveMax <= 4294967296d ? range.ExclusiveMax - 1d : range.ExclusiveMax;
                 minimum = evaluatedInFloat ? (double)(float)range.InclusiveMin : range.InclusiveMin;
@@ -502,6 +581,7 @@ namespace WallstopStudios.DxAudio.Tooling
 
         private static bool TryGetTargetRange(ITypeSymbol type, out TargetRange range)
         {
+            type = UnwrapNullable(type);
             if (type is INamedTypeSymbol { TypeKind: TypeKind.Enum, EnumUnderlyingType: not null } enumType)
             {
                 type = enumType.EnumUnderlyingType;
@@ -572,43 +652,134 @@ namespace WallstopStudios.DxAudio.Tooling
                 return true;
             }
 
-            double predecessor = sourceIsFloat ? BitDecrementFloat(upper.Value) : Math.BitDecrement(upper.Value);
+            double predecessor = sourceIsFloat ? LargestFloatStrictlyBelow(upper.Value) : Math.BitDecrement(upper.Value);
             return ValueFits(predecessor, range, rounding);
         }
 
-        private static double BitDecrementFloat(double value)
+        private static double LargestFloatStrictlyBelow(double value)
         {
             float narrowed = (float)value;
-            return float.IsInfinity(narrowed) ? float.MaxValue : MathF.BitDecrement(narrowed);
+            if (float.IsPositiveInfinity(narrowed))
+            {
+                return float.MaxValue;
+            }
+
+            // When narrowing rounded down, narrowed itself is strictly below value and reachable by a float variable.
+            return (double)narrowed < value ? (double)narrowed : MathF.BitDecrement(narrowed);
         }
 
         private static bool TryUnwrapMathRounding(ExpressionSyntax expression, SemanticModel model, out ExpressionSyntax argument, out RoundingKind rounding)
         {
             if (
                 expression is InvocationExpressionSyntax call
-                && 1 <= call.ArgumentList.Arguments.Count
                 && model.GetSymbolInfo(call).Symbol is IMethodSymbol method
                 && IsSystemMath(method.ContainingType)
+                && TryGetBoundArgument(call, method, 0, model, out ExpressionSyntax valueArgument)
             )
             {
-                RoundingKind kind = method.Name switch
+                switch (method.Name)
                 {
-                    "Round" => RoundingKind.Round,
-                    "Floor" => RoundingKind.Floor,
-                    "Ceiling" => RoundingKind.Ceiling,
-                    "Truncate" => RoundingKind.Truncate,
-                    _ => default,
-                };
-                if (kind != default)
-                {
-                    argument = call.ArgumentList.Arguments[0].Expression;
-                    rounding = kind;
-                    return true;
+                    case "Floor" when method.Parameters.Length == 1:
+                        argument = valueArgument;
+                        rounding = RoundingKind.Floor;
+                        return true;
+                    case "Ceiling" when method.Parameters.Length == 1:
+                        argument = valueArgument;
+                        rounding = RoundingKind.Ceiling;
+                        return true;
+                    case "Truncate" when method.Parameters.Length == 1:
+                        argument = valueArgument;
+                        rounding = RoundingKind.Truncate;
+                        return true;
+                    case "Round" when method.Parameters.Length == 1:
+                        argument = valueArgument;
+                        rounding = RoundingKind.Round;
+                        return true;
+                    case "Round"
+                        when method.Parameters.Length == 2
+                            && method.Parameters[1].Type.Name == nameof(MidpointRounding)
+                            && TryGetBoundArgument(call, method, 1, model, out ExpressionSyntax modeArgument)
+                            && TryGetMidpointRoundingKind(modeArgument, model, out RoundingKind modeKind):
+                        argument = valueArgument;
+                        rounding = modeKind;
+                        return true;
                 }
             }
 
             argument = null;
             rounding = default;
+            return false;
+        }
+
+        private static bool TryGetMidpointRoundingKind(ExpressionSyntax modeArgument, SemanticModel model, out RoundingKind rounding)
+        {
+            Optional<object> constant = model.GetConstantValue(modeArgument);
+            if (!constant.HasValue || constant.Value is not int modeValue)
+            {
+                rounding = default;
+                return false;
+            }
+
+            rounding = (MidpointRounding)modeValue switch
+            {
+                MidpointRounding.ToEven => RoundingKind.Round,
+                MidpointRounding.AwayFromZero => RoundingKind.Round,
+                MidpointRounding.ToZero => RoundingKind.Truncate,
+                MidpointRounding.ToNegativeInfinity => RoundingKind.Floor,
+                MidpointRounding.ToPositiveInfinity => RoundingKind.Ceiling,
+                _ => default,
+            };
+            return rounding != default;
+        }
+
+        private static bool TryGetBoundArgument(InvocationExpressionSyntax call, IMethodSymbol method, int parameterOrdinal, SemanticModel model, out ExpressionSyntax expression)
+        {
+            if (parameterOrdinal < 0 || method.Parameters.Length <= parameterOrdinal)
+            {
+                expression = null;
+                return false;
+            }
+
+            if (model.GetOperation(call) is IInvocationOperation operation)
+            {
+                foreach (IArgumentOperation argument in operation.Arguments)
+                {
+                    if (argument.Parameter?.Ordinal == parameterOrdinal && argument.Syntax is ArgumentSyntax syntax)
+                    {
+                        expression = syntax.Expression;
+                        return true;
+                    }
+                }
+            }
+
+            string parameterName = method.Parameters[parameterOrdinal].Name;
+            SeparatedSyntaxList<ArgumentSyntax> arguments = call.ArgumentList.Arguments;
+            for (int index = 0; index < arguments.Count; ++index)
+            {
+                ArgumentSyntax argument = arguments[index];
+                if (argument.NameColon != null && argument.NameColon.Name.Identifier.ValueText == parameterName)
+                {
+                    expression = argument.Expression;
+                    return true;
+                }
+            }
+
+            if (parameterOrdinal < arguments.Count && arguments[parameterOrdinal].NameColon == null)
+            {
+                for (int prior = 0; prior < parameterOrdinal; ++prior)
+                {
+                    if (arguments[prior].NameColon != null)
+                    {
+                        expression = null;
+                        return false;
+                    }
+                }
+
+                expression = arguments[parameterOrdinal].Expression;
+                return true;
+            }
+
+            expression = null;
             return false;
         }
 
@@ -649,7 +820,7 @@ namespace WallstopStudios.DxAudio.Tooling
             }
 
             ISymbol symbol = model.GetSymbolInfo(unwrapped).Symbol;
-            return symbol is ILocalSymbol or IParameterSymbol or IFieldSymbol ? symbol : null;
+            return symbol is ILocalSymbol or IParameterSymbol or IFieldSymbol { IsReadOnly: true } ? symbol : null;
         }
 
         private static bool SameSymbol(ExpressionSyntax expression, ISymbol targetSymbol, SemanticModel model)
@@ -668,9 +839,15 @@ namespace WallstopStudios.DxAudio.Tooling
             return expression;
         }
 
+        private static ITypeSymbol UnwrapNullable(ITypeSymbol type)
+        {
+            return type is INamedTypeSymbol { OriginalDefinition: { SpecialType: SpecialType.System_Nullable_T } } nullable ? nullable.TypeArguments[0] : type;
+        }
+
         private static bool IsFloatingPoint(ITypeSymbol type)
         {
-            return type != null && (type.SpecialType == SpecialType.System_Single || type.SpecialType == SpecialType.System_Double);
+            ITypeSymbol underlying = UnwrapNullable(type);
+            return underlying != null && (underlying.SpecialType == SpecialType.System_Single || underlying.SpecialType == SpecialType.System_Double);
         }
 
         private static bool IsSystemMath(INamedTypeSymbol type)

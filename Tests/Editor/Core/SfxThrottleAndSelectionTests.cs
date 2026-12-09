@@ -268,13 +268,16 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             Assert.That(second, Is.EqualTo(expectedSecond));
         }
 
-        [TestCase(float.NaN, 0, TestName = "Shuffle bag maps NaN draw to index 0")]
-        [TestCase(float.NegativeInfinity, 0, TestName = "Shuffle bag clamps negative infinity draw to index 0")]
-        [TestCase(float.PositiveInfinity, 3, TestName = "Shuffle bag clamps positive infinity draw to last index")]
-        public void ShuffleBagHandlesNonFiniteDrawsDeterministically(float unitRandom, int expectedFirst)
+        [TestCase(float.NaN, 0, 3, TestName = "Shuffle bag maps NaN draw to index 0 and avoids previous on refill")]
+        [TestCase(float.NegativeInfinity, 0, 3, TestName = "Shuffle bag clamps negative infinity draw to index 0 and avoids previous on refill")]
+        [TestCase(float.PositiveInfinity, 3, 2, TestName = "Shuffle bag clamps positive infinity draw to last index and avoids previous on refill")]
+        public void ShuffleBagHandlesNonFiniteDrawsDeterministically(float unitRandom, int expectedFirst, int expectedAfterPreviousZero)
         {
-            SfxShuffleBag bag = new();
-            Assert.That(bag.Next(4, 0, -1, unitRandom), Is.EqualTo(expectedFirst));
+            SfxShuffleBag firstBag = new();
+            Assert.That(firstBag.Next(4, 0, -1, unitRandom), Is.EqualTo(expectedFirst));
+
+            SfxShuffleBag refillBag = new();
+            Assert.That(refillBag.Next(4, 0, 0, unitRandom), Is.EqualTo(expectedAfterPreviousZero));
         }
     }
 }

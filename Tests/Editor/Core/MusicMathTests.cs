@@ -236,9 +236,15 @@ namespace WallstopStudios.DxAudio.Tests.Editor
         [Test]
         public void FloorAndCeilingToIntHandleEdges()
         {
+            Assert.That(AudioMath.TruncateToInt(double.NaN, 1, 10), Is.EqualTo(1));
+            Assert.That(AudioMath.TruncateToInt(-5.9d, -5, 5), Is.EqualTo(-5));
+            Assert.That(AudioMath.TruncateToInt(3d, 10, 1), Is.EqualTo(10));
+            Assert.That(AudioMath.TruncateToInt(20d, 10, 1), Is.EqualTo(1));
+            Assert.That(AudioMath.TruncateToInt64(double.NaN, 2L, 10L), Is.EqualTo(2L));
             Assert.That(AudioMath.FloorToInt(double.NaN, 1, 10), Is.EqualTo(1));
             Assert.That(AudioMath.FloorToInt(double.NaN, 1, 10, 5), Is.EqualTo(5));
             Assert.That(AudioMath.FloorToInt(-0.1d, -10, 10), Is.EqualTo(-1));
+            Assert.That(AudioMath.FloorToInt(-2147483648.1d, int.MinValue, int.MaxValue), Is.EqualTo(int.MinValue));
             Assert.That(AudioMath.FloorToInt(3e9d, int.MinValue, int.MaxValue), Is.EqualTo(int.MaxValue));
 
             Assert.That(AudioMath.CeilingToInt(double.NaN, 1, 10), Is.EqualTo(1));

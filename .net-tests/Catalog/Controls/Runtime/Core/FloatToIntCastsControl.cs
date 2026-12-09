@@ -154,6 +154,125 @@ namespace WallstopStudios.DxAudio.Controls
             return total;
         }
 
+        internal int ReviewCounterexamples(float sample, float? nullableFloat, double wide, bool flag)
+        {
+            // Finding 1: lifted nullable casts must be checked.
+            int nullableTarget = ((int?)sample).Value; // flagged: float-to-int
+            int nullableSource = (int)nullableFloat; // flagged: float-to-int
+            int? nullableBoth = (int?)nullableFloat; // flagged: float-to-int
+
+            // Finding 2: named arguments must bind by parameter name.
+            int namedRound = (int)Math.Round(digits: 2, value: wide); // flagged: float-to-int
+            int namedClamp = (int)AudioMath.ClampFinite(minimum: 1e30f, maximum: 10f, fallback: 0f, value: 5f); // flagged: float-to-int
+
+            // Finding 3: double-to-float round-down at strict upper bound.
+            byte roundedUpByte = 0;
+            if (0f <= sample && sample < 255.500001d)
+            {
+                roundedUpByte = (byte)Math.Round(sample); // flagged: float-to-int
+            }
+
+            short ceiledShort = 0;
+            if (0f <= sample && sample < 32767.005d)
+            {
+                ceiledShort = (short)Math.Ceiling(sample); // flagged: float-to-int
+            }
+
+            // Finding 4: directed MidpointRounding modes.
+            int roundToPosInf = 0;
+            if (0d <= wide && wide <= 2147483647.1d)
+            {
+                roundToPosInf = (int)Math.Round(wide, MidpointRounding.ToPositiveInfinity); // flagged: float-to-int
+            }
+
+            sbyte roundToNegInf = (sbyte)Math.Round(-128.1d, MidpointRounding.ToNegativeInfinity); // flagged: float-to-int
+
+            // Finding 5: floating-point cast to unresolved target type (e.g. unstubbed Unity enum).
+            UnknownUnityEnum unresolvedEnum = (UnknownUnityEnum)sample; // flagged: float-to-int
+
+            // Finding 6: switch section, try/finally, same-statement mutation, and nested label bypass.
+            int cf = 0;
+            if (0d <= wide && wide <= 100d)
+            {
+                switch (flag)
+                {
+                    case true:
+                        wide = double.NaN;
+                        cf += (int)wide; // flagged: float-to-int
+                        break;
+                }
+            }
+
+            if (0d <= wide && wide <= 100d)
+            {
+                try
+                {
+                    wide = double.NaN;
+                }
+                finally
+                {
+                    cf += (int)wide; // flagged: float-to-int
+                }
+            }
+
+            if (0d <= wide && wide <= 100d)
+            {
+                cf += (double.IsNaN(wide = double.NaN) ? 0 : 0) + (int)wide; // flagged: float-to-int
+            }
+
+            if (flag)
+            {
+                goto NestedBypass;
+            }
+
+            if (!(0d <= wide && wide <= 100d))
+            {
+                return cf;
+            }
+
+            {
+                NestedBypass:
+                cf += 1;
+            }
+
+            cf += (int)wide; // flagged: float-to-int
+
+            // Finding 7: tuple deconstruction, ref alias, and captured-variable mutation.
+            if (0d <= wide && wide <= 100d)
+            {
+                (wide, _) = (double.NaN, 0);
+                cf += (int)wide; // flagged: float-to-int
+            }
+
+            double aliased = wide;
+            if (0d <= aliased && aliased <= 100d)
+            {
+                ref double handle = ref aliased;
+                handle = double.NaN;
+                cf += (int)aliased; // flagged: float-to-int
+            }
+
+            double captured = wide;
+            Action clobber = () => captured = double.NaN;
+            if (0d <= captured && captured <= 100d)
+            {
+                clobber();
+                cf += (int)captured; // flagged: float-to-int
+            }
+
+            return nullableTarget
+                + nullableSource
+                + (nullableBoth ?? 0)
+                + namedRound
+                + namedClamp
+                + roundedUpByte
+                + ceiledShort
+                + roundToPosInf
+                + roundToNegInf
+                + cf
+                + (unresolvedEnum == null ? 0 : 1);
+        }
+
         internal int AllowedForms(float value, double wide, int minimum, int maximum)
         {
             int fromConst = (int)ConstantInRange;
