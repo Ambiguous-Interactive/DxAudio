@@ -2,6 +2,7 @@ namespace WallstopStudios.DxAudio.Controls
 {
     using System;
     using System.Collections.Generic;
+    using System.Globalization;
     using System.Linq;
     using UnityEngine;
 
@@ -445,6 +446,18 @@ namespace WallstopStudios.DxAudio.Controls
             return sum;
         }
 
+        internal int ReviewRound4AndConvertObjectCounterexamples(float sample, object boxed, DayOfWeek day)
+        {
+            int a = Convert.ToInt32((object)sample); // flagged: float-to-int
+            int b = Convert.ToInt32((object)float.NaN, CultureInfo.InvariantCulture); // flagged: float-to-int
+            int c = Convert.ToInt32(boxed); // flagged: float-to-int
+            int d = Convert.ToInt32(sample, CultureInfo.InvariantCulture); // flagged: float-to-int
+            Func<object, int> boxedConvert = Convert.ToInt32; // flagged: float-to-int
+            int allowedEnum = Convert.ToInt32(day, CultureInfo.InvariantCulture);
+            int allowedNull = Convert.ToInt32((object)null);
+            return a + b + c + d + boxedConvert(null) + allowedEnum + allowedNull;
+        }
+
         internal int AllowedForms(float value, double wide, int minimum, int maximum)
         {
             int fromConst = (int)ConstantInRange;
@@ -548,6 +561,46 @@ namespace WallstopStudios.DxAudio.Controls
 
                 return 0;
             }
+        }
+
+        private readonly struct ReadonlyStructWithReadonlyField
+        {
+            private readonly double _value;
+
+            internal ReadonlyStructWithReadonlyField(double value)
+            {
+                _value = value;
+            }
+
+            internal int ReadAfterAliasedWrite(ref ReadonlyStructWithReadonlyField other)
+            {
+                if (0d <= _value && _value <= 100d)
+                {
+                    other = new ReadonlyStructWithReadonlyField(double.NaN);
+                    return (int)_value; // flagged: float-to-int
+                }
+
+                return 0;
+            }
+        }
+
+        private sealed class InitAccessorReadonlyField
+        {
+            internal double Value
+            {
+                init
+                {
+                    _value = value;
+                    ref double alias = ref _value;
+                    if (0d <= _value && _value <= 100d)
+                    {
+                        alias = double.NaN;
+                        _ = (int)_value; // flagged: float-to-int
+                    }
+                }
+            }
+
+            private readonly double _value;
         }
     }
 }

@@ -204,6 +204,37 @@ namespace WallstopStudios.DxAudio.Tooling
                         + $"to {method.ReturnType.ToDisplayString(SymbolDisplayFormat.MinimallyQualifiedFormat)} without a local NaN and range guard. "
                         + "Use a bounded AudioMath helper or guard NaN and bounds locally (#191)."
                 );
+                return;
+            }
+
+            if (IsConvertObjectToInt(method, out TargetRange objectRange))
+            {
+                ExpressionSyntax underlying = UnwrapObjectBox(argument, model);
+                ITypeSymbol underlyingType = model.GetTypeInfo(underlying).Type;
+                if (IsFloatingPoint(underlyingType))
+                {
+                    if (!IsGuardedConversion(invocation, underlying, underlyingType, objectRange, RoundingKind.Round, model))
+                    {
+                        findings.Add(
+                            $"{SourceChecks.Location(invocation)}: [float-to-int] 'Convert.{method.Name}' converts boxed {underlyingType.ToDisplayString(SymbolDisplayFormat.MinimallyQualifiedFormat)} "
+                                + $"to {method.ReturnType.ToDisplayString(SymbolDisplayFormat.MinimallyQualifiedFormat)} without a local NaN and range guard. "
+                                + "Use a bounded AudioMath helper or guard NaN and bounds locally (#191)."
+                        );
+                    }
+
+                    return;
+                }
+
+                if (
+                    (underlyingType is null or { TypeKind: TypeKind.Error } or { SpecialType: SpecialType.System_Object })
+                    && !(model.GetConstantValue(underlying) is { HasValue: true, Value: null })
+                )
+                {
+                    findings.Add(
+                        $"{SourceChecks.Location(invocation)}: [float-to-int] 'Convert.{method.Name}' converts an object or unresolved value to "
+                            + $"{method.ReturnType.ToDisplayString(SymbolDisplayFormat.MinimallyQualifiedFormat)}, so the check cannot prove it is not an unguarded float-to-integer conversion (#191)."
+                    );
+                }
             }
         }
 
@@ -285,7 +316,7 @@ namespace WallstopStudios.DxAudio.Tooling
                     return false;
                 }
 
-                return field.IsStatic || field.ContainingType.TypeKind != TypeKind.Struct || field.ContainingType.IsReadOnly;
+                return field.IsStatic || field.ContainingType.TypeKind != TypeKind.Struct;
             }
 
             SyntaxNode scope = conversionNode.Ancestors().FirstOrDefault(ancestor => ancestor is MemberDeclarationSyntax);
@@ -1011,12 +1042,36 @@ namespace WallstopStudios.DxAudio.Tooling
             return false;
         }
 
-        private static bool IsConvertFloatToInt(IMethodSymbol method, out TargetRange range)
+        private static ExpressionSyntax UnwrapObjectBox(ExpressionSyntax expression, SemanticModel model)
+        {
+            while (true)
+            {
+                expression = Unwrap(expression);
+                if (expression is CastExpressionSyntax cast && model.GetTypeInfo(cast).Type?.SpecialType == SpecialType.System_Object)
+                {
+                    expression = cast.Expression;
+                    continue;
+                }
+
+                if (
+                    expression is BinaryExpressionSyntax binary
+                    && binary.IsKind(SyntaxKind.AsExpression)
+                    && model.GetTypeInfo(binary).Type?.SpecialType == SpecialType.System_Object
+                )
+                {
+                    expression = binary.Left;
+                    continue;
+                }
+
+                return expression;
+            }
+        }
+
+        private static bool IsConvertToIntMethod(IMethodSymbol method, out TargetRange range)
         {
             if (
                 method.ContainingType is { Name: "Convert", ContainingNamespace: { Name: "System", ContainingNamespace: { IsGlobalNamespace: true } } }
-                && method.Parameters.Length == 1
-                && IsFloatingPoint(method.Parameters[0].Type)
+                && (method.Parameters.Length == 1 || (method.Parameters.Length == 2 && method.Parameters[1].Type.Name == nameof(IFormatProvider)))
                 && TryGetTargetRange(method.ReturnType, out range)
             )
             {
@@ -1027,9 +1082,19 @@ namespace WallstopStudios.DxAudio.Tooling
             return false;
         }
 
+        private static bool IsConvertFloatToInt(IMethodSymbol method, out TargetRange range)
+        {
+            return IsConvertToIntMethod(method, out range) && IsFloatingPoint(method.Parameters[0].Type);
+        }
+
+        private static bool IsConvertObjectToInt(IMethodSymbol method, out TargetRange range)
+        {
+            return IsConvertToIntMethod(method, out range) && method.Parameters[0].Type.SpecialType == SpecialType.System_Object;
+        }
+
         private static bool IsBannedConversionMethod(IMethodSymbol method)
         {
-            return IsMathfToInt(method, out _) || IsConvertFloatToInt(method, out _);
+            return IsMathfToInt(method, out _) || IsConvertFloatToInt(method, out _) || IsConvertObjectToInt(method, out _);
         }
 
         private enum RoundingKind
