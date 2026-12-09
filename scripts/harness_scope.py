@@ -140,6 +140,20 @@ SUBJECTS_BY_PATH: Dict[str, Tuple[str, ...]] = {
     "scripts/fast_check.py": ("test_fast_check.py",),
     "scripts/process_tree.py": ("test_fast_check.py", "test_gate.py"),
     "scripts/process_tree.py.meta": ("test_fast_check.py", "test_gate.py"),
+    "scripts/repo_walk.py": (
+        "test_repo_walk.py",
+        "test_assembly_warnings.py",
+        "test_playmode_sources.py",
+        "test_allocation_counters.py",
+        "test_csharp_null_assertions.py",
+        "test_csharp_source_policy.py",
+        "test_csharp_usings.py",
+        "test_atomic_state.py",
+        "test_enum_defaults.py",
+        "test_file_lengths.py",
+    ),
+    "scripts/repo_walk.py.meta": ("test_repo_walk.py",),
+    "scripts/tests/test_repo_walk.py.meta": ("test_repo_walk.py",),
     # The uv environment preflight gates every npm uv script, so its subject
     # also covers the package.json preflight contract pinned in that suite.
     "scripts/uv_environment.py": ("test_uv_environment.py",),

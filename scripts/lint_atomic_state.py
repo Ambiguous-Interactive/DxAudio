@@ -47,6 +47,10 @@ from typing import TYPE_CHECKING
 if TYPE_CHECKING:
     from collections.abc import Sequence
 
+sys.dont_write_bytecode = True
+
+from repo_walk import SkipMatcher, build_skip_matcher, iter_files  # noqa: E402 - set bytecode policy before local import.
+
 REPO_ROOT = Path(__file__).resolve().parent.parent
 
 SCAN_ROOTS = (
@@ -319,22 +323,32 @@ def display_for(full_path: Path) -> str:
 def list_csharp_files(root: str) -> list[Path]:
     """Walk one scan root and return its C# files in path order."""
     absolute_root = Path(root) if Path(root).is_absolute() else REPO_ROOT / root
-    if not absolute_root.exists():
-        return []
-    return sorted((path for path in absolute_root.rglob("*.cs") if path.is_file()), key=str)
+    return iter_files(
+        REPO_ROOT,
+        start=absolute_root,
+        suffixes=(".cs",),
+        skip_ignored_files=True,
+    )
 
 
-def in_scan_roots(full_path: Path) -> bool:
+def _root_matchers() -> list[SkipMatcher]:
+    return [
+        build_skip_matcher(
+            REPO_ROOT,
+            start=Path(root) if Path(root).is_absolute() else REPO_ROOT / root,
+            skip_ignored_files=True,
+        )
+        for root in SCAN_ROOTS
+    ]
+
+
+def in_scan_roots(
+    full_path: Path,
+    matchers: list[SkipMatcher] | None = None,
+) -> bool:
     """Whether a path sits under one of the roots the whole-tree walk reads."""
-    resolved = full_path.resolve()
-    for root in SCAN_ROOTS:
-        absolute_root = Path(root) if Path(root).is_absolute() else REPO_ROOT / root
-        try:
-            resolved.relative_to(absolute_root.resolve())
-        except ValueError:
-            continue
-        return True
-    return False
+    root_matchers = _root_matchers() if matchers is None else matchers
+    return any(not matcher.is_skipped(full_path) for matcher in root_matchers)
 
 
 def scoped_files(argv: Sequence[str]) -> list[Path] | None:
@@ -349,6 +363,7 @@ def scoped_files(argv: Sequence[str]) -> list[Path] | None:
     if not names:
         print("[atomic-state] --paths needs at least one file.", file=sys.stderr)
         raise SystemExit(2)
+    matchers = _root_matchers()
     files: list[Path] = []
     for name in names:
         full_path = Path(name) if Path(name).is_absolute() else REPO_ROOT / name
@@ -357,7 +372,7 @@ def scoped_files(argv: Sequence[str]) -> list[Path] | None:
                 f"[atomic-state] --paths entry is not a readable C# file: {name}", file=sys.stderr
             )
             raise SystemExit(2)
-        if in_scan_roots(full_path):
+        if in_scan_roots(full_path, matchers):
             files.append(full_path)
     return sorted(files, key=str)
 

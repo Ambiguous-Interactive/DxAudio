@@ -28,9 +28,10 @@ from typing import List, Optional, Sequence, Tuple
 
 sys.dont_write_bytecode = True
 
+from repo_walk import iter_files
+
 REPO_ROOT = Path(__file__).resolve().parent.parent
 PLAYMODE_ROOT = Path("Tests") / "PlayMode"
-SKIPPED_DIRECTORY_NAMES = frozenset(("bin", "obj", "__pycache__"))
 # An identifier that mutates the asset database, or a file write that lands in it.
 FORBIDDEN_IDENTIFIERS = (
     "AssetDatabase",
@@ -55,15 +56,13 @@ def display_path(path: Path, repo_root: Path) -> str:
 def playmode_sources(repo_root: Path) -> List[Path]:
     """Return every C# source under the PlayMode test tree, sorted."""
     root = repo_root / PLAYMODE_ROOT
-    if not root.is_dir():
-        return []
-    sources: List[Path] = []
-    for directory, subdirectories, names in os.walk(root):
-        subdirectories[:] = sorted(name for name in subdirectories if name not in SKIPPED_DIRECTORY_NAMES)
-        for name in names:
-            if name.endswith(".cs"):
-                sources.append(Path(directory) / name)
-    return sorted(sources, key=str)
+    return iter_files(
+        repo_root,
+        start=root,
+        suffixes=(".cs",),
+        skip_tilde_directories=True,
+        skip_ignored_files=True,
+    )
 
 
 def find_violations(repo_root: Path) -> Tuple[List[str], int]:

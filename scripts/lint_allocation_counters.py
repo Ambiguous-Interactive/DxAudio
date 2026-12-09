@@ -32,6 +32,10 @@ import re
 import sys
 from pathlib import Path
 
+sys.dont_write_bytecode = True
+
+from repo_walk import SkipMatcher, build_skip_matcher, iter_files  # noqa: E402 - set bytecode policy before local import.
+
 REPO_ROOT = Path(__file__).resolve().parent.parent
 
 SCAN_ROOTS = (
@@ -42,22 +46,28 @@ SCAN_ROOTS = (
 
 OWNER = "Tests/Editor/Core/AllocationCounter.cs"
 OWNER_PATH = Path(os.environ.get("ALLOCATION_COUNTER_OWNER") or REPO_ROOT / OWNER).resolve()
-BUILD_OUTPUT = frozenset(("bin", "obj"))
 COUNTER = re.compile(
     r'\bGetAllocatedBytesForCurrentThread\b|\bGetTotalAllocatedBytes\b|"GC\.Alloc"'
 )
 
 
-def in_scope(path: Path) -> bool:
-    """Return whether a C# file sits under a scan root, outside build output."""
-    resolved = path.resolve()
-    for root in SCAN_ROOTS:
-        try:
-            relative = resolved.relative_to((REPO_ROOT / root).resolve())
-        except ValueError:
-            continue
-        return path.suffix == ".cs" and not BUILD_OUTPUT.intersection(relative.parts[:-1])
-    return False
+def _root_matchers() -> list[SkipMatcher]:
+    return [
+        build_skip_matcher(
+            REPO_ROOT,
+            start=Path(root) if Path(root).is_absolute() else REPO_ROOT / root,
+            skip_ignored_files=True,
+        )
+        for root in SCAN_ROOTS
+    ]
+
+
+def in_scope(path: Path, matchers: list[SkipMatcher] | None = None) -> bool:
+    """Return whether a C# file sits under a scan root, outside skipped paths."""
+    if path.suffix.lower() != ".cs":
+        return False
+    root_matchers = _root_matchers() if matchers is None else matchers
+    return any(not matcher.is_skipped(path) for matcher in root_matchers)
 
 
 def is_owner(path: Path) -> bool:
@@ -85,11 +95,20 @@ def check(path: Path) -> list[str]:
 def scan(paths: list[str]) -> list[Path]:
     """Return the files to check; --paths keeps the per-edit loop to the diff."""
     if paths:
+        matchers = _root_matchers()
         named = (Path(path) if Path(path).is_absolute() else REPO_ROOT / path for path in paths)
-        return [path for path in named if path.is_file() and in_scope(path)]
+        return [path for path in named if path.is_file() and in_scope(path, matchers)]
     files: list[Path] = []
     for root in SCAN_ROOTS:
-        files.extend(path for path in sorted((REPO_ROOT / root).rglob("*.cs")) if in_scope(path))
+        absolute_root = Path(root) if Path(root).is_absolute() else REPO_ROOT / root
+        files.extend(
+            iter_files(
+                REPO_ROOT,
+                start=absolute_root,
+                suffixes=(".cs",),
+                skip_ignored_files=True,
+            )
+        )
     return files
 
 

@@ -62,7 +62,7 @@ follow_imports = "silent"
 [tool.pyright]
 pythonVersion = "3.11"
 typeCheckingMode = "strict"
-extraPaths = ["../../.github/scripts", "../unity", "../tests"]
+extraPaths = ["../../.github/scripts", "..", "../unity", "../tests"]
 # List every new Python source here. Keep the legacy inventory explicit while migrating it.
 include = [
     "../../.github/scripts/auto_release.py",
@@ -86,7 +86,9 @@ include = [
     "../tests/test_atomic_state.py",
     "../lint_allocation_counters.py",
     "../process_tree.py",
+    "../repo_walk.py",
     "../tests/test_allocation_counters.py",
+    "../tests/test_repo_walk.py",
     "../tests/test_webgl_drive.py",
     "../unity/unity_validation.py",
     "../unity/webgl_drive.py",

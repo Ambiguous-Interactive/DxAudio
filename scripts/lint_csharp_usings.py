@@ -41,6 +41,10 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import List, Optional
 
+sys.dont_write_bytecode = True
+
+from repo_walk import SkipMatcher, build_skip_matcher, iter_files
+
 REPO_ROOT = Path(__file__).resolve().parent.parent
 
 # Overridable so the self-test can point the scan at a fixture tree. Nothing in CI sets it.
@@ -140,20 +144,16 @@ def display_for(full_path: Path) -> str:
 
 def list_csharp_files(root: str) -> List[ScannedFile]:
     """Walk one scan root and return its C# files in display order."""
-    files: List[ScannedFile] = []
     absolute_root = Path(root) if os.path.isabs(root) else REPO_ROOT / root
-    if not absolute_root.exists():
-        return files
-    stack = [absolute_root]
-    while stack:
-        current = stack.pop()
-        for entry in sorted(current.iterdir()):
-            full_path = current / entry.name
-            if entry.is_dir():
-                stack.append(full_path)
-                continue
-            if entry.is_file() and entry.name.endswith(".cs"):
-                files.append(ScannedFile(full_path=full_path, display=display_for(full_path)))
+    files = [
+        ScannedFile(full_path=full_path, display=display_for(full_path))
+        for full_path in iter_files(
+            REPO_ROOT,
+            start=absolute_root,
+            suffixes=(".cs",),
+            skip_ignored_files=True,
+        )
+    ]
     return sorted(files, key=lambda file: str(file.display))
 
 
@@ -193,6 +193,17 @@ def scoped_files(argv: List[str]) -> Optional[List[ScannedFile]]:
     if not names:
         print("[csharp-usings] --paths needs at least one file.", file=sys.stderr)
         raise SystemExit(2)
+    matchers = [
+        (
+            display_for(Path(root) if os.path.isabs(root) else REPO_ROOT / root),
+            build_skip_matcher(
+                REPO_ROOT,
+                start=Path(root) if os.path.isabs(root) else REPO_ROOT / root,
+                skip_ignored_files=True,
+            ),
+        )
+        for root in SCAN_ROOTS
+    ]
     files: List[ScannedFile] = []
     for name in names:
         full_path = Path(name) if os.path.isabs(name) else REPO_ROOT / name
@@ -200,7 +211,12 @@ def scoped_files(argv: List[str]) -> Optional[List[ScannedFile]]:
             print(f"[csharp-usings] --paths entry is not a readable C# file: {name}", file=sys.stderr)
             raise SystemExit(2)
         display = display_for(full_path)
-        if not in_scan_roots(display):
+        matcher: Optional[SkipMatcher] = None
+        for root_display, candidate in matchers:
+            if display == root_display or display.startswith(root_display + "/"):
+                matcher = candidate
+                break
+        if matcher is None or matcher.is_skipped(full_path):
             continue
         if any(display.startswith(prefix) for prefix in EXCLUDED_PREFIXES):
             continue

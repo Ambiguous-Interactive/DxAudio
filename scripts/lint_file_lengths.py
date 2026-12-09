@@ -25,6 +25,7 @@ from typing import List, Optional, Sequence
 # fail safe on, and turn every subsequent run into the full suite.
 sys.dont_write_bytecode = True
 
+from repo_walk import build_skip_matcher, walk_directories
 from llm_config import (
     MAX_FILE_LINES,
     MAX_PLANNING_DOC_LINES,
@@ -60,6 +61,12 @@ def _collect_targets(repo_root: Path, llm_path: Path, paths: Sequence[str]) -> O
     """
     targets: List[Path] = []
     if paths:
+        matcher = build_skip_matcher(
+            repo_root,
+            start=llm_path,
+            skip_dot_directories=True,
+            skip_ignored_files=True,
+        )
         for relative_path in paths:
             full_path = Path(os.path.abspath(os.path.join(str(repo_root), relative_path)))
             if not _is_under_llm_directory(full_path, llm_path):
@@ -71,17 +78,23 @@ def _collect_targets(repo_root: Path, llm_path: Path, paths: Sequence[str]) -> O
             if not full_path.name.lower().endswith(".md"):
                 print(f"[file-length] ERROR: path '{relative_path}' is not a markdown file")
                 return None
+            if matcher.is_skipped(full_path):
+                continue
             targets.append(full_path)
         return targets
 
     if not llm_path.exists():
         print("[file-length] no .llm directory found; checking planning docs only")
         return targets
-    for directory, subdirectories, files in os.walk(llm_path):
-        subdirectories[:] = [name for name in subdirectories if not name.startswith(".")]
+    for directory, _, files in walk_directories(
+        repo_root,
+        start=llm_path,
+        skip_dot_directories=True,
+        skip_ignored_files=True,
+    ):
         for name in files:
             if name.endswith(".md") and not name.startswith("."):
-                targets.append(Path(directory) / name)
+                targets.append(directory / name)
     return targets
 
 

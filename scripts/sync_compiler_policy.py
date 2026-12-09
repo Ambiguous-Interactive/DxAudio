@@ -26,6 +26,8 @@ from typing import List, Optional, Sequence, Tuple
 
 sys.dont_write_bytecode = True
 
+from repo_walk import walk_directories
+
 REPO_ROOT = Path(__file__).resolve().parent.parent
 
 # A response file may carry one switch: the maximum warning level. The ruleset
@@ -46,11 +48,6 @@ GENERATED_POLICY: Tuple[Tuple[str, str], ...] = (
     (POLICY_RULESET_FILE, POLICY_RULESET_CONTENT),
 )
 
-# Tool caches and build output hold no assembly, and Unity ignores a folder
-# whose name ends in ``~``.
-SKIPPED_DIRECTORY_NAMES = frozenset((".git", ".artifacts", ".venv", "bin", "obj", "node_modules", "__pycache__"))
-
-
 def display_path(path: Path, repo_root: Path) -> str:
     """Show a path as a repository-relative, forward-slash path."""
     return str(path)[len(str(repo_root)) :].replace(os.sep, "/").lstrip("/")
@@ -59,21 +56,23 @@ def display_path(path: Path, repo_root: Path) -> str:
 def assembly_directories(repo_root: Path) -> List[Path]:
     """Return every directory that holds an assembly definition, sorted."""
     directories: List[Path] = []
-    for directory, subdirectories, names in os.walk(repo_root):
-        subdirectories[:] = sorted(
-            name for name in subdirectories if name not in SKIPPED_DIRECTORY_NAMES and not name.endswith("~")
-        )
+    for directory, _, names in walk_directories(
+        repo_root,
+        skip_tilde_directories=True,
+        skip_ignored_files=True,
+    ):
         for name in names:
             if name.lower().endswith(".asmdef"):
-                directories.append(Path(directory))
+                directories.append(directory)
                 break
     return sorted(directories, key=str)
 
 
-def stale_policy(repo_root: Path) -> List[str]:
+def stale_policy(repo_root: Path, directories: Optional[Sequence[Path]] = None) -> List[str]:
     """Return one message per generated file that is missing or differs."""
     problems: List[str] = []
-    for directory in assembly_directories(repo_root):
+    target_directories = assembly_directories(repo_root) if directories is None else directories
+    for directory in target_directories:
         for name, content in GENERATED_POLICY:
             path = directory / name
             try:
@@ -89,10 +88,11 @@ def stale_policy(repo_root: Path) -> List[str]:
     return problems
 
 
-def write_policy(repo_root: Path) -> List[Path]:
+def write_policy(repo_root: Path, directories: Optional[Sequence[Path]] = None) -> List[Path]:
     """Write the policy into every assembly directory and return the changed files."""
     changed: List[Path] = []
-    for directory in assembly_directories(repo_root):
+    target_directories = assembly_directories(repo_root) if directories is None else directories
+    for directory in target_directories:
         for name, content in GENERATED_POLICY:
             path = directory / name
             try:
@@ -134,14 +134,14 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         return 1
 
     if options.check:
-        problems = stale_policy(repo_root)
+        problems = stale_policy(repo_root, directories=assemblies)
         for problem in problems:
             print(f"[compiler-policy] error: {problem}")
         if problems:
             print(f"[compiler-policy] failed: {len(problems)} generated policy file(s) are missing or weakened")
             return 1
     else:
-        changed = write_policy(repo_root)
+        changed = write_policy(repo_root, directories=assemblies)
         if options.verbose:
             print(f"[compiler-policy] wrote {len(changed)} file(s) across {len(assemblies)} assembly folder(s)")
 
