@@ -143,22 +143,17 @@ namespace WallstopStudios.DxAudio
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         internal static int TruncateToInt(double value, int minimum, int maximum, int fallback)
         {
-            if (double.IsNaN(value))
+            if (minimum <= value && value <= maximum)
             {
-                return fallback;
+                return (int)value;
             }
 
-            if (value <= minimum)
+            if (value < minimum)
             {
                 return minimum;
             }
 
-            if (maximum <= value)
-            {
-                return maximum;
-            }
-
-            return (int)value;
+            return maximum < value ? maximum : fallback;
         }
 
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
@@ -206,28 +201,23 @@ namespace WallstopStudios.DxAudio
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         internal static long TruncateToInt64(double value, long minimum, long maximum, long fallback)
         {
-            if (double.IsNaN(value))
+            if (MinimumInt64AsDouble <= value && value < ExclusiveMaximumInt64AsDouble)
             {
-                return fallback;
+                long converted = (long)value;
+                if (converted < minimum)
+                {
+                    return minimum;
+                }
+
+                return maximum < converted ? maximum : converted;
             }
 
-            if (value <= MinimumInt64AsDouble)
-            {
-                return minimum;
-            }
-
-            if (ExclusiveMaximumInt64AsDouble <= value)
-            {
-                return maximum;
-            }
-
-            long converted = (long)value;
-            if (converted < minimum)
+            if (value < MinimumInt64AsDouble)
             {
                 return minimum;
             }
 
-            return maximum < converted ? maximum : converted;
+            return ExclusiveMaximumInt64AsDouble <= value ? maximum : fallback;
         }
 
         [MethodImpl(MethodImplOptions.AggressiveInlining)]

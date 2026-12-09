@@ -187,13 +187,9 @@ namespace WallstopStudios.DxAudio
         private static double SmoothPeriodicNoise(ulong seed, int octave, double phase01, int period)
         {
             double scaled = phase01 * period;
-            int k0 = (int)Math.Floor(scaled);
+            int k0 = AudioMath.FloorToInt(scaled, 0, period);
             double frac = scaled - k0;
             k0 %= period;
-            if (k0 < 0)
-            {
-                k0 += period;
-            }
 
             int k1 = k0 + 1;
             if (period <= k1)

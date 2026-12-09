@@ -277,7 +277,7 @@ namespace WallstopStudios.DxAudio
             }
 
             _amplitudeDecay = Math.Exp(LogThousandth / (_decaySeconds * _sampleRate));
-            _attackFrames = Math.Max(1, (int)Math.Round(0.0005d * _sampleRate));
+            _attackFrames = AudioMath.RoundToInt(0.0005d * _sampleRate, 1, int.MaxValue);
             double scale = 0.85d + (0.35d * _tone);
             for (int osc = 0; osc < OscillatorCount; ++osc)
             {

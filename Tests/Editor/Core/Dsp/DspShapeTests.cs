@@ -181,6 +181,19 @@ namespace WallstopStudios.DxAudio.Tests.Editor
         }
 
         [Test]
+        public void TheBitCrusherQuantizesNonFiniteSamplesToValidSteps()
+        {
+            DspBitCrusher crusher = new() { Bits = 4, RateReduction = 1 };
+            float[] source = { float.NaN, float.NegativeInfinity, float.PositiveInfinity };
+
+            float[] output = Render(crusher, source, 3);
+
+            Assert.That(output[0], Is.EqualTo(-1f), "NaN falls back to the lowest step");
+            Assert.That(output[1], Is.EqualTo(-1f), "negative infinity clamps to the lowest step");
+            Assert.That(output[2], Is.EqualTo(1f), "positive infinity clamps to the highest step");
+        }
+
+        [Test]
         public void TheDistortionRampsADriveChange()
         {
             DspDistortion distortion = new() { Drive = 1f, ToneHz = DspDistortion.OpenToneHz };

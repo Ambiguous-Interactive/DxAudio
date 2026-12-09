@@ -365,7 +365,7 @@ namespace WallstopStudios.DxAudio
         {
             _sampleRate = sampleRate;
             _channels = channels;
-            int requiredLength = (int)Math.Ceiling(sampleRate / (double)MinimumFrequencyHz) + 16;
+            int requiredLength = AudioMath.CeilingToInt(sampleRate / (double)MinimumFrequencyHz, 1, int.MaxValue - 16) + 16;
             if (_delayLine.Length < requiredLength)
             {
                 _delayLine = new double[requiredLength];
@@ -401,7 +401,7 @@ namespace WallstopStudios.DxAudio
             _silentFrames = 0;
             _excitationLevel = velocity;
             _excitationIndex = 0;
-            _excitationTotalFrames = Math.Max(1, (int)Math.Round(_excitationDurationSeconds * _sampleRate));
+            _excitationTotalFrames = AudioMath.RoundToInt(_excitationDurationSeconds * _sampleRate, 1, int.MaxValue);
             UpdateExcitationFilter(velocity);
         }
 
@@ -472,15 +472,7 @@ namespace WallstopStudios.DxAudio
             }
 
             int maxIntegerDelay = Math.Max(1, _delayLine.Length - 2);
-            int integerDelay = (int)Math.Floor(remainingDelay - MinimumAllpassFraction);
-            if (integerDelay < 1)
-            {
-                integerDelay = 1;
-            }
-            else if (maxIntegerDelay < integerDelay)
-            {
-                integerDelay = maxIntegerDelay;
-            }
+            int integerDelay = AudioMath.FloorToInt(remainingDelay - MinimumAllpassFraction, 1, maxIntegerDelay);
 
             double fraction = remainingDelay - integerDelay;
             if (fraction < MinimumAllpassFraction)

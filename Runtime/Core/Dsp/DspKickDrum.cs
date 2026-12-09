@@ -336,7 +336,7 @@ namespace WallstopStudios.DxAudio
             _amplitudeEnvelope = _strikeAccent;
             _clickLevel = (double)_click * _strikeAccent * 0.6d;
             _clickIndex = 0;
-            _clickTotalFrames = 0d < _clickLevel ? Math.Max(1, (int)Math.Round(ClickDurationSeconds * _sampleRate)) : 0;
+            _clickTotalFrames = 0d < _clickLevel ? AudioMath.RoundToInt(ClickDurationSeconds * _sampleRate, 1, int.MaxValue) : 0;
             _clickHpPrevInput = 0d;
             _clickHpState = 0d;
             _rng.Reset(Seed);

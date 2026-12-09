@@ -14,6 +14,7 @@ namespace WallstopStudios.DxAudio
 
         private const double CenterDelaySeconds = 0.015;
         private const double FullTurn = 2d * Math.PI;
+        private const double MaximumDelayFrames = 50_000_000d;
 
         public override string DisplayName => "Chorus";
 
@@ -82,12 +83,31 @@ namespace WallstopStudios.DxAudio
                 double sweep = depth * sine;
                 double firstDelay = centerDelay + sweep;
                 double secondDelay = centerDelay - sweep;
-                firstDelay = firstDelay < 1d ? 1d : firstDelay;
-                secondDelay = secondDelay < 1d ? 1d : secondDelay;
-                int firstFrames = (int)firstDelay;
-                int secondFrames = (int)secondDelay;
-                float firstFraction = (float)(firstDelay - firstFrames);
-                float secondFraction = (float)(secondDelay - secondFrames);
+                int firstFrames;
+                float firstFraction;
+                if (1d <= firstDelay && firstDelay <= MaximumDelayFrames)
+                {
+                    firstFrames = (int)firstDelay;
+                    firstFraction = (float)(firstDelay - firstFrames);
+                }
+                else
+                {
+                    firstFrames = 1;
+                    firstFraction = 0f;
+                }
+
+                int secondFrames;
+                float secondFraction;
+                if (1d <= secondDelay && secondDelay <= MaximumDelayFrames)
+                {
+                    secondFrames = (int)secondDelay;
+                    secondFraction = (float)(secondDelay - secondFrames);
+                }
+                else
+                {
+                    secondFrames = 1;
+                    secondFraction = 0f;
+                }
                 int first = write - firstFrames * channels;
                 int firstOlder = first - channels;
                 int second = write - secondFrames * channels;
@@ -160,7 +180,7 @@ namespace WallstopStudios.DxAudio
             double centerDelay = CenterDelaySeconds * sampleRate;
             double depth = (double)_depthSeconds * sampleRate;
             float wetMix = _mix;
-            int historyFrames = Math.Max(1, (int)Math.Ceiling(centerDelay + depth)) + 1;
+            int historyFrames = AudioMath.CeilingToInt(centerDelay + depth, 1, int.MaxValue - 2) + 1;
             // The final frame stays silent for reads before this voice's history starts.
             _history = wetMix == 0f ? Array.Empty<float>() : new float[checked((historyFrames + 1) * channels)];
             _centerDelay = centerDelay;

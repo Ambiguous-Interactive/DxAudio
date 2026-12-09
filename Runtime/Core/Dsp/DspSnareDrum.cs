@@ -296,7 +296,7 @@ namespace WallstopStudios.DxAudio
             double bodySeconds = Math.Max(0.025d, _decaySeconds * 0.42d);
             _bodyDecay = Math.Exp(LogThousandth / (bodySeconds * _sampleRate));
             _noiseDecay = Math.Exp(LogThousandth / (_decaySeconds * _sampleRate));
-            _attackFrames = Math.Max(1, (int)Math.Round(0.0005d * _sampleRate));
+            _attackFrames = AudioMath.RoundToInt(0.0005d * _sampleRate, 1, int.MaxValue);
 
             double centerHz = 1_200d + (_tone * 3_300d);
             double nyquistCap = _sampleRate * 0.42d;

@@ -553,15 +553,7 @@ namespace WallstopStudios.DxAudio
                 for (int index = 0; index < sampleCount; ++index)
                 {
                     float sample = SanitizeSample(source[sourceOffset + index]);
-                    int quantized = (int)Math.Round(sample * Pcm16Scale, MidpointRounding.AwayFromZero);
-                    if (quantized < short.MinValue)
-                    {
-                        quantized = short.MinValue;
-                    }
-                    else if (short.MaxValue < quantized)
-                    {
-                        quantized = short.MaxValue;
-                    }
+                    int quantized = AudioMath.RoundToInt(sample * Pcm16Scale, short.MinValue, short.MaxValue, 0, MidpointRounding.AwayFromZero);
 
                     destination[byteOffset] = (byte)(quantized & 0xFF);
                     destination[byteOffset + 1] = (byte)((quantized >> 8) & 0xFF);
@@ -573,15 +565,7 @@ namespace WallstopStudios.DxAudio
                 for (int index = 0; index < sampleCount; ++index)
                 {
                     float sample = SanitizeSample(source[sourceOffset + index]);
-                    int quantized = (int)Math.Round(sample * Pcm24Scale, MidpointRounding.AwayFromZero);
-                    if (quantized < Pcm24MinValue)
-                    {
-                        quantized = Pcm24MinValue;
-                    }
-                    else if (Pcm24MaxValue < quantized)
-                    {
-                        quantized = Pcm24MaxValue;
-                    }
+                    int quantized = AudioMath.RoundToInt(sample * Pcm24Scale, Pcm24MinValue, Pcm24MaxValue, 0, MidpointRounding.AwayFromZero);
 
                     destination[byteOffset] = (byte)(quantized & 0xFF);
                     destination[byteOffset + 1] = (byte)((quantized >> 8) & 0xFF);

@@ -153,6 +153,12 @@ or `Feature`. Bodies stay under 300 lines; bulk material moves to `.llm/referenc
     enforces this in every `.cs` file that git lists, in the fast check, the gate, and CI. Its control tree,
     `.net-tests/Catalog/Controls/`, is left out of that run: `.net-tests/run_checks.py` checks it against its
     `// flagged:` markers instead.
+19. Never convert a `float` or `double` to an integer or enum in `Runtime/` without a NaN and range guard: CoreCLR,
+    Mono x64, Mono ARM64, and IL2CPP disagree on NaN and out-of-range casts. Use the shared bounded `AudioMath` helpers
+    (`TruncateToInt`, `RoundToInt`, `FloorToInt`, `CeilingToInt`, `TruncateToInt64`, `RoundToInt64`),
+    `AudioMath.ClampFinite` with in-range bounds, a finite in-range constant, or a local NaN-rejecting range guard on
+    the same local, parameter, or immutable `readonly` field. `.net-tests/Catalog/FloatToIntCasts.cs` enforces this
+    across all of `Runtime/` in the fast check, the gate, and CI.
 
 ### Testing
 

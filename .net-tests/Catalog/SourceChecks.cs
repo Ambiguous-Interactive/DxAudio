@@ -137,7 +137,7 @@ namespace WallstopStudios.UnityHelpers.Core.Random
                         PlayerInterlocked.Check(tree, model, findings);
                     }
 
-                    if (FloatToIntCasts.InScope(tree))
+                    if (InScope(tree, FloatToIntCasts.Scope))
                     {
                         FloatToIntCasts.Check(tree, model, findings);
                     }

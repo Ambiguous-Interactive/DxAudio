@@ -355,7 +355,7 @@ namespace WallstopStudios.DxAudio
             double bandRatio = Math.Pow(2d, 1d / 3d);
             double invLog2 = 1d / Math.Log(2d);
 
-            int maxBands = (int)Math.Ceiling(Math.Log(highHz / (double)lowHz) * invLog2 * 3d) + 2;
+            int maxBands = AudioMath.CeilingToInt(Math.Log(highHz / (double)lowHz) * invLog2 * 3d, 1, int.MaxValue - 2) + 2;
             double[] bandOctaves = new double[maxBands];
             double[] bandDecibels = new double[maxBands];
             int bandCount = 0;
@@ -364,8 +364,8 @@ namespace WallstopStudios.DxAudio
             while (bandLow < highHz && bandCount < maxBands)
             {
                 double bandHigh = Math.Min(highHz, bandLow * bandRatio);
-                int firstBin = Math.Max(1, (int)Math.Ceiling(bandLow / binHz));
-                int lastBin = Math.Min(nyquistBin, (int)Math.Floor(bandHigh / binHz));
+                int firstBin = AudioMath.CeilingToInt(bandLow / binHz, 1, int.MaxValue);
+                int lastBin = AudioMath.FloorToInt(bandHigh / binHz, 0, nyquistBin);
                 if (firstBin <= lastBin)
                 {
                     double sum = 0d;
@@ -454,7 +454,7 @@ namespace WallstopStudios.DxAudio
             // Grow the FFT window up to MaximumAliasFftSize when needed so low fundamentals clear two full main lobes.
             int targetFftSize = DefaultFftSize;
             double requiredBinsDouble = (2.5d * BlackmanHarrisLobeHalfBins * sampleRate) / fundamentalHz;
-            int requiredBins = MaximumAliasFftSize < requiredBinsDouble ? MaximumAliasFftSize : (int)Math.Ceiling(requiredBinsDouble);
+            int requiredBins = AudioMath.CeilingToInt(requiredBinsDouble, 0, MaximumAliasFftSize);
             if (DefaultFftSize < requiredBins && DefaultFftSize < frameCount)
             {
                 int desired = NextPowerOfTwo(requiredBins, MaximumAliasFftSize);
@@ -480,8 +480,8 @@ namespace WallstopStudios.DxAudio
             }
 
             double guardHalfBins = lobeHalfBins;
-            int fundStart = Math.Max(1, (int)Math.Floor(fundamentalBin - guardHalfBins));
-            int fundEnd = Math.Min(nyquistBin, (int)Math.Ceiling(fundamentalBin + guardHalfBins));
+            int fundStart = AudioMath.FloorToInt(fundamentalBin - guardHalfBins, 1, int.MaxValue);
+            int fundEnd = AudioMath.CeilingToInt(fundamentalBin + guardHalfBins, 0, nyquistBin);
             double fundamentalEnergy = 0d;
             for (int bin = fundStart; bin <= fundEnd; ++bin)
             {
@@ -497,9 +497,9 @@ namespace WallstopStudios.DxAudio
                 return false;
             }
 
-            int dcGuardBin = (int)Math.Ceiling(guardHalfBins);
-            int minBandBin = (int)Math.Ceiling(minFrequencyHz / binHz);
-            int startBin = Math.Max(Math.Max(1, dcGuardBin), minBandBin);
+            int dcGuardBin = AudioMath.CeilingToInt(guardHalfBins, 1, int.MaxValue);
+            int minBandBin = AudioMath.CeilingToInt(minFrequencyHz / binHz, 0, int.MaxValue);
+            int startBin = Math.Max(dcGuardBin, minBandBin);
 
             double aliasEnergy = 0d;
             int aliasBinCount = 0;
@@ -582,7 +582,7 @@ namespace WallstopStudios.DxAudio
             }
 
             // Smooth bin energy over ~10 ms to suppress waveform-cycle ripple when locating peak and tail levels.
-            int smoothWindow = Math.Max(1, Math.Min((int)Math.Round((sampleRate * 0.010d) / hopFrames), binCount / 8));
+            int smoothWindow = AudioMath.RoundToInt((sampleRate * 0.010d) / hopFrames, 1, binCount / 8);
             double[] smoothEnv = ComputeMovingAverage(binEnergies, smoothWindow);
 
             int peakBin = 0;
@@ -775,9 +775,9 @@ namespace WallstopStudios.DxAudio
                 return false;
             }
 
-            int minLag = Math.Max(2, (int)Math.Floor(minLagDouble));
+            int minLag = AudioMath.FloorToInt(minLagDouble, 2, int.MaxValue);
             double maxLagDouble = sampleRate / (double)minimumHz;
-            int maxLag = halfFrames < maxLagDouble ? halfFrames : (int)Math.Ceiling(maxLagDouble);
+            int maxLag = AudioMath.CeilingToInt(maxLagDouble, 0, halfFrames);
             if (maxLag <= minLag)
             {
                 pitchHz = 0f;
@@ -1438,7 +1438,7 @@ namespace WallstopStudios.DxAudio
             }
 
             double position = percentile * (length - 1);
-            int lower = (int)Math.Floor(position);
+            int lower = AudioMath.FloorToInt(position, 0, length - 1);
             int upper = Math.Min(length - 1, lower + 1);
             double lowerValue = sorted[lower];
             double upperValue = sorted[upper];

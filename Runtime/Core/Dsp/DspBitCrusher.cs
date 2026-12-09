@@ -59,17 +59,7 @@ namespace WallstopStudios.DxAudio
         {
             // Bounded first: a wild sample would otherwise become a level index far outside the range of an int.
             float bounded = AudioMath.Clamp(sample, -1f, 1f);
-            int level = (int)Math.Round((bounded + 1f) / step);
-            if (level < 0)
-            {
-                level = 0;
-            }
-
-            int loudest = levels - 1;
-            if (loudest < level)
-            {
-                level = loudest;
-            }
+            int level = AudioMath.RoundToInt((bounded + 1f) / step, 0, levels - 1);
 
             // Mono rounds the top level a hair above one, so the range is enforced, not assumed.
             return AudioMath.Clamp(-1f + (level * step), -1f, 1f);

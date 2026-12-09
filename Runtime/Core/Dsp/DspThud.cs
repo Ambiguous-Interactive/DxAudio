@@ -360,7 +360,7 @@ namespace WallstopStudios.DxAudio
             _amplitudeEnvelope = velocity;
             _clickLevel = (double)_clickAmount * velocity;
             _clickIndex = 0;
-            _clickTotalFrames = 0d < _clickLevel ? Math.Max(1, (int)Math.Round(_clickDurationSeconds * _sampleRate)) : 0;
+            _clickTotalFrames = 0d < _clickLevel ? AudioMath.RoundToInt(_clickDurationSeconds * _sampleRate, 1, int.MaxValue) : 0;
             _clickHpPrevInput = 0d;
             _clickHpState = 0d;
             _active = true;
