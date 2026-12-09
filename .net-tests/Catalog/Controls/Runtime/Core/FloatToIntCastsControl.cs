@@ -1,6 +1,8 @@
 namespace WallstopStudios.DxAudio.Controls
 {
     using System;
+    using System.Collections.Generic;
+    using System.Linq;
     using UnityEngine;
 
     // Test data that nothing compiles or ships: run_checks.py checks that the source checks report each line marked "flagged: <rule>" for that rule, and no other.
@@ -389,6 +391,55 @@ namespace WallstopStudios.DxAudio.Controls
             foreach (int value in samples) // flagged: float-to-int
             {
                 sum += value;
+            }
+
+            return sum;
+        }
+
+        internal int ReviewRound3Counterexamples(UnknownUnityCollection unknownCollection, double wide, int[] items)
+        {
+            int sum = 0;
+
+            // Round 3 Finding 1: unresolved collection element type fails closed.
+            foreach (int value in unknownCollection) // flagged: float-to-int
+            {
+                sum += value;
+            }
+
+            // Round 3 Finding 2: captured variable mutated in outer scope across yield.
+            IEnumerable<int> Iterate()
+            {
+                if (0d <= wide && wide <= 100d)
+                {
+                    yield return 0;
+                    yield return (int)wide; // flagged: float-to-int
+                }
+            }
+
+            using (IEnumerator<int> iterator = Iterate().GetEnumerator())
+            {
+                _ = iterator.MoveNext();
+                wide = double.NaN;
+                if (iterator.MoveNext())
+                {
+                    sum += iterator.Current;
+                }
+            }
+
+            // Round 3 Finding 4: deferred query expression closure boundary.
+            IEnumerable<int> query = null;
+            if (0d <= wide && wide <= 100d)
+            {
+                query = from item in items select (int)wide; // flagged: float-to-int
+            }
+
+            wide = double.NaN;
+            if (query != null)
+            {
+                foreach (int value in query)
+                {
+                    sum += value;
+                }
             }
 
             return sum;

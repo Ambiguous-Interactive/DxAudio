@@ -90,9 +90,10 @@ namespace WallstopStudios.DxAudio.Tooling
                 return;
             }
 
-            if (UnwrapNullable(elementType) is { TypeKind: TypeKind.Error } unresolvedElement)
+            ITypeSymbol unwrappedElement = UnwrapNullable(elementType);
+            if (unwrappedElement is null or { TypeKind: TypeKind.Error })
             {
-                string elementDetail = unresolvedElement.Name is not "" ? $"unresolved element type '{unresolvedElement.ToDisplayString()}'" : "an unresolved element type";
+                string elementDetail = unwrappedElement is { Name: not "" } ? $"unresolved element type '{unwrappedElement.ToDisplayString()}'" : "an unresolved element type";
                 findings.Add(
                     $"{SourceChecks.Location(forEach)}: [float-to-int] 'foreach' converts {elementDetail} to {targetType.ToDisplayString(SymbolDisplayFormat.MinimallyQualifiedFormat)}, "
                         + "so the check cannot prove it is not an unguarded float-to-integer conversion (#191)."
@@ -279,7 +280,7 @@ namespace WallstopStudios.DxAudio.Tooling
         {
             if (targetSymbol is IFieldSymbol field)
             {
-                if (conversionNode.Ancestors().Any(ancestor => ancestor is ConstructorDeclarationSyntax))
+                if (conversionNode.Ancestors().Any(ancestor => ancestor is ConstructorDeclarationSyntax || ancestor.IsKind(SyntaxKind.InitAccessorDeclaration)))
                 {
                     return false;
                 }
@@ -291,6 +292,17 @@ namespace WallstopStudios.DxAudio.Tooling
             if (scope == null)
             {
                 return true;
+            }
+
+            bool capturedByEnclosingDeferredScope = conversionNode
+                .Ancestors()
+                .Any(ancestor =>
+                    ancestor is AnonymousFunctionExpressionSyntax or LocalFunctionStatementSyntax or QueryExpressionSyntax
+                    && !targetSymbol.DeclaringSyntaxReferences.Any(reference => ancestor.Span.Contains(reference.Span))
+                );
+            if (capturedByEnclosingDeferredScope && MayModify(scope, targetSymbol, model))
+            {
+                return false;
             }
 
             foreach (SyntaxNode node in scope.DescendantNodes())
@@ -310,7 +322,7 @@ namespace WallstopStudios.DxAudio.Tooling
                 }
 
                 if (
-                    node is AnonymousFunctionExpressionSyntax or LocalFunctionStatementSyntax
+                    node is AnonymousFunctionExpressionSyntax or LocalFunctionStatementSyntax or QueryExpressionSyntax
                     && !targetSymbol.DeclaringSyntaxReferences.Any(reference => node.Span.Contains(reference.Span))
                     && MayModify(node, targetSymbol, model)
                 )
@@ -326,7 +338,13 @@ namespace WallstopStudios.DxAudio.Tooling
         {
             GuardFacts facts = new();
             SyntaxNode current = conversionNode;
-            while (current != null && current is not MemberDeclarationSyntax && current is not AnonymousFunctionExpressionSyntax && current is not LocalFunctionStatementSyntax)
+            while (
+                current != null
+                && current is not MemberDeclarationSyntax
+                && current is not AnonymousFunctionExpressionSyntax
+                && current is not LocalFunctionStatementSyntax
+                && current is not QueryExpressionSyntax
+            )
             {
                 SyntaxNode parent = current.Parent;
                 if (parent == null || parent is LabeledStatementSyntax)
