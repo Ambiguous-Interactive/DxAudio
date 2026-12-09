@@ -10,8 +10,10 @@ stores. The audio callback and the main thread share packed 64-bit fields in
 gain pairs, a selected node and generation, and meter pairs. A torn read can
 apply half of one update and half of another.
 
-``Interlocked.Read`` and ``Interlocked.Exchange`` are atomic on every player.
-This lint scans ``Runtime/`` and rejects ``Volatile.Read``, ``Volatile.Write``,
+``Interlocked.Read`` and ``Interlocked.Exchange`` are atomic on 64-bit editor
+paths; player paths use a 32-bit seqlock or another lock-free protocol, and
+``.net-tests/Catalog/PlayerInterlocked.cs`` rejects 64-bit ``Interlocked`` on
+player paths. This lint scans ``Runtime/`` and rejects ``Volatile.Read``, ``Volatile.Write``,
 ``Thread.VolatileRead``, and ``Thread.VolatileWrite`` on a field declared
 ``long``, ``ulong``, ``double``, ``System.Int64``, ``System.UInt64``, or
 ``System.Double``, plus a bare ``volatile`` 64-bit field. A bare array field

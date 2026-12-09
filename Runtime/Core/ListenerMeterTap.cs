@@ -1,3 +1,4 @@
+#if UNITY_EDITOR || !UNITY_5_3_OR_NEWER
 namespace WallstopStudios.DxAudio
 {
     using System;
@@ -5,9 +6,9 @@ namespace WallstopStudios.DxAudio
 
     /// <summary>Moves listener blocks from the audio callback to the editor meters.</summary>
     /// <remarks>
-    /// Editor-only: <see cref="StereoPeakTap"/> creates this tap from <c>AudioMixBus.TryAttachPeakTap</c>, which is
-    /// compiled only under <c>UNITY_EDITOR</c>. Its 64-bit <c>Interlocked</c> reads therefore run on the 64-bit
-    /// editor, never in a player audio callback.
+    /// Editor-only: compiled under <c>UNITY_EDITOR</c> (and plain .NET tests), never in a Unity player build.
+    /// <see cref="StereoPeakTap"/> creates this tap from <c>AudioMixBus.TryAttachPeakTap</c>, so its 64-bit
+    /// <c>Interlocked</c> reads never run in a 32-bit player audio callback.
     /// </remarks>
     internal sealed class ListenerMeterTap
     {
@@ -160,3 +161,4 @@ namespace WallstopStudios.DxAudio
         }
     }
 }
+#endif

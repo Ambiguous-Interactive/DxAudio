@@ -359,26 +359,47 @@ for name in ("WallstopStudios.UnityHelpers.Analyzers.dll", "nunit.analyzers.dll"
 
 # A public or internal member or type that a Runtime file declares only under #if UNITY_EDITOR, which no player has.
 ACCESSIBLE_DECLARATION = re.compile(r"^\s*(?:\[[^\]]*\]\s*)*(?:(?:public|internal)\s+)(?:(?:static|readonly|sealed|abstract|override|virtual|partial|const|new)\s+)*[\w<>\[\],.? ]*?\b(\w+)\s*(?:<[^>]*>)?\s*(?:\(|=|;|\{|$)")
+PRIVATE_NESTED_TYPE = re.compile(r"^\s*(?:\[[^\]]*\]\s*)*private\s+(?:(?:static|readonly|sealed|abstract|partial|new)\s+)*(?:class|struct|interface|enum)\b")
 
 
 def editor_only_runtime_names(root):
-    """Return the names that Runtime declares only inside #if UNITY_EDITOR blocks."""
+    """Return the names that Runtime declares only inside editor-only #if blocks."""
     inside, outside = set(), set()
     for path in root.rglob("*.cs"):
         editor_blocks = []
+        brace_depth = 0
+        private_type_depth = None
+        entering_private_type = False
         for line in path.read_text(encoding="utf-8").splitlines():
             directive = line.strip()
             if directive.startswith("#if"):
                 condition = directive[3:].strip()
-                editor_blocks.append(condition == "UNITY_EDITOR" or condition.startswith("UNITY_EDITOR &&"))
+                editor_blocks.append(
+                    condition == "UNITY_EDITOR"
+                    or condition.startswith("UNITY_EDITOR &&")
+                    or condition == "UNITY_EDITOR || !UNITY_5_3_OR_NEWER"
+                )
             elif directive.startswith(("#else", "#elif")):
                 editor_blocks[-1] = False
             elif directive.startswith("#endif"):
                 editor_blocks.pop()
             else:
-                match = ACCESSIBLE_DECLARATION.match(line)
-                if match is not None:
-                    (inside if any(editor_blocks) else outside).add(match.group(1))
+                if private_type_depth is None and PRIVATE_NESTED_TYPE.match(line):
+                    entering_private_type = True
+                if private_type_depth is None and not entering_private_type:
+                    match = ACCESSIBLE_DECLARATION.match(line)
+                    if match is not None:
+                        (inside if any(editor_blocks) else outside).add(match.group(1))
+                for character in line:
+                    if character == "{":
+                        brace_depth += 1
+                        if entering_private_type:
+                            private_type_depth = brace_depth
+                            entering_private_type = False
+                    elif character == "}":
+                        if private_type_depth == brace_depth:
+                            private_type_depth = None
+                        brace_depth = max(0, brace_depth - 1)
     return inside - outside
 
 
@@ -797,6 +818,8 @@ class UnityRunnerTests(unittest.TestCase):
         # Only a licensed run compiles the player, so the suite's sources are checked here.
         editor_only = editor_only_runtime_names(ROOT / "Runtime")
         self.assertIn("TryAttachPeakTap", editor_only, "the scan must see the members that only the editor compiles")
+        self.assertIn("StereoPeakTap", editor_only, "the scan must see core taps compiled only off players")
+        self.assertIn("DspGraphMeterTap", editor_only, "the scan must see graph taps compiled only off players")
         for name in unity_validation.ALLOCATION_SUITE:
             text = (ROOT / "Tests/Editor" / name).read_text(encoding="utf-8")
             for symbol in ("UnityEditor", "DxAudio.Editor", "#if UNITY_EDITOR"):

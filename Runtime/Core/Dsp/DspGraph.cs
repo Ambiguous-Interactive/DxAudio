@@ -802,7 +802,52 @@ namespace WallstopStudios.DxAudio
         /// </remarks>
         public void Process(float[] buffer, int offset, int count, int channels)
         {
+#if UNITY_EDITOR || !UNITY_5_3_OR_NEWER
             Process(buffer, offset, count, channels, null);
+#else
+            if (!IsPrepared || buffer == null || channels != _channels || offset < 0 || count <= 0 || count % channels != 0 || buffer.Length - count < offset)
+            {
+                return;
+            }
+
+            if (_blockFrames < count / channels)
+            {
+                return;
+            }
+
+            float[][] buffers = _buffers;
+            foreach (float[] nodeBuffer in buffers)
+            {
+                Array.Clear(nodeBuffer, 0, count);
+            }
+
+            if (0 <= _input)
+            {
+                Array.Copy(buffer, offset, buffers[_input], 0, count);
+            }
+
+            int blockStartPhase = _controlSubBlockOffset;
+            for (int index = 0; index < NodeCount; ++index)
+            {
+                int node = _order[index];
+                float[] produced = buffers[node];
+                ProcessNodeWithModulation(node, produced, count, channels, blockStartPhase);
+                for (int edge = 0; edge < EdgeCount; ++edge)
+                {
+                    if (_edgeKind[edge] == DspPortKind.Audio && _edgeFrom[edge] == node)
+                    {
+                        Carry(edge, produced, count, channels, buffers[_edgeTo[edge]]);
+                    }
+                }
+            }
+
+            if (_hasAnyControlEdge)
+            {
+                _controlSubBlockOffset = (blockStartPhase + (count / channels)) % ControlSubBlockFrames;
+            }
+
+            Array.Copy(buffers[_output], 0, buffer, offset, count);
+#endif
         }
 
         /// <summary>Clears every node buffer and delay line and resets every stage, so a reused graph starts silent.</summary>
@@ -838,6 +883,7 @@ namespace WallstopStudios.DxAudio
             _controlSubBlockOffset = 0;
         }
 
+#if UNITY_EDITOR || !UNITY_5_3_OR_NEWER
         internal void Process(float[] buffer, int offset, int count, int channels, DspGraphMeterTap meters)
         {
             if (!IsPrepared || buffer == null || channels != _channels || offset < 0 || count <= 0 || count % channels != 0 || buffer.Length - count < offset)
@@ -1008,6 +1054,7 @@ namespace WallstopStudios.DxAudio
             soloOutput = remap[outputNode];
             return true;
         }
+#endif
 
         internal bool TryFindUniqueSink(out int outputNode)
         {
@@ -1052,6 +1099,7 @@ namespace WallstopStudios.DxAudio
             return true;
         }
 
+#if UNITY_EDITOR || !UNITY_5_3_OR_NEWER
         private void ObserveMeters(DspGraphMeterTap meters, int count, int channels)
         {
             meters.Advance(count / channels);
@@ -1075,6 +1123,7 @@ namespace WallstopStudios.DxAudio
                 meters.ObserveDelayedEdge(edge, line, start < 0 ? start + line.Length : start, count, channels);
             }
         }
+#endif
 
         /// <summary>Carries one node's block along one edge, delayed, and sums it into the destination.</summary>
         private void Carry(int edge, float[] source, int count, int channels, float[] destination)

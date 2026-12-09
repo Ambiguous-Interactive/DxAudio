@@ -265,8 +265,10 @@ def build_steps(plan: FastCheckPlan) -> Tuple[Tuple[CheckStep, ...], Tuple[Check
                 CheckStep(name, name, (*_PYTHON_LAUNCHER, script, "--paths", *plan.csharp), ("csharp.format",))
             )
         # The Roslyn source checks need types: a null test needs its type
-        # parameter's constraints (#240), and a default needs the type it
-        # makes (#271). So they compile the whole tree, not the changed files.
+        # parameter's constraints (#240), a default needs the type it makes
+        # (#271), and player 64-bit Interlocked needs overload types and
+        # preprocessor branches (#191). So they compile the whole tree, not the
+        # changed files.
         quick.append(
             CheckStep(
                 "csharp.source-checks",
