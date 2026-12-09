@@ -6,6 +6,7 @@ on:
     paths:
       - ".llm/**"
       - ".github/workflows/llm-lint.yml"
+      - ".github/workflows/cross-platform-tier-tests.yml"
       - "scripts/**"
       - "AGENTS.md"
       - "CLAUDE.md"
@@ -35,6 +36,7 @@ on:
     paths:
       - ".llm/**"
       - ".github/workflows/llm-lint.yml"
+      - ".github/workflows/cross-platform-tier-tests.yml"
       - "scripts/**"
       - "AGENTS.md"
       - "CLAUDE.md"

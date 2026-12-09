@@ -12,13 +12,8 @@ on:
   pull_request:
     paths:
       - ".github/workflows/cross-platform-tier-tests.yml"
-      - ".net-tests/run_cross_platform_tiers.py"
-      - ".net-tests/DxAudio.Tests.csproj"
-      - ".net-tests/DxAudio.runsettings"
-      - ".net-tests/Directory.Build.props"
-      - ".net-tests/Directory.Build.targets"
-      - ".net-tests/global.json"
-      - ".net-tests/packages.lock.json"
+      - ".github/scripts/compile_docs_snippets.py"
+      - ".net-tests/**"
       - "Tests/Editor/Core/Dsp/CrossPlatform*.cs"
 
 permissions:
@@ -84,7 +79,8 @@ jobs:
         run: |
           python_bin=""
           for candidate in python3 python; do
-            if command -v "$candidate" >/dev/null 2>&1 && "$candidate" -c "import sys" >/dev/null 2>&1; then
+            if command -v "$candidate" >/dev/null 2>&1 \
+              && "$candidate" -c "import sys; raise SystemExit(0 if sys.version_info >= (3, 9) else 1)" >/dev/null 2>&1; then
               python_bin="$candidate"
               break
             fi

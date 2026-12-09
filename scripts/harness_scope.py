@@ -49,6 +49,7 @@ SURFACE_FILES: Tuple[str, ...] = (
     ".pre-commit-config.yaml",
     ".mcp.json",
     ".env.local.example",
+    ".net-tests/run_cross_platform_tiers.py",
 )
 
 # Which self-test files verify which tooling subject. A change outside every

@@ -151,11 +151,15 @@ def verify_host_platform(
             raise TierValidationError(
                 f"Expected OS {expected_os}, got python={actual_py_os} dotnet={actual_dotnet_os}."
             )
-        expected_prefix = RID_OS_PREFIX[expected_os]
-        if not rid_lower.startswith(expected_prefix):
-            raise TierValidationError(
-                f"Expected RID starting with {expected_prefix!r}, got {info.rid!r}."
-            )
+        if expected_os == "linux":
+            if rid_lower.startswith(("win", "osx")):
+                raise TierValidationError(f"Expected a Linux RID, got {info.rid!r}.")
+        else:
+            expected_prefix = RID_OS_PREFIX[expected_os]
+            if not rid_lower.startswith(expected_prefix):
+                raise TierValidationError(
+                    f"Expected RID starting with {expected_prefix!r}, got {info.rid!r}."
+                )
 
     if expect_arch is not None:
         expected_arch = normalize_arch(expect_arch)
@@ -205,7 +209,8 @@ def _extract_tier_two_report(results: list[ET.Element]) -> tuple[str, ...]:
 def _format_failure_details(results: list[ET.Element]) -> list[str]:
     details: list[str] = []
     for result in results:
-        if result.get("outcome") != "Failed":
+        outcome = result.get("outcome", "")
+        if outcome in ("Passed", "NotExecuted"):
             continue
         name = result.get("testName", "<unnamed>")
         message = ""
@@ -213,8 +218,19 @@ def _format_failure_details(results: list[ET.Element]) -> list[str]:
             if _local_name(node.tag) == "Message":
                 message = " ".join("".join(node.itertext()).split())
                 break
-        details.append(f"{name}: {message}" if message else name)
+        label = f"{name} [{outcome or 'Unknown'}]"
+        details.append(f"{label}: {message}" if message else label)
     return details
+
+
+def _parse_counter(counters: ET.Element, name: str, *, configuration: str, path: Path) -> int:
+    raw = counters.get(name, "0")
+    try:
+        return int(raw)
+    except ValueError as error:
+        raise TierValidationError(
+            f"[{configuration}] Non-integer Counter {name}={raw!r} in {path}."
+        ) from error
 
 
 def validate_trx_report(path: Path, *, configuration: str, exit_code: int) -> TierRunSummary:
@@ -224,7 +240,7 @@ def validate_trx_report(path: Path, *, configuration: str, exit_code: int) -> Ti
             f"[{configuration}] Missing TRX results file at {path} (exit code {exit_code})."
         )
     text = path.read_text(encoding="utf-8")
-    upper = text[:4096].upper()
+    upper = text.upper()
     if "<!DOCTYPE" in upper or "<!ENTITY" in upper:
         raise TierValidationError(f"[{configuration}] Refused XML with DOCTYPE/ENTITY in {path}.")
     try:
@@ -238,11 +254,11 @@ def validate_trx_report(path: Path, *, configuration: str, exit_code: int) -> Ti
     if counters is None:
         raise TierValidationError(f"[{configuration}] TRX file {path} has no Counters element.")
 
-    total = int(counters.get("total", "0"))
-    executed = int(counters.get("executed", "0"))
-    passed = int(counters.get("passed", "0"))
-    failed = int(counters.get("failed", "0"))
-    not_executed = int(counters.get("notExecuted", "0"))
+    total = _parse_counter(counters, "total", configuration=configuration, path=path)
+    executed = _parse_counter(counters, "executed", configuration=configuration, path=path)
+    passed = _parse_counter(counters, "passed", configuration=configuration, path=path)
+    failed = _parse_counter(counters, "failed", configuration=configuration, path=path)
+    not_executed = _parse_counter(counters, "notExecuted", configuration=configuration, path=path)
 
     results = [node for node in root.iter() if _local_name(node.tag) == "UnitTestResult"]
     report = _extract_tier_two_report(results)
@@ -268,9 +284,20 @@ def validate_trx_report(path: Path, *, configuration: str, exit_code: int) -> Ti
             f"(passed={passed}, executed={executed}, notExecuted={not_executed}, total={total})."
         )
 
+    if len(results) != total or any(node.get("outcome") != "Passed" for node in results):
+        raise TierValidationError(
+            f"[{configuration}] TRX UnitTestResult list ({len(results)}) did not match passing "
+            f"total ({total})."
+        )
+
     passed_names = {
         _case_name(node.get("testName", "")) for node in results if node.get("outcome") == "Passed"
     }
+    if len(passed_names) != total:
+        raise TierValidationError(
+            f"[{configuration}] Duplicate or empty test names in TRX "
+            f"({len(passed_names)} unique for {total} results)."
+        )
     missing_required = [name for name in REQUIRED_TESTS if name not in passed_names]
     if missing_required:
         raise TierValidationError(
@@ -339,6 +366,7 @@ def run_suite(
 ) -> list[TierRunSummary]:
     """Verify host OS/arch and run `CrossPlatformTierTests` for each configuration."""
     env = dict(os.environ)
+    env.setdefault("DOTNET_CLI_UI_LANGUAGE", "en")
     info_result = _run_dotnet("--info", env=env, capture_output=True, check=True)
     host_info = parse_dotnet_info(info_result.stdout)
     verify_host_platform(
