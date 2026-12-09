@@ -315,11 +315,18 @@ if control == "il2cpp-missing-control":
     fixtures["AllocationTests"].remove("TheProfilerSeesASingleTransientAllocation")
 if control == "il2cpp-missing-tier-control":
     fixtures["CrossPlatformTierTests"].remove("TierTwoEvaluatorRejectsChangesAboveBoundAndNamesNonBitExactWithinBound")
-failing, message = {
-    "il2cpp-counter-zero": ("The counter sees one allocation in a one-call window", "a counter that misses this allocation would pass every test here Expected: greater than 0 But was: 0"),
-    "il2cpp-planted": ("A struct key does not allocate in SfxThrottle.IsReady on a double clock", "SfxThrottle.IsReady, double clock (1,000 calls) allocated 1000 GC.Alloc samples."),
-    "il2cpp-tier-above-bound": ("Tier2_effect.filter", 'Tier 2 fixture "effect.filter" exceeded bound 9.537e-007: maxDiff=1.500e-006 at sample 42 (960/960 samples differ, hash=1111111111111111, ref=2222222222222222).'),
-}.get(control, ("", ""))
+failing_cases = {
+    "il2cpp-counter-zero": {
+        "The counter sees one allocation in a one-call window": "a counter that misses this allocation would pass every test here Expected: greater than 0 But was: 0",
+    },
+    "il2cpp-planted": {
+        "A struct key does not allocate in SfxThrottle.IsReady on a double clock": "SfxThrottle.IsReady, double clock (1,000 calls) allocated 1000 GC.Alloc samples.",
+    },
+    "il2cpp-tier-above-bound": {
+        "Tier2_effect.filter": 'Tier 2 fixture "effect.filter" exceeded bound 9.537e-007: maxDiff=1.500e-006 at sample 42 (960/960 samples differ, hash=1111111111111111, ref=2222222222222222).',
+        "NonBitExactTierTwoFixturesAreReported": 'Fixture "effect.filter" exceeded its Tier 2 bound.',
+    },
+}.get(control, {})
 tier_report = (
     "CrossPlatformTier2: 38/39 bit-exact, 1 non-bit-exact. Non-bit-exact fixtures:\n"
     "  - effect.phaser: hash=1111111111111111 (ref=2222222222222222) diff=12/960 maxDiff=2.235e-007 bound=9.537e-007\n"
@@ -347,9 +354,9 @@ for fixture, cases in fixtures.items():
         output = ""
         if case == "NonBitExactTierTwoFixturesAreReported" and control != "il2cpp-missing-tier-report":
             output = f"<output><![CDATA[{tier_report}]]></output>"
-        if case == failing:
+        if case in failing_cases:
             failed += 1
-            parts.append(f'<test-case name="{case}" fullname="{fullname}" result="Failed">{output}<failure><message><![CDATA[{message}]]></message></failure></test-case>')
+            parts.append(f'<test-case name="{case}" fullname="{fullname}" result="Failed">{output}<failure><message><![CDATA[{failing_cases[case]}]]></message></failure></test-case>')
         else:
             passed += 1
             if output:
@@ -427,33 +434,65 @@ def editor_only_runtime_names(root):
     return inside - outside
 
 
+def _classify_editor_condition(condition: str) -> str:
+    """Classify a preprocessor condition referencing UNITY_EDITOR as 'positive', 'negated', or 'none'."""
+    if not re.search(r"\bUNITY_EDITOR\b", condition):
+        return "none"
+    if re.search(r"!\s*\(?\s*UNITY_EDITOR\b", condition):
+        return "negated"
+    return "positive"
+
+
 def editor_if_block_problems(text):
-    """Reject #if UNITY_EDITOR blocks in player suite sources that lack an #else branch or hide tests."""
+    """Reject #if/#elif UNITY_EDITOR blocks in player suite sources that lack a non-empty #else or hide tests."""
     masked = lint_atomic_state.mask(text)
     stack = []
     problems = []
+    test_attr = re.compile(r"\[[^\]]*\b(?:Unity)?Test(?:Case|CaseSource|Fixture|Attribute)?\b")
     for line_number, line in enumerate(masked.splitlines(), start=1):
         directive = line.strip()
         if directive.startswith("#if"):
-            condition = " ".join(directive[3:].split())
-            is_editor = "UNITY_EDITOR" in condition
-            stack.append({"line": line_number, "is_editor": is_editor, "in_editor_branch": is_editor, "has_else": False})
+            kind = _classify_editor_condition(" ".join(directive[3:].split()))
+            stack.append(
+                {
+                    "line": line_number,
+                    "needs_else": kind == "positive",
+                    "in_editor_branch": kind == "positive",
+                    "else_is_editor": kind == "negated",
+                    "in_else": False,
+                    "else_has_code": False,
+                }
+            )
         elif directive.startswith("#elif"):
             if stack:
-                condition = " ".join(directive[5:].split())
-                stack[-1]["in_editor_branch"] = "UNITY_EDITOR" in condition
+                kind = _classify_editor_condition(" ".join(directive[5:].split()))
+                frame = stack[-1]
+                frame["in_else"] = False
+                if kind == "positive":
+                    frame["needs_else"] = True
+                    frame["in_editor_branch"] = True
+                    frame["else_is_editor"] = False
+                elif kind == "negated":
+                    frame["in_editor_branch"] = False
+                    frame["else_is_editor"] = True
+                else:
+                    frame["in_editor_branch"] = False
         elif directive.startswith("#else"):
             if stack:
-                stack[-1]["in_editor_branch"] = False
-                stack[-1]["has_else"] = True
+                frame = stack[-1]
+                frame["in_else"] = True
+                frame["in_editor_branch"] = frame["else_is_editor"]
         elif directive.startswith("#endif"):
             if stack:
                 frame = stack.pop()
-                if frame["is_editor"] and not frame["has_else"]:
-                    problems.append(f"line {frame['line']}: #if UNITY_EDITOR without #else")
-        elif any(frame["in_editor_branch"] for frame in stack):
-            if re.search(r"\[\s*Test(?:Case|CaseSource|Fixture)?\b", line):
-                problems.append(f"line {line_number}: test attribute inside #if UNITY_EDITOR")
+                if frame["needs_else"] and not frame["else_has_code"]:
+                    problems.append(f"line {frame['line']}: #if UNITY_EDITOR without non-empty #else")
+        else:
+            stripped = line.strip()
+            if stripped and stack and stack[-1]["in_else"]:
+                stack[-1]["else_has_code"] = True
+            if any(frame["in_editor_branch"] for frame in stack) and test_attr.search(line):
+                problems.append(f"line {line_number}: test attribute inside editor-only branch")
     return problems
 
 
@@ -868,10 +907,13 @@ class UnityRunnerTests(unittest.TestCase):
                 status, log = self.run_validation("--il2cpp-allocations", control=control)
                 self.assertNotEqual(status, 0, log)
                 self.assertIn(expected, log)
-        for control in ("il2cpp-counter-zero", "il2cpp-planted", "il2cpp-tier-above-bound"):
+        for control, failed_count in (("il2cpp-counter-zero", 1), ("il2cpp-planted", 1), ("il2cpp-tier-above-bound", 2)):
             with self.subTest(control=control):
                 status, log = self.run_validation("--il2cpp-allocations", control=control)
-                self.assertIn("The IL2CPP allocation player failed 1 case(s); the run result is Failed.", log)
+                self.assertIn(
+                    f"The IL2CPP allocation player failed {failed_count} case(s); the run result is Failed.",
+                    log,
+                )
                 if control == "il2cpp-tier-above-bound":
                     self.assertIn("CrossPlatformTier2: 38/39 bit-exact, 1 non-bit-exact. Non-bit-exact fixtures:", log)
         for arguments, expected in (
@@ -912,8 +954,15 @@ class UnityRunnerTests(unittest.TestCase):
 
     def test_editor_if_block_check_rejects_editor_only_tests_and_missing_else(self):
         self.assertEqual([], editor_if_block_problems("#if UNITY_EDITOR\nfloat x = 2f;\n#else\nfloat x = 1f;\n#endif\n"))
+        self.assertEqual([], editor_if_block_problems("#if !UNITY_EDITOR\n[Test]\npublic void PlayerOnly() {}\n#endif\n"))
         self.assertTrue(editor_if_block_problems("#if UNITY_EDITOR\nfloat x = 2f;\n#endif\n"))
-        self.assertTrue(editor_if_block_problems("#if UNITY_EDITOR\n[Test]\npublic void EditorOnly() {}\n#else\n#endif\n"))
+        self.assertTrue(editor_if_block_problems("#if UNITY_EDITOR\nfloat x = 2f;\n#else\n#endif\n"))
+        self.assertTrue(editor_if_block_problems("#if FOO\nint a = 1;\n#elif UNITY_EDITOR\nint a = 2;\n#endif\n"))
+        self.assertTrue(editor_if_block_problems("#if UNITY_EDITOR\n[Test]\npublic void EditorOnly() {}\n#else\nint a = 1;\n#endif\n"))
+        self.assertTrue(editor_if_block_problems("#if !UNITY_EDITOR\nint a = 1;\n#else\n[Test]\npublic void EditorOnly() {}\n#endif\n"))
+        self.assertTrue(editor_if_block_problems("#if UNITY_EDITOR\n[UnityTest]\npublic IEnumerator EditorOnly() { yield break; }\n#else\nint a = 1;\n#endif\n"))
+        self.assertTrue(editor_if_block_problems('#if UNITY_EDITOR\n[NUnit.Framework.Test]\npublic void EditorOnly() {}\n#else\nint a = 1;\n#endif\n'))
+        self.assertTrue(editor_if_block_problems('#if UNITY_EDITOR\n[Category("X"), Test]\npublic void EditorOnly() {}\n#else\nint a = 1;\n#endif\n'))
 
     def test_editor_only_runtime_names_ignores_braces_in_literals_and_comments(self):
         sample = self.root / "editor-only-scan"

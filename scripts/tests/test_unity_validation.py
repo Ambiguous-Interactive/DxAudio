@@ -335,6 +335,130 @@ class PlayerBuildTests(unittest.TestCase):
             is not None
         )
         assert validation.IL2CPP_BUILD.receipt == "DxAudio IL2CPP build validation passed."
+        tier_tests = (REPO_ROOT / "Tests/Editor/Core/Dsp/CrossPlatformTierTests.cs").read_text(
+            encoding="utf-8"
+        )
+        tier_catalog = (
+            REPO_ROOT / "Tests/Editor/Core/Dsp/CrossPlatformFixtureCatalog.cs"
+        ).read_text(encoding="utf-8")
+        assert f"class {validation.TIER_TWO_REPORT_FIXTURE}" in tier_tests
+        assert f"void {validation.TIER_TWO_REPORT_CASE}()" in tier_tests
+        assert f'"{validation.TIER_TWO_REPORT_PREFIX}' in tier_catalog
+        assert (
+            "void TierTwoEvaluatorRejectsChangesAboveBoundAndNamesNonBitExactWithinBound()"
+            in tier_tests
+        )
+
+    @staticmethod
+    def _il2cpp_result_xml(
+        report_output: str,
+        *,
+        report_failed: bool = False,
+        include_report_output: bool = True,
+    ) -> str:
+        output_node = (
+            f"<output><![CDATA[{report_output}]]></output>" if include_report_output else ""
+        )
+        cases_by_fixture: dict[str, list[tuple[str, bool, str]]] = {
+            "StructKeyAllocationTests": [
+                ("The counter sees one allocation in a one-call window", False, ""),
+                ("The counter sees allocations in a many-call window", False, ""),
+            ],
+            "DspWarmCacheTests": [("WarmCase", False, "")],
+            "DspClockPatternLoopTests": [("ClockCase", False, "")],
+            "DspLiveVoiceCoreTests": [("LiveCase", False, "")],
+            "CrossPlatformTierTests": [
+                (
+                    "TierTwoEvaluatorRejectsChangesAboveBoundAndNamesNonBitExactWithinBound",
+                    False,
+                    "",
+                ),
+                ("NonBitExactTierTwoFixturesAreReported", report_failed, output_node),
+            ],
+            "AllocationTests": [("TheProfilerSeesASingleTransientAllocation", False, "")],
+        }
+        suites: list[str] = []
+        total_passed = 0
+        total_failed = 0
+        for fixture, cases in cases_by_fixture.items():
+            parts: list[str] = []
+            passed = 0
+            failed = 0
+            for name, is_failed, extra in cases:
+                if is_failed:
+                    failed += 1
+                    parts.append(
+                        f'<test-case name="{name}" fullname="Tests.{fixture}.{name}" result="Failed">'
+                        f"{extra}<failure><message>Fixture exceeded Tier 2 bound.</message></failure></test-case>"
+                    )
+                else:
+                    passed += 1
+                    parts.append(
+                        f'<test-case name="{name}" fullname="Tests.{fixture}.{name}" result="Passed">{extra}</test-case>'
+                    )
+            total_passed += passed
+            total_failed += failed
+            suite_result = "Failed" if failed else "Passed"
+            suites.append(
+                f'<test-suite type="TestFixture" name="{fixture}" result="{suite_result}" '
+                f'total="{passed + failed}" passed="{passed}" failed="{failed}" inconclusive="0" skipped="0">'
+                f"{''.join(parts)}</test-suite>"
+            )
+        root_result = "Failed" if total_failed else "Passed"
+        return (
+            f'<test-suite type="TestSuite" name="DxAudioAllocations" result="{root_result}" '
+            f'total="{total_passed + total_failed}" passed="{total_passed}" failed="{total_failed}" '
+            f'inconclusive="0" skipped="0">{"".join(suites)}</test-suite>'
+        )
+
+    def test_check_allocation_result_prints_and_requires_tier_two_report(self) -> None:
+        all_exact = (
+            "CrossPlatformTier2: 39/39 bit-exact, 0 non-bit-exact. Non-bit-exact fixtures: none.\n"
+        )
+        output = io.StringIO()
+        with contextlib.redirect_stdout(output):
+            passed = validation.check_allocation_result(
+                validation.parse_nunit_result_from_text(self._il2cpp_result_xml(all_exact))
+            )
+        assert passed == 8
+        assert all_exact.strip() in output.getvalue()
+
+        with_noise = (
+            "unrelated prefix\n"
+            "CrossPlatformTier2: 38/39 bit-exact, 1 non-bit-exact. Non-bit-exact fixtures:\n"
+            "  - effect.phaser: hash=1111111111111111 (ref=2222222222222222) diff=12/960 maxDiff=2.235e-007 bound=9.537e-007\n"
+            "unrelated suffix\n"
+        )
+        output = io.StringIO()
+        with contextlib.redirect_stdout(output):
+            validation.check_allocation_result(
+                validation.parse_nunit_result_from_text(self._il2cpp_result_xml(with_noise))
+            )
+        printed = output.getvalue()
+        assert "CrossPlatformTier2: 38/39 bit-exact, 1 non-bit-exact." in printed
+        assert "  - effect.phaser:" in printed
+        assert "unrelated prefix" not in printed
+        assert "unrelated suffix" not in printed
+
+        failed_output = io.StringIO()
+        with contextlib.redirect_stdout(failed_output):
+            _expect_validation_failure(
+                lambda: validation.check_allocation_result(
+                    validation.parse_nunit_result_from_text(
+                        self._il2cpp_result_xml(with_noise, report_failed=True)
+                    )
+                )
+            )
+        assert "CrossPlatformTier2: 38/39 bit-exact, 1 non-bit-exact." in failed_output.getvalue()
+        assert "  - effect.phaser:" in failed_output.getvalue()
+
+        _expect_validation_failure(
+            lambda: validation.check_allocation_result(
+                validation.parse_nunit_result_from_text(
+                    self._il2cpp_result_xml("", include_report_output=False)
+                )
+            )
+        )
 
 
 @unittest.skipIf(sys.platform == "win32", "taskkill /T stops the whole tree on Windows.")
