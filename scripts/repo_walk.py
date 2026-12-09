@@ -403,9 +403,10 @@ def iter_files(
         skip_ignored_files=skip_ignored_files,
     ):
         matched.extend(
-            directory / name
+            path
             for name in names
-            if not lowered_suffixes or name.lower().endswith(lowered_suffixes)
+            if (not lowered_suffixes or name.lower().endswith(lowered_suffixes))
+            and (path := directory / name).is_file()
         )
     return sorted(matched, key=str)
 

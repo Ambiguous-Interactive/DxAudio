@@ -356,10 +356,12 @@ def case_is_skipped_path_handles_directories_and_symlinks() -> None:
         ignored_link = root / ".claude/link.cs"
         external_link = root / "Runtime/external.cs"
         external_dir_link = root / "Runtime/ext_dir"
+        dangling_link = root / "Runtime/dangling.cs"
         try:
             ignored_link.symlink_to(root / "Runtime/Audio.cs")
             external_link.symlink_to(outside / "External.cs")
             external_dir_link.symlink_to(outside, target_is_directory=True)
+            dangling_link.symlink_to(outside / "Missing.cs")
         except OSError:
             return
 
@@ -374,6 +376,11 @@ def case_is_skipped_path_handles_directories_and_symlinks() -> None:
         assert_true(
             is_skipped_path(root, external_dir_link / "External.cs"),
             "descendant of a directory symlink below walk_start must be skipped to match os.walk",
+        )
+        walked_cs = _relatives(iter_files(root, suffixes=(".cs",)), root)
+        assert_true(
+            "Runtime/dangling.cs" not in walked_cs,
+            f"dangling symlinks must be omitted by iter_files: {walked_cs}",
         )
     finally:
         remove_temp_root(root)
