@@ -73,7 +73,7 @@ namespace WallstopStudios.DxAudio
 
         private static int Quantized(float value, float quantum)
         {
-            return (int)Math.Round(value / quantum);
+            return AudioMath.RoundToInt(value / quantum, int.MinValue, int.MaxValue, 0);
         }
 
         private static float LerpLog(float from, float to, float t)

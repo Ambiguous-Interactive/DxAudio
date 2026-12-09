@@ -82,14 +82,14 @@ namespace WallstopStudios.DxAudio
             while (read != end)
             {
                 int start = read & Mask;
-                int channels = (int)_queue[start];
+                int channels = AudioMath.TruncateToInt(_queue[start], -TruePeakFilter.MaxChannels, TruePeakFilter.MaxChannels, 0);
                 if (channels == 0)
                 {
                     read = unchecked(read + Capacity - start);
                     continue;
                 }
 
-                int count = (int)_queue[start + 1];
+                int count = AudioMath.TruncateToInt(_queue[start + 1], 0, Capacity, 0);
                 if (revision == BitConverter.SingleToInt32Bits(_queue[start + 2]))
                 {
                     if (channels < 0)

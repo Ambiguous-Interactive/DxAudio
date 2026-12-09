@@ -13,7 +13,7 @@ namespace WallstopStudios.DxAudio
         private static int DrawIndex(int count, float draw)
         {
             double scaled = (double)AudioMath.Clamp(draw, 0f, 1f) * count;
-            return (int)Math.Min(scaled, count - 1);
+            return AudioMath.TruncateToInt(scaled, 0, count - 1);
         }
 
         internal void Reserve(int capacity)

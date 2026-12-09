@@ -99,14 +99,7 @@ namespace WallstopStudios.DxAudio
                     return 0;
                 }
 
-                long frames = (long)Math.Round((double)_lengthSeconds * ResolvedSampleRate, MidpointRounding.AwayFromZero);
-                if (frames < 1L)
-                {
-                    return 1;
-                }
-
-                long maxFrames = int.MaxValue / ResolvedChannels;
-                return maxFrames < frames ? (int)maxFrames : (int)frames;
+                return AudioMath.RoundToInt((double)_lengthSeconds * ResolvedSampleRate, 1, int.MaxValue / ResolvedChannels, MidpointRounding.AwayFromZero);
             }
         }
 

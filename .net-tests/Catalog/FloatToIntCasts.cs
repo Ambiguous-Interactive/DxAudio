@@ -1,0 +1,841 @@
+namespace WallstopStudios.DxAudio.Tooling
+{
+    using System;
+    using System.Collections.Generic;
+    using System.Linq;
+    using Microsoft.CodeAnalysis;
+    using Microsoft.CodeAnalysis.CSharp;
+    using Microsoft.CodeAnalysis.CSharp.Syntax;
+    using Microsoft.CodeAnalysis.Operations;
+
+    /// <summary>Refuses unguarded float-to-integer conversions in <c>Runtime/</c> (#191).</summary>
+    /// <remarks>
+    /// Converting a <c>float</c> or <c>double</c> NaN or out-of-range value to an integer produces different results across
+    /// CoreCLR, Mono x64, Mono ARM64, and IL2CPP (#191, #299). A conversion in <c>Runtime/</c> must either convert a
+    /// compile-time finite in-range constant, pass through <c>AudioMath.ClampFinite</c> with in-range bounds, use a shared
+    /// bounded <c>AudioMath</c> helper, or be dominated by a local NaN-rejecting range guard on the same variable.
+    /// </remarks>
+    internal static class FloatToIntCasts
+    {
+        // A12a covers non-DSP Runtime directories; A12b widens this to all of Runtime/.
+        public static bool InScope(SyntaxTree tree)
+        {
+            return tree.FilePath.StartsWith("Runtime/", StringComparison.Ordinal) && !tree.FilePath.StartsWith("Runtime/Core/Dsp/", StringComparison.Ordinal);
+        }
+
+        public static void Check(SyntaxTree tree, SemanticModel model, ISet<string> findings)
+        {
+            foreach (SyntaxNode node in tree.GetRoot().DescendantNodes())
+            {
+                if (node is CastExpressionSyntax cast)
+                {
+                    CheckCast(cast, model, findings);
+                    continue;
+                }
+
+                if (node is InvocationExpressionSyntax invocation)
+                {
+                    CheckInvocation(invocation, model, findings);
+                    continue;
+                }
+
+                if (
+                    node is ExpressionSyntax
+                    && model.GetOperation(node) is IMethodReferenceOperation reference
+                    && reference.Syntax == node
+                    && IsBannedConversionMethod(reference.Method)
+                )
+                {
+                    findings.Add(
+                        $"{SourceChecks.Location(node)}: [float-to-int] '{reference.Method.ContainingType.Name}.{reference.Method.Name}' converts a floating-point value to an integer "
+                            + "without a NaN and range guard. Use a bounded AudioMath helper instead (#191)."
+                    );
+                }
+            }
+        }
+
+        private static void CheckCast(CastExpressionSyntax cast, SemanticModel model, ISet<string> findings)
+        {
+            ITypeSymbol targetType = model.GetTypeInfo(cast).Type;
+            if (!TryGetTargetRange(targetType, out TargetRange range))
+            {
+                return;
+            }
+
+            ITypeSymbol sourceType = model.GetTypeInfo(cast.Expression).Type;
+            if (!IsFloatingPoint(sourceType))
+            {
+                if (sourceType is { TypeKind: TypeKind.Error })
+                {
+                    string typeDetail = sourceType.Name is not "" ? $"casts unresolved type '{sourceType.ToDisplayString()}'" : "casts an unresolved expression";
+                    findings.Add(
+                        $"{SourceChecks.Location(cast)}: [float-to-int] '{cast}' {typeDetail} to {targetType.ToDisplayString(SymbolDisplayFormat.MinimallyQualifiedFormat)}, "
+                            + "so the check cannot prove it is not an unguarded float-to-integer conversion (#191)."
+                    );
+                }
+
+                return;
+            }
+
+            if (IsGuardedConversion(cast, cast.Expression, sourceType, range, RoundingKind.Truncate, model))
+            {
+                return;
+            }
+
+            string sourceName = sourceType.ToDisplayString(SymbolDisplayFormat.MinimallyQualifiedFormat);
+            string targetName = targetType.ToDisplayString(SymbolDisplayFormat.MinimallyQualifiedFormat);
+            findings.Add(
+                $"{SourceChecks.Location(cast)}: [float-to-int] '{cast}' converts {sourceName} to {targetName} without a local NaN and range guard. "
+                    + "Use a bounded AudioMath helper (TruncateToInt, RoundToInt, FloorToInt, CeilingToInt, TruncateToInt64, RoundToInt64) or guard NaN and bounds locally (#191)."
+            );
+        }
+
+        private static void CheckInvocation(InvocationExpressionSyntax invocation, SemanticModel model, ISet<string> findings)
+        {
+            SymbolInfo info = model.GetSymbolInfo(invocation);
+            if (info.Symbol is IMethodSymbol method)
+            {
+                CheckResolvedInvocation(invocation, method, model, findings);
+                return;
+            }
+
+            if (info.Symbol != null || info.CandidateSymbols.Length == 0 || invocation.ArgumentList.Arguments.Count == 0)
+            {
+                return;
+            }
+
+            IMethodSymbol[] candidates = info.CandidateSymbols.OfType<IMethodSymbol>().Where(IsBannedConversionMethod).ToArray();
+            if (candidates.Length == 0)
+            {
+                return;
+            }
+
+            ITypeSymbol argType = model.GetTypeInfo(invocation.ArgumentList.Arguments[0].Expression).Type;
+            if (IsFloatingPoint(argType) || argType is null or { TypeKind: TypeKind.Error })
+            {
+                findings.Add(
+                    $"{SourceChecks.Location(invocation)}: [float-to-int] '{candidates[0].ContainingType.Name}.{candidates[0].Name}' has an unresolved or floating-point argument, "
+                        + "so the check cannot prove it is not an unguarded float-to-integer conversion (#191)."
+                );
+            }
+        }
+
+        private static void CheckResolvedInvocation(InvocationExpressionSyntax invocation, IMethodSymbol method, SemanticModel model, ISet<string> findings)
+        {
+            if (invocation.ArgumentList.Arguments.Count != 1)
+            {
+                return;
+            }
+
+            ExpressionSyntax argument = invocation.ArgumentList.Arguments[0].Expression;
+            ITypeSymbol argumentType = model.GetTypeInfo(argument).Type;
+            if (IsMathfToInt(method, out RoundingKind mathfRounding) && TryGetTargetRange(method.ReturnType, out TargetRange mathfRange))
+            {
+                if (!IsGuardedConversion(invocation, argument, argumentType, mathfRange, mathfRounding, model))
+                {
+                    findings.Add(
+                        $"{SourceChecks.Location(invocation)}: [float-to-int] 'Mathf.{method.Name}' converts float to int without a local NaN and range guard. "
+                            + "Use a bounded AudioMath helper or guard NaN and bounds locally (#191)."
+                    );
+                }
+
+                return;
+            }
+
+            if (IsConvertFloatToInt(method, out TargetRange convertRange) && !IsGuardedConversion(invocation, argument, argumentType, convertRange, RoundingKind.Round, model))
+            {
+                findings.Add(
+                    $"{SourceChecks.Location(invocation)}: [float-to-int] 'Convert.{method.Name}' converts {argumentType.ToDisplayString(SymbolDisplayFormat.MinimallyQualifiedFormat)} "
+                        + $"to {method.ReturnType.ToDisplayString(SymbolDisplayFormat.MinimallyQualifiedFormat)} without a local NaN and range guard. "
+                        + "Use a bounded AudioMath helper or guard NaN and bounds locally (#191)."
+                );
+            }
+        }
+
+        private static bool IsGuardedConversion(
+            SyntaxNode conversionNode,
+            ExpressionSyntax operand,
+            ITypeSymbol sourceType,
+            TargetRange range,
+            RoundingKind outerRounding,
+            SemanticModel model
+        )
+        {
+            ExpressionSyntax unwrapped = Unwrap(operand);
+            if (TryGetConstantDouble(unwrapped, model, out double constantValue))
+            {
+                return ValueFits(constantValue, range, outerRounding);
+            }
+
+            RoundingKind rounding = outerRounding;
+            ExpressionSyntax inner = unwrapped;
+            if (outerRounding == RoundingKind.Truncate && TryUnwrapMathRounding(unwrapped, model, out ExpressionSyntax roundedArgument, out RoundingKind innerRounding))
+            {
+                inner = Unwrap(roundedArgument);
+                rounding = innerRounding;
+                if (TryGetConstantDouble(inner, model, out double innerConstant))
+                {
+                    return ValueFits(innerConstant, range, rounding);
+                }
+            }
+
+            if (IsGuardedClampFinite(inner, range, rounding, model))
+            {
+                return true;
+            }
+
+            ISymbol targetSymbol = TrackedSymbol(inner, model);
+            if (targetSymbol == null)
+            {
+                return false;
+            }
+
+            ITypeSymbol trackedType = model.GetTypeInfo(inner).Type ?? sourceType;
+            GuardFacts facts = CollectGuardFacts(conversionNode, targetSymbol, model);
+            return facts.ProvesInRange(range, rounding, trackedType?.SpecialType == SpecialType.System_Single);
+        }
+
+        private static bool IsGuardedClampFinite(ExpressionSyntax expression, TargetRange range, RoundingKind rounding, SemanticModel model)
+        {
+            if (
+                expression is not InvocationExpressionSyntax call
+                || call.ArgumentList.Arguments.Count != 4
+                || model.GetSymbolInfo(call).Symbol is not IMethodSymbol { Name: "ClampFinite" } method
+                || !IsAudioMath(method.ContainingType)
+            )
+            {
+                return false;
+            }
+
+            return TryGetBoundInterval(call.ArgumentList.Arguments[1].Expression, true, model, out double minLow, out double minHigh)
+                && TryGetBoundInterval(call.ArgumentList.Arguments[2].Expression, true, model, out double maxLow, out double maxHigh)
+                && TryGetBoundInterval(call.ArgumentList.Arguments[3].Expression, true, model, out double fallbackLow, out double fallbackHigh)
+                && ValueFits(minLow, range, rounding)
+                && ValueFits(minHigh, range, rounding)
+                && ValueFits(maxLow, range, rounding)
+                && ValueFits(maxHigh, range, rounding)
+                && ValueFits(fallbackLow, range, rounding)
+                && ValueFits(fallbackHigh, range, rounding);
+        }
+
+        private static GuardFacts CollectGuardFacts(SyntaxNode conversionNode, ISymbol targetSymbol, SemanticModel model)
+        {
+            GuardFacts facts = new();
+            SyntaxNode current = conversionNode;
+            while (current != null && current is not MemberDeclarationSyntax && current is not AnonymousFunctionExpressionSyntax && current is not LocalFunctionStatementSyntax)
+            {
+                SyntaxNode parent = current.Parent;
+                if (parent == null)
+                {
+                    break;
+                }
+
+                if (parent is LabeledStatementSyntax)
+                {
+                    break;
+                }
+
+                if (parent is ForStatementSyntax or CommonForEachStatementSyntax or WhileStatementSyntax or DoStatementSyntax && MayModify(parent, targetSymbol, model))
+                {
+                    break;
+                }
+
+                switch (parent)
+                {
+                    case BinaryExpressionSyntax binary when binary.IsKind(SyntaxKind.LogicalAndExpression) && binary.Right == current:
+                        if (MayModify(binary.Left, targetSymbol, model))
+                        {
+                            return facts;
+                        }
+
+                        ExtractFacts(binary.Left, true, targetSymbol, model, facts);
+                        break;
+                    case BinaryExpressionSyntax binary when binary.IsKind(SyntaxKind.LogicalOrExpression) && binary.Right == current:
+                        if (MayModify(binary.Left, targetSymbol, model))
+                        {
+                            return facts;
+                        }
+
+                        ExtractFacts(binary.Left, false, targetSymbol, model, facts);
+                        break;
+                    case ConditionalExpressionSyntax conditional when conditional.WhenTrue == current:
+                        if (MayModify(conditional.Condition, targetSymbol, model))
+                        {
+                            return facts;
+                        }
+
+                        ExtractFacts(conditional.Condition, true, targetSymbol, model, facts);
+                        break;
+                    case ConditionalExpressionSyntax conditional when conditional.WhenFalse == current:
+                        if (MayModify(conditional.Condition, targetSymbol, model))
+                        {
+                            return facts;
+                        }
+
+                        ExtractFacts(conditional.Condition, false, targetSymbol, model, facts);
+                        break;
+                    case IfStatementSyntax ifStatement when ifStatement.Statement == current:
+                        if (MayModify(ifStatement.Condition, targetSymbol, model))
+                        {
+                            return facts;
+                        }
+
+                        ExtractFacts(ifStatement.Condition, true, targetSymbol, model, facts);
+                        break;
+                    case ElseClauseSyntax elseClause when elseClause.Statement == current && elseClause.Parent is IfStatementSyntax parentIf:
+                        if (MayModify(parentIf.Condition, targetSymbol, model))
+                        {
+                            return facts;
+                        }
+
+                        ExtractFacts(parentIf.Condition, false, targetSymbol, model, facts);
+                        break;
+                    case BlockSyntax block when current is StatementSyntax statement:
+                        if (CollectPrecedingStatementFacts(block, statement, targetSymbol, model, facts))
+                        {
+                            return facts;
+                        }
+
+                        break;
+                }
+
+                current = parent;
+            }
+
+            return facts;
+        }
+
+        private static bool CollectPrecedingStatementFacts(BlockSyntax block, StatementSyntax currentStatement, ISymbol targetSymbol, SemanticModel model, GuardFacts facts)
+        {
+            if (currentStatement is LabeledStatementSyntax)
+            {
+                return true;
+            }
+
+            int index = block.Statements.IndexOf(currentStatement);
+            for (int cursor = index - 1; 0 <= cursor; --cursor)
+            {
+                StatementSyntax prior = block.Statements[cursor];
+                if (prior is LabeledStatementSyntax || MayModify(prior, targetSymbol, model))
+                {
+                    return true;
+                }
+
+                if (prior is IfStatementSyntax ifStatement && AlwaysExits(ifStatement.Statement) && (ifStatement.Else == null || AlwaysExits(ifStatement.Else.Statement)))
+                {
+                    ExtractFacts(ifStatement.Condition, false, targetSymbol, model, facts);
+                }
+            }
+
+            return false;
+        }
+
+        private static bool AlwaysExits(StatementSyntax statement)
+        {
+            return statement switch
+            {
+                ReturnStatementSyntax or BreakStatementSyntax or ContinueStatementSyntax or ThrowStatementSyntax => true,
+                BlockSyntax block => 0 < block.Statements.Count && AlwaysExits(block.Statements[block.Statements.Count - 1]),
+                IfStatementSyntax { Else: not null } ifStatement => AlwaysExits(ifStatement.Statement) && AlwaysExits(ifStatement.Else.Statement),
+                _ => false,
+            };
+        }
+
+        private static bool MayModify(SyntaxNode node, ISymbol targetSymbol, SemanticModel model)
+        {
+            bool isMutableField = targetSymbol is IFieldSymbol { IsReadOnly: false };
+            foreach (SyntaxNode descendant in node.DescendantNodesAndSelf())
+            {
+                switch (descendant)
+                {
+                    case AssignmentExpressionSyntax assignment when SameSymbol(assignment.Left, targetSymbol, model):
+                    case PrefixUnaryExpressionSyntax prefix
+                        when (prefix.IsKind(SyntaxKind.PreIncrementExpression) || prefix.IsKind(SyntaxKind.PreDecrementExpression))
+                            && SameSymbol(prefix.Operand, targetSymbol, model):
+                    case PostfixUnaryExpressionSyntax postfix
+                        when (postfix.IsKind(SyntaxKind.PostIncrementExpression) || postfix.IsKind(SyntaxKind.PostDecrementExpression))
+                            && SameSymbol(postfix.Operand, targetSymbol, model):
+                    case ArgumentSyntax argument
+                        when (argument.RefKindKeyword.IsKind(SyntaxKind.RefKeyword) || argument.RefKindKeyword.IsKind(SyntaxKind.OutKeyword))
+                            && SameSymbol(argument.Expression, targetSymbol, model):
+                        return true;
+                    case InvocationExpressionSyntax invocation when isMutableField && !IsPureMathCall(invocation, model):
+                        return true;
+                }
+            }
+
+            return false;
+        }
+
+        private static bool IsPureMathCall(InvocationExpressionSyntax invocation, SemanticModel model)
+        {
+            return model.GetSymbolInfo(invocation).Symbol is IMethodSymbol method
+                && (IsSystemMath(method.ContainingType) || IsAudioMath(method.ContainingType) || IsFiniteCheck(method) || IsNaNCheck(method));
+        }
+
+        private static void ExtractFacts(ExpressionSyntax condition, bool expected, ISymbol targetSymbol, SemanticModel model, GuardFacts facts)
+        {
+            ExpressionSyntax expression = Unwrap(condition);
+            if (expression is PrefixUnaryExpressionSyntax unary && unary.IsKind(SyntaxKind.LogicalNotExpression))
+            {
+                ExtractFacts(unary.Operand, !expected, targetSymbol, model, facts);
+                return;
+            }
+
+            if (expression is BinaryExpressionSyntax binary)
+            {
+                if (expected && binary.IsKind(SyntaxKind.LogicalAndExpression))
+                {
+                    ExtractFacts(binary.Left, true, targetSymbol, model, facts);
+                    ExtractFacts(binary.Right, true, targetSymbol, model, facts);
+                    return;
+                }
+
+                if (!expected && binary.IsKind(SyntaxKind.LogicalOrExpression))
+                {
+                    ExtractFacts(binary.Left, false, targetSymbol, model, facts);
+                    ExtractFacts(binary.Right, false, targetSymbol, model, facts);
+                    return;
+                }
+
+                ExtractComparisonFacts(binary, expected, targetSymbol, model, facts);
+                return;
+            }
+
+            if (
+                expression is InvocationExpressionSyntax call
+                && call.ArgumentList.Arguments.Count == 1
+                && SameSymbol(call.ArgumentList.Arguments[0].Expression, targetSymbol, model)
+                && model.GetSymbolInfo(call).Symbol is IMethodSymbol method
+                && ((expected && IsFiniteCheck(method)) || (!expected && IsNaNCheck(method)))
+            )
+            {
+                facts.NotNaN = true;
+            }
+        }
+
+        private static void ExtractComparisonFacts(BinaryExpressionSyntax binary, bool expected, ISymbol targetSymbol, SemanticModel model, GuardFacts facts)
+        {
+            SyntaxKind kind = binary.Kind();
+            if (
+                kind != SyntaxKind.LessThanExpression
+                && kind != SyntaxKind.LessThanOrEqualExpression
+                && kind != SyntaxKind.GreaterThanExpression
+                && kind != SyntaxKind.GreaterThanOrEqualExpression
+            )
+            {
+                return;
+            }
+
+            bool leftIsTarget = SameSymbol(binary.Left, targetSymbol, model);
+            if (leftIsTarget == SameSymbol(binary.Right, targetSymbol, model))
+            {
+                return;
+            }
+
+            ExpressionSyntax boundExpression = leftIsTarget ? binary.Right : binary.Left;
+            bool isLess = leftIsTarget
+                ? kind == SyntaxKind.LessThanExpression || kind == SyntaxKind.LessThanOrEqualExpression
+                : kind == SyntaxKind.GreaterThanExpression || kind == SyntaxKind.GreaterThanOrEqualExpression;
+            bool isStrict = kind == SyntaxKind.LessThanExpression || kind == SyntaxKind.GreaterThanExpression;
+            if (!TryGetBoundInterval(boundExpression, IsFloatComparison(binary, model), model, out double boundMin, out double boundMax))
+            {
+                return;
+            }
+
+            if (expected)
+            {
+                // A true IEEE 754 ordered comparison always proves the operand is not NaN.
+                if (isLess)
+                {
+                    facts.AddUpper(boundMax, isStrict, provesNotNaN: true);
+                }
+                else
+                {
+                    facts.AddLower(boundMin, isStrict, provesNotNaN: true);
+                }
+            }
+            else if (isLess)
+            {
+                // A false IEEE 754 ordered comparison does NOT reject NaN; it applies only once NotNaN is also proven.
+                facts.AddLower(boundMin, !isStrict, provesNotNaN: false);
+            }
+            else
+            {
+                facts.AddUpper(boundMax, !isStrict, provesNotNaN: false);
+            }
+        }
+
+        private static bool IsFloatComparison(BinaryExpressionSyntax binary, SemanticModel model)
+        {
+            ITypeSymbol leftType = model.GetTypeInfo(binary.Left).ConvertedType ?? model.GetTypeInfo(binary.Left).Type;
+            ITypeSymbol rightType = model.GetTypeInfo(binary.Right).ConvertedType ?? model.GetTypeInfo(binary.Right).Type;
+            return leftType?.SpecialType == SpecialType.System_Single && rightType?.SpecialType == SpecialType.System_Single;
+        }
+
+        private static bool TryGetBoundInterval(ExpressionSyntax expression, bool evaluatedInFloat, SemanticModel model, out double minimum, out double maximum)
+        {
+            if (TryGetConstantDouble(expression, model, out double constant) && !double.IsNaN(constant) && !double.IsInfinity(constant))
+            {
+                double adjusted = evaluatedInFloat ? (double)(float)constant : constant;
+                if (!double.IsInfinity(adjusted))
+                {
+                    minimum = adjusted;
+                    maximum = adjusted;
+                    return true;
+                }
+            }
+
+            ITypeSymbol type = model.GetTypeInfo(Unwrap(expression)).Type;
+            if (type != null && type.SpecialType is not (SpecialType.System_IntPtr or SpecialType.System_UIntPtr) && TryGetTargetRange(type, out TargetRange range))
+            {
+                double typeMax = range.ExclusiveMax <= 4294967296d ? range.ExclusiveMax - 1d : range.ExclusiveMax;
+                minimum = evaluatedInFloat ? (double)(float)range.InclusiveMin : range.InclusiveMin;
+                maximum = evaluatedInFloat ? (double)(float)typeMax : typeMax;
+                return true;
+            }
+
+            minimum = 0d;
+            maximum = 0d;
+            return false;
+        }
+
+        private static bool TryGetTargetRange(ITypeSymbol type, out TargetRange range)
+        {
+            if (type is INamedTypeSymbol { TypeKind: TypeKind.Enum, EnumUnderlyingType: not null } enumType)
+            {
+                type = enumType.EnumUnderlyingType;
+            }
+
+            (bool matched, double min, double max) = (type?.SpecialType ?? SpecialType.None) switch
+            {
+                SpecialType.System_SByte => (true, -128d, 128d),
+                SpecialType.System_Byte => (true, 0d, 256d),
+                SpecialType.System_Int16 => (true, -32768d, 32768d),
+                SpecialType.System_UInt16 or SpecialType.System_Char => (true, 0d, 65536d),
+                SpecialType.System_Int32 or SpecialType.System_IntPtr => (true, -2147483648d, 2147483648d),
+                SpecialType.System_UInt32 or SpecialType.System_UIntPtr => (true, 0d, 4294967296d),
+                SpecialType.System_Int64 => (true, -9223372036854775808d, 9223372036854775808d),
+                SpecialType.System_UInt64 => (true, 0d, 18446744073709551616d),
+                _ => (false, 0d, 0d),
+            };
+            range = new TargetRange(min, max);
+            return matched;
+        }
+
+        private static bool ValueFits(double value, TargetRange range, RoundingKind rounding)
+        {
+            if (double.IsNaN(value) || double.IsInfinity(value))
+            {
+                return false;
+            }
+
+            double converted = rounding switch
+            {
+                RoundingKind.Floor => Math.Floor(value),
+                RoundingKind.Ceiling => Math.Ceiling(value),
+                RoundingKind.Round => Math.Round(value, MidpointRounding.AwayFromZero),
+                _ => Math.Truncate(value),
+            };
+            return range.InclusiveMin <= converted && converted < range.ExclusiveMax;
+        }
+
+        private static bool LowerFits(Bound lower, TargetRange range, RoundingKind rounding)
+        {
+            if (double.IsNaN(lower.Value) || double.IsInfinity(lower.Value))
+            {
+                return false;
+            }
+
+            return rounding == RoundingKind.Floor && !lower.Strict ? range.InclusiveMin <= Math.Floor(lower.Value) : range.InclusiveMin <= lower.Value;
+        }
+
+        private static bool UpperFits(Bound upper, TargetRange range, RoundingKind rounding, bool sourceIsFloat)
+        {
+            if (double.IsNaN(upper.Value) || double.IsInfinity(upper.Value))
+            {
+                return false;
+            }
+
+            if (!upper.Strict)
+            {
+                return ValueFits(upper.Value, range, rounding);
+            }
+
+            if (range.ExclusiveMax < upper.Value)
+            {
+                return false;
+            }
+
+            if (upper.Value == range.ExclusiveMax && (rounding == RoundingKind.Truncate || rounding == RoundingKind.Floor))
+            {
+                return true;
+            }
+
+            double predecessor = sourceIsFloat ? BitDecrementFloat(upper.Value) : Math.BitDecrement(upper.Value);
+            return ValueFits(predecessor, range, rounding);
+        }
+
+        private static double BitDecrementFloat(double value)
+        {
+            float narrowed = (float)value;
+            return float.IsInfinity(narrowed) ? float.MaxValue : MathF.BitDecrement(narrowed);
+        }
+
+        private static bool TryUnwrapMathRounding(ExpressionSyntax expression, SemanticModel model, out ExpressionSyntax argument, out RoundingKind rounding)
+        {
+            if (
+                expression is InvocationExpressionSyntax call
+                && 1 <= call.ArgumentList.Arguments.Count
+                && model.GetSymbolInfo(call).Symbol is IMethodSymbol method
+                && IsSystemMath(method.ContainingType)
+            )
+            {
+                RoundingKind kind = method.Name switch
+                {
+                    "Round" => RoundingKind.Round,
+                    "Floor" => RoundingKind.Floor,
+                    "Ceiling" => RoundingKind.Ceiling,
+                    "Truncate" => RoundingKind.Truncate,
+                    _ => default,
+                };
+                if (kind != default)
+                {
+                    argument = call.ArgumentList.Arguments[0].Expression;
+                    rounding = kind;
+                    return true;
+                }
+            }
+
+            argument = null;
+            rounding = default;
+            return false;
+        }
+
+        private static bool TryGetConstantDouble(ExpressionSyntax expression, SemanticModel model, out double value)
+        {
+            Optional<object> constant = model.GetConstantValue(expression);
+            if (!constant.HasValue || constant.Value == null)
+            {
+                value = 0d;
+                return false;
+            }
+
+            (bool matched, double resolved) = constant.Value switch
+            {
+                float f => (true, (double)f),
+                double d => (true, d),
+                sbyte sb => (true, (double)sb),
+                byte b => (true, (double)b),
+                short s => (true, (double)s),
+                ushort us => (true, (double)us),
+                int i => (true, (double)i),
+                uint ui => (true, (double)ui),
+                long l => (true, (double)l),
+                ulong ul => (true, (double)ul),
+                char c => (true, (double)c),
+                _ => (false, 0d),
+            };
+            value = resolved;
+            return matched;
+        }
+
+        private static ISymbol TrackedSymbol(ExpressionSyntax expression, SemanticModel model)
+        {
+            ExpressionSyntax unwrapped = Unwrap(expression);
+            if (unwrapped is not IdentifierNameSyntax && unwrapped is not MemberAccessExpressionSyntax { Expression: ThisExpressionSyntax })
+            {
+                return null;
+            }
+
+            ISymbol symbol = model.GetSymbolInfo(unwrapped).Symbol;
+            return symbol is ILocalSymbol or IParameterSymbol or IFieldSymbol ? symbol : null;
+        }
+
+        private static bool SameSymbol(ExpressionSyntax expression, ISymbol targetSymbol, SemanticModel model)
+        {
+            ISymbol symbol = TrackedSymbol(expression, model);
+            return symbol != null && SymbolEqualityComparer.Default.Equals(symbol, targetSymbol);
+        }
+
+        private static ExpressionSyntax Unwrap(ExpressionSyntax expression)
+        {
+            while (expression is ParenthesizedExpressionSyntax parenthesized)
+            {
+                expression = parenthesized.Expression;
+            }
+
+            return expression;
+        }
+
+        private static bool IsFloatingPoint(ITypeSymbol type)
+        {
+            return type != null && (type.SpecialType == SpecialType.System_Single || type.SpecialType == SpecialType.System_Double);
+        }
+
+        private static bool IsSystemMath(INamedTypeSymbol type)
+        {
+            return type is { Name: "Math" or "MathF", ContainingNamespace: { Name: "System", ContainingNamespace: { IsGlobalNamespace: true } } };
+        }
+
+        private static bool IsAudioMath(INamedTypeSymbol type)
+        {
+            return type is { Name: "AudioMath" } && type.ContainingNamespace.ToDisplayString() == "WallstopStudios.DxAudio";
+        }
+
+        private static bool IsFiniteCheck(IMethodSymbol method)
+        {
+            return method.Name == "IsFinite"
+                && (
+                    IsAudioMath(method.ContainingType)
+                    || method.ContainingType.SpecialType == SpecialType.System_Single
+                    || method.ContainingType.SpecialType == SpecialType.System_Double
+                );
+        }
+
+        private static bool IsNaNCheck(IMethodSymbol method)
+        {
+            return method.Name == "IsNaN" && (method.ContainingType.SpecialType == SpecialType.System_Single || method.ContainingType.SpecialType == SpecialType.System_Double);
+        }
+
+        private static bool IsMathfToInt(IMethodSymbol method, out RoundingKind rounding)
+        {
+            if (method.ContainingType is { Name: "Mathf", ContainingNamespace: { Name: "UnityEngine", ContainingNamespace: { IsGlobalNamespace: true } } })
+            {
+                rounding = method.Name switch
+                {
+                    "FloorToInt" => RoundingKind.Floor,
+                    "CeilToInt" => RoundingKind.Ceiling,
+                    "RoundToInt" => RoundingKind.Round,
+                    _ => default,
+                };
+                return rounding != default;
+            }
+
+            rounding = default;
+            return false;
+        }
+
+        private static bool IsConvertFloatToInt(IMethodSymbol method, out TargetRange range)
+        {
+            if (
+                method.ContainingType is { Name: "Convert", ContainingNamespace: { Name: "System", ContainingNamespace: { IsGlobalNamespace: true } } }
+                && method.Parameters.Length == 1
+                && IsFloatingPoint(method.Parameters[0].Type)
+                && TryGetTargetRange(method.ReturnType, out range)
+            )
+            {
+                return method.Name is "ToSByte" or "ToByte" or "ToInt16" or "ToUInt16" or "ToInt32" or "ToUInt32" or "ToInt64" or "ToUInt64" or "ToChar";
+            }
+
+            range = new TargetRange(0d, 0d);
+            return false;
+        }
+
+        private static bool IsBannedConversionMethod(IMethodSymbol method)
+        {
+            return IsMathfToInt(method, out _) || IsConvertFloatToInt(method, out _);
+        }
+
+        private enum RoundingKind
+        {
+            [Obsolete("Unset enum value; pass an explicit member.", true)]
+            Unknown = 0,
+            Truncate = 1,
+            Floor = 2,
+            Ceiling = 3,
+            Round = 4,
+        }
+
+        private readonly struct Bound
+        {
+            internal readonly double Value;
+            internal readonly bool Strict;
+
+            internal Bound(double value, bool strict)
+            {
+                Value = value;
+                Strict = strict;
+            }
+        }
+
+        private readonly struct TargetRange
+        {
+            internal readonly double InclusiveMin;
+            internal readonly double ExclusiveMax;
+
+            internal TargetRange(double inclusiveMin, double exclusiveMax)
+            {
+                InclusiveMin = inclusiveMin;
+                ExclusiveMax = exclusiveMax;
+            }
+        }
+
+        private sealed class GuardFacts
+        {
+            internal bool NotNaN;
+            internal Bound? Lower;
+            internal Bound? Upper;
+            internal Bound? LowerIfNotNaN;
+            internal Bound? UpperIfNotNaN;
+
+            private static Bound TighterLower(Bound? existing, Bound candidate)
+            {
+                if (!existing.HasValue || existing.Value.Value < candidate.Value)
+                {
+                    return candidate;
+                }
+
+                return candidate.Value < existing.Value.Value ? existing.Value : new Bound(existing.Value.Value, existing.Value.Strict || candidate.Strict);
+            }
+
+            private static Bound TighterUpper(Bound? existing, Bound candidate)
+            {
+                if (!existing.HasValue || candidate.Value < existing.Value.Value)
+                {
+                    return candidate;
+                }
+
+                return existing.Value.Value < candidate.Value ? existing.Value : new Bound(existing.Value.Value, existing.Value.Strict || candidate.Strict);
+            }
+
+            internal void AddLower(double value, bool strict, bool provesNotNaN)
+            {
+                if (provesNotNaN)
+                {
+                    NotNaN = true;
+                    Lower = TighterLower(Lower, new Bound(value, strict));
+                }
+                else
+                {
+                    LowerIfNotNaN = TighterLower(LowerIfNotNaN, new Bound(value, strict));
+                }
+            }
+
+            internal void AddUpper(double value, bool strict, bool provesNotNaN)
+            {
+                if (provesNotNaN)
+                {
+                    NotNaN = true;
+                    Upper = TighterUpper(Upper, new Bound(value, strict));
+                }
+                else
+                {
+                    UpperIfNotNaN = TighterUpper(UpperIfNotNaN, new Bound(value, strict));
+                }
+            }
+
+            internal bool ProvesInRange(TargetRange range, RoundingKind rounding, bool sourceIsFloat)
+            {
+                if (!NotNaN)
+                {
+                    return false;
+                }
+
+                Bound? lower = LowerIfNotNaN.HasValue ? TighterLower(Lower, LowerIfNotNaN.Value) : Lower;
+                Bound? upper = UpperIfNotNaN.HasValue ? TighterUpper(Upper, UpperIfNotNaN.Value) : Upper;
+                return lower.HasValue && upper.HasValue && LowerFits(lower.Value, range, rounding) && UpperFits(upper.Value, range, rounding, sourceIsFloat);
+            }
+        }
+    }
+}

@@ -231,6 +231,7 @@ def check_sources(environment: dict[str, str] | None) -> None:
         root = Path(directory) / "controls"
         shutil.copytree(CONTROLS, root)
         shutil.copy2(ROOT.parent / "Runtime" / "Core" / "TypeTraits.cs", root / "Runtime" / "Core")
+        shutil.copy2(ROOT.parent / "Runtime" / "Core" / "AudioMath.cs", root / "Runtime" / "Core")
         expected = {
             (f"{path.relative_to(root).as_posix()}:{number}", rule)
             for path in root.rglob("*.cs")

@@ -114,7 +114,7 @@ namespace WallstopStudios.DxAudio
 
             if (_weights != null)
             {
-                _hopFrames = (int)Math.Round(sampleRate / 10d, MidpointRounding.AwayFromZero);
+                _hopFrames = AudioMath.RoundToInt(sampleRate / 10d, 1, int.MaxValue, MidpointRounding.AwayFromZero);
                 /*
                     Bilinear design reproduces the BS.1770 Annex 1 tables at 48 kHz.
                     See FFmpeg's libavfilter/f_ebur128.c for the filter parameters.

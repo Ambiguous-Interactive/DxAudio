@@ -144,13 +144,13 @@ namespace WallstopStudios.DxAudio.WebGL
             }
 
             double kept = DxAudioWebFlushAfter(_handle, keepSeconds);
-            if (!AudioMath.IsFinite(kept) || kept < 0d)
+            if (!AudioMath.IsFinite(kept) || kept < 0d || AudioMath.ExclusiveMaximumInt64AsDouble <= kept)
             {
                 keptEndFrame = 0L;
                 return false;
             }
 
-            keptEndFrame = (long)Math.Round(kept);
+            keptEndFrame = AudioMath.RoundToInt64(kept, 0L, long.MaxValue);
             return true;
         }
 

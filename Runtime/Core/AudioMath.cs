@@ -2,6 +2,7 @@ namespace WallstopStudios.DxAudio
 {
     using System;
     using System.Diagnostics;
+    using System.Runtime.CompilerServices;
 
     /// <summary>The handful of numeric helpers the audio types share.</summary>
     /// <remarks>
@@ -12,6 +13,12 @@ namespace WallstopStudios.DxAudio
     {
         /// <summary>The level a mixer treats as silence, in decibels.</summary>
         public const float SilentDecibels = -80f;
+
+        /// <summary>Exact <c>double</c> representation of <see cref="long.MinValue"/> (<c>-2^63</c>).</summary>
+        internal const double MinimumInt64AsDouble = -9223372036854775808d;
+
+        /// <summary>Exact <c>double</c> representation of <c>2^63</c>; every <c>double</c> strictly below this fits in <see cref="long"/>.</summary>
+        internal const double ExclusiveMaximumInt64AsDouble = 9223372036854775808d;
 
         public static float Clamp(float value, float min, float max)
         {
@@ -125,6 +132,114 @@ namespace WallstopStudios.DxAudio
         internal static float ClampFinite(float value, float minimum, float maximum, float fallback)
         {
             return IsFinite(value) ? Clamp(value, minimum, maximum) : fallback;
+        }
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        internal static int TruncateToInt(double value, int minimum, int maximum)
+        {
+            return TruncateToInt(value, minimum, maximum, minimum);
+        }
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        internal static int TruncateToInt(double value, int minimum, int maximum, int fallback)
+        {
+            if (double.IsNaN(value))
+            {
+                return fallback;
+            }
+
+            if (value <= minimum)
+            {
+                return minimum;
+            }
+
+            if (maximum <= value)
+            {
+                return maximum;
+            }
+
+            return (int)value;
+        }
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        internal static int RoundToInt(double value, int minimum, int maximum, MidpointRounding mode = MidpointRounding.ToEven)
+        {
+            return TruncateToInt(Math.Round(value, mode), minimum, maximum, minimum);
+        }
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        internal static int RoundToInt(double value, int minimum, int maximum, int fallback, MidpointRounding mode = MidpointRounding.ToEven)
+        {
+            return TruncateToInt(Math.Round(value, mode), minimum, maximum, fallback);
+        }
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        internal static int FloorToInt(double value, int minimum, int maximum)
+        {
+            return TruncateToInt(Math.Floor(value), minimum, maximum, minimum);
+        }
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        internal static int FloorToInt(double value, int minimum, int maximum, int fallback)
+        {
+            return TruncateToInt(Math.Floor(value), minimum, maximum, fallback);
+        }
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        internal static int CeilingToInt(double value, int minimum, int maximum)
+        {
+            return TruncateToInt(Math.Ceiling(value), minimum, maximum, minimum);
+        }
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        internal static int CeilingToInt(double value, int minimum, int maximum, int fallback)
+        {
+            return TruncateToInt(Math.Ceiling(value), minimum, maximum, fallback);
+        }
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        internal static long TruncateToInt64(double value, long minimum, long maximum)
+        {
+            return TruncateToInt64(value, minimum, maximum, minimum);
+        }
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        internal static long TruncateToInt64(double value, long minimum, long maximum, long fallback)
+        {
+            if (double.IsNaN(value))
+            {
+                return fallback;
+            }
+
+            if (value <= MinimumInt64AsDouble)
+            {
+                return minimum;
+            }
+
+            if (ExclusiveMaximumInt64AsDouble <= value)
+            {
+                return maximum;
+            }
+
+            long converted = (long)value;
+            if (converted < minimum)
+            {
+                return minimum;
+            }
+
+            return maximum < converted ? maximum : converted;
+        }
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        internal static long RoundToInt64(double value, long minimum, long maximum, MidpointRounding mode = MidpointRounding.ToEven)
+        {
+            return TruncateToInt64(Math.Round(value, mode), minimum, maximum, minimum);
+        }
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        internal static long RoundToInt64(double value, long minimum, long maximum, long fallback, MidpointRounding mode = MidpointRounding.ToEven)
+        {
+            return TruncateToInt64(Math.Round(value, mode), minimum, maximum, fallback);
         }
     }
 }

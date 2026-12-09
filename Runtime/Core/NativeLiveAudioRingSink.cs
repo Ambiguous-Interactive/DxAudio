@@ -118,7 +118,7 @@ namespace WallstopStudios.DxAudio
             }
 
             double requestedFrames = Math.Ceiling(sampleRate * capacitySeconds);
-            if (!AudioMath.IsFinite(requestedFrames) || MaximumCapacityFrames < requestedFrames)
+            if (!AudioMath.IsFinite(requestedFrames) || requestedFrames < 1d || MaximumCapacityFrames < requestedFrames)
             {
                 return false;
             }

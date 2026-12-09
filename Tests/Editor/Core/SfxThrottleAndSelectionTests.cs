@@ -254,5 +254,27 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             Assert.That(bag.Next(3, 0, 2, 1f), Is.EqualTo(1));
             Assert.That(bag.Next(3, 0, 1, 1f), Is.EqualTo(2));
         }
+
+        [TestCase(float.NaN, 0, 1, TestName = "NaN draw picks take 0 then advances to take 1")]
+        [TestCase(float.NegativeInfinity, 0, 1, TestName = "Negative infinity draw clamps to take 0 then 1")]
+        [TestCase(float.PositiveInfinity, 3, 2, TestName = "Positive infinity draw clamps to last take then second to last")]
+        public void SelectionHandlesNonFiniteDrawsDeterministically(float unitRandom, int expectedFirst, int expectedSecond)
+        {
+            SfxSelection<string> selection = new();
+            Assert.That(selection.TryNext("cue", 4, unitRandom, out int first), Is.True);
+            Assert.That(selection.TryNext("cue", 4, unitRandom, out int second), Is.True);
+
+            Assert.That(first, Is.EqualTo(expectedFirst));
+            Assert.That(second, Is.EqualTo(expectedSecond));
+        }
+
+        [TestCase(float.NaN, 0, TestName = "Shuffle bag maps NaN draw to index 0")]
+        [TestCase(float.NegativeInfinity, 0, TestName = "Shuffle bag clamps negative infinity draw to index 0")]
+        [TestCase(float.PositiveInfinity, 3, TestName = "Shuffle bag clamps positive infinity draw to last index")]
+        public void ShuffleBagHandlesNonFiniteDrawsDeterministically(float unitRandom, int expectedFirst)
+        {
+            SfxShuffleBag bag = new();
+            Assert.That(bag.Next(4, 0, -1, unitRandom), Is.EqualTo(expectedFirst));
+        }
     }
 }

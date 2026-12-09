@@ -122,7 +122,7 @@ namespace WallstopStudios.DxAudio
 
             _chunkBuffer = new float[chunkFrames * channels];
             double chunkSeconds = chunkFrames / (double)sampleRate;
-            _maxChunksPerPump = Math.Max(1, (int)Math.Ceiling(targetLeadSeconds / chunkSeconds) + 2);
+            _maxChunksPerPump = AudioMath.CeilingToInt(targetLeadSeconds / chunkSeconds, 0, int.MaxValue - 2) + 2;
             SampleRate = sampleRate;
             Channels = channels;
             ChunkFrames = chunkFrames;
