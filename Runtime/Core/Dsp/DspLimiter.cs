@@ -104,7 +104,6 @@ namespace WallstopStudios.DxAudio
                 }
 
                 _releaseSeconds = Math.Max(0f, value);
-                _releaseCoefficient = AudioMath.OnePoleCoefficient(_releaseSeconds, _sampleRate);
             }
         }
 
@@ -119,25 +118,27 @@ namespace WallstopStudios.DxAudio
         public override int LatencySamples => _delayFrames;
 
         /// <summary>How far the gain is currently held down, in decibels; zero is not limiting.</summary>
-        public override float GainReductionDecibels => AudioMath.LinearToDecibels(_gain);
+        public override float GainReductionDecibels => AudioMath.LinearToDecibels(_lastGain);
 
         private float _ceiling;
         private float _lookaheadSeconds;
         private float _releaseSeconds;
+        private float _appliedReleaseSeconds;
         private float[] _delay;
         private int _delayFrames;
         private int _delayIndex;
         private int _channels;
         private int _sampleRate;
-        private float _releaseCoefficient;
-        private float _gain;
+        private double _releaseCoefficient;
+        private double _gain;
+        private float _lastGain;
         private int _holdFrames;
         private TruePeakFilter _detector;
         private TruePeakFilter _meter;
         private int[] _ramp;
         private long _rampSum;
         private int _rampIndex;
-        private float _held;
+        private double _held;
         private int _unreadTruePeak;
 
         public DspLimiter()
@@ -145,10 +146,12 @@ namespace WallstopStudios.DxAudio
             _ceiling = AudioMath.DecibelsToLinear(DefaultCeilingDecibels);
             _lookaheadSeconds = 0.005f;
             _releaseSeconds = 0.05f;
+            _appliedReleaseSeconds = float.NaN;
             _delay = Array.Empty<float>();
             _ramp = Array.Empty<int>();
-            _gain = 1f;
-            _held = 1f;
+            _gain = 1d;
+            _lastGain = 1f;
+            _held = 1d;
             _unreadTruePeak = NoUnreadTruePeak;
         }
 
@@ -159,6 +162,8 @@ namespace WallstopStudios.DxAudio
                 return;
             }
 
+            SyncReleaseCoefficient();
+
             int stride = channels;
             if (_detector != null)
             {
@@ -167,10 +172,17 @@ namespace WallstopStudios.DxAudio
             }
 
             int frames = count / stride;
+            double ceiling = _ceiling;
+            double gain = _gain;
+            double release = _releaseCoefficient;
+            int delayFrames = _delayFrames;
+            int delayIndex = _delayIndex;
+            int holdFrames = _holdFrames;
+            float[] delay = _delay;
             for (int frame = 0; frame < frames; ++frame)
             {
                 int frameStart = offset + (frame * stride);
-                int slot = _delayIndex * stride;
+                int slot = delayIndex * stride;
                 float incomingPeak = 0f;
                 float outgoingPeak = 0f;
                 for (int channel = 0; channel < stride; ++channel)
@@ -185,9 +197,9 @@ namespace WallstopStudios.DxAudio
                         The frame that leaves now was measured by an earlier block, so a ceiling lowered since
                         then has to be enforced against it as well.
                     */
-                    if (0 < _delayFrames)
+                    if (0 < delayFrames)
                     {
-                        float outgoing = Math.Abs(_delay[slot + channel]);
+                        float outgoing = Math.Abs(delay[slot + channel]);
                         if (outgoingPeak < outgoing)
                         {
                             outgoingPeak = outgoing;
@@ -200,47 +212,48 @@ namespace WallstopStudios.DxAudio
                     renews it. The countdown still runs whenever nothing renews it, even while a peak in flight holds
                     the gain down; otherwise a sustained passage would extend the hold by its own length.
                 */
-                if (_ceiling < incomingPeak)
+                if (ceiling < incomingPeak)
                 {
-                    _holdFrames = _delayFrames;
+                    holdFrames = delayFrames;
                 }
-                else if (0 < _holdFrames)
+                else if (0 < holdFrames)
                 {
-                    _holdFrames--;
+                    holdFrames--;
                 }
 
                 float peak = outgoingPeak < incomingPeak ? incomingPeak : outgoingPeak;
-                if (_ceiling < peak)
+                if (ceiling < peak)
                 {
                     /*
                         The frame that leaves is measured against the ceiling of its own block too, so a ceiling
                         lowered since it was stored still holds.
                     */
-                    float neededGain = _ceiling / peak;
-                    if (neededGain < _gain)
+                    double neededGain = ceiling / peak;
+                    if (neededGain < gain)
                     {
-                        _gain = neededGain;
+                        gain = neededGain;
                     }
                 }
-                else if (0 == _holdFrames)
+                else if (0 == holdFrames)
                 {
-                    _gain += (1f - _gain) * _releaseCoefficient;
+                    gain += (1d - gain) * release;
                 }
 
-                if (0 < _delayFrames)
+                float frameGain = (float)gain;
+                if (0 < delayFrames)
                 {
                     for (int channel = 0; channel < stride; ++channel)
                     {
                         int index = frameStart + channel;
-                        float delayed = _delay[slot + channel];
-                        _delay[slot + channel] = buffer[index];
-                        buffer[index] = delayed * _gain;
+                        float delayed = delay[slot + channel];
+                        delay[slot + channel] = buffer[index];
+                        buffer[index] = delayed * frameGain;
                     }
 
-                    ++_delayIndex;
-                    if (_delayIndex == _delayFrames)
+                    ++delayIndex;
+                    if (delayIndex == delayFrames)
                     {
-                        _delayIndex = 0;
+                        delayIndex = 0;
                     }
                 }
                 else
@@ -248,15 +261,21 @@ namespace WallstopStudios.DxAudio
                     for (int channel = 0; channel < stride; ++channel)
                     {
                         int index = frameStart + channel;
-                        buffer[index] *= _gain;
+                        buffer[index] *= frameGain;
                     }
                 }
             }
+
+            _gain = gain;
+            _lastGain = (float)gain;
+            _holdFrames = holdFrames;
+            _delayIndex = delayIndex;
         }
 
         public override void Reset()
         {
-            _gain = 1f;
+            _gain = 1d;
+            _lastGain = 1f;
             _holdFrames = 0;
             _delayIndex = 0;
             if (_delay != null)
@@ -264,7 +283,7 @@ namespace WallstopStudios.DxAudio
                 Array.Clear(_delay, 0, _delay.Length);
             }
 
-            _held = 1f;
+            _held = 1d;
             _rampIndex = 0;
             _rampSum = (long)_ramp.Length * RampUnit;
             for (int index = 0, length = _ramp.Length; index < length; ++index)
@@ -317,15 +336,36 @@ namespace WallstopStudios.DxAudio
             }
 
             _delay = 0 < _delayFrames ? new float[_delayFrames * channels] : Array.Empty<float>();
-            _releaseCoefficient = AudioMath.OnePoleCoefficient(_releaseSeconds, sampleRate);
+            _appliedReleaseSeconds = float.NaN;
+            SyncReleaseCoefficient();
             Reset();
+        }
+
+        private void SyncReleaseCoefficient()
+        {
+            float releaseSeconds = _releaseSeconds;
+            if (releaseSeconds != _appliedReleaseSeconds)
+            {
+                _releaseCoefficient = AudioMath.OnePoleCoefficientDouble(releaseSeconds, _sampleRate);
+                _appliedReleaseSeconds = releaseSeconds;
+            }
         }
 
         private void ProcessTruePeak(float[] buffer, int offset, int count, int stride)
         {
-            float ceiling = _ceiling;
-            int span = _ramp.Length;
-            float slope = 1f / span;
+            double ceiling = _ceiling;
+            double held = _held;
+            double release = _releaseCoefficient;
+            double gain = _gain;
+            int[] ramp = _ramp;
+            int span = ramp.Length;
+            int rampIndex = _rampIndex;
+            long rampSum = _rampSum;
+            int holdFrames = _holdFrames;
+            int delayFrames = _delayFrames;
+            int delayIndex = _delayIndex;
+            float[] delay = _delay;
+            double slope = 1d / span;
             double unitAverage = 1.0 / ((double)span * RampUnit);
             int frames = count / stride;
             for (int frame = 0; frame < frames; ++frame)
@@ -338,45 +378,45 @@ namespace WallstopStudios.DxAudio
                     it moves at most needed / span per sample. That can lift the meter's reading by needed * spread /
                     span, so the gain is chosen for the peak plus that lift.
                 */
-                float lifted = peak + (spread * slope);
+                double lifted = peak + (spread * slope);
                 if (ceiling < lifted)
                 {
-                    float needed = ceiling / lifted;
-                    if (needed < _held)
+                    double needed = ceiling / lifted;
+                    if (needed < held)
                     {
-                        _held = needed;
+                        held = needed;
                     }
 
-                    _holdFrames = _delayFrames + 1;
+                    holdFrames = delayFrames + 1;
                 }
                 else
                 {
-                    if (0 < _holdFrames)
+                    if (0 < holdFrames)
                     {
-                        _holdFrames--;
+                        holdFrames--;
                     }
 
-                    if (0 == _holdFrames)
+                    if (0 == holdFrames)
                     {
-                        _held += (1f - _held) * _releaseCoefficient;
+                        held += (1d - held) * release;
                     }
                 }
 
                 // Truncation rounds down, so the ramp never averages above a held gain.
-                int units = (int)(_held * RampUnit);
-                _rampSum += units - _ramp[_rampIndex];
-                _ramp[_rampIndex] = units;
-                if (++_rampIndex == span)
+                int units = (int)(held * RampUnit);
+                rampSum += units - ramp[rampIndex];
+                ramp[rampIndex] = units;
+                if (++rampIndex == span)
                 {
-                    _rampIndex = 0;
+                    rampIndex = 0;
                 }
 
-                float gain = (float)(_rampSum * unitAverage);
-                int slot = _delayIndex * stride;
+                gain = rampSum * unitAverage;
+                int slot = delayIndex * stride;
                 float outgoingPeak = 0f;
                 for (int channel = 0; channel < stride; ++channel)
                 {
-                    outgoingPeak = Math.Max(outgoingPeak, Math.Abs(_delay[slot + channel]));
+                    outgoingPeak = Math.Max(outgoingPeak, Math.Abs(delay[slot + channel]));
                 }
 
                 // The frame that leaves was measured against the ceiling of its own block, so a lowered ceiling still holds.
@@ -385,22 +425,28 @@ namespace WallstopStudios.DxAudio
                     gain = ceiling / outgoingPeak;
                 }
 
+                float frameGain = (float)gain;
                 for (int channel = 0; channel < stride; ++channel)
                 {
                     int index = frameStart + channel;
-                    float delayed = _delay[slot + channel];
-                    _delay[slot + channel] = buffer[index];
-                    buffer[index] = delayed * gain;
+                    float delayed = delay[slot + channel];
+                    delay[slot + channel] = buffer[index];
+                    buffer[index] = delayed * frameGain;
                 }
 
-                if (++_delayIndex == _delayFrames)
+                if (++delayIndex == delayFrames)
                 {
-                    _delayIndex = 0;
+                    delayIndex = 0;
                 }
-
-                _gain = gain;
             }
 
+            _held = held;
+            _gain = gain;
+            _lastGain = (float)gain;
+            _holdFrames = holdFrames;
+            _delayIndex = delayIndex;
+            _rampIndex = rampIndex;
+            _rampSum = rampSum;
             PublishTruePeak(_meter.Observe(buffer, offset, count, stride));
         }
 

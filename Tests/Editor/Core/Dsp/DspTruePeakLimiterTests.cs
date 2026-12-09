@@ -533,7 +533,7 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             _ = Render(limiter, loud, 1, BlockFrames);
             float[] output = Render(limiter, quiet, 1, BlockFrames);
 
-            // A float one-pole release settles a hair under one, as in sample-peak mode (.llm/references/dsp-precision.md).
+            // The double one-pole release settles back to unity within the ramp tolerance.
             int latency = limiter.LatencySamples;
             for (int frame = SampleRate, length = quiet.Length; frame < length; ++frame)
             {

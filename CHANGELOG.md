@@ -6,6 +6,10 @@ All notable changes to this package are documented here. The format follows
 
 ## [Unreleased]
 
+### Changed
+
+- Move per-sample recursive DSP state in the filter, distortion, dynamics, sample-and-hold, and live ring sink to double precision, improving Unity editor speed and matching IL2CPP output bits with slight changes in rendered output ([#311](https://github.com/Ambiguous-Interactive/DxAudio/issues/311)).
+
 ### Fixed
 
 - Give a NaN or infinite `MusicAttenuation` volume or cutoff its open value, so a bad duck no longer stores a NaN that equals silence on some runtimes and not on others ([#299](https://github.com/Ambiguous-Interactive/DxAudio/issues/299)).

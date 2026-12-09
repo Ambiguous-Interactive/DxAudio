@@ -557,5 +557,44 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             Assert.That(left, Is.EqualTo(0.5f).Within(0.001f));
             Assert.That(right, Is.EqualTo(0.05f).Within(0.001f), "one gain for every channel keeps the image still");
         }
+
+        [Test]
+        public void LongReleaseEnvelopesKeepMovingWithoutStallingAtFloatUlp()
+        {
+            DspLimiter limiter = new()
+            {
+                Ceiling = 0.5f,
+                LookaheadSeconds = 0f,
+                ReleaseSeconds = 600f,
+            };
+            Prepare(limiter);
+            float[] peak = { 1f };
+            limiter.Process(peak, 0, 1, 1);
+            float afterPeakLimiter = limiter.GainReductionDecibels;
+            _ = Render(limiter, new float[SampleRate]);
+
+            // At 48 kHz and 600 s release, float gain stalls at 0.5 on frame 1; double recovers to 1 - 0.5 * exp(-1/600).
+            double expectedLimiterDecibels = 20d * Math.Log10(1d - (0.5d * Math.Exp(-1d / 600d)));
+            Assert.That(limiter.GainReductionDecibels, Is.GreaterThan(afterPeakLimiter + 0.01f), "a 600 s limiter release must not stall at float ulp");
+            Assert.That(limiter.GainReductionDecibels, Is.EqualTo(expectedLimiterDecibels).Within(0.001d));
+
+            DspCompressor compressor = new()
+            {
+                ThresholdDecibels = -24f,
+                Ratio = 4f,
+                AttackSeconds = 0f,
+                ReleaseSeconds = 600f,
+            };
+            Prepare(compressor);
+            float[] loud = { 1f };
+            compressor.Process(loud, 0, 1, 1);
+            float afterPeakCompressor = compressor.GainReductionDecibels;
+            _ = Render(compressor, new float[SampleRate]);
+
+            // At -18 dB and 600 s release, float dB state stalls completely; double recovers to -18 * exp(-1/600).
+            double expectedCompressorDecibels = -18d * Math.Exp(-1d / 600d);
+            Assert.That(compressor.GainReductionDecibels, Is.GreaterThan(afterPeakCompressor + 0.02f), "a 600 s compressor release must not stall at float ulp");
+            Assert.That(compressor.GainReductionDecibels, Is.EqualTo(expectedCompressorDecibels).Within(0.001d));
+        }
     }
 }

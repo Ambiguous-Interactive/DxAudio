@@ -488,5 +488,58 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             Assert.That(filter.LatencySamples, Is.Zero, "a state-variable filter answers the frame it is given");
             Assert.That(filter.GainReductionDecibels, Is.Zero, "a band shape is not a reduction");
         }
+
+        [TestCase(2)]
+        [TestCase(4)]
+        public void EveryChannelMatchesMonoDuringAControlSweep(int channels)
+        {
+            const int Frames = 512;
+            float[] monoInput = Sine(1_000f, 0.75f, Frames);
+            DspFilter mono = new()
+            {
+                Mode = DspFilterMode.Bell,
+                FrequencyHz = 400f,
+                Quality = 2f,
+                PeakDecibels = 6f,
+            };
+            DspFilter multi = new()
+            {
+                Mode = DspFilterMode.Bell,
+                FrequencyHz = 400f,
+                Quality = 2f,
+                PeakDecibels = 6f,
+            };
+            Assert.That(mono.TryPrepare(SampleRate, BlockFrames, 1), Is.True);
+            Assert.That(multi.TryPrepare(SampleRate, BlockFrames, channels), Is.True);
+
+            float[] monoBlock = (float[])monoInput.Clone();
+            float[] multiBlock = new float[Frames * channels];
+            for (int frame = 0; frame < Frames; ++frame)
+            {
+                for (int ch = 0; ch < channels; ++ch)
+                {
+                    multiBlock[(frame * channels) + ch] = monoInput[frame];
+                }
+            }
+
+            mono.Process(monoBlock, 0, BlockFrames, 1);
+            multi.Process(multiBlock, 0, BlockFrames * channels, channels);
+
+            mono.FrequencyHz = 2_400f;
+            mono.PeakDecibels = -6f;
+            multi.FrequencyHz = 2_400f;
+            multi.PeakDecibels = -6f;
+
+            mono.Process(monoBlock, BlockFrames, BlockFrames, 1);
+            multi.Process(multiBlock, BlockFrames * channels, BlockFrames * channels, channels);
+
+            for (int frame = 0; frame < Frames; ++frame)
+            {
+                for (int ch = 0; ch < channels; ++ch)
+                {
+                    Assert.That(multiBlock[(frame * channels) + ch], Is.EqualTo(monoBlock[frame]), $"frame {frame} channel {ch}");
+                }
+            }
+        }
     }
 }

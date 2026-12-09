@@ -390,6 +390,40 @@ namespace WallstopStudios.DxAudio.Tests
             Assert.That(sh.HeldValue, Is.EqualTo(-0.25f));
         }
 
+        [Test]
+        public void SampleHoldLongSlewKeepsMovingAcrossBlocksWithoutStallingAtFloatUlp()
+        {
+            DspSampleHold sh = new()
+            {
+                UseRandomInput = false,
+                InputValue = 0.999f,
+                SlewSeconds = 0f,
+            };
+            Assert.That(sh.TryPrepare(SampleRate, BlockFrames, 1), Is.True);
+
+            float[] block = new float[BlockFrames];
+            sh.Trigger(0);
+            sh.Process(block, 0, BlockFrames, 1);
+            Assert.That(block[BlockFrames - 1], Is.EqualTo(0.999f));
+
+            // A 10 s slew from 0.999 toward 1 moves ~2.08e-9 per frame (below half a float ULP) and exercises deferred sync.
+            sh.SlewSeconds = 10f;
+            sh.InputValue = 1f;
+            sh.Trigger(0);
+            int remaining = SampleRate;
+            float lastSample = 0f;
+            while (0 < remaining)
+            {
+                int frames = Math.Min(BlockFrames, remaining);
+                sh.Process(block, 0, frames, 1);
+                lastSample = block[frames - 1];
+                remaining -= frames;
+            }
+
+            float expected = (float)(1d - (0.001d * Math.Exp(-0.1d)));
+            Assert.That(lastSample, Is.EqualTo(expected).Within(1e-5f));
+        }
+
         [TestCase(0.05d)]
         [TestCase(0.10d)]
         [TestCase(0.25d)]

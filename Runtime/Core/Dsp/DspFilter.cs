@@ -62,7 +62,6 @@ namespace WallstopStudios.DxAudio
                 if (AudioMath.IsFinite(value))
                 {
                     _frequencyHz = AudioMath.Clamp(value, MinimumFrequencyHz, MaximumFrequencyHz);
-                    RecomputeTargets();
                 }
             }
         }
@@ -82,7 +81,6 @@ namespace WallstopStudios.DxAudio
                 if (AudioMath.IsFinite(value))
                 {
                     _quality = AudioMath.Clamp(value, MinimumQuality, MaximumQuality);
-                    _targetK = 1f / _quality;
                 }
             }
         }
@@ -99,7 +97,6 @@ namespace WallstopStudios.DxAudio
                 if (AudioMath.IsFinite(value))
                 {
                     _peakDecibels = AudioMath.Clamp(value, MinimumPeakDecibels, MaximumPeakDecibels);
-                    _targetPeakGain = AudioMath.DecibelsToLinear(_peakDecibels);
                 }
             }
         }
@@ -108,15 +105,18 @@ namespace WallstopStudios.DxAudio
         private float _frequencyHz;
         private float _quality;
         private float _peakDecibels;
-        private float _targetG;
-        private float _targetK;
-        private float _targetPeakGain;
-        private float _activeG;
-        private float _activeK;
-        private float _activePeakGain;
-        private float _smoothingCoefficient;
-        private float[] _integratorOne;
-        private float[] _integratorTwo;
+        private float _appliedFrequencyHz;
+        private float _appliedQuality;
+        private float _appliedPeakDecibels;
+        private double _targetG;
+        private double _targetK;
+        private double _targetPeakGain;
+        private double _activeG;
+        private double _activeK;
+        private double _activePeakGain;
+        private double _smoothingCoefficient;
+        private double[] _integratorOne;
+        private double[] _integratorTwo;
         private int _sampleRate;
         private int _channels;
 
@@ -126,15 +126,18 @@ namespace WallstopStudios.DxAudio
             _frequencyHz = DefaultFrequencyHz;
             _quality = DefaultQuality;
             _peakDecibels = 0f;
-            _targetG = 0f;
-            _targetK = 1f / DefaultQuality;
-            _targetPeakGain = 1f;
-            _activeG = 0f;
+            _appliedFrequencyHz = float.NaN;
+            _appliedQuality = DefaultQuality;
+            _appliedPeakDecibels = 0f;
+            _targetG = 0d;
+            _targetK = 1d / DefaultQuality;
+            _targetPeakGain = 1d;
+            _activeG = 0d;
             _activeK = _targetK;
-            _activePeakGain = 1f;
-            _smoothingCoefficient = 1f;
-            _integratorOne = Array.Empty<float>();
-            _integratorTwo = Array.Empty<float>();
+            _activePeakGain = 1d;
+            _smoothingCoefficient = 1d;
+            _integratorOne = Array.Empty<double>();
+            _integratorTwo = Array.Empty<double>();
             RegisterParameter(
                 new DspParameterDescriptor("frequencyHz", "Frequency", MinimumFrequencyHz, MaximumFrequencyHz, DefaultFrequencyHz, DspParameterUnit.Hertz, DspPortKind.Control),
                 () => _frequencyHz,
@@ -152,7 +155,7 @@ namespace WallstopStudios.DxAudio
             );
         }
 
-        private static float Shape(DspFilterMode mode, float input, float band, float low, float damping, float peakGain)
+        private static double Shape(DspFilterMode mode, double input, double band, double low, double damping, double peakGain)
         {
             switch (mode)
             {
@@ -171,7 +174,7 @@ namespace WallstopStudios.DxAudio
                         Both mix the band under the dry signal; a bell moves the damping with the gain, so the skirts
                         mirror. At the corner the band reads 1 / damping, which leaves exactly the gain for either mode.
                     */
-                    return input + ((peakGain - 1f) * damping * band);
+                    return input + ((peakGain - 1d) * damping * band);
                 default:
                     // An unset mode passes the block through rather than guessing a band the author did not ask for.
                     return input;
@@ -185,43 +188,125 @@ namespace WallstopStudios.DxAudio
                 return;
             }
 
+            SyncTargets();
+
             int stride = channels;
             int frames = count / stride;
 
             // A knob move is a ramp, not a step: each frame follows its target a little, so a sweep does not click.
-            float g = _activeG;
-            float k = _activeK;
-            float peakGain = _activePeakGain;
-            float smoothing = _smoothingCoefficient;
+            double g = _activeG;
+            double k = _activeK;
+            double peakGain = _activePeakGain;
+            double targetG = _targetG;
+            double targetK = _targetK;
+            double targetPeakGain = _targetPeakGain;
+            double smoothing = _smoothingCoefficient;
             DspFilterMode mode = _mode;
-            for (int frame = 0; frame < frames; ++frame)
+            double[] integratorOne = _integratorOne;
+            double[] integratorTwo = _integratorTwo;
+
+            if (stride == 2)
             {
-                g += (_targetG - g) * smoothing;
-                k += (_targetK - k) * smoothing;
-                peakGain += (_targetPeakGain - peakGain) * smoothing;
-
-                /*
-                    The integrator coefficients follow from the smoothed corner every frame, so a moving corner never
-                    jumps between two sets of poles.
-                    A bell moves its damping with the gain, so an equally sized boost and cut have the same width. The
-                    gain is clamped to -24 dB, so its square root never reaches zero on the audio thread.
-                */
-                float damping = mode == DspFilterMode.Bell ? k / (float)Math.Sqrt(peakGain) : k;
-                float a1 = 1f / (1f + (g * (g + damping)));
-                float a2 = g * a1;
-                float a3 = g * a2;
-
-                int frameStart = offset + (frame * stride);
-                for (int channel = 0; channel < stride; ++channel)
+                double oneLeft = integratorOne[0];
+                double twoLeft = integratorTwo[0];
+                double oneRight = integratorOne[1];
+                double twoRight = integratorTwo[1];
+                int end = offset + count;
+                for (int index = offset; index < end; index += 2)
                 {
-                    int index = frameStart + channel;
-                    float input = buffer[index];
-                    float v3 = input - _integratorTwo[channel];
-                    float band = (a1 * _integratorOne[channel]) + (a2 * v3);
-                    float low = _integratorTwo[channel] + (a2 * _integratorOne[channel]) + (a3 * v3);
-                    _integratorOne[channel] = (2f * band) - _integratorOne[channel];
-                    _integratorTwo[channel] = (2f * low) - _integratorTwo[channel];
-                    buffer[index] = Shape(mode, input, band, low, damping, peakGain);
+                    g += (targetG - g) * smoothing;
+                    k += (targetK - k) * smoothing;
+                    peakGain += (targetPeakGain - peakGain) * smoothing;
+
+                    double damping = mode == DspFilterMode.Bell ? k / Math.Sqrt(peakGain) : k;
+                    double a1 = 1d / (1d + (g * (g + damping)));
+                    double a2 = g * a1;
+                    double a3 = g * a2;
+
+                    int rightIndex = index + 1;
+                    double inputLeft = buffer[index];
+                    double v3Left = inputLeft - twoLeft;
+                    double bandLeft = (a1 * oneLeft) + (a2 * v3Left);
+                    double lowLeft = twoLeft + (a2 * oneLeft) + (a3 * v3Left);
+                    oneLeft = (2d * bandLeft) - oneLeft;
+                    twoLeft = (2d * lowLeft) - twoLeft;
+                    buffer[index] = (float)Shape(mode, inputLeft, bandLeft, lowLeft, damping, peakGain);
+
+                    double inputRight = buffer[rightIndex];
+                    double v3Right = inputRight - twoRight;
+                    double bandRight = (a1 * oneRight) + (a2 * v3Right);
+                    double lowRight = twoRight + (a2 * oneRight) + (a3 * v3Right);
+                    oneRight = (2d * bandRight) - oneRight;
+                    twoRight = (2d * lowRight) - twoRight;
+                    buffer[rightIndex] = (float)Shape(mode, inputRight, bandRight, lowRight, damping, peakGain);
+                }
+
+                integratorOne[0] = oneLeft;
+                integratorTwo[0] = twoLeft;
+                integratorOne[1] = oneRight;
+                integratorTwo[1] = twoRight;
+            }
+            else if (stride == 1)
+            {
+                double one = integratorOne[0];
+                double two = integratorTwo[0];
+                int end = offset + count;
+                for (int index = offset; index < end; ++index)
+                {
+                    g += (targetG - g) * smoothing;
+                    k += (targetK - k) * smoothing;
+                    peakGain += (targetPeakGain - peakGain) * smoothing;
+
+                    double damping = mode == DspFilterMode.Bell ? k / Math.Sqrt(peakGain) : k;
+                    double a1 = 1d / (1d + (g * (g + damping)));
+                    double a2 = g * a1;
+                    double a3 = g * a2;
+
+                    double input = buffer[index];
+                    double v3 = input - two;
+                    double band = (a1 * one) + (a2 * v3);
+                    double low = two + (a2 * one) + (a3 * v3);
+                    one = (2d * band) - one;
+                    two = (2d * low) - two;
+                    buffer[index] = (float)Shape(mode, input, band, low, damping, peakGain);
+                }
+
+                integratorOne[0] = one;
+                integratorTwo[0] = two;
+            }
+            else
+            {
+                for (int frame = 0; frame < frames; ++frame)
+                {
+                    g += (targetG - g) * smoothing;
+                    k += (targetK - k) * smoothing;
+                    peakGain += (targetPeakGain - peakGain) * smoothing;
+
+                    /*
+                        The integrator coefficients follow from the smoothed corner every frame, so a moving corner never
+                        jumps between two sets of poles.
+                        A bell moves its damping with the gain, so an equally sized boost and cut have the same width. The
+                        gain is clamped to -24 dB, so its square root never reaches zero on the audio thread.
+                    */
+                    double damping = mode == DspFilterMode.Bell ? k / Math.Sqrt(peakGain) : k;
+                    double a1 = 1d / (1d + (g * (g + damping)));
+                    double a2 = g * a1;
+                    double a3 = g * a2;
+
+                    int frameStart = offset + (frame * stride);
+                    for (int channel = 0; channel < stride; ++channel)
+                    {
+                        int index = frameStart + channel;
+                        double input = buffer[index];
+                        double one = integratorOne[channel];
+                        double two = integratorTwo[channel];
+                        double v3 = input - two;
+                        double band = (a1 * one) + (a2 * v3);
+                        double low = two + (a2 * one) + (a3 * v3);
+                        integratorOne[channel] = (2d * band) - one;
+                        integratorTwo[channel] = (2d * low) - two;
+                        buffer[index] = (float)Shape(mode, input, band, low, damping, peakGain);
+                    }
                 }
             }
 
@@ -232,6 +317,7 @@ namespace WallstopStudios.DxAudio
 
         public override void Reset()
         {
+            SyncTargets();
             _activeG = _targetG;
             _activeK = _targetK;
             _activePeakGain = _targetPeakGain;
@@ -250,24 +336,40 @@ namespace WallstopStudios.DxAudio
         {
             _sampleRate = sampleRate;
             _channels = channels;
-            _integratorOne = new float[channels];
-            _integratorTwo = new float[channels];
-            _smoothingCoefficient = AudioMath.OnePoleCoefficient(SmoothingSeconds, sampleRate);
-            RecomputeTargets();
+            _integratorOne = new double[channels];
+            _integratorTwo = new double[channels];
+            _smoothingCoefficient = AudioMath.OnePoleCoefficientDouble(SmoothingSeconds, sampleRate);
+            _appliedFrequencyHz = float.NaN;
+            _appliedQuality = float.NaN;
+            _appliedPeakDecibels = float.NaN;
             Reset();
         }
 
-        private void RecomputeTargets()
+        private void SyncTargets()
         {
-            if (_sampleRate <= 0)
+            // Keep 64-bit target writes on the render/reset path so 32-bit setters never tear double fields.
+            float frequencyHz = _frequencyHz;
+            if (frequencyHz != _appliedFrequencyHz && 0 < _sampleRate)
             {
-                // Nothing has prepared a rate yet; PrepareCore recomputes this before the first block.
-                return;
+                // A corner at or above Nyquist makes the tangent run away, so it stops at 45% of the rate.
+                double hertz = Math.Min((double)frequencyHz, 0.45d * _sampleRate);
+                _targetG = Math.Tan((Math.PI * hertz) / _sampleRate);
+                _appliedFrequencyHz = frequencyHz;
             }
 
-            // A corner at or above Nyquist makes the tangent run away, so it stops at 45% of the rate.
-            float hertz = Math.Min(_frequencyHz, 0.45f * _sampleRate);
-            _targetG = (float)Math.Tan((Math.PI * hertz) / _sampleRate);
+            float quality = _quality;
+            if (quality != _appliedQuality)
+            {
+                _targetK = 1d / quality;
+                _appliedQuality = quality;
+            }
+
+            float peakDecibels = _peakDecibels;
+            if (peakDecibels != _appliedPeakDecibels)
+            {
+                _targetPeakGain = Math.Pow(10d, peakDecibels / 20d);
+                _appliedPeakDecibels = peakDecibels;
+            }
         }
     }
 }

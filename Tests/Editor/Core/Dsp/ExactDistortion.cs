@@ -45,11 +45,11 @@ namespace WallstopStudios.DxAudio.Tests.Editor
 
         private float _drive;
         private float _toneHz;
-        private float _toneCoefficient;
-        private float _activeDrive;
-        private float _activeToneCoefficient;
-        private float _smoothingCoefficient;
-        private float[] _toneState;
+        private double _toneCoefficient;
+        private double _activeDrive;
+        private double _activeToneCoefficient;
+        private double _smoothingCoefficient;
+        private double[] _toneState;
         private int _sampleRate;
         private int _channels;
 
@@ -57,11 +57,11 @@ namespace WallstopStudios.DxAudio.Tests.Editor
         {
             _drive = 1f;
             _toneHz = OpenToneHz;
-            _toneCoefficient = 1f;
-            _activeDrive = 1f;
-            _activeToneCoefficient = 1f;
-            _smoothingCoefficient = 1f;
-            _toneState = Array.Empty<float>();
+            _toneCoefficient = 1d;
+            _activeDrive = 1d;
+            _activeToneCoefficient = 1d;
+            _smoothingCoefficient = 1d;
+            _toneState = Array.Empty<double>();
         }
 
         private static float MaxToneHz(int sampleRate)
@@ -74,14 +74,14 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             return 0 < sampleRate ? Math.Min(toneHz, MaxToneHz(sampleRate)) : toneHz;
         }
 
-        private static float Coefficient(float toneHz, int sampleRate)
+        private static double Coefficient(float toneHz, int sampleRate)
         {
             if (sampleRate <= 0)
             {
-                return 1f;
+                return 1d;
             }
 
-            return AudioMath.OnePoleCoefficient(1f / (2f * (float)Math.PI * toneHz), sampleRate);
+            return AudioMath.OnePoleCoefficientDouble(1d / (2d * Math.PI * toneHz), sampleRate);
         }
 
         public override void Process(float[] buffer, int offset, int count, int channels)
@@ -98,23 +98,32 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             }
 
             int stride = channels;
+            double activeDrive = _activeDrive;
+            double activeTone = _activeToneCoefficient;
+            double targetDrive = _drive;
+            double targetTone = _toneCoefficient;
+            double smoothing = _smoothingCoefficient;
+            double[] toneState = _toneState;
 
             int frames = count / stride;
             for (int frame = 0; frame < frames; ++frame)
             {
-                _activeDrive += (_drive - _activeDrive) * _smoothingCoefficient;
-                _activeToneCoefficient += (_toneCoefficient - _activeToneCoefficient) * _smoothingCoefficient;
+                activeDrive += (targetDrive - activeDrive) * smoothing;
+                activeTone += (targetTone - activeTone) * smoothing;
                 int frameStart = offset + (frame * stride);
                 for (int channel = 0; channel < stride; ++channel)
                 {
                     ref float sample = ref buffer[frameStart + channel];
-                    ref float tone = ref _toneState[channel];
-                    float shaped = (float)Math.Tanh(_activeDrive * sample);
-                    float filtered = tone + ((shaped - tone) * _activeToneCoefficient);
+                    ref double tone = ref toneState[channel];
+                    double shaped = Math.Tanh(activeDrive * sample);
+                    double filtered = tone + ((shaped - tone) * activeTone);
                     tone = filtered;
-                    sample = filtered;
+                    sample = (float)filtered;
                 }
             }
+
+            _activeDrive = activeDrive;
+            _activeToneCoefficient = activeTone;
         }
 
         public override void Reset()
@@ -131,34 +140,36 @@ namespace WallstopStudios.DxAudio.Tests.Editor
         {
             _sampleRate = sampleRate;
             _channels = channels;
-            _toneState = new float[channels];
+            _toneState = new double[channels];
             _toneCoefficient = Coefficient(CappedToneHz(_toneHz, sampleRate), sampleRate);
-            _smoothingCoefficient = AudioMath.OnePoleCoefficient(SmoothingSeconds, sampleRate);
+            _smoothingCoefficient = AudioMath.OnePoleCoefficientDouble(SmoothingSeconds, sampleRate);
             Reset();
         }
 
         // Keep the stereo tone history and ramp values local across the block.
         private void ProcessStereo(float[] buffer, int offset, int end)
         {
-            float activeDrive = _activeDrive;
-            float activeTone = _activeToneCoefficient;
-            float smoothing = _smoothingCoefficient;
-            float[] toneState = _toneState;
-            float left = toneState[0];
-            float right = toneState[1];
+            double activeDrive = _activeDrive;
+            double activeTone = _activeToneCoefficient;
+            double targetDrive = _drive;
+            double targetTone = _toneCoefficient;
+            double smoothing = _smoothingCoefficient;
+            double[] toneState = _toneState;
+            double left = toneState[0];
+            double right = toneState[1];
 
             for (int index = offset; index < end; index += 2)
             {
-                activeDrive += (_drive - activeDrive) * smoothing;
-                activeTone += (_toneCoefficient - activeTone) * smoothing;
+                activeDrive += (targetDrive - activeDrive) * smoothing;
+                activeTone += (targetTone - activeTone) * smoothing;
                 ref float leftSample = ref buffer[index];
                 ref float rightSample = ref buffer[index + 1];
-                float shapedLeft = (float)Math.Tanh(activeDrive * leftSample);
-                float shapedRight = (float)Math.Tanh(activeDrive * rightSample);
+                double shapedLeft = Math.Tanh(activeDrive * leftSample);
+                double shapedRight = Math.Tanh(activeDrive * rightSample);
                 left += (shapedLeft - left) * activeTone;
                 right += (shapedRight - right) * activeTone;
-                leftSample = left;
-                rightSample = right;
+                leftSample = (float)left;
+                rightSample = (float)right;
             }
 
             toneState[0] = left;
