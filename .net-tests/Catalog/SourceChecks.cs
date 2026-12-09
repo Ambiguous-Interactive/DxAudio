@@ -38,11 +38,13 @@ namespace UnityEditor
     public class EditorWindow : UnityEngine.ScriptableObject { }
 }";
 
-        // Plain .NET in Debug IL (the second .net-tests pass), a WebGL player, and a Windows editor with DxMessaging.
+        // Plain .NET Debug IL, Android dev + DxMessaging player, 2021.3 WebGL player, standalone player, and Windows editor + DxMessaging.
         private static readonly string[][] Configurations =
         {
             new[] { "DEBUG" },
+            new[] { "UNITY_5_3_OR_NEWER", "UNITY_ANDROID", "UNITY_2022_3_OR_NEWER", "DXMESSAGING_PRESENT", "DEBUG" },
             new[] { "UNITY_5_3_OR_NEWER", "UNITY_WEBGL" },
+            new[] { "UNITY_5_3_OR_NEWER", "UNITY_STANDALONE" },
             new[] { "UNITY_5_3_OR_NEWER", "UNITY_EDITOR", "UNITY_EDITOR_WIN", "UNITY_2022_3_OR_NEWER", "DXMESSAGING_PRESENT" },
         };
 
@@ -59,6 +61,7 @@ namespace UnityEditor
             Dictionary<string, string> kept = new(StringComparer.Ordinal);
             foreach (string[] symbols in Configurations)
             {
+                bool playerConfiguration = symbols.Contains("UNITY_5_3_OR_NEWER", StringComparer.Ordinal) && !symbols.Contains("UNITY_EDITOR", StringComparer.Ordinal);
                 CSharpParseOptions options = new(LanguageVersion.CSharp9, preprocessorSymbols: symbols);
                 SyntaxTree[] trees = paths.Select(path => CSharpSyntaxTree.ParseText(File.ReadAllText(Path.Combine(root, path)), options, path)).ToArray();
                 CSharpCompilation compilation = CSharpCompilation.Create(
@@ -86,6 +89,11 @@ namespace UnityEditor
                         GenericNullTests.Check(tree, model, findings);
                     }
 
+                    if (playerConfiguration && InScope(tree, PlayerInterlocked.Scope))
+                    {
+                        PlayerInterlocked.Check(tree, model, findings);
+                    }
+
                     StructDefaults.Check(tree, model, findings, kept);
                 }
             }
@@ -103,7 +111,9 @@ namespace UnityEditor
                 return 1;
             }
 
-            Console.WriteLine($"Checked {paths.Length} files: no null test on a type parameter that can be a struct, and no default that rule 18 replaces.");
+            Console.WriteLine(
+                $"Checked {paths.Length} files: no null test on a type parameter that can be a struct, no default that rule 18 replaces, and no 64-bit Interlocked on a player path."
+            );
             return 0;
         }
 

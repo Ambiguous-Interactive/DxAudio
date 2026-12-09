@@ -138,10 +138,14 @@ or `Feature`. Bodies stay under 300 lines; bulk material moves to `.llm/referenc
     and CI.
 17. Cross-thread 64-bit state never uses `Volatile.Read`, `Volatile.Write`, `Thread.VolatileRead`,
     `Thread.VolatileWrite`, or a `volatile` 64-bit field. IL2CPP implements `volatile` as a plain access plus a
-    memory barrier, so a 32-bit player reads or writes a `long` as two words. On a 64-bit host, use
-    `Interlocked.Read`/`Interlocked.Exchange`; on a 32-bit player path, use a 32-bit seqlock or another lock-free
-    protocol, because `Interlocked` on a `long` takes a process-global lock and the audio callback must not wait.
-    `scripts/lint_atomic_state.py` enforces the banned forms in the fast check, the gate, and CI.
+    memory barrier, so a 32-bit player reads or writes a `long` as two words. Supported 32-bit player targets are
+    Android (ARMv7) and Web (wasm32); Windows x86 is not supported. On a 64-bit editor path, guard the code with
+    `#if UNITY_EDITOR` (or `#if UNITY_EDITOR || !UNITY_5_3_OR_NEWER` when plain `.net-tests` must compile it) and
+    use 64-bit `Interlocked`. On any player path, never use 64-bit `Interlocked` (`long`, `ulong`, or `double`),
+    because on 32-bit Android (ARMv7) it takes a process-global lock and the audio callback must not wait; use a
+    32-bit seqlock or another lock-free protocol. `scripts/lint_atomic_state.py` enforces the banned `Volatile`
+    forms and `.net-tests/Catalog/PlayerInterlocked.cs` enforces the player-path 64-bit `Interlocked` ban in the
+    fast check, the gate, and CI.
 18. Make a value of a non-primitive, non-enum struct with `new()` or `new Foo(...)`, never `default`: `default` hides
     that a value is made. Primitives take a literal; an enum's unset value stays `default`, because rule 16 makes
     `Unknown` unnameable; nullable value types and reference types take `null`; a type parameter keeps `default`

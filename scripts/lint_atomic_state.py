@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Cross-thread 64-bit state uses ``Interlocked``, never ``Volatile``.
+"""Cross-thread 64-bit state never uses ``Volatile``.
 
 ``Volatile.Read`` and ``Volatile.Write`` of a 64-bit field are atomic on
 64-bit players, but a 32-bit player performs two 32-bit accesses with a
@@ -10,8 +10,10 @@ stores. The audio callback and the main thread share packed 64-bit fields in
 gain pairs, a selected node and generation, and meter pairs. A torn read can
 apply half of one update and half of another.
 
-``Interlocked.Read`` and ``Interlocked.Exchange`` are atomic on every player.
-This lint scans ``Runtime/`` and rejects ``Volatile.Read``, ``Volatile.Write``,
+``Interlocked.Read`` and ``Interlocked.Exchange`` are atomic on 64-bit editor
+paths; player paths use a 32-bit seqlock or another lock-free protocol, and
+``.net-tests/Catalog/PlayerInterlocked.cs`` rejects 64-bit ``Interlocked`` on
+player paths. This lint scans ``Runtime/`` and rejects ``Volatile.Read``, ``Volatile.Write``,
 ``Thread.VolatileRead``, and ``Thread.VolatileWrite`` on a field declared
 ``long``, ``ulong``, ``double``, ``System.Int64``, ``System.UInt64``, or
 ``System.Double``, plus a bare ``volatile`` 64-bit field. A bare array field
@@ -422,10 +424,11 @@ def check(path: Path) -> tuple[list[str], int]:
     ]
     failures.extend(
         f"{display}:{line}: volatile 64-bit field is not atomic on a 32-bit player; "
+        "remove volatile and use a 32-bit seqlock on player paths, or "
         + (
-            "use a long field with Interlocked.Read or Interlocked.Exchange."
+            "a long field with Interlocked.Read or Interlocked.Exchange under #if UNITY_EDITOR."
             if field_type == "ulong"
-            else "remove volatile and use Interlocked.Read and Interlocked.Exchange."
+            else "Interlocked.Read and Interlocked.Exchange under #if UNITY_EDITOR."
         )
         for line, field_type in volatile_lines
     )
@@ -452,7 +455,7 @@ def check(path: Path) -> tuple[list[str], int]:
         line = masked.count("\n", 0, match.start()) + 1
         failures.append(
             f"{display}:{line}: {call} on 64-bit '{expression}' is not atomic "
-            f"on a 32-bit player; use {replacement}."
+            f"on a 32-bit player; use a 32-bit seqlock on player paths, or {replacement} under #if UNITY_EDITOR."
         )
     return failures, declarations
 
@@ -484,8 +487,9 @@ def main() -> int:
 
     if failures:
         print(
-            "64-bit Volatile access is not atomic on 32-bit players. Use the replacement named for "
-            "each access below so the audio thread never observes half an update:",
+            "64-bit Volatile access is not atomic on 32-bit players. On 64-bit editor paths, use the "
+            "Interlocked replacement named below; on player paths, use a 32-bit seqlock or another "
+            "lock-free protocol (rule 17):",
             file=sys.stderr,
         )
         for failure in failures:

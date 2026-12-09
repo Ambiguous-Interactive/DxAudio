@@ -1,3 +1,4 @@
+#if UNITY_EDITOR || !UNITY_5_3_OR_NEWER
 namespace WallstopStudios.DxAudio
 {
     using System;
@@ -5,9 +6,9 @@ namespace WallstopStudios.DxAudio
 
     /// <summary>Applies editor audition gain and captures the resulting listener samples.</summary>
     /// <remarks>
-    /// Editor-only: <c>AudioMixBus.TryAttachPeakTap</c> creates this tap under <c>UNITY_EDITOR</c>, and the Mix
-    /// Monitor uses it from the editor assembly. Its 64-bit <c>Interlocked</c> pairs therefore run on the 64-bit
-    /// editor.
+    /// Editor-only: compiled under <c>UNITY_EDITOR</c> (and plain .NET tests), never in a Unity player build.
+    /// <c>AudioMixBus.TryAttachPeakTap</c> creates this tap under <c>UNITY_EDITOR</c>, and the Mix Monitor uses it
+    /// from the editor assembly, so its 64-bit <c>Interlocked</c> pairs never run on a 32-bit player.
     /// </remarks>
     internal sealed class StereoPeakTap
     {
@@ -208,3 +209,4 @@ namespace WallstopStudios.DxAudio
         }
     }
 }
+#endif
