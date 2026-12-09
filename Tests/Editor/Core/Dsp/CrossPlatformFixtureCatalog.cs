@@ -507,15 +507,16 @@ namespace WallstopStudios.DxAudio.Tests
                 checks += 2;
             }
 
-            hash.AddBool(throttle.TryBegin("legacy", 0.003f, 0.012f));
-            hash.AddBool(throttle.IsReady("legacy", 0.015f, 0.012f));
-            hash.AddBool(throttle.IsReady("legacy", 0.014f, 0.012f));
+            // Use binary-exact float timestamps so the legacy float overload does not sit on a Mono -O=-float32 decimal rounding boundary.
+            hash.AddBool(throttle.TryBegin("legacy", 0.25f, 0.125f));
+            hash.AddBool(throttle.IsReady("legacy", 0.375f, 0.125f));
+            hash.AddBool(throttle.IsReady("legacy", 0.3125f, 0.125f));
             hash.AddBool(throttle.TryBegin("zero", 10d, 0d));
             hash.AddBool(throttle.TryBegin("zero", 10d, 0d));
             throttle.Forget("step");
             hash.AddBool(throttle.IsReady("step", 1_000_000.011d, 0.01d));
             throttle.Clear();
-            hash.AddBool(throttle.IsReady("legacy", 0.004f, 0.012f));
+            hash.AddBool(throttle.IsReady("legacy", 0.3125f, 0.125f));
             checks += 7;
 
             SfxVoiceState[] poolA =
