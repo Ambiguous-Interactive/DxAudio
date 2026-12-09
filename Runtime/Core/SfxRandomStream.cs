@@ -101,7 +101,7 @@ namespace WallstopStudios.DxAudio
             ulong hash = SfxRandomSeeds.Fold(state.S0, state.S1);
             hash = SfxRandomSeeds.Fold(hash, state.S2);
             hash = SfxRandomSeeds.Fold(hash, state.S3);
-            hash = SfxRandomSeeds.Fold(hash, unchecked((ulong)BitConverter.DoubleToInt64Bits(state.SpareGaussian + 0d)));
+            hash = SfxRandomSeeds.Fold(hash, unchecked((ulong)AudioMath.CanonicalDoubleBits(state.SpareGaussian)));
             return SfxRandomSeeds.Mix64(hash);
         }
     }
