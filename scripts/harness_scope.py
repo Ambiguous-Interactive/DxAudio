@@ -146,6 +146,7 @@ SUBJECTS_BY_PATH: Dict[str, Tuple[str, ...]] = {
         "test_playmode_sources.py",
         "test_allocation_counters.py",
         "test_csharp_null_assertions.py",
+        "test_csharp_source_policy.py",
         "test_csharp_usings.py",
         "test_atomic_state.py",
         "test_enum_defaults.py",

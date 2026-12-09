@@ -68,10 +68,11 @@ def assembly_directories(repo_root: Path) -> List[Path]:
     return sorted(directories, key=str)
 
 
-def stale_policy(repo_root: Path) -> List[str]:
+def stale_policy(repo_root: Path, directories: Optional[Sequence[Path]] = None) -> List[str]:
     """Return one message per generated file that is missing or differs."""
     problems: List[str] = []
-    for directory in assembly_directories(repo_root):
+    target_directories = assembly_directories(repo_root) if directories is None else directories
+    for directory in target_directories:
         for name, content in GENERATED_POLICY:
             path = directory / name
             try:
@@ -87,10 +88,11 @@ def stale_policy(repo_root: Path) -> List[str]:
     return problems
 
 
-def write_policy(repo_root: Path) -> List[Path]:
+def write_policy(repo_root: Path, directories: Optional[Sequence[Path]] = None) -> List[Path]:
     """Write the policy into every assembly directory and return the changed files."""
     changed: List[Path] = []
-    for directory in assembly_directories(repo_root):
+    target_directories = assembly_directories(repo_root) if directories is None else directories
+    for directory in target_directories:
         for name, content in GENERATED_POLICY:
             path = directory / name
             try:
@@ -132,14 +134,14 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         return 1
 
     if options.check:
-        problems = stale_policy(repo_root)
+        problems = stale_policy(repo_root, directories=assemblies)
         for problem in problems:
             print(f"[compiler-policy] error: {problem}")
         if problems:
             print(f"[compiler-policy] failed: {len(problems)} generated policy file(s) are missing or weakened")
             return 1
     else:
-        changed = write_policy(repo_root)
+        changed = write_policy(repo_root, directories=assemblies)
         if options.verbose:
             print(f"[compiler-policy] wrote {len(changed)} file(s) across {len(assemblies)} assembly folder(s)")
 

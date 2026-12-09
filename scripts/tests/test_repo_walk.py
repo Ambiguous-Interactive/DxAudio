@@ -3,6 +3,7 @@
 
 from __future__ import annotations
 
+import os
 import shutil
 import subprocess
 import sys
@@ -278,6 +279,115 @@ def case_is_skipped_path_matches_walk_rule() -> None:
         remove_temp_root(root)
 
 
+def case_git_unignored_dir_with_only_gitignored_file_stays_visible() -> None:
+    root = new_temp_root(prefix="repo-walk-only-ignored-file-")
+    try:
+        _init_git_repo(root)
+        write_fixture_file(root, ".gitignore", "**/csc.rsp\n")
+        _run_git(root, ["add", ".gitignore"])
+        _run_git(root, ["commit", "-q", "-m", "init"])
+
+        write_fixture_file(root, "Extra/Sub/csc.rsp", "-nowarn:0618\n")
+        write_fixture_file(root, ".mypy_cache/.gitignore", "*\n")
+        write_fixture_file(root, ".mypy_cache/3.14/cached.rsp", "-nowarn:0618\n")
+
+        kept = _relatives(iter_files(root, suffixes=(".rsp",), skip_ignored_files=False), root)
+        assert_true(
+            kept == ["Extra/Sub/csc.rsp"],
+            f"unignored folder holding only csc.rsp must stay visible while self-ignoring cache is pruned: {kept}",
+        )
+        skipped = _relatives(iter_files(root, suffixes=(".rsp",), skip_ignored_files=True), root)
+        assert_true(
+            skipped == [],
+            f"gitignored file must still be omitted when skip_ignored_files=True: {skipped}",
+        )
+        assert_true(
+            not is_skipped_path(root, root / "Extra/Sub/csc.rsp", skip_ignored_files=False),
+            "is_skipped_path must agree with walk_directories for unignored parent folder",
+        )
+    finally:
+        remove_temp_root(root)
+
+
+def case_is_skipped_path_handles_directories_and_symlinks() -> None:
+    root = new_temp_root(prefix="repo-walk-dir-symlink-")
+    outside = new_temp_root(prefix="repo-walk-outside-")
+    try:
+        _init_git_repo(root)
+        write_fixture_file(root, ".gitignore", ".claude/\n")
+        write_fixture_file(root, "Runtime/Audio.cs", "// ok\n")
+        write_fixture_file(outside, "External.cs", "// ext\n")
+        _run_git(root, ["add", "-A"])
+        _run_git(root, ["commit", "-q", "-m", "init"])
+
+        (root / ".claude").mkdir()
+        assert_true(is_skipped_path(root, root / ".git"), ".git directory must be skipped")
+        assert_true(is_skipped_path(root, root / ".claude"), "ignored directory must be skipped")
+        assert_true(
+            not is_skipped_path(root, root / "Runtime"),
+            "non-ignored directory must not be skipped",
+        )
+
+        ignored_link = root / ".claude/link.cs"
+        external_link = root / "Runtime/external.cs"
+        try:
+            ignored_link.symlink_to(root / "Runtime/Audio.cs")
+            external_link.symlink_to(outside / "External.cs")
+        except OSError:
+            return
+
+        assert_true(
+            is_skipped_path(root, ignored_link),
+            "symlink inside an ignored directory must stay skipped",
+        )
+        assert_true(
+            not is_skipped_path(root, external_link),
+            "symlink in a non-ignored directory pointing outside must match os.walk",
+        )
+    finally:
+        remove_temp_root(root)
+        remove_temp_root(outside)
+
+
+def case_git_env_overrides_do_not_break_ignore_queries() -> None:
+    root = new_temp_root(prefix="repo-walk-env-")
+    try:
+        _init_git_repo(root)
+        write_fixture_file(root, ".gitignore", "Runtime/scratch/\n")
+        write_fixture_file(root, "Runtime/Audio.cs", "// ok\n")
+        write_fixture_file(root, "Runtime/scratch/Tmp.cs", "// skip\n")
+        _run_git(root, ["add", ".gitignore", "Runtime/Audio.cs"])
+        _run_git(root, ["commit", "-q", "-m", "init"])
+
+        env = dict(os.environ)
+        env["GIT_DIR"] = str(root / "missing-git-dir")
+        env["GIT_LITERAL_PATHSPECS"] = "1"
+        probe = (
+            "import sys; from pathlib import Path; "
+            f"sys.path.insert(0, {str(SCRIPTS_DIR)!r}); "
+            "from repo_walk import iter_files; "
+            f"root = Path({str(root)!r}); "
+            "print('\\n'.join(p.relative_to(root).as_posix() "
+            "for p in iter_files(root, start=root / 'Runtime', suffixes=('.cs',), "
+            "skip_ignored_files=True)))"
+        )
+        completed = subprocess.run(
+            [sys.executable, "-c", probe],
+            capture_output=True,
+            text=True,
+            env=env,
+            check=False,
+        )
+        assert_exit_code(0, f"env override probe failed: {completed.stderr}", completed.returncode)
+        found = [line for line in completed.stdout.splitlines() if line]
+        assert_true(
+            found == ["Runtime/Audio.cs"],
+            f"inherited GIT_DIR / GIT_LITERAL_PATHSPECS must not break ignore rules: {found}",
+        )
+    finally:
+        remove_temp_root(root)
+
+
 def case_walkers_share_one_skip_rule_without_local_copies() -> None:
     walker_scripts = (
         "sync_compiler_policy.py",
@@ -339,6 +449,18 @@ def main() -> int:
                 case_non_git_fallback_and_ignored_outer_sandbox_skip_build_dirs,
             ),
             ("SinglePath_IsSkippedPathMatchesWalkRule", case_is_skipped_path_matches_walk_rule),
+            (
+                "Git_UnignoredDirWithOnlyGitignoredFileStaysVisible",
+                case_git_unignored_dir_with_only_gitignored_file_stays_visible,
+            ),
+            (
+                "SinglePath_HandlesDirectoriesAndSymlinks",
+                case_is_skipped_path_handles_directories_and_symlinks,
+            ),
+            (
+                "Git_EnvOverridesDoNotBreakIgnoreQueries",
+                case_git_env_overrides_do_not_break_ignore_queries,
+            ),
             (
                 "SingleSource_WalkersShareOneSkipRule",
                 case_walkers_share_one_skip_rule_without_local_copies,

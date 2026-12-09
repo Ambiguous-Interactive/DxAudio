@@ -31,7 +31,7 @@ from typing import List, Optional, Tuple
 
 sys.dont_write_bytecode = True
 
-from repo_walk import iter_files
+from repo_walk import build_skip_matcher, iter_files
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 
@@ -171,7 +171,34 @@ def check(path: Path) -> List[str]:
 def scan(paths: List[str]) -> List[Path]:
     """Return the files to check; --paths keeps the per-edit loop to the diff."""
     if paths:
-        return [Path(path) for path in paths if path.endswith(".cs")]
+        matchers = [
+            (
+                (Path(root) if Path(root).is_absolute() else REPO_ROOT / root).resolve(),
+                build_skip_matcher(
+                    REPO_ROOT,
+                    start=Path(root) if Path(root).is_absolute() else REPO_ROOT / root,
+                    skip_ignored_files=True,
+                ),
+            )
+            for root in SCAN_ROOTS
+        ]
+        selected: List[Path] = []
+        for raw in paths:
+            if not raw.lower().endswith(".cs"):
+                continue
+            candidate = Path(raw) if Path(raw).is_absolute() else REPO_ROOT / raw
+            if not candidate.is_file():
+                continue
+            resolved = candidate.resolve()
+            for resolved_root, matcher in matchers:
+                try:
+                    resolved.relative_to(resolved_root)
+                except ValueError:
+                    continue
+                if not matcher.is_skipped(candidate):
+                    selected.append(candidate)
+                break
+        return selected
     files: List[Path] = []
     for root in SCAN_ROOTS:
         absolute_root = Path(root) if Path(root).is_absolute() else REPO_ROOT / root

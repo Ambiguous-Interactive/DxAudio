@@ -369,6 +369,23 @@ def case_tracked_ruleset_still_fails_beside_ignored_worktree() -> None:
         sandbox.destroy()
 
 
+def case_stray_gitignored_policy_in_empty_unignored_dir_fails() -> None:
+    sandbox = LintSandbox()
+    try:
+        sandbox.init_git()
+        sandbox.sync()
+        sandbox.write("Extra/Sub/csc.rsp", "-nowarn:0618\n")
+        sandbox.run()
+        assert_exit_code(
+            1,
+            "a stray gitignored csc.rsp inside an unignored directory must still fail",
+            sandbox.last_exit,
+        )
+        assert_contains("the failure names the stray response file", "Extra/Sub/csc.rsp", sandbox.output)
+    finally:
+        sandbox.destroy()
+
+
 def case_missing_root_fails() -> None:
     missing = new_temp_root(prefix="assembly-warnings-missing-") / "absent"
     try:
@@ -405,6 +422,7 @@ def main() -> int:
         ("Tests_FixtureSuppressionIsOutOfScope", case_test_fixture_suppression_is_out_of_scope),
         ("Git_IgnoredNestedWorktreeWithRulesetPasses", case_ignored_nested_worktree_with_ruleset_passes),
         ("Git_TrackedRulesetStillFailsBesideIgnoredWorktree", case_tracked_ruleset_still_fails_beside_ignored_worktree),
+        ("Git_StrayGitignoredPolicyInEmptyUnignoredDirFails", case_stray_gitignored_policy_in_empty_unignored_dir_fails),
         ("Root_MissingRootFails", case_missing_root_fails),
     ]
     failed = run_cases(cases)

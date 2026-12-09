@@ -98,10 +98,11 @@ def _walk(repo_root: Path) -> Tuple[List[Path], List[Path]]:
     return sorted(configuration, key=str), sorted(sources, key=str)
 
 
-def _stale_messages(repo_root: Path) -> List[str]:
+def _stale_messages(repo_root: Path, directories: Sequence[Path]) -> List[str]:
     """Return the generated-policy paths that are missing or weakened."""
     return [
-        f"{message}. Every assembly must compile with warnings as errors." for message in stale_policy(repo_root)
+        f"{message}. Every assembly must compile with warnings as errors."
+        for message in stale_policy(repo_root, directories=directories)
     ]
 
 
@@ -128,12 +129,12 @@ def development_ruleset_problem(path: Path) -> Optional[str]:
     return None
 
 
-def find_policy_violations(repo_root: Path) -> Tuple[List[str], int, int]:
+def find_policy_violations(repo_root: Path, directories: Optional[Sequence[Path]] = None) -> Tuple[List[str], int, int]:
     """Return the policy violations, the configuration count and the source count."""
     configuration, sources = _walk(repo_root)
-    directories = assembly_directories(repo_root)
-    violations: List[str] = _stale_messages(repo_root)
-    generated = {directory / name for directory in directories for name, _ in GENERATED_POLICY}
+    target_directories = assembly_directories(repo_root) if directories is None else directories
+    violations: List[str] = _stale_messages(repo_root, target_directories)
+    generated = {directory / name for directory in target_directories for name, _ in GENERATED_POLICY}
 
     for path in configuration:
         if path.relative_to(repo_root) == DEV_ANALYZER_RULESET:
@@ -184,7 +185,8 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         print(f"[assembly-warnings] error: repository root does not exist: {repo_root}")
         return 1
 
-    violations, configuration, sources = find_policy_violations(repo_root)
+    directories = assembly_directories(repo_root)
+    violations, configuration, sources = find_policy_violations(repo_root, directories=directories)
     if violations:
         for violation in violations:
             print(f"[assembly-warnings] error: {violation}")
@@ -192,9 +194,8 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         return 1
 
     if options.verbose:
-        assemblies = len(assembly_directories(repo_root))
         print(
-            f"[assembly-warnings] ok: {assemblies} assembly folder(s) carry the generated policy, "
+            f"[assembly-warnings] ok: {len(directories)} assembly folder(s) carry the generated policy, "
             f"{configuration} compiler configuration file(s), {sources} shipped source file(s), "
             "and the engine-free warnings-as-errors setting hold"
         )

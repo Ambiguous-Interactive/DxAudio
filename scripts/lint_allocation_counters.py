@@ -34,7 +34,7 @@ from pathlib import Path
 
 sys.dont_write_bytecode = True
 
-from repo_walk import is_skipped_path, iter_files  # noqa: E402 - set bytecode policy before local import.
+from repo_walk import SkipMatcher, build_skip_matcher, iter_files  # noqa: E402 - set bytecode policy before local import.
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 
@@ -51,23 +51,31 @@ COUNTER = re.compile(
 )
 
 
-def in_scope(path: Path) -> bool:
-    """Return whether a C# file sits under a scan root, outside skipped paths."""
-    resolved = path.resolve()
-    if resolved.suffix != ".cs":
-        return False
+def _root_matchers() -> list[tuple[Path, SkipMatcher]]:
+    matchers: list[tuple[Path, SkipMatcher]] = []
     for root in SCAN_ROOTS:
         absolute_root = Path(root) if Path(root).is_absolute() else REPO_ROOT / root
+        matchers.append(
+            (
+                absolute_root.resolve(),
+                build_skip_matcher(REPO_ROOT, start=absolute_root, skip_ignored_files=True),
+            )
+        )
+    return matchers
+
+
+def in_scope(path: Path, matchers: list[tuple[Path, SkipMatcher]] | None = None) -> bool:
+    """Return whether a C# file sits under a scan root, outside skipped paths."""
+    if path.suffix.lower() != ".cs":
+        return False
+    resolved = path.resolve()
+    root_matchers = _root_matchers() if matchers is None else matchers
+    for resolved_root, matcher in root_matchers:
         try:
-            resolved.relative_to(absolute_root.resolve())
+            resolved.relative_to(resolved_root)
         except ValueError:
             continue
-        return not is_skipped_path(
-            REPO_ROOT,
-            resolved,
-            start=absolute_root,
-            skip_ignored_files=True,
-        )
+        return not matcher.is_skipped(path)
     return False
 
 
@@ -96,8 +104,9 @@ def check(path: Path) -> list[str]:
 def scan(paths: list[str]) -> list[Path]:
     """Return the files to check; --paths keeps the per-edit loop to the diff."""
     if paths:
+        matchers = _root_matchers()
         named = (Path(path) if Path(path).is_absolute() else REPO_ROOT / path for path in paths)
-        return [path for path in named if path.is_file() and in_scope(path)]
+        return [path for path in named if path.is_file() and in_scope(path, matchers)]
     files: list[Path] = []
     for root in SCAN_ROOTS:
         absolute_root = Path(root) if Path(root).is_absolute() else REPO_ROOT / root
