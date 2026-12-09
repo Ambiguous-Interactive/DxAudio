@@ -14,6 +14,7 @@ namespace WallstopStudios.DxAudio
 
         private const double CenterDelaySeconds = 0.015;
         private const double FullTurn = 2d * Math.PI;
+        private const double MaximumDelayFrames = 50_000_000d;
 
         public override string DisplayName => "Chorus";
 
@@ -66,7 +67,6 @@ namespace WallstopStudios.DxAudio
             float dryMix = 1f - wetMix;
             float[] history = _history;
             int silence = history.Length - channels;
-            int maxDelayFrames = (silence / channels) - 1;
             int write = _writeSample;
             bool primed = _primed;
             double centerDelay = _centerDelay;
@@ -83,12 +83,31 @@ namespace WallstopStudios.DxAudio
                 double sweep = depth * sine;
                 double firstDelay = centerDelay + sweep;
                 double secondDelay = centerDelay - sweep;
-                firstDelay = firstDelay < 1d ? 1d : firstDelay;
-                secondDelay = secondDelay < 1d ? 1d : secondDelay;
-                int firstFrames = AudioMath.TruncateToInt(firstDelay, 1, maxDelayFrames);
-                int secondFrames = AudioMath.TruncateToInt(secondDelay, 1, maxDelayFrames);
-                float firstFraction = (float)(firstDelay - firstFrames);
-                float secondFraction = (float)(secondDelay - secondFrames);
+                int firstFrames;
+                float firstFraction;
+                if (1d <= firstDelay && firstDelay <= MaximumDelayFrames)
+                {
+                    firstFrames = (int)firstDelay;
+                    firstFraction = (float)(firstDelay - firstFrames);
+                }
+                else
+                {
+                    firstFrames = 1;
+                    firstFraction = 0f;
+                }
+
+                int secondFrames;
+                float secondFraction;
+                if (1d <= secondDelay && secondDelay <= MaximumDelayFrames)
+                {
+                    secondFrames = (int)secondDelay;
+                    secondFraction = (float)(secondDelay - secondFrames);
+                }
+                else
+                {
+                    secondFrames = 1;
+                    secondFraction = 0f;
+                }
                 int first = write - firstFrames * channels;
                 int firstOlder = first - channels;
                 int second = write - secondFrames * channels;
