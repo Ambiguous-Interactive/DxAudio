@@ -30,7 +30,6 @@ REQUIRED_TESTS: tuple[str, ...] = (
     "TierTwoEvaluatorRejectsChangesAboveBoundAndNamesNonBitExactWithinBound",
 )
 RID_OS_PREFIX: dict[str, str] = {
-    "linux": "linux-",
     "windows": "win-",
     "macos": "osx-",
 }
@@ -293,7 +292,7 @@ def validate_trx_report(path: Path, *, configuration: str, exit_code: int) -> Ti
     passed_names = {
         _case_name(node.get("testName", "")) for node in results if node.get("outcome") == "Passed"
     }
-    if len(passed_names) != total:
+    if len(passed_names) != total or "" in passed_names:
         raise TierValidationError(
             f"[{configuration}] Duplicate or empty test names in TRX "
             f"({len(passed_names)} unique for {total} results)."
@@ -366,7 +365,7 @@ def run_suite(
 ) -> list[TierRunSummary]:
     """Verify host OS/arch and run `CrossPlatformTierTests` for each configuration."""
     env = dict(os.environ)
-    env.setdefault("DOTNET_CLI_UI_LANGUAGE", "en")
+    env["DOTNET_CLI_UI_LANGUAGE"] = "en"
     info_result = _run_dotnet("--info", env=env, capture_output=True, check=True)
     host_info = parse_dotnet_info(info_result.stdout)
     verify_host_platform(
