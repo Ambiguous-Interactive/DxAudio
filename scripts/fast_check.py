@@ -477,9 +477,9 @@ class Runner:
             if phase_name != "quick":
                 print(f"[fast-check] phase: {phase_name}")
             threads = [threading.Thread(target=self._run_step, args=(step,), name=f"fast-check-{step.name}") for step in steps]
-            for thread in threads:
-                thread.start()
             try:
+                for thread in threads:
+                    thread.start()
                 for thread in threads:
                     while thread.is_alive():
                         thread.join(timeout=0.1)
@@ -488,7 +488,8 @@ class Runner:
                 for event in self._events.values():
                     event.set()
                 for thread in threads:
-                    thread.join(timeout=5.0)
+                    if thread.is_alive():
+                        thread.join(timeout=5.0)
                 raise
             # Completeness belt: every expected step must have a recorded
             # result before the verdict is computed; a thread that died

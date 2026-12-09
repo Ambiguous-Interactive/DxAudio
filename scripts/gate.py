@@ -749,9 +749,9 @@ class Gate:
             threading.Thread(target=self._run_lane, args=(lane_name, lane_steps), name=f"gate-{lane_name}")
             for lane_name, lane_steps in lanes
         ]
-        for thread in threads:
-            thread.start()
         try:
+            for thread in threads:
+                thread.start()
             for thread in threads:
                 while thread.is_alive():
                     thread.join(timeout=0.1)
@@ -760,7 +760,8 @@ class Gate:
             for event in self._events.values():
                 event.set()
             for thread in threads:
-                thread.join(timeout=5.0)
+                if thread.is_alive():
+                    thread.join(timeout=5.0)
             raise
         # Completeness belt: every expected step must have a recorded result
         # before the verdict is computed. A lane thread that died without
