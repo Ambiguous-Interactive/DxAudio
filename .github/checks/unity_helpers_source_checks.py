@@ -2,20 +2,31 @@
 
 from __future__ import annotations
 
-import contextlib
 import functools
 import importlib
 import json
+import math
 import os
 import re
 import shutil
-import signal
 import subprocess
 import sys
 import tempfile
 import xml.etree.ElementTree as ET
+from collections.abc import Mapping, Sequence
 from pathlib import Path
 from time import sleep
+from typing import Any
+
+_SCRIPTS_DIR = str(Path(__file__).resolve().parents[2] / "scripts")
+if _SCRIPTS_DIR not in sys.path:
+    sys.path.append(_SCRIPTS_DIR)
+_previous_dont_write_bytecode = sys.dont_write_bytecode
+sys.dont_write_bytecode = True
+try:
+    from process_tree import close_pipes, stop_process_tree
+finally:
+    sys.dont_write_bytecode = _previous_dont_write_bytecode
 
 UPSTREAM = "https://github.com/Ambiguous-Interactive/unity-helpers.git"
 # Each fetch from the upstream took 0.3 to 0.6 s. Three attempts of at most 30 s ride out a short outage, such as the
@@ -24,6 +35,8 @@ FETCH_SECONDS = 30.0
 FETCH_PAUSES = (5.0, 15.0)
 # The time that a stopped git gets to remove its lock files before it is killed.
 STOP_GRACE = 5.0
+DRAIN_SECONDS = 2.0
+SHELL_PORTABILITY_TIMEOUT = 30.0
 PYYAML_DEPENDENCIES = (
     "--with", "pyyaml==6.0.3; python_version < '3.10'",
     "--with", "pyyaml==6.0.4; python_version >= '3.10'",
@@ -48,7 +61,7 @@ SOURCE_ROOTS = ("Runtime", "Editor", "Tests", "Samples~", ".net-tests")
 def check_pinned_sdk(root: Path) -> None:
     tooling = root / ".net-tests"
     sdk = json.loads((tooling / "global.json").read_text(encoding="utf-8"))["sdk"]
-    selected = subprocess.check_output(["dotnet", "--version"], cwd=tooling, text=True, timeout=15).strip()
+    selected = run_timed(["dotnet", "--version"], cwd=tooling, capture_output=True, text=True, check=True, timeout=15).stdout.strip()
     if selected != sdk["version"]:
         raise ValueError(f"Expected .NET SDK {sdk['version']}, selected {selected}")
     print(f"[unity-helpers-coverage] selected .NET SDK {selected}")
@@ -119,35 +132,88 @@ def fetch_retried(upstream: Path, arguments: tuple[str, ...], objects: str = "")
 def fetch_once(command: list[str], objects: str) -> str | None:
     """Run one fetch attempt, and return why it failed, or None when it worked."""
     # A session of its own lets `stop` reach git's transport helper too.
-    process = subprocess.Popen(command, stdin=subprocess.PIPE, text=True, env=environment(), start_new_session=True)
+    creationflags = subprocess.CREATE_NEW_PROCESS_GROUP if sys.platform == "win32" else 0
+    process = subprocess.Popen(
+        command,
+        stdin=subprocess.PIPE,
+        text=True,
+        env=environment(),
+        creationflags=creationflags,
+        start_new_session=sys.platform != "win32",
+    )
+    stopped = False
     try:
         process.communicate(objects, timeout=FETCH_SECONDS)
     except subprocess.TimeoutExpired:
+        stop(process)
+        stopped = True
         return f"stopped at its {FETCH_SECONDS:g} s limit"
     finally:
-        if process.poll() is None:
+        if not stopped and process.poll() is None:
             stop(process)
     return None if process.returncode == 0 else f"failed with exit code {process.returncode}"
 
 
-def stop(process: subprocess.Popen[str]) -> None:
-    """Stop git and its transport helper, which could otherwise hold the gate's output open.
+def stop(process: subprocess.Popen[Any], *, grace: float | None = None) -> None:
+    """Stop a process and its whole process tree, which could otherwise hold pipes open.
 
     git removes its lock files, such as shallow.lock, when it gets SIGTERM.
     """
-    if sys.platform == "win32":
-        # Windows has no such signal, so end the whole process tree. git then leaves its lock, which fetch_retried removes.
-        subprocess.run(["taskkill", "/F", "/T", "/PID", str(process.pid)], capture_output=True, check=False)
-    else:
-        # Some systems refuse a signal to a group whose processes have all stopped, which is the result we want.
-        with contextlib.suppress(ProcessLookupError):
-            os.killpg(process.pid, signal.SIGTERM)
+    stop_process_tree(process, grace_seconds=STOP_GRACE if grace is None else grace)
+
+
+def run_timed(
+    command: Sequence[str],
+    *,
+    timeout: float,
+    cwd: Path | str | None = None,
+    env: Mapping[str, str] | None = None,
+    capture_output: bool = False,
+    text: bool = False,
+    check: bool = False,
+    grace: float | None = None,
+) -> subprocess.CompletedProcess[Any]:
+    """Run a command with closed stdin in its own process group, stopping the whole tree on timeout (#257)."""
+    if not math.isfinite(timeout) or timeout <= 0.0:
+        raise ValueError(f"timeout must be positive and finite, got {timeout!r}")
+    creationflags = subprocess.CREATE_NEW_PROCESS_GROUP if sys.platform == "win32" else 0
+    stdout_pipe = subprocess.PIPE if capture_output else None
+    stderr_pipe = subprocess.PIPE if capture_output else None
+    process = subprocess.Popen(
+        list(command),
+        cwd=str(cwd) if cwd is not None else None,
+        env=dict(env) if env is not None else None,
+        stdin=subprocess.DEVNULL,
+        stdout=stdout_pipe,
+        stderr=stderr_pipe,
+        text=text,
+        encoding="utf-8" if text else None,
+        errors="replace" if text else None,
+        creationflags=creationflags,
+        start_new_session=sys.platform != "win32",
+    )
+    try:
+        stdout, stderr = process.communicate(timeout=timeout)
+    except subprocess.TimeoutExpired as error:
+        stop(process, grace=grace)
+        out = error.stdout
+        err = error.stderr
+        if capture_output:
             try:
-                process.wait(timeout=STOP_GRACE)
-                return
-            except subprocess.TimeoutExpired:
-                os.killpg(process.pid, signal.SIGKILL)
-    process.wait()
+                out, err = process.communicate(timeout=DRAIN_SECONDS)
+            except subprocess.TimeoutExpired as drain_error:
+                close_pipes(process)
+                out = drain_error.stdout or out
+                err = drain_error.stderr or err
+        raise subprocess.TimeoutExpired(command, timeout, output=out, stderr=err) from None
+    except BaseException:
+        stop(process, grace=0.0)
+        close_pipes(process)
+        raise
+
+    if check and process.returncode != 0:
+        raise subprocess.CalledProcessError(process.returncode, command, output=stdout, stderr=stderr)
+    return subprocess.CompletedProcess(command, process.returncode, stdout, stderr)
 
 
 def stage_paths(upstream: Path, revision: str, destination: Path, paths: tuple[str, ...]) -> None:
@@ -304,7 +370,8 @@ def check_shell_portability(root: Path, upstream: Path) -> None:
     script = upstream.with_name("dxaudio-shell-portability.sh")
     script.write_text(source, encoding="utf-8")
     # DxAudio has no PowerShell file under scripts/, so a section can run grep with no file, which reads stdin (#253).
-    subprocess.run(["bash", str(script), str(root)], stdin=subprocess.DEVNULL, check=True, timeout=30)
+    # Stop bash's whole process group on timeout so no child keeps an output pipe open (#257).
+    run_timed(["bash", str(script), str(root)], check=True, timeout=SHELL_PORTABILITY_TIMEOUT)
     with tempfile.TemporaryDirectory(prefix="dxaudio-shell-control-") as folder:
         control = Path(folder)
         subprocess.run(["git", "init", "--quiet", folder], check=True)
@@ -315,10 +382,10 @@ def check_shell_portability(root: Path, upstream: Path) -> None:
         specimen.chmod(0o755)
         subprocess.run(["git", "-C", folder, "add", "scripts/control.sh"], check=True)
         command = ["bash", str(script), folder]
-        subprocess.run(command, stdin=subprocess.DEVNULL, capture_output=True, check=True, timeout=30)
+        run_timed(command, capture_output=True, check=True, timeout=SHELL_PORTABILITY_TIMEOUT)
         specimen.write_text("#!/usr/bin/env bash\ngrep 'a\\|b' input.txt\n", encoding="utf-8")
         specimen.chmod(0o644)
-        broken = subprocess.run(command, stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=30)
+        broken = run_timed(command, capture_output=True, text=True, timeout=SHELL_PORTABILITY_TIMEOUT)
         diagnostics = ("Found grep with BRE", "Found shell entrypoints without executable git metadata")
         if broken.returncode != 1 or any(diagnostic not in broken.stdout for diagnostic in diagnostics):
             raise ValueError(f"the shell portability checker missed a negative control: {broken.stdout}{broken.stderr}")

@@ -10,10 +10,12 @@ only the driver language changed.
 from __future__ import annotations
 
 import json
+import math
 import os
 import re
 import subprocess
 import sys
+import time
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Sequence, Tuple
 
@@ -89,6 +91,11 @@ def case_plan_carries_commands_and_dependencies(python: str) -> None:
         for step in lane["steps"]:
             assert_true(len(step["args"]) >= 1, f"step {step['name']} must carry a command")
             assert_true(step["title"], f"step {step['name']} must carry a title")
+            timeout = step.get("timeout_seconds")
+            assert_true(
+                isinstance(timeout, (int, float)) and not isinstance(timeout, bool) and math.isfinite(timeout) and timeout > 0,
+                f"step {step['name']} must carry a positive finite timeout_seconds, got {timeout!r}",
+            )
             steps[step["name"]] = step
             if any(argument.endswith(".py") for argument in step["args"]):
                 assert_true(
@@ -351,6 +358,180 @@ def case_a_step_never_waits_on_the_gates_stdin(python: str) -> None:
         remove_temp_root(temp_root)
 
 
+def _assert_posix_process_dead(pid: int, label: str) -> None:
+    if os.name == "nt":
+        return
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        return
+    except PermissionError:
+        return
+    assert_true(False, f"{label} (pid {pid}) stayed alive after the step timed out")
+
+
+# A hung grandchild holding stdout open must not keep the gate waiting past the
+# step's time limit; the whole process tree must stop and fail clearly (#257).
+def case_a_step_stops_a_hung_grandchild_at_its_time_limit(python: str) -> None:
+    scripts_source = TESTS_DIR.parent
+    temp_root = new_temp_root(prefix="gate-timeout-")
+    pid_path = temp_root / "grandchild.pid"
+    report_path = temp_root / "report.json"
+    grandchild_path = temp_root / "grandchild.py"
+    child_path = temp_root / "child.py"
+    driver_path = temp_root / "timeout-driver.py"
+    write_fixture_file(
+        temp_root,
+        "grandchild.py",
+        "\n".join(
+            [
+                "import os, pathlib, sys, time",
+                "pathlib.Path(sys.argv[1]).write_text(str(os.getpid()), encoding='utf-8')",
+                "print('grandchild-started', flush=True)",
+                "time.sleep(60)",
+            ]
+        )
+        + "\n",
+    )
+    write_fixture_file(
+        temp_root,
+        "child.py",
+        "\n".join(
+            [
+                "import subprocess, sys",
+                "subprocess.run([sys.executable, sys.argv[1], sys.argv[2]], check=False)",
+            ]
+        )
+        + "\n",
+    )
+    step_timeout = 3.5 if os.name == "nt" else 1.5
+    driver = "\n".join(
+        [
+            "import pathlib, sys",
+            f"sys.path.insert(0, {str(scripts_source)!r})",
+            "import gate, process_tree",
+            "process_tree.STOP_GRACE_SECONDS = 0.3",
+            f"step = gate.Step('fixture.hung', 'hung grandchild', (sys.executable, {str(child_path)!r}, {str(grandchild_path)!r}, {str(pid_path)!r}), timeout_seconds={step_timeout!r})",
+            f"sys.exit(gate.Gate((('fixture', (step,)),), pathlib.Path({str(report_path)!r})).run())",
+        ]
+    )
+    write_fixture_file(temp_root, "timeout-driver.py", driver + "\n")
+    started = time.monotonic()
+    try:
+        completed = subprocess.run(
+            [python, str(driver_path)],
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            check=False,
+            timeout=25,
+        )
+        elapsed = time.monotonic() - started
+        output = ((completed.stdout or "") + (completed.stderr or "")).rstrip()
+        assert_exit_code(1, f"a timed-out step must fail the gate: {output}", completed.returncode)
+        assert_true(elapsed < 20.0, f"the timed-out step waited too long ({elapsed:.2f}s): {output}")
+        assert_true(
+            "[gate] FAIL fixture.hung" in output,
+            f"the console must name the timed-out step, got: {output}",
+        )
+        expected_timeout = f"step fixture.hung timed out after {step_timeout:g}s"
+        assert_true(
+            expected_timeout in output,
+            f"the console must report the timeout limit, got: {output}",
+        )
+        assert_true(
+            "grandchild-started" in output,
+            f"the partial output from the hung grandchild must be kept, got: {output}",
+        )
+        report = json.loads(report_path.read_text(encoding="utf-8"))
+        assert_true(report["passed"] is False, "the report must record the gate failure")
+        step = report["steps"][0]
+        assert_true(step["ok"] is False, "the timed-out step must be recorded as failed")
+        assert_true(step["exit_code"] is None, f"a timed-out step must have no exit code, got {step['exit_code']}")
+        assert_true(
+            expected_timeout in step["failure"],
+            f"the report failure must name the step and limit, got: {step['failure']}",
+        )
+        assert_true(pid_path.is_file(), "the grandchild fixture must have started before the timeout")
+        _assert_posix_process_dead(int(pid_path.read_text(encoding="utf-8").strip()), "hung grandchild")
+    finally:
+        remove_temp_root(temp_root)
+
+
+# On POSIX, a direct child may exit 0 immediately while an orphaned grandchild
+# ignores SIGTERM and holds stdout open; killpg must still escalate to SIGKILL.
+# On Windows, verify a two-level nested tree stops via taskkill /T (#257).
+def case_a_step_stops_an_orphaned_or_sigterm_ignoring_grandchild(python: str) -> None:
+    scripts_source = TESTS_DIR.parent
+    temp_root = new_temp_root(prefix="gate-orphan-")
+    pid_path = temp_root / "grandchild.pid"
+    grandchild_path = temp_root / "grandchild.py"
+    child_path = temp_root / "child.py"
+    driver_path = temp_root / "orphan-driver.py"
+    grandchild_lines = [
+        "import os, pathlib, signal, sys, time",
+        "if hasattr(signal, 'SIGTERM'):",
+        "    signal.signal(signal.SIGTERM, signal.SIG_IGN)",
+        "pathlib.Path(sys.argv[1]).write_text(str(os.getpid()), encoding='utf-8')",
+        "print('orphan-started', flush=True)",
+        "time.sleep(60)",
+    ]
+    write_fixture_file(temp_root, "grandchild.py", "\n".join(grandchild_lines) + "\n")
+    if os.name == "nt":
+        child_lines = [
+            "import subprocess, sys",
+            "subprocess.run([sys.executable, '-c', 'import subprocess, sys; subprocess.run([sys.executable, sys.argv[1], sys.argv[2]], check=False)', sys.argv[1], sys.argv[2]], check=False)",
+        ]
+    else:
+        # Exit 0 right after spawning the grandchild so the leader is already gone at timeout.
+        child_lines = [
+            "import subprocess, sys",
+            "subprocess.Popen([sys.executable, sys.argv[1], sys.argv[2]])",
+        ]
+    write_fixture_file(temp_root, "child.py", "\n".join(child_lines) + "\n")
+    step_timeout = 4.0 if os.name == "nt" else 1.2
+    driver = "\n".join(
+        [
+            "import sys",
+            f"sys.path.insert(0, {str(scripts_source)!r})",
+            "import gate, process_tree",
+            "process_tree.STOP_GRACE_SECONDS = 0.3",
+            f"step = gate.Step('fixture.orphan', 'orphan grandchild', (sys.executable, {str(child_path)!r}, {str(grandchild_path)!r}, {str(pid_path)!r}), timeout_seconds={step_timeout!r})",
+            "sys.exit(gate.Gate((('fixture', (step,)),), None).run())",
+        ]
+    )
+    write_fixture_file(temp_root, "orphan-driver.py", driver + "\n")
+    started = time.monotonic()
+    try:
+        completed = subprocess.run(
+            [python, str(driver_path)],
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            check=False,
+            timeout=25,
+        )
+        elapsed = time.monotonic() - started
+        output = ((completed.stdout or "") + (completed.stderr or "")).rstrip()
+        assert_exit_code(1, f"a timed-out orphan step must fail the gate: {output}", completed.returncode)
+        assert_true(elapsed < 20.0, f"the timed-out orphan step waited too long ({elapsed:.2f}s): {output}")
+        expected_timeout = f"step fixture.orphan timed out after {step_timeout:g}s"
+        assert_true(
+            expected_timeout in output,
+            f"the console must report the orphan timeout, got: {output}",
+        )
+        assert_true(
+            "orphan-started" in output,
+            f"the orphan grandchild output must be preserved, got: {output}",
+        )
+        assert_true(pid_path.is_file(), "the orphan grandchild must have started before the timeout")
+        _assert_posix_process_dead(int(pid_path.read_text(encoding="utf-8").strip()), "orphaned grandchild")
+    finally:
+        remove_temp_root(temp_root)
+
+
 def run_gate_driver(python: str, statements: List[str]) -> Tuple[str, int]:
     """Run a driver that imports the gate module and executes the given statements.
 
@@ -461,8 +642,9 @@ def case_scoped_lane_table_scopes_the_suite_selection(python: str) -> None:
         [
             "scoped = gate.scoped_lanes(gate.DiffScope(self_test_selection=('test_fast_check.py', 'test_gate.py')))",
             "steps = {step.name: list(step.args) for _, lane in scoped for step in lane}",
+            "timeouts = {step.name: step.timeout_seconds for _, lane in scoped for step in lane}",
             "static = {step.name: list(step.args) for _, lane in gate.LANES for step in lane}",
-            'print(json.dumps({"suite": steps["tests.self-tests"], "unchanged": sum(1 for name in static if name != "tests.self-tests" and steps[name] == static[name]), "static_total": len(static)}))',
+            'print(json.dumps({"suite": steps["tests.self-tests"], "suite_timeout": timeouts["tests.self-tests"], "long_timeout": gate.LONG_STEP_TIMEOUT_SECONDS, "unchanged": sum(1 for name in static if name != "tests.self-tests" and steps[name] == static[name]), "static_total": len(static)}))',
         ],
     )
     assert_exit_code(0, f"the driver must succeed (got {exit_code}): {output}", exit_code)
@@ -471,6 +653,10 @@ def case_scoped_lane_table_scopes_the_suite_selection(python: str) -> None:
     assert_true(
         suite[-2:] == ["--names", "test_fast_check.py,test_gate.py"],
         f"the suite must run the selected files, got {suite}",
+    )
+    assert_true(
+        result["suite_timeout"] == result["long_timeout"],
+        f"rewriting step args must preserve its timeout_seconds, got {result['suite_timeout']} vs {result['long_timeout']}",
     )
     assert_true(
         result["unchanged"] == result["static_total"] - 1,
@@ -830,6 +1016,20 @@ def case_upstream_step_runs_every_ci_repository_policy(python: str) -> None:
     assert_exit_code(0, f"the gate's upstream step must match CI's repository policies: {output}", completed.returncode)
 
 
+def case_upstream_timed_subprocess_stops_hung_tree(python: str) -> None:
+    completed = subprocess.run(
+        [python, "-B", "-m", "unittest", "test_unity_helpers_coverage.TimedProcessTreeTests"],
+        cwd=str(REPO_ROOT / ".github" / "checks"),
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        errors="replace",
+        check=False,
+    )
+    output = ((completed.stdout or "") + (completed.stderr or "")).rstrip()
+    assert_exit_code(0, f"upstream timed subprocesses must stop hung process trees: {output}", completed.returncode)
+
+
 def main() -> int:
     print("== Gate plan self-tests ==")
 
@@ -844,6 +1044,7 @@ def main() -> int:
         ("Plan_ResolvesEveryProgram", lambda: case_plan_resolves_every_program(python)),
         ("Plan_RunsTheFastCheckSteps", lambda: case_fast_check_steps_run_the_gate_ladder(python)),
         ("Plan_UpstreamStepRunsEveryCiRepositoryPolicy", lambda: case_upstream_step_runs_every_ci_repository_policy(python)),
+        ("Step_UpstreamTimedSubprocessStopsHungTree", lambda: case_upstream_timed_subprocess_stops_hung_tree(python)),
         ("Only_SelectsTheRequestedStepsWithDependencies", lambda: case_only_selects_the_requested_steps_with_dependencies(python)),
         ("Only_FailsOnUnknownStepNames", lambda: case_only_fails_on_unknown_step_names(python)),
         ("Plan_ExcludesTheUnitySuites", lambda: case_plan_excludes_the_unity_suites(python)),
@@ -851,6 +1052,8 @@ def main() -> int:
         ("ReportWriteFailure_IsVisibleWithoutCrashingTheGate", lambda: case_report_write_failure_is_visible_without_crashing_the_gate(python)),
         ("LaneCrash_SurfacesTheReasonInConsoleAndReport", lambda: case_lane_crash_surfaces_the_reason_in_console_and_report(python)),
         ("Step_NeverWaitsOnTheGatesStdin", lambda: case_a_step_never_waits_on_the_gates_stdin(python)),
+        ("Step_StopsHungGrandchildAtItsTimeLimit", lambda: case_a_step_stops_a_hung_grandchild_at_its_time_limit(python)),
+        ("Step_StopsOrphanedOrSigtermIgnoringGrandchild", lambda: case_a_step_stops_an_orphaned_or_sigterm_ignoring_grandchild(python)),
         ("ScopedLaneTable_RewritesTheLintSteps", lambda: case_scoped_lane_table_rewrites_the_lint_steps(python)),
         ("ScopedLaneTable_DropsTheCSharpLaneWhenNoCSharpChanged", lambda: case_scoped_lane_table_drops_the_csharp_lane_when_no_csharp_changed(python)),
         ("ScopedLaneTable_DropsTheUnaffectedStepsAndRemapsDependencies", lambda: case_scoped_lane_table_drops_the_unaffected_steps_and_remaps_dependencies(python)),

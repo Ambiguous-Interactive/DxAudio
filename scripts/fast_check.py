@@ -46,8 +46,11 @@ from harness_scope import (
     self_test_selection,
     working_tree_changed_files,
 )
+from process_tree import run_process_tree
 
 PLAN_SCHEMA_VERSION = 1
+DEFAULT_STEP_TIMEOUT_SECONDS = 300.0
+LONG_STEP_TIMEOUT_SECONDS = 600.0
 
 
 # Child steps run the interpreter that is already executing this driver: the
@@ -220,13 +223,14 @@ def plan_document(plan: FastCheckPlan) -> Dict[str, object]:
 
 @dataclass(frozen=True)
 class CheckStep:
-    """One fast-check command: a program, its arguments, and its dependencies."""
+    """One fast-check command: a program, its arguments, its dependencies, and its time limit."""
 
     name: str
     title: str
     args: Tuple[str, ...]
     after: Tuple[str, ...] = ()
     check: Optional[str] = None  # "empty-output": the step must print nothing
+    timeout_seconds: float = DEFAULT_STEP_TIMEOUT_SECONDS
 
 
 def build_steps(plan: FastCheckPlan) -> Tuple[Tuple[CheckStep, ...], Tuple[CheckStep, ...]]:
@@ -394,6 +398,7 @@ def build_steps(plan: FastCheckPlan) -> Tuple[Tuple[CheckStep, ...], Tuple[Check
                 "harness self-tests",
                 tuple(test_args),
                 ("harness.llm-instructions", "harness.file-lengths"),
+                timeout_seconds=LONG_STEP_TIMEOUT_SECONDS,
             )
         )
     return tuple(quick), tuple(tests)
@@ -543,30 +548,30 @@ class Runner:
         try:
             # shell=True is the Windows .cmd shim path, and cmd.exe must receive
             # the command line as a raw string: list-escaping would apply CRT
-            # quote rules that cmd.exe parses differently.
-            completed = subprocess.run(
+            # quote rules that cmd.exe parses differently. Each step gets a
+            # closed stdin, its own process group, and a finite limit (#257).
+            completed = run_process_tree(
                 command[0] if shell else command,
-                cwd=str(self._repo_root),
+                cwd=self._repo_root,
+                timeout_seconds=step.timeout_seconds,
                 shell=shell,
-                capture_output=True,
-                text=True,
-                encoding="utf-8",
-                errors="replace",
             )
         except OSError as error:
             return StepResult(step.name, time.monotonic() - started, None, False, failure=str(error))
 
         seconds = time.monotonic() - started
-        stdout = completed.stdout or ""
-        stderr = completed.stderr or ""
+        stdout = completed.stdout
+        stderr = completed.stderr
         failure: Optional[str] = None
-        if completed.returncode != 0:
-            failure = _tail(f"exited {completed.returncode}", stdout, stderr)
+        if completed.timed_out:
+            failure = _tail(f"step {step.name} timed out after {step.timeout_seconds:g}s", stdout, stderr)
+        elif completed.exit_code != 0:
+            failure = _tail(f"exited {completed.exit_code}", stdout, stderr)
         elif step.check == "empty-output":
             failure = check_empty_output(stdout, stderr)
         if failure is not None:
-            return StepResult(step.name, seconds, completed.returncode, False, failure=failure)
-        return StepResult(step.name, seconds, completed.returncode, True)
+            return StepResult(step.name, seconds, completed.exit_code, False, failure=failure)
+        return StepResult(step.name, seconds, completed.exit_code, True)
 
 
 def _tail(header: str, stdout: str, stderr: str, limit: int = 60) -> str:
