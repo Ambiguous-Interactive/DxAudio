@@ -53,7 +53,8 @@ namespace WallstopStudios.DxAudio.Controls
             _ = Atomic.Exchange(ref _long, 3L); // flagged: player-interlocked
             _ = Read(ref _long); // flagged: player-interlocked
             RefLongRead reader = Interlocked.Read; // flagged: player-interlocked
-            _ = reader(ref _long);
+            RefLongRead parenthesized = (Interlocked.Read); // flagged: player-interlocked
+            _ = reader(ref _long) + parenthesized(ref _long);
         }
 
         internal void UnresolvedForms(UnknownUnityType unresolved)
@@ -61,6 +62,7 @@ namespace WallstopStudios.DxAudio.Controls
             _ = Interlocked.Exchange(ref _long, unresolved); // flagged: player-interlocked
             _ = Interlocked.Read(ref unresolved); // flagged: player-interlocked
             _ = Interlocked.Exchange(ref unresolved, unresolved); // flagged: player-interlocked
+            _ = Interlocked.Exchange(value: 0, location1: ref unresolved); // flagged: player-interlocked
         }
 
         internal void AllowedForms()
@@ -117,6 +119,34 @@ namespace WallstopStudios.DxAudio.Controls
 
 #if !UNITY_EDITOR
         internal long AnyNonEditor()
+        {
+            return Interlocked.Read(ref _long); // flagged: player-interlocked
+        }
+#endif
+
+#if DEBUG
+        internal long DebugPlayer()
+        {
+            return Interlocked.Read(ref _long); // flagged: player-interlocked
+        }
+#endif
+
+#if UNITY_2022_3_OR_NEWER
+        internal long ModernPlayer()
+        {
+            return Interlocked.Read(ref _long); // flagged: player-interlocked
+        }
+#endif
+
+#if DXMESSAGING_PRESENT
+        internal long MessagingPlayer()
+        {
+            return Interlocked.Read(ref _long); // flagged: player-interlocked
+        }
+#endif
+
+#if !UNITY_ANDROID && !UNITY_WEBGL
+        internal long StandalonePlayer()
         {
             return Interlocked.Read(ref _long); // flagged: player-interlocked
         }

@@ -14,7 +14,9 @@ import unittest
 
 
 ROOT = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(ROOT / "scripts"))
 sys.path.insert(0, str(ROOT / "scripts" / "unity"))
+import lint_atomic_state  # noqa: E402 - scripts/ is on the path only from here.
 import unity_validation  # noqa: E402 - the validator's folder is on the path only from here.
 VERSION = "2021.3.45f1"
 FAKE_EDITOR = r"""import json
@@ -366,18 +368,19 @@ def editor_only_runtime_names(root):
     """Return the names that Runtime declares only inside editor-only #if blocks."""
     inside, outside = set(), set()
     for path in root.rglob("*.cs"):
+        masked = lint_atomic_state.mask(path.read_text(encoding="utf-8"))
         editor_blocks = []
         brace_depth = 0
         private_type_depth = None
         entering_private_type = False
-        for line in path.read_text(encoding="utf-8").splitlines():
+        for line in masked.splitlines():
             directive = line.strip()
             if directive.startswith("#if"):
-                condition = directive[3:].strip()
+                condition = " ".join(directive[3:].split())
                 editor_blocks.append(
                     condition == "UNITY_EDITOR"
                     or condition.startswith("UNITY_EDITOR &&")
-                    or condition == "UNITY_EDITOR || !UNITY_5_3_OR_NEWER"
+                    or condition in ("UNITY_EDITOR || !UNITY_5_3_OR_NEWER", "!UNITY_5_3_OR_NEWER || UNITY_EDITOR")
                 )
             elif directive.startswith(("#else", "#elif")):
                 editor_blocks[-1] = False
@@ -820,6 +823,7 @@ class UnityRunnerTests(unittest.TestCase):
         self.assertIn("TryAttachPeakTap", editor_only, "the scan must see the members that only the editor compiles")
         self.assertIn("StereoPeakTap", editor_only, "the scan must see core taps compiled only off players")
         self.assertIn("DspGraphMeterTap", editor_only, "the scan must see graph taps compiled only off players")
+        self.assertNotIn("Write", editor_only, "private nested-type members must not leak into editor_only")
         for name in unity_validation.ALLOCATION_SUITE:
             text = (ROOT / "Tests/Editor" / name).read_text(encoding="utf-8")
             for symbol in ("UnityEditor", "DxAudio.Editor", "#if UNITY_EDITOR"):
@@ -829,6 +833,32 @@ class UnityRunnerTests(unittest.TestCase):
             ("StructKeyAllocationTests", "DspWarmCacheTests", "DspClockPatternLoopTests", "DspLiveVoiceCoreTests", "AllocationTests"),
             unity_validation.ALLOCATION_FIXTURES,
         )
+
+    def test_editor_only_runtime_names_ignores_braces_in_literals_and_comments(self):
+        sample = self.root / "editor-only-scan"
+        sample.mkdir()
+        (sample / "Sample.cs").write_text(
+            "#if UNITY_EDITOR || !UNITY_5_3_OR_NEWER // editor and core\n"
+            "internal sealed class Tap\n"
+            "{\n"
+            "    internal void Visible() { }\n"
+            "    private struct Inner // {\n"
+            "    {\n"
+            "        internal void Parse(char next)\n"
+            "        {\n"
+            "            char open = '{';\n"
+            "            char close = '}';\n"
+            "            string text = $\"Expected ',' or '}}' in object, found '{next}'.\";\n"
+            "        }\n"
+            "        internal void HiddenAfterBraces() { }\n"
+            "    }\n"
+            "    internal void VisibleAfterInner() { }\n"
+            "}\n"
+            "#endif\n",
+            encoding="utf-8",
+        )
+        names = editor_only_runtime_names(sample)
+        self.assertEqual({"Tap", "Visible", "VisibleAfterInner"}, names)
 
     def test_archive_is_pristine_and_requires_compilation_receipt(self):
         status, log = self.run_validation("-ArchiveSmoke", archive=self.archive)

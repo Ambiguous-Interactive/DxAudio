@@ -38,12 +38,13 @@ namespace UnityEditor
     public class EditorWindow : UnityEngine.ScriptableObject { }
 }";
 
-        // Plain .NET in Debug IL (the second .net-tests pass), a 32-bit Android player, a WebGL player, and a Windows editor with DxMessaging.
+        // Plain .NET Debug IL, Android dev + DxMessaging player, 2021.3 WebGL player, standalone player, and Windows editor + DxMessaging.
         private static readonly string[][] Configurations =
         {
             new[] { "DEBUG" },
-            new[] { "UNITY_5_3_OR_NEWER", "UNITY_ANDROID" },
+            new[] { "UNITY_5_3_OR_NEWER", "UNITY_ANDROID", "UNITY_2022_3_OR_NEWER", "DXMESSAGING_PRESENT", "DEBUG" },
             new[] { "UNITY_5_3_OR_NEWER", "UNITY_WEBGL" },
+            new[] { "UNITY_5_3_OR_NEWER", "UNITY_STANDALONE" },
             new[] { "UNITY_5_3_OR_NEWER", "UNITY_EDITOR", "UNITY_EDITOR_WIN", "UNITY_2022_3_OR_NEWER", "DXMESSAGING_PRESENT" },
         };
 

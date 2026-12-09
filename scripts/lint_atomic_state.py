@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Cross-thread 64-bit state uses ``Interlocked``, never ``Volatile``.
+"""Cross-thread 64-bit state never uses ``Volatile``.
 
 ``Volatile.Read`` and ``Volatile.Write`` of a 64-bit field are atomic on
 64-bit players, but a 32-bit player performs two 32-bit accesses with a
@@ -486,8 +486,9 @@ def main() -> int:
 
     if failures:
         print(
-            "64-bit Volatile access is not atomic on 32-bit players. Use the replacement named for "
-            "each access below so the audio thread never observes half an update:",
+            "64-bit Volatile access is not atomic on 32-bit players. On 64-bit editor paths, use the "
+            "Interlocked replacement named below; on player paths, use a 32-bit seqlock or another "
+            "lock-free protocol (rule 17):",
             file=sys.stderr,
         )
         for failure in failures:

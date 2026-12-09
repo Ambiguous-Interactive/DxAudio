@@ -805,6 +805,7 @@ namespace WallstopStudios.DxAudio
 #if UNITY_EDITOR || !UNITY_5_3_OR_NEWER
             Process(buffer, offset, count, channels, null);
 #else
+            // Mirrors Process(..., DspGraphMeterTap) with meters == null; kept inline so Tiered JIT does not recompile a loop-free helper.
             if (!IsPrepared || buffer == null || channels != _channels || offset < 0 || count <= 0 || count % channels != 0 || buffer.Length - count < offset)
             {
                 return;

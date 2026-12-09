@@ -27,12 +27,7 @@ namespace WallstopStudios.DxAudio.Tooling
                     continue;
                 }
 
-                if (
-                    node is MemberAccessExpressionSyntax or IdentifierNameSyntax
-                    && model.GetOperation(node) is IMethodReferenceOperation reference
-                    && reference.Syntax == node
-                    && Is64BitInterlocked(reference.Method)
-                )
+                if (node is ExpressionSyntax && model.GetOperation(node) is IMethodReferenceOperation reference && reference.Syntax == node && Is64BitInterlocked(reference.Method))
                 {
                     findings.Add(Finding(node, reference.Method.Name, reference.Method.Parameters[0].Type));
                 }
@@ -63,10 +58,12 @@ namespace WallstopStudios.DxAudio.Tooling
                 return;
             }
 
-            ITypeSymbol firstType = 0 < invocation.ArgumentList.Arguments.Count ? model.GetTypeInfo(invocation.ArgumentList.Arguments[0].Expression).Type : null;
-            if (Is64Bit(firstType))
+            ArgumentSyntax targetArgument = invocation.ArgumentList.Arguments.FirstOrDefault(argument => argument.RefKindKeyword.IsKind(SyntaxKind.RefKeyword))
+                ?? invocation.ArgumentList.Arguments.FirstOrDefault();
+            ITypeSymbol targetType = targetArgument != null ? model.GetTypeInfo(targetArgument.Expression).Type : null;
+            if (Is64Bit(targetType))
             {
-                findings.Add(Finding(invocation, candidates[0].Name, firstType));
+                findings.Add(Finding(invocation, candidates[0].Name, targetType));
                 return;
             }
 
@@ -76,10 +73,10 @@ namespace WallstopStudios.DxAudio.Tooling
                 return;
             }
 
-            if (firstType is null or { TypeKind: TypeKind.Error })
+            if (targetType is null or { TypeKind: TypeKind.Error })
             {
-                string typeDetail = firstType is { Name: not "" }
-                    ? $"uses unresolved type '{firstType.ToDisplayString()}' (declare it in SourceChecks.UnityTypes if it is a Unity reference type)"
+                string typeDetail = targetType is { Name: not "" }
+                    ? $"uses unresolved type '{targetType.ToDisplayString()}' (declare it in SourceChecks.UnityTypes if it is a Unity reference type)"
                     : "has an unresolved target type";
                 findings.Add(
                     $"{SourceChecks.Location(invocation)}: [player-interlocked] 'Interlocked.{candidates[0].Name}' {typeDetail}, "
