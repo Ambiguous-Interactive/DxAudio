@@ -37,6 +37,10 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import List, Optional
 
+sys.dont_write_bytecode = True
+
+from repo_walk import iter_files
+
 REPO_ROOT = Path(__file__).resolve().parent.parent
 
 # Overridable so the self-test can point the scan at a fixture tree. Nothing in CI sets it.
@@ -135,20 +139,16 @@ def display_for(full_path: Path) -> str:
 
 def list_csharp_files(root: str) -> List[ScannedFile]:
     """Walk one scan root and return its C# files in display order."""
-    files: List[ScannedFile] = []
     absolute_root = Path(root) if os.path.isabs(root) else REPO_ROOT / root
-    if not absolute_root.exists():
-        return files
-    stack = [absolute_root]
-    while stack:
-        current = stack.pop()
-        for entry in sorted(current.iterdir()):
-            full_path = current / entry.name
-            if entry.is_dir():
-                stack.append(full_path)
-                continue
-            if entry.is_file() and entry.name.endswith(".cs"):
-                files.append(ScannedFile(full_path=full_path, display=display_for(full_path)))
+    files = [
+        ScannedFile(full_path=full_path, display=display_for(full_path))
+        for full_path in iter_files(
+            REPO_ROOT,
+            start=absolute_root,
+            suffixes=(".cs",),
+            skip_ignored_files=True,
+        )
+    ]
     return sorted(files, key=lambda file: str(file.display))
 
 

@@ -25,6 +25,7 @@ from typing import List, Optional, Sequence
 # fail safe on, and turn every subsequent run into the full suite.
 sys.dont_write_bytecode = True
 
+from repo_walk import walk_directories
 from llm_config import (
     MAX_FILE_LINES,
     MAX_PLANNING_DOC_LINES,
@@ -77,11 +78,15 @@ def _collect_targets(repo_root: Path, llm_path: Path, paths: Sequence[str]) -> O
     if not llm_path.exists():
         print("[file-length] no .llm directory found; checking planning docs only")
         return targets
-    for directory, subdirectories, files in os.walk(llm_path):
-        subdirectories[:] = [name for name in subdirectories if not name.startswith(".")]
+    for directory, _, files in walk_directories(
+        repo_root,
+        start=llm_path,
+        skip_dot_directories=True,
+        skip_ignored_files=True,
+    ):
         for name in files:
             if name.endswith(".md") and not name.startswith("."):
-                targets.append(Path(directory) / name)
+                targets.append(directory / name)
     return targets
 
 

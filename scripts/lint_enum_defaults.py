@@ -29,6 +29,10 @@ import sys
 from pathlib import Path
 from typing import List, Optional, Tuple
 
+sys.dont_write_bytecode = True
+
+from repo_walk import iter_files
+
 REPO_ROOT = Path(__file__).resolve().parent.parent
 
 SCAN_ROOTS = (
@@ -170,8 +174,15 @@ def scan(paths: List[str]) -> List[Path]:
         return [Path(path) for path in paths if path.endswith(".cs")]
     files: List[Path] = []
     for root in SCAN_ROOTS:
-        for path in sorted((REPO_ROOT / root).rglob("*.cs")):
-            files.append(path)
+        absolute_root = Path(root) if Path(root).is_absolute() else REPO_ROOT / root
+        files.extend(
+            iter_files(
+                REPO_ROOT,
+                start=absolute_root,
+                suffixes=(".cs",),
+                skip_ignored_files=True,
+            )
+        )
     return files
 
 

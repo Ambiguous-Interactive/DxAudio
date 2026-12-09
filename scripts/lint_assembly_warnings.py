@@ -45,9 +45,9 @@ from typing import List, Optional, Sequence, Tuple
 
 sys.dont_write_bytecode = True
 
+from repo_walk import walk_directories
 from sync_compiler_policy import (
     GENERATED_POLICY,
-    SKIPPED_DIRECTORY_NAMES,
     assembly_directories,
     display_path,
     stale_policy,
@@ -81,11 +81,11 @@ def _walk(repo_root: Path) -> Tuple[List[Path], List[Path]]:
     """Return (compiler configuration files, shipped C# sources) in one walk."""
     configuration: List[Path] = []
     sources: List[Path] = []
-    for directory, subdirectories, names in os.walk(repo_root):
-        subdirectories[:] = sorted(
-            name for name in subdirectories if name not in SKIPPED_DIRECTORY_NAMES and not name.endswith("~")
-        )
-        current = Path(directory)
+    for current, _, names in walk_directories(
+        repo_root,
+        skip_tilde_directories=True,
+        skip_ignored_files=False,
+    ):
         relative = display_path(current, repo_root)
         shipped = bool(relative) and relative.split("/")[0] in SHIPPED_SOURCE_ROOTS
         for name in names:

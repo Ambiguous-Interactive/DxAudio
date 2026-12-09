@@ -32,6 +32,10 @@ import re
 import sys
 from pathlib import Path
 
+sys.dont_write_bytecode = True
+
+from repo_walk import is_skipped_path, iter_files  # noqa: E402 - set bytecode policy before local import.
+
 REPO_ROOT = Path(__file__).resolve().parent.parent
 
 SCAN_ROOTS = (
@@ -42,21 +46,28 @@ SCAN_ROOTS = (
 
 OWNER = "Tests/Editor/Core/AllocationCounter.cs"
 OWNER_PATH = Path(os.environ.get("ALLOCATION_COUNTER_OWNER") or REPO_ROOT / OWNER).resolve()
-BUILD_OUTPUT = frozenset(("bin", "obj"))
 COUNTER = re.compile(
     r'\bGetAllocatedBytesForCurrentThread\b|\bGetTotalAllocatedBytes\b|"GC\.Alloc"'
 )
 
 
 def in_scope(path: Path) -> bool:
-    """Return whether a C# file sits under a scan root, outside build output."""
+    """Return whether a C# file sits under a scan root, outside skipped paths."""
     resolved = path.resolve()
+    if resolved.suffix != ".cs":
+        return False
     for root in SCAN_ROOTS:
+        absolute_root = Path(root) if Path(root).is_absolute() else REPO_ROOT / root
         try:
-            relative = resolved.relative_to((REPO_ROOT / root).resolve())
+            resolved.relative_to(absolute_root.resolve())
         except ValueError:
             continue
-        return path.suffix == ".cs" and not BUILD_OUTPUT.intersection(relative.parts[:-1])
+        return not is_skipped_path(
+            REPO_ROOT,
+            resolved,
+            start=absolute_root,
+            skip_ignored_files=True,
+        )
     return False
 
 
@@ -89,7 +100,15 @@ def scan(paths: list[str]) -> list[Path]:
         return [path for path in named if path.is_file() and in_scope(path)]
     files: list[Path] = []
     for root in SCAN_ROOTS:
-        files.extend(path for path in sorted((REPO_ROOT / root).rglob("*.cs")) if in_scope(path))
+        absolute_root = Path(root) if Path(root).is_absolute() else REPO_ROOT / root
+        files.extend(
+            iter_files(
+                REPO_ROOT,
+                start=absolute_root,
+                suffixes=(".cs",),
+                skip_ignored_files=True,
+            )
+        )
     return files
 
 

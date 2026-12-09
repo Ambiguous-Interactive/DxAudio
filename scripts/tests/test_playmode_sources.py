@@ -57,6 +57,18 @@ class LintSandbox:
         self.last_exit = completed.returncode
         self.output = (completed.stdout or "") + (completed.stderr or "")
 
+    def git(self, *arguments: str) -> None:
+        completed = subprocess.run(
+            ["git", "-C", str(self.root), *arguments],
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            timeout=120,
+            check=False,
+        )
+        assert_exit_code(0, f"git {' '.join(arguments)} failed: {completed.stderr}", completed.returncode)
+
     def destroy(self) -> None:
         remove_temp_root(self.root)
 
@@ -151,6 +163,40 @@ def case_missing_playmode_tree_passes() -> None:
         remove_temp_root(root)
 
 
+def case_ignored_directory_in_playmode_tree_is_skipped() -> None:
+    sandbox = LintSandbox()
+    try:
+        sandbox.write(".gitignore", "Tests/PlayMode/scratch/\n")
+        sandbox.git("init", "-q")
+        sandbox.git("config", "user.email", "agent@example.com")
+        sandbox.git("config", "user.name", "Agent")
+        sandbox.git("add", "-A")
+        sandbox.git("commit", "-q", "-m", "base")
+
+        sandbox.write(
+            "Tests/PlayMode/scratch/Scratch.cs",
+            "public sealed class Scratch { void M() { AssetDatabase.ImportAsset(path); } }\n",
+        )
+        sandbox.run()
+        assert_exit_code(0, f"gitignored PlayMode subtree must be skipped: {sandbox.output}", sandbox.last_exit)
+
+        sandbox.write(
+            "Tests/PlayMode/TrackedBad.cs",
+            "public sealed class TrackedBad { void M() { AssetDatabase.ImportAsset(path); } }\n",
+        )
+        sandbox.git("add", "Tests/PlayMode/TrackedBad.cs")
+        sandbox.git("commit", "-q", "-m", "add bad playmode source")
+        sandbox.run()
+        assert_exit_code(1, "tracked PlayMode mutation must still fail", sandbox.last_exit)
+        assert_contains("the failure names the tracked file", "Tests/PlayMode/TrackedBad.cs:1", sandbox.output)
+        assert_true(
+            "Tests/PlayMode/scratch/Scratch.cs" not in sandbox.output,
+            f"gitignored file must stay skipped: {sandbox.output}",
+        )
+    finally:
+        sandbox.destroy()
+
+
 def case_missing_root_fails() -> None:
     missing = new_temp_root(prefix="playmode-sources-missing-") / "absent"
     try:
@@ -178,6 +224,7 @@ def main() -> int:
         ("Tree_NestedSourcesScanned", case_nested_and_generated_folders_are_scanned),
         ("EditMode_ImportsStayInScope", case_editmode_fixture_imports_stay_in_scope),
         ("Tree_MissingPlayModeTreePasses", case_missing_playmode_tree_passes),
+        ("Git_IgnoredDirectoryInPlayModeTreeIsSkipped", case_ignored_directory_in_playmode_tree_is_skipped),
         ("Root_MissingRootFails", case_missing_root_fails),
     ]
     failed = run_cases(cases)

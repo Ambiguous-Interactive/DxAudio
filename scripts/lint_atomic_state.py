@@ -47,6 +47,10 @@ from typing import TYPE_CHECKING
 if TYPE_CHECKING:
     from collections.abc import Sequence
 
+sys.dont_write_bytecode = True
+
+from repo_walk import iter_files  # noqa: E402 - set bytecode policy before local import.
+
 REPO_ROOT = Path(__file__).resolve().parent.parent
 
 SCAN_ROOTS = (
@@ -319,9 +323,12 @@ def display_for(full_path: Path) -> str:
 def list_csharp_files(root: str) -> list[Path]:
     """Walk one scan root and return its C# files in path order."""
     absolute_root = Path(root) if Path(root).is_absolute() else REPO_ROOT / root
-    if not absolute_root.exists():
-        return []
-    return sorted((path for path in absolute_root.rglob("*.cs") if path.is_file()), key=str)
+    return iter_files(
+        REPO_ROOT,
+        start=absolute_root,
+        suffixes=(".cs",),
+        skip_ignored_files=True,
+    )
 
 
 def in_scan_roots(full_path: Path) -> bool:

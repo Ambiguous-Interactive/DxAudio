@@ -33,6 +33,15 @@ PROJECT_WITH_WARNINGS_AS_ERRORS = """<Project Sdk="Microsoft.NET.Sdk">
 </Project>
 """
 
+VALID_DEV_RULESET = """<?xml version="1.0" encoding="utf-8"?>
+<RuleSet Name="Unity Helpers" ToolsVersion="10.0">
+  <IncludeAll Action="Error" />
+  <Rules AnalyzerId="WallstopStudios.UnityHelpers.Analyzers" RuleNamespace="WallstopStudios.UnityHelpers.Analyzers">
+    <Rule Id="WUH001" Action="Error" />
+  </Rules>
+</RuleSet>
+"""
+
 
 def assert_contains(description: str, needle: str, haystack: str) -> None:
     assert_true(needle in haystack, f"{description} (missing: [{needle}])")
@@ -83,6 +92,26 @@ class LintSandbox:
         )
         assert_exit_code(0, f"the sync must write the policy: {completed.stdout}{completed.stderr}", completed.returncode)
         self.output = (completed.stdout or "") + (completed.stderr or "")
+
+    def git(self, *arguments: str) -> None:
+        completed = subprocess.run(
+            ["git", "-C", str(self.root), *arguments],
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            timeout=120,
+            check=False,
+        )
+        assert_exit_code(0, f"git {' '.join(arguments)} failed: {completed.stderr}", completed.returncode)
+
+    def init_git(self, gitignore: str = ".claude/\n**/csc.rsp\n**/WarningsAsErrors.ruleset\n") -> None:
+        self.write(".gitignore", gitignore)
+        self.git("init", "-q")
+        self.git("config", "user.email", "agent@example.com")
+        self.git("config", "user.name", "Agent")
+        self.git("add", "-A")
+        self.git("commit", "-q", "-m", "base")
 
     def destroy(self) -> None:
         remove_temp_root(self.root)
@@ -287,6 +316,59 @@ def case_test_fixture_suppression_is_out_of_scope() -> None:
         sandbox.destroy()
 
 
+def case_ignored_nested_worktree_with_ruleset_passes() -> None:
+    sandbox = LintSandbox()
+    try:
+        sandbox.write(".net-tests/UnityHelpers.ruleset", VALID_DEV_RULESET)
+        sandbox.init_git()
+        worktree = sandbox.root / ".claude/worktrees/agent-1"
+        worktree.parent.mkdir(parents=True)
+        sandbox.git("worktree", "add", "-q", "-b", "agent-1", str(worktree))
+        assert_true(
+            (worktree / ".net-tests/UnityHelpers.ruleset").is_file(),
+            "the nested worktree fixture must contain its own ruleset copy",
+        )
+        sandbox.sync(verbose=True)
+        assert_contains("sync must ignore the nested worktree assembly", "1 assembly folder(s)", sandbox.output)
+        assert_true(
+            not (worktree / "Runtime/csc.rsp").exists(),
+            "sync must not write generated policy files into an ignored worktree",
+        )
+        sandbox.run("--verbose")
+        assert_exit_code(0, f"an ignored nested worktree with a ruleset must pass: {sandbox.output}", sandbox.last_exit)
+        assert_contains("the verbose run counts only the live assembly", "1 assembly folder(s)", sandbox.output)
+    finally:
+        sandbox.destroy()
+
+
+def case_tracked_ruleset_still_fails_beside_ignored_worktree() -> None:
+    sandbox = LintSandbox()
+    try:
+        sandbox.write(".net-tests/UnityHelpers.ruleset", VALID_DEV_RULESET)
+        sandbox.init_git()
+        worktree = sandbox.root / ".claude/worktrees/agent-1"
+        worktree.parent.mkdir(parents=True)
+        sandbox.git("worktree", "add", "-q", "-b", "agent-1", str(worktree))
+        sandbox.sync()
+
+        sandbox.write("Editor/strict.ruleset", '<RuleSet Name="x" />\n')
+        sandbox.git("add", "Editor/strict.ruleset")
+        sandbox.write(".claude/forced.ruleset", '<RuleSet Name="forced" />\n')
+        sandbox.git("add", "-f", ".claude/forced.ruleset")
+        sandbox.git("commit", "-q", "-m", "track stray rulesets")
+
+        sandbox.run()
+        assert_exit_code(1, "tracked rulesets must still fail beside an ignored worktree", sandbox.last_exit)
+        assert_contains("the failure names the tracked Editor ruleset", "Editor/strict.ruleset", sandbox.output)
+        assert_contains("the failure names the force-tracked ruleset", ".claude/forced.ruleset", sandbox.output)
+        assert_true(
+            ".claude/worktrees/agent-1" not in sandbox.output,
+            f"the ignored nested worktree must stay skipped: {sandbox.output}",
+        )
+    finally:
+        sandbox.destroy()
+
+
 def case_missing_root_fails() -> None:
     missing = new_temp_root(prefix="assembly-warnings-missing-") / "absent"
     try:
@@ -321,6 +403,8 @@ def main() -> int:
         ("Project_MissingWarningsAsErrorsFails", case_missing_warnings_as_errors_fails),
         ("Project_LastWarningsAsErrorsSettingWins", case_last_warnings_as_errors_setting_wins),
         ("Tests_FixtureSuppressionIsOutOfScope", case_test_fixture_suppression_is_out_of_scope),
+        ("Git_IgnoredNestedWorktreeWithRulesetPasses", case_ignored_nested_worktree_with_ruleset_passes),
+        ("Git_TrackedRulesetStillFailsBesideIgnoredWorktree", case_tracked_ruleset_still_fails_beside_ignored_worktree),
         ("Root_MissingRootFails", case_missing_root_fails),
     ]
     failed = run_cases(cases)
