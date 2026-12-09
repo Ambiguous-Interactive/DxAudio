@@ -191,18 +191,25 @@ ALLOCATION_SUITE = (
     "Core/Dsp/DspWarmCacheTests.cs",
     "Core/Dsp/DspClockPatternLoopTests.cs",
     "Core/Dsp/DspLiveVoiceCoreTests.cs",
+    "Core/Dsp/CrossPlatformFixtureCatalog.cs",
+    "Core/Dsp/CrossPlatformFixtureReferences.cs",
+    "Core/Dsp/CrossPlatformTierTests.cs",
     "Unity/AllocationTests.cs",
     "Unity/MadeObjects.cs",
 )
 ALLOCATION_FIXTURES = tuple(
     Path(source).stem for source in ALLOCATION_SUITE if Path(source).stem.endswith("Tests")
 )
-# Cases that must count an allocation: a counter that reads 0 in the player fails them, and so the lane.
+# Cases that must prove the probes are sensitive: a counter reading 0 or a broken Tier 2 evaluator fails the lane.
 POSITIVE_CONTROLS = (
     "The counter sees one allocation in a one-call window",
     "The counter sees allocations in a many-call window",
     "TheProfilerSeesASingleTransientAllocation",
+    "TierTwoEvaluatorRejectsChangesAboveBoundAndNamesNonBitExactWithinBound",
 )
+TIER_TWO_REPORT_FIXTURE = "CrossPlatformTierTests"
+TIER_TWO_REPORT_CASE = "NonBitExactTierTwoFixturesAreReported"
+TIER_TWO_REPORT_PREFIX = "CrossPlatformTier2: "
 # The player's test assembly keeps its name, which the runtime's InternalsVisibleTo names, and only player references.
 ALLOCATION_TEST_REFERENCES = ("UnityEngine.TestRunner", "WallstopStudios.DxAudio")
 
@@ -1096,11 +1103,39 @@ def write_failed_cases(root: ET.Element) -> int:
     return failed
 
 
+def _extract_tier_two_report(root: ET.Element) -> list[str]:
+    """Return the CrossPlatformTier2 non-bit-exact report from CrossPlatformTierTests."""
+    for suite in root.iter("test-suite"):
+        if suite.get("type") != "TestFixture" or suite.get("name") != TIER_TWO_REPORT_FIXTURE:
+            continue
+        for case in suite.iter("test-case"):
+            if case.get("name") != TIER_TWO_REPORT_CASE:
+                continue
+            lines: list[str] = []
+            for output in case.findall("output"):
+                text = safe_report("".join(output.itertext()))
+                recording = False
+                for line in text.splitlines():
+                    if line.startswith(TIER_TWO_REPORT_PREFIX):
+                        recording = True
+                        lines.append(line)
+                    elif recording and line.startswith("  - "):
+                        lines.append(line)
+                    elif recording:
+                        recording = False
+            if lines:
+                return lines
+    return []
+
+
 def check_allocation_result(root: ET.Element) -> int:
-    """Require a passing allocation suite in which every fixture and positive control ran."""
+    """Require a passing IL2CPP player suite in which every fixture, control, and Tier 2 report ran."""
+    tier_two_report = _extract_tier_two_report(root)
     if root.tag == "test-suite" and root.get("result") != "Passed":
         print("IL2CPP allocation failures:", flush=True)
         failed = write_failed_cases(root)
+        for line in tier_two_report:
+            print(line, flush=True)
         # An ignored case or a fixture setup error fails the root without a failed case.
         reason = root.find("failure/message")
         parts = (
@@ -1115,6 +1150,8 @@ def check_allocation_result(root: ET.Element) -> int:
             f"The IL2CPP allocation player failed {failed} case(s); the run result is {detail}."
         )
     passed = assert_passing_nunit_result(root, "test-suite", "IL2CPP allocation")
+    for line in tier_two_report:
+        print(line, flush=True)
     # An explicit or ignored case is skipped under a passing root, and so would go unmeasured.
     if root.get("skipped") != "0":
         raise ValidationFailure(
@@ -1136,6 +1173,10 @@ def check_allocation_result(root: ET.Element) -> int:
             raise ValidationFailure(
                 f"The IL2CPP allocation player did not pass its positive control: {control}"
             )
+    if not tier_two_report:
+        raise ValidationFailure(
+            "The IL2CPP allocation player did not report its CrossPlatformTier2 non-bit-exact summary."
+        )
     print(
         f"IL2CPP allocation suite: {passed} case(s) passed in {len(ALLOCATION_FIXTURES)} "
         f"fixture(s), with {len(POSITIVE_CONTROLS)} positive control(s).",

@@ -500,6 +500,36 @@ namespace WallstopStudios.DxAudio.Tests.Editor
         }
 
         [Test]
+        public void AForkCanonicalizesEveryNaNSpareBitPattern()
+        {
+            SfxRandomStream baseline = new(77UL);
+            baseline.NextDouble();
+            RandomStreamState captured = baseline.Capture();
+
+            double[] nanPayloads =
+            {
+                double.NaN,
+                BitConverter.Int64BitsToDouble(0x7FF8000000000000L),
+                BitConverter.Int64BitsToDouble(unchecked((long)0xFFF8000000000000UL)),
+                BitConverter.Int64BitsToDouble(0x7FF8000000000001L),
+            };
+
+            ulong expectedHash = SfxRandomSeeds.Fold(captured.S0, captured.S1);
+            expectedHash = SfxRandomSeeds.Fold(expectedHash, captured.S2);
+            expectedHash = SfxRandomSeeds.Fold(expectedHash, captured.S3);
+            expectedHash = SfxRandomSeeds.Fold(expectedHash, unchecked((ulong)AudioMath.CanonicalDoubleNaNBits));
+            ulong expectedSeed = SfxRandomSeeds.Mix64(expectedHash);
+
+            foreach (double nanPayload in nanPayloads)
+            {
+                SfxRandomStream stream = new(77UL);
+                stream.Restore(new RandomStreamState(captured.S0, captured.S1, captured.S2, captured.S3, nanPayload));
+                ulong forkSeed = stream.Fork().Seed;
+                Assert.That(forkSeed, Is.EqualTo(expectedSeed), "distinct NaN spare bit patterns must derive one cross-platform fork seed");
+            }
+        }
+
+        [Test]
         public void TheStructGeneratorFollowsThePublishedConversion()
         {
             SfxXoshiro256StarStar structGenerator = new(42UL);

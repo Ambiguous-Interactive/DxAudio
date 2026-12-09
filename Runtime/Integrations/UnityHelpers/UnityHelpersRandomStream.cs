@@ -33,7 +33,7 @@ namespace WallstopStudios.DxAudio.Integration
 
         private static ulong DoubleBits(double value)
         {
-            return unchecked((ulong)BitConverter.DoubleToInt64Bits(value + 0d));
+            return unchecked((ulong)AudioMath.CanonicalDoubleBits(value));
         }
 
         public double NextDouble()

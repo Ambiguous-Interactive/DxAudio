@@ -300,16 +300,37 @@ fixtures = {
     "DspWarmCacheTests": ["StructKeyCacheHitsStayAllocationFreeAndReuseFreedSlots"],
     "DspClockPatternLoopTests": ["WarmedDrumPatternGraphProcessesWithoutAllocations"],
     "DspLiveVoiceCoreTests": ["WarmedLiveAudioPathAllocatesZeroBytesAcrossPumpControlAndCallback"],
+    "CrossPlatformTierTests": [
+        "Tier2_effect.filter",
+        "NonBitExactTierTwoFixturesAreReported",
+        "TierTwoEvaluatorRejectsChangesAboveBoundAndNamesNonBitExactWithinBound",
+    ],
     "AllocationTests": ["PlayingByKeyDoesNotAllocate", "TheProfilerSeesASingleTransientAllocation"],
 }
 if control == "il2cpp-missing-fixture":
     del fixtures["DspWarmCacheTests"]
+if control == "il2cpp-missing-tier-fixture":
+    del fixtures["CrossPlatformTierTests"]
 if control == "il2cpp-missing-control":
     fixtures["AllocationTests"].remove("TheProfilerSeesASingleTransientAllocation")
-failing, message = {
-    "il2cpp-counter-zero": ("The counter sees one allocation in a one-call window", "a counter that misses this allocation would pass every test here Expected: greater than 0 But was: 0"),
-    "il2cpp-planted": ("A struct key does not allocate in SfxThrottle.IsReady on a double clock", "SfxThrottle.IsReady, double clock (1,000 calls) allocated 1000 GC.Alloc samples."),
-}.get(control, ("", ""))
+if control == "il2cpp-missing-tier-control":
+    fixtures["CrossPlatformTierTests"].remove("TierTwoEvaluatorRejectsChangesAboveBoundAndNamesNonBitExactWithinBound")
+failing_cases = {
+    "il2cpp-counter-zero": {
+        "The counter sees one allocation in a one-call window": "a counter that misses this allocation would pass every test here Expected: greater than 0 But was: 0",
+    },
+    "il2cpp-planted": {
+        "A struct key does not allocate in SfxThrottle.IsReady on a double clock": "SfxThrottle.IsReady, double clock (1,000 calls) allocated 1000 GC.Alloc samples.",
+    },
+    "il2cpp-tier-above-bound": {
+        "Tier2_effect.filter": 'Tier 2 fixture "effect.filter" exceeded bound 9.537e-007: maxDiff=1.500e-006 at sample 42 (960/960 samples differ, hash=1111111111111111, ref=2222222222222222).',
+        "NonBitExactTierTwoFixturesAreReported": 'Fixture "effect.filter" exceeded its Tier 2 bound.',
+    },
+}.get(control, {})
+tier_report = (
+    "CrossPlatformTier2: 38/39 bit-exact, 1 non-bit-exact. Non-bit-exact fixtures:\n"
+    "  - effect.phaser: hash=1111111111111111 (ref=2222222222222222) diff=12/960 maxDiff=2.235e-007 bound=9.537e-007\n"
+)
 
 
 def suite(kind, name, children, passed, failed, skipped=0):
@@ -328,13 +349,20 @@ for fixture, cases in fixtures.items():
         skipped += 1
         parts.append(f'<test-case name="ExplicitCase" fullname="WallstopStudios.DxAudio.Tests.Editor.{fixture}.ExplicitCase" result="Skipped" label="Explicit" />')
     for case in cases:
-        fullname = f"WallstopStudios.DxAudio.Tests.Editor.{fixture}.{case}"
-        if case == failing:
+        namespace = "WallstopStudios.DxAudio.Tests" if fixture == "CrossPlatformTierTests" else "WallstopStudios.DxAudio.Tests.Editor"
+        fullname = f"{namespace}.{fixture}.{case}"
+        output = ""
+        if case == "NonBitExactTierTwoFixturesAreReported" and control != "il2cpp-missing-tier-report":
+            output = f"<output><![CDATA[{tier_report}]]></output>"
+        if case in failing_cases:
             failed += 1
-            parts.append(f'<test-case name="{case}" fullname="{fullname}" result="Failed"><failure><message><![CDATA[{message}]]></message></failure></test-case>')
+            parts.append(f'<test-case name="{case}" fullname="{fullname}" result="Failed">{output}<failure><message><![CDATA[{failing_cases[case]}]]></message></failure></test-case>')
         else:
             passed += 1
-            parts.append(f'<test-case name="{case}" fullname="{fullname}" result="Passed" />')
+            if output:
+                parts.append(f'<test-case name="{case}" fullname="{fullname}" result="Passed">{output}</test-case>')
+            else:
+                parts.append(f'<test-case name="{case}" fullname="{fullname}" result="Passed" />')
     fixture_parts.append(suite("TestFixture", fixture, parts, passed, failed, skipped))
     all_passed += passed
     all_failed += failed
@@ -404,6 +432,87 @@ def editor_only_runtime_names(root):
                             private_type_depth = None
                         brace_depth = max(0, brace_depth - 1)
     return inside - outside
+
+
+def _classify_editor_condition(condition: str) -> str:
+    """Classify a preprocessor condition referencing UNITY_EDITOR as 'positive', 'negated', or 'none'."""
+    if not re.search(r"\bUNITY_EDITOR\b", condition):
+        return "none"
+    if re.search(r"!\s*\(?\s*UNITY_EDITOR\b", condition):
+        return "negated"
+    return "positive"
+
+
+def editor_if_block_problems(text):
+    """Reject #if/#elif UNITY_EDITOR blocks in player suite sources that lack a non-empty #else or hide tests."""
+    masked = lint_atomic_state.mask(text)
+    stack = []
+    problems = []
+    test_attr = re.compile(r"\[[^\]]*\b(?:Unity)?Test(?:Case|CaseSource|Fixture|FixtureSource)?(?:Attribute)?\b", re.DOTALL)
+    editor_chunk = []
+    editor_chunk_start = 0
+
+    def flush_editor_chunk():
+        nonlocal editor_chunk, editor_chunk_start
+        if editor_chunk and test_attr.search("\n".join(editor_chunk)):
+            problems.append(f"line {editor_chunk_start}: test attribute inside editor-only branch")
+        editor_chunk = []
+        editor_chunk_start = 0
+
+    for line_number, line in enumerate(masked.splitlines(), start=1):
+        directive = line.strip()
+        if directive.startswith("#if"):
+            flush_editor_chunk()
+            kind = _classify_editor_condition(" ".join(directive[3:].split()))
+            stack.append(
+                {
+                    "line": line_number,
+                    "needs_else": kind == "positive",
+                    "in_editor_branch": kind == "positive",
+                    "else_is_editor": kind == "negated",
+                    "in_else": False,
+                    "else_has_code": False,
+                }
+            )
+        elif directive.startswith("#elif"):
+            flush_editor_chunk()
+            if stack:
+                kind = _classify_editor_condition(" ".join(directive[5:].split()))
+                frame = stack[-1]
+                frame["in_else"] = False
+                if kind == "positive":
+                    frame["needs_else"] = True
+                    frame["in_editor_branch"] = True
+                    frame["else_is_editor"] = False
+                elif kind == "negated":
+                    frame["in_editor_branch"] = False
+                    frame["else_is_editor"] = True
+                else:
+                    frame["in_editor_branch"] = False
+        elif directive.startswith("#else"):
+            flush_editor_chunk()
+            if stack:
+                frame = stack[-1]
+                frame["in_else"] = True
+                frame["in_editor_branch"] = frame["else_is_editor"]
+        elif directive.startswith("#endif"):
+            flush_editor_chunk()
+            if stack:
+                frame = stack.pop()
+                if frame["needs_else"] and not frame["else_has_code"]:
+                    problems.append(f"line {frame['line']}: #if UNITY_EDITOR without non-empty #else")
+        else:
+            stripped = line.strip()
+            if stripped and stack and stack[-1]["in_else"]:
+                stack[-1]["else_has_code"] = True
+            if any(frame["in_editor_branch"] for frame in stack):
+                if not editor_chunk:
+                    editor_chunk_start = line_number
+                editor_chunk.append(line)
+            else:
+                flush_editor_chunk()
+    flush_editor_chunk()
+    return problems
 
 
 def process_is_alive(pid: int) -> bool:
@@ -784,7 +893,12 @@ class UnityRunnerTests(unittest.TestCase):
         self.assertIn("DxAudio IL2CPP build took 12.5 s.", log)
         self.assertRegex(log, r"IL2CPP build editor time: [0-9]+ s\.")
         self.assertRegex(log, r"IL2CPP allocation player time: [0-9]+ s\.")
-        self.assertIn("IL2CPP allocation suite: 8 case(s) passed in 5 fixture(s), with 3 positive control(s).", log)
+        self.assertIn("IL2CPP allocation suite: 11 case(s) passed in 6 fixture(s), with 4 positive control(s).", log)
+        self.assertIn("CrossPlatformTier2: 38/39 bit-exact, 1 non-bit-exact. Non-bit-exact fixtures:", log)
+        self.assertIn(
+            "  - effect.phaser: hash=1111111111111111 (ref=2222222222222222) diff=12/960 maxDiff=2.235e-007 bound=9.537e-007",
+            log,
+        )
         for control, expected in (
             ("il2cpp-missing-receipt", "did not emit the expected IL2CPP build validation receipt"),
             ("il2cpp-mono-output", "The IL2CPP build has no GameAssembly.dll"),
@@ -792,8 +906,18 @@ class UnityRunnerTests(unittest.TestCase):
             ("il2cpp-no-result", "The IL2CPP allocation player wrote no result (exit code 0)."),
             ("il2cpp-counter-zero", "StructKeyAllocationTests.The counter sees one allocation in a one-call window: a counter that misses"),
             ("il2cpp-planted", "SfxThrottle.IsReady, double clock (1,000 calls) allocated 1000 GC.Alloc samples."),
+            ("il2cpp-tier-above-bound", 'Tier 2 fixture "effect.filter" exceeded bound 9.537e-007'),
             ("il2cpp-missing-fixture", "The IL2CPP allocation player ran no DspWarmCacheTests case."),
+            ("il2cpp-missing-tier-fixture", "The IL2CPP allocation player ran no CrossPlatformTierTests case."),
             ("il2cpp-missing-control", "did not pass its positive control: TheProfilerSeesASingleTransientAllocation"),
+            (
+                "il2cpp-missing-tier-control",
+                "did not pass its positive control: TierTwoEvaluatorRejectsChangesAboveBoundAndNamesNonBitExactWithinBound",
+            ),
+            (
+                "il2cpp-missing-tier-report",
+                "The IL2CPP allocation player did not report its CrossPlatformTier2 non-bit-exact summary.",
+            ),
             ("il2cpp-ignored", "The IL2CPP allocation player failed 0 case(s); the run result is Skipped Ignored Child."),
             ("il2cpp-skipped", "The IL2CPP allocation player skipped 1 case(s); every suite case must run."),
             ("il2cpp-exit-code", "The IL2CPP allocation player passed its cases but exited with code 3."),
@@ -802,10 +926,18 @@ class UnityRunnerTests(unittest.TestCase):
                 status, log = self.run_validation("--il2cpp-allocations", control=control)
                 self.assertNotEqual(status, 0, log)
                 self.assertIn(expected, log)
-        for control in ("il2cpp-counter-zero", "il2cpp-planted"):
+        for control, failed_count in (("il2cpp-counter-zero", 1), ("il2cpp-planted", 1), ("il2cpp-tier-above-bound", 2)):
             with self.subTest(control=control):
                 status, log = self.run_validation("--il2cpp-allocations", control=control)
-                self.assertIn("The IL2CPP allocation player failed 1 case(s); the run result is Failed.", log)
+                self.assertIn(
+                    f"The IL2CPP allocation player failed {failed_count} case(s); the run result is Failed.",
+                    log,
+                )
+                if control == "il2cpp-tier-above-bound":
+                    self.assertIn("CrossPlatformTier2: 38/39 bit-exact, 1 non-bit-exact. Non-bit-exact fixtures:", log)
+        status, log = self.run_validation("--il2cpp-allocations", control="il2cpp-missing-tier-control")
+        self.assertNotEqual(status, 0, log)
+        self.assertIn("CrossPlatformTier2: 38/39 bit-exact, 1 non-bit-exact. Non-bit-exact fixtures:", log)
         for arguments, expected in (
             (("--il2cpp-allocations", "--webgl-build"), "Pass one player build"),
             (("--il2cpp-allocations", "--archive-smoke"), "The IL2CPP build runs on its own"),
@@ -826,13 +958,35 @@ class UnityRunnerTests(unittest.TestCase):
         self.assertNotIn("Write", editor_only, "private nested-type members must not leak into editor_only")
         for name in unity_validation.ALLOCATION_SUITE:
             text = (ROOT / "Tests/Editor" / name).read_text(encoding="utf-8")
-            for symbol in ("UnityEditor", "DxAudio.Editor", "#if UNITY_EDITOR"):
+            for symbol in ("UnityEditor", "DxAudio.Editor"):
                 self.assertNotIn(symbol, text, name)
+            self.assertEqual([], editor_if_block_problems(text), name)
             self.assertEqual([], sorted(member for member in editor_only if re.search(rf"\b{member}\b", text)), name)
         self.assertEqual(
-            ("StructKeyAllocationTests", "DspWarmCacheTests", "DspClockPatternLoopTests", "DspLiveVoiceCoreTests", "AllocationTests"),
+            (
+                "StructKeyAllocationTests",
+                "DspWarmCacheTests",
+                "DspClockPatternLoopTests",
+                "DspLiveVoiceCoreTests",
+                "CrossPlatformTierTests",
+                "AllocationTests",
+            ),
             unity_validation.ALLOCATION_FIXTURES,
         )
+
+    def test_editor_if_block_check_rejects_editor_only_tests_and_missing_else(self):
+        self.assertEqual([], editor_if_block_problems("#if UNITY_EDITOR\nfloat x = 2f;\n#else\nfloat x = 1f;\n#endif\n"))
+        self.assertEqual([], editor_if_block_problems("#if !UNITY_EDITOR\n[Test]\npublic void PlayerOnly() {}\n#endif\n"))
+        self.assertTrue(editor_if_block_problems("#if UNITY_EDITOR\nfloat x = 2f;\n#endif\n"))
+        self.assertTrue(editor_if_block_problems("#if UNITY_EDITOR\nfloat x = 2f;\n#else\n#endif\n"))
+        self.assertTrue(editor_if_block_problems("#if FOO\nint a = 1;\n#elif UNITY_EDITOR\nint a = 2;\n#endif\n"))
+        self.assertTrue(editor_if_block_problems("#if UNITY_EDITOR\n[Test]\npublic void EditorOnly() {}\n#else\nint a = 1;\n#endif\n"))
+        self.assertTrue(editor_if_block_problems("#if !UNITY_EDITOR\nint a = 1;\n#else\n[Test]\npublic void EditorOnly() {}\n#endif\n"))
+        self.assertTrue(editor_if_block_problems("#if UNITY_EDITOR\n[UnityTest]\npublic IEnumerator EditorOnly() { yield break; }\n#else\nint a = 1;\n#endif\n"))
+        self.assertTrue(editor_if_block_problems('#if UNITY_EDITOR\n[NUnit.Framework.Test]\npublic void EditorOnly() {}\n#else\nint a = 1;\n#endif\n'))
+        self.assertTrue(editor_if_block_problems('#if UNITY_EDITOR\n[Category("X"), Test]\npublic void EditorOnly() {}\n#else\nint a = 1;\n#endif\n'))
+        self.assertTrue(editor_if_block_problems("#if UNITY_EDITOR\n[TestCaseAttribute(1)]\npublic void EditorOnly(int v) {}\n#else\nint a = 1;\n#endif\n"))
+        self.assertTrue(editor_if_block_problems("#if UNITY_EDITOR\n[\n    Test\n]\npublic void EditorOnly() {}\n#else\nint a = 1;\n#endif\n"))
 
     def test_editor_only_runtime_names_ignores_braces_in_literals_and_comments(self):
         sample = self.root / "editor-only-scan"

@@ -20,6 +20,12 @@ namespace WallstopStudios.DxAudio
         /// <summary>Exact <c>double</c> representation of <c>2^63</c>; every <c>double</c> strictly below this fits in <see cref="long"/>.</summary>
         internal const double ExclusiveMaximumInt64AsDouble = 9223372036854775808d;
 
+        /// <summary>Canonical IEEE-754 positive quiet <c>float</c> NaN bit pattern, shared across CoreCLR, Mono, and IL2CPP.</summary>
+        internal const int CanonicalSingleNaNBits = 0x7FC00000;
+
+        /// <summary>Canonical IEEE-754 positive quiet <c>double</c> NaN bit pattern, shared across CoreCLR, Mono, and IL2CPP.</summary>
+        internal const long CanonicalDoubleNaNBits = 0x7FF8000000000000L;
+
         public static float Clamp(float value, float min, float max)
         {
             if (value < min)
@@ -230,6 +236,28 @@ namespace WallstopStudios.DxAudio
         internal static long RoundToInt64(double value, long minimum, long maximum, long fallback, MidpointRounding mode = MidpointRounding.ToEven)
         {
             return TruncateToInt64(Math.Round(value, mode), minimum, maximum, fallback);
+        }
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        internal static int CanonicalSingleBits(float value)
+        {
+            if (float.IsNaN(value))
+            {
+                return CanonicalSingleNaNBits;
+            }
+
+            return BitConverter.SingleToInt32Bits(value == 0f ? 0f : value);
+        }
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        internal static long CanonicalDoubleBits(double value)
+        {
+            if (double.IsNaN(value))
+            {
+                return CanonicalDoubleNaNBits;
+            }
+
+            return BitConverter.DoubleToInt64Bits(value == 0d ? 0d : value);
         }
     }
 }

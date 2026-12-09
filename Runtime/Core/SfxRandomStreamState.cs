@@ -55,7 +55,7 @@ namespace WallstopStudios.DxAudio
             ulong hash = SfxRandomSeeds.Fold(S0, S1);
             hash = SfxRandomSeeds.Fold(hash, S2);
             hash = SfxRandomSeeds.Fold(hash, S3);
-            ulong spareBits = double.IsNaN(SpareGaussian) ? 0x7FF8000000000000UL : unchecked((ulong)BitConverter.DoubleToInt64Bits(SpareGaussian + 0d));
+            ulong spareBits = unchecked((ulong)AudioMath.CanonicalDoubleBits(SpareGaussian));
             hash = SfxRandomSeeds.Fold(hash, spareBits);
             if (AdapterPosition != null)
             {

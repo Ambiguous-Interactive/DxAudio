@@ -240,6 +240,47 @@ namespace WallstopStudios.DxAudio.Tests
         }
 
         [Test]
+        public void BakeHashCanonicalizesEveryFloatAndDoubleNaNBitPattern()
+        {
+            const int canonicalFloatBits = 0x7FC00000;
+            const long canonicalDoubleBits = 0x7FF8000000000000L;
+
+            DspBakeHash expectedSingle = DspBakeHash.Create();
+            expectedSingle.AddInt32(canonicalFloatBits);
+
+            float[] singleNans =
+            {
+                float.NaN,
+                BitConverter.Int32BitsToSingle(canonicalFloatBits),
+                BitConverter.Int32BitsToSingle(unchecked((int)0xFFC00000U)),
+                BitConverter.Int32BitsToSingle(0x7FC12345),
+            };
+            foreach (float nan in singleNans)
+            {
+                DspBakeHash actual = DspBakeHash.Create();
+                actual.AddSingle(nan);
+                Assert.That(actual.Value, Is.EqualTo(expectedSingle.Value));
+            }
+
+            DspBakeHash expectedDouble = DspBakeHash.Create();
+            expectedDouble.AddInt64(canonicalDoubleBits);
+
+            double[] doubleNans =
+            {
+                double.NaN,
+                BitConverter.Int64BitsToDouble(canonicalDoubleBits),
+                BitConverter.Int64BitsToDouble(unchecked((long)0xFFF8000000000000UL)),
+                BitConverter.Int64BitsToDouble(0x7FF8000000000001L),
+            };
+            foreach (double nan in doubleNans)
+            {
+                DspBakeHash actual = DspBakeHash.Create();
+                actual.AddDouble(nan);
+                Assert.That(actual.Value, Is.EqualTo(expectedDouble.Value));
+            }
+        }
+
+        [Test]
         public void BakeLogEntryRecordsAssetHashFramesAndDuration()
         {
             DspBakeLogEntry entry = new("Assets/Audio/Kick.asset", "Assets/Audio/Kick.wav", "0123456789abcdef", 48_000, 48_000, 1, DspBakeAction.Baked);

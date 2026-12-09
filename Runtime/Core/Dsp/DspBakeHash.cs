@@ -210,14 +210,12 @@ namespace WallstopStudios.DxAudio
 
         public void AddSingle(float value)
         {
-            float normalized = float.IsNaN(value) ? float.NaN : (value == 0f ? 0f : value);
-            AddInt32(BitConverter.SingleToInt32Bits(normalized));
+            AddInt32(AudioMath.CanonicalSingleBits(value));
         }
 
         public void AddDouble(double value)
         {
-            double normalized = double.IsNaN(value) ? double.NaN : (value == 0d ? 0d : value);
-            AddInt64(BitConverter.DoubleToInt64Bits(normalized));
+            AddInt64(AudioMath.CanonicalDoubleBits(value));
         }
 
         public void AddString(string value)
