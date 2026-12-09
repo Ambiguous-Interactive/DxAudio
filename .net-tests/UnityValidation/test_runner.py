@@ -448,7 +448,7 @@ def editor_if_block_problems(text):
     masked = lint_atomic_state.mask(text)
     stack = []
     problems = []
-    test_attr = re.compile(r"\[[^\]]*\b(?:Unity)?Test(?:Case|CaseSource|Fixture|Attribute)?\b")
+    test_attr = re.compile(r"\[[^\]]*\b(?:Unity)?Test(?:Case|CaseSource|Fixture|FixtureSource)?(?:Attribute)?\b")
     for line_number, line in enumerate(masked.splitlines(), start=1):
         directive = line.strip()
         if directive.startswith("#if"):
@@ -963,6 +963,7 @@ class UnityRunnerTests(unittest.TestCase):
         self.assertTrue(editor_if_block_problems("#if UNITY_EDITOR\n[UnityTest]\npublic IEnumerator EditorOnly() { yield break; }\n#else\nint a = 1;\n#endif\n"))
         self.assertTrue(editor_if_block_problems('#if UNITY_EDITOR\n[NUnit.Framework.Test]\npublic void EditorOnly() {}\n#else\nint a = 1;\n#endif\n'))
         self.assertTrue(editor_if_block_problems('#if UNITY_EDITOR\n[Category("X"), Test]\npublic void EditorOnly() {}\n#else\nint a = 1;\n#endif\n'))
+        self.assertTrue(editor_if_block_problems("#if UNITY_EDITOR\n[TestCaseAttribute(1)]\npublic void EditorOnly(int v) {}\n#else\nint a = 1;\n#endif\n"))
 
     def test_editor_only_runtime_names_ignores_braces_in_literals_and_comments(self):
         sample = self.root / "editor-only-scan"

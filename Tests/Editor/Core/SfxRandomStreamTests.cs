@@ -514,20 +514,18 @@ namespace WallstopStudios.DxAudio.Tests.Editor
                 BitConverter.Int64BitsToDouble(0x7FF8000000000001L),
             };
 
-            ulong expectedSeed = 0UL;
-            for (int index = 0; index < nanPayloads.Length; ++index)
+            ulong expectedHash = SfxRandomSeeds.Fold(captured.S0, captured.S1);
+            expectedHash = SfxRandomSeeds.Fold(expectedHash, captured.S2);
+            expectedHash = SfxRandomSeeds.Fold(expectedHash, captured.S3);
+            expectedHash = SfxRandomSeeds.Fold(expectedHash, unchecked((ulong)AudioMath.CanonicalDoubleNaNBits));
+            ulong expectedSeed = SfxRandomSeeds.Mix64(expectedHash);
+
+            foreach (double nanPayload in nanPayloads)
             {
                 SfxRandomStream stream = new(77UL);
-                stream.Restore(new RandomStreamState(captured.S0, captured.S1, captured.S2, captured.S3, nanPayloads[index]));
+                stream.Restore(new RandomStreamState(captured.S0, captured.S1, captured.S2, captured.S3, nanPayload));
                 ulong forkSeed = stream.Fork().Seed;
-                if (index == 0)
-                {
-                    expectedSeed = forkSeed;
-                }
-                else
-                {
-                    Assert.That(forkSeed, Is.EqualTo(expectedSeed), "distinct NaN spare bit patterns must derive one cross-platform fork seed");
-                }
+                Assert.That(forkSeed, Is.EqualTo(expectedSeed), "distinct NaN spare bit patterns must derive one cross-platform fork seed");
             }
         }
 

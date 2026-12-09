@@ -459,6 +459,13 @@ class PlayerBuildTests(unittest.TestCase):
                 )
             )
         )
+        _expect_validation_failure(
+            lambda: validation.check_allocation_result(
+                validation.parse_nunit_result_from_text(
+                    self._il2cpp_result_xml("unrelated noise only\n")
+                )
+            )
+        )
 
 
 @unittest.skipIf(sys.platform == "win32", "taskkill /T stops the whole tree on Windows.")
