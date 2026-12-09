@@ -25,6 +25,20 @@ namespace WallstopStudios.DxAudio.Tooling
     public class MonoBehaviour : Behaviour { }
     public class ScriptableObject : Object { }
     public class Transform : Component { }
+    public static class Mathf
+    {
+        public static int FloorToInt(float f) => 0;
+        public static int CeilToInt(float f) => 0;
+        public static int RoundToInt(float f) => 0;
+        public static float Clamp(float value, float min, float max) => value;
+        public static int Clamp(int value, int min, int max) => value;
+        public static float Clamp01(float value) => value;
+        public static float Max(float a, float b) => a;
+        public static int Max(int a, int b) => a;
+        public static float Min(float a, float b) => a;
+        public static int Min(int a, int b) => a;
+        public static bool Approximately(float a, float b) => false;
+    }
 }
 
 namespace UnityEngine.Audio
@@ -36,6 +50,35 @@ namespace UnityEditor
 {
     public class Editor : UnityEngine.ScriptableObject { }
     public class EditorWindow : UnityEngine.ScriptableObject { }
+}
+
+namespace WallstopStudios.UnityHelpers.Core.Random
+{
+    public readonly struct RandomState
+    {
+        public ulong State1 => 0UL;
+        public ulong State2 => 0UL;
+        public uint BitBuffer => 0U;
+        public int BitCount => 0;
+        public uint ByteBuffer => 0U;
+        public int ByteCount => 0;
+        public double? Gaussian => null;
+        public System.Collections.Generic.IReadOnlyList<byte> PayloadBytes => null;
+    }
+
+    public interface IRandom
+    {
+        RandomState InternalState { get; }
+        IRandom Copy();
+        double NextDouble();
+    }
+
+    public sealed class UnityRandom : IRandom
+    {
+        public RandomState InternalState => new();
+        public IRandom Copy() => this;
+        public double NextDouble() => 0d;
+    }
 }";
 
         // Plain .NET Debug IL, Android dev + DxMessaging player, 2021.3 WebGL player, standalone player, and Windows editor + DxMessaging.
@@ -94,6 +137,11 @@ namespace UnityEditor
                         PlayerInterlocked.Check(tree, model, findings);
                     }
 
+                    if (FloatToIntCasts.InScope(tree))
+                    {
+                        FloatToIntCasts.Check(tree, model, findings);
+                    }
+
                     StructDefaults.Check(tree, model, findings, kept);
                 }
             }
@@ -112,7 +160,7 @@ namespace UnityEditor
             }
 
             Console.WriteLine(
-                $"Checked {paths.Length} files: no null test on a type parameter that can be a struct, no default that rule 18 replaces, and no 64-bit Interlocked on a player path."
+                $"Checked {paths.Length} files: no null test on a type parameter that can be a struct, no default that rule 18 replaces, no 64-bit Interlocked on a player path, and no unguarded float-to-integer cast."
             );
             return 0;
         }

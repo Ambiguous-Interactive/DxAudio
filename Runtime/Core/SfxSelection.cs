@@ -36,16 +36,6 @@ namespace WallstopStudios.DxAudio
             _lastIndexByKey = new Dictionary<TKey, int>(_comparer);
         }
 
-        private static int ClampIndex(int value, int highest)
-        {
-            if (value < 0)
-            {
-                return 0;
-            }
-
-            return highest < value ? highest : value;
-        }
-
         /// <summary>Picks the next of <paramref name="variantCount"/> variants for <paramref name="key"/>.</summary>
         /// <param name="key">What the variants belong to. Only its own history is consulted.</param>
         /// <param name="variantCount">How many variants there are to choose from.</param>
@@ -74,8 +64,7 @@ namespace WallstopStudios.DxAudio
             if (_lastIndexByKey.TryGetValue(key, out int last) && last < variantCount)
             {
                 // Draw from the variants that are not the previous one, then step past it.
-                int drawn = (int)(clamped * (variantCount - 1));
-                chosen = ClampIndex(drawn, variantCount - 2);
+                chosen = AudioMath.TruncateToInt(clamped * (variantCount - 1), 0, variantCount - 2);
                 if (last <= chosen)
                 {
                     ++chosen;
@@ -83,8 +72,7 @@ namespace WallstopStudios.DxAudio
             }
             else
             {
-                int drawn = (int)(clamped * variantCount);
-                chosen = ClampIndex(drawn, variantCount - 1);
+                chosen = AudioMath.TruncateToInt(clamped * variantCount, 0, variantCount - 1);
             }
 
             _lastIndexByKey[key] = chosen;

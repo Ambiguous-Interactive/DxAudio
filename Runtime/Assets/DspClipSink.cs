@@ -228,7 +228,7 @@ namespace WallstopStudios.DxAudio
             long resolvedWarmupFrames = 0L;
             if (recipe.Graph.LoopLength.IsLooped)
             {
-                long maxWarmupFrames = (long)Math.Round((double)SfxRenderRecipe.MaximumLengthSeconds * rate, MidpointRounding.AwayFromZero);
+                long maxWarmupFrames = AudioMath.RoundToInt64((double)SfxRenderRecipe.MaximumLengthSeconds * rate, 0L, long.MaxValue, MidpointRounding.AwayFromZero);
                 if (
                     !recipe.Graph.LoopLength.TryGetLoopFrames(rate, out long declaredLoopFrames)
                     || maxWarmupFrames < declaredLoopFrames

@@ -207,5 +207,73 @@ namespace WallstopStudios.DxAudio.Tests.Editor
         {
             Assert.That(AudioMath.PositiveMod(value, divisor), Is.EqualTo(expected));
         }
+
+        [TestCase(double.NaN, -10, 10, 0, 0, TestName = "TruncateToInt maps NaN to fallback")]
+        [TestCase(double.NegativeInfinity, -10, 10, 0, -10, TestName = "TruncateToInt clamps negative infinity to min")]
+        [TestCase(double.PositiveInfinity, -10, 10, 0, 10, TestName = "TruncateToInt clamps positive infinity to max")]
+        [TestCase(3e9d, int.MinValue, int.MaxValue, 0, int.MaxValue, TestName = "TruncateToInt saturates above int.MaxValue")]
+        [TestCase(-3e9d, int.MinValue, int.MaxValue, 0, int.MinValue, TestName = "TruncateToInt saturates below int.MinValue")]
+        [TestCase(2147483648d, int.MinValue, int.MaxValue, 0, int.MaxValue, TestName = "TruncateToInt saturates at 2^31")]
+        [TestCase(-2147483648d, int.MinValue, int.MaxValue, 0, int.MinValue, TestName = "TruncateToInt keeps int.MinValue")]
+        [TestCase(2.9d, 0, 10, 0, 2, TestName = "TruncateToInt truncates toward zero")]
+        [TestCase(-2.9d, -10, 10, 0, -2, TestName = "TruncateToInt truncates negatives toward zero")]
+        public void TruncateToIntBoundsNonFiniteAndOutOfRangeValues(double value, int minimum, int maximum, int fallback, int expected)
+        {
+            Assert.That(AudioMath.TruncateToInt(value, minimum, maximum, fallback), Is.EqualTo(expected));
+        }
+
+        [TestCase(double.NaN, 1, 10, 0, MidpointRounding.ToEven, 0, TestName = "RoundToInt maps NaN to fallback")]
+        [TestCase(double.PositiveInfinity, 1, 10, 0, MidpointRounding.AwayFromZero, 10, TestName = "RoundToInt clamps +Inf to max")]
+        [TestCase(double.NegativeInfinity, 1, 10, 0, MidpointRounding.AwayFromZero, 1, TestName = "RoundToInt clamps -Inf to min")]
+        [TestCase(2.5d, 0, 10, 0, MidpointRounding.ToEven, 2, TestName = "RoundToInt honors ToEven")]
+        [TestCase(2.5d, 0, 10, 0, MidpointRounding.AwayFromZero, 3, TestName = "RoundToInt honors AwayFromZero")]
+        [TestCase(2147483647.6d, int.MinValue, int.MaxValue, 0, MidpointRounding.AwayFromZero, int.MaxValue, TestName = "RoundToInt saturates when rounding crosses int.MaxValue")]
+        public void RoundToIntBoundsAndRoundsConsistently(double value, int minimum, int maximum, int fallback, MidpointRounding mode, int expected)
+        {
+            Assert.That(AudioMath.RoundToInt(value, minimum, maximum, fallback, mode), Is.EqualTo(expected));
+        }
+
+        [Test]
+        public void FloorAndCeilingToIntHandleEdges()
+        {
+            Assert.That(AudioMath.TruncateToInt(double.NaN, 1, 10), Is.EqualTo(1));
+            Assert.That(AudioMath.TruncateToInt(-5.9d, -5, 5), Is.EqualTo(-5));
+            Assert.That(AudioMath.TruncateToInt(3d, 10, 1), Is.EqualTo(10));
+            Assert.That(AudioMath.TruncateToInt(20d, 10, 1), Is.EqualTo(1));
+            Assert.That(AudioMath.TruncateToInt64(double.NaN, 2L, 10L), Is.EqualTo(2L));
+            Assert.That(AudioMath.FloorToInt(double.NaN, 1, 10), Is.EqualTo(1));
+            Assert.That(AudioMath.FloorToInt(double.NaN, 1, 10, 5), Is.EqualTo(5));
+            Assert.That(AudioMath.FloorToInt(-0.1d, -10, 10), Is.EqualTo(-1));
+            Assert.That(AudioMath.FloorToInt(-2147483648.1d, int.MinValue, int.MaxValue), Is.EqualTo(int.MinValue));
+            Assert.That(AudioMath.FloorToInt(3e9d, int.MinValue, int.MaxValue), Is.EqualTo(int.MaxValue));
+
+            Assert.That(AudioMath.CeilingToInt(double.NaN, 1, 10), Is.EqualTo(1));
+            Assert.That(AudioMath.CeilingToInt(double.NaN, 1, 10, 5), Is.EqualTo(5));
+            Assert.That(AudioMath.CeilingToInt(0.1d, 0, 10), Is.EqualTo(1));
+            Assert.That(AudioMath.CeilingToInt(2147483647.1d, int.MinValue, int.MaxValue), Is.EqualTo(int.MaxValue));
+        }
+
+        [TestCase(double.NaN, -10L, 10L, 0L, 0L, TestName = "TruncateToInt64 maps NaN to fallback")]
+        [TestCase(double.NegativeInfinity, -10L, 10L, 0L, -10L, TestName = "TruncateToInt64 clamps -Inf to min")]
+        [TestCase(double.PositiveInfinity, -10L, 10L, 0L, 10L, TestName = "TruncateToInt64 clamps +Inf to max")]
+        [TestCase(9223372036854775808d, long.MinValue, long.MaxValue, 0L, long.MaxValue, TestName = "TruncateToInt64 saturates at 2^63")]
+        [TestCase(-9223372036854775808d, long.MinValue, long.MaxValue, 0L, long.MinValue, TestName = "TruncateToInt64 keeps -2^63")]
+        [TestCase(9223372036854774784d, long.MinValue, long.MaxValue, 0L, 9223372036854774784L, TestName = "TruncateToInt64 keeps largest double below 2^63")]
+        [TestCase(1e25d, 0L, 500L, 0L, 500L, TestName = "TruncateToInt64 clamps huge positive value to custom max")]
+        [TestCase(-1e25d, -500L, 500L, 0L, -500L, TestName = "TruncateToInt64 clamps huge negative value to custom min")]
+        public void TruncateToInt64BoundsAtInt64DoubleEdges(double value, long minimum, long maximum, long fallback, long expected)
+        {
+            Assert.That(AudioMath.TruncateToInt64(value, minimum, maximum, fallback), Is.EqualTo(expected));
+        }
+
+        [Test]
+        public void RoundToInt64BoundsAndRoundsAtInt64Edges()
+        {
+            Assert.That(AudioMath.RoundToInt64(double.NaN, 1L, 10L), Is.EqualTo(1L));
+            Assert.That(AudioMath.RoundToInt64(double.NaN, 1L, 10L, 0L), Is.EqualTo(0L));
+            Assert.That(AudioMath.RoundToInt64(2.5d, 0L, 10L, MidpointRounding.AwayFromZero), Is.EqualTo(3L));
+            Assert.That(AudioMath.RoundToInt64(9223372036854775808d, 0L, long.MaxValue), Is.EqualTo(long.MaxValue));
+            Assert.That(AudioMath.RoundToInt64(-9223372036854775808d, long.MinValue, long.MaxValue), Is.EqualTo(long.MinValue));
+        }
     }
 }
