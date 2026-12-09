@@ -11,8 +11,10 @@ changed.
 from __future__ import annotations
 
 import json
+import os
 import subprocess
 import sys
+import time
 from pathlib import Path
 from typing import Any, Dict, Sequence
 
@@ -32,6 +34,9 @@ from _test_helpers import (
 TESTS_DIR = Path(__file__).resolve().parent
 REPO_ROOT = TESTS_DIR.parent.parent
 FAST_CHECK_PATH = REPO_ROOT / "scripts" / "fast_check.py"
+if str(TESTS_DIR.parent) not in sys.path:
+    sys.path.insert(0, str(TESTS_DIR.parent))
+import process_tree  # noqa: E402
 
 
 def new_plan_repo() -> Path:
@@ -272,6 +277,134 @@ def case_plan_pins_the_base_sha_in_the_contract(python: str) -> None:
         remove_temp_root(repo)
 
 
+# A fast-check step inherits a closed stdin so a tool that reads stdin never
+# waits on the caller's open terminal or agent shell (#257).
+def case_step_never_waits_on_callers_open_stdin(python: str) -> None:
+    scripts_source = TESTS_DIR.parent
+    temp_root = new_temp_root(prefix="fast-check-stdin-")
+    driver = "\n".join(
+        [
+            "import pathlib, sys",
+            f"sys.path.insert(0, {str(scripts_source)!r})",
+            "import fast_check",
+            "step = fast_check.CheckStep('fixture.stdin', 'reads stdin', (sys.executable, '-c', 'import sys; sys.stdin.read()'))",
+            f"sys.exit(fast_check.Runner(pathlib.Path({str(temp_root)!r}), (('quick', (step,)),)).run())",
+        ]
+    )
+    write_fixture_file(temp_root, "stdin-driver.py", driver + "\n")
+    process = subprocess.Popen(
+        [python, str(temp_root / "stdin-driver.py")],
+        stdin=subprocess.PIPE,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.STDOUT,
+    )
+    try:
+        try:
+            process.wait(timeout=20)
+        except subprocess.TimeoutExpired:
+            process.kill()
+            process.wait()
+            assert_true(False, "a fast-check step that reads stdin waited on the caller's open stdin")
+            return
+        output = process.stdout.read() if process.stdout else b""
+        assert_exit_code(0, f"the stdin step must pass: {output!r}", process.returncode)
+    finally:
+        if process.stdin:
+            process.stdin.close()
+        if process.stdout:
+            process.stdout.close()
+        remove_temp_root(temp_root)
+
+
+# A fast-check step whose grandchild holds stdout open must end at its time
+# limit, kill the grandchild, and report which step ran too long (#257).
+def case_step_stops_a_hung_grandchild_at_its_time_limit(python: str) -> None:
+    scripts_source = TESTS_DIR.parent
+    temp_root = new_temp_root(prefix="fast-check-timeout-")
+    pid_path = temp_root / "grandchild.pid"
+    grandchild_path = temp_root / "grandchild.py"
+    child_path = temp_root / "child.py"
+    driver_path = temp_root / "timeout-driver.py"
+    write_fixture_file(
+        temp_root,
+        "grandchild.py",
+        "\n".join(
+            [
+                "import os, pathlib, sys, time",
+                "pathlib.Path(sys.argv[1]).write_text(str(os.getpid()), encoding='utf-8')",
+                "print('grandchild-started', flush=True)",
+                "time.sleep(60)",
+            ]
+        )
+        + "\n",
+    )
+    write_fixture_file(
+        temp_root,
+        "child.py",
+        "\n".join(
+            [
+                "import subprocess, sys",
+                "subprocess.run([sys.executable, sys.argv[1], sys.argv[2]], check=False)",
+            ]
+        )
+        + "\n",
+    )
+    step_timeout = 3.5 if os.name == "nt" else 1.5
+    driver = "\n".join(
+        [
+            "import math, pathlib, sys",
+            f"sys.path.insert(0, {str(scripts_source)!r})",
+            "import fast_check, process_tree",
+            "process_tree.STOP_GRACE_SECONDS = 0.3",
+            "plan = fast_check.FastCheckPlan(",
+            f"    repo_root=pathlib.Path({str(temp_root)!r}), base_sha='0' * 40, csharp=('Runtime/A.cs',), markdown=('README.md',),",
+            "    docs=True, harness=True, packaging=True, assembly_warnings=True, playmode_sources=True,",
+            "    release_surface=True, line_endings=True, self_tests_all=True, self_test_names=())",
+            "quick, tests = fast_check.build_steps(plan)",
+            "bad = [s.name for s in (*quick, *tests) if not (math.isfinite(s.timeout_seconds) and s.timeout_seconds > 0)]",
+            "assert not bad, f'steps missing positive finite timeout: {bad}'",
+            f"step = fast_check.CheckStep('fixture.hung', 'hung grandchild', (sys.executable, {str(child_path)!r}, {str(grandchild_path)!r}, {str(pid_path)!r}), timeout_seconds={step_timeout!r})",
+            f"sys.exit(fast_check.Runner(pathlib.Path({str(temp_root)!r}), (('quick', (step,)),)).run())",
+        ]
+    )
+    write_fixture_file(temp_root, "timeout-driver.py", driver + "\n")
+    started = time.monotonic()
+    try:
+        completed = subprocess.run(
+            [python, str(driver_path)],
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            check=False,
+            timeout=25,
+        )
+        elapsed = time.monotonic() - started
+        output = ((completed.stdout or "") + (completed.stderr or "")).rstrip()
+        assert_exit_code(1, f"a timed-out fast-check step must fail: {output}", completed.returncode)
+        assert_true(elapsed < 20.0, f"the timed-out step waited too long ({elapsed:.2f}s): {output}")
+        assert_true(
+            "[fast-check] FAIL fixture.hung" in output,
+            f"the console must name the timed-out step, got: {output}",
+        )
+        assert_true(
+            f"step fixture.hung timed out after {step_timeout:g}s" in output,
+            f"the console must report the timeout limit, got: {output}",
+        )
+        assert_true(
+            "grandchild-started" in output,
+            f"the partial output from the hung grandchild must be kept, got: {output}",
+        )
+        assert_true(pid_path.is_file(), "the grandchild fixture must have started before the timeout")
+        grandchild_pid = int(pid_path.read_text(encoding="utf-8").strip())
+        assert_true(
+            process_tree.wait_for_process_exit(grandchild_pid, timeout_seconds=2.0),
+            f"hung grandchild (pid {grandchild_pid}) stayed alive after timeout",
+        )
+    finally:
+        remove_temp_root(temp_root)
+
+
 def _git_output(repo: Path, arguments: Sequence[str]) -> str:
     completed = subprocess.run(
         ["git", "-C", str(repo), *arguments],
@@ -323,6 +456,14 @@ def main() -> int:
     run_case(
         "Plan_SkipsTheDocsGroupForUnrelatedChanges",
         lambda: case_plan_skips_the_docs_group_for_unrelated_changes(python),
+    )
+    run_case(
+        "Step_NeverWaitsOnCallersOpenStdin",
+        lambda: case_step_never_waits_on_callers_open_stdin(python),
+    )
+    run_case(
+        "Step_StopsHungGrandchildAtItsTimeLimit",
+        lambda: case_step_stops_a_hung_grandchild_at_its_time_limit(python),
     )
 
     failures = failure_count()

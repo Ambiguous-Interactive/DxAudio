@@ -12,6 +12,7 @@ import signal
 import socket
 import subprocess
 import sys
+import time
 from collections import Counter
 from contextlib import ExitStack, contextmanager, redirect_stderr, redirect_stdout
 from copy import deepcopy
@@ -659,6 +660,212 @@ class GateUpstreamParityTests(TestCase):
             self.assertTrue(_references_root(backslash_child, sentinel, str(sentinel), sentinel.as_posix()))
             self.assertTrue(_references_root(sentinel.as_posix() + "/Runtime", sentinel, str(sentinel), sentinel.as_posix()))
             self.assertFalse(_references_root(Path(folder) / "other-root", sentinel, str(sentinel), sentinel.as_posix()))
+
+
+class TimedProcessTreeTests(TestCase):
+    """Timed subprocesses in unity_helpers_source_checks stop their whole process tree (#257)."""
+
+    def _assert_terminated(self, pid: int) -> None:
+        from process_tree import wait_for_process_exit
+
+        self.assertTrue(
+            wait_for_process_exit(pid, timeout_seconds=2.0),
+            f"descendant pid {pid} stayed alive after timeout",
+        )
+
+    def test_run_timed_stops_grandchild_holding_inherited_pipe_open(self) -> None:
+        with TemporaryDirectory(prefix="dxaudio-timed-inherited-") as folder:
+            root = Path(folder)
+            pid_file = root / "grandchild.pid"
+            grandchild = root / "grandchild.py"
+            child = root / "child.py"
+            driver = root / "driver.py"
+            grandchild.write_text(
+                "import os, pathlib, sys, time\n"
+                "pathlib.Path(sys.argv[1]).write_text(str(os.getpid()), encoding='utf-8')\n"
+                "print('grandchild-inherited', flush=True)\n"
+                "time.sleep(60)\n",
+                encoding="utf-8",
+            )
+            child.write_text(
+                "import subprocess, sys\n"
+                "subprocess.run([sys.executable, sys.argv[1], sys.argv[2]], check=False)\n",
+                encoding="utf-8",
+            )
+            checks_dir = Path(__file__).resolve().parent
+            timeout = 3.5 if sys.platform == "win32" else 1.2
+            driver.write_text(
+                f"import subprocess, sys\n"
+                f"sys.path.insert(0, {str(checks_dir)!r})\n"
+                "import unity_helpers_source_checks as sc\n"
+                "try:\n"
+                f"    sc.run_timed([sys.executable, {str(child)!r}, {str(grandchild)!r}, {str(pid_file)!r}], check=True, timeout={timeout!r}, grace=0.3)\n"
+                "except subprocess.TimeoutExpired:\n"
+                "    print('inner-timed-out', flush=True)\n"
+                "    sys.exit(0)\n"
+                "sys.exit(2)\n",
+                encoding="utf-8",
+            )
+            start = monotonic()
+            completed = subprocess.run(
+                [sys.executable, str(driver)],
+                capture_output=True,
+                text=True,
+                encoding="utf-8",
+                errors="replace",
+                check=False,
+                timeout=25,
+            )
+            self.assertLess(monotonic() - start, 20.0)
+            self.assertEqual(completed.returncode, 0, completed.stdout + completed.stderr)
+            self.assertIn("grandchild-inherited", completed.stdout)
+            self.assertIn("inner-timed-out", completed.stdout)
+            self.assertTrue(pid_file.is_file())
+            self._assert_terminated(int(pid_file.read_text(encoding="utf-8").strip()))
+
+    def test_run_timed_stops_grandchild_with_captured_output(self) -> None:
+        with TemporaryDirectory(prefix="dxaudio-timed-captured-") as folder:
+            root = Path(folder)
+            pid_file = root / "grandchild.pid"
+            grandchild = root / "grandchild.py"
+            child = root / "child.py"
+            grandchild.write_text(
+                "import os, pathlib, signal, sys, time\n"
+                "if hasattr(signal, 'SIGTERM'):\n"
+                "    signal.signal(signal.SIGTERM, signal.SIG_IGN)\n"
+                "pathlib.Path(sys.argv[1]).write_text(str(os.getpid()), encoding='utf-8')\n"
+                "print('grandchild-captured', flush=True)\n"
+                "time.sleep(60)\n",
+                encoding="utf-8",
+            )
+            child.write_text(
+                "import subprocess, sys\n"
+                "subprocess.run([sys.executable, sys.argv[1], sys.argv[2]], check=False)\n",
+                encoding="utf-8",
+            )
+            timeout = 3.5 if sys.platform == "win32" else 1.2
+            start = monotonic()
+            with self.assertRaises(subprocess.TimeoutExpired) as caught:
+                source_checks.run_timed(
+                    [sys.executable, str(child), str(grandchild), str(pid_file)],
+                    capture_output=True,
+                    text=True,
+                    timeout=timeout,
+                    grace=0.3,
+                )
+            self.assertLess(monotonic() - start, 20.0)
+            captured = caught.exception.stdout
+            if isinstance(captured, bytes):
+                captured = captured.decode("utf-8", errors="replace")
+            self.assertIn("grandchild-captured", captured or "")
+            self.assertTrue(pid_file.is_file())
+            self._assert_terminated(int(pid_file.read_text(encoding="utf-8").strip()))
+
+    @skipIf(sys.platform == "win32", "check_shell_portability runs bash in Unix CI and the local gate")
+    def test_check_shell_portability_stops_hung_bash_child_tree(self) -> None:
+        with TemporaryDirectory(prefix="dxaudio-shell-timeout-") as folder:
+            root = Path(folder)
+            pid_file = root / "sleep.pid"
+            upstream = root / "test-shell-portability.sh"
+            upstream.write_text(
+                "#!/usr/bin/env bash\n"
+                'SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"\n'
+                'REPO_ROOT="$(cd "$SCRIPT_DIR/../.." && pwd)"\n'
+                "# B2: Unity test runner\n"
+                "echo skipped\n"
+                "# Section C:\n"
+                "find \"$REPO_ROOT/scripts\" -name '*.sh' >/dev/null 2>&1 || true\n"
+                "find \"$REPO_ROOT/scripts/unity\" -name '*.sh' >/dev/null 2>&1 || true\n"
+                f"(sleep 60 & echo $! > {shlex.quote(str(pid_file))}; echo shell-child-started; wait)\n"
+                "# Section G:\n"
+                "echo skipped\n"
+                "# Summary\n"
+                "echo done\n",
+                encoding="utf-8",
+            )
+            driver = root / "shell-driver.py"
+            checks_dir = Path(__file__).resolve().parent
+            driver.write_text(
+                "import pathlib, subprocess, sys\n"
+                f"sys.path.insert(0, {str(checks_dir)!r})\n"
+                "import unity_helpers_source_checks as sc\n"
+                "sc.SHELL_PORTABILITY_TIMEOUT = 1.0\n"
+                "sc.STOP_GRACE = 0.3\n"
+                "try:\n"
+                f"    sc.check_shell_portability(pathlib.Path({str(root)!r}), pathlib.Path({str(upstream)!r}))\n"
+                "except subprocess.TimeoutExpired:\n"
+                "    print('shell-portability-timed-out', flush=True)\n"
+                "    sys.exit(0)\n"
+                "sys.exit(2)\n",
+                encoding="utf-8",
+            )
+            start = monotonic()
+            completed = subprocess.run(
+                [sys.executable, str(driver)],
+                capture_output=True,
+                text=True,
+                encoding="utf-8",
+                errors="replace",
+                check=False,
+                timeout=15,
+            )
+            self.assertLess(monotonic() - start, 12.0)
+            self.assertEqual(completed.returncode, 0, completed.stdout + completed.stderr)
+            self.assertIn("shell-child-started", completed.stdout)
+            self.assertIn("shell-portability-timed-out", completed.stdout)
+            self.assertTrue(pid_file.is_file())
+            self._assert_terminated(int(pid_file.read_text(encoding="utf-8").strip()))
+
+    @skipIf(sys.platform == "win32", "SIGTERM propagation to nested sessions applies on POSIX")
+    def test_sigterm_to_supervisor_stops_nested_run_timed_session(self) -> None:
+        with TemporaryDirectory(prefix="dxaudio-sigterm-nested-") as folder:
+            root = Path(folder)
+            pid_file = root / "grandchild.pid"
+            grandchild = root / "grandchild.py"
+            child = root / "child.py"
+            supervisor = root / "supervisor.py"
+            grandchild.write_text(
+                "import os, pathlib, sys, time\n"
+                "pathlib.Path(sys.argv[1]).write_text(str(os.getpid()), encoding='utf-8')\n"
+                "time.sleep(60)\n",
+                encoding="utf-8",
+            )
+            child.write_text(
+                "import subprocess, sys\n"
+                "subprocess.run([sys.executable, sys.argv[1], sys.argv[2]], check=False)\n",
+                encoding="utf-8",
+            )
+            checks_dir = Path(__file__).resolve().parent
+            supervisor.write_text(
+                "import sys\n"
+                f"sys.path.insert(0, {str(checks_dir)!r})\n"
+                "import unity_helpers_source_checks as sc\n"
+                f"sc.run_timed([sys.executable, {str(child)!r}, {str(grandchild)!r}, {str(pid_file)!r}], check=True, timeout=60.0)\n",
+                encoding="utf-8",
+            )
+            process = subprocess.Popen(
+                [sys.executable, str(supervisor)],
+                stdin=subprocess.DEVNULL,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.STDOUT,
+                text=True,
+                start_new_session=True,
+            )
+            try:
+                deadline = monotonic() + 10.0
+                while not pid_file.is_file() or not pid_file.read_text(encoding="utf-8").strip():
+                    self.assertLess(monotonic(), deadline, "nested grandchild never started")
+                    time.sleep(0.05)
+                grandchild_pid = int(pid_file.read_text(encoding="utf-8").strip())
+                os.killpg(process.pid, signal.SIGTERM)
+                process.communicate(timeout=10.0)
+                self._assert_terminated(grandchild_pid)
+            finally:
+                if process.poll() is None:
+                    os.killpg(process.pid, signal.SIGKILL)
+                    process.wait()
+                if process.stdout:
+                    process.stdout.close()
 
 
 if __name__ == "__main__":

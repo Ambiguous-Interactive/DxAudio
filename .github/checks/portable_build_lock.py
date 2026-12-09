@@ -5,12 +5,11 @@ from __future__ import annotations
 import argparse
 import os
 import re
-import subprocess
 import sys
 import tempfile
 from pathlib import Path
 
-from unity_helpers_source_checks import environment, fetch_retried, prefetch
+from unity_helpers_source_checks import environment, fetch_retried, prefetch, run_timed
 
 POLICY_REPOSITORY = "https://github.com/Ambiguous-Interactive/ambiguous-organization-build-lock.git"
 APPROVAL_REF = "refs/remotes/origin/main"
@@ -28,8 +27,8 @@ CLEANUP_RUNTIMES = (
 def verify_cleanup_behavior(root: Path, modules: Path, scratch: Path, policy: Path, revision: str) -> None:
     """Run the exact upstream classifier cases and consumer workflow assertions."""
     git = {"cwd": policy, "check": True, "env": environment(), "timeout": 90}
-    subprocess.run(["git", "sparse-checkout", "set", "--no-cone", *(f"/{path}" for path in CLEANUP_RUNTIMES)], **git)
-    subprocess.run(["git", "checkout", "--quiet", "--detach", revision], **git)
+    run_timed(["git", "sparse-checkout", "set", "--no-cone", *(f"/{path}" for path in CLEANUP_RUNTIMES)], **git)
+    run_timed(["git", "checkout", "--quiet", "--detach", revision], **git)
     source = (modules / "tests/test-portable-cleanup-classifier.js").read_text(encoding="utf-8")
     for before, after in (
         ('const root = path.resolve(__dirname, "../..");', "const root = process.argv[2];"),
@@ -44,7 +43,7 @@ def verify_cleanup_behavior(root: Path, modules: Path, scratch: Path, policy: Pa
         source = source.replace(before, after)
     fixture = scratch / "test-portable-cleanup-classifier.cjs"
     fixture.write_text(source, encoding="utf-8")
-    subprocess.run(
+    run_timed(
         ["node", str(fixture), str(root), revision],
         cwd=root, env={**os.environ, "BUILD_LOCK_POLICY_ROOT": str(policy)}, check=True, timeout=45,
     )
@@ -78,8 +77,8 @@ def main() -> int:
         scratch = Path(directory)
         policy = scratch / "policy"
         git = {"check": True, "env": git_environment(), "timeout": 90}
-        subprocess.run(["git", "init", "-q", str(policy)], **git)
-        subprocess.run(["git", "remote", "add", "origin", POLICY_REPOSITORY], cwd=policy, **git)
+        run_timed(["git", "init", "-q", str(policy)], **git)
+        run_timed(["git", "remote", "add", "origin", POLICY_REPOSITORY], cwd=policy, **git)
         revisions = sorted({call.ref for call in calls})
         fetch_retried(policy, ("--filter=blob:none", "--depth=1", "origin", f"main:{APPROVAL_REF}"))
         for revision in revisions:

@@ -41,6 +41,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import math
 import os
 import platform
 import shutil
@@ -66,12 +67,15 @@ from harness_scope import (
     self_test_selection,
     working_tree_changed_files,
 )
+from process_tree import ActiveProcessRegistry, run_process_tree
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 
 REPORT_SCHEMA_VERSION = 1
 PLAN_SCHEMA_VERSION = 1
 FAILURE_OUTPUT_LINES = 60
+DEFAULT_STEP_TIMEOUT_SECONDS = 300.0
+LONG_STEP_TIMEOUT_SECONDS = 600.0
 
 
 # The outer uv entry point has already selected the interpreter. These
@@ -90,13 +94,14 @@ CSHARPIER_PATHSPECS: Tuple[str, ...] = glob_pathspecs(
 
 @dataclass(frozen=True)
 class Step:
-    """One gate command: a program, its arguments, and its dependencies."""
+    """One gate command: a program, its arguments, its dependencies, and its time limit."""
 
     name: str
     title: str
     args: Tuple[str, ...]
     after: Tuple[str, ...] = ()
     check: Optional[str] = None  # "empty-output": the step must print nothing
+    timeout_seconds: float = DEFAULT_STEP_TIMEOUT_SECONDS
 
 
 # The lane table is the single source of truth for the gate. Dependencies may
@@ -117,7 +122,13 @@ LANES: Tuple[Tuple[str, Tuple[Step, ...]], ...] = (
                 (*CSHARPIER_FORMAT, "."),
                 ("csharp.tool-restore",),
             ),
-            Step("csharp.analysis", "Locked C# compatibility and tests", (*_PYTHON_LAUNCHER, ".net-tests/run_checks.py"), ("csharp.format",)),
+            Step(
+                "csharp.analysis",
+                "Locked C# compatibility and tests",
+                (*_PYTHON_LAUNCHER, ".net-tests/run_checks.py"),
+                ("csharp.format",),
+                timeout_seconds=LONG_STEP_TIMEOUT_SECONDS,
+            ),
             Step(
                 "csharp.null-assertions",
                 "C# null-assertions lint",
@@ -234,7 +245,13 @@ LANES: Tuple[Tuple[str, Tuple[Step, ...]], ...] = (
             Step("harness.workflows", "Workflow lint (actionlint, shellcheck)", ("npm", "run", "lint:workflows")),
             Step("harness.text", "Repository text checks", (*_PYTHON_LAUNCHER, ".github/scripts/check_text_files.py"), ("markdown.format",)),
             Step("harness.spelling", "Product documentation spelling", ("npm", "run", "lint:spelling"), ("markdown.format",)),
-            Step("harness.upstream-coverage", "Pinned upstream checks", (*_PYTHON_LAUNCHER, ".github/checks/unity_helpers_coverage.py", "--validate", "--require-complete"), ("csharp.format",)),
+            Step(
+                "harness.upstream-coverage",
+                "Pinned upstream checks",
+                (*_PYTHON_LAUNCHER, ".github/checks/unity_helpers_coverage.py", "--validate", "--require-complete"),
+                ("csharp.format",),
+                timeout_seconds=LONG_STEP_TIMEOUT_SECONDS,
+            ),
             Step(
                 "csharp.playmode",
                 "PlayMode source policy",
@@ -249,6 +266,7 @@ LANES: Tuple[Tuple[str, Tuple[Step, ...]], ...] = (
                 "tests.self-tests",
                 "Harness self-test suite",
                 (*_PYTHON_LAUNCHER, "scripts/tests/run_all.py"),
+                timeout_seconds=LONG_STEP_TIMEOUT_SECONDS,
             ),
         ),
     ),
@@ -505,7 +523,7 @@ def scoped_lanes(scope: DiffScope) -> Tuple[Tuple[str, Tuple[Step, ...]], ...]:
             if after == step.after and args == step.args:
                 kept.append(step)
             else:
-                kept.append(Step(step.name, step.title, args, after, step.check))
+                kept.append(Step(step.name, step.title, args, after, step.check, step.timeout_seconds))
         if kept:
             scoped.append((lane_name, tuple(kept)))
     return tuple(scoped)
@@ -556,6 +574,8 @@ def validate_step_graph() -> None:
     for step in ALL_STEPS:
         if step.name in seen:
             raise SystemExit(f"gate: duplicate step name {step.name!r}")
+        if not math.isfinite(step.timeout_seconds) or step.timeout_seconds <= 0:
+            raise SystemExit(f"gate: step {step.name!r} must have a positive finite timeout, got {step.timeout_seconds!r}")
         seen.add(step.name)
 
     for step in ALL_STEPS:
@@ -687,6 +707,7 @@ class Gate:
         self._results: List[StepResult] = []
         self._print_lock = threading.Lock()
         self._results_lock = threading.Lock()
+        self._active_processes = ActiveProcessRegistry()
         self._started = time.monotonic()
 
     def run(self) -> int:
@@ -728,10 +749,20 @@ class Gate:
             threading.Thread(target=self._run_lane, args=(lane_name, lane_steps), name=f"gate-{lane_name}")
             for lane_name, lane_steps in lanes
         ]
-        for thread in threads:
-            thread.start()
-        for thread in threads:
-            thread.join()
+        try:
+            for thread in threads:
+                thread.start()
+            for thread in threads:
+                while thread.is_alive():
+                    thread.join(timeout=0.1)
+        except KeyboardInterrupt:
+            self._active_processes.cancel()
+            for event in self._events.values():
+                event.set()
+            for thread in threads:
+                if thread.is_alive():
+                    thread.join(timeout=5.0)
+            raise
         # Completeness belt: every expected step must have a recorded result
         # before the verdict is computed. A lane thread that died without
         # recording must count as failed, never as an absent success. The
@@ -763,7 +794,11 @@ class Gate:
     def _run_lane(self, lane_name: str, lane_steps: Tuple[Step, ...]) -> None:
         try:
             for step in lane_steps:
+                if self._active_processes.cancelled:
+                    return
                 self._wait_for_dependencies(step)
+                if self._active_processes.cancelled:
+                    return
                 result: StepResult
                 try:
                     result = self._run_step(lane_name, step)
@@ -781,6 +816,8 @@ class Gate:
                         False,
                         failure=f"the lane crashed running this step: {error!r}",
                     )
+                if self._active_processes.cancelled:
+                    return
                 with self._results_lock:
                     self._results.append(result)
                 # Released per step, before the next dependency wait can be
@@ -821,29 +858,33 @@ class Gate:
         try:
             # shell=True is the Windows .cmd shim path, and cmd.exe must receive
             # the command line as a raw string: list-escaping would apply CRT
-            # quote rules that cmd.exe parses differently. A step gets a closed
-            # stdin, as in CI: a tool that reads stdin must not wait on an open
-            # terminal or agent shell (#253).
-            completed = subprocess.run(
+            # quote rules that cmd.exe parses differently. Each step gets a
+            # closed stdin (#253), its own process group, and a finite limit so
+            # a hung step or grandchild cannot hold the gate open (#257).
+            completed = run_process_tree(
                 command[0] if shell else command,
-                cwd=str(REPO_ROOT),
+                cwd=REPO_ROOT,
+                timeout_seconds=step.timeout_seconds,
                 shell=shell,
-                stdin=subprocess.DEVNULL,
-                capture_output=True,
-                text=True,
-                encoding="utf-8",
-                errors="replace",
+                registry=self._active_processes,
             )
         except OSError as error:
             seconds = time.monotonic() - started
             return StepResult(step.name, step.title, lane_name, step.args, seconds, None, False, shell, failure=str(error))
 
         seconds = time.monotonic() - started
-        stdout = completed.stdout or ""
-        stderr = completed.stderr or ""
+        stdout = completed.stdout
+        stderr = completed.stderr
         failure: Optional[str] = None
-        if completed.returncode != 0:
-            failure = _tail(f"exited {completed.returncode}", stdout, stderr, FAILURE_OUTPUT_LINES)
+        if completed.timed_out:
+            failure = _tail(
+                f"step {step.name} timed out after {step.timeout_seconds:g}s",
+                stdout,
+                stderr,
+                FAILURE_OUTPUT_LINES,
+            )
+        elif completed.exit_code != 0:
+            failure = _tail(f"exited {completed.exit_code}", stdout, stderr, FAILURE_OUTPUT_LINES)
         elif step.check == "empty-output":
             failure = check_empty_output(stdout, stderr)
         if failure is not None:
@@ -853,12 +894,12 @@ class Gate:
                 lane_name,
                 step.args,
                 seconds,
-                completed.returncode,
+                completed.exit_code,
                 False,
                 shell,
                 failure=failure,
             )
-        return StepResult(step.name, step.title, lane_name, step.args, seconds, completed.returncode, True, shell)
+        return StepResult(step.name, step.title, lane_name, step.args, seconds, completed.exit_code, True, shell)
 
     def _write_report(
         self,
@@ -940,6 +981,7 @@ def plan_document(lanes: Tuple[Tuple[str, Tuple[Step, ...]], ...]) -> Dict[str, 
                     "args": list(step.args),
                     "after": list(step.after),
                     "check": step.check,
+                    "timeout_seconds": step.timeout_seconds,
                     "resolved": resolved,
                 }
             )
