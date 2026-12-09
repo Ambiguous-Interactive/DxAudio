@@ -105,13 +105,100 @@ namespace WallstopStudios.DxAudio.Tooling
         {
             ITypeSymbol targetType = model.GetTypeInfo(cast).Type;
             ITypeSymbol sourceType = model.GetTypeInfo(cast.Expression).Type;
+            if (UnwrapNullable(targetType) is INamedTypeSymbol { IsTupleType: true } targetTuple)
+            {
+                CheckTupleCast(cast, cast.Expression, targetTuple, sourceType, model, findings);
+                return;
+            }
+
+            CheckScalarCast(cast, cast.Expression, targetType, sourceType, model, findings);
+        }
+
+        private static void CheckTupleCast(
+            SyntaxNode castNode,
+            ExpressionSyntax sourceExpression,
+            INamedTypeSymbol targetTuple,
+            ITypeSymbol sourceType,
+            SemanticModel model,
+            ISet<string> findings
+        )
+        {
+            if (Unwrap(sourceExpression) is TupleExpressionSyntax tupleLiteral && tupleLiteral.Arguments.Count == targetTuple.TupleElements.Length)
+            {
+                for (int index = 0; index < targetTuple.TupleElements.Length; ++index)
+                {
+                    ExpressionSyntax elementExpression = tupleLiteral.Arguments[index].Expression;
+                    ITypeSymbol elementTargetType = targetTuple.TupleElements[index].Type;
+                    ITypeSymbol elementSourceType = model.GetTypeInfo(elementExpression).Type;
+                    if (UnwrapNullable(elementTargetType) is INamedTypeSymbol { IsTupleType: true } nestedTargetTuple)
+                    {
+                        CheckTupleCast(castNode, elementExpression, nestedTargetTuple, elementSourceType, model, findings);
+                    }
+                    else
+                    {
+                        CheckScalarCast(castNode, elementExpression, elementTargetType, elementSourceType, model, findings);
+                    }
+                }
+
+                return;
+            }
+
+            if (UnwrapNullable(sourceType) is INamedTypeSymbol { IsTupleType: true } sourceTuple && sourceTuple.TupleElements.Length == targetTuple.TupleElements.Length)
+            {
+                for (int index = 0; index < targetTuple.TupleElements.Length; ++index)
+                {
+                    ITypeSymbol elementTargetType = targetTuple.TupleElements[index].Type;
+                    ITypeSymbol elementSourceType = sourceTuple.TupleElements[index].Type;
+                    if (UnwrapNullable(elementTargetType) is INamedTypeSymbol { IsTupleType: true } nestedTargetTuple)
+                    {
+                        CheckTupleCast(castNode, sourceExpression, nestedTargetTuple, elementSourceType, model, findings);
+                        continue;
+                    }
+
+                    if (!TryGetTargetRange(elementTargetType, out _))
+                    {
+                        if (UnwrapNullable(elementTargetType) is { TypeKind: TypeKind.Error } unresolvedTarget && IsFloatingPoint(elementSourceType))
+                        {
+                            string targetDetail = unresolvedTarget.Name is not "" ? $"unresolved type '{unresolvedTarget.ToDisplayString()}'" : "an unresolved type";
+                            findings.Add(
+                                $"{SourceChecks.Location(castNode)}: [float-to-int] '{castNode}' converts tuple element {index} from "
+                                    + $"{elementSourceType.ToDisplayString(SymbolDisplayFormat.MinimallyQualifiedFormat)} to {targetDetail}, "
+                                    + "so the check cannot prove it is not an unguarded float-to-integer conversion (#191)."
+                            );
+                        }
+
+                        continue;
+                    }
+
+                    if (IsFloatingPoint(elementSourceType) || UnwrapNullable(elementSourceType) is { TypeKind: TypeKind.Error })
+                    {
+                        findings.Add(
+                            $"{SourceChecks.Location(castNode)}: [float-to-int] '{castNode}' converts tuple element {index} from "
+                                + $"{elementSourceType.ToDisplayString(SymbolDisplayFormat.MinimallyQualifiedFormat)} to "
+                                + $"{elementTargetType.ToDisplayString(SymbolDisplayFormat.MinimallyQualifiedFormat)} without a local NaN and range guard. "
+                                + "Use a bounded AudioMath helper or guard NaN and bounds locally (#191)."
+                        );
+                    }
+                }
+            }
+        }
+
+        private static void CheckScalarCast(
+            SyntaxNode castNode,
+            ExpressionSyntax operand,
+            ITypeSymbol targetType,
+            ITypeSymbol sourceType,
+            SemanticModel model,
+            ISet<string> findings
+        )
+        {
             if (!TryGetTargetRange(targetType, out TargetRange range))
             {
                 if (UnwrapNullable(targetType) is { TypeKind: TypeKind.Error } unresolvedTarget && IsFloatingPoint(sourceType))
                 {
                     string targetDetail = unresolvedTarget.Name is not "" ? $"unresolved type '{unresolvedTarget.ToDisplayString()}'" : "an unresolved type";
                     findings.Add(
-                        $"{SourceChecks.Location(cast)}: [float-to-int] '{cast}' casts {sourceType.ToDisplayString(SymbolDisplayFormat.MinimallyQualifiedFormat)} to {targetDetail}, "
+                        $"{SourceChecks.Location(castNode)}: [float-to-int] '{castNode}' casts {sourceType.ToDisplayString(SymbolDisplayFormat.MinimallyQualifiedFormat)} to {targetDetail}, "
                             + "so the check cannot prove it is not an unguarded float-to-integer conversion (#191)."
                     );
                 }
@@ -125,7 +212,7 @@ namespace WallstopStudios.DxAudio.Tooling
                 {
                     string typeDetail = unresolvedSource.Name is not "" ? $"casts unresolved type '{unresolvedSource.ToDisplayString()}'" : "casts an unresolved expression";
                     findings.Add(
-                        $"{SourceChecks.Location(cast)}: [float-to-int] '{cast}' {typeDetail} to {targetType.ToDisplayString(SymbolDisplayFormat.MinimallyQualifiedFormat)}, "
+                        $"{SourceChecks.Location(castNode)}: [float-to-int] '{castNode}' {typeDetail} to {targetType.ToDisplayString(SymbolDisplayFormat.MinimallyQualifiedFormat)}, "
                             + "so the check cannot prove it is not an unguarded float-to-integer conversion (#191)."
                     );
                 }
@@ -133,7 +220,7 @@ namespace WallstopStudios.DxAudio.Tooling
                 return;
             }
 
-            if (IsGuardedConversion(cast, cast.Expression, sourceType, range, RoundingKind.Truncate, model))
+            if (IsGuardedConversion(castNode, operand, sourceType, range, RoundingKind.Truncate, false, model))
             {
                 return;
             }
@@ -141,7 +228,7 @@ namespace WallstopStudios.DxAudio.Tooling
             string sourceName = sourceType.ToDisplayString(SymbolDisplayFormat.MinimallyQualifiedFormat);
             string targetName = targetType.ToDisplayString(SymbolDisplayFormat.MinimallyQualifiedFormat);
             findings.Add(
-                $"{SourceChecks.Location(cast)}: [float-to-int] '{cast}' converts {sourceName} to {targetName} without a local NaN and range guard. "
+                $"{SourceChecks.Location(castNode)}: [float-to-int] '{castNode}' converts {sourceName} to {targetName} without a local NaN and range guard. "
                     + "Use a bounded AudioMath helper (TruncateToInt, RoundToInt, FloorToInt, CeilingToInt, TruncateToInt64, RoundToInt64) or guard NaN and bounds locally (#191)."
             );
         }
@@ -186,7 +273,7 @@ namespace WallstopStudios.DxAudio.Tooling
             ITypeSymbol argumentType = model.GetTypeInfo(argument).Type;
             if (IsMathfToInt(method, out RoundingKind mathfRounding) && TryGetTargetRange(method.ReturnType, out TargetRange mathfRange))
             {
-                if (!IsGuardedConversion(invocation, argument, argumentType, mathfRange, mathfRounding, model))
+                if (!IsGuardedConversion(invocation, argument, argumentType, mathfRange, mathfRounding, true, model))
                 {
                     findings.Add(
                         $"{SourceChecks.Location(invocation)}: [float-to-int] 'Mathf.{method.Name}' converts float to int without a local NaN and range guard. "
@@ -197,7 +284,18 @@ namespace WallstopStudios.DxAudio.Tooling
                 return;
             }
 
-            if (IsConvertFloatToInt(method, out TargetRange convertRange) && !IsGuardedConversion(invocation, argument, argumentType, convertRange, RoundingKind.Round, model))
+            if (
+                IsConvertFloatToInt(method, out TargetRange convertRange)
+                && !IsGuardedConversion(
+                    invocation,
+                    argument,
+                    argumentType,
+                    convertRange,
+                    RoundingKind.RoundToEven,
+                    method.Parameters[0].Type.SpecialType == SpecialType.System_Single,
+                    model
+                )
+            )
             {
                 findings.Add(
                     $"{SourceChecks.Location(invocation)}: [float-to-int] 'Convert.{method.Name}' converts {argumentType.ToDisplayString(SymbolDisplayFormat.MinimallyQualifiedFormat)} "
@@ -213,7 +311,7 @@ namespace WallstopStudios.DxAudio.Tooling
                 ITypeSymbol underlyingType = model.GetTypeInfo(underlying).Type;
                 if (IsFloatingPoint(underlyingType))
                 {
-                    if (!IsGuardedConversion(invocation, underlying, underlyingType, objectRange, RoundingKind.Round, model))
+                    if (!IsGuardedConversion(invocation, underlying, underlyingType, objectRange, RoundingKind.RoundToEven, false, model))
                     {
                         findings.Add(
                             $"{SourceChecks.Location(invocation)}: [float-to-int] 'Convert.{method.Name}' converts boxed {underlyingType.ToDisplayString(SymbolDisplayFormat.MinimallyQualifiedFormat)} "
@@ -244,13 +342,15 @@ namespace WallstopStudios.DxAudio.Tooling
             ITypeSymbol sourceType,
             TargetRange range,
             RoundingKind outerRounding,
+            bool parameterIsFloat,
             SemanticModel model
         )
         {
             ExpressionSyntax unwrapped = Unwrap(operand);
             if (TryGetConstantDouble(unwrapped, model, out double constantValue))
             {
-                return ValueFits(constantValue, range, outerRounding);
+                double effective = parameterIsFloat ? (double)(float)constantValue : constantValue;
+                return ValueFits(effective, range, outerRounding);
             }
 
             RoundingKind rounding = outerRounding;
@@ -261,7 +361,8 @@ namespace WallstopStudios.DxAudio.Tooling
                 rounding = innerRounding;
                 if (TryGetConstantDouble(inner, model, out double innerConstant))
                 {
-                    return ValueFits(innerConstant, range, rounding);
+                    double effective = parameterIsFloat ? (double)(float)innerConstant : innerConstant;
+                    return ValueFits(effective, range, rounding);
                 }
             }
 
@@ -278,7 +379,7 @@ namespace WallstopStudios.DxAudio.Tooling
 
             ITypeSymbol trackedType = UnwrapNullable(model.GetTypeInfo(inner).Type ?? sourceType);
             GuardFacts facts = CollectGuardFacts(conversionNode, targetSymbol, model);
-            return facts.ProvesInRange(range, rounding, trackedType?.SpecialType == SpecialType.System_Single);
+            return facts.ProvesInRange(range, rounding, trackedType?.SpecialType == SpecialType.System_Single, parameterIsFloat);
         }
 
         private static bool IsGuardedClampFinite(ExpressionSyntax expression, TargetRange range, RoundingKind rounding, SemanticModel model)
@@ -449,7 +550,11 @@ namespace WallstopStudios.DxAudio.Tooling
                         break;
                     case FinallyClauseSyntax
                         when parent.Parent is TryStatementSyntax tryForFinally
-                            && (MayModify(tryForFinally.Block, targetSymbol, model) || tryForFinally.Catches.Any(clause => MayModify(clause, targetSymbol, model))):
+                            && (
+                                MayModify(tryForFinally.Block, targetSymbol, model)
+                                || tryForFinally.Catches.Any(clause => MayModify(clause, targetSymbol, model))
+                                || AnyEnclosingCatchFilterMayModify(tryForFinally, targetSymbol, model)
+                            ):
                         return facts;
                     case TryStatementSyntax:
                         break;
@@ -518,6 +623,24 @@ namespace WallstopStudios.DxAudio.Tooling
         private static bool HasLabel(SyntaxNode node)
         {
             return node.DescendantNodesAndSelf().OfType<LabeledStatementSyntax>().Any();
+        }
+
+        private static bool AnyEnclosingCatchFilterMayModify(TryStatementSyntax innerTry, ISymbol targetSymbol, SemanticModel model)
+        {
+            foreach (SyntaxNode ancestor in innerTry.Ancestors())
+            {
+                if (ancestor is MemberDeclarationSyntax or AnonymousFunctionExpressionSyntax or LocalFunctionStatementSyntax)
+                {
+                    break;
+                }
+
+                if (ancestor is TryStatementSyntax outerTry && outerTry.Catches.Any(clause => clause.Filter != null && MayModify(clause.Filter, targetSymbol, model)))
+                {
+                    return true;
+                }
+            }
+
+            return false;
         }
 
         private static bool MayModifyBeforeCatch(TryStatementSyntax tryStatement, CatchClauseSyntax catchClause, ISymbol targetSymbol, SemanticModel model)
@@ -752,6 +875,18 @@ namespace WallstopStudios.DxAudio.Tooling
             return matched;
         }
 
+        private static double ApplyRounding(double value, RoundingKind rounding)
+        {
+            return rounding switch
+            {
+                RoundingKind.Floor => Math.Floor(value),
+                RoundingKind.Ceiling => Math.Ceiling(value),
+                RoundingKind.RoundToEven => Math.Round(value, MidpointRounding.ToEven),
+                RoundingKind.RoundAwayFromZero => Math.Round(value, MidpointRounding.AwayFromZero),
+                _ => Math.Truncate(value),
+            };
+        }
+
         private static bool ValueFits(double value, TargetRange range, RoundingKind rounding)
         {
             if (double.IsNaN(value) || double.IsInfinity(value))
@@ -759,50 +894,75 @@ namespace WallstopStudios.DxAudio.Tooling
                 return false;
             }
 
-            double converted = rounding switch
-            {
-                RoundingKind.Floor => Math.Floor(value),
-                RoundingKind.Ceiling => Math.Ceiling(value),
-                RoundingKind.Round => Math.Round(value, MidpointRounding.AwayFromZero),
-                _ => Math.Truncate(value),
-            };
+            double converted = ApplyRounding(value, rounding);
             return range.InclusiveMin <= converted && converted < range.ExclusiveMax;
         }
 
-        private static bool LowerFits(Bound lower, TargetRange range, RoundingKind rounding)
+        private static bool LowerFits(Bound lower, TargetRange range, RoundingKind rounding, bool sourceIsFloat, bool parameterIsFloat)
         {
             if (double.IsNaN(lower.Value) || double.IsInfinity(lower.Value))
             {
                 return false;
             }
 
-            return rounding == RoundingKind.Floor && !lower.Strict ? range.InclusiveMin <= Math.Floor(lower.Value) : range.InclusiveMin <= lower.Value;
+            double endpoint = lower.Strict ? (sourceIsFloat ? SmallestFloatStrictlyAbove(lower.Value) : Math.BitIncrement(lower.Value)) : lower.Value;
+            if (parameterIsFloat)
+            {
+                endpoint = (double)(float)endpoint;
+            }
+
+            if (double.IsNaN(endpoint) || double.IsInfinity(endpoint))
+            {
+                return false;
+            }
+
+            return range.InclusiveMin <= ApplyRounding(endpoint, rounding);
         }
 
-        private static bool UpperFits(Bound upper, TargetRange range, RoundingKind rounding, bool sourceIsFloat)
+        private static bool UpperFits(Bound upper, TargetRange range, RoundingKind rounding, bool sourceIsFloat, bool parameterIsFloat)
         {
             if (double.IsNaN(upper.Value) || double.IsInfinity(upper.Value))
             {
                 return false;
             }
 
-            if (!upper.Strict)
+            double endpoint;
+            if (upper.Strict)
             {
-                return ValueFits(upper.Value, range, rounding);
+                if (range.ExclusiveMax < upper.Value)
+                {
+                    return false;
+                }
+
+                if (!parameterIsFloat && upper.Value == range.ExclusiveMax && (rounding == RoundingKind.Truncate || rounding == RoundingKind.Floor))
+                {
+                    return true;
+                }
+
+                endpoint = sourceIsFloat ? LargestFloatStrictlyBelow(upper.Value) : Math.BitDecrement(upper.Value);
+            }
+            else
+            {
+                endpoint = upper.Value;
             }
 
-            if (range.ExclusiveMax < upper.Value)
+            if (parameterIsFloat)
             {
-                return false;
+                endpoint = (double)(float)endpoint;
             }
 
-            if (upper.Value == range.ExclusiveMax && (rounding == RoundingKind.Truncate || rounding == RoundingKind.Floor))
+            return ValueFits(endpoint, range, rounding);
+        }
+
+        private static double SmallestFloatStrictlyAbove(double value)
+        {
+            float narrowed = (float)value;
+            if (float.IsNegativeInfinity(narrowed))
             {
-                return true;
+                return float.MinValue;
             }
 
-            double predecessor = sourceIsFloat ? LargestFloatStrictlyBelow(upper.Value) : Math.BitDecrement(upper.Value);
-            return ValueFits(predecessor, range, rounding);
+            return value < (double)narrowed ? (double)narrowed : MathF.BitIncrement(narrowed);
         }
 
         private static double LargestFloatStrictlyBelow(double value)
@@ -842,7 +1002,7 @@ namespace WallstopStudios.DxAudio.Tooling
                         return true;
                     case "Round" when method.Parameters.Length == 1:
                         argument = valueArgument;
-                        rounding = RoundingKind.Round;
+                        rounding = RoundingKind.RoundToEven;
                         return true;
                     case "Round"
                         when method.Parameters.Length == 2
@@ -871,8 +1031,8 @@ namespace WallstopStudios.DxAudio.Tooling
 
             rounding = (MidpointRounding)modeValue switch
             {
-                MidpointRounding.ToEven => RoundingKind.Round,
-                MidpointRounding.AwayFromZero => RoundingKind.Round,
+                MidpointRounding.ToEven => RoundingKind.RoundToEven,
+                MidpointRounding.AwayFromZero => RoundingKind.RoundAwayFromZero,
                 MidpointRounding.ToZero => RoundingKind.Truncate,
                 MidpointRounding.ToNegativeInfinity => RoundingKind.Floor,
                 MidpointRounding.ToPositiveInfinity => RoundingKind.Ceiling,
@@ -1032,7 +1192,7 @@ namespace WallstopStudios.DxAudio.Tooling
                 {
                     "FloorToInt" => RoundingKind.Floor,
                     "CeilToInt" => RoundingKind.Ceiling,
-                    "RoundToInt" => RoundingKind.Round,
+                    "RoundToInt" => RoundingKind.RoundToEven,
                     _ => default,
                 };
                 return rounding != default;
@@ -1104,7 +1264,8 @@ namespace WallstopStudios.DxAudio.Tooling
             Truncate = 1,
             Floor = 2,
             Ceiling = 3,
-            Round = 4,
+            RoundToEven = 4,
+            RoundAwayFromZero = 5,
         }
 
         private readonly struct Bound
@@ -1185,7 +1346,7 @@ namespace WallstopStudios.DxAudio.Tooling
                 }
             }
 
-            internal bool ProvesInRange(TargetRange range, RoundingKind rounding, bool sourceIsFloat)
+            internal bool ProvesInRange(TargetRange range, RoundingKind rounding, bool sourceIsFloat, bool parameterIsFloat)
             {
                 if (!NotNaN)
                 {
@@ -1194,7 +1355,10 @@ namespace WallstopStudios.DxAudio.Tooling
 
                 Bound? lower = LowerIfNotNaN.HasValue ? TighterLower(Lower, LowerIfNotNaN.Value) : Lower;
                 Bound? upper = UpperIfNotNaN.HasValue ? TighterUpper(Upper, UpperIfNotNaN.Value) : Upper;
-                return lower.HasValue && upper.HasValue && LowerFits(lower.Value, range, rounding) && UpperFits(upper.Value, range, rounding, sourceIsFloat);
+                return lower.HasValue
+                    && upper.HasValue
+                    && LowerFits(lower.Value, range, rounding, sourceIsFloat, parameterIsFloat)
+                    && UpperFits(upper.Value, range, rounding, sourceIsFloat, parameterIsFloat);
             }
         }
     }

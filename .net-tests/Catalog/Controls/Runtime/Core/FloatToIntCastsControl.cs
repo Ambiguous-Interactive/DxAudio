@@ -458,6 +458,68 @@ namespace WallstopStudios.DxAudio.Controls
             return a + b + c + d + boxedConvert(null) + allowedEnum + allowedNull;
         }
 
+        internal int CodeRabbitCounterexamples(double wide, int integerValue, (double Left, double Right) tupleValue)
+        {
+            int sum = 0;
+
+            // Tuple casts: unguarded element conversions must fail; constant/int tuples pass.
+            (int, int) badTupleLiteral = ((int, int))(wide, 0d); // flagged: float-to-int
+            (int, int) badTupleVar = ((int, int))tupleValue; // flagged: float-to-int
+            (int, int) safeTupleLiteral = ((int, int))(1d, 2d);
+            sum += badTupleLiteral.Item1 + badTupleVar.Item1 + safeTupleLiteral.Item1;
+
+            // Mathf.FloorToInt implicit int->float conversion rounds 2147483600 up to 2^31.
+            if (0 <= integerValue && integerValue <= 2147483600)
+            {
+                sum += Mathf.FloorToInt(integerValue); // flagged: float-to-int
+            }
+
+            if (0 <= integerValue && integerValue <= 2147483520)
+            {
+                sum += Mathf.FloorToInt(integerValue);
+            }
+
+            // Outer catch filter runs before inner finally in .NET exception handling.
+            if (0d <= wide && wide <= 100d)
+            {
+                try
+                {
+                    try
+                    {
+                        Mutate();
+                    }
+                    finally
+                    {
+                        sum += (int)wide; // flagged: float-to-int
+                    }
+                }
+                catch (Exception) when (double.IsNaN(wide = double.NaN) && false)
+                {
+                    sum += 1;
+                }
+            }
+
+            // MidpointRounding.ToEven vs AwayFromZero at -128.5 -> sbyte.
+            sbyte evenSafe = (sbyte)Math.Round(-128.5d);
+            sbyte awayUnsafe = (sbyte)Math.Round(-128.5d, MidpointRounding.AwayFromZero); // flagged: float-to-int
+            sum += evenSafe + awayUnsafe;
+
+            // Lower endpoint truncation for -0.5 <= wide <= 255 -> byte passes; -1 <= wide <= 255 fails.
+            if (-0.5d <= wide && wide <= 255d)
+            {
+                byte truncSafe = (byte)wide;
+                sum += truncSafe;
+            }
+
+            if (-1d <= wide && wide <= 255d)
+            {
+                byte truncUnsafe = (byte)wide; // flagged: float-to-int
+                sum += truncUnsafe;
+            }
+
+            return sum;
+        }
+
         internal int AllowedForms(float value, double wide, int minimum, int maximum)
         {
             int fromConst = (int)ConstantInRange;
