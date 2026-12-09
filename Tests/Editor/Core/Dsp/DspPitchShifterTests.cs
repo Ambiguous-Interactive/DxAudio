@@ -337,5 +337,22 @@ namespace WallstopStudios.DxAudio.Tests.Editor
                 Assert.That(block[frame], Is.EqualTo(input[frame - latency]), $"frame {frame} is a copy of the input, not a comb of two heads");
             }
         }
+
+        [Test]
+        public void TinyDownwardShiftReadsTheWrappedFirstFrameAtTheFloatBoundary()
+        {
+            DspPitchShifter shifter = new() { Semitones = -0.02f, WindowSeconds = DspPitchShifter.MaximumWindowSeconds };
+            Assert.That(shifter.TryPrepare(192_000, 16, 1), Is.True);
+            float[] block = { 0.75f, 0.25f, -0.25f, -0.5f };
+
+            shifter.Process(block, 0, block.Length, 1);
+
+            for (int frame = 0, length = block.Length; frame < length; ++frame)
+            {
+                Assert.That(AudioMath.IsFinite(block[frame]), Is.True, $"frame {frame} stays finite across the float32 wrap boundary");
+            }
+
+            Assert.That(block[1], Is.GreaterThan(0f), "a wrapped position that rounds to capacity reads frame 0 instead of indexing past the line");
+        }
     }
 }
