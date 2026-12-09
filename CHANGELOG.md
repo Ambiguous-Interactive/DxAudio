@@ -12,7 +12,7 @@ All notable changes to this package are documented here. The format follows
 
 ### Fixed
 
-- Canonicalize NaN bit patterns in `DspBakeHash`, `SfxRandomStream.Fork`, and `UnityHelpersRandomStream.Fork`, so bake fingerprints and forked random streams stay identical across CoreCLR, Mono, and IL2CPP ([#191](https://github.com/Ambiguous-Interactive/DxAudio/issues/191)).
+- Canonicalize NaN bit patterns in `DspBakeHash`, `SfxRandomStream.Fork`, and `UnityHelpersRandomStream.Fork` so fingerprints and forked streams match across CoreCLR, Mono, and IL2CPP; streams forked without a pending Gaussian spare change seeds on x86 CoreCLR/Mono ([#191](https://github.com/Ambiguous-Interactive/DxAudio/issues/191)).
 - Guard non-finite random draws in `SfxSelection` and `SfxShuffleBag`, non-finite samples in `DspBitCrusher`, wrap-boundary reads in `DspPitchShifter`, and oversized frame counts in `WebLiveAudioSink.TryFlushAfter` ([#191](https://github.com/Ambiguous-Interactive/DxAudio/issues/191)).
 - Give a NaN or infinite `MusicAttenuation` volume or cutoff its open value, so a bad duck no longer stores a NaN that equals silence on some runtimes and not on others ([#299](https://github.com/Ambiguous-Interactive/DxAudio/issues/299)).
 

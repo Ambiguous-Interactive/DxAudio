@@ -1150,6 +1150,8 @@ def check_allocation_result(root: ET.Element) -> int:
             f"The IL2CPP allocation player failed {failed} case(s); the run result is {detail}."
         )
     passed = assert_passing_nunit_result(root, "test-suite", "IL2CPP allocation")
+    for line in tier_two_report:
+        print(line, flush=True)
     # An explicit or ignored case is skipped under a passing root, and so would go unmeasured.
     if root.get("skipped") != "0":
         raise ValidationFailure(
@@ -1180,8 +1182,6 @@ def check_allocation_result(root: ET.Element) -> int:
         f"fixture(s), with {len(POSITIVE_CONTROLS)} positive control(s).",
         flush=True,
     )
-    for line in tier_two_report:
-        print(line, flush=True)
     return passed
 
 

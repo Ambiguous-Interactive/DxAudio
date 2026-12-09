@@ -50,8 +50,9 @@ precision regression that a pull request added.
   `0xFFF8000000000000` on x86 CoreCLR/Mono vs `0x7FC00000` / `0x7FF8000000000000` in IL2CPP C++). After canonicalizing
   to `AudioMath.CanonicalSingleBits` and `AudioMath.CanonicalDoubleBits`, clean run 48396454265 passed all 135 cases
   (76 allocation + 59 `CrossPlatformTierTests`) across 6 fixtures with 4 positive controls and reported
-  `CrossPlatformTier2: 39/39 bit-exact, 0 non-bit-exact. Non-bit-exact fixtures: none.`, proving Windows x64 IL2CPP does
-  not fuse `a * b + c` or diverge from Linux x64 CoreCLR across all 39 Tier 2 DSP and `AudioMath` fixtures.
+  `CrossPlatformTier2: 39/39 bit-exact, 0 non-bit-exact. Non-bit-exact fixtures: none.`, showing all 39 measured Tier 2
+  DSP and `AudioMath` fixture outputs matched the Linux x64 CoreCLR references bit for bit on Windows x64 IL2CPP (no
+  observable `a * b + c` fusion or libm drift across the suite).
 - **Planted Tier 2 bound regression (#191, A13):** Planting `+1.5e-6f` (above `2^-20 ≈ 9.537e-7`) under
   `#if UNITY_5_3_OR_NEWER && !UNITY_EDITOR` in `DspFilter.Process` (run 48399141129) passed EditMode and failed 10
   IL2CPP cases (`Tier2_effect.filter`, all 8 control-source fixtures modulating `DspFilter`, and

@@ -448,10 +448,21 @@ def editor_if_block_problems(text):
     masked = lint_atomic_state.mask(text)
     stack = []
     problems = []
-    test_attr = re.compile(r"\[[^\]]*\b(?:Unity)?Test(?:Case|CaseSource|Fixture|FixtureSource)?(?:Attribute)?\b")
+    test_attr = re.compile(r"\[[^\]]*\b(?:Unity)?Test(?:Case|CaseSource|Fixture|FixtureSource)?(?:Attribute)?\b", re.DOTALL)
+    editor_chunk = []
+    editor_chunk_start = 0
+
+    def flush_editor_chunk():
+        nonlocal editor_chunk, editor_chunk_start
+        if editor_chunk and test_attr.search("\n".join(editor_chunk)):
+            problems.append(f"line {editor_chunk_start}: test attribute inside editor-only branch")
+        editor_chunk = []
+        editor_chunk_start = 0
+
     for line_number, line in enumerate(masked.splitlines(), start=1):
         directive = line.strip()
         if directive.startswith("#if"):
+            flush_editor_chunk()
             kind = _classify_editor_condition(" ".join(directive[3:].split()))
             stack.append(
                 {
@@ -464,6 +475,7 @@ def editor_if_block_problems(text):
                 }
             )
         elif directive.startswith("#elif"):
+            flush_editor_chunk()
             if stack:
                 kind = _classify_editor_condition(" ".join(directive[5:].split()))
                 frame = stack[-1]
@@ -478,11 +490,13 @@ def editor_if_block_problems(text):
                 else:
                     frame["in_editor_branch"] = False
         elif directive.startswith("#else"):
+            flush_editor_chunk()
             if stack:
                 frame = stack[-1]
                 frame["in_else"] = True
                 frame["in_editor_branch"] = frame["else_is_editor"]
         elif directive.startswith("#endif"):
+            flush_editor_chunk()
             if stack:
                 frame = stack.pop()
                 if frame["needs_else"] and not frame["else_has_code"]:
@@ -491,8 +505,13 @@ def editor_if_block_problems(text):
             stripped = line.strip()
             if stripped and stack and stack[-1]["in_else"]:
                 stack[-1]["else_has_code"] = True
-            if any(frame["in_editor_branch"] for frame in stack) and test_attr.search(line):
-                problems.append(f"line {line_number}: test attribute inside editor-only branch")
+            if any(frame["in_editor_branch"] for frame in stack):
+                if not editor_chunk:
+                    editor_chunk_start = line_number
+                editor_chunk.append(line)
+            else:
+                flush_editor_chunk()
+    flush_editor_chunk()
     return problems
 
 
@@ -916,6 +935,9 @@ class UnityRunnerTests(unittest.TestCase):
                 )
                 if control == "il2cpp-tier-above-bound":
                     self.assertIn("CrossPlatformTier2: 38/39 bit-exact, 1 non-bit-exact. Non-bit-exact fixtures:", log)
+        status, log = self.run_validation("--il2cpp-allocations", control="il2cpp-missing-tier-control")
+        self.assertNotEqual(status, 0, log)
+        self.assertIn("CrossPlatformTier2: 38/39 bit-exact, 1 non-bit-exact. Non-bit-exact fixtures:", log)
         for arguments, expected in (
             (("--il2cpp-allocations", "--webgl-build"), "Pass one player build"),
             (("--il2cpp-allocations", "--archive-smoke"), "The IL2CPP build runs on its own"),
@@ -964,6 +986,7 @@ class UnityRunnerTests(unittest.TestCase):
         self.assertTrue(editor_if_block_problems('#if UNITY_EDITOR\n[NUnit.Framework.Test]\npublic void EditorOnly() {}\n#else\nint a = 1;\n#endif\n'))
         self.assertTrue(editor_if_block_problems('#if UNITY_EDITOR\n[Category("X"), Test]\npublic void EditorOnly() {}\n#else\nint a = 1;\n#endif\n'))
         self.assertTrue(editor_if_block_problems("#if UNITY_EDITOR\n[TestCaseAttribute(1)]\npublic void EditorOnly(int v) {}\n#else\nint a = 1;\n#endif\n"))
+        self.assertTrue(editor_if_block_problems("#if UNITY_EDITOR\n[\n    Test\n]\npublic void EditorOnly() {}\n#else\nint a = 1;\n#endif\n"))
 
     def test_editor_only_runtime_names_ignores_braces_in_literals_and_comments(self):
         sample = self.root / "editor-only-scan"
