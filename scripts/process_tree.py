@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import contextlib
+import ctypes
 import math
 import os
 import signal
@@ -12,15 +13,19 @@ import sys
 import threading
 import time
 from dataclasses import dataclass
+from pathlib import Path
 from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
     from collections.abc import Sequence
-    from pathlib import Path
 
 STOP_GRACE_SECONDS = 2.0
 DRAIN_TIMEOUT_SECONDS = 2.0
 TASKKILL_TIMEOUT_SECONDS = 15.0
+
+_WIN32_SYNCHRONIZE = 0x00100000
+_WIN32_WAIT_OBJECT_0 = 0x00000000
+_WIN32_ERROR_INVALID_PARAMETER = 87
 
 
 @dataclass(frozen=True)
@@ -33,12 +38,115 @@ class ProcessTreeResult:
     timed_out: bool
 
 
+class ActiveProcessRegistry:
+    """Tracks active child process trees so interrupts stop every running step."""
+
+    def __init__(self) -> None:
+        self._lock = threading.Lock()
+        self._cancelled = threading.Event()
+        self._processes: set[subprocess.Popen[str] | subprocess.Popen[bytes]] = set()
+
+    @property
+    def cancelled(self) -> bool:
+        return self._cancelled.is_set()
+
+    def register(self, process: subprocess.Popen[str] | subprocess.Popen[bytes]) -> bool:
+        """Register ``process`` unless already cancelled; return False when cancelled."""
+        with self._lock:
+            if self._cancelled.is_set():
+                return False
+            self._processes.add(process)
+            return True
+
+    def unregister(self, process: subprocess.Popen[str] | subprocess.Popen[bytes]) -> None:
+        with self._lock:
+            self._processes.discard(process)
+
+    def cancel(self, *, grace_seconds: float = 0.0) -> None:
+        """Mark cancelled and stop every registered process tree."""
+        with self._lock:
+            self._cancelled.set()
+            active = list(self._processes)
+        for process in active:
+            stop_process_tree(process, grace_seconds=grace_seconds)
+
+
 def _decode_output(data: str | bytes | None) -> str:
     if data is None:
         return ""
     if isinstance(data, bytes):
         return data.decode("utf-8", errors="replace")
     return data
+
+
+def _posix_pid_is_terminated(pid: int) -> bool:
+    if sys.platform == "win32":
+        return True
+    else:  # noqa: RET505 - mypy --platform win32 requires an else branch for warn_unreachable.
+        try:
+            os.kill(pid, 0)
+        except ProcessLookupError:
+            return True
+        except PermissionError:
+            return False
+
+        # A terminated child awaiting reap stays visible to os.kill(pid, 0) as a zombie ('Z').
+        proc_stat = Path(f"/proc/{pid}/stat")
+        if proc_stat.is_file():
+            try:
+                content = proc_stat.read_text(encoding="utf-8", errors="replace")
+            except OSError:
+                return True
+            closing = content.rfind(")")
+            if closing != -1:
+                fields = content[closing + 1 :].split()
+                if fields and fields[0] in ("Z", "X"):
+                    return True
+            return False
+
+        try:
+            completed = subprocess.run(  # noqa: S603 - fixed POSIX utility with integer PID.
+                ["ps", "-o", "stat=", "-p", str(pid)],  # noqa: S607 - POSIX utility.
+                stdin=subprocess.DEVNULL,
+                capture_output=True,
+                text=True,
+                check=False,
+                timeout=5,
+            )
+        except (OSError, subprocess.TimeoutExpired):
+            return False
+        state = (completed.stdout or "").strip()
+        return not state or state.startswith("Z")
+
+
+def wait_for_process_exit(pid: int, *, timeout_seconds: float = DRAIN_TIMEOUT_SECONDS) -> bool:
+    """Return True if ``pid`` has terminated within ``timeout_seconds`` (accepting POSIX zombies)."""
+    if sys.platform == "win32":
+        kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+        kernel32.OpenProcess.argtypes = [ctypes.c_uint32, ctypes.c_int, ctypes.c_uint32]
+        kernel32.OpenProcess.restype = ctypes.c_void_p
+        kernel32.WaitForSingleObject.argtypes = [ctypes.c_void_p, ctypes.c_uint32]
+        kernel32.WaitForSingleObject.restype = ctypes.c_uint32
+        kernel32.CloseHandle.argtypes = [ctypes.c_void_p]
+        kernel32.CloseHandle.restype = ctypes.c_int
+
+        handle = kernel32.OpenProcess(_WIN32_SYNCHRONIZE, 0, pid)
+        if not handle:
+            return ctypes.get_last_error() == _WIN32_ERROR_INVALID_PARAMETER
+        try:
+            wait_ms = max(0, int(timeout_seconds * 1000))
+            return int(kernel32.WaitForSingleObject(handle, wait_ms)) == _WIN32_WAIT_OBJECT_0
+        finally:
+            kernel32.CloseHandle(handle)
+    else:
+        deadline = time.monotonic() + max(0.0, timeout_seconds)
+        while True:
+            if _posix_pid_is_terminated(pid):
+                return True
+            remaining = deadline - time.monotonic()
+            if remaining <= 0.0:
+                return False
+            time.sleep(min(0.02, remaining))
 
 
 def close_pipes(process: subprocess.Popen[str] | subprocess.Popen[bytes]) -> None:
@@ -139,10 +247,14 @@ def run_process_tree(
     timeout_seconds: float,
     shell: bool = False,
     grace_seconds: float | None = None,
+    registry: ActiveProcessRegistry | None = None,
 ) -> ProcessTreeResult:
     """Run ``command`` with closed stdin and stop its process tree at ``timeout_seconds``."""
     if not math.isfinite(timeout_seconds) or timeout_seconds <= 0.0:
         raise ValueError(f"timeout_seconds must be positive and finite, got {timeout_seconds!r}")
+    if registry is not None and registry.cancelled:
+        return ProcessTreeResult(exit_code=None, stdout="", stderr="", timed_out=False)
+
     creationflags = 0
     if sys.platform == "win32":
         creationflags = subprocess.CREATE_NEW_PROCESS_GROUP
@@ -159,6 +271,11 @@ def run_process_tree(
         creationflags=creationflags,
         start_new_session=sys.platform != "win32",
     )
+    if registry is not None and not registry.register(process):
+        stop_process_tree(process, grace_seconds=0.0)
+        close_pipes(process)
+        return ProcessTreeResult(exit_code=None, stdout="", stderr="", timed_out=False)
+
     try:
         stdout, stderr = process.communicate(timeout=timeout_seconds)
     except subprocess.TimeoutExpired as timeout_error:
@@ -179,6 +296,9 @@ def run_process_tree(
         stop_process_tree(process, grace_seconds=0.0)
         close_pipes(process)
         raise
+    finally:
+        if registry is not None:
+            registry.unregister(process)
 
     return ProcessTreeResult(
         exit_code=process.returncode,

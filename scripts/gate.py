@@ -67,7 +67,7 @@ from harness_scope import (
     self_test_selection,
     working_tree_changed_files,
 )
-from process_tree import run_process_tree
+from process_tree import ActiveProcessRegistry, run_process_tree
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 
@@ -707,6 +707,7 @@ class Gate:
         self._results: List[StepResult] = []
         self._print_lock = threading.Lock()
         self._results_lock = threading.Lock()
+        self._active_processes = ActiveProcessRegistry()
         self._started = time.monotonic()
 
     def run(self) -> int:
@@ -750,8 +751,17 @@ class Gate:
         ]
         for thread in threads:
             thread.start()
-        for thread in threads:
-            thread.join()
+        try:
+            for thread in threads:
+                while thread.is_alive():
+                    thread.join(timeout=0.1)
+        except KeyboardInterrupt:
+            self._active_processes.cancel()
+            for event in self._events.values():
+                event.set()
+            for thread in threads:
+                thread.join(timeout=5.0)
+            raise
         # Completeness belt: every expected step must have a recorded result
         # before the verdict is computed. A lane thread that died without
         # recording must count as failed, never as an absent success. The
@@ -783,7 +793,11 @@ class Gate:
     def _run_lane(self, lane_name: str, lane_steps: Tuple[Step, ...]) -> None:
         try:
             for step in lane_steps:
+                if self._active_processes.cancelled:
+                    return
                 self._wait_for_dependencies(step)
+                if self._active_processes.cancelled:
+                    return
                 result: StepResult
                 try:
                     result = self._run_step(lane_name, step)
@@ -801,6 +815,8 @@ class Gate:
                         False,
                         failure=f"the lane crashed running this step: {error!r}",
                     )
+                if self._active_processes.cancelled:
+                    return
                 with self._results_lock:
                     self._results.append(result)
                 # Released per step, before the next dependency wait can be
@@ -849,6 +865,7 @@ class Gate:
                 cwd=REPO_ROOT,
                 timeout_seconds=step.timeout_seconds,
                 shell=shell,
+                registry=self._active_processes,
             )
         except OSError as error:
             seconds = time.monotonic() - started

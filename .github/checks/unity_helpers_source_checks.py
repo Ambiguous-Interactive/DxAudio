@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import contextlib
 import functools
 import importlib
 import json
@@ -9,11 +10,13 @@ import math
 import os
 import re
 import shutil
+import signal
 import subprocess
 import sys
 import tempfile
+import threading
 import xml.etree.ElementTree as ET
-from collections.abc import Mapping, Sequence
+from collections.abc import Iterator, Mapping, Sequence
 from pathlib import Path
 from time import sleep
 from typing import Any
@@ -24,9 +27,33 @@ if _SCRIPTS_DIR not in sys.path:
 _previous_dont_write_bytecode = sys.dont_write_bytecode
 sys.dont_write_bytecode = True
 try:
-    from process_tree import close_pipes, stop_process_tree
+    from process_tree import ActiveProcessRegistry, close_pipes, stop_process_tree
 finally:
     sys.dont_write_bytecode = _previous_dont_write_bytecode
+
+_ACTIVE_PROCESSES = ActiveProcessRegistry()
+
+
+@contextlib.contextmanager
+def _stop_active_on_sigterm() -> Iterator[None]:
+    """Ensure an outer gate SIGTERM stops nested session-isolated child commands (#257)."""
+    if sys.platform == "win32" or threading.current_thread() is not threading.main_thread():
+        yield
+        return
+    previous = signal.getsignal(signal.SIGTERM)
+    if previous != signal.SIG_DFL:
+        yield
+        return
+
+    def _handle_sigterm(signum: int, _frame: Any) -> None:
+        _ACTIVE_PROCESSES.cancel(grace_seconds=0.0)
+        raise SystemExit(128 + signum)
+
+    signal.signal(signal.SIGTERM, _handle_sigterm)
+    try:
+        yield
+    finally:
+        signal.signal(signal.SIGTERM, previous)
 
 UPSTREAM = "https://github.com/Ambiguous-Interactive/unity-helpers.git"
 # Each fetch from the upstream took 0.3 to 0.6 s. Three attempts of at most 30 s ride out a short outage, such as the
@@ -133,25 +160,28 @@ def fetch_once(command: list[str], objects: str) -> str | None:
     """Run one fetch attempt, and return why it failed, or None when it worked."""
     # A session of its own lets `stop` reach git's transport helper too.
     creationflags = subprocess.CREATE_NEW_PROCESS_GROUP if sys.platform == "win32" else 0
-    process = subprocess.Popen(
-        command,
-        stdin=subprocess.PIPE,
-        text=True,
-        env=environment(),
-        creationflags=creationflags,
-        start_new_session=sys.platform != "win32",
-    )
-    stopped = False
-    try:
-        process.communicate(objects, timeout=FETCH_SECONDS)
-    except subprocess.TimeoutExpired:
-        stop(process)
-        stopped = True
-        return f"stopped at its {FETCH_SECONDS:g} s limit"
-    finally:
-        if not stopped and process.poll() is None:
+    with _stop_active_on_sigterm():
+        process = subprocess.Popen(
+            command,
+            stdin=subprocess.PIPE,
+            text=True,
+            env=environment(),
+            creationflags=creationflags,
+            start_new_session=sys.platform != "win32",
+        )
+        _ACTIVE_PROCESSES.register(process)
+        stopped = False
+        try:
+            process.communicate(objects, timeout=FETCH_SECONDS)
+        except subprocess.TimeoutExpired:
             stop(process)
-    return None if process.returncode == 0 else f"failed with exit code {process.returncode}"
+            stopped = True
+            return f"stopped at its {FETCH_SECONDS:g} s limit"
+        finally:
+            _ACTIVE_PROCESSES.unregister(process)
+            if not stopped and process.poll() is None:
+                stop(process)
+        return None if process.returncode == 0 else f"failed with exit code {process.returncode}"
 
 
 def stop(process: subprocess.Popen[Any], *, grace: float | None = None) -> None:
@@ -179,37 +209,41 @@ def run_timed(
     creationflags = subprocess.CREATE_NEW_PROCESS_GROUP if sys.platform == "win32" else 0
     stdout_pipe = subprocess.PIPE if capture_output else None
     stderr_pipe = subprocess.PIPE if capture_output else None
-    process = subprocess.Popen(
-        list(command),
-        cwd=str(cwd) if cwd is not None else None,
-        env=dict(env) if env is not None else None,
-        stdin=subprocess.DEVNULL,
-        stdout=stdout_pipe,
-        stderr=stderr_pipe,
-        text=text,
-        encoding="utf-8" if text else None,
-        errors="replace" if text else None,
-        creationflags=creationflags,
-        start_new_session=sys.platform != "win32",
-    )
-    try:
-        stdout, stderr = process.communicate(timeout=timeout)
-    except subprocess.TimeoutExpired as error:
-        stop(process, grace=grace)
-        out = error.stdout
-        err = error.stderr
-        if capture_output:
-            try:
-                out, err = process.communicate(timeout=DRAIN_SECONDS)
-            except subprocess.TimeoutExpired as drain_error:
-                close_pipes(process)
-                out = drain_error.stdout or out
-                err = drain_error.stderr or err
-        raise subprocess.TimeoutExpired(command, timeout, output=out, stderr=err) from None
-    except BaseException:
-        stop(process, grace=0.0)
-        close_pipes(process)
-        raise
+    with _stop_active_on_sigterm():
+        process = subprocess.Popen(
+            list(command),
+            cwd=str(cwd) if cwd is not None else None,
+            env=dict(env) if env is not None else None,
+            stdin=subprocess.DEVNULL,
+            stdout=stdout_pipe,
+            stderr=stderr_pipe,
+            text=text,
+            encoding="utf-8" if text else None,
+            errors="replace" if text else None,
+            creationflags=creationflags,
+            start_new_session=sys.platform != "win32",
+        )
+        _ACTIVE_PROCESSES.register(process)
+        try:
+            stdout, stderr = process.communicate(timeout=timeout)
+        except subprocess.TimeoutExpired as error:
+            stop(process, grace=grace)
+            out = error.stdout
+            err = error.stderr
+            if capture_output:
+                try:
+                    out, err = process.communicate(timeout=DRAIN_SECONDS)
+                except subprocess.TimeoutExpired as drain_error:
+                    close_pipes(process)
+                    out = drain_error.stdout or out
+                    err = drain_error.stderr or err
+            raise subprocess.TimeoutExpired(command, timeout, output=out, stderr=err) from None
+        except BaseException:
+            stop(process, grace=0.0)
+            close_pipes(process)
+            raise
+        finally:
+            _ACTIVE_PROCESSES.unregister(process)
 
     if check and process.returncode != 0:
         raise subprocess.CalledProcessError(process.returncode, command, output=stdout, stderr=stderr)

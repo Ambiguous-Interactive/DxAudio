@@ -46,7 +46,7 @@ from harness_scope import (
     self_test_selection,
     working_tree_changed_files,
 )
-from process_tree import run_process_tree
+from process_tree import ActiveProcessRegistry, run_process_tree
 
 PLAN_SCHEMA_VERSION = 1
 DEFAULT_STEP_TIMEOUT_SECONDS = 300.0
@@ -466,9 +466,12 @@ class Runner:
         self._results: List[StepResult] = []
         self._print_lock = threading.Lock()
         self._results_lock = threading.Lock()
+        self._active_processes = ActiveProcessRegistry()
 
     def run(self) -> int:
         for phase_name, steps in self._phases:
+            if self._active_processes.cancelled:
+                break
             if not steps:
                 continue
             if phase_name != "quick":
@@ -476,8 +479,17 @@ class Runner:
             threads = [threading.Thread(target=self._run_step, args=(step,), name=f"fast-check-{step.name}") for step in steps]
             for thread in threads:
                 thread.start()
-            for thread in threads:
-                thread.join()
+            try:
+                for thread in threads:
+                    while thread.is_alive():
+                        thread.join(timeout=0.1)
+            except KeyboardInterrupt:
+                self._active_processes.cancel()
+                for event in self._events.values():
+                    event.set()
+                for thread in threads:
+                    thread.join(timeout=5.0)
+                raise
             # Completeness belt: every expected step must have a recorded
             # result before the verdict is computed; a thread that died
             # without recording counts as failed, never as absent success.
@@ -507,9 +519,13 @@ class Runner:
 
     def _run_step(self, step: CheckStep) -> None:
         try:
+            if self._active_processes.cancelled:
+                return
             for dependency in step.after:
                 if dependency in self._events:
                     self._events[dependency].wait()
+            if self._active_processes.cancelled:
+                return
             result: StepResult
             try:
                 result = self._execute(step)
@@ -523,6 +539,8 @@ class Runner:
                     False,
                     failure=f"the step crashed before reporting: {error!r}",
                 )
+            if self._active_processes.cancelled:
+                return
             with self._results_lock:
                 self._results.append(result)
             with self._print_lock:
@@ -555,6 +573,7 @@ class Runner:
                 cwd=self._repo_root,
                 timeout_seconds=step.timeout_seconds,
                 shell=shell,
+                registry=self._active_processes,
             )
         except OSError as error:
             return StepResult(step.name, time.monotonic() - started, None, False, failure=str(error))

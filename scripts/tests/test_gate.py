@@ -13,6 +13,7 @@ import json
 import math
 import os
 import re
+import signal
 import subprocess
 import sys
 import time
@@ -35,6 +36,9 @@ from _test_helpers import (
 TESTS_DIR = Path(__file__).resolve().parent
 REPO_ROOT = TESTS_DIR.parent.parent
 GATE_PATH = REPO_ROOT / "scripts" / "gate.py"
+if str(TESTS_DIR.parent) not in sys.path:
+    sys.path.insert(0, str(TESTS_DIR.parent))
+import process_tree  # noqa: E402
 
 
 def invoke_gate(python: str, arguments: Sequence[str]) -> Tuple[str, int]:
@@ -358,16 +362,11 @@ def case_a_step_never_waits_on_the_gates_stdin(python: str) -> None:
         remove_temp_root(temp_root)
 
 
-def _assert_posix_process_dead(pid: int, label: str) -> None:
-    if os.name == "nt":
-        return
-    try:
-        os.kill(pid, 0)
-    except ProcessLookupError:
-        return
-    except PermissionError:
-        return
-    assert_true(False, f"{label} (pid {pid}) stayed alive after the step timed out")
+def _assert_process_terminated(pid: int, label: str) -> None:
+    assert_true(
+        process_tree.wait_for_process_exit(pid, timeout_seconds=2.0),
+        f"{label} (pid {pid}) stayed alive after the step ended",
+    )
 
 
 # A hung grandchild holding stdout open must not keep the gate waiting past the
@@ -454,7 +453,7 @@ def case_a_step_stops_a_hung_grandchild_at_its_time_limit(python: str) -> None:
             f"the report failure must name the step and limit, got: {step['failure']}",
         )
         assert_true(pid_path.is_file(), "the grandchild fixture must have started before the timeout")
-        _assert_posix_process_dead(int(pid_path.read_text(encoding="utf-8").strip()), "hung grandchild")
+        _assert_process_terminated(int(pid_path.read_text(encoding="utf-8").strip()), "hung grandchild")
     finally:
         remove_temp_root(temp_root)
 
@@ -527,8 +526,93 @@ def case_a_step_stops_an_orphaned_or_sigterm_ignoring_grandchild(python: str) ->
             f"the orphan grandchild output must be preserved, got: {output}",
         )
         assert_true(pid_path.is_file(), "the orphan grandchild must have started before the timeout")
-        _assert_posix_process_dead(int(pid_path.read_text(encoding="utf-8").strip()), "orphaned grandchild")
+        _assert_process_terminated(int(pid_path.read_text(encoding="utf-8").strip()), "orphaned grandchild")
     finally:
+        remove_temp_root(temp_root)
+
+
+# Ctrl+C (SIGINT) on the gate must stop active session-isolated step trees and
+# keep queued steps in the same lane from starting (#257).
+def case_ctrl_c_stops_active_steps_and_prevents_later_steps(python: str) -> None:
+    if os.name == "nt":
+        return
+    scripts_source = TESTS_DIR.parent
+    temp_root = new_temp_root(prefix="gate-sigint-")
+    pid_path = temp_root / "grandchild.pid"
+    second_marker = temp_root / "second-ran.txt"
+    grandchild_path = temp_root / "grandchild.py"
+    child_path = temp_root / "child.py"
+    driver_path = temp_root / "sigint-driver.py"
+    write_fixture_file(
+        temp_root,
+        "grandchild.py",
+        "\n".join(
+            [
+                "import os, pathlib, sys, time",
+                "pathlib.Path(sys.argv[1]).write_text(str(os.getpid()), encoding='utf-8')",
+                "time.sleep(60)",
+            ]
+        )
+        + "\n",
+    )
+    write_fixture_file(
+        temp_root,
+        "child.py",
+        "\n".join(
+            [
+                "import subprocess, sys",
+                "subprocess.run([sys.executable, sys.argv[1], sys.argv[2]], check=False)",
+            ]
+        )
+        + "\n",
+    )
+    second_code = f"import pathlib; pathlib.Path({str(second_marker)!r}).write_text('ran', encoding='utf-8')"
+    driver = "\n".join(
+        [
+            "import sys",
+            f"sys.path.insert(0, {str(scripts_source)!r})",
+            "import gate",
+            f"first = gate.Step('fixture.first', 'long step', (sys.executable, {str(child_path)!r}, {str(grandchild_path)!r}, {str(pid_path)!r}), timeout_seconds=60.0)",
+            f"second = gate.Step('fixture.second', 'queued step', (sys.executable, '-c', {second_code!r}), ('fixture.first',), timeout_seconds=10.0)",
+            "try:",
+            "    gate.Gate((('fixture', (first, second)),), None).run()",
+            "except KeyboardInterrupt:",
+            "    sys.exit(130)",
+        ]
+    )
+    write_fixture_file(temp_root, "sigint-driver.py", driver + "\n")
+    process = subprocess.Popen(
+        [python, str(driver_path)],
+        stdin=subprocess.DEVNULL,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.STDOUT,
+        text=True,
+        encoding="utf-8",
+        errors="replace",
+    )
+    try:
+        deadline = time.monotonic() + 10.0
+        while not pid_path.is_file() or not pid_path.read_text(encoding="utf-8").strip():
+            if process.poll() is not None:
+                output = process.stdout.read() if process.stdout else ""
+                assert_true(False, f"the Ctrl+C driver exited early ({process.returncode}): {output}")
+            assert_true(time.monotonic() < deadline, "the Ctrl+C fixture grandchild never started")
+            time.sleep(0.05)
+        grandchild_pid = int(pid_path.read_text(encoding="utf-8").strip())
+        started = time.monotonic()
+        process.send_signal(signal.SIGINT)
+        output, _ = process.communicate(timeout=10.0)
+        elapsed = time.monotonic() - started
+        assert_exit_code(130, f"Ctrl+C must abort the gate with KeyboardInterrupt: {output}", process.returncode)
+        assert_true(elapsed < 5.0, f"Ctrl+C took too long to stop the active step ({elapsed:.2f}s): {output}")
+        _assert_process_terminated(grandchild_pid, "interrupted grandchild")
+        assert_true(not second_marker.exists(), "a queued step in the same lane must not start after Ctrl+C")
+    finally:
+        if process.poll() is None:
+            process.kill()
+            process.wait()
+        if process.stdout:
+            process.stdout.close()
         remove_temp_root(temp_root)
 
 
@@ -1054,6 +1138,7 @@ def main() -> int:
         ("Step_NeverWaitsOnTheGatesStdin", lambda: case_a_step_never_waits_on_the_gates_stdin(python)),
         ("Step_StopsHungGrandchildAtItsTimeLimit", lambda: case_a_step_stops_a_hung_grandchild_at_its_time_limit(python)),
         ("Step_StopsOrphanedOrSigtermIgnoringGrandchild", lambda: case_a_step_stops_an_orphaned_or_sigterm_ignoring_grandchild(python)),
+        ("Step_CtrlCStopsActiveStepsAndPreventsLaterSteps", lambda: case_ctrl_c_stops_active_steps_and_prevents_later_steps(python)),
         ("ScopedLaneTable_RewritesTheLintSteps", lambda: case_scoped_lane_table_rewrites_the_lint_steps(python)),
         ("ScopedLaneTable_DropsTheCSharpLaneWhenNoCSharpChanged", lambda: case_scoped_lane_table_drops_the_csharp_lane_when_no_csharp_changed(python)),
         ("ScopedLaneTable_DropsTheUnaffectedStepsAndRemapsDependencies", lambda: case_scoped_lane_table_drops_the_unaffected_steps_and_remaps_dependencies(python)),

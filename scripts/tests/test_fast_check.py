@@ -34,6 +34,9 @@ from _test_helpers import (
 TESTS_DIR = Path(__file__).resolve().parent
 REPO_ROOT = TESTS_DIR.parent.parent
 FAST_CHECK_PATH = REPO_ROOT / "scripts" / "fast_check.py"
+if str(TESTS_DIR.parent) not in sys.path:
+    sys.path.insert(0, str(TESTS_DIR.parent))
+import process_tree  # noqa: E402
 
 
 def new_plan_repo() -> Path:
@@ -393,14 +396,11 @@ def case_step_stops_a_hung_grandchild_at_its_time_limit(python: str) -> None:
             f"the partial output from the hung grandchild must be kept, got: {output}",
         )
         assert_true(pid_path.is_file(), "the grandchild fixture must have started before the timeout")
-        if os.name != "nt":
-            grandchild_pid = int(pid_path.read_text(encoding="utf-8").strip())
-            try:
-                os.kill(grandchild_pid, 0)
-            except (ProcessLookupError, PermissionError):
-                pass
-            else:
-                assert_true(False, f"hung grandchild (pid {grandchild_pid}) stayed alive after timeout")
+        grandchild_pid = int(pid_path.read_text(encoding="utf-8").strip())
+        assert_true(
+            process_tree.wait_for_process_exit(grandchild_pid, timeout_seconds=2.0),
+            f"hung grandchild (pid {grandchild_pid}) stayed alive after timeout",
+        )
     finally:
         remove_temp_root(temp_root)
 
