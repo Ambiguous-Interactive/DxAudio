@@ -424,10 +424,11 @@ def check(path: Path) -> tuple[list[str], int]:
     ]
     failures.extend(
         f"{display}:{line}: volatile 64-bit field is not atomic on a 32-bit player; "
+        "remove volatile and use a 32-bit seqlock on player paths, or "
         + (
-            "use a long field with Interlocked.Read or Interlocked.Exchange."
+            "a long field with Interlocked.Read or Interlocked.Exchange under #if UNITY_EDITOR."
             if field_type == "ulong"
-            else "remove volatile and use Interlocked.Read and Interlocked.Exchange."
+            else "Interlocked.Read and Interlocked.Exchange under #if UNITY_EDITOR."
         )
         for line, field_type in volatile_lines
     )
@@ -454,7 +455,7 @@ def check(path: Path) -> tuple[list[str], int]:
         line = masked.count("\n", 0, match.start()) + 1
         failures.append(
             f"{display}:{line}: {call} on 64-bit '{expression}' is not atomic "
-            f"on a 32-bit player; use {replacement}."
+            f"on a 32-bit player; use a 32-bit seqlock on player paths, or {replacement} under #if UNITY_EDITOR."
         )
     return failures, declarations
 

@@ -448,6 +448,10 @@ def case_fails_on_each_64_bit_form_with_locations() -> None:
             "Interlocked.Read" in output and "Interlocked.Exchange" in output,
             f"must name the replacement: {output}",
         )
+        assert_true(
+            "32-bit seqlock on player paths" in output and "#if UNITY_EDITOR" in output,
+            f"per-finding advice must separate player seqlocks from editor-only Interlocked: {output}",
+        )
     finally:
         remove_temp_root(root)
 
