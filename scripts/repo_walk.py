@@ -41,6 +41,7 @@ _STRIPPED_GIT_ENV_VARS: frozenset[str] = frozenset(
         "GIT_LITERAL_PATHSPECS",
         "GIT_NOGLOB_PATHSPECS",
         "GIT_GLOB_PATHSPECS",
+        "GIT_ICASE_PATHSPECS",
     )
 )
 
@@ -310,6 +311,11 @@ class SkipMatcher:
         parts = () if relative_from_start == Path() else relative_from_start.parts
         if GIT_METADATA_DIR in parts:
             return True
+        ancestor = self.walk_start
+        for part in parts[:-1]:
+            ancestor = ancestor / part
+            if ancestor.is_symlink():
+                return True
         checked_dir_parts = parts if is_directory else parts[:-1]
         if any(
             (self.skip_tilde_directories and part.endswith("~"))

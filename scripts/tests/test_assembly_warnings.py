@@ -10,6 +10,7 @@ suppression, a ``Tests/`` fixture, and a pristine package.
 
 from __future__ import annotations
 
+import os
 import subprocess
 import sys
 from pathlib import Path
@@ -94,8 +95,10 @@ class LintSandbox:
         self.output = (completed.stdout or "") + (completed.stderr or "")
 
     def git(self, *arguments: str) -> None:
+        env = {key: value for key, value in os.environ.items() if not key.startswith("GIT_")}
         completed = subprocess.run(
             ["git", "-C", str(self.root), *arguments],
+            env=env,
             capture_output=True,
             text=True,
             encoding="utf-8",

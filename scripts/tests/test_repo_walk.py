@@ -39,8 +39,10 @@ def _run_git(repo: Path, arguments: Sequence[str]) -> None:
     git = shutil.which("git")
     assert_true(git is not None, "git executable must be on PATH")
     assert git is not None
+    env = {key: value for key, value in os.environ.items() if not key.startswith("GIT_")}
     completed = subprocess.run(
         [git, "-C", str(repo), *arguments],
+        env=env,
         capture_output=True,
         text=True,
         check=False,
@@ -353,9 +355,11 @@ def case_is_skipped_path_handles_directories_and_symlinks() -> None:
 
         ignored_link = root / ".claude/link.cs"
         external_link = root / "Runtime/external.cs"
+        external_dir_link = root / "Runtime/ext_dir"
         try:
             ignored_link.symlink_to(root / "Runtime/Audio.cs")
             external_link.symlink_to(outside / "External.cs")
+            external_dir_link.symlink_to(outside, target_is_directory=True)
         except OSError:
             return
 
@@ -366,6 +370,10 @@ def case_is_skipped_path_handles_directories_and_symlinks() -> None:
         assert_true(
             not is_skipped_path(root, external_link),
             "symlink in a non-ignored directory pointing outside must match os.walk",
+        )
+        assert_true(
+            is_skipped_path(root, external_dir_link / "External.cs"),
+            "descendant of a directory symlink below walk_start must be skipped to match os.walk",
         )
     finally:
         remove_temp_root(root)
@@ -385,6 +393,7 @@ def case_git_env_overrides_do_not_break_ignore_queries() -> None:
         env = dict(os.environ)
         env["GIT_DIR"] = str(root / "missing-git-dir")
         env["GIT_LITERAL_PATHSPECS"] = "1"
+        env["GIT_ICASE_PATHSPECS"] = "1"
         probe = (
             "import sys; from pathlib import Path; "
             f"sys.path.insert(0, {str(SCRIPTS_DIR)!r}); "
