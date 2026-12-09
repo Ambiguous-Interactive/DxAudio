@@ -40,6 +40,12 @@ namespace WallstopStudios.DxAudio.Tooling
                     continue;
                 }
 
+                if (node is ForEachStatementSyntax forEach)
+                {
+                    CheckForEach(forEach, model, findings);
+                    continue;
+                }
+
                 if (
                     node is ExpressionSyntax
                     && model.GetOperation(node) is IMethodReferenceOperation reference
@@ -52,6 +58,45 @@ namespace WallstopStudios.DxAudio.Tooling
                             + "without a NaN and range guard. Use a bounded AudioMath helper instead (#191)."
                     );
                 }
+            }
+        }
+
+        private static void CheckForEach(ForEachStatementSyntax forEach, SemanticModel model, ISet<string> findings)
+        {
+            ForEachStatementInfo info = model.GetForEachStatementInfo(forEach);
+            ITypeSymbol targetType = model.GetTypeInfo(forEach.Type).Type;
+            ITypeSymbol elementType = info.ElementType;
+            if (!TryGetTargetRange(targetType, out _))
+            {
+                if (UnwrapNullable(targetType) is { TypeKind: TypeKind.Error } unresolvedTarget && IsFloatingPoint(elementType))
+                {
+                    string targetDetail = unresolvedTarget.Name is not "" ? $"unresolved type '{unresolvedTarget.ToDisplayString()}'" : "an unresolved type";
+                    findings.Add(
+                        $"{SourceChecks.Location(forEach)}: [float-to-int] 'foreach' converts {elementType.ToDisplayString(SymbolDisplayFormat.MinimallyQualifiedFormat)} elements to {targetDetail}, "
+                            + "so the check cannot prove it is not an unguarded float-to-integer conversion (#191)."
+                    );
+                }
+
+                return;
+            }
+
+            if (IsFloatingPoint(elementType))
+            {
+                findings.Add(
+                    $"{SourceChecks.Location(forEach)}: [float-to-int] 'foreach' converts {elementType.ToDisplayString(SymbolDisplayFormat.MinimallyQualifiedFormat)} elements "
+                        + $"to {targetType.ToDisplayString(SymbolDisplayFormat.MinimallyQualifiedFormat)} without a NaN and range guard. "
+                        + "Iterate with the floating-point element type and convert through a bounded AudioMath helper (#191)."
+                );
+                return;
+            }
+
+            if (UnwrapNullable(elementType) is { TypeKind: TypeKind.Error } unresolvedElement)
+            {
+                string elementDetail = unresolvedElement.Name is not "" ? $"unresolved element type '{unresolvedElement.ToDisplayString()}'" : "an unresolved element type";
+                findings.Add(
+                    $"{SourceChecks.Location(forEach)}: [float-to-int] 'foreach' converts {elementDetail} to {targetType.ToDisplayString(SymbolDisplayFormat.MinimallyQualifiedFormat)}, "
+                        + "so the check cannot prove it is not an unguarded float-to-integer conversion (#191)."
+                );
             }
         }
 
@@ -194,7 +239,7 @@ namespace WallstopStudios.DxAudio.Tooling
             }
 
             ISymbol targetSymbol = TrackedSymbol(inner, model);
-            if (targetSymbol == null || IsAliasedOrCapturedMutably(conversionNode, targetSymbol, model))
+            if (targetSymbol == null || !IsSafeToTrack(conversionNode, targetSymbol, model))
             {
                 return false;
             }
@@ -230,33 +275,51 @@ namespace WallstopStudios.DxAudio.Tooling
                 && ValueFits(fallbackHigh, range, rounding);
         }
 
-        private static bool IsAliasedOrCapturedMutably(SyntaxNode conversionNode, ISymbol targetSymbol, SemanticModel model)
+        private static bool IsSafeToTrack(SyntaxNode conversionNode, ISymbol targetSymbol, SemanticModel model)
         {
-            if (targetSymbol is IFieldSymbol)
+            if (targetSymbol is IFieldSymbol field)
             {
-                return false;
+                if (conversionNode.Ancestors().Any(ancestor => ancestor is ConstructorDeclarationSyntax))
+                {
+                    return false;
+                }
+
+                return field.IsStatic || field.ContainingType.TypeKind != TypeKind.Struct || field.ContainingType.IsReadOnly;
             }
 
             SyntaxNode scope = conversionNode.Ancestors().FirstOrDefault(ancestor => ancestor is MemberDeclarationSyntax);
             if (scope == null)
             {
-                return false;
+                return true;
             }
 
             foreach (SyntaxNode node in scope.DescendantNodes())
             {
                 if (node is RefExpressionSyntax refExpression && SameSymbol(refExpression.Expression, targetSymbol, model))
                 {
-                    return true;
+                    return false;
                 }
 
-                if (node is AnonymousFunctionExpressionSyntax or LocalFunctionStatementSyntax && !node.Span.Contains(conversionNode.Span) && MayModify(node, targetSymbol, model))
+                if (
+                    node is ArgumentSyntax argument
+                    && (argument.RefKindKeyword.IsKind(SyntaxKind.RefKeyword) || argument.RefKindKeyword.IsKind(SyntaxKind.OutKeyword))
+                    && SameSymbol(argument.Expression, targetSymbol, model)
+                )
                 {
-                    return true;
+                    return false;
+                }
+
+                if (
+                    node is AnonymousFunctionExpressionSyntax or LocalFunctionStatementSyntax
+                    && !targetSymbol.DeclaringSyntaxReferences.Any(reference => node.Span.Contains(reference.Span))
+                    && MayModify(node, targetSymbol, model)
+                )
+                {
+                    return false;
                 }
             }
 
-            return false;
+            return true;
         }
 
         private static GuardFacts CollectGuardFacts(SyntaxNode conversionNode, ISymbol targetSymbol, SemanticModel model)
@@ -310,8 +373,6 @@ namespace WallstopStudios.DxAudio.Tooling
 
                         ExtractFacts(conditional.Condition, false, targetSymbol, model, facts);
                         break;
-                    case ExpressionSyntax when MayModifySiblingBefore(parent, current, targetSymbol, model):
-                        return facts;
                     case IfStatementSyntax ifStatement when ifStatement.Statement == current:
                         if (MayModify(ifStatement.Condition, targetSymbol, model))
                         {
@@ -319,6 +380,8 @@ namespace WallstopStudios.DxAudio.Tooling
                         }
 
                         ExtractFacts(ifStatement.Condition, true, targetSymbol, model, facts);
+                        break;
+                    case IfStatementSyntax ifStatement when ifStatement.Else == current:
                         break;
                     case ElseClauseSyntax elseClause when elseClause.Statement == current && elseClause.Parent is IfStatementSyntax parentIf:
                         if (MayModify(parentIf.Condition, targetSymbol, model))
@@ -328,12 +391,19 @@ namespace WallstopStudios.DxAudio.Tooling
 
                         ExtractFacts(parentIf.Condition, false, targetSymbol, model, facts);
                         break;
-                    case CatchClauseSyntax when parent.Parent is TryStatementSyntax tryForCatch && MayModify(tryForCatch.Block, targetSymbol, model):
-                        return facts;
+                    case CatchClauseSyntax catchClause when parent.Parent is TryStatementSyntax tryForCatch:
+                        if (MayModifyBeforeCatch(tryForCatch, catchClause, targetSymbol, model))
+                        {
+                            return facts;
+                        }
+
+                        break;
                     case FinallyClauseSyntax
                         when parent.Parent is TryStatementSyntax tryForFinally
                             && (MayModify(tryForFinally.Block, targetSymbol, model) || tryForFinally.Catches.Any(clause => MayModify(clause, targetSymbol, model))):
                         return facts;
+                    case TryStatementSyntax:
+                        break;
                     case SwitchSectionSyntax section when current is StatementSyntax sectionStatement:
                         if (CollectPrecedingStatementFacts(section.Statements, sectionStatement, targetSymbol, model, facts))
                         {
@@ -345,6 +415,13 @@ namespace WallstopStudios.DxAudio.Tooling
                         return facts;
                     case BlockSyntax block when current is StatementSyntax statement:
                         if (CollectPrecedingStatementFacts(block.Statements, statement, targetSymbol, model, facts))
+                        {
+                            return facts;
+                        }
+
+                        break;
+                    default:
+                        if (MayModifySiblingBefore(parent, current, targetSymbol, model))
                         {
                             return facts;
                         }
@@ -392,6 +469,29 @@ namespace WallstopStudios.DxAudio.Tooling
         private static bool HasLabel(SyntaxNode node)
         {
             return node.DescendantNodesAndSelf().OfType<LabeledStatementSyntax>().Any();
+        }
+
+        private static bool MayModifyBeforeCatch(TryStatementSyntax tryStatement, CatchClauseSyntax catchClause, ISymbol targetSymbol, SemanticModel model)
+        {
+            if (MayModify(tryStatement.Block, targetSymbol, model))
+            {
+                return true;
+            }
+
+            foreach (CatchClauseSyntax clause in tryStatement.Catches)
+            {
+                if (clause.Filter != null && MayModify(clause.Filter, targetSymbol, model))
+                {
+                    return true;
+                }
+
+                if (clause == catchClause)
+                {
+                    break;
+                }
+            }
+
+            return false;
         }
 
         private static bool MayModifySiblingBefore(SyntaxNode parent, SyntaxNode current, ISymbol targetSymbol, SemanticModel model)
@@ -820,7 +920,7 @@ namespace WallstopStudios.DxAudio.Tooling
             }
 
             ISymbol symbol = model.GetSymbolInfo(unwrapped).Symbol;
-            return symbol is ILocalSymbol or IParameterSymbol or IFieldSymbol { IsReadOnly: true } ? symbol : null;
+            return symbol is ILocalSymbol { IsRef: false } or IParameterSymbol { RefKind: RefKind.None } or IFieldSymbol { IsReadOnly: true } ? symbol : null;
         }
 
         private static bool SameSymbol(ExpressionSyntax expression, ISymbol targetSymbol, SemanticModel model)

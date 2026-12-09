@@ -13,6 +13,26 @@ namespace WallstopStudios.DxAudio.Controls
         private readonly double _readonlyNumber = 12d;
         private double _mutableNumber;
 
+        private static ref double Identity(ref double value)
+        {
+            return ref value;
+        }
+
+        private static int Pair(double unused, int value)
+        {
+            return value + (int)ConstantInRange;
+        }
+
+        private static int Single(double unused)
+        {
+            return 0;
+        }
+
+        private static IDisposable Acquire(double unused)
+        {
+            return null;
+        }
+
         internal int UnguardedForms(float sample, double wide)
         {
             int a = (int)sample; // flagged: float-to-int
@@ -273,6 +293,107 @@ namespace WallstopStudios.DxAudio.Controls
                 + (unresolvedEnum == null ? 0 : 1);
         }
 
+        internal int ReviewRound2Counterexamples(double wide, bool flag, float[] samples, ref double refParamA, ref double refParamB)
+        {
+            int sum = 0;
+
+            // Round 2 Finding 1: non-ExpressionSyntax sibling containers (ArgumentList, VariableDeclaration, SwitchExpressionArm).
+            if (0d <= wide && wide <= 100d)
+            {
+                sum += Pair(wide = double.NaN, (int)wide); // flagged: float-to-int
+            }
+
+            if (0d <= wide && wide <= 100d)
+            {
+                int first = Single(wide = double.NaN),
+                    second = (int)wide; // flagged: float-to-int
+                sum += first + second;
+            }
+
+            if (0d <= wide && wide <= 100d)
+            {
+                sum += flag switch
+                {
+                    _ when double.IsNaN(wide = double.NaN) => (int)wide, // flagged: float-to-int
+                    _ => 0,
+                };
+            }
+
+            // Round 2 Finding 2: using header and catch when filter mutations.
+            if (0d <= wide && wide <= 100d)
+            {
+                using (IDisposable scope = Acquire(wide = double.NaN))
+                {
+                    sum += (int)wide; // flagged: float-to-int
+                }
+            }
+
+            if (0d <= wide && wide <= 100d)
+            {
+                try
+                {
+                    Mutate();
+                }
+                catch (InvalidOperationException) when (double.IsNaN(wide = double.NaN) && false)
+                {
+                    sum += 1;
+                }
+                catch (Exception)
+                {
+                    sum += (int)wide; // flagged: float-to-int
+                }
+            }
+
+            // Round 2 Finding 3: ref parameter, ref local, ref-arg escape, and recursive local function.
+            if (0d <= refParamA && refParamA <= 100d)
+            {
+                refParamB = double.NaN;
+                sum += (int)refParamA; // flagged: float-to-int
+            }
+
+            double localForRef = wide;
+            ref double refAlias = ref localForRef;
+            if (0d <= refAlias && refAlias <= 100d)
+            {
+                localForRef = double.NaN;
+                sum += (int)refAlias; // flagged: float-to-int
+            }
+
+            double escaped = wide;
+            ref double escapedAlias = ref Identity(ref escaped);
+            if (0d <= escaped && escaped <= 100d)
+            {
+                escapedAlias = double.NaN;
+                sum += (int)escaped; // flagged: float-to-int
+            }
+
+            double outerCaptured = wide;
+            void Recurse(bool clobber)
+            {
+                if (clobber)
+                {
+                    outerCaptured = double.NaN;
+                    return;
+                }
+
+                if (0d <= outerCaptured && outerCaptured <= 100d)
+                {
+                    Recurse(true);
+                    sum += (int)outerCaptured; // flagged: float-to-int
+                }
+            }
+
+            Recurse(false);
+
+            // Round 2 Finding 4: foreach explicit float-to-int element conversion.
+            foreach (int value in samples) // flagged: float-to-int
+            {
+                sum += value;
+            }
+
+            return sum;
+        }
+
         internal int AllowedForms(float value, double wide, int minimum, int maximum)
         {
             int fromConst = (int)ConstantInRange;
@@ -350,6 +471,32 @@ namespace WallstopStudios.DxAudio.Controls
         private void Mutate()
         {
             _mutableNumber = double.NaN;
+        }
+
+        private struct MutableStructWithReadonlyField
+        {
+            private readonly double _value;
+
+            internal MutableStructWithReadonlyField(double value)
+            {
+                _value = value;
+                if (0d <= _value && _value <= 100d)
+                {
+                    _value = double.NaN;
+                    _ = (int)_value; // flagged: float-to-int
+                }
+            }
+
+            internal int ReadAfterReplace()
+            {
+                if (0d <= _value && _value <= 100d)
+                {
+                    this = new MutableStructWithReadonlyField(double.NaN);
+                    return (int)_value; // flagged: float-to-int
+                }
+
+                return 0;
+            }
         }
     }
 }
