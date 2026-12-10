@@ -62,7 +62,7 @@ follow_imports = "silent"
 [tool.pyright]
 pythonVersion = "3.11"
 typeCheckingMode = "strict"
-extraPaths = ["../../.github/scripts", "..", "../unity", "../tests"]
+extraPaths = ["../../.github/scripts", "../../.net-tests", "..", "../unity", "../tests"]
 # List every new Python source here. Keep the legacy inventory explicit while migrating it.
 include = [
     "../../.github/scripts/auto_release.py",
@@ -76,6 +76,7 @@ include = [
     "../../.github/scripts/test_workflows.py",
     "../../.net-tests/prepare_analyzers.py",
     "../../.net-tests/run_checks.py",
+    "../../.net-tests/run_cross_platform_tiers.py",
     "../../.net-tests/DspInstructions/check_dsp_instructions.py",
     "check.py",
     "../../.devcontainer/antigravity_cli.py",
@@ -93,6 +94,7 @@ include = [
     "../unity/unity_validation.py",
     "../unity/webgl_drive.py",
     "../tests/test_unity_validation.py",
+    "../tests/test_cross_platform_tiers.py",
 ]
 
 [tool.unity-helpers-python]
