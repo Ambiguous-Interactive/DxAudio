@@ -29,9 +29,26 @@ REQUIRED_TESTS: tuple[str, ...] = (
     TIER_TWO_REPORT_CASE,
     "TierTwoEvaluatorRejectsChangesAboveBoundAndNamesNonBitExactWithinBound",
 )
-RID_OS_PREFIX: dict[str, str] = {
-    "windows": "win-",
-    "macos": "osx-",
+RID_OS_PREFIX: dict[str, tuple[str, ...]] = {
+    "linux": (
+        "linux-",
+        "ubuntu",
+        "debian",
+        "alpine",
+        "fedora",
+        "rhel",
+        "centos",
+        "opensuse",
+        "sles",
+        "arch",
+        "rocky",
+        "almalinux",
+        "ol.",
+        "azurelinux",
+        "mariner",
+    ),
+    "windows": ("win-",),
+    "macos": ("osx-",),
 }
 
 
@@ -150,15 +167,11 @@ def verify_host_platform(
             raise TierValidationError(
                 f"Expected OS {expected_os}, got python={actual_py_os} dotnet={actual_dotnet_os}."
             )
-        if expected_os == "linux":
-            if rid_lower.startswith(("win", "osx")):
-                raise TierValidationError(f"Expected a Linux RID, got {info.rid!r}.")
-        else:
-            expected_prefix = RID_OS_PREFIX[expected_os]
-            if not rid_lower.startswith(expected_prefix):
-                raise TierValidationError(
-                    f"Expected RID starting with {expected_prefix!r}, got {info.rid!r}."
-                )
+        expected_prefixes = RID_OS_PREFIX[expected_os]
+        if not rid_lower.startswith(expected_prefixes):
+            raise TierValidationError(
+                f"Expected RID starting with one of {expected_prefixes!r}, got {info.rid!r}."
+            )
 
     if expect_arch is not None:
         expected_arch = normalize_arch(expect_arch)

@@ -301,6 +301,15 @@ class CrossPlatformTierRunnerTests(unittest.TestCase):
             ),
             "RID",
         )
+        _expect_tier_error(
+            lambda: tiers.verify_host_platform(
+                info=tiers.parse_dotnet_info(_dotnet_info_sample("Linux", "android-x64", "x64")),
+                python_os="Linux",
+                expect_os="linux",
+                expect_arch="x64",
+            ),
+            "RID",
+        )
 
     def test_trx_validation_passes_clean_fqn_and_non_bit_exact_within_bound(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
