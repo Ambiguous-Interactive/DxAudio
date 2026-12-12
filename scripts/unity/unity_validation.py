@@ -297,6 +297,9 @@ def safe_report(text: str) -> str:
 
 def write_redacted_tail(path: Path, max_lines: int = 40) -> None:
     """Print a redacted tail, sanitizing before choosing the visible lines."""
+    # Concurrent workers leave this to the controller, which can also redact activation secrets.
+    if os.environ.get("DXAUDIO_CONCURRENT_WORKER") == "1":
+        return
     if not path or not path.is_file():
         print("  | (no log file)", flush=True)
         return
@@ -400,7 +403,7 @@ def _duration(node: ET.Element, label: str) -> float | None:
     return seconds
 
 
-def write_nunit_timings(root: ET.Element) -> None:
+def write_nunit_timings(root: ET.Element, run_label: str = "") -> None:
     """Print the slowest fixtures and cases, scoped measurements, and a summary."""
     if root.tag != "test-run":
         raise ValidationFailure("Unity timing report requires an NUnit test-run.")
@@ -456,8 +459,9 @@ def write_nunit_timings(root: ET.Element) -> None:
     summary_path = os.environ.get("GITHUB_STEP_SUMMARY", "")
     if summary_path:
         safe_html = html.escape("\n".join(lines))
+        suffix = f" ({html.escape(safe_report(run_label))})" if run_label else ""
         with Path(summary_path).open("a", encoding="utf-8", newline="") as summary:
-            summary.write(f"\n### Unity EditMode timings\n\n<pre>{safe_html}</pre>\n")
+            summary.write(f"\n### Unity EditMode timings{suffix}\n\n<pre>{safe_html}</pre>\n")
 
 
 def write_environment_warnings(path: Path) -> None:
@@ -868,7 +872,7 @@ def _validate_results(
         raise ValidationFailure("Unity did not compile the documentation examples.")
     print("Unity compiled the documentation examples.", flush=True)
     print(f"EditMode passed {passed} tests on {run_label}.", flush=True)
-    write_nunit_timings(root)
+    write_nunit_timings(root, run_label)
 
 
 def _run_smoke(
@@ -1828,7 +1832,12 @@ def _stop(worker: Worker) -> bool:
     # On Windows this stops the whole tree, the editor included.
     _kill_tree(process)
     if _ended(process):
-        return True
+        # On POSIX, finding the editor's separate session was best effort.
+        if sys.platform != "win32":
+            print(
+                f"::error::Forced the {worker.label} run to stop. Editor exit unknown.", flush=True
+            )
+        return sys.platform == "win32"
     print(f"::error::Could not stop the {worker.label} run and its editor.", flush=True)
     return False
 
@@ -1864,6 +1873,7 @@ def concurrent(options: argparse.Namespace) -> int:
         **{name: value for name, value in os.environ.items() if name not in CREDENTIALS},
         "UNITY_VERSION": options.unity_version,
         "UNITY_EDITOR_PATH": options.unity_editor_path,
+        "DXAUDIO_CONCURRENT_WORKER": "1",
         "PYTHONIOENCODING": "utf-8",
     }
     # A cancelled step must not leave an editor running, the activation's included: the runs
@@ -1954,6 +1964,7 @@ def tail(options: argparse.Namespace) -> int:
     log_path = Path(options.log_path) if options.log_path else Path()
     results_path = Path(options.results_path) if options.results_path else Path()
     runner_temp = os.environ.get("RUNNER_TEMP", "")
+    run_label = ""
     if runner_temp and options.unity_version:
         run_label = run_name(options.unity_version, options.label)
         base = Path(runner_temp) / f"dxaudio-results-{run_label}"
@@ -1971,7 +1982,7 @@ def tail(options: argparse.Namespace) -> int:
         root = parse_nunit_result(results_path)
         failed = write_failed_cases(root)
         print(f"  {failed} failed case(s).", flush=True)
-        write_nunit_timings(root)
+        write_nunit_timings(root, run_label)
     except (ValidationFailure, ET.ParseError) as error:
         print(f"  | {safe_report(f'Could not read result: {error}')}", flush=True)
     return 0

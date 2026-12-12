@@ -1,5 +1,6 @@
 """Negative controls for the disposable Unity CI runner."""
 
+import io
 import json
 import os
 from pathlib import Path
@@ -11,6 +12,7 @@ import sys
 import tempfile
 import time
 import unittest
+from unittest import mock
 
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -223,6 +225,8 @@ if "-runTests" in args:
     if control == "external-entity":
         xml = '<!DOCTYPE test-run [<!ENTITY control SYSTEM "file:///missing.xml">]>' + xml
     Path(value("-testResults")).write_text(xml, encoding="utf-8")
+    if control == "integration-exit" and os.environ.get("DXMESSAGING_VERSION"):
+        raise SystemExit(2)
     if control == "broken-analyzer":
         with log.open("a", encoding="utf-8") as stream:
             stream.write("warning CS8032: invalid analyzer\n")
@@ -683,7 +687,15 @@ class UnityRunnerTests(unittest.TestCase):
 
     def test_concurrent_runs_activate_once_and_overlap(self):
         # Each fake run waits for the other, so this passes only when both run at the same time.
-        status, log, calls, _ = self.run_concurrent(control="rendezvous")
+        summary = self.root / "step-summary"
+        status, log, calls, _ = self.run_concurrent(
+            "--unity-version", VERSION, "--unity-editor-path", str(self.editor), control="rendezvous",
+            extra={
+                "UNITY_VERSION": "6000.0.1f1",
+                "UNITY_EDITOR_PATH": str(self.root / "missing"),
+                "GITHUB_STEP_SUMMARY": str(summary),
+            },
+        )
         self.assertEqual(0, status, log)
         self.assertEqual([{"project": "", "serial": True, "credentials": True}], [
             {key: call[key] for key in ("project", "serial", "credentials")} for call in calls if not call["project"]
@@ -701,6 +713,11 @@ class UnityRunnerTests(unittest.TestCase):
         self.assertIn("::group::no-integration run output", log)
         self.assertIn("::group::integration run output", log)
         self.assertIn("Unity compiled the documentation examples.", log)
+        headings = [line for line in summary.read_text(encoding="utf-8").splitlines() if line.startswith("### ")]
+        self.assertCountEqual(
+            [f"### Unity EditMode timings ({VERSION}-{label})" for label in ("integration", "no-integration")],
+            headings,
+        )
         self.assertNotIn("dummy password", log)
         self.assertNotIn("dummy-serial", log)
 
@@ -711,6 +728,7 @@ class UnityRunnerTests(unittest.TestCase):
         self.assertEqual(0, status, log)
         self.assertEqual(1, sum(1 for call in calls if not call["project"]), log)
         self.assertIn((f"dxaudio-unity-{VERSION}-webgl", False), [(call["project"], call["serial"]) for call in calls])
+        self.assertEqual([False, False, False], [call["credentials"] for call in calls if call["project"]])
         self.assertTrue((self.root / f"dxaudio-results-{VERSION}-webgl" / "webgl-build" / "index.html").is_file())
         self.assertIn("::group::webgl run output", log)
         self.assertEqual(
@@ -726,6 +744,69 @@ class UnityRunnerTests(unittest.TestCase):
         self.assertNotIn("::error::The integration", log)
         self.assertIn("webgl=failure", outputs.read_text(encoding="utf-8").splitlines())
         self.assertIn("integration=success", outputs.read_text(encoding="utf-8").splitlines())
+
+    def test_concurrent_reports_one_log_tail_on_editor_exit_two(self):
+        summary = self.root / "summary"
+        extra = {"FAKE_LOG_TEXT": "Unique compiler diagnostic.\n", "GITHUB_STEP_SUMMARY": str(summary)}
+        status, log, _, _ = self.run_concurrent(control="integration-exit", extra=extra)
+        self.assertEqual(1, status, log)
+        self.assertIn("Unity failed with exit code 2", log)
+        self.assertEqual(1, log.count("Unique compiler diagnostic."), log)
+        self.assertEqual(1, log.count("Unity EditMode failures:"), log)
+        self.assertIn(f"### Unity EditMode timings ({VERSION}-integration)", summary.read_text(encoding="utf-8"))
+
+    def test_concurrent_protects_all_stops_and_fails_when_one_cannot_stop(self):
+        # Both tests succeeded. The first editor alone fails to stop.
+        numbers = [signal.SIGINT, signal.SIGTERM]
+        if sys.platform == "win32":
+            numbers.append(signal.SIGBREAK)
+        previous = [signal.getsignal(number) for number in numbers]
+        cleanup = []
+
+        def finish(worker, _environment):
+            worker.exit_code = 0
+
+        def stop(worker):
+            cleanup.append((worker.label, [signal.getsignal(number) for number in numbers]))
+            return worker.label == "integration"
+
+        options = unity_validation.build_parser().parse_args(
+            ["concurrent", "--unity-version", VERSION, "--dxmessaging-version", "3.3.0"]
+        )
+        with (
+            mock.patch.dict(os.environ, {"GITHUB_OUTPUT": ""}),
+            mock.patch.object(unity_validation, "require_editor", return_value=self.root),
+            mock.patch.object(unity_validation, "activate"),
+            mock.patch.object(unity_validation, "_start", side_effect=finish),
+            mock.patch.object(unity_validation, "_stop", side_effect=stop),
+        ):
+            status = unity_validation.concurrent(options)
+        self.assertEqual(1, status)
+        ignored = [signal.SIG_IGN] * len(numbers)
+        self.assertEqual([("no-integration", ignored), ("integration", ignored)], cleanup)
+        self.assertEqual(previous, [signal.getsignal(number) for number in numbers])
+
+    @unittest.skipIf(sys.platform == "win32", "POSIX process groups")
+    def test_forced_stop_cannot_certify_editor_cleanup(self):
+        # The worker ignores SIGINT. Even after it dies, the editor has a separate session.
+        process = mock.Mock(pid=os.getpgrp() + 1)
+        process.poll.return_value = None
+        process.wait.side_effect = [subprocess.TimeoutExpired("run", 10), -signal.SIGKILL]
+        worker = unity_validation.Worker("integration", [], self.root / "run.log", process=process)
+        editor = process.pid + 1
+        with (
+            mock.patch.object(unity_validation, "_children", return_value=[editor]),
+            mock.patch.object(os, "getpgid", side_effect=lambda pid: pid),
+            mock.patch.object(os, "killpg") as kill,
+            mock.patch("sys.stdout", new_callable=io.StringIO) as output,
+        ):
+            stopped = unity_validation._stop(worker)
+        self.assertFalse(stopped)
+        self.assertIn("Editor exit unknown", output.getvalue())
+        self.assertEqual(
+            [mock.call(process.pid, signal.SIGINT), mock.call(editor, signal.SIGKILL), mock.call(process.pid, signal.SIGKILL)],
+            kill.call_args_list,
+        )
 
     def test_concurrent_reports_the_run_that_failed(self):
         # The fake log holds a credential, and the log and results hold a character that the

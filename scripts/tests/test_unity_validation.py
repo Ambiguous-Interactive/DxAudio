@@ -519,7 +519,10 @@ class StopTests(unittest.TestCase):
                 ):
                     # The cleanup path under test has no public entry but the whole command.
                     stopped = validation._stop(worker)  # pyright: ignore[reportPrivateUsage]
-                assert stopped
+                # Escalation fails the run even when both kills work. Keep proving that
+                # it actually stops the worker and the editor in its separate session.
+                assert not stopped
+                assert process.poll() is not None
                 for _ in range(100):
                     if not running(editor_pid):
                         break
