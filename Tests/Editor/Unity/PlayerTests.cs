@@ -378,6 +378,26 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             Assert.That(musicVoice.volume, Is.EqualTo(0.75f).Within(0.001f));
         }
 
+        [TestCase(float.NaN)]
+        [TestCase(float.PositiveInfinity)]
+        [TestCase(float.NegativeInfinity)]
+        public void NonFiniteMusicDurationsApplyAndReleaseImmediately(float duration)
+        {
+            using MadeObjects made = new();
+            MusicPlayer player = MusicPlayer(made);
+            MusicLibrary library = made.Track(MusicLibrary.Create(null, duration, duration));
+            MusicDuck duck = made.Track(MusicDuck.Create(MusicDuckHolders.One, 0.5f, applySeconds: duration, releaseSeconds: duration));
+            Assert.That(library.FadeInSeconds, Is.Zero);
+            Assert.That(library.FadeOutSeconds, Is.Zero);
+            Assert.That(duck.ApplySeconds, Is.Zero);
+            Assert.That(duck.ReleaseSeconds, Is.Zero);
+
+            MusicDuckLease lease = player.Duck(duck);
+            Assert.That(player.Attenuation.volumeScale, Is.EqualTo(0.5f).Within(0.001f));
+            Assert.That(player.Release(lease), Is.True);
+            Assert.That(player.Attenuation.volumeScale, Is.EqualTo(1f).Within(0.001f));
+        }
+
         [Test]
         public void DucksComposeRampAndRelease()
         {

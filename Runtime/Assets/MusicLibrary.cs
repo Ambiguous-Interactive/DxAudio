@@ -65,8 +65,8 @@ namespace WallstopStudios.DxAudio
         {
             MusicLibrary library = CreateInstance<MusicLibrary>();
             library._tracks = tracks == null ? new List<MusicTrack>() : new List<MusicTrack>(tracks);
-            library._fadeInSeconds = Mathf.Max(0f, fadeInSeconds);
-            library._fadeOutSeconds = Mathf.Max(0f, fadeOutSeconds);
+            library._fadeInSeconds = MusicRamp.ClampDuration(fadeInSeconds);
+            library._fadeOutSeconds = MusicRamp.ClampDuration(fadeOutSeconds);
             library._mixerGroup = mixerGroup;
             return library;
         }
@@ -79,6 +79,8 @@ namespace WallstopStudios.DxAudio
         /// <inheritdoc />
         public void OnAfterDeserialize()
         {
+            _fadeInSeconds = MusicRamp.ClampDuration(_fadeInSeconds);
+            _fadeOutSeconds = MusicRamp.ClampDuration(_fadeOutSeconds);
             if (CurrentEaseVersion <= _easeVersion)
             {
                 return;
