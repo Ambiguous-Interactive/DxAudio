@@ -1,7 +1,9 @@
 [project]
 name = "dxaudio-python-policy"
 version = "0.0.0"
-requires-python = ">=3.11.8"
+# pyflakes parses workflow steps with its own interpreter. Use the same grammar
+# under uv in CI and the local gate, even if a newer Python is installed.
+requires-python = "==3.12.*"
 dependencies = []
 
 [dependency-groups]

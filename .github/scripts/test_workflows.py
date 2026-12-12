@@ -43,6 +43,16 @@ jobs:
         run: print(undefined_name)
 """
 
+# Python 3.14 accepts an unparenthesized list of exceptions. CI uses the 3.12 grammar.
+NEWER_SYNTAX = PYTHON_STEP.replace(
+    "print(undefined_name)",
+    """|
+          try:
+              int('a')
+          except ValueError, TypeError:
+              pass""",
+)
+
 CLEAN = """name: Clean
 on: push
 permissions:
@@ -100,6 +110,15 @@ class WorkflowLintTests(unittest.TestCase):
 
     def test_a_clean_workflow_passes_the_workflow_lint(self) -> None:
         exit_code, output = lint(CLEAN)
+        assert exit_code == 0, output
+
+    def test_pyflakes_uses_the_ci_grammar(self) -> None:
+        exit_code, output = lint(NEWER_SYNTAX)
+        assert exit_code == 1, output
+        assert "[pyflakes]" in output, output
+        assert "parenthesized" in output, output
+        supported = NEWER_SYNTAX.replace("ValueError, TypeError", "(ValueError, TypeError)")
+        exit_code, output = lint(supported)
         assert exit_code == 0, output
 
     def test_ci_runs_the_shared_workflow_lint(self) -> None:
