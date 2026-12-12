@@ -53,10 +53,15 @@ REASON_LINES_PER_FILE = 8
 UNITTEST_RULE = "-" * 70
 # Python 3.13 and newer colour tracebacks and unittest headers under FORCE_COLOR.
 ANSI_SGR = re.compile(r"\x1b\[[0-9;]*m")
-# An exception group's traceback starts with this header and prefixes each
-# line with one "|" or "+" after its nesting indent.
+# An exception group's traceback starts with this header, and each of its
+# lines keeps one "|" or "+" margin after its nesting indent.
 GROUP_HEADER = re.compile(r"^ *\+ Exception Group Traceback")
 GROUP_DECORATION = re.compile(r"^ *[|+] ?")
+# The lines that join one exception of a chain to the next.
+CHAIN_SEPARATORS = (
+    "During handling of the above exception, another exception occurred:",
+    "The above exception was the direct cause of the following exception:",
+)
 
 
 def max_file_workers() -> int:
@@ -222,27 +227,37 @@ def failure_reasons(name: str, output: str, limit: int) -> List[str]:
 
 
 def _unittest_exception(block: Sequence[str]) -> Optional[str]:
-    """Return the line that ends the last traceback before the next ``unittest`` rule.
+    """Return the first line of the last exception before the next ``unittest`` rule.
 
-    An exception group's decoration is removed first. A block without a
-    traceback header (``sys.tracebacklimit = 0``) gives its first line.
+    A block is a chain of exceptions. One starts at the first unindented line
+    at the block's start (``sys.tracebacklimit = 0`` prints no traceback),
+    after a chain separator, or after a traceback's indented frames. An
+    exception group's margin is removed while its lines keep one. A first
+    line that ends in a colon takes the next line, where its message starts.
     """
     exception: Optional[str] = None
-    first: Optional[str] = None
-    in_traceback = False
+    expecting = True
+    folding = False
     group = False
     for line in block:
         if line.startswith((UNITTEST_RULE, "=" * 70)):
             break
-        group = group or GROUP_HEADER.match(line) is not None
+        group = GROUP_HEADER.match(line) is not None or (group and line.lstrip().startswith(("|", "+")))
         content = GROUP_DECORATION.sub("", line) if group else line
-        first = first or content.strip() or None
-        if content.endswith("Traceback (most recent call last):"):
-            in_traceback = True
-        elif in_traceback and content and not content[0].isspace():
-            exception = content
-            in_traceback = False
-    return exception or first
+        text = content.strip()
+        if not text:
+            continue
+        if text.endswith("Traceback (most recent call last):") or text in CHAIN_SEPARATORS:
+            expecting = True
+            folding = False
+        elif folding and exception is not None:
+            exception = f"{exception} {text}"
+            folding = False
+        elif expecting and not content[0].isspace():
+            exception = content.rstrip()
+            expecting = False
+            folding = exception.endswith(":")
+    return exception
 
 
 def _collect(
