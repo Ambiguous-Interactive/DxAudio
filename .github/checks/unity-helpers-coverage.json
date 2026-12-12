@@ -138,7 +138,7 @@
     "unity-aggregate": {
       "path": ".github/workflows/unity-tests.yml",
       "job": "unity-ci-success",
-      "run": "test \"${UNITY_TESTS_RESULT}\" = success"
+      "uses": "Ambiguous-Interactive/ambiguous-organization-build-lock/.github/actions/require-unity-validation"
     },
     "unity-failure-report": {
       "path": ".github/workflows/unity-tests.yml",
@@ -802,7 +802,7 @@
     {
       "status": "enforced",
       "gate": "unity-aggregate",
-      "evidence": "DxAudio runs the same result requirement for its licensed editor matrix and runner preflight. Synthetic Bash inputs proved success for the valid trusted and fork shapes and failure for missing or unexpected licensed results.",
+      "evidence": "The pinned central gate checks static validation, classification, preflight, Unity and fallback cleanup. The portable checks exercise both skip paths, licensed success and failed or contradictory results.",
       "checks": {
         "workflow:unity-compatibility/unity-tests-aggregate": ["1 Require Unity tests result"],
         "workflow:unity-tests/unity-tests-aggregate": ["1 Require Unity tests result"],
@@ -1142,7 +1142,7 @@
     {
       "status": "enforced",
       "gate": "unity-aggregate",
-      "evidence": "The hosted control requires the Unity job to pass. Its sequential EditMode steps require both integration states, and the scheduled archive step also fails the job when its selected scope fails.",
+      "evidence": "The central gate requires a successful licensed job when Unity is selected. Its concurrent EditMode runs require both integration states, and the archive checks must pass.",
       "checks": {
         "workflow:unity-compatibility/unity-tests": ["54 require_selected_modes"]
       }
@@ -1150,7 +1150,7 @@
     {
       "status": "enforced",
       "gate": "unity-aggregate",
-      "evidence": "The hosted control requires the Unity job to pass. Its sequential EditMode steps require both integration states, and the scheduled archive step also fails the job when its selected scope fails.",
+      "evidence": "The central gate requires a successful licensed job when Unity is selected. Its concurrent EditMode runs require both integration states, and the archive checks must pass.",
       "checks": {
         "workflow:unity-tests/unity-tests": ["54 require_selected_modes"]
       }

@@ -18,17 +18,23 @@ APPROVAL_REF = "refs/remotes/origin/main"
 APPROVAL_POLICY = "unity-enrollment-policy.json"
 ACTIONS = ".github/actions"
 ATTRIBUTES = ".gitattributes"
-CLEANUP_RUNTIMES = (
+VALIDATION_RUNTIMES = (
+    ".github/dist/classify-unity-changes.js",
+    ".github/dist/require-unity-validation.js",
     ".github/dist/classify-unity-cleanup-evidence.js",
     ".github/dist/require-confirmed-unity-cleanup.js",
 )
 
 
-def verify_cleanup_behavior(root: Path, modules: Path, scratch: Path, policy: Path, revision: str) -> None:
-    """Run the exact upstream classifier cases and consumer workflow assertions."""
+def verify_validation_behavior(root: Path, modules: Path, scratch: Path, policy: Path, revision: str) -> None:
+    """Run the consumer cases and the upstream cleanup checks against the pinned actions."""
     git = {"cwd": policy, "check": True, "env": environment(), "timeout": 90}
-    run_timed(["git", "sparse-checkout", "set", "--no-cone", *(f"/{path}" for path in CLEANUP_RUNTIMES)], **git)
+    run_timed(["git", "sparse-checkout", "set", "--no-cone", *(f"/{path}" for path in VALIDATION_RUNTIMES)], **git)
     run_timed(["git", "checkout", "--quiet", "--detach", revision], **git)
+    run_timed(
+        ["node", ".github/checks/unity_validation.cjs", str(policy / ".github/dist")],
+        cwd=root, env=environment(), check=True, timeout=30,
+    )
     source = (modules / "tests/test-portable-cleanup-classifier.js").read_text(encoding="utf-8")
     for before, after in (
         ('const root = path.resolve(__dirname, "../..");', "const root = process.argv[2];"),
@@ -86,7 +92,7 @@ def main() -> int:
         # git reads below would fetch each missing file on its own, with no retry (#279).
         prefetch(policy, APPROVAL_REF, (APPROVAL_POLICY,))
         for revision in revisions:
-            prefetch(policy, revision, (ACTIONS, ATTRIBUTES, *CLEANUP_RUNTIMES))
+            prefetch(policy, revision, (ACTIONS, ATTRIBUTES, *VALIDATION_RUNTIMES))
         result = validate_build_lock_action_inputs(options.root, policy, APPROVAL_REF)
         if result.failures:
             print("\n".join(result.failures), file=sys.stderr)
@@ -117,10 +123,11 @@ def main() -> int:
             raise ValueError("missing build-lock action input fixture passed")
         if not any("declares no input 'dxaudio-unknown-control'" in fault for fault in faults):
             raise ValueError("unknown build-lock action input fixture passed")
-        classifier_pins = {call.ref for call in calls if call.action == "require-confirmed-unity-cleanup"}
+        actions = {Path(path).stem for path in VALIDATION_RUNTIMES}
+        classifier_pins = {call.ref for call in calls if call.action in actions}
         if len(classifier_pins) != 1:
-            raise ValueError("cleanup verdict callers must agree on one immutable central policy pin")
-        verify_cleanup_behavior(options.root, options.modules, scratch, policy, classifier_pins.pop())
+            raise ValueError("validation and cleanup actions must agree on one immutable central policy pin")
+        verify_validation_behavior(options.root, options.modules, scratch, policy, classifier_pins.pop())
     print(f"Verified {len(calls)} approved build-lock action calls and input controls.")
     return 0
 
