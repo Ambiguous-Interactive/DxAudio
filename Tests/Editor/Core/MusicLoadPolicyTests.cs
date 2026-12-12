@@ -9,7 +9,8 @@ namespace WallstopStudios.DxAudio.Tests.Editor
         {
             yield return new TestCaseData(0f, MusicClipLoadType.DecompressOnLoad).SetName("An empty clip decompresses");
             yield return new TestCaseData(20f, MusicClipLoadType.DecompressOnLoad).SetName("A short clip decompresses");
-            yield return new TestCaseData(MusicLoadPolicy.StreamingThresholdSeconds, MusicClipLoadType.DecompressOnLoad).SetName("The threshold itself decompresses");
+            yield return new TestCaseData(MusicLoadPolicy.StreamingThresholdSeconds - 0.01f, MusicClipLoadType.DecompressOnLoad).SetName("Just below the threshold decompresses");
+            yield return new TestCaseData(30f, MusicClipLoadType.Streaming).SetName("The measured 30 second clip streams");
             yield return new TestCaseData(MusicLoadPolicy.StreamingThresholdSeconds + 0.5f, MusicClipLoadType.Streaming).SetName("Just past the threshold streams");
             yield return new TestCaseData(240f, MusicClipLoadType.Streaming).SetName("A long track streams");
             yield return new TestCaseData(-1f, MusicClipLoadType.DecompressOnLoad).SetName("A negative length decompresses");
@@ -17,7 +18,7 @@ namespace WallstopStudios.DxAudio.Tests.Editor
         }
 
         [TestCaseSource(nameof(AutoCases))]
-        public void AutoDecompressesUpToTheThresholdAndStreamsBeyondIt(float seconds, MusicClipLoadType expected)
+        public void AutoStreamsAtTheThresholdAndBeyond(float seconds, MusicClipLoadType expected)
         {
             Assert.That(MusicLoadPolicy.Resolve(seconds, MusicClipLoadType.Auto), Is.EqualTo(expected));
         }
@@ -27,6 +28,7 @@ namespace WallstopStudios.DxAudio.Tests.Editor
         [TestCase(MusicClipLoadType.Streaming)]
         public void AnExplicitChoiceWinsAtAnyLength(MusicClipLoadType requested)
         {
+            Assert.That(MusicLoadPolicy.Resolve(30f, requested), Is.EqualTo(requested), "at the threshold");
             Assert.That(MusicLoadPolicy.Resolve(240f, requested), Is.EqualTo(requested), "a long clip keeps the choice");
             Assert.That(MusicLoadPolicy.Resolve(0f, requested), Is.EqualTo(requested), "a short clip keeps the choice");
         }

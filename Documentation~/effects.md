@@ -38,8 +38,9 @@ under a ceiling can still sum above it. A bus is a shared shaping stage, not an 
 
 ## A mix bus
 
-Unity sums every source before it calls an audio filter on the object that carries the `AudioListener`. An **Audio Mix
-Bus** on that object therefore shapes the whole mix, including sources this package does not play.
+Put an **Audio Mix Bus** on the active `AudioListener` and keep all `AudioSource` components on other objects.
+The bus receives the whole mix, including sources outside DxAudio. If a source shares the listener's object,
+the filter can receive only that source and let the other voices bypass the chain.
 
 See [Set up a DSP bus](editor-tools.md#set-up-a-dsp-bus).
 
@@ -48,7 +49,6 @@ See [Set up a DSP bus](editor-tools.md#set-up-a-dsp-bus).
 - It runs once per block, not once per voice, so its cost does not grow with the pool.
 - It adds no buffer of its own. `LatencySamples` reports only what its chain asks for: a limiter's lookahead, a pitch
   shifter's half window.
-- The component belongs on the listener's object. Anywhere else it receives no audio, and its inspector says so.
 - It shapes one sum, not a routing tree. Separate Master, Music and SFX groups with their own effects stay with
   `AudioMixer` groups through the libraries' **Mixer Group** fields.
 

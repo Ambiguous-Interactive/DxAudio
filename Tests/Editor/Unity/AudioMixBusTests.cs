@@ -11,9 +11,8 @@ namespace WallstopStudios.DxAudio.Tests.Editor
     /// Keeps the mix bus honest: it sees the sum, holds a ceiling over it, and adds only its chain's delay.
     /// </summary>
     /// <remarks>
-    /// Unity hands a filter on the listener's object the mixed output of every source. No test can capture that mix, so
-    /// each test sums the blocks itself and passes the sum to <c>AudioMixBus.ProcessBuffer</c>, which is the same path
-    /// the engine drives.
+    /// These Edit Mode tests sum the blocks and pass them to <c>AudioMixBus.ProcessBuffer</c>.
+    /// The standalone player measurements in the mix bus reference cover Unity's listener routing.
     /// </remarks>
     public sealed class AudioMixBusTests
     {

@@ -135,30 +135,28 @@ measured comparison is in [dsp-precision](./dsp-precision.md); a migration is a 
 
 ## Clip load type
 
-Unity stores a clip's load type in its import settings, so a build cannot change it at play time. A `MusicTrack` records
-the choice, `MusicLoadPolicy` resolves `Auto` from the clip's length, and the track inspector applies the result to the
-clip's importer on request. Nothing in the runtime reads it. A per-platform override wins over the default settings, so
-the inspector reports a write that cannot change the effective type rather than rewriting a platform choice the author
-made.
+Unity stores the load type on the clip. The track inspector can apply `MusicLoadPolicy` on request. An explicit
+track preference wins over `Auto`. A platform override can still take precedence over the importer default.
 
-Measured in the host editor on 6000.6.7f1 with 44.1 kHz stereo clips, median of five unload and reload cycles:
+The editor columns show memory and median main-thread load time over five reloads on Unity 6000.6.7f1.
+The [Windows player](https://github.com/Ambiguous-Interactive/DxAudio/actions/runs/49030445192/job/150812952878) measured the same load types on one 30 s stereo clip.
+Player times are medians of six unloaded starts and nearest-rank p95 and maximum across five wraps, in ms.
 
-| Clip  | Load type            | Memory held | Load call, main thread |
-| ----- | -------------------- | ----------- | ---------------------- |
-| 20 s  | Decompress On Load   | 3,452 KiB   | 31.2 ms                |
-| 20 s  | Compressed In Memory | 373 KiB     | 0.3 ms                 |
-| 20 s  | Streaming            | 199 KiB     | 1.0 ms                 |
-| 30 s  | Decompress On Load   | 5,175 KiB   | 47.5 ms                |
-| 30 s  | Compressed In Memory | 556 KiB     | 0.2 ms                 |
-| 30 s  | Streaming            | 199 KiB     | 1.1 ms                 |
-| 240 s | Decompress On Load   | 41,351 KiB  | 367.2 ms               |
-| 240 s | Compressed In Memory | 4,390 KiB   | 1.0 ms                 |
-| 240 s | Streaming            | 199 KiB     | 1.9 ms                 |
+| Clip  | Load type            | Editor KiB | Load ms | Play call | First block | First sample in audio | Wrap frame p95 / max |
+| ----- | -------------------- | ---------: | ------: | --------: | ----------: | --------------------: | -------------------: |
+| 20 s  | Decompress On Load   |      3,452 |    31.2 |         — |           — |                     — |                    — |
+| 20 s  | Compressed In Memory |        373 |     0.3 |         — |           — |                     — |                    — |
+| 20 s  | Streaming            |        199 |     1.0 |         — |           — |                     — |                    — |
+| 30 s  | Decompress On Load   |      5,175 |    47.5 |    39.456 |      51.651 |                21.354 |      16.966 / 16.966 |
+| 30 s  | Compressed In Memory |        556 |     0.2 |     0.216 |      25.807 |                21.354 |      17.004 / 17.004 |
+| 30 s  | Streaming            |        199 |     1.1 |     2.099 |      17.084 |                21.354 |      16.687 / 16.687 |
+| 240 s | Decompress On Load   |     41,351 |   367.2 |         — |           — |                     — |                    — |
+| 240 s | Compressed In Memory |      4,390 |     1.0 |         — |           — |                     — |                    — |
+| 240 s | Streaming            |        199 |     1.9 |         — |           — |                     — |                    — |
 
-Decision: `MusicLoadPolicy` streams above 30 seconds and decompresses at or below it, and a track may override the
-choice. At the threshold, decompressed holds 5 MiB and stalls the main thread 48 ms; both grow with track length, while
-streaming stays at a 199 KiB front buffer. Edit mode renders no audio, so the audible start and the cost of a
-loop-boundary read are not in this table; issue #46 carries that play-mode probe.
+`Auto` streams at 30 seconds and above. At 30 seconds streaming saved 4,976 KiB and reached the first nonzero block
+34.6 ms sooner than decompression. All 15 wraps had signal. Shorter clips keep the old rule. See the
+[method and limits](dsp-mix-bus.md#player-capture) for the two clocks and the loop windows.
 
 ## DSP chain
 
