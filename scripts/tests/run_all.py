@@ -197,8 +197,8 @@ def failure_reasons(name: str, output: str, limit: int) -> List[str]:
 
     A ``_test_helpers`` case prints ``  FAIL: <case> :: <message>``. A
     ``unittest`` case prints a ``FAIL:`` or ``ERROR:`` header above a dashed
-    rule, and its message is the line that ends the block's last traceback.
-    The first of these lines are kept. A file with neither, such as one that
+    rule, and its message is the line that ends the block's last traceback;
+    it gives one line in the same shape. The first cases are kept. A file with neither, such as one that
     crashed before its first case, gives its last lines, where a traceback
     ends. Colour codes are removed first.
     """
@@ -208,10 +208,8 @@ def failure_reasons(name: str, output: str, limit: int) -> List[str]:
         if line.startswith("  FAIL: "):
             reasons.append(line.strip())
         elif line.startswith(("FAIL: ", "ERROR: ")) and lines[index + 1 : index + 2] == [UNITTEST_RULE]:
-            reasons.append(line)
             exception = _unittest_exception(lines[index + 2 :])
-            if exception is not None:
-                reasons.append(f"  {exception}")
+            reasons.append(line if exception is None else f"{line} :: {exception}")
     if not reasons:
         timing = f"[run-all] {name}: "
         return [line for line in lines if line.strip() and not line.startswith(timing)][-limit:]
