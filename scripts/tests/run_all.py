@@ -34,6 +34,7 @@ from __future__ import annotations
 import argparse
 import concurrent.futures
 import os
+import re
 import subprocess
 import sys
 import threading
@@ -42,6 +43,29 @@ from pathlib import Path
 from typing import Callable, List, Optional, Sequence, Tuple
 
 TESTS_DIR = Path(__file__).resolve().parent
+# The summary's reason lines share this budget, well inside the gate's 60-line
+# tail (#306). Each failed file gets an equal share of at most
+# REASON_LINES_PER_FILE lines and at least one line; failed files past the
+# budget are counted on one line instead.
+SUMMARY_REASON_LINES = 40
+REASON_LINES_PER_FILE = 8
+# unittest's TextTestResult.separator2: the rule under a FAIL: or ERROR: header.
+UNITTEST_RULE = "-" * 70
+# Python 3.13 and newer colour tracebacks and unittest headers under FORCE_COLOR.
+ANSI_SGR = re.compile(r"\x1b\[[0-9;]*m")
+# An exception group's traceback starts with this header, and each of its
+# lines keeps one "|" or "+" margin after its nesting indent.
+GROUP_HEADER = re.compile(r"^ *\+ Exception Group Traceback")
+GROUP_DECORATION = re.compile(r"^ *[|+] ?")
+# The headers of a traceback and of an exception group's traceback.
+TRACEBACK_HEADERS = ("Traceback (most recent call last):", "Exception Group Traceback (most recent call last):")
+# A first exception line whose message starts on the next line.
+BARE_EXCEPTION = re.compile(r"[\w.]+:")
+# The lines that join one exception of a chain to the next.
+CHAIN_SEPARATORS = (
+    "During handling of the above exception, another exception occurred:",
+    "The above exception was the direct cause of the following exception:",
+)
 
 
 def max_file_workers() -> int:
@@ -150,28 +174,107 @@ def run_tests(selected: Sequence[str], python_executable: str) -> int:
         if name not in recorded:
             results.append((name, None, "[run-all] ERROR: no result recorded; the worker crashed before reporting"))
 
-    failed = 0
-    failed_names: List[str] = []
+    failed: List[Tuple[str, Optional[int], str]] = []
     for name, exit_code, output in sorted(results):
         print(f"\nRunning {name}...")
         print(output)
         if exit_code != 0:
-            failed += 1
-            failed_names.append(name)
+            failed.append((name, exit_code, output))
 
     print()
-    if failed > 0:
-        print(f"Self-tests: {failed} of {len(selected)} test file(s) failed.")
-        """
-            Name the failed files in the summary block: a full-suite run on a
-            shared-surface change produces a log whose head is truncated, and the
-            failing file's own output can be cut off with it, while this final
-            line always survives.
-        """
-        print(f"Failing file(s): {', '.join(failed_names)}")
-        return 1
-    print(f"Self-tests: all {len(selected)} test file(s) passed.")
-    return 0
+    if not failed:
+        print(f"Self-tests: all {len(selected)} test file(s) passed.")
+        return 0
+    # The gate keeps only the last lines of a failed step, so a failed file's
+    # replayed output above can be cut off (#306). The summary block repeats
+    # each failed file's reasons, then the counts, and names the failed files
+    # on the last line, which always survives.
+    limit = max(1, min(REASON_LINES_PER_FILE, SUMMARY_REASON_LINES // len(failed)))
+    print("Failure reasons:")
+    for name, exit_code, output in failed[:SUMMARY_REASON_LINES]:
+        for reason in failure_reasons(name, output, limit) or [f"exited {exit_code} with no output"]:
+            print(f"{name}: {reason}")
+    if SUMMARY_REASON_LINES < len(failed):
+        print(f"{len(failed) - SUMMARY_REASON_LINES} more failed file(s) past the line budget; see their output above")
+    print(f"Self-tests: {len(failed)} of {len(selected)} test file(s) failed.")
+    print(f"Failing file(s): {', '.join(name for name, _, _ in failed)}")
+    return 1
+
+
+def failure_reasons(name: str, output: str, limit: int) -> List[str]:
+    """Return at most ``limit`` lines that say why ``name`` failed.
+
+    A ``_test_helpers`` case prints ``  FAIL: <case> :: <message>``. A
+    ``unittest`` case prints a ``FAIL:`` or ``ERROR:`` header above a dashed
+    rule, and its message is the line that ends the block's last traceback;
+    it gives one line in the same shape. The first cases are kept. A file with neither, such as one that
+    crashed before its first case, gives its last lines, where a traceback
+    ends. Colour codes are removed first.
+    """
+    lines = ANSI_SGR.sub("", output).splitlines()
+    reasons: List[str] = []
+    for index, line in enumerate(lines):
+        if line.startswith("  FAIL: "):
+            reasons.append(line.strip())
+        elif line.startswith(("FAIL: ", "ERROR: ")) and UNITTEST_RULE in lines[index + 1 : index + 3]:
+            # A test method's docstring puts its first line between the header and the rule.
+            rule = lines.index(UNITTEST_RULE, index + 1)
+            exception = _unittest_exception(lines[rule + 1 :])
+            reasons.append(line if exception is None else f"{line} :: {exception}")
+    if not reasons:
+        timing = f"[run-all] {name}: "
+        return [line for line in lines if line.strip() and not line.startswith(timing)][-limit:]
+    if len(reasons) <= limit:
+        return reasons
+    if limit == 1:
+        return reasons[:1]
+    kept = limit - 1
+    return [*reasons[:kept], f"{len(reasons) - kept} more line(s) in its output above"]
+
+
+def _unittest_exception(block: Sequence[str]) -> Optional[str]:
+    """Return the first line of the last exception before the next ``unittest`` rule.
+
+    A block is a chain of exceptions. One starts at the first unindented line
+    at the block's start (``sys.tracebacklimit = 0`` prints no traceback),
+    after a chain separator, or after a traceback's indented frames. A
+    traceback header counts only before the first exception, after a chain
+    separator, or inside a group, so a traceback quoted in a message, such
+    as a child's stderr, cannot replace the reason. An exception group starts
+    at its traceback header, or, with no header, at a margin line where an
+    exception can start outside frames; its margin is removed while its
+    lines keep one. A bare ``Name:`` first line takes the next line, where
+    its message starts.
+    """
+    exception: Optional[str] = None
+    expecting = True
+    frames = False
+    separated = False
+    folding = False
+    group = False
+    for line in block:
+        if line.startswith((UNITTEST_RULE, "=" * 70)):
+            break
+        margin = line.lstrip().startswith(("|", "+"))
+        group = margin and (group or GROUP_HEADER.match(line) is not None or (expecting and not frames))
+        content = GROUP_DECORATION.sub("", line) if group else line
+        text = content.strip()
+        if not text:
+            continue
+        if text in CHAIN_SEPARATORS:
+            expecting = separated = True
+            frames = folding = False
+        elif text in TRACEBACK_HEADERS and (exception is None or separated or group):
+            expecting = frames = True
+            separated = folding = False
+        elif folding and exception is not None:
+            exception = f"{exception} {text}"
+            folding = False
+        elif expecting and not content[0].isspace():
+            exception = content.rstrip()
+            expecting = frames = separated = False
+            folding = BARE_EXCEPTION.fullmatch(exception) is not None
+    return exception
 
 
 def _collect(
