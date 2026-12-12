@@ -1,0 +1,129 @@
+---
+doc_type: tutorial
+---
+
+# Synthesize a sound
+
+Make a kick drum from a graph and play it as a cue. You need [DxAudio](install.md) and a scene with one active
+**Audio Listener**. The default camera usually has one.
+
+## Play one kick
+
+1. Create an empty GameObject named **Drums**.
+2. Save the script below as `Assets/FirstKick.cs` and attach it to **Drums**. Unity adds an **Sfx Player**.
+3. Turn down your speakers and press **Play**. Listen for one low thump when the scene starts.
+4. Stop Play Mode, change `frequencyHz` from `50f` to `95f` and press **Play** again. The body of the kick rises in pitch.
+
+<!-- snippet: unity file -->
+
+```csharp
+using UnityEngine;
+using WallstopStudios.DxAudio;
+
+[RequireComponent(typeof(SfxPlayer))]
+public sealed class FirstKick : MonoBehaviour
+{
+    private DspKickDrumAsset _kick;
+    private DspGraphAsset _graph;
+    private SfxCue _cue;
+    private SfxLibrary _library;
+
+    private void Start()
+    {
+        _kick = DspKickDrumAsset.Create(frequencyHz: 50f);
+        _graph = DspGraphAsset.CreateSourceGraph(
+            new[] { DspGraphNode.ForSource("kick", _kick), new DspGraphNode("out", null) },
+            new[] { new DspGraphEdge("kick", "out") },
+            "out"
+        );
+        SfxRenderRecipe recipe = new SfxRenderRecipe(_graph, seed: 81UL, lengthSeconds: 0.5f);
+        _cue = SfxCue.Create(new[] { SfxVariant.FromRecipe(recipe) }, key: "kick");
+        _library = SfxLibrary.Create(new[] { _cue }, voiceCount: 1, loopingVoiceLimit: 0);
+        SfxPlayer player = GetComponent<SfxPlayer>();
+        player.Library = _library;
+        if (!player.Play("kick"))
+        {
+            Debug.LogError("FirstKick could not start the kick cue.", this);
+        }
+    }
+
+    private void OnDestroy()
+    {
+        Destroy(_library);
+        Destroy(_cue);
+        Destroy(_graph);
+        Destroy(_kick);
+    }
+}
+```
+
+The `kick` source generates the samples. The edge carries them to `out`, a junction that passes them through.
+The clip renderer triggers the kick at frame zero because nothing else drives its `trigger` input.
+You can put an [effects chain](effects.md) on `out` in place of `null`.
+
+Assigning the library prepares its cues. The player renders the recipe into a reusable clip and plays it on a
+pooled voice. For a cue outside the library, call `player.Warm(cue)` during loading and check its return value
+before you call `player.Play(cue)`. If the Console shows an error or the voice stays silent, check the
+[listener and the cue](troubleshooting.md).
+
+The script owns the four assets it creates. Destroy the GameObject to release them together with its player.
+If you load assets from your project, leave those out of `OnDestroy`.
+
+## Save a recipe in the project
+
+1. In the Project window, use **Create > Wallstop Studios > DxAudio > DSP** to make a **Sources > Kick Drum**
+   and a **Graph**.
+2. Give the graph two nodes. Name the first `kick` and assign the drum to **Source**. Name the second `out`
+   and leave it empty. Add an audio edge from `kick` to `out`. Leave **Input Node** blank and set **Output Node** to `out`.
+3. [Create a cue](cues.md) with one variant. Leave **Clip** empty, expand **Render Recipe**, turn on **Enabled**
+   and assign the graph. Set **Seed** to `81` and **Length Seconds** to `0.5`.
+4. Add the cue to your library and play it by key as in the [quickstart](quickstart.md).
+
+Choose a length that includes the decay. A recipe accepts 0.001 to 60 seconds, one or two channels and 8,000
+to 192,000 Hz. Zero in the channel and sample rate fields selects mono and 48,000 Hz.
+
+A recipe stores the graph, seed and knob settings. Keep the graph, node names, settings and render format fixed
+to reproduce a take. A new seed varies sources that use randomness, such as noise. To vary this kick, change
+its frequency or decay. The library draw seed controls which take the player picks.
+
+## Turn the kick into a rhythm
+
+Add a **Clock** and a **Step Sequencer** from the same **Sources** menu. Use two modulation edges.
+Connect the clock to the sequencer's `trigger`, then the sequencer to the kick's `trigger`.
+For each edge, enable **Is Modulation**, set **Parameter Key** to `trigger` and leave **Attenuator** at 1.
+Keep the audio edge from `kick` to `out`.
+
+Leave **Seconds Per Pulse** at zero. Set the clock's **Bpm** to 120 and **Division** to 4 steps per beat.
+Set the sequencer's **Output Mode** to **Gate**.
+Each step lasts 0.125 seconds. A positive step sends a pulse and a zero rests.
+Try `1 0 0 0 1 0 0 0 1 0 0 0 1 0 1 0`. You should hear four beats and an extra kick just before the repeat.
+Set the recipe length to two seconds so you hear all 16 steps.
+
+A pattern holds 1 to 16 steps. For a looping drum part in code, start with
+`DspLoopRenderer.CreateDrumPatternModule()`. It adds a snare and hi-hat on the same clock.
+Use `DspLoopRenderer.TryRenderLoop` to render a full loop with a warm-up pass for tails.
+
+## Find variations with a vibe
+
+A **Vibe** describes a family of sounds. Expose the kick's `frequency` and `decay` parameters as named knobs
+on the graph. Create **DSP > Vibe**, assign the graph as its template and give the frequency knob a range of
+45 to 95 Hz. Lock the decay knob to keep the same tail.
+
+Call `DspVibeAsset.TryGenerate` with a seed and the number of takes you want. Choose `Mutate` for small changes,
+`Explore` for uniform draws across the ranges or `Roll` for new seeds and the range shapes you authored.
+Check the returned error on failure. On success, check `result.Selected.Count` before picking a candidate.
+The quality gate can reject a batch. Pass an accepted candidate to `TryCaptureVariant` to keep its settings
+in a recipe. You can use the returned variant in `SfxCue.Create`.
+
+## Choose when to render
+
+- **At edit time.** For a fixed sound, open the saved cue's Inspector menu and choose **Bake Synthetic Variants to WAV**.
+  This assigns the imported clips and keeps the recipes. An assigned clip takes precedence. Bake again after edits
+  or clear **Clip** to use the recipe. **Tools > Wallstop Studios > DxAudio > Bake All Synthetic Cues** processes the project.
+- **At load time.** Use a recipe for short sounds that depend on game settings. Native and Web players can reuse the
+  rendered clip. On Web the renderer writes the whole clip at once. Keep clips short and start browser playback
+  from a click or tap.
+- **During play.** For continuous parameter changes, use `DspLiveVoice` on native players. On Web, use the
+  `WebLiveAudioSink` bridge to Web Audio. The native audio filter callback is unavailable there.
+
+_Snippet compiled in CI._

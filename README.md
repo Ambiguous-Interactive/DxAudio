@@ -100,6 +100,7 @@ See the [install guide](Documentation~/install.md) for registry setup and sample
 ## What you get
 
 - **Cues.** Tune takes, pitch jitter, rate limits, priorities and 3D falloff in assets.
+- **[Synthesis](Documentation~/synthesis.md).** Build sounds from sources, sequence a rhythm and bake the takes you like.
 - **Voices.** Play from a fixed pool without allocating. Higher-priority cues can replace one-shots, and loops keep their voices.
 - **Music.** Crossfade between contexts and play temporary overrides.
 - **Ducks.** Lower and filter music for dialogue, menus and cutscenes. Active ducks compose.
