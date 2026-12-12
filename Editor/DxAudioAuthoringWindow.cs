@@ -70,6 +70,68 @@ namespace WallstopStudios.DxAudio.Editor
             }
         }
 
+        internal static void CollectAssets(List<Object> assets)
+        {
+            assets.Clear();
+            HashSet<Object> seen = new();
+            foreach (Type type in AssetTypes)
+            {
+                foreach (string guid in AssetDatabase.FindAssets($"t:{type.Name}"))
+                {
+                    string path = AssetDatabase.GUIDToAssetPath(guid);
+                    foreach (Object item in AssetDatabase.LoadAllAssetsAtPath(path))
+                    {
+                        if (item != null && type.IsInstanceOfType(item) && seen.Add(item))
+                        {
+                            assets.Add(item);
+                        }
+                    }
+                }
+            }
+
+            assets.Sort(
+                (left, right) =>
+                {
+                    int byName = StringComparer.OrdinalIgnoreCase.Compare(left.name, right.name);
+                    return byName == 0 ? StringComparer.Ordinal.Compare(AssetDatabase.GetAssetPath(left), AssetDatabase.GetAssetPath(right)) : byName;
+                }
+            );
+        }
+
+        internal static void NewAssetMenu(Action<Object> select)
+        {
+            void CreateAsset<T>(string name)
+                where T : ScriptableObject
+            {
+                string path = EditorUtility.SaveFilePanelInProject($"Create {name}", name, "asset", string.Empty);
+                if (string.IsNullOrEmpty(path))
+                {
+                    return;
+                }
+
+                T asset = CreateInstance<T>();
+                AssetDatabase.CreateAsset(asset, AssetDatabase.GenerateUniqueAssetPath(path));
+                select(asset);
+            }
+
+            GenericMenu menu = new();
+            menu.AddItem(new GUIContent("DSP Graph"), false, () => CreateAsset<DspGraphAsset>("DSP Graph"));
+            menu.AddItem(new GUIContent("DSP Chain"), false, () => CreateAsset<DspChainAsset>("DSP Chain"));
+            menu.AddItem(new GUIContent("DSP Effect/Bit Crusher"), false, () => CreateAsset<DspBitCrusherAsset>("Bit Crusher"));
+            menu.AddItem(new GUIContent("DSP Effect/Compressor"), false, () => CreateAsset<DspCompressorAsset>("Compressor"));
+            menu.AddItem(new GUIContent("DSP Effect/Distortion"), false, () => CreateAsset<DspDistortionAsset>("Distortion"));
+            menu.AddItem(new GUIContent("DSP Effect/Filter"), false, () => CreateAsset<DspFilterAsset>("Filter"));
+            menu.AddItem(new GUIContent("DSP Effect/Limiter"), false, () => CreateAsset<DspLimiterAsset>("Limiter"));
+            menu.AddItem(new GUIContent("DSP Effect/Pitch Shifter"), false, () => CreateAsset<DspPitchShifterAsset>("Pitch Shifter"));
+            menu.AddSeparator(string.Empty);
+            menu.AddItem(new GUIContent("SFX Cue"), false, () => CreateAsset<SfxCue>("SFX Cue"));
+            menu.AddItem(new GUIContent("SFX Library"), false, () => CreateAsset<SfxLibrary>("SFX Library"));
+            menu.AddItem(new GUIContent("Music Track"), false, () => CreateAsset<MusicTrack>("Music Track"));
+            menu.AddItem(new GUIContent("Music Library"), false, () => CreateAsset<MusicLibrary>("Music Library"));
+            menu.AddItem(new GUIContent("Music Duck"), false, () => CreateAsset<MusicDuck>("Music Duck"));
+            menu.ShowAsContext();
+        }
+
         [MenuItem("Tools/Wallstop Studios/DxAudio/Authoring")]
         private static void OpenWindow()
         {
@@ -264,31 +326,9 @@ namespace WallstopStudios.DxAudio.Editor
                 return;
             }
 
-            _assets.Clear();
             _browserProblems.Clear();
             _moduleUsage.Clear();
-            foreach (Type type in AssetTypes)
-            {
-                foreach (string guid in AssetDatabase.FindAssets($"t:{type.Name}"))
-                {
-                    string path = AssetDatabase.GUIDToAssetPath(guid);
-                    foreach (Object item in AssetDatabase.LoadAllAssetsAtPath(path))
-                    {
-                        if (item != null && type.IsInstanceOfType(item) && !_assets.Contains(item))
-                        {
-                            _assets.Add(item);
-                        }
-                    }
-                }
-            }
-
-            _assets.Sort(
-                (left, right) =>
-                {
-                    int byName = StringComparer.OrdinalIgnoreCase.Compare(left.name, right.name);
-                    return byName == 0 ? StringComparer.Ordinal.Compare(AssetDatabase.GetAssetPath(left), AssetDatabase.GetAssetPath(right)) : byName;
-                }
-            );
+            CollectAssets(_assets);
             Filter();
             if (_target == null)
             {
@@ -851,37 +891,11 @@ namespace WallstopStudios.DxAudio.Editor
 
         private void NewAssetMenu()
         {
-            GenericMenu menu = new();
-            menu.AddItem(new GUIContent("DSP Graph"), false, () => CreateAsset<DspGraphAsset>("DSP Graph"));
-            menu.AddItem(new GUIContent("DSP Chain"), false, () => CreateAsset<DspChainAsset>("DSP Chain"));
-            menu.AddItem(new GUIContent("DSP Effect/Bit Crusher"), false, () => CreateAsset<DspBitCrusherAsset>("Bit Crusher"));
-            menu.AddItem(new GUIContent("DSP Effect/Compressor"), false, () => CreateAsset<DspCompressorAsset>("Compressor"));
-            menu.AddItem(new GUIContent("DSP Effect/Distortion"), false, () => CreateAsset<DspDistortionAsset>("Distortion"));
-            menu.AddItem(new GUIContent("DSP Effect/Filter"), false, () => CreateAsset<DspFilterAsset>("Filter"));
-            menu.AddItem(new GUIContent("DSP Effect/Limiter"), false, () => CreateAsset<DspLimiterAsset>("Limiter"));
-            menu.AddItem(new GUIContent("DSP Effect/Pitch Shifter"), false, () => CreateAsset<DspPitchShifterAsset>("Pitch Shifter"));
-            menu.AddSeparator(string.Empty);
-            menu.AddItem(new GUIContent("SFX Cue"), false, () => CreateAsset<SfxCue>("SFX Cue"));
-            menu.AddItem(new GUIContent("SFX Library"), false, () => CreateAsset<SfxLibrary>("SFX Library"));
-            menu.AddItem(new GUIContent("Music Track"), false, () => CreateAsset<MusicTrack>("Music Track"));
-            menu.AddItem(new GUIContent("Music Library"), false, () => CreateAsset<MusicLibrary>("Music Library"));
-            menu.AddItem(new GUIContent("Music Duck"), false, () => CreateAsset<MusicDuck>("Music Duck"));
-            menu.ShowAsContext();
-        }
-
-        private void CreateAsset<T>(string name)
-            where T : ScriptableObject
-        {
-            string path = EditorUtility.SaveFilePanelInProject($"Create {name}", name, "asset", string.Empty);
-            if (string.IsNullOrEmpty(path))
+            NewAssetMenu(asset =>
             {
-                return;
-            }
-
-            T asset = CreateInstance<T>();
-            AssetDatabase.CreateAsset(asset, AssetDatabase.GenerateUniqueAssetPath(path));
-            RefreshAssets();
-            SetTarget(asset);
+                RefreshAssets();
+                SetTarget(asset);
+            });
         }
     }
 }
