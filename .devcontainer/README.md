@@ -28,8 +28,8 @@ is temporarily unreachable at container start, the image-baked versions keep wor
 Each checkout has a Docker volume for `node_modules`. The spelling checker and formatters load their files from
 the volume. Your host keeps its own install. A container rebuild activates the mount for an existing checkout.
 
-On creation, `on_create.py` checks the mount, repairs ownership if needed, then installs the project tools as
-`vscode`. The install uses the npm cache and leaves the host lockfile alone. If the install fails, correct the error
+On creation, `on_create.py` checks the mount, repairs project and cache ownership if needed, then installs the project
+tools as `vscode`. The install uses the npm cache and leaves the host lockfile alone. If the install fails, correct the error
 and run `npm install --include=dev --ignore-scripts --no-save` inside the container. Run the same command after
 changing the development dependencies in `package.json`.
 

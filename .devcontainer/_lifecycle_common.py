@@ -147,3 +147,10 @@ def repair_ownership(path: Path) -> None:
         capture_output=True,
         check=False,
     )
+
+
+def repair_cache_ownership(home: Path) -> None:
+    """Make fresh cache volumes usable before the first install and on later starts."""
+    for cache in (home / ".cache" / "uv", home / ".npm"):
+        if not cache.is_symlink() and cache.is_dir() and not os.access(cache, os.W_OK):
+            repair_ownership(cache)

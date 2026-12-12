@@ -29,6 +29,7 @@ from _lifecycle_common import (
     SHELL_RC_FILES,
     awk_strip_env_block,
     read_bashrc_text,
+    repair_cache_ownership,
     repair_ownership,
     resolve_workspace,
     run_child,
@@ -120,6 +121,7 @@ def install_project_tools(workspace: Path) -> None:
         repair_ownership(modules)
     if not os.access(modules, os.W_OK):
         raise SystemExit(f"Cannot write to the project volume at {modules}. Check its ownership before running npm.")
+    repair_cache_ownership(Path.home())
     run_child_strict(
         [
             "npm", "install", "--include=dev", "--no-save", "--ignore-scripts", "--no-audit", "--no-fund",

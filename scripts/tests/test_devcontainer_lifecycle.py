@@ -321,12 +321,16 @@ def case_on_create_repairs_an_unwritable_project_volume() -> None:
         assert_true("Cannot write" in output and str(modules) in output, output)
         assert_true(not any(line.startswith("STUB npm|") for line in sandbox.marker_lines()), "never run npm on a read-only volume")
 
+        cache = sandbox.home / ".npm"
+        cache.mkdir(mode=0o555)
+        sandbox.write_stub(sandbox.stubs / "npm", STUB_RECORD.replace("exit 0", 'test -w "$HOME/.npm"'))
         sandbox.write_stub(sandbox.stubs / "sudo", STUB_RECORD.replace("exit 0", 'chmod u+w "${!#}"'))
         sandbox.marker.unlink()
         code, output = sandbox.run("on_create.py")
-        assert_exit_code(0, "a fresh volume should be writable after repair", code)
+        assert_exit_code(0, "the project and cache volumes must be writable before npm install", code)
         calls = stub_calls(sandbox.marker_lines())
-        assert_true(any(line.startswith("STUB sudo| -n chown ") and line.endswith(str(modules)) for line in calls), str(calls))
+        for path in (modules, cache):
+            assert_true(any(line.startswith("STUB sudo| -n chown ") and line.endswith(str(path)) for line in calls), str(calls))
         assert_true(any(line.startswith("STUB npm| install") for line in calls), str(calls))
     finally:
         sandbox.cleanup()

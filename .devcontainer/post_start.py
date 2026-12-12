@@ -30,6 +30,7 @@ from _lifecycle_common import (
     awk_strip_env_block,
     bashrc_has_block_end,
     read_bashrc_text,
+    repair_cache_ownership,
     repair_ownership,
     resolve_workspace,
     run_child,
@@ -111,16 +112,6 @@ def replace_rc_block(home: Path, workspace: Path, rc: str) -> None:
             ENV_BLOCK_END,
         ]
         append_bashrc_block(home, block, rc)
-
-
-def repair_cache_ownership(home: Path) -> None:
-    """Repair root-owned uv and npm caches so uvx-backed servers and npm work."""
-    uv_cache = home / ".cache" / "uv"
-    if uv_cache.is_dir() and not os.access(uv_cache, os.W_OK):
-        repair_ownership(uv_cache)
-    npm_cache = home / ".npm"
-    if npm_cache.is_dir() and not os.access(npm_cache, os.W_OK):
-        repair_ownership(npm_cache)
 
 
 def child_env_with_env_local(repo_root: Path) -> Dict[str, str]:
