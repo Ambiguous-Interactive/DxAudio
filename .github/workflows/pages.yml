@@ -1,0 +1,72 @@
+name: Manual
+
+on:
+  pull_request:
+    paths: &manual
+      - .github/workflows/pages.yml
+      - Documentation~/**
+      - docs/images/brand/**
+      - docs/site~/**
+      - docs/stylesheets/**
+      - package.json
+  push:
+    branches: [main]
+    paths: *manual
+
+permissions:
+  contents: read
+
+defaults:
+  run:
+    shell: bash
+
+# Keep main builds and deployments in order. Pull requests only build the site.
+concurrency:
+  group: manual-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  build:
+    name: Build the manual
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: "24"
+          package-manager-cache: false
+      - uses: astral-sh/setup-uv@2a39bcff78b189a5800d31cfcf0205c7a3e8381e # v10.4.1
+        with:
+          version: "0.13.12"
+          enable-cache: false
+      - name: Build and check the published files
+        run: |
+          node docs/site~/build.mjs
+          cd .artifacts/site
+          test -s index.html
+          test -s quickstart/index.html
+          test -s search/search_index.json
+          test -s images/brand/dxaudio-social-preview.png
+      - uses: actions/upload-pages-artifact@fc324d3547104276b827a68afc52ff2a11cc49c9 # v5.0.0
+        if: github.event_name == 'push' && github.event.repository.fork == false
+        with:
+          path: .artifacts/site
+
+  deploy:
+    name: Publish to GitHub Pages
+    needs: build
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main' && github.event.repository.fork == false
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.publish.outputs.page_url }}
+    steps:
+      - id: publish
+        uses: actions/deploy-pages@368f82528645a54fb793d4d04e342629a3f51346 # v5.0.1

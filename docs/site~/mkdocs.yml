@@ -27,6 +27,13 @@ theme:
       toggle:
         icon: material/weather-sunny
         name: Switch to dark mode
+validation:
+  nav:
+    omitted_files: warn
+  links:
+    anchors: warn
+    unrecognized_links: warn
+    absolute_links: warn
 plugins:
   - search
 markdown_extensions:

@@ -39,3 +39,21 @@ npm run check:upstream  # pinned unity-helpers checks and analyzer fixtures
 
 See [.devcontainer/README.md](../.devcontainer/README.md) for the container lifecycle and
 [.llm/context.md](../.llm/context.md) for agent rules.
+
+## Preview the manual
+
+Edit the pages in `Documentation~`. For each new page, add a link under `nav` in
+the [site configuration](../docs/site~/mkdocs.yml). The home page and theme live in `docs/site~`.
+
+From the repository root, build the site with Node.js and uv. Then serve it on your machine.
+
+```bash
+node docs/site~/build.mjs
+python3 -m http.server 8000 --bind 127.0.0.1 --directory .artifacts/site
+```
+
+Open `http://127.0.0.1:8000/` in your browser. Check the links, search and both color themes.
+Press Ctrl+C to stop the server. Run the build again after each edit.
+
+The [Manual workflow](../.github/workflows/pages.yml) checks changes to the site on pull requests.
+It publishes the site to GitHub Pages when those changes reach `main`.
