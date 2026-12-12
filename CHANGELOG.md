@@ -6,6 +6,10 @@ All notable changes to this package are documented here. The format follows
 
 ## [Unreleased]
 
+### Added
+
+- Browse libraries in DxAudio Studio. Search by key, clip or label, see the most serious problem on each cue and open the selected asset in Authoring ([#131](https://github.com/Ambiguous-Interactive/DxAudio/issues/131)).
+
 ### Changed
 
 - Move per-sample recursive DSP state in the filter, distortion, dynamics, sample-and-hold, and live ring sink to double precision, improving Unity editor speed and matching IL2CPP output bits with slight changes in rendered output ([#311](https://github.com/Ambiguous-Interactive/DxAudio/issues/311)).
