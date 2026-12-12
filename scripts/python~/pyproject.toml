@@ -83,6 +83,8 @@ include = [
     "../brand_check.py",
     "../dotnet_sdk_check.py",
     "../tests/test_dotnet_sdk_check.py",
+    "../csharp_mask.py",
+    "../tests/test_csharp_mask.py",
     "../lint_atomic_state.py",
     "../tests/test_atomic_state.py",
     "../lint_allocation_counters.py",

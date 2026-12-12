@@ -164,6 +164,10 @@ def case_ignores_comments_strings_and_non_csharp_files() -> None:
         write_fixture_file(root, "notes.md", "Assert.IsNull(x);")
         output, exit_code = invoke_null_assertion_lint(root)
         assert_exit_code(0, f"masked occurrences and non-C# files must pass: {output}", exit_code)
+        write_fixture_file(root, "Hole.cs", 'class C { string Name() => $"{F("Is.Null")} {Is.Not.Null}"; }\n')
+        output, exit_code = invoke_null_assertion_lint(root)
+        assert_exit_code(1, f"a constraint in an interpolation is code: {output}", exit_code)
+        assert_true("Hole.cs:1" in output, output)
     finally:
         remove_temp_root(root)
 

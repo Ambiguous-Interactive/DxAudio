@@ -28,6 +28,7 @@ from typing import List, Optional, Sequence, Tuple
 
 sys.dont_write_bytecode = True
 
+from csharp_mask import mask
 from repo_walk import iter_files
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
@@ -75,9 +76,7 @@ def find_violations(repo_root: Path) -> Tuple[List[str], int]:
         except OSError as error:
             violations.append(f"{display_path(path, repo_root)} cannot be read: {error}")
             continue
-        for number, line in enumerate(text.splitlines(), start=1):
-            if line.lstrip().startswith("//"):
-                continue
+        for number, line in enumerate(mask(text).splitlines(), start=1):
             match = FORBIDDEN_PATTERN.search(line)
             if match is not None:
                 violations.append(
