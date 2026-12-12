@@ -6,8 +6,8 @@ namespace WallstopStudios.DxAudio.Editor
 
     internal sealed class MixMonitorWaveforms
     {
+        internal const int MaxSamples = 2_000_000;
         private const int MaxPeaks = 512;
-        private const int MaxSamples = 2_000_000;
         private const int ReadFrames = 4096;
         private const int Capacity = 64;
 
@@ -27,6 +27,26 @@ namespace WallstopStudios.DxAudio.Editor
             }
 
             return Mathf.Clamp01(peak);
+        }
+
+        internal static float[] FromPcm(float[] samples, int frames, int channels)
+        {
+            float[] peaks = new float[Math.Min(MaxPeaks, frames)];
+            Accumulate(samples, frames, channels, 0, frames, peaks);
+            return peaks;
+        }
+
+        private static void Accumulate(float[] samples, int frames, int channels, int offset, int count, float[] peaks)
+        {
+            for (int frame = 0; frame < count; ++frame)
+            {
+                int peak = (offset + frame) * peaks.Length / frames;
+                int first = frame * channels;
+                for (int sample = first; sample < first + channels; ++sample)
+                {
+                    peaks[peak] = Math.Max(peaks[peak], Math.Abs(samples[sample]));
+                }
+            }
         }
 
         internal void Clear()
@@ -93,15 +113,7 @@ namespace WallstopStudios.DxAudio.Editor
 
                 // Unity wraps the final read to the beginning. Only keep frames before the end.
                 int count = Math.Min(readFrames, frames - offset);
-                for (int frame = 0; frame < count; ++frame)
-                {
-                    int peak = (offset + frame) * peaks.Length / frames;
-                    int first = frame * channels;
-                    for (int sample = first; sample < first + channels; ++sample)
-                    {
-                        peaks[peak] = Math.Max(peaks[peak], Math.Abs(_samples[sample]));
-                    }
-                }
+                Accumulate(_samples, frames, channels, offset, count, peaks);
             }
 
             return peaks;

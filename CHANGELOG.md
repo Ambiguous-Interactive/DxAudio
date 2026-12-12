@@ -8,7 +8,7 @@ All notable changes to this package are documented here. The format follows
 
 ### Added
 
-- Browse libraries in DxAudio Studio. Search by key, clip or label, see the most serious problem on each cue and open the selected asset in Authoring ([#131](https://github.com/Ambiguous-Interactive/DxAudio/issues/131)).
+- Browse libraries in DxAudio Studio. Search by key, clip or label and see the most serious problem on each cue. Select takes to compare their waveforms, lengths and peaks ([#131](https://github.com/Ambiguous-Interactive/DxAudio/issues/131)).
 
 ### Changed
 

@@ -67,6 +67,32 @@ namespace WallstopStudios.DxAudio.Editor
             return asset.ApplyModifiedProperties();
         }
 
+        internal static VisualElement BuildClipDrop(SerializedObject asset)
+        {
+            HelpBox drop = new("Drop AudioClips here to add takes.", HelpBoxMessageType.None) { name = "DxAudioTakeDrop" };
+            drop.RegisterCallback<DragUpdatedEvent>(evt =>
+            {
+                foreach (Object item in DragAndDrop.objectReferences)
+                {
+                    if (item is AudioClip clip && clip != null)
+                    {
+                        DragAndDrop.visualMode = DragAndDropVisualMode.Copy;
+                        evt.StopPropagation();
+                        return;
+                    }
+                }
+            });
+            drop.RegisterCallback<DragPerformEvent>(evt =>
+            {
+                if (AppendTakes(asset, DragAndDrop.objectReferences))
+                {
+                    DragAndDrop.AcceptDrag();
+                    evt.StopPropagation();
+                }
+            });
+            return drop;
+        }
+
         private static void RebuildAuthoring(VisualElement container, VisualElement fields, SfxCue cue)
         {
             container.Clear();
@@ -99,32 +125,6 @@ namespace WallstopStudios.DxAudio.Editor
                     DxAudioAuthoringWindow.Open(finding.Asset);
                     break;
             }
-        }
-
-        private static VisualElement BuildClipDrop(SerializedObject asset)
-        {
-            HelpBox drop = new("Drop AudioClips here to add takes.", HelpBoxMessageType.None) { name = "DxAudioTakeDrop" };
-            drop.RegisterCallback<DragUpdatedEvent>(evt =>
-            {
-                foreach (Object item in DragAndDrop.objectReferences)
-                {
-                    if (item is AudioClip clip && clip != null)
-                    {
-                        DragAndDrop.visualMode = DragAndDropVisualMode.Copy;
-                        evt.StopPropagation();
-                        return;
-                    }
-                }
-            });
-            drop.RegisterCallback<DragPerformEvent>(evt =>
-            {
-                if (AppendTakes(asset, DragAndDrop.objectReferences))
-                {
-                    DragAndDrop.AcceptDrag();
-                    evt.StopPropagation();
-                }
-            });
-            return drop;
         }
 
         private static VisualElement BuildTake(SfxCue cue, SfxVariant variant, int index)
