@@ -177,6 +177,18 @@ jobs:
         run: python3 .net-tests/UnityValidation/test_runner.py
       - name: Check generated brand assets
         run: uv run scripts/brand_check.py
+      - name: Check the repository description, homepage and topics
+        if: github.event.repository.fork == false
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh api "repos/$GITHUB_REPOSITORY" | jq -e '
+            if ((.description // "") | test("[^[:space:]]") | not) then error("Missing About description")
+            elif .homepage != "https://ambiguous-interactive.github.io/DxAudio/" then error("Check the Pages homepage")
+            else (["unity", "audio", "upm", "sfx", "music", "game-audio"] - (.topics // [])) as $missing
+              | if $missing != [] then error("Missing topics: " + ($missing | join(", "))) else .homepage end
+            end
+          '
       - name: Check documentation version pins
         run: python3 .github/scripts/sync_docs_version.py
       - name: Check the consumer package
