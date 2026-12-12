@@ -197,8 +197,9 @@ ANDROID_APK = "DxAudioSmoke.apk"
 ANDROID_ABI = "armeabi-v7a"
 ANDROID_IL2CPP_LIBRARY = f"lib/{ANDROID_ABI}/libil2cpp.so"
 ANDROID_METADATA = "Metadata/global-metadata.dat"
-# Only MusicPlayer reaches this runtime type, and the smoke scene holds no MusicPlayer, so IL2CPP converts it only when
-# Minimal stripping keeps the whole DxAudio runtime assembly.
+# Only MusicPlayer reaches this runtime type, and the smoke scene holds no MusicPlayer, so its name in the metadata shows
+# that IL2CPP converted DxAudio code past the scene's own components. High stripping kept it too (run 49002079846), so
+# it does not tell the stripping level.
 ANDROID_RUNTIME_MARKER = "MusicDuckStack"
 # The IL2CPP allocation lane (#272): the player that AllocationPlayerBuild.cs writes, and the limit on its run.
 # EditMode spends about 12 s in the AllocationTests cases the player runs; the 161 s listener peak-tap cases are
