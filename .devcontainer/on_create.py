@@ -6,7 +6,8 @@ creation, BEFORE VS Code extensions are activated. The image already contains
 Node LTS, python3, and uv, so this stays fast.
 
 Steps: bootstrap the gitignored ``.env.local`` credential store, wire it and
-the tool homes into interactive shells, refresh the npm coding tools and
+the tool homes into interactive shells, install the local tools on their
+own volume, refresh the npm coding tools and
 install the Z.ai backend launchers, and configure MCP servers for every
 supported agent frontend.
 """
@@ -28,6 +29,8 @@ from _lifecycle_common import (
     SHELL_RC_FILES,
     awk_strip_env_block,
     read_bashrc_text,
+    repair_cache_ownership,
+    repair_ownership,
     resolve_workspace,
     run_child,
     run_child_strict,
@@ -107,6 +110,27 @@ def wire_shell_environment(workspace: Path) -> None:
     print("   .env.local is sourced by every interactive shell; launchers on PATH.")
 
 
+def install_project_tools(workspace: Path) -> None:
+    """Populate the private node_modules volume before the first terminal opens."""
+    modules = workspace / "node_modules"
+    # A manual run outside the container must leave the host's install alone.
+    if modules.is_symlink() or not modules.is_dir() or run_child(["mountpoint", "-q", "--nofollow", str(modules)], workspace) != 0:
+        print("   No node_modules volume mounted. Skipping the project install.")
+        return
+    if not os.access(modules, os.W_OK):
+        repair_ownership(modules)
+    if not os.access(modules, os.W_OK):
+        raise SystemExit(f"Cannot write to the project volume at {modules}. Check its ownership before running npm.")
+    repair_cache_ownership(Path.home())
+    run_child_strict(
+        [
+            "npm", "install", "--include=dev", "--no-save", "--ignore-scripts", "--no-audit", "--no-fund",
+            "--prefer-offline", "--fetch-retries=1", "--fetch-timeout=15000",
+        ],
+        workspace,
+    )
+
+
 def refresh_npm_tools(workspace: Path) -> None:
     """Refresh the npm coding tools; image-baked versions remain on failure."""
     attempts = os.environ.get("DXAUDIO_NPM_CREATE_ATTEMPTS") or "3"
@@ -153,7 +177,8 @@ def main(argv: Sequence[str]) -> int:
     wire_shell_environment(workspace)
 
     print()
-    print("🤖 Step 3/4: Refreshing npm coding tools, the Antigravity CLI, and Z.ai backends...")
+    print("🤖 Step 3/4: Installing project tools and refreshing coding tools...")
+    install_project_tools(workspace)
     refresh_npm_tools(workspace)
     refresh_antigravity(workspace)
     run_child_strict([sys.executable, ".devcontainer/ai_backends.py", "install"], workspace)

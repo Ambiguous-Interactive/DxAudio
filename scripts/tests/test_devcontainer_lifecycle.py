@@ -11,6 +11,7 @@ non-POSIX hosts, where the bash children and permission bits cannot exist.
 
 from __future__ import annotations
 
+import json
 import os
 import re
 import shutil
@@ -246,6 +247,91 @@ def case_on_create_bootstraps_and_is_idempotent() -> None:
         assert_true(sandbox.bashrc().count(BEGIN) == 1, "a second run must not duplicate the bashrc block")
         assert_true(sandbox.zshrc().count(BEGIN) == 1, "a second run must not duplicate the zshrc block")
         print(output)
+    finally:
+        sandbox.cleanup()
+
+
+def case_node_modules_has_a_private_volume() -> None:
+    spec = (LIFECYCLE_DIR / "devcontainer.json").read_text(encoding="utf-8")
+    config = json.loads(re.sub(r"(?m)^\s*//.*$", "", spec))
+    mounts = [set(entry.split(",")) for entry in config["mounts"]]
+    target = "target=${containerWorkspaceFolder}/node_modules"
+    matches = [mount for mount in mounts if target in mount]
+    assert_true(len(matches) == 1, "mount node_modules separately from the host checkout")
+    assert_true(
+        {"type=volume", "volume-nocopy"} <= matches[0] and any(
+            part.startswith("source=") and "${devcontainerId}" in part for part in matches[0]
+        ),
+        "use a private named volume without copying a host install",
+    )
+
+
+def case_on_create_installs_project_tools_only_on_the_volume() -> None:
+    sandbox = Sandbox()
+    try:
+        modules = sandbox.ws / "node_modules"
+        modules.mkdir()
+        (sandbox.ws / "package.json").write_text("{}")
+        sandbox.write_stub(sandbox.stubs / "npm", STUB_RECORD)
+        sandbox.write_stub(sandbox.stubs / "sudo", FAILING_STUB)
+        sandbox.write_stub(sandbox.stubs / "mountpoint", FAILING_STUB)
+        code, output = sandbox.run("on_create.py")
+        assert_exit_code(0, "creation off the volume must leave the host install alone", code)
+        assert_true(not any(line.startswith(("STUB npm|", "STUB sudo|")) for line in sandbox.marker_lines()), output)
+
+        sandbox.write_stub(sandbox.stubs / "mountpoint", STUB_RECORD)
+        for _ in range(2):
+            sandbox.marker.unlink()
+            code, output = sandbox.run("on_create.py")
+            assert_exit_code(0, "an empty or reused volume should install the project tools", code)
+            calls = stub_calls(sandbox.marker_lines())
+            installs = [line for line in calls if line.startswith("STUB npm| install")]
+            assert_true(len(installs) == 1, f"expected one project install on create, got {calls}")
+            flags = installs[0].split()
+            assert_true("--global" not in flags and {"--include=dev", "--ignore-scripts", "--no-save"} <= set(flags), installs[0])
+            assert_true(not any(line.startswith("STUB sudo|") for line in calls), "a writable volume needs no sudo")
+
+        sandbox.write_stub(sandbox.stubs / "npm", FAILING_STUB)
+        code, output = sandbox.run("on_create.py")
+        assert_exit_code(1, "a failed project install must fail setup", code)
+
+        modules.rmdir()
+        modules.symlink_to(sandbox.home, target_is_directory=True)
+        sandbox.marker.unlink()
+        code, output = sandbox.run("on_create.py")
+        assert_exit_code(0, "a symbolic link must never be treated as the volume", code)
+        assert_true(not any(line.startswith(("STUB npm|", "STUB sudo|")) for line in sandbox.marker_lines()), output)
+    finally:
+        sandbox.cleanup()
+
+
+def case_on_create_repairs_an_unwritable_project_volume() -> None:
+    sandbox = Sandbox()
+    try:
+        modules = sandbox.ws / "node_modules"
+        modules.mkdir(mode=0o555)
+        if os.access(modules, os.W_OK):
+            print("    SKIP: this user can write to a read-only directory.")
+            return
+        sandbox.write_stub(sandbox.stubs / "mountpoint", STUB_RECORD)
+        sandbox.write_stub(sandbox.stubs / "npm", STUB_RECORD)
+        sandbox.write_stub(sandbox.stubs / "sudo", FAILING_STUB)
+        code, output = sandbox.run("on_create.py")
+        assert_exit_code(1, "setup must report failed ownership repair", code)
+        assert_true("Cannot write" in output and str(modules) in output, output)
+        assert_true(not any(line.startswith("STUB npm|") for line in sandbox.marker_lines()), "never run npm on a read-only volume")
+
+        cache = sandbox.home / ".npm"
+        cache.mkdir(mode=0o555)
+        sandbox.write_stub(sandbox.stubs / "npm", STUB_RECORD.replace("exit 0", 'test -w "$HOME/.npm"'))
+        sandbox.write_stub(sandbox.stubs / "sudo", STUB_RECORD.replace("exit 0", 'chmod u+w "${!#}"'))
+        sandbox.marker.unlink()
+        code, output = sandbox.run("on_create.py")
+        assert_exit_code(0, "the project and cache volumes must be writable before npm install", code)
+        calls = stub_calls(sandbox.marker_lines())
+        for path in (modules, cache):
+            assert_true(any(line.startswith("STUB sudo| -n chown ") and line.endswith(str(path)) for line in calls), str(calls))
+        assert_true(any(line.startswith("STUB npm| install") for line in calls), str(calls))
     finally:
         sandbox.cleanup()
 
@@ -600,6 +686,9 @@ def main() -> int:
 
     run_cases([
         ("OnCreate_BootstrapsEnvLocalAndIsIdempotent", case_on_create_bootstraps_and_is_idempotent),
+        ("NodeModules_HasAPrivateVolume", case_node_modules_has_a_private_volume),
+        ("OnCreate_InstallsProjectToolsOnlyOnTheVolume", case_on_create_installs_project_tools_only_on_the_volume),
+        ("OnCreate_RepairsAnUnwritableProjectVolume", case_on_create_repairs_an_unwritable_project_volume),
         ("OnCreate_ToleratesNpmRefreshFailureOnly", case_on_create_tolerates_npm_failure_only),
         ("PostCreate_RetriesUntilTheThirdAttemptSucceeds", case_post_create_retries_until_success),
         ("PostCreate_InstallsPreCommitHooksBestEffort", case_post_create_installs_pre_commit_hooks),
