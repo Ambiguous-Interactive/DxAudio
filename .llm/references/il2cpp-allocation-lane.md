@@ -3,6 +3,7 @@
 IL2CPP turns IL into C++, so a path can allocate or compute different floating-point bits in a shipping player and not
 under Mono or CoreCLR. This lane builds the allocation tests (#272) and the cross-platform tier tests (#191, A13) into a
 Windows IL2CPP development player on the licensed runner, runs the player, and judges its NUnit result.
+The Android ARMv7 IL2CPP build is described in [android-player-lane](./android-player-lane.md).
 
 ## What runs
 

@@ -4,16 +4,19 @@ namespace WallstopStudios.DxAudio.Validation
     using System.Globalization;
     using System.IO;
     using UnityEditor;
+    using UnityEditor.Build;
     using UnityEditor.Build.Reporting;
     using UnityEditor.SceneManagement;
     using UnityEngine;
     using UnityEngine.SceneManagement;
 
     /*
-        Builds the WebGL smoke player for the CI lane (PLAN.md W-CI, spec map 01). The disposable validation project
-        stages this script into Assets/Editor and runs WebGl() with -buildTarget WebGL: an uncompressed WebGL player that
-        the next step serves with a plain static file server. The scene is authored in code so the repository carries no
-        build-only scene asset. The receipt is the machine-checkable proof the validator requires.
+        Builds the smoke player for the CI lanes (PLAN.md W-CI, spec map 01). The disposable validation project stages
+        this script into Assets/Editor and runs one entry point with the matching -buildTarget. WebGl() writes an
+        uncompressed WebGL player that the next step serves with a plain static file server. AndroidArmv7() writes an
+        Android ARMv7 IL2CPP APK (#191): ARMv7 is the supported 32-bit player target. The scene is authored in code so
+        the repository carries no build-only scene asset. The receipt is the machine-checkable proof the validator
+        requires.
     */
     public static class SmokePlayerBuild
     {
@@ -23,10 +26,22 @@ namespace WallstopStudios.DxAudio.Validation
         {
             PlayerSettings.WebGL.compressionFormat = WebGLCompressionFormat.Disabled;
             PlayerSettings.WebGL.decompressionFallback = false;
-            Build("WebGL", BuildTarget.WebGL, BuildOptions.None);
+            Build("WebGL", BuildTarget.WebGL, "");
         }
 
-        private static void Build(string kind, BuildTarget target, BuildOptions buildOptions)
+        // Minimal stripping keeps every DxAudio assembly whole, so IL2CPP compiles all of the runtime for armeabi-v7a.
+        public static void AndroidArmv7()
+        {
+            PlayerSettings.SetScriptingBackend(NamedBuildTarget.Android, ScriptingImplementation.IL2CPP);
+            PlayerSettings.SetManagedStrippingLevel(NamedBuildTarget.Android, ManagedStrippingLevel.Minimal);
+            PlayerSettings.SetApplicationIdentifier(NamedBuildTarget.Android, "com.wallstopstudios.dxaudio.smoke");
+            PlayerSettings.Android.targetArchitectures = AndroidArchitecture.ARMv7;
+            EditorUserBuildSettings.buildAppBundle = false;
+            Build("Android", BuildTarget.Android, "DxAudioSmoke.apk");
+        }
+
+        // A player that is one file, such as an APK, goes inside the output folder; any other player is the folder.
+        private static void Build(string kind, BuildTarget target, string playerFile)
         {
             string output = Environment.GetEnvironmentVariable("DXAUDIO_PLAYER_OUTPUT");
             if (string.IsNullOrEmpty(output))
@@ -34,6 +49,7 @@ namespace WallstopStudios.DxAudio.Validation
                 throw new InvalidOperationException("DXAUDIO_PLAYER_OUTPUT is required to place the player build.");
             }
 
+            Directory.CreateDirectory(output);
             Scene scene = EditorSceneManager.NewScene(NewSceneSetup.EmptyScene, NewSceneMode.Single);
             GameObject rig = new GameObject("SmokePlayerRig");
             rig.AddComponent<Camera>();
@@ -45,9 +61,8 @@ namespace WallstopStudios.DxAudio.Validation
             BuildPlayerOptions options = new BuildPlayerOptions
             {
                 scenes = new[] { ScenePath },
-                locationPathName = output,
+                locationPathName = string.IsNullOrEmpty(playerFile) ? output : Path.Combine(output, playerFile),
                 target = target,
-                options = buildOptions,
             };
 
             BuildReport report;
