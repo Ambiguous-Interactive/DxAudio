@@ -226,11 +226,22 @@ namespace WallstopStudios.DxAudio.Editor
             _details.Add(header);
             if (target is SfxCue cue)
             {
-                _details.Add(new StudioTakes(cue));
-                _details.Add(new StudioVariation(cue));
+                VisualElement workspace = new();
+                workspace.AddToClassList("dxa-workspace");
+                _details.Add(workspace);
+                VisualElement work = new();
+                work.AddToClassList("dxa-work");
+                StudioTakes takes = new(cue);
+                work.Add(takes);
+                work.Add(new StudioVariation(cue));
                 Foldout fields = new() { text = "Cue settings", value = false };
                 fields.Add(DxAudioAssetDetails.Build(target, DxAudioAuthoringWindow.Open));
-                _details.Add(fields);
+                work.Add(fields);
+                workspace.Add(work);
+                VisualElement sidebar = new();
+                sidebar.AddToClassList("dxa-sidebar");
+                sidebar.Add(new StudioAudition(cue, library as SfxLibrary, takes));
+                workspace.Add(sidebar);
             }
             else if (DxAudioAssetDetails.Supports(target))
             {
