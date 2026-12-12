@@ -161,7 +161,7 @@
     "openai-review": {
       "path": ".github/workflows/openai-review.yml",
       "job": "review",
-      "uses": "Ambiguous-Interactive/review-tools/.github/workflows/openai-review.yml",
+      "uses": "Ambiguous-Interactive/review-tools/.github/workflows/dispatch-coordinated-review.yml",
       "files": []
     },
     "actionlint": {
@@ -1186,7 +1186,7 @@
     {
       "status": "enforced",
       "gate": "openai-review",
-      "evidence": "DxAudio calls the identical immutable org review workflow under a trusted, non-draft PR guard.",
+      "evidence": "DxAudio calls the immutable organization review dispatcher under a same-repository, non-draft PR guard.",
       "checks": {
         "workflow:openai-review/review": ["1 Ambiguous-Interactive/review-tools/.github/workflows/openai-review.yml@d8aab4dc3655924360ff17ebb04bbc3a844a493f # v1.1.0"]
       }
