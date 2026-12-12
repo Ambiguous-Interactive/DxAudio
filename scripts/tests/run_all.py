@@ -43,8 +43,10 @@ from pathlib import Path
 from typing import Callable, List, Optional, Sequence, Tuple
 
 TESTS_DIR = Path(__file__).resolve().parent
-# A failed file's summary keeps this many reason lines, so a few failed files
-# fit in the gate's tail beside the counts (#306).
+# The summary's reason lines share this budget, well inside the gate's 60-line
+# tail (#306). Each failed file gets an equal share of at most
+# REASON_LINES_PER_FILE lines, and never less than one line.
+SUMMARY_REASON_LINES = 40
 REASON_LINES_PER_FILE = 8
 # unittest's TextTestResult.separator2: the rule under a FAIL: or ERROR: header.
 UNITTEST_RULE = "-" * 70
@@ -173,25 +175,25 @@ def run_tests(selected: Sequence[str], python_executable: str) -> int:
     # replayed output above can be cut off (#306). The summary block repeats
     # each failed file's reasons, then the counts, and names the failed files
     # on the last line, which always survives.
+    limit = max(1, min(REASON_LINES_PER_FILE, SUMMARY_REASON_LINES // len(failed)))
     print("Failure reasons:")
     for name, exit_code, output in failed:
-        reasons = failure_reasons(name, output)
-        print(f"{name} (exit {exit_code}):{'' if reasons else ' no output'}")
-        for reason in reasons:
-            print(f"  {reason}")
+        for reason in failure_reasons(name, output, limit) or [f"exited {exit_code} with no output"]:
+            print(f"{name}: {reason}")
     print(f"Self-tests: {len(failed)} of {len(selected)} test file(s) failed.")
     print(f"Failing file(s): {', '.join(name for name, _, _ in failed)}")
     return 1
 
 
-def failure_reasons(name: str, output: str) -> List[str]:
-    """Return at most ``REASON_LINES_PER_FILE`` lines that say why ``name`` failed.
+def failure_reasons(name: str, output: str, limit: int) -> List[str]:
+    """Return at most ``limit`` lines that say why ``name`` failed.
 
     A ``_test_helpers`` case prints ``  FAIL: <case> :: <message>``. A
     ``unittest`` case prints a ``FAIL:`` or ``ERROR:`` header above a dashed
     rule, and its message is the line that ends the block's last traceback.
-    A file with neither, such as one that crashed before its first case,
-    gives its last lines. Colour codes are removed first.
+    The first of these lines are kept. A file with neither, such as one that
+    crashed before its first case, gives its last lines, where a traceback
+    ends. Colour codes are removed first.
     """
     lines = ANSI_SGR.sub("", output).splitlines()
     reasons: List[str] = []
@@ -205,11 +207,13 @@ def failure_reasons(name: str, output: str) -> List[str]:
                 reasons.append(f"  {exception}")
     if not reasons:
         timing = f"[run-all] {name}: "
-        reasons = [line for line in lines if line.strip() and not line.startswith(timing)][-REASON_LINES_PER_FILE:]
-    if REASON_LINES_PER_FILE < len(reasons):
-        kept = REASON_LINES_PER_FILE - 1
-        reasons = [*reasons[:kept], f"... {len(reasons) - kept} more line(s) in its output above"]
-    return reasons
+        return [line for line in lines if line.strip() and not line.startswith(timing)][-limit:]
+    if len(reasons) <= limit:
+        return reasons
+    if limit == 1:
+        return reasons[:1]
+    kept = limit - 1
+    return [*reasons[:kept], f"{len(reasons) - kept} more line(s) in its output above"]
 
 
 def _unittest_exception(block: Sequence[str]) -> Optional[str]:
