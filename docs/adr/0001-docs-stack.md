@@ -4,6 +4,8 @@ Accepted on 2026-12-12 for [issue #127](https://github.com/Ambiguous-Interactive
 
 Use MkDocs 1.6.1 and Material 9.8.2. Keep the manual in `Documentation~` so Unity and the site share the examples and links.
 Use a home template, tabs and the two DxAudio palettes. Keep custom CSS separate from the manual.
+The [site project](../site~/pyproject.toml) pins the two tools. Its lockfile keeps the rest of the site dependencies
+out of the package and the Python lint environment.
 
 ## What decided it
 
@@ -28,7 +30,8 @@ Material's first results would take more work. Keep the search behavior and them
 
 1. Use the same 15 manual pages, including the first cue from [#328](https://github.com/Ambiguous-Interactive/DxAudio/issues/328).
    Resolve links outside the manual against the GitHub repository. Add a tip to the Ducks page to test callouts.
-2. Give each tool a separate Python environment. Use the same `mkdocs.yml`, search, navigation tabs and home template.
+2. Give each tool a separate Python environment. Run `uv run --project docs/site~ --locked --isolated mkdocs --version`
+   from the repository root to check the selected environment. Use the same `mkdocs.yml`, search, navigation tabs and home template.
    Apply [DxMessaging's styles](https://github.com/Ambiguous-Interactive/DxMessaging/blob/master/docs/stylesheets/extra.css) with teal in place of amber.
 3. Run `mkdocs build --clean --strict` and `zensical build --clean --strict` once to warm the file cache.
    Alternate which goes first over eight more pairs. Time each process from launch through exit.
