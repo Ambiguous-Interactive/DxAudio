@@ -315,3 +315,68 @@
     text-overflow: ellipsis;
     white-space: nowrap;
 }
+
+.dxa-panel {
+    padding: 10px;
+    margin-bottom: 12px;
+    border-radius: 5px;
+    border-width: 1px;
+    border-color: var(--dxa-theme-grid);
+    background-color: var(--dxa-theme-surface);
+}
+
+.dxa-heading {
+    -unity-font-style: bold;
+    margin-bottom: 8px;
+    white-space: normal;
+}
+
+.dxa-take-grid {
+    flex-direction: row;
+    flex-wrap: wrap;
+    margin: 0 -4px 6px;
+}
+
+.dxa-studio .dxa-take {
+    flex-grow: 1;
+    flex-basis: 152px;
+    max-width: 260px;
+    padding: 6px;
+    margin: 4px;
+    height: 96px;
+    border-radius: 4px;
+    border-width: 1px;
+    border-color: var(--dxa-theme-grid);
+    background-color: var(--dxa-theme-canvas);
+    background-image: none;
+    color: var(--dxa-theme-text);
+    flex-direction: column;
+    align-items: stretch;
+    justify-content: space-between;
+}
+
+.dxa-studio .dxa-take:hover,
+.dxa-studio .dxa-take:focus {
+    border-color: var(--dxa-theme-wire);
+}
+
+.dxa-studio .dxa-take.dxa-chosen {
+    border-color: var(--dxa-theme-accent);
+    background-color: var(--dxa-theme-selection);
+}
+
+.dxa-take .unity-label {
+    font-size: 11px;
+    color: var(--dxa-theme-text);
+}
+
+.dxa-take .dxa-studio-meta {
+    -unity-font-style: bold;
+    font-size: 12px;
+}
+
+.dxa-take-wave {
+    color: var(--dxa-theme-accent);
+    height: 38px;
+    margin: 4px 2px;
+}

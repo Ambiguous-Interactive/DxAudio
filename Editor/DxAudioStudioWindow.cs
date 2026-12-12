@@ -224,7 +224,14 @@ namespace WallstopStudios.DxAudio.Editor
             header.Add(new Button(() => EditorGUIUtility.PingObject(target)) { text = "Ping" });
             header.Add(new Button(() => DxAudioAuthoringWindow.Open(target)) { text = "Open in Authoring" });
             _details.Add(header);
-            if (DxAudioAssetDetails.Supports(target))
+            if (target is SfxCue cue)
+            {
+                _details.Add(new StudioTakes(cue));
+                Foldout fields = new() { text = "Cue settings", value = false };
+                fields.Add(DxAudioAssetDetails.Build(target, DxAudioAuthoringWindow.Open));
+                _details.Add(fields);
+            }
+            else if (DxAudioAssetDetails.Supports(target))
             {
                 _details.Add(DxAudioAssetDetails.Build(target, DxAudioAuthoringWindow.Open));
             }
