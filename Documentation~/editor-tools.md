@@ -4,6 +4,33 @@ doc_type: how-to
 
 # Editor tools
 
+## Check a cue in Studio
+
+Open **Tools > Wallstop Studios > DxAudio > Studio**. Under **SFX**, choose a cue in its library.
+If it belongs to several libraries, choose the one whose mixer group and problems you want to check.
+Search by key, clip name, asset name or Unity label. **Outside libraries** lists cues you can play by reference.
+Use **Music**, **Ducks** or **Effects** to inspect other assets.
+
+1. Select a take. Each card shows its length and the highest sample in the whole source, before cue gain and
+   start offsets. **No waveform** means Studio could not read the samples. It leaves streamed clips and sources
+   above two million samples alone. Select a synthetic take to render its preview.
+2. Choose **Play take** to hear the authored start and gain. Studio uses the cue's mixer group, then the selected
+   library's group, then the default output. The meter reads the source. **Next** cycles through playable takes
+   in order and skips empty slots. It needs at least two playable takes. Stop playback before comparing a new edit.
+3. Drop clips on the take grid's drop area to add them. **Weight 1** means every eligible take has an equal chance.
+   The game avoids an immediate repeat when possible. **Shuffle takes** uses every take once per cycle.
+   A cue that follows another can use its leader's last take.
+4. Set the random level and pitch ranges, minimum gap and priority. The gap limits one-shots. For a positioned cue,
+   the **3D falloff** plot shows the linear fade from full level to silence. Use **Cue settings** for start offsets,
+   follow rules and effects. Use **Open in Authoring** for a DSP audition. The take preview skips cue effects and
+   random variation.
+5. A round red marker flags an error. Choose **Fix** in the problems panel to open the affected asset or setting.
+   For a missing take, add a clip or a valid recipe. To hide a finding, expand **Silence**. A shared silence
+   needs a reason. A personal silence hides the rule for you. Choose **Show** next to the silenced count to
+   restore a finding.
+
+Studio keeps **Authoring** and **Validate Libraries** available. Use **Refresh** after changing an asset elsewhere.
+
 ## Authoring
 
 Open **Tools > Wallstop Studios > DxAudio > Authoring** to browse and edit audio assets. Open a scene mix bus from its Inspector.

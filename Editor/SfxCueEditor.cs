@@ -103,23 +103,14 @@ namespace WallstopStudios.DxAudio.Editor
             return drop;
         }
 
-        private static void RebuildAuthoring(VisualElement container, VisualElement fields, SfxCue cue)
-        {
-            container.Clear();
-            VisualElement check = DxAudioInspectorUi.AddSection(container, "Authoring Check");
-            IReadOnlyList<DxAudioValidation.Finding> findings = DxAudioValidation.Find(cue);
-            check.Add(new DxAudioInspectorUi.ProblemList(findings, "No active problems.", index => () => FixFinding(findings[index], fields)));
-            VisualElement effects = DxAudioInspectorUi.AddSection(container, "Effects");
-            VisualElement rows = new VisualElement();
-            effects.Add(rows);
-            DxAudioInspectorUi.AddChainRows(rows, cue.Chain);
-            DxAudioInspectorUi.RefreshWhilePlaying(rows, cue.Chain);
-        }
-
-        private static void FixFinding(DxAudioValidation.Finding finding, VisualElement fields)
+        internal static void FixFinding(DxAudioValidation.Finding finding, VisualElement fields)
         {
             switch (finding.Rule)
             {
+                case DxAudioValidation.Rule.NoLookup:
+                case DxAudioValidation.Rule.DuplicateKey:
+                    DxAudioInspectorUi.FocusProperty(fields, "_key");
+                    break;
                 case DxAudioValidation.Rule.NoPlayableTake:
                 case DxAudioValidation.Rule.LoopOffset:
                 case DxAudioValidation.Rule.InvalidRenderRecipe:
@@ -135,6 +126,19 @@ namespace WallstopStudios.DxAudio.Editor
                     DxAudioAuthoringWindow.Open(finding.Asset);
                     break;
             }
+        }
+
+        private static void RebuildAuthoring(VisualElement container, VisualElement fields, SfxCue cue)
+        {
+            container.Clear();
+            VisualElement check = DxAudioInspectorUi.AddSection(container, "Authoring Check");
+            IReadOnlyList<DxAudioValidation.Finding> findings = DxAudioValidation.Find(cue);
+            check.Add(new DxAudioInspectorUi.ProblemList(findings, "No active problems.", index => () => FixFinding(findings[index], fields)));
+            VisualElement effects = DxAudioInspectorUi.AddSection(container, "Effects");
+            VisualElement rows = new VisualElement();
+            effects.Add(rows);
+            DxAudioInspectorUi.AddChainRows(rows, cue.Chain);
+            DxAudioInspectorUi.RefreshWhilePlaying(rows, cue.Chain);
         }
 
         private static VisualElement BuildTake(SfxCue cue, SfxVariant variant, int index)

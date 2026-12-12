@@ -74,6 +74,7 @@ namespace WallstopStudios.DxAudio.Editor
         private readonly ScrollView _details = new();
         private readonly List<Button> _pages = new();
         private readonly List<Button> _rows = new();
+        private bool _showInfo;
 
         internal DxAudioStudio(StudioSelection selection)
         {
@@ -234,13 +235,19 @@ namespace WallstopStudios.DxAudio.Editor
                 StudioTakes takes = new(cue);
                 work.Add(takes);
                 work.Add(new StudioVariation(cue));
-                Foldout fields = new() { text = "Cue settings", value = false };
+                Foldout fields = new()
+                {
+                    text = "Cue settings",
+                    name = "studio-fields",
+                    value = false,
+                };
                 fields.Add(DxAudioAssetDetails.Build(target, DxAudioAuthoringWindow.Open));
                 work.Add(fields);
                 workspace.Add(work);
                 VisualElement sidebar = new();
                 sidebar.AddToClassList("dxa-sidebar");
                 sidebar.Add(new StudioAudition(cue, library as SfxLibrary, takes));
+                AddProblems(sidebar, target);
                 workspace.Add(sidebar);
             }
             else if (DxAudioAssetDetails.Supports(target))
@@ -255,6 +262,134 @@ namespace WallstopStudios.DxAudio.Editor
             {
                 DxAudioInspectorUi.AddChainRows(_details, chain);
             }
+
+            if (target is not SfxCue)
+            {
+                AddProblems(_details, target);
+            }
+        }
+
+        internal void RefreshProblems()
+        {
+            Object target = _selection.Target;
+            VisualElement panel = _details.Q("studio-problems");
+            if (target == null || panel == null)
+            {
+                return;
+            }
+
+            Label title = _details.Q<Label>("studio-title");
+            title.text = Title(target);
+            HashSet<Object> affected = new() { target };
+            foreach (Button row in _rows)
+            {
+                Entry item = (Entry)row.userData;
+                if (item.Target == target && item.Library != null)
+                {
+                    affected.Add(item.Library);
+                }
+            }
+            foreach (Object changed in affected)
+            {
+                _findings.Remove(changed);
+            }
+            foreach (Button row in _rows)
+            {
+                Entry item = (Entry)row.userData;
+                if (item.Target != null && (item.Target == target || affected.Contains(item.Library)))
+                {
+                    row.Clear();
+                    ShowRow(row, item.Library, item.Target);
+                }
+            }
+            DrawProblems(panel);
+        }
+
+        private void AddProblems(VisualElement host, Object target)
+        {
+            VisualElement problems = new() { name = "studio-problems" };
+            host.Add(problems);
+            DrawProblems(problems);
+            problems.TrackSerializedObjectValue(new SerializedObject(target), _ => RefreshProblems());
+        }
+
+        private void DrawProblems(VisualElement panel)
+        {
+            panel.Clear();
+            Object library = _selection.Library;
+            Object target = _selection.Target;
+            if (target == null)
+            {
+                return;
+            }
+            int problems = 0;
+            int info = 0;
+            List<Finding> shown = new();
+            DxAudioProblemSettings settings = DxAudioProblemSettings.instance;
+            foreach (Finding finding in Findings(library != null ? library : target))
+            {
+                if (settings.IsVisible(finding))
+                {
+                    if (settings.SeverityFor(finding.Rule) == Severity.Info)
+                    {
+                        ++info;
+                        if (!_showInfo)
+                        {
+                            continue;
+                        }
+                    }
+                    else
+                    {
+                        ++problems;
+                    }
+                }
+                shown.Add(finding);
+            }
+            VisualElement heading = DxAudioInspectorUi.Row();
+            Label count = DxAudioInspectorUi.AddText(heading, problems == 1 ? "1 problem" : $"{problems} problems");
+            count.name = "studio-problem-count";
+            count.AddToClassList("dxa-heading");
+            if (0 < info)
+            {
+                heading.Add(
+                    new Button(() =>
+                    {
+                        _showInfo = !_showInfo;
+                        DrawProblems(panel);
+                    })
+                    {
+                        text = _showInfo ? "Hide info" : $"Show info ({info})",
+                    }
+                );
+            }
+            panel.Add(heading);
+            panel.Add(new DxAudioInspectorUi.ProblemList(shown, "No active problems.", index => () => Fix(shown[index])));
+        }
+
+        private void Fix(Finding finding)
+        {
+            if (finding.Asset == null)
+            {
+                Refresh();
+                return;
+            }
+            if (finding.Asset is not SfxCue cue)
+            {
+                DxAudioAuthoringWindow.Open(finding.Asset);
+                return;
+            }
+            if (_selection.Target != cue)
+            {
+                Object library = _selection.Library;
+                if (!string.IsNullOrEmpty(_selection.Filter))
+                {
+                    Search(string.Empty);
+                }
+                Select(library, cue);
+            }
+            Foldout fields = _details.Q<Foldout>("studio-fields");
+            fields.value = true;
+            fields.schedule.Execute(() => SfxCueEditor.FixFinding(finding, fields));
         }
 
         private void Created(Object asset)
@@ -390,6 +525,11 @@ namespace WallstopStudios.DxAudio.Editor
                 return;
             }
 
+            ShowRow(row, library, asset);
+        }
+
+        private void ShowRow(Button row, Object library, Object asset)
+        {
             DxAudioProblemSettings settings = DxAudioProblemSettings.instance;
             Severity highest = Severity.Off;
             row.tooltip = AssetDatabase.GetAssetPath(asset);
