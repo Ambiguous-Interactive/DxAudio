@@ -45,7 +45,8 @@ from typing import Callable, List, Optional, Sequence, Tuple
 TESTS_DIR = Path(__file__).resolve().parent
 # The summary's reason lines share this budget, well inside the gate's 60-line
 # tail (#306). Each failed file gets an equal share of at most
-# REASON_LINES_PER_FILE lines, and never less than one line.
+# REASON_LINES_PER_FILE lines and at least one line; failed files past the
+# budget are counted on one line instead.
 SUMMARY_REASON_LINES = 40
 REASON_LINES_PER_FILE = 8
 # unittest's TextTestResult.separator2: the rule under a FAIL: or ERROR: header.
@@ -181,9 +182,11 @@ def run_tests(selected: Sequence[str], python_executable: str) -> int:
     # on the last line, which always survives.
     limit = max(1, min(REASON_LINES_PER_FILE, SUMMARY_REASON_LINES // len(failed)))
     print("Failure reasons:")
-    for name, exit_code, output in failed:
+    for name, exit_code, output in failed[:SUMMARY_REASON_LINES]:
         for reason in failure_reasons(name, output, limit) or [f"exited {exit_code} with no output"]:
             print(f"{name}: {reason}")
+    if SUMMARY_REASON_LINES < len(failed):
+        print(f"{len(failed) - SUMMARY_REASON_LINES} more failed file(s) past the line budget; see their output above")
     print(f"Self-tests: {len(failed)} of {len(selected)} test file(s) failed.")
     print(f"Failing file(s): {', '.join(name for name, _, _ in failed)}")
     return 1

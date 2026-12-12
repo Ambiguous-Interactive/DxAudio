@@ -173,11 +173,14 @@ REASON_STUBS: Tuple[Tuple[str, str], ...] = (
     ("test_xray_crashes.py", 'raise RuntimeError("planted crash (#306)")\n'),
 )
 LONG_OUTPUT_STUB = ("test_yankee_long_output.py", 'for index in range(200):\n    print(f"long output line {index}")\n')
-# Thirty files with five reasons each overflow the tail unless the summary shares one budget across them.
-BUDGET_STUBS: Tuple[Tuple[str, str], ...] = tuple(
-    (f"test_budget_{index:02d}.py", f'for case in range(5):\n    print(f"  FAIL: Budget_{index:02d}_{{case}} :: budget")\nraise SystemExit(1)\n')
-    for index in range(30)
-)
+
+
+def budget_stubs(count: int) -> Tuple[Tuple[str, str], ...]:
+    """Plant ``count`` failing files with five reasons each; together they overflow the tail without a shared budget."""
+    return tuple(
+        (f"test_budget_{index:02d}.py", f'for case in range(5):\n    print(f"  FAIL: Budget_{index:02d}_{{case}} :: budget")\nraise SystemExit(1)\n')
+        for index in range(count)
+    )
 
 
 RULE = "-" * 70
@@ -306,12 +309,22 @@ def case_failure_reasons_survive_the_gate_tail(python: str) -> None:
 
 
 def case_failure_reasons_share_the_gate_tail(python: str) -> None:
-    tail, _ = gate_tail_of_planted_run(python, BUDGET_STUBS, dict(os.environ, PYTHON_COLORS="0"))
-    rendered = "\n".join(tail)
-    for name, _ in BUDGET_STUBS:
-        assert_true(any(line.startswith(f"{name}: FAIL: ") for line in tail), f"the gate's tail must keep a reason for {name}, got:\n{rendered}")
-    assert_true("Self-tests: 31 of 33 test file(s) failed." in tail, f"the counts must stay in the tail, got:\n{rendered}")
-    assert_true(tail[-1].startswith("Failing file(s): test_budget_00.py, "), f"the failing file names must stay the last line, got:\n{rendered}")
+    # 30 files fit the budget at one line each. 60 files pass it, and at one line each would overflow the 60-line tail;
+    # the files past the budget are only counted.
+    for count in (30, 60):
+        stubs = budget_stubs(count)
+        tail, _ = gate_tail_of_planted_run(python, stubs, dict(os.environ, PYTHON_COLORS="0"))
+        rendered = "\n".join(tail)
+        failed = [name for name, _ in stubs] + ["test_zulu_fails.py"]
+        explained = failed[: run_all.SUMMARY_REASON_LINES]
+        assert_true("Failure reasons:" in tail, f"{count} files: the whole summary must fit in the gate's tail, got:\n{rendered}")
+        for name in explained:
+            assert_true(any(line.startswith(f"{name}: ") for line in tail), f"{count} files: the tail must keep a reason for {name}, got:\n{rendered}")
+        hidden = len(failed) - len(explained)
+        counted = f"{hidden} more failed file(s) past the line budget; see their output above"
+        assert_true((counted in tail) == (0 < hidden), f"{count} files: only files past the budget are counted, got:\n{rendered}")
+        assert_true(f"Self-tests: {len(failed)} of {count + 3} test file(s) failed." in tail, f"{count} files: the counts must stay, got:\n{rendered}")
+        assert_true(tail[-1].startswith("Failing file(s): test_budget_00.py, "), f"{count} files: the file names must stay last, got:\n{rendered}")
 
 
 def case_bounds_parallel_files(python: str) -> None:
