@@ -1,0 +1,157 @@
+<!doctype html>
+<!-- Render at 1280 x 640 in Chromium with Space Grotesk, IBM Plex Sans and JetBrains Mono installed. -->
+<html lang="en">
+    <head>
+        <meta charset="utf-8" />
+        <title>DxAudio social preview</title>
+        <link rel="stylesheet" href="../../docs/stylesheets/dxaudio.css" />
+        <style>
+            * {
+                box-sizing: border-box;
+            }
+            body {
+                position: relative;
+                width: 1280px;
+                height: 640px;
+                margin: 0;
+                color: var(--dxa-ink);
+                background: linear-gradient(115deg, var(--dxa-ground), var(--dxa-banner-mid) 60%, var(--dxa-banner-end));
+                font:
+                    500 28px var(--dxa-font-body),
+                    sans-serif;
+            }
+            svg {
+                position: absolute;
+                width: 100%;
+                bottom: 0;
+                color: var(--dxa-accent);
+                z-index: -1;
+            }
+            header,
+            footer,
+            main,
+            section div {
+                display: flex;
+                align-items: center;
+            }
+            header,
+            footer {
+                position: absolute;
+                inset-inline: 80px;
+                justify-content: space-between;
+                color: var(--dxa-muted);
+            }
+            header,
+            section h2 {
+                font:
+                    700 21px var(--dxa-font-mono),
+                    monospace;
+                letter-spacing: 2px;
+                text-transform: uppercase;
+            }
+            header {
+                top: 64px;
+            }
+            header b {
+                color: var(--dxa-accent-tint);
+            }
+            main {
+                position: absolute;
+                inset: 120px 80px;
+                justify-content: space-between;
+            }
+            h1 {
+                margin: 0;
+                display: flex;
+                align-items: center;
+                font:
+                    700 128px/1.04 var(--dxa-font-display),
+                    sans-serif;
+                letter-spacing: -6px;
+            }
+            h1 img {
+                width: 146px;
+                margin-left: -12px;
+                margin-right: 16px;
+            }
+            h2 {
+                color: var(--dxa-accent);
+                font-size: 48px;
+                margin: 24px 0 12px;
+            }
+            p {
+                margin: 0;
+                color: var(--dxa-body);
+            }
+            section {
+                width: 400px;
+                border-radius: 20px;
+                border: 2px solid var(--dxa-line);
+                background: var(--dxa-well);
+                padding: 37px;
+                box-shadow: 0 16px 40px color-mix(in srgb, var(--dxa-shadow) 22%, transparent);
+            }
+            section h2 {
+                margin: 0 0 30px;
+                color: var(--dxa-ink);
+                font-size: 18px;
+            }
+            section div {
+                color: var(--dxa-accent);
+                margin-top: 24px;
+                font-size: 25px;
+                font-weight: 700;
+            }
+            section i {
+                flex: none;
+                width: 106px;
+                height: 14px;
+                border-radius: 10px;
+                background: currentColor;
+                margin-right: 20px;
+            }
+            .music {
+                color: var(--dxa-music);
+            }
+            .music i {
+                background: linear-gradient(90deg, transparent, currentColor);
+            }
+            .duck {
+                color: var(--dxa-duck);
+            }
+            .duck i {
+                background: none;
+                border: 2px dashed currentColor;
+            }
+            footer {
+                bottom: 56px;
+                font-size: 24px;
+                font-weight: 700;
+            }
+            footer span:first-child {
+                color: var(--dxa-ink);
+            }
+        </style>
+    </head>
+    <body>
+        <svg viewBox="0 0 1280 400" aria-hidden="true">
+            <path d="M0 287 C196 221 320 330 540 265 S868 233 1280 50 V400 H0Z" fill="currentColor" opacity="0.07" />
+            <path d="M0 295 C225 302 399 232 600 260 S1119 274 1280 157" fill="none" stroke="currentColor" stroke-width="2" opacity="0.2" />
+        </svg>
+        <header><b>Unity · C#</b><span>Wallstop Studios</span></header>
+        <main>
+            <article>
+                <h1><img src="../../docs/images/brand/dxaudio-mark.svg" alt="" />DxAudio</h1>
+                <h2>Sound that composes.</h2>
+                <p>Cue assets. Pooled voices. Ducks that stack.</p>
+            </article>
+            <section>
+                <h2>One mix · Three lanes</h2>
+                <div><i></i>SFX voices</div>
+                <div class="music"><i></i>Music fades</div>
+                <div class="duck"><i></i>Ducks compose</div>
+            </section>
+        </main>
+        <footer><span>Sound effects and music for Unity</span><span>MIT-0</span></footer>
+    </body>
+</html>
