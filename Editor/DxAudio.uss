@@ -464,3 +464,35 @@
     height: 38px;
     margin: 4px 2px;
 }
+
+.dxa-settings {
+    flex-direction: row;
+    flex-wrap: wrap;
+    margin: 0 -5px;
+}
+
+.dxa-settings .dxa-panel {
+    flex-grow: 1;
+    flex-basis: 316px;
+    margin-left: 5px;
+    margin-right: 5px;
+}
+
+.dxa-settings .dxa-value {
+    -unity-text-align: middle-right;
+    color: var(--dxa-theme-accent);
+    margin-bottom: 6px;
+}
+
+.dxa-settings .dxa-curve {
+    margin: 6px 0 2px;
+    height: 108px;
+    color: var(--dxa-theme-accent);
+    background-color: var(--dxa-theme-canvas);
+}
+
+.dxa-settings .dxa-axis {
+    flex-direction: row;
+    justify-content: space-between;
+    margin-bottom: 6px;
+}
