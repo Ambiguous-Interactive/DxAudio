@@ -180,6 +180,72 @@ BUDGET_STUBS: Tuple[Tuple[str, str], ...] = tuple(
 )
 
 
+RULE = "-" * 70
+BLOCK = "=" * 70
+# Each case: a test file's captured output, then the reason lines the summary keeps for it at the default limit.
+# The unittest blocks are Python 3.11 to 3.15 output; parsing them needs no newer interpreter.
+REASON_CASES: Tuple[Tuple[str, Tuple[str, ...], Tuple[str, ...]], ...] = (
+    ("helper", ("== suite ==", "  PASS: Before", "  FAIL: Case :: message", "detail", "suite: 1 failed"), ("FAIL: Case :: message",)),
+    (
+        "plain",
+        (BLOCK, "FAIL: test_a (m.T.test_a)", RULE, "Traceback (most recent call last):", '  File "t.py", line 4, in test_a',
+         "    self.fail()", "AssertionError: plain reason", "", RULE, "Ran 1 test in 0.000s", "", "FAILED (failures=1)"),
+        ("FAIL: test_a (m.T.test_a)", "  AssertionError: plain reason"),
+    ),
+    (
+        "chained",
+        (BLOCK, "ERROR: test_b (m.T.test_b)", RULE, "Traceback (most recent call last):", '  File "t.py", line 7, in test_b',
+         "    raise KeyError(1)", "KeyError: 1", "", "During handling of the above exception, another exception occurred:", "",
+         "Traceback (most recent call last):", '  File "t.py", line 9, in test_b', "    raise RuntimeError(2)", "RuntimeError: outer reason",
+         "", RULE, "Ran 1 test in 0.000s"),
+        ("ERROR: test_b (m.T.test_b)", "  RuntimeError: outer reason"),
+    ),
+    (
+        "multi-line source",
+        (BLOCK, "ERROR: test_c (m.T.test_c)", RULE, "Traceback (most recent call last):", '  File "t.py", line 12, in test_c',
+         "    total = (first", "             ~~~~~", "             + second)", "             ^~~~~~~~", "TypeError: source reason", "", RULE),
+        ("ERROR: test_c (m.T.test_c)", "  TypeError: source reason"),
+    ),
+    (
+        "exception group",
+        (BLOCK, "ERROR: test_d (m.T.test_d)", RULE, "  + Exception Group Traceback (most recent call last):",
+         '  |   File "t.py", line 4, in test_d', '  |     raise ExceptionGroup("batch", [ValueError("sub")])',
+         "  | ExceptionGroup: batch (1 sub-exception)", "  +-+---------------- 1 ----------------", "    | ValueError: sub",
+         "    +------------------------------------", "", RULE),
+        ("ERROR: test_d (m.T.test_d)", "  ExceptionGroup: batch (1 sub-exception)"),
+    ),
+    (
+        "exception group with a raised member",
+        (BLOCK, "ERROR: test_e (m.T.test_e)", RULE, "  + Exception Group Traceback (most recent call last):",
+         '  |   File "t.py", line 9, in test_e', '  |     raise ExceptionGroup("batch", [raised()])',
+         "  | ExceptionGroup: batch (1 sub-exception)", "  +-+---------------- 1 ----------------",
+         "    | Traceback (most recent call last):", '    |   File "t.py", line 4, in raised', '    |     raise ValueError("sub")',
+         "    | ValueError: member reason", "    +------------------------------------", "", RULE),
+        ("ERROR: test_e (m.T.test_e)", "  ValueError: member reason"),
+    ),
+    (
+        "no traceback header",
+        (BLOCK, "ERROR: test_f (m.U.test_f)", RULE, "RuntimeError: headless reason", "", RULE, "Ran 1 test in 0.000s"),
+        ("ERROR: test_f (m.U.test_f)", "  RuntimeError: headless reason"),
+    ),
+    (
+        "coloured",
+        (BLOCK, "\x1b[31mFAIL\x1b[0m\x1b[1;31m: test_g (m.T.test_g)\x1b[0m", RULE, "Traceback (most recent call last):",
+         '  File \x1b[35m"t.py"\x1b[0m, line 4', "\x1b[1;35mAssertionError\x1b[0m: \x1b[35mcoloured reason\x1b[0m", "", RULE),
+        ("FAIL: test_g (m.T.test_g)", "  AssertionError: coloured reason"),
+    ),
+    ("crash", ("Traceback (most recent call last):", '  File "t.py", line 1', "    boom()", "NameError: crash reason"),
+     ("Traceback (most recent call last):", '  File "t.py", line 1', "    boom()", "NameError: crash reason")),
+    ("timing only", ("[run-all] test_x.py: 0.010s",), ()),
+)
+
+
+def case_failure_reasons_read_each_output_format() -> None:
+    for label, output, expected in REASON_CASES:
+        actual = run_all.failure_reasons("test_x.py", "\n".join(output), run_all.REASON_LINES_PER_FILE)
+        assert_true(tuple(actual) == expected, f"{label}: expected {list(expected)}, got {actual}")
+
+
 def gate_tail_of_planted_run(python: str, stubs: Sequence[Tuple[str, str]], environment: Dict[str, str]) -> Tuple[List[str], str]:
     """Run the sandboxed runner over the stubs and return the gate's tail of the run, and its stdout."""
     root = new_runner_fixture()
@@ -391,6 +457,7 @@ def main() -> int:
     run_case("Concurrency_BoundsFileWorkers", lambda: case_bounds_parallel_files(python))
     run_case("Concurrency_CoordinatesStartup", lambda: case_overlaps_files_after_bridge_startup(python))
     run_case("SpawnFailure_CountsAsFailed", lambda: case_spawn_failure_counts_as_failed(python))
+    run_case("FailureReasons_ReadEachOutputFormat", case_failure_reasons_read_each_output_format)
     run_case("FailureReasons_SurviveTheGateTail", lambda: case_failure_reasons_survive_the_gate_tail(python))
     run_case("FailureReasons_ShareTheGateTail", lambda: case_failure_reasons_share_the_gate_tail(python))
 
