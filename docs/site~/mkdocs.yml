@@ -1,0 +1,66 @@
+site_name: DxAudio
+site_url: https://ambiguous-interactive.github.io/DxAudio/
+site_description: Sound effects and music from assets for Unity.
+edit_uri: ""
+repo_name: Ambiguous-Interactive/DxAudio
+repo_url: https://github.com/Ambiguous-Interactive/DxAudio
+theme:
+  name: material
+  custom_dir: overrides
+  logo: images/brand/dxaudio-mark.svg
+  favicon: images/brand/dxaudio-mark.svg
+  font: false
+  features:
+    - navigation.tabs
+    - navigation.sections
+    - content.code.copy
+  palette:
+    - scheme: slate
+      primary: custom
+      accent: custom
+      toggle:
+        icon: material/weather-night
+        name: Switch to light mode
+    - scheme: default
+      primary: custom
+      accent: custom
+      toggle:
+        icon: material/weather-sunny
+        name: Switch to dark mode
+plugins:
+  - search
+markdown_extensions:
+  - toc:
+      title: On this page
+  - admonition
+  - pymdownx.highlight:
+      auto_title: true
+      auto_title_map:
+        csharp: "C#"
+  - pymdownx.superfences
+  - pymdownx.tabbed:
+      alternate_style: true
+extra_css:
+  - stylesheets/dxaudio.css
+  - stylesheets/site.css
+nav:
+  - Home: index.md
+  - Getting Started:
+      - Quick Start: quickstart.md
+      - Install: install.md
+  - Guides:
+      - Cues: cues.md
+      - Music: music.md
+      - Ducks: ducks.md
+      - Effects: effects.md
+      - DxMessaging integration: integration.md
+  - Concepts:
+      - Cues: cue-concepts.md
+      - Music: music-concepts.md
+      - Ducks: duck-concepts.md
+  - Editor Tools: editor-tools.md
+  - Reference:
+      - Manual index: manual.md
+      - API and assets: reference.md
+      - Development: development.md
+  - Troubleshooting: troubleshooting.md
