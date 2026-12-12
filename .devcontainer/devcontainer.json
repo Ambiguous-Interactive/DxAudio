@@ -38,6 +38,8 @@
   // sourced and MCP configs regenerated.
   "waitFor": "onCreateCommand",
   "mounts": [
+    // Keep the project tools off the Windows bind mount. Each checkout gets its own install.
+    "source=dxaudio-node-modules-${devcontainerId},target=${containerWorkspaceFolder}/node_modules,type=volume,volume-nocopy",
     // npm + uv caches survive rebuilds so restarts stay fast.
     "source=dxaudio-npm-cache,target=/home/vscode/.npm,type=volume",
     "source=dxaudio-uv-cache,target=/home/vscode/.cache/uv,type=volume",

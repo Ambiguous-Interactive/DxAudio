@@ -23,13 +23,23 @@ anything and **fails with a remediation message instead of invoking sudo** or cr
 is temporarily unreachable at container start, the image-baked versions keep working (bounded offline checks with
 `--offline-ok`).
 
+## Project tools
+
+Each checkout has a Docker volume for `node_modules`. The spelling checker and formatters load their files from
+the volume. Your host keeps its own install. A container rebuild activates the mount for an existing checkout.
+
+On creation, `on_create.py` checks the mount, repairs ownership if needed, then installs the project tools as
+`vscode`. The install uses the npm cache and leaves the host lockfile alone. If the install fails, correct the error
+and run `npm install --include=dev --ignore-scripts --no-save` inside the container. Run the same command after
+changing the development dependencies in `package.json`.
+
 ## Open speed and rebuilds
 
 - The Dockerfile builds with Docker layer cache **enabled** (unlike NovaSharp's `--no-cache` setup): cold builds take a
   few minutes, rebuilds are seconds.
 - The moving npm `latest` dist-tags are resolved at container create/start by `install_npm_tools.py`, which only
   installs tools whose installed version differs — a no-op when everything is current.
-- Named volumes persist npm + uv caches and every agent's auth home (`~/.codex`, `~/.claude`, `~/.claude-zai`,
+- Other named volumes persist npm + uv caches and every agent's auth home (`~/.codex`, `~/.claude`, `~/.claude-zai`,
   `~/.claude-openrouter`, `~/.local/share/opencode`, `~/.config/nanocoder`, `~/.gemini`) across **full rebuilds**: log in once. The
   image pre-creates those mount targets with `vscode` ownership so fresh volumes start writable (Docker seeds a new
   volume from the image path when it exists, and from `root:root` when it does not); `post_start.py` and the launchers
