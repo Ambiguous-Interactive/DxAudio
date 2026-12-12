@@ -91,12 +91,13 @@ public sealed class LevelMusic : MonoBehaviour
 ## 6. Check the result
 
 Add **Audio Diagnostics** to `Audio`. Assign **Sfx Player** to **Sfx** and, if present, **Music Player** to **Music**.
-Tick **Enabled** on the overlay before pressing **Play**. In the Game view, look for 16 voices and one busy voice
-while the clip plays.
+Tick **Enabled** on the overlay. Watch the Game view as you press **Play**. Look for `16 voices, 1 busy` during
+playback. The busy count returns to zero when the clip ends. If you miss it, stop Play Mode, use a clip that lasts
+a few seconds and press **Play** again.
 
-If the sound is missing, check **Dropped**. For `NotPlayable`, check that the key is `door` and the take has a
-clip. The [list of drop reasons](troubleshooting.md#a-cue-is-dropped) also applies to the `SfxPlayer.CueDropped`
-event.
+If the sound is missing, check **Dropped**. For `NotPlayable`, confirm that the player's assigned library lists
+`Door` under **Cues**, the cue's **Key** is `door` and its take has a clip. The
+[list of drop reasons](troubleshooting.md#a-cue-is-dropped) also applies to the `SfxPlayer.CueDropped` event.
 
 ## Next
 
