@@ -35,6 +35,7 @@ _music.BusChain = musicBus;
 ```
 
 To process the summed output, add **Audio Mix Bus** to the GameObject with the **Audio Listener** and assign the chain.
+Move any **Audio Source** on that object to a different GameObject.
 
 <!-- snippet: unity statements GameObject _listenerObject, DspChainAsset masterChain -->
 

@@ -408,6 +408,22 @@ namespace WallstopStudios.DxAudio.Tests.Editor
         }
 
         [Test]
+        public void TheMixBusInspectorWarnsWhenASourceTakesTheListenerCallback()
+        {
+            using MadeObjects made = new();
+            GameObject rig = made.Track(new GameObject("Listener"));
+            rig.SetActive(false);
+            rig.AddComponent<AudioListener>();
+            rig.AddComponent<AudioSource>();
+            AudioMixBus bus = rig.AddComponent<AudioMixBus>();
+            UnityEditor.Editor editor = made.Track(UnityEditor.Editor.CreateEditor(bus, typeof(AudioMixBusEditor)));
+            HelpBox warning = editor.CreateInspectorGUI().Q<HelpBox>();
+            Assert.That(warning != null, Is.True);
+            Assert.That(warning.text, Does.Contain("Move the AudioSource"));
+            Assert.That(warning.text, Does.Contain("only that source"));
+        }
+
+        [Test]
         public void AMusicTrackInspectorOffersTheLoadTypeWrite()
         {
             const string FixtureGuid = "5081b21fa3e1420dbfaac900a77b4b24";

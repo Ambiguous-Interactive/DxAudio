@@ -58,6 +58,20 @@ and on Unity 6000.5.2f1 WebGL (`maxLeadMs 111.3 ms`, `paramLatencyMs 15.49 ms` /
 **Reopen if:** Unity fixes WebGL `PlayScheduled` jitter and adds zero-allocation clip reuse with sub-frame parameter
 latency.
 
+### Drum loop parity
+
+The WebGL smoke build copies `Samples~/Synthesis/Scripts/DrumGroove.cs` into the validation project.
+The build editor renders Tight and Open with seed 81, then stores each bar as 96,000 little-endian floats
+beside the player. The player renders the same two bars independently. Each bar goes through two paths.
+
+- Bake to 24-bit PCM with `DspWavWriter`, read it back and fill a mono clip.
+- Send the float samples directly through `WebLiveAudioSink`.
+
+The browser records the actual buffer after Web Audio accepts each start. The driver checks 48 kHz mono,
+the frame count, finite samples, audible RMS and every absolute error against `2^-20`. A missing or duplicate
+start fails. The report keeps the maximum error and its sample index for each path. This covers the inputs
+to Web Audio. Browser output resampling, lossy file imports and speakers remain outside the comparison.
+
 ### Clip-first
 
 **Decision:** prefer clips. Bake at build time, or render into a clip at warm-up and play it like any

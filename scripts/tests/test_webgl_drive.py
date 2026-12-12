@@ -8,6 +8,7 @@ import hashlib
 import json
 import os
 import socket
+import struct
 import sys
 import tempfile
 import threading
@@ -497,6 +498,69 @@ class CdpRoundTripTests(unittest.TestCase):
         assert self.pong_seen.wait(timeout=2), "the client never ponged the ping"
 
 
+class DrumParityTests(unittest.TestCase):
+    def setUp(self) -> None:
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.build = Path(folder.name)
+        self.native = struct.pack("<f", 0.25) * 96_000
+        self.capture: dict[str, dict[str, object]] = {}
+        for preset in ("tight", "open"):
+            (self.build / f"{preset}.f32").write_bytes(self.native)
+            for route in ("baked", "bridge"):
+                self.capture[f"{preset}-{route}"] = {
+                    "rate": 48_000,
+                    "channels": 1,
+                    "starts": 1,
+                    "pcm": base64.b64encode(self.native).decode("ascii"),
+                }
+
+    def check(self) -> list[webgl_drive.Finding]:
+        return webgl_drive.compare_drum_buffers({"drums": self.capture}, self.build)
+
+    def test_every_sample_including_last_is_checked_against_native(self) -> None:
+        for key, error in (("tight-baked", 2**-20), ("open-bridge", 2**-19)):
+            data = self.native[:-4] + struct.pack("<f", 0.25 + error)
+            self.capture[key]["pcm"] = base64.b64encode(data).decode("ascii")
+        results = self.check()
+        assert len(results) == 4
+        errors = [finding.message for finding in results if finding.severity == "fail"]
+        assert len(errors) == 1
+        assert "open-bridge" in errors[0]
+        assert "95999" in errors[0]
+        assert all("pcm" not in entry for entry in self.capture.values())
+
+    def test_bad_buffers_fail_independently(self) -> None:
+        for bad in (
+            self.native[4:],
+            self.native + bytes(4),
+            bytes(len(self.native)),
+            self.native[:-4] + struct.pack("<f", float("nan")),
+            self.native[:-4] + struct.pack("<f", float("inf")),
+        ):
+            with self.subTest(length=len(bad)):
+                entry: dict[str, object] = {
+                    "pcm": base64.b64encode(bad).decode("ascii"),
+                    "starts": 1,
+                    "rate": 48_000,
+                    "channels": 1,
+                }
+                self.capture = {"tight-bridge": entry}
+                assert sum(line.severity == "fail" for line in self.check()) == 4
+
+    def test_missing_duplicate_stereo_and_wrong_rate_fail(self) -> None:
+        del self.capture["tight-baked"]
+        self.capture["tight-bridge"]["starts"] = 2
+        self.capture["open-baked"]["channels"] = 2
+        self.capture["open-bridge"]["rate"] = 44_100
+        assert sum(line.severity == "fail" for line in self.check()) == 4
+
+    def test_bad_native_buffers_fail_both_presets(self) -> None:
+        (self.build / "tight.f32").unlink()
+        (self.build / "open.f32").write_bytes(self.native[:-4] + struct.pack("<f", float("nan")))
+        assert sum(line.severity == "fail" for line in self.check()) >= 2
+
+
 class FakeBrowserDriveTests(unittest.TestCase):
     """Drives the whole harness against a fake Chromium over real sockets."""
 
@@ -513,6 +577,8 @@ class FakeBrowserDriveTests(unittest.TestCase):
         (build / "Build" / "smoke.wasm").write_bytes(b"wasm")
         (build / "Build" / "smoke.data").write_bytes(b"data")
         self.build = build
+        for preset in ("tight", "open"):
+            (build / f"{preset}.f32").write_bytes(struct.pack("<f", 0.25) * 96_000)
         self.browser = self.root / "fake-browser.py"
         self.browser.write_text(FAKE_BROWSER, encoding="utf-8")
         self.browser.chmod(0o755)
@@ -529,6 +595,10 @@ class FakeBrowserDriveTests(unittest.TestCase):
                     timeout_seconds=timeout_seconds,
                 )
             )
+
+    def test_an_older_player_without_drum_starts_fails(self) -> None:
+        message = _expect_drive_failure(lambda: self._run("no-drums", 30.0))
+        assert "tight-baked" in message
 
     def test_ok_report_passes_and_keeps_the_build_pristine(self) -> None:
         status = self._run("ok", 30.0)
@@ -622,6 +692,12 @@ REPORTS = {
     },
 }
 report = REPORTS.get(control, REPORTS["ok"])
+if control == "ok":
+    pcm = base64.b64encode(struct.pack("<f", 0.25) * 96_000).decode("ascii")
+    report["drums"] = {
+        key: {"starts": 1, "channels": 1, "rate": 48000, "pcm": pcm}
+        for key in ("tight-baked", "tight-bridge", "open-baked", "open-bridge")
+    }
 
 class Handler(BaseHTTPRequestHandler):
     def do_GET(self):
@@ -711,8 +787,10 @@ def handle_ws():
         header = bytes([0x81])
         if len(payload) < 126:
             header += bytes([len(payload)])
-        else:
+        elif len(payload) < 65536:
             header += bytes([126]) + struct.pack(">H", len(payload))
+        else:
+            header += bytes([127]) + struct.pack(">Q", len(payload))
         connection.sendall(header + payload)
 
     while True:

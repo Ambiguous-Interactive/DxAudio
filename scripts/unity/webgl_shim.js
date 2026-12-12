@@ -44,6 +44,7 @@
             worklets: 0,
             played: { dry: false, shaped: false },
             synthetic: null,
+            drums: {},
             live: null,
             done: false,
             errors: [],
@@ -101,6 +102,31 @@
                 reportedChunks: 0,
             };
             return report.live;
+        }
+
+        function captureDrums(phase, buffer) {
+            var entry = report.drums[phase];
+            if (entry) {
+                entry.starts += 1;
+                return;
+            }
+            entry = { starts: 1, rate: buffer.sampleRate, channels: buffer.numberOfChannels };
+            report.drums[phase] = entry;
+            if (buffer.length !== 96000 || buffer.numberOfChannels !== 1) {
+                return;
+            }
+            // Copy the exact samples at start. A later stop can release the Web Audio buffer.
+            var channel = buffer.getChannelData(0);
+            var bytes = new Uint8Array(channel.byteLength);
+            var view = new DataView(bytes.buffer);
+            for (var i = 0; i < channel.length; i += 1) {
+                view.setFloat32(i * 4, channel[i], true);
+            }
+            var binary = "";
+            for (var offset = 0; offset < bytes.length; offset += 8192) {
+                binary += String.fromCharCode.apply(null, bytes.subarray(offset, offset + 8192));
+            }
+            entry.pcm = btoa(binary);
         }
 
         function bufferRms(buffer) {
@@ -326,6 +352,9 @@
                 note(entry);
                 report.started += 1;
                 noteRms(rms);
+                if (this.buffer && /^(tight|open)-(baked|bridge)$/.test(phase)) {
+                    captureDrums(phase, this.buffer);
+                }
                 if (phase === "synthetic") {
                     var synthEntry = ensureSyntheticReport();
                     synthEntry.started += 1;

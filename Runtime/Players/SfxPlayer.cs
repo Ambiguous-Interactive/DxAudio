@@ -47,6 +47,7 @@ namespace WallstopStudios.DxAudio
     /// <see cref="Play(SfxCue)"/>, and its sound settings to <see cref="Volume"/> and <see cref="Muted"/>.
     /// </remarks>
     [DisallowMultipleComponent]
+    [Icon("Packages/com.wallstop-studios.dxaudio/Editor/Icons/DxAudio.png")]
     [AddComponentMenu("Wallstop Studios/DxAudio/Sfx Player")]
     public sealed class SfxPlayer : MonoBehaviour
     {

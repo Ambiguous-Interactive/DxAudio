@@ -1,8 +1,7 @@
 # DSP mix bus
 
-`AudioMixBus` runs a chain on the object that carries the `AudioListener`. Unity sums every source and calls a filter on
-that object with the mix, which is the only place in a scene where a script sees the sum. A per-voice bus cannot hold a
-ceiling over several voices, because it only ever holds one.
+`AudioMixBus` runs a chain on a dedicated `AudioListener`. A filter there receives the summed output.
+A per-voice bus sees one voice at a time and cannot hold a ceiling over several voices.
 
 - It shapes the whole scene, including sources this package does not play, so it is a master stage and not a group bus.
   Group routing stays with `AudioMixer` groups through the libraries' `MixerGroup` fields and the cue override.
@@ -11,10 +10,9 @@ ceiling over several voices, because it only ever holds one.
 - Its chain is a recipe like any other. Changing `Chain` selects a prepared slot and asks for a clear at the next block;
   setting the asset that already runs does nothing, so a scene that sets the same bus again does not restart a release.
 - A device change re-prepares the chain from `AudioSettings.OnAudioConfigurationChanged`, on the main thread.
-- Attached to any object but the listener's, the component receives no block. `IsOnListener` and the inspector report
-  that, and `SkippedBlocks` counts a block no prepared chain could run. `ProcessBuffer` is the path a test drives.
-- Put it on an object with no `AudioSource`. The engine runs a filter on the listener's object for a source there too,
-  so one chain would shape that sound and then the mix. The inspector names that case.
+- `IsOnListener` checks for the listener. Keep all `AudioSource` components on other objects. A local source can
+  take over the filter callback even while silent. The inspector flags either placement problem.
+- `SkippedBlocks` counts blocks that no prepared chain could run. Tests feed blocks through `ProcessBuffer`.
 - For category processing, author effects on [category mixer groups](#category-mixer-groups).
 - Nothing registers with a mix bus and nothing is buffered. Unity has summed each block before the filter runs, so a
   source that starts or stops mid-block is simply present or absent in the next block; there is no source list to keep,
@@ -39,9 +37,43 @@ Two voices that each leave their own bus under the ceiling still sum 6 dB above 
 can fix. The mix bus runs once per block, so its cost does not grow with the pool; the chain above is the same work a
 per-voice bus would do for every voice.
 
-The play-mode path, where the engine actually calls `OnAudioFilterRead` on the listener's object, is not measured here:
-the bridge refuses play mode and edit mode renders no audio. The callback contract is Unity's documented behaviour for a
-script on an `AudioListener`; issue #46 carries the play-mode probe.
+### Player capture
+
+Edit Mode produced no audio and a Play Mode request over the bridge stalled the host. A
+[standalone Windows player](https://github.com/Ambiguous-Interactive/DxAudio/actions/runs/49030445192/job/150812952878) ran the probe at 60 frames per second
+on Unity 6000.5.2f1. `AudioRenderer` captured stereo at 48 kHz with four 1,024-frame DSP buffers.
+
+Two synchronized 375 Hz tones each peaked at 0.5. Their sum peaked at 1.0 dry and with separate -6 dB limiters.
+One -6 dB listener limiter held the sum to 0.5011872 without skipping a block. Removing the chain restored 1.0.
+
+With a source component on the listener, a trace filter halved every sample. The remote source peaked at 0.125
+and the local source at 0.5. Each row had 15 callbacks in the measurement window. The first 12 agreed.
+
+| Playing     | Peak at filter input | Output peak |
+| ----------- | -------------------: | ----------: |
+| Remote only |                    0 |       0.125 |
+| Local only  |                  0.5 |        0.25 |
+| Both        |                  0.5 |       0.375 |
+
+The remote sound bypassed the filter. Processing both the local source and then the sum would have produced
+0.1875 with both playing. A dedicated listener avoids this routing problem.
+
+For the [clip comparison](audio-design.md#clip-load-type), the same 30-second, 44.1 kHz stereo recording used
+Vorbis with preload off. All 18 starts followed a silent control. The wall clock ran from `Play` until the first
+capture containing a nonzero sample returned. The audio clock counted sample frames in the captured stream.
+Fifteen starts had a 1,025-frame offset. One compressed and two streaming starts had a one-frame offset.
+These measurements exclude speaker latency. The test did not flush OS caches.
+
+A drop in `timeSamples` from the final quarter to the first marked a wrap. With five wraps, nearest-rank p95 is
+the maximum. Including four frames on either side gives 45 observations per load type. Times below are in ms.
+
+| Load type            | Frame p95 / max near wraps | Frame p95 away | Render call p95 / max near wraps |
+| -------------------- | -------------------------: | -------------: | -------------------------------: |
+| Decompress On Load   |            17.032 / 17.215 |         17.001 |                    0.086 / 0.198 |
+| Compressed In Memory |            17.219 / 17.408 |         17.110 |                    0.385 / 0.454 |
+| Streaming            |            16.982 / 16.999 |         16.984 |                    0.056 / 0.096 |
+
+Frame intervals include pacing and decode work. They cannot isolate disk reads or predict slower storage.
 
 ## Category mixer groups
 

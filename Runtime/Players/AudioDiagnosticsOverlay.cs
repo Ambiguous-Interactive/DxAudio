@@ -13,6 +13,7 @@ namespace WallstopStudios.DxAudio
     /// while the overlay is open.
     /// </remarks>
     [DisallowMultipleComponent]
+    [Icon("Packages/com.wallstop-studios.dxaudio/Editor/Icons/DxAudio.png")]
     [AddComponentMenu("Wallstop Studios/DxAudio/Audio Diagnostics")]
     public sealed class AudioDiagnosticsOverlay : MonoBehaviour
     {

@@ -36,6 +36,7 @@
     "Tests",
     "Tests.meta",
     "Samples~/BasicUsage",
+    "Samples~/Synthesis",
     "CHANGELOG.md",
     "CHANGELOG.md.meta",
     "LICENSE.md",
@@ -53,6 +54,11 @@
       "displayName": "Basic usage",
       "description": "Plays a cue, holds a loop, starts music and ducks it.",
       "path": "Samples~/BasicUsage"
+    },
+    {
+      "displayName": "Drum synthesis",
+      "description": "Compare two seeded drum presets on a 16-step sequencer.",
+      "path": "Samples~/Synthesis"
     }
   ],
   "scripts": {

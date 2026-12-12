@@ -987,6 +987,11 @@ def _stage_player_build(
         ),
         f"{build.kind} smoke",
     )
+    if build == WEBGL_BUILD:
+        pattern = package_root / "Samples~/Synthesis/Scripts/DrumGroove.cs"
+        if not pattern.is_file():
+            raise ValidationFailure(f"The drum sample is missing: {pattern}")
+        shutil.copyfile(pattern, assets_path / pattern.name)
     return [
         "-buildTarget",
         build.target,
@@ -1498,7 +1503,7 @@ def run(options: argparse.Namespace) -> int:
         receipt = build.receipt
     else:
         staged_package = project_path / "DxAudio"
-        sample_path = assets_path / "BasicUsage"
+        sample_path = assets_path / "Samples"
         docs_path = assets_path / "DocSnippets"
         prepare_script = Path(__file__).resolve().parents[2] / "scripts/unity/prepare-package.py"
         prepare_args = [

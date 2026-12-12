@@ -5,10 +5,9 @@ namespace WallstopStudios.DxAudio
 
     /// <summary>Runs a chain on the final mix of every source, on the object that carries the AudioListener.</summary>
     /// <remarks>
-    /// Unity sums every source before it hands a block to a filter on the listener's object, so a chain here acts on
-    /// the mix rather than on one voice. That is the only stage in this package that sees the sum: the bus on
-    /// <see cref="AudioFilterHost" /> runs once per voice, so two voices that each fit under a ceiling can still sum
-    /// above it, while a mix bus holds the ceiling of the sum.
+    /// Keep every AudioSource on a separate object from the listener. A local source can take over the callback
+    /// and leave the other voices outside the bus. A filter on a dedicated listener receives their sum. The bus
+    /// on <see cref="AudioFilterHost" /> runs once per voice, so two voices under the ceiling can sum above it.
     ///
     /// A mix bus adds no buffering of its own. It shapes the block Unity gives it in place, so the only delay is the
     /// one its chain reports, and only effects with a lookahead or a window report any.
@@ -17,6 +16,7 @@ namespace WallstopStudios.DxAudio
     /// master stage; use the per-voice bus for shaping one player.
     /// </remarks>
     [DisallowMultipleComponent]
+    [Icon("Packages/com.wallstop-studios.dxaudio/Editor/Icons/DxAudio.png")]
     [AddComponentMenu("Wallstop Studios/DxAudio/Audio Mix Bus")]
     public sealed class AudioMixBus : MonoBehaviour
     {
@@ -80,7 +80,7 @@ namespace WallstopStudios.DxAudio
         private int ReadingChannels => 0 < _liveChannels ? _liveChannels : _layout.Channels;
 
         [SerializeField]
-        [Tooltip("The chain this bus runs on the final mix, after Unity sums every source. Attach this object to the AudioListener.")]
+        [Tooltip("The chain this bus runs on the final mix, after Unity sums every source. Use a listener object without an AudioSource.")]
         private DspChainAsset _chain;
 
         private readonly AudioLayout _layout = new();

@@ -577,6 +577,9 @@ class UnityRunnerTests(unittest.TestCase):
             (self.fixture / (path + ".meta")).touch()
             (self.fixture / path / (path + ".asmdef")).write_text("{}", encoding="utf-8")
         (self.fixture / "package.json").write_text("{}", encoding="utf-8")
+        groove = Path("Samples~/Synthesis/Scripts/DrumGroove.cs")
+        (self.fixture / groove).parent.mkdir(parents=True)
+        shutil.copy2(ROOT / groove, self.fixture / groove)
         (self.fixture / ".net-tests" / "prepare_analyzers.py").write_text(FAKE_FETCH, encoding="utf-8")
         for path in (
             "UnityHelpers.ruleset",
@@ -847,6 +850,10 @@ class UnityRunnerTests(unittest.TestCase):
         self.assertTrue((project / "Assets/Editor/SmokePlayerBuild.cs").is_file())
         self.assertTrue((project / "Assets/Editor/PlayerBuildErrors.cs").is_file())
         self.assertTrue((project / "Assets/WebGlSmokePlayer.cs").is_file())
+        self.assertEqual(
+            (project / "Assets/DrumGroove.cs").read_bytes(),
+            (ROOT / "Samples~/Synthesis/Scripts/DrumGroove.cs").read_bytes(),
+        )
         manifest = json.loads((project / "Packages/manifest.json").read_text(encoding="utf-8-sig"))
         self.assertNotIn("testables", manifest)
         self.assertNotIn("com.unity.test-framework", manifest["dependencies"])

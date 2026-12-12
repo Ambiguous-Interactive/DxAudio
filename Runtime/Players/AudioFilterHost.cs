@@ -20,6 +20,7 @@ namespace WallstopStudios.DxAudio
     /// <see cref="AudioMixBus" />, which runs on the object that carries the listener.
     /// </remarks>
     [DisallowMultipleComponent]
+    [Icon("Packages/com.wallstop-studios.dxaudio/Editor/Icons/DxAudio.png")]
     [AddComponentMenu("Wallstop Studios/DxAudio/Audio Filter Host")]
     public sealed class AudioFilterHost : MonoBehaviour
     {
