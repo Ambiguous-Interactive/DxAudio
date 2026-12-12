@@ -275,6 +275,27 @@ namespace WallstopStudios.DxAudio.Tests.Editor
         }
 
         [Test]
+        public void StoredMusicDurationsLeaveFiniteValuesAlone()
+        {
+            using MadeObjects made = new();
+            MusicLibrary library = made.Track(MusicLibrary.Create(null, 1f, 2f));
+            MusicDuck duck = made.Track(MusicDuck.Create(MusicDuckHolders.One, 0.5f, applySeconds: 3f, releaseSeconds: 4f));
+            using SerializedObject storedLibrary = new(library);
+            storedLibrary.FindProperty("_fadeOutSeconds").floatValue = float.NaN;
+            _ = storedLibrary.ApplyModifiedPropertiesWithoutUndo();
+            using SerializedObject storedDuck = new(duck);
+            storedDuck.FindProperty("_applySeconds").floatValue = float.NaN;
+            _ = storedDuck.ApplyModifiedPropertiesWithoutUndo();
+            library.OnAfterDeserialize();
+            duck.OnAfterDeserialize();
+
+            Assert.That(library.FadeInSeconds, Is.EqualTo(1f));
+            Assert.That(library.FadeOutSeconds, Is.Zero);
+            Assert.That(duck.ApplySeconds, Is.Zero);
+            Assert.That(duck.ReleaseSeconds, Is.EqualTo(4f));
+        }
+
+        [Test]
         public void AnEaseStoredBeforeTheSentinelKeepsItsCurve()
         {
             using MadeObjects made = new();

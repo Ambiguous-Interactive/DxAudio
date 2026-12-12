@@ -6,7 +6,7 @@ namespace WallstopStudios.DxAudio
     /// <remarks>
     /// Time is passed in rather than read, so a ramp is a pure function of how long it has run and can be
     /// tested without a frame loop. A ramp of zero seconds is already finished: it lands on its target the
-    /// first time it is read, rather than dividing by zero.
+    /// first time it is read, rather than dividing by zero. Negative and non-finite durations count as zero.
     /// </remarks>
     public struct MusicRamp
     {
@@ -29,7 +29,7 @@ namespace WallstopStudios.DxAudio
         {
             this.from = from;
             this.to = to;
-            this.seconds = Math.Max(0f, seconds);
+            this.seconds = ClampDuration(seconds);
             this.ease = ease;
             _elapsedSeconds = 0f;
         }
@@ -38,6 +38,11 @@ namespace WallstopStudios.DxAudio
         public static MusicRamp At(float value)
         {
             return new MusicRamp(value, value, 0f, MusicEase.Linear);
+        }
+
+        internal static float ClampDuration(float seconds)
+        {
+            return 0f < seconds && AudioMath.IsFinite(seconds) ? seconds : 0f;
         }
 
         /// <summary>Moves the ramp on by <paramref name="deltaSeconds"/> and returns its value.</summary>
