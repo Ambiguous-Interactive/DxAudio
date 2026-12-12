@@ -107,6 +107,25 @@ def case_plan_splits_groups_by_changed_path(python: str) -> None:
         remove_temp_root(repo)
 
 
+def case_plan_excludes_format_targets_through_links(python: str) -> None:
+    repo = new_plan_repo()
+    try:
+        write_fixture_file(repo, "Runtime/Target.cs", "class Real { }\n")
+        try:
+            (repo / "Runtime/Link.cs").symlink_to("Target.cs")
+            (repo / "Linked.md").symlink_to("README.md")
+        except OSError:
+            if os.name != "nt":
+                raise
+            print("    SKIP: file links require Windows Developer Mode or symlink privilege.")
+            return
+        plan = invoke_fast_check_plan(repo, python)
+        assert_true(plan["csharp"] == ["Runtime/Target.cs"], f"unexpected C# targets: {plan['csharp']}")
+        assert_true(not plan["markdown"], f"unexpected Markdown targets: {plan['markdown']}")
+    finally:
+        remove_temp_root(repo)
+
+
 def case_plan_ignores_docs_only_trees(python: str) -> None:
     repo = new_plan_repo()
     try:
@@ -425,6 +444,7 @@ def main() -> int:
     python = find_python()
 
     run_case("Plan_SplitsGroupsByChangedPath", lambda: case_plan_splits_groups_by_changed_path(python))
+    run_case("Plan_ExcludesFormatTargetsThroughLinks", lambda: case_plan_excludes_format_targets_through_links(python))
     run_case("Plan_IgnoresDocsOnlyTrees", lambda: case_plan_ignores_docs_only_trees(python))
     run_case(
         "Plan_CoversTheEngineFreeWarningSetting",

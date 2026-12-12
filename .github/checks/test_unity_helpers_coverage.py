@@ -464,7 +464,7 @@ def _gate_upstream_invocations(root: Path) -> tuple[list[list[str]], list[list[s
             for _, lane in gate.scoped_lanes(
                 gate.DiffScope(
                     changed_csharp=(),
-                    csharp_roots=(),
+                    format_changed=False,
                     analysis_changed=False,
                     markdown_changed=False,
                     documentation_changed=False,

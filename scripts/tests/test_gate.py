@@ -857,90 +857,160 @@ def case_scoped_lane_table_keeps_whole_tree_without_a_base(python: str) -> None:
     assert_true(json.loads(output)["same"] is True, "a missing base must keep the whole-tree ladder byte for byte")
 
 
-def case_scoped_lane_table_formats_the_listed_csharp_roots(python: str) -> None:
-    output, exit_code = run_gate_driver(
-        python,
-        [
-            'scoped = gate.scoped_lanes(gate.DiffScope(changed_csharp=("Runtime/A.cs",), csharp_roots=("Runtime", "Tests")))',
-            "steps = {step.name: list(step.args) for _, lane in scoped for step in lane}",
-            'unchanged = gate.scoped_lanes(gate.DiffScope(changed_csharp=(), csharp_roots=("Runtime",)))',
-            # Git listed files, but no root is safe: the step drops rather than fall back to ".", which follows links.
-            'unsafe = {step.name: list(step.after) for _, lane in gate.scoped_lanes(gate.DiffScope(changed_csharp=("Runtime/A.cs",), csharp_roots=())) for step in lane}',
-            'unscanned = {step.name: list(step.args) for _, lane in gate.scoped_lanes(gate.DiffScope(changed_csharp=("Runtime/A.cs",))) for step in lane}',
-            # A synthetic tree, so the real checkout's folders cannot change the answer: Missing~ is absent, Top.cs is a root file.
-            "import tempfile, pathlib",
-            "fixture = pathlib.Path(tempfile.mkdtemp(prefix='gate-roots-'))",
-            "[(fixture / name).mkdir() for name in ('Runtime', 'Tests')]",
-            "(fixture / 'Top.cs').write_text('class Top { }', encoding='utf-8')",
-            # A root that became a link must not reach CSharpier, which would format the link's target.
-            "try:",
-            "    (fixture / 'Linked').symlink_to(fixture / 'Tests', target_is_directory=True)",
-            "except OSError:",
-            # Windows without the symlink privilege still makes a folder junction, which must count as a link.
-            "    _ = __import__('_winapi').CreateJunction(str(fixture / 'Tests'), str(fixture / 'Linked')) if __import__('os').name == 'nt' else None",
-            # On Unix a backslash is part of a name: the folder Odd\\Folder is one root, not Odd.
-            "odd = 'Odd' + chr(92) + 'Folder'",
-            "posix = __import__('os').name != 'nt'",
-            "_ = (fixture / odd).mkdir() if posix else None",
-            "gate.REPO_ROOT = fixture",
-            'roots = gate.csharp_format_roots(["Runtime/Core/A.cs", "Runtime/B.cs", "Tests/Editor/C.cs", "Missing~/D.cs", "Top.cs", "Linked/E.cs", odd + "/F.cs"])',
-            'linked_only = gate.csharp_format_roots(["Linked/E.cs", "Missing~/D.cs"])',
-            "__import__('shutil').rmtree(fixture)",
-            'print(json.dumps({"format": steps["csharp.format"], "unchanged": [step.name for _, lane in unchanged for step in lane], "unsafe": unsafe, "unscanned": unscanned["csharp.format"], "roots": roots, "linked_only": linked_only, "posix": posix, "none": gate.csharp_format_roots(None), "empty": gate.csharp_format_roots([])}))',
-        ],
-    )
-    assert_exit_code(0, f"the driver must succeed (got {exit_code}): {output}", exit_code)
-    result = json.loads(output)
-    assert_true(
-        result["format"] == ["dotnet", "tool", "run", "csharpier", "--", "format", "Runtime", "Tests"],
-        f"the format step must take the listed roots, got {result['format']}",
-    )
-    assert_true("csharp.format" not in result["unchanged"], "a diff with no C# must still drop the format step")
-    expected = (["Odd\\Folder"] if result["posix"] else []) + ["Runtime", "Tests", "Top.cs"]
-    assert_true(result["roots"] == expected, f"only real folders on disk may reach CSharpier, got {result['roots']}")
-    assert_true(result["none"] is None, "a failed listing must keep the whole-tree '.'")
-    assert_true(
-        result["empty"] == [] and result["linked_only"] == [],
-        f"a listing with no real folder must name no root, got {result['empty']} and {result['linked_only']}",
-    )
-    assert_true("csharp.format" not in result["unsafe"], "no safe root must drop the format step, never fall back to '.'")
-    waiting = [name for name, after in result["unsafe"].items() if "csharp.format" in after]
-    assert_true(waiting == [], f"no step may wait on the dropped format step, got {waiting}")
-    assert_true(result["unscanned"][-1] == ".", f"no scan must keep the whole-tree '.', got {result['unscanned']}")
+def case_formatter_only_gets_regular_files() -> None:
+    from unittest.mock import patch
 
+    import csharp_format
 
-def case_scan_lists_a_root_for_every_csharpier_file_git_lists(python: str) -> None:
-    # A synthetic repository, so the case reads no state that a parallel test or an edit could change.
-    repo = new_temp_root(prefix="gate-scan-")
+    temp = new_temp_root(prefix="gate-format-")
     try:
-        for arguments in (["init", "-q"], ["config", "user.email", "agent@example.com"], ["config", "user.name", "Agent"]):
-            subprocess.run(["git", "-C", str(repo), *arguments], check=True, capture_output=True)
+        repo = temp / "repo"
+        repo.mkdir()
+        git = ["git", "-C", str(repo)]
+        subprocess.run([*git, "init", "-q"], check=True)
         write_fixture_file(repo, ".gitignore", "ignored/\n")
         write_fixture_file(repo, "Runtime/Core/A.cs", "class A { }\n")
-        write_fixture_file(repo, "notes.md", "# Notes\n")
-        subprocess.run(["git", "-C", str(repo), "add", "-A"], check=True, capture_output=True)
-        subprocess.run(["git", "-C", str(repo), "commit", "-q", "-m", "base"], check=True, capture_output=True)
-        # Untracked: a folder with only MSBuild props, an upper-case extension, and an ignored tree.
-        write_fixture_file(repo, "Build/Directory.Build.props", "<Project />\n")
-        write_fixture_file(repo, "Directory.Build.props", "<Project />\n")
-        write_fixture_file(repo, "Upper/B.CS", "class B { }\n")
+        write_fixture_file(repo, "Missing.cs", "class Missing { }\n")
+        write_fixture_file(repo, "Linked/D.cs", "class D { }\n")
+        subprocess.run([*git, "add", "-A"], check=True)
+        (repo / "Missing.cs").unlink()
+        outside = temp / "outside"
+        (repo / "Linked").rename(outside)
+        try:
+            (repo / "Linked").symlink_to(outside, target_is_directory=True)
+            (repo / "Runtime/LinkFile.cs").symlink_to(outside / "D.cs")
+            (repo / "Runtime/Linked").symlink_to(outside, target_is_directory=True)
+        except OSError:
+            if os.name != "nt":
+                raise
+            if not (repo / "Linked").exists():
+                import _winapi
+
+                _winapi.CreateJunction(str(outside), str(repo / "Linked"))
         write_fixture_file(repo, "ignored/C.cs", "class C { }\n")
+        write_fixture_file(repo, "notes.md", "# Notes\n")
+        expected = ["Runtime/Core/A.cs", "Build/Directory.Build.props", "Top.cs", "-flag.cs", "@group.cs"]
+        expected.extend(f"Upper/B.{ext}" for ext in ("CS", "CSX", "CSPROJ", "PROPS", "TARGETS", "XML", "CONFIG", "SLNX", "XAML", "AXAML"))
+        if os.name != "nt":
+            expected.append("Odd\\Folder/F.cs")
+        for name in expected:
+            (repo / name).parent.mkdir(parents=True, exist_ok=True)
+            (repo / name).touch()
+        # Use git for the listing and replace just the tool, so this runs without an SDK.
+        with patch.object(csharp_format, "subprocess", wraps=subprocess) as tool:
+            tool.run.return_value = subprocess.CompletedProcess([], 0)
+            assert_exit_code(0, "format failed", csharp_format.main(repo))
+            wanted = [*csharp_format.FORMAT, *("./" + path for path in sorted(expected))]
+            tool.run.assert_called_once_with(wanted, cwd=repo, check=False)
+            tool.run.reset_mock()
+            with patch.object(csharp_format, "listed_files", return_value=[]):
+                assert_exit_code(0, "an empty listing requires no writes", csharp_format.main(repo))
+            with patch.object(csharp_format, "listed_files", return_value=None):
+                assert_true(csharp_format.main(repo) != 0, "a failed listing must never fall back to a directory")
+            tool.run.assert_not_called()
+            with patch.object(csharp_format, "listed_files", return_value=["Top.cs"] * 4000):
+                tool.run.return_value = subprocess.CompletedProcess([], 7)
+                assert_exit_code(7, "the first batch error must stop formatting", csharp_format.main(repo))
+                tool.run.assert_called_once()
+    finally:
+        remove_temp_root(temp)
+
+
+def case_formatter_splits_long_commands() -> None:
+    import csharp_format
+
+    paths = [f"space {i}/\U0001F3B5.cs" for i in range(4000)]
+    groups = list(csharp_format.batches(paths))
+    assert_true(len(groups) > 1, "the command exceeds the Windows limit")
+    assert_true([arg for group in groups for arg in group] == ["./" + path for path in paths], "batching lost files")
+    for group in groups:
+        size = len(subprocess.list2cmdline(group).encode("utf-16-le")) // 2
+        assert_true(size <= csharp_format.ARGUMENT_LIMIT, f"batch used {size} UTF-16 units")
+
+
+def case_project_diff_keeps_the_formatter(python: str) -> None:
+    repo = new_temp_root(prefix="gate-props-")
+    try:
+        git = ["git", "-C", str(repo)]
+        subprocess.run([*git, "init", "-q"], check=True)
+        subprocess.run(
+            [*git, "-c", "user.email=agent@example.com", "-c", "user.name=Agent", "commit", "-q", "--allow-empty", "-m", "fixture"],
+            check=True,
+        )
+        write_fixture_file(repo, "Directory.Build.props", "<Project />\n")
         output, exit_code = run_gate_driver(
             python,
             [
                 f"gate.REPO_ROOT = __import__('pathlib').Path({str(repo)!r})",
                 'scope = gate.scan_diff_scope("HEAD")',
-                'print(json.dumps({"roots": list(scope.csharp_roots or ())}))',
+                'steps = [s.name for _, lane in gate.scoped_lanes(scope) for s in lane]',
+                'print(json.dumps({"steps": steps, "lints": list(gate.CSHARP_LINT_STEPS)}))',
             ],
         )
-        assert_exit_code(0, f"the driver must succeed (got {exit_code}): {output}", exit_code)
-        roots = json.loads(output)["roots"]
-        assert_true(
-            roots == ["Build", "Directory.Build.props", "Runtime", "Upper"],
-            f"the scan must list every folder that holds a CSharpier file, and no ignored tree, got {roots}",
-        )
+        assert_exit_code(0, output, exit_code)
+        result = json.loads(output)
+        steps = set(result["steps"])
+        assert_true({"csharp.sdk", "csharp.tool-restore", "csharp.format"} <= steps, f"props must reach CSharpier: {steps}")
+        assert_true(steps.isdisjoint(result["lints"]), f"props must not run C# source lints: {steps}")
     finally:
         remove_temp_root(repo)
+
+
+def case_formatter_skips_nested_links(python: str) -> None:
+    # Run the actual gate command where the pinned tool is installed. CI also runs
+    # the file selection tests without requiring a .NET SDK in the harness job.
+    import shutil
+
+    if not shutil.which("dotnet") or subprocess.run(
+        ["dotnet", "tool", "run", "csharpier", "--", "--version"], cwd=REPO_ROOT, capture_output=True
+    ).returncode:
+        print("    SKIP: local CSharpier is unavailable.")
+        return
+    temp = new_temp_root(prefix="gate-links-")
+    repo = temp / "checkout"
+    try:
+        runtime = repo / "Runtime"
+        runtime.mkdir(parents=True)
+        outside = temp / "outside"
+        outside.mkdir()
+        source = b"class   Sample{ int   X; }"
+        targets = [outside / "O.cs", outside / "P.cs"]
+        for target in targets:
+            target.write_bytes(source)
+        neighbor = runtime / "Sample.cs"
+        neighbor.write_bytes(source)
+        try:
+            (runtime / "Linked").symlink_to(outside, target_is_directory=True)
+        except OSError:
+            if os.name != "nt":
+                raise
+            import _winapi
+
+            _winapi.CreateJunction(str(outside), str(runtime / "Linked"))
+        try:
+            (runtime / "LinkFile.cs").symlink_to(targets[1])
+        except OSError:
+            if os.name != "nt":
+                raise
+        shutil.copytree(REPO_ROOT / ".config", repo / ".config")
+        shutil.copytree(REPO_ROOT / "scripts", repo / "scripts", ignore=shutil.ignore_patterns("*~", "tests", "__pycache__"))
+        subprocess.run(["git", "init", "-q", str(repo)], check=True)
+        output, exit_code = run_gate_driver(
+            python,
+            [
+                f"gate.REPO_ROOT = __import__('pathlib').Path({str(repo)!r})",
+                'scope = gate.scan_diff_scope("")',
+                'print(json.dumps(next(s.args for _, lane in gate.scoped_lanes(scope) for s in lane if s.name == "csharp.format")))',
+            ],
+        )
+        assert_exit_code(0, output, exit_code)
+        result = subprocess.run(json.loads(output), cwd=repo, capture_output=True, text=True)
+        assert_exit_code(0, result.stdout + result.stderr, result.returncode)
+        assert_true(neighbor.read_bytes() != source, "a regular neighbor must be formatted")
+        touched = [path.name for path in targets if path.read_bytes() != source]
+        assert_true(not touched, f"the formatter wrote through links to {touched}")
+    finally:
+        remove_temp_root(temp)
 
 
 def case_package_paths_changed_matches_only_the_payload(python: str) -> None:
@@ -1241,8 +1311,10 @@ def main() -> int:
         ("ScopedLaneTable_DropsTheUnaffectedStepsAndRemapsDependencies", lambda: case_scoped_lane_table_drops_the_unaffected_steps_and_remaps_dependencies(python)),
         ("ScopedLaneTable_ScopesTheSuiteSelection", lambda: case_scoped_lane_table_scopes_the_suite_selection(python)),
         ("ScopedLaneTable_KeepsWholeTreeWithoutABase", lambda: case_scoped_lane_table_keeps_whole_tree_without_a_base(python)),
-        ("ScopedLaneTable_FormatsTheListedCSharpRoots", lambda: case_scoped_lane_table_formats_the_listed_csharp_roots(python)),
-        ("Scan_ListsARootForEveryCSharpierFileGitLists", lambda: case_scan_lists_a_root_for_every_csharpier_file_git_lists(python)),
+        ("Format_OnlyRegularFiles", case_formatter_only_gets_regular_files),
+        ("Format_SplitsLongCommands", case_formatter_splits_long_commands),
+        ("Scope_ProjectDiffKeepsTheFormatter", lambda: case_project_diff_keeps_the_formatter(python)),
+        ("Scope_FormatterSkipsNestedLinks", lambda: case_formatter_skips_nested_links(python)),
         ("PackagePathsChanged_MatchesOnlyThePayload", lambda: case_package_paths_changed_matches_only_the_payload(python)),
         ("Execution_ScopesTheLintStepsToTheScannedDiff", lambda: case_execution_scopes_the_lint_steps_to_the_scanned_diff(python)),
         ("Execution_SkipsTheLintStepsWhenNoCSharpChanged", lambda: case_execution_skips_the_lint_steps_when_no_csharp_changed(python)),

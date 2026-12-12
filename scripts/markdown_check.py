@@ -38,27 +38,15 @@ from __future__ import annotations
 import shutil
 import subprocess
 import sys
-from pathlib import Path, PurePosixPath
+from pathlib import Path
 from typing import Callable, List, Optional, Sequence
 
-from harness_scope import glob_pathspecs, is_link, listed_files
+from harness_scope import glob_pathspecs, listed_files, regular_file
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 PRETTIER = REPO_ROOT / "node_modules" / "prettier" / "bin" / "prettier.cjs"
 FULL_SWEEP_GLOB = "**/*.md"
 WRITE_FLAG = "--write"
-
-
-def regular_file(repo_root: Path, path: str) -> bool:
-    """Return whether a listed path is a regular file reached through no symbolic link.
-
-    A tracked path can sit under a folder that became a link in this
-    working copy. ``--write`` would then change the link's target, which
-    can lie outside the checkout.
-    """
-    relative = PurePosixPath(path)
-    links = (part for part in (relative, *relative.parents) if part != PurePosixPath("."))
-    return (repo_root / path).is_file() and not any(is_link(repo_root / part) for part in links)
 
 
 def listed_markdown(repo_root: Path = REPO_ROOT) -> Optional[List[str]]:

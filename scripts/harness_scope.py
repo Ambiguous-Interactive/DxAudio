@@ -25,7 +25,7 @@ import stat
 import subprocess
 import sys
 from dataclasses import dataclass
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 from typing import Dict, List, Optional, Sequence, Set, Tuple
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
@@ -160,6 +160,8 @@ SUBJECTS_BY_PATH: Dict[str, Tuple[str, ...]] = {
     "scripts/uv_environment.py": ("test_uv_environment.py",),
     "scripts/uv_environment.py.meta": ("test_uv_environment.py",),
     "scripts/tests/test_uv_environment.py.meta": ("test_uv_environment.py",),
+    "scripts/csharp_format.py": ("test_gate.py",),
+    "scripts/csharp_format.py.meta": ("test_gate.py",),
     "scripts/gate.py": ("test_gate.py",),
     ".github/workflows/ci.yml": ("test_gate.py", "test_release_secrets.py"),
     ".github/workflows/cross-platform-tier-tests.yml": ("test_cross_platform_tiers.py", "test_release_secrets.py"),
@@ -469,6 +471,18 @@ def is_link(path: Path) -> bool:
             return False
         return tag in (stat.IO_REPARSE_TAG_SYMLINK, stat.IO_REPARSE_TAG_MOUNT_POINT)
     return False
+
+
+def regular_file(repo_root: Path, path: str) -> bool:
+    """Return whether a listed path is a regular file reached through no symbolic link.
+
+    A tracked path can sit under a folder that became a link in this
+    working copy. ``--write`` would then change the link's target, which
+    can lie outside the checkout.
+    """
+    relative = PurePosixPath(path)
+    links = (part for part in (relative, *relative.parents) if part != PurePosixPath("."))
+    return (repo_root / path).is_file() and not any(is_link(repo_root / part) for part in links)
 
 
 def listed_files(repo_root: Path, *pathspecs: str) -> Optional[List[str]]:

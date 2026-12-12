@@ -26,9 +26,9 @@ when its Python version differs from the project pin.
 ## Formatting
 
 1. Format only touched files: `dotnet tool run csharpier format <paths>`.
-2. Whole-repo check: `dotnet tool run csharpier check .`. It also walks the gitignored `.artifacts/` tree, so in a
-   working copy it takes about 7 times as long as a check of the top-level folders that hold the files (#302). The gate
-   passes those folders, and `npm run format:md` passes the Markdown files that git lists.
+2. Whole-repo check: `dotnet tool run csharpier check .`. It also walks the gitignored `.artifacts/` tree (#302).
+   The gate gives CSharpier the regular files git lists, skipping paths through links (#307). A change to any
+   supported extension selects the formatter (#308). `npm run format:md` uses the listed Markdown files.
 3. Never hand-adjust CSharpier output. Fix the config upstream.
 4. Markdown uses Prettier at the configured width. Tables align to their widest cell and may exceed the line width.
 
