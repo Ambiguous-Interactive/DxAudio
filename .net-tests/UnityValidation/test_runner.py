@@ -1,5 +1,6 @@
 """Negative controls for the disposable Unity CI runner."""
 
+from concurrent.futures import ThreadPoolExecutor
 import io
 import json
 import os
@@ -1369,5 +1370,70 @@ class UnityRunnerTests(unittest.TestCase):
         self.assertIn("2.325s  [REDACTED]", output.stdout)
 
 
+def isolated_case(name):
+    # Signal handlers and patches are process-wide. Give each test its own interpreter.
+    started = time.monotonic()
+    try:
+        child = subprocess.run(
+            [sys.executable, __file__, "--case", name],
+            stdout=subprocess.PIPE,
+            stderr=subprocess.STDOUT,
+            text=True,
+            errors="replace",
+            check=False,
+        )
+    except OSError as error:
+        return False, f"FAIL {name}: {error}"
+    # An early exit, even with code zero, cannot stand in for a completed assertion.
+    receipt = child.stdout.rstrip().rpartition("\n")[2]
+    if child.returncode or not (receipt == f"PASS {name}" or receipt.startswith(f"SKIP {name}: ")):
+        return False, f"FAIL {name} (exit {child.returncode})\n{child.stdout}"
+    return True, f"{receipt} ({time.monotonic() - started:.2f}s)"
+
+
+def run_controls():
+    suite = unittest.defaultTestLoader.loadTestsFromModule(sys.modules[__name__])
+    names = [test.id().removeprefix("__main__.") for group in suite for test in group]
+    if not names or len(names) != suite.countTestCases():
+        raise RuntimeError("The runner could not enumerate every Unity control.")
+    started = time.monotonic()
+    # Overlap the fake editors' real waits. Each case may itself launch three editors.
+    with ThreadPoolExecutor(max_workers=4) as pool:
+        results = list(pool.map(isolated_case, names))
+    for _, report in results:
+        print(report)
+    failed = sum(not passed for passed, _ in results)
+    print(f"Ran {len(results)} tests in {time.monotonic() - started:.3f}s, {failed} failed.")
+    return int(failed != 0)
+
+
+class ControlWorkerTests(unittest.TestCase):
+    def test_only_success_with_a_matching_receipt_counts(self):
+        for code, output, expected in (
+            (0, "PASS case", True),
+            (0, "SKIP case: Windows", True),
+            (1, "PASS case", False),
+            (0, "PASS case2", False),
+            (0, "", False),
+            (2, "assertion failed", False),
+        ):
+            with self.subTest(code=code, output=output):
+                child = subprocess.CompletedProcess([], code, output)
+                with mock.patch.object(subprocess, "run", return_value=child):
+                    passed, report = isolated_case("case")
+                self.assertEqual(passed, expected)
+                self.assertIn("case", report)
+                self.assertIn(output, report)
+
+
 if __name__ == "__main__":
-    unittest.main()
+    if len(sys.argv) == 1:
+        sys.exit(run_controls())
+    if sys.argv[1] == "--case":
+        name = sys.argv[2]
+        result = unittest.main(argv=[__file__, "-q", name], exit=False).result
+        if result.testsRun != 1 or not result.wasSuccessful():
+            sys.exit(1)
+        print(f"SKIP {name}: {result.skipped[0][1]}" if result.skipped else f"PASS {name}")
+    else:
+        unittest.main()
