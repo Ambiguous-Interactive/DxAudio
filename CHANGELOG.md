@@ -8,6 +8,7 @@ All notable changes to this package are documented here. The format follows [Kee
 
 - Switch between Tight and Open in the **Drum synthesis** sample to compare the decay of two seeded drum loops ([#335](https://github.com/Ambiguous-Interactive/DxAudio/issues/335)).
 - Use DxAudio Studio to search libraries, compare and audition takes, edit variation and 3D falloff, and fix or silence problems ([#131](https://github.com/Ambiguous-Interactive/DxAudio/issues/131)).
+- Show the DxAudio mark on the six player components in both Unity editor themes ([#326](https://github.com/Ambiguous-Interactive/DxAudio/issues/326)).
 
 ### Changed
 

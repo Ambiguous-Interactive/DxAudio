@@ -16,6 +16,7 @@ namespace WallstopStudios.DxAudio
     /// master stage; use the per-voice bus for shaping one player.
     /// </remarks>
     [DisallowMultipleComponent]
+    [Icon("Packages/com.wallstop-studios.dxaudio/Editor/Icons/DxAudio.png")]
     [AddComponentMenu("Wallstop Studios/DxAudio/Audio Mix Bus")]
     public sealed class AudioMixBus : MonoBehaviour
     {
