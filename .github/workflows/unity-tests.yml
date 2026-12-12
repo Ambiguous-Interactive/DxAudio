@@ -1,6 +1,6 @@
 name: Unity Tests
 
-# A pull request or a push holds one licensed job (#62, #245). It activates the
+# A change that needs Unity holds one licensed job (#62, #245). It activates the
 # license once, then runs the suite in both states of the optional package
 # integrations and builds the WebGL player at the same time, each in its own
 # project. A hosted job then drives that player in a headless browser. A failed
@@ -59,6 +59,42 @@ permissions:
   pull-requests: read
 
 jobs:
+  static-validation:
+    name: Check documentation inputs
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Check manual links and extract the Unity examples
+        run: |
+          python3 scripts/lint_docs_links.py
+          python3 .github/scripts/compile_docs_snippets.py --target unity --with-integration --output "$RUNNER_TEMP/examples"
+
+  change-classifier:
+    name: Classify Unity changes
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      unity-required: ${{ steps.classify.outputs.unity-required }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          filter: blob:none
+          sparse-checkout: .github
+          persist-credentials: false
+      # docs/ contains site assets and decisions. Documentation~/ supplies C#
+      # examples to both editor runs, so it must still select Unity.
+      - id: classify
+        uses: Ambiguous-Interactive/ambiguous-organization-build-lock/.github/actions/classify-unity-changes@c70ccec88d6a204b8c6a51918a7b92125d9e5966 # v1.18.2
+        with:
+          event-name: ${{ github.event_name }}
+          base-sha: ${{ github.event.pull_request.base.sha }}
+          head-sha: ${{ github.event.pull_request.head.sha }}
+          independent-paths: docs/**
+
   runner-preflight:
     name: Self-hosted runner registration preflight
     # Dependabot and fork pull requests cannot read the organization reader-App
@@ -82,14 +118,14 @@ jobs:
 
   unity-tests:
     name: Unity 6000.5.2f1 EditMode and WebGL
-    needs: runner-preflight
-    # Same guard as the preflight: fork and Dependabot pull requests cannot
-    # read the organization Unity serial or build-lock App secrets.
+    needs: [change-classifier, runner-preflight]
     if: >-
       ${{
-        github.event_name != 'pull_request' ||
-        (github.event.pull_request.user.login != 'dependabot[bot]' &&
-          github.event.pull_request.head.repo.full_name == github.repository)
+        needs.change-classifier.result == 'success' &&
+        needs.change-classifier.outputs.unity-required == 'true' &&
+        (github.event_name != 'pull_request' ||
+          (github.event.pull_request.user.login != 'dependabot[bot]' &&
+            github.event.pull_request.head.repo.full_name == github.repository))
       }}
     runs-on: [self-hosted, Windows, RAM-64GB]
     # Leave time for license return and lock release after the maximum wait and every validation step,
@@ -175,6 +211,7 @@ jobs:
           UNITY_SERIAL: ${{ secrets.UNITY_SERIAL }}
           UNITY_EMAIL: ${{ secrets.UNITY_EMAIL }}
           UNITY_PASSWORD: ${{ secrets.UNITY_PASSWORD }}
+          UNITY_LICENSING_SERVER: ${{ secrets.UNITY_LICENSING_SERVER }}
 
       - name: Require current PR head before lock acquisition
         timeout-minutes: 2
@@ -485,6 +522,7 @@ jobs:
           UNITY_SERIAL: ${{ secrets.UNITY_SERIAL }}
           UNITY_EMAIL: ${{ secrets.UNITY_EMAIL }}
           UNITY_PASSWORD: ${{ secrets.UNITY_PASSWORD }}
+          UNITY_LICENSING_SERVER: ${{ secrets.UNITY_LICENSING_SERVER }}
 
       - name: Acquire organization Unity lock
         id: acquire_lock
@@ -616,36 +654,61 @@ jobs:
           reservation-id: ${{ steps.release_unity_lock.outputs.reservation-id }}
           incident-id: ${{ steps.release_unity_lock.outputs.incident-id }}
 
-  # One always-reporting context so the default-branch ruleset requires a single
-  # "Unity CI Success". It covers the licensed job of every pull request and push
-  # for every event. A skipped required check counts as passing, so this job
-  # uses a falsifiable job-level `if: always()` plus exact per-job result checks.
+  # On runner loss, release only the holder that the Unity 6 job could own.
+  # After normal cleanup the lock action must report a no-op.
+  unity-cleanup:
+    name: Hosted Unity cleanup
+    needs: unity-tests
+    if: >-
+      ${{
+        always() &&
+        needs.unity-tests.result != 'skipped' &&
+        (github.event_name != 'pull_request' ||
+          (github.event.pull_request.user.login != 'dependabot[bot]' &&
+            github.event.pull_request.head.repo.full_name == github.repository))
+      }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    outputs:
+      cleanup-result: ${{ steps.fallback.outputs.cleanup-result }}
+    steps:
+      - id: fallback
+        if: always()
+        uses: Ambiguous-Interactive/ambiguous-organization-build-lock/.github/actions/release-build-lock@c70ccec88d6a204b8c6a51918a7b92125d9e5966 # v1.18.2
+        with:
+          lock-name: wallstop-organization-builds
+          holder-id: ${{ github.repository }}:${{ github.run_id }}:unity-tests:6000.5.2f1-editmode
+          holder-id-suffix: 6000.5.2f1-editmode
+          runner-id: ${{ runner.name }}
+          resource-cleanup-status: unknown
+          resource-health: healthy
+          resource-reason: return-terminated
+        env:
+          BUILD_LOCK_APP_ID: ${{ secrets.BUILD_LOCK_APP_ID }}
+          BUILD_LOCK_APP_PRIVATE_KEY: ${{ secrets.BUILD_LOCK_APP_PRIVATE_KEY }}
+
   unity-ci-success:
     name: Unity CI Success
-    needs:
-      - runner-preflight
-      - unity-tests
+    needs: [static-validation, change-classifier, runner-preflight, unity-tests, unity-cleanup]
     if: ${{ always() }}
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
-      - name: Verify Unity CI result shape
-        shell: bash
-        env:
-          RUNNER_PREFLIGHT_RESULT: ${{ needs.runner-preflight.result }}
-          UNITY_TESTS_RESULT: ${{ needs.unity-tests.result }}
-          FORK_PR: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name !=
-            github.repository }}
-          DEPENDABOT_PR: ${{ github.event_name == 'pull_request' && github.event.pull_request.user.login == 'dependabot[bot]' }}
-        run: |
-          set -euo pipefail
-          if [ "${FORK_PR}" = "true" ] || [ "${DEPENDABOT_PR}" = "true" ]; then
-            test "${RUNNER_PREFLIGHT_RESULT}" = skipped
-            test "${UNITY_TESTS_RESULT}" = skipped
-          else
-            test "${RUNNER_PREFLIGHT_RESULT}" = success
-            test "${UNITY_TESTS_RESULT}" = success
-          fi
+      - uses: Ambiguous-Interactive/ambiguous-organization-build-lock/.github/actions/require-unity-validation@c70ccec88d6a204b8c6a51918a7b92125d9e5966 # v1.18.2
+        with:
+          static-validation-result: ${{ needs.static-validation.result }}
+          classifier-result: ${{ needs.change-classifier.result }}
+          unity-required: ${{ needs.change-classifier.outputs.unity-required }}
+          trusted-revision: >-
+            ${{
+              github.event_name != 'pull_request' ||
+              (github.event.pull_request.user.login != 'dependabot[bot]' &&
+                github.event.pull_request.head.repo.full_name == github.repository)
+            }}
+          preflight-result: ${{ needs.runner-preflight.result }}
+          unity-result: ${{ needs.unity-tests.result }}
+          fallback-result: ${{ needs.unity-cleanup.result }}
+          fallback-cleanup-result: ${{ needs.unity-cleanup.outputs.cleanup-result }}
 
   # The nightly floor lane reports its own context. It runs for no pull request,
   # so the default branch does not require it.
@@ -749,6 +812,7 @@ jobs:
   webgl-ci-success:
     name: WebGL CI Success
     needs:
+      - change-classifier
       - runner-preflight
       - unity-tests
       - webgl-drive
@@ -759,6 +823,8 @@ jobs:
       - name: Verify WebGL CI result shape
         shell: bash
         env:
+          CLASSIFIER_RESULT: ${{ needs.change-classifier.result }}
+          UNITY_REQUIRED: ${{ needs.change-classifier.outputs.unity-required }}
           RUNNER_PREFLIGHT_RESULT: ${{ needs.runner-preflight.result }}
           UNITY_TESTS_RESULT: ${{ needs.unity-tests.result }}
           WEBGL_BUILD_RESULT: ${{ needs.unity-tests.outputs.webgl }}
@@ -768,11 +834,18 @@ jobs:
           DEPENDABOT_PR: ${{ github.event_name == 'pull_request' && github.event.pull_request.user.login == 'dependabot[bot]' }}
         run: |
           set -euo pipefail
+          test "${CLASSIFIER_RESULT}" = success
           if [ "${FORK_PR}" = "true" ] || [ "${DEPENDABOT_PR}" = "true" ]; then
             test "${RUNNER_PREFLIGHT_RESULT}" = skipped
             test "${UNITY_TESTS_RESULT}" = skipped
             test "${WEBGL_DRIVE_RESULT}" = skipped
+          elif [ "${UNITY_REQUIRED}" = "false" ]; then
+            test "${RUNNER_PREFLIGHT_RESULT}" = success
+            test "${UNITY_TESTS_RESULT}" = skipped
+            test -z "${WEBGL_BUILD_RESULT}"
+            test "${WEBGL_DRIVE_RESULT}" = skipped
           else
+            test "${UNITY_REQUIRED}" = true
             test "${RUNNER_PREFLIGHT_RESULT}" = success
             test "${WEBGL_BUILD_RESULT}" = success
             test "${WEBGL_DRIVE_RESULT}" = success

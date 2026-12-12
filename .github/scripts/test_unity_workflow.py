@@ -116,7 +116,7 @@ class UnityWorkflowTests(unittest.TestCase):
         job = self.workflow["jobs"]["unity-ci-success"]
         self.assertEqual("Unity CI Success", job["name"])
         self.assertIn("always()", job["if"])
-        self.assertCountEqual(["runner-preflight", "unity-tests"], job["needs"])
+        self.assertCountEqual(["static-validation", "change-classifier", "runner-preflight", "unity-tests", "unity-cleanup"], job["needs"])
         steps = self.workflow["jobs"]["unity-tests"]["steps"]
         cleanup = next(index for index, step in enumerate(steps) if step["name"] == "Return Unity license")
         prior_steps = [step["name"] for step in steps[:cleanup - 1]]
@@ -131,27 +131,40 @@ class UnityWorkflowTests(unittest.TestCase):
         self.assertEqual("${{ github.event_name == 'pull_request' }}", late_head["if"])
         self.assertIn("/require-current-pr-head@", late_head["uses"])
         self.assertEqual("${{ github.event.pull_request.head.sha }}", late_head["with"]["expected-head-sha"])
-        command = next(step["run"] for step in job["steps"] if step["name"] == "Verify Unity CI result shape")
-        for preflight, unity, fork, dependabot, expected in (
-            ("success", "success", "false", "false", 0),
-            ("success", "failure", "false", "false", 1),
-            ("failure", "skipped", "false", "false", 1),
-            ("success", "skipped", "false", "false", 1),
-            ("success", "cancelled", "false", "false", 1),
-            ("skipped", "skipped", "true", "false", 0),
-            ("skipped", "skipped", "false", "true", 0),
-            ("success", "skipped", "true", "false", 1),
+        jobs = self.workflow["jobs"]
+        classifier = jobs["change-classifier"]
+        self.assertEqual("ubuntu-latest", classifier["runs-on"])
+        self.assertEqual("${{ steps.classify.outputs.unity-required }}", classifier["outputs"]["unity-required"])
+        classify = next(step for step in classifier["steps"] if step.get("id") == "classify")
+        self.assertIn("/classify-unity-changes@", classify["uses"])
+        self.assertEqual({"docs/**"}, set(classify["with"]["independent-paths"].splitlines()))
+        licensed = jobs["unity-tests"]
+        self.assertIn("change-classifier", licensed["needs"])
+        self.assertIn("needs.change-classifier.outputs.unity-required == 'true'", terms(licensed["if"]))
+        fallback = jobs["unity-cleanup"]
+        self.assertEqual("ubuntu-latest", fallback["runs-on"])
+        self.assertLessEqual({"always()", "needs.unity-tests.result != 'skipped'"}, terms(fallback["if"]))
+        release, = fallback["steps"]
+        self.assertEqual("always()", release["if"])
+        self.assertIn("/release-build-lock@", release["uses"])
+        acquire = next(step for step in steps if step.get("id") == "acquire_lock")
+        suffix = acquire["with"]["holder-id-suffix"]
+        self.assertEqual(release["with"]["holder-id-suffix"], suffix)
+        self.assertEqual(release["with"]["holder-id"], "${{ github.repository }}:${{ github.run_id }}:unity-tests:" + suffix)
+        self.assertEqual("${{ steps." + release["id"] + ".outputs.cleanup-result }}", fallback["outputs"]["cleanup-result"])
+        gate, = job["steps"]
+        self.assertIn("/require-unity-validation@", gate["uses"])
+        for key, source in (
+            ("static-validation-result", "static-validation"),
+            ("classifier-result", "change-classifier"),
+            ("preflight-result", "runner-preflight"),
+            ("unity-result", "unity-tests"),
+            ("fallback-result", "unity-cleanup"),
         ):
-            with self.subTest(preflight=preflight, unity=unity, fork=fork, dependabot=dependabot):
-                environment = {
-                    **os.environ,
-                    "RUNNER_PREFLIGHT_RESULT": preflight,
-                    "UNITY_TESTS_RESULT": unity,
-                    "FORK_PR": fork,
-                    "DEPENDABOT_PR": dependabot,
-                }
-                result = subprocess.run(["bash", "-e", "-c", command], env=environment)
-                self.assertEqual(expected, result.returncode)
+            self.assertEqual("${{ needs." + source + ".result }}", gate["with"][key])
+        self.assertEqual("${{ needs.change-classifier.outputs.unity-required }}", gate["with"]["unity-required"])
+        self.assertEqual("${{ needs.unity-cleanup.outputs.cleanup-result }}", gate["with"]["fallback-cleanup-result"])
+        self.assertEqual(terms(jobs["runner-preflight"]["if"]), terms(gate["with"]["trusted-revision"]))
 
 
 class ConcurrentStepTests(unittest.TestCase):
@@ -274,7 +287,7 @@ class OtherLaneTests(unittest.TestCase):
         download = next(step for step in drive["steps"] if step["name"] == "Download the WebGL build")
         self.assertEqual(upload["with"]["name"], download["with"]["name"])
         aggregate = self.jobs["webgl-ci-success"]
-        self.assertCountEqual(["runner-preflight", "unity-tests", "webgl-drive"], aggregate["needs"])
+        self.assertCountEqual(["change-classifier", "runner-preflight", "unity-tests", "webgl-drive"], aggregate["needs"])
         command = aggregate["steps"][0]["run"]
         # An EditMode failure leaves this lane green; a missing build output (the step never ran) does not.
         for unity, build, drive_result, fork, expected in (
@@ -290,12 +303,41 @@ class OtherLaneTests(unittest.TestCase):
                 results = {
                     "RUNNER_PREFLIGHT_RESULT": "skipped" if fork == "true" else "success",
                     "UNITY_TESTS_RESULT": unity,
+                    "CLASSIFIER_RESULT": "success",
+                    "UNITY_REQUIRED": "true",
                     "WEBGL_BUILD_RESULT": build,
                     "WEBGL_DRIVE_RESULT": drive_result,
                     "FORK_PR": fork,
                     "DEPENDABOT_PR": "false",
                 }
                 self.assertEqual(expected, run_script(command, **results))
+
+    def test_webgl_skips_only_after_a_successful_negative_classification(self):
+        step = self.jobs["webgl-ci-success"]["steps"][0]
+        self.assertEqual("${{ needs.change-classifier.outputs.unity-required }}", step["env"]["UNITY_REQUIRED"])
+        self.assertEqual("${{ needs.change-classifier.result }}", step["env"]["CLASSIFIER_RESULT"])
+        values = {
+            "FORK_PR": "false",
+            "DEPENDABOT_PR": "false",
+            "RUNNER_PREFLIGHT_RESULT": "success",
+            "CLASSIFIER_RESULT": "success",
+            "UNITY_REQUIRED": "false",
+            "UNITY_TESTS_RESULT": "skipped",
+            "WEBGL_BUILD_RESULT": "",
+            "WEBGL_DRIVE_RESULT": "skipped",
+        }
+        self.assertEqual(0, run_script(step["run"], **values))
+        for key, value in (
+            ("CLASSIFIER_RESULT", "failure"),
+            ("RUNNER_PREFLIGHT_RESULT", "failure"),
+            ("UNITY_REQUIRED", ""),
+            ("UNITY_REQUIRED", "true"),
+            ("UNITY_TESTS_RESULT", "cancelled"),
+            ("WEBGL_BUILD_RESULT", "failure"),
+            ("WEBGL_DRIVE_RESULT", "success"),
+        ):
+            with self.subTest(key=key):
+                self.assertNotEqual(0, run_script(step["run"], **{**values, key: value}))
 
 
 if __name__ == "__main__":

@@ -5,9 +5,11 @@ not a fixed queue.
 
 ## 1. Run the Unity suites in CI (delivered)
 
-One `Unity Tests` workflow runs the EditMode suite on 6000.5.2f1 for every pull request and push to `main`, and adds
-2021.3.45f1 on the nightly schedule and a manual dispatch, behind the organization build lock. A planted test failure
-fails its leg and the single `Unity CI Success` aggregate. See issues #1 and #62.
+`Unity Tests` runs EditMode on 6000.5.2f1 for trusted pull requests that need Unity and for pushes to `main`.
+The nightly schedule and manual dispatch add 2021.3.45f1. Both editors use the organization build lock.
+The central classifier skips independent changes such as site assets under `docs/`. The manual in
+`Documentation~/` contains compiled examples, so its changes still run Unity. A failed Unity 6 job fails the
+required `Unity CI Success` check. See issues #1, #62 and #65.
 
 ## 2. Editor authoring UX
 
