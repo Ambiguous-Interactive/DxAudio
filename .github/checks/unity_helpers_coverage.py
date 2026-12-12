@@ -11,6 +11,8 @@ import subprocess
 import sys
 import tempfile
 from collections import Counter
+from collections.abc import Callable
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 from portable_csharp_checks import PORTABLE_PATHS, run_checks as run_portable_checks
@@ -19,7 +21,10 @@ from portable_git_checks import PORTABLE_GIT_PATHS, run_git_checks
 from portable_test_checks import PORTABLE_TEST_PATHS, run_test_checks
 from portable_tool_checks import PORTABLE_TOOL_PATHS, run_tool_checks
 from unity_helpers_source_checks import (
+    ANALYZER_FIXTURE_PATHS,
     PYYAML_DEPENDENCIES,
+    UNSAFE_PATHS,
+    stop_active_on_sigterm,
     check_pinned_sdk,
     environment,
     fetch,
@@ -31,6 +36,7 @@ from unity_helpers_source_checks import (
     run_source_checks,
     run_syntax_checks,
     run_unsafe_checks,
+    stage_fixtures,
     stage_modules,
     stage_paths,
     verify_source_controls,
@@ -310,6 +316,20 @@ def audit(root: Path, expected: dict, coverage: dict) -> tuple[list[str], set[tu
     return problems, pending | (known - mapped), totals
 
 
+def run_independent(checks: dict[str, Callable[[], list[str] | None]]) -> list[str]:
+    """Collect every result before the caller removes the staged files."""
+    problems = []
+    # Only the main thread can install the handler for nested, session-isolated tools.
+    with stop_active_on_sigterm(), ThreadPoolExecutor(max_workers=4) as pool:
+        pending = {name: pool.submit(check) for name, check in checks.items()}
+        for name, future in pending.items():
+            try:
+                problems.extend(future.result() or [])
+            except Exception as error:
+                problems.append(f"{name}: {error}")
+    return problems
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--upstream", type=Path, help="verify the inventory against a Git checkout containing the pin")
@@ -346,8 +366,7 @@ def main() -> int:
                 if options.upstream is None:
                     fetch(upstream, coverage["revision"])
                 if inventory(upstream, coverage["revision"]) != expected:
-                    problems.append("the pinned upstream inputs differ from the recorded inventory")
-                subprocess.run([sys.executable, str(CHECKS / "test_unity_helpers_coverage.py")], check=True)
+                    raise ValueError("the pinned upstream inputs differ from the recorded inventory")
                 staged = scratch / "sources"
                 stage_modules(upstream, coverage["revision"], staged)
                 stage_paths(upstream, coverage["revision"], staged, PORTABLE_PATHS)
@@ -357,29 +376,50 @@ def main() -> int:
                     "scripts/build_lock_inputs.py",
                     "scripts/tests/test-portable-cleanup-classifier.js",
                 ))
-                problems.extend(action_pin_violations(ROOT))
-                modules = staged / "scripts"
-                problems.extend(verify_source_controls(scratch / "controls", modules))
-                problems.extend(run_source_checks(ROOT, modules))
-                problems.extend(run_portable_checks(ROOT, modules, staged))
-                problems.extend(run_doc_checks(ROOT, modules, staged))
-                problems.extend(run_tool_checks(ROOT, modules, staged))
-                problems.extend(run_git_checks(ROOT, modules, staged))
-                problems.extend(run_test_checks(ROOT, modules))
-                if not problems:
-                    run_contract_controls(ROOT, staged)
-                if not problems:
-                    # No limit here: each step inside has its own, and a retried fetch can need more than one limit.
-                    subprocess.run([
-                        "uv", "run", "--no-project", *PYYAML_DEPENDENCIES, "python",
-                        str(CHECKS / "portable_build_lock.py"), "--root", str(ROOT), "--modules", str(modules),
-                    ], check=True)
-                if not problems:
-                    run_unsafe_checks(ROOT, upstream, coverage["revision"], scratch / "fixtures")
-                    run_syntax_checks(ROOT, scratch / "fixtures")
-                if options.analyzer_fixtures and not problems:
-                    run_language_fixtures(staged)
-                    run_analyzer_fixtures(upstream, coverage["revision"], scratch / "fixtures")
+                # One git index serves every restore. Finish staging before any workers run.
+                fixtures = scratch / "fixtures"
+                analyzers = scratch / "analyzers"
+                stage_fixtures(ROOT, upstream, coverage["revision"], fixtures, UNSAFE_PATHS)
+                if options.analyzer_fixtures:
+                    stage_fixtures(ROOT, upstream, coverage["revision"], analyzers, ANALYZER_FIXTURE_PATHS)
+
+                def controls() -> None:
+                    subprocess.run([sys.executable, str(CHECKS / "test_unity_helpers_coverage.py")], check=True)
+
+                def source_policies() -> list[str]:
+                    # The portable adapters share imports and edit files under staged/scripts.
+                    modules = staged / "scripts"
+                    findings = action_pin_violations(ROOT)
+                    findings.extend(verify_source_controls(scratch / "controls", modules))
+                    findings.extend(run_source_checks(ROOT, modules))
+                    findings.extend(run_portable_checks(ROOT, modules, staged))
+                    findings.extend(run_doc_checks(ROOT, modules, staged))
+                    findings.extend(run_tool_checks(ROOT, modules, staged))
+                    findings.extend(run_git_checks(ROOT, modules, staged))
+                    findings.extend(run_test_checks(ROOT, modules))
+                    if not findings:
+                        run_contract_controls(ROOT, staged)
+                        # Each step sets its own limit, including the retries on the fetch.
+                        subprocess.run([
+                            "uv", "run", "--no-project", *PYYAML_DEPENDENCIES, "python",
+                            str(CHECKS / "portable_build_lock.py"), "--root", str(ROOT), "--modules", str(modules),
+                        ], check=True)
+                        if options.analyzer_fixtures:
+                            run_language_fixtures(staged)
+                    return findings
+
+                def compiled_policies() -> None:
+                    run_unsafe_checks(ROOT, fixtures)
+                    run_syntax_checks(ROOT, fixtures)
+
+                checks = {
+                    "coverage controls": controls,
+                    "source checks": source_policies,
+                    "unsafe and syntax checks": compiled_policies,
+                }
+                if options.analyzer_fixtures:
+                    checks["analyzer fixtures"] = lambda: run_analyzer_fixtures(analyzers)
+                problems.extend(run_independent(checks))
         elif options.upstream is not None and inventory(options.upstream, coverage["revision"]) != expected:
             problems.append("the pinned upstream inputs differ from the recorded inventory")
         if options.require_complete and pending:

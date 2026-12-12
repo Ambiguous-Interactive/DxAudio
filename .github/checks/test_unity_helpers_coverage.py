@@ -12,6 +12,7 @@ import signal
 import socket
 import subprocess
 import sys
+import threading
 import time
 from collections import Counter
 from contextlib import ExitStack, contextmanager, redirect_stderr, redirect_stdout
@@ -26,6 +27,36 @@ from unittest import TestCase, main, mock, skipIf
 import unity_helpers_coverage as coverage
 import unity_helpers_source_checks as source_checks
 from unity_helpers_coverage import action_pin_violations, audit, is_support_operation, workflow_command_exists
+
+
+class IndependentCheckTests(TestCase):
+    def test_workers_overlap_and_all_failures_reach_the_caller(self) -> None:
+        barrier = threading.Barrier(3, timeout=10)
+        finished = threading.Event()
+
+        def exception() -> None:
+            barrier.wait()
+            raise ValueError("missing receipt")
+
+        def failed_command() -> None:
+            barrier.wait()
+            raise subprocess.CalledProcessError(7, ["analyzer"])
+
+        def check() -> list[str]:
+            barrier.wait()
+            finished.set()
+            return ["source violation"]
+
+        problems = coverage.run_independent({"fixtures": exception, "command": failed_command, "source": check})
+        self.assertTrue(finished.is_set())
+        self.assertEqual(len(problems), 3)
+        self.assertIn("fixtures: missing receipt", problems[0])
+        self.assertIn("command:", problems[1])
+        self.assertIn("7", problems[1])
+        self.assertEqual(problems[2], "source violation")
+
+    def test_empty_reports_and_successful_commands_pass(self) -> None:
+        self.assertEqual(coverage.run_independent({"checks": lambda: [], "tests": lambda: None}), [])
 
 
 class CoverageTests(TestCase):
@@ -379,6 +410,8 @@ class UpstreamFetchTests(TestCase):
 SHELL_OPERATORS = frozenset({"&&", "||", ";", "|", "&"})
 PARITY_HELPER_NAMES = frozenset({
     "main",
+    "run_independent",
+    "stop_active_on_sigterm",
     "read_json",
     "workflow_steps",
     "is_support_operation",
@@ -848,6 +881,11 @@ class TimedProcessTreeTests(TestCase):
 
     @skipIf(sys.platform == "win32", "SIGTERM propagation to nested sessions applies on POSIX")
     def test_sigterm_to_supervisor_stops_nested_run_timed_session(self) -> None:
+        for threaded in (False, True):
+            with self.subTest(threaded=threaded):
+                self._check_supervisor(threaded)
+
+    def _check_supervisor(self, threaded: bool) -> None:
         with TemporaryDirectory(prefix="dxaudio-sigterm-nested-") as folder:
             root = Path(folder)
             pid_file = root / "grandchild.pid"
@@ -870,7 +908,10 @@ class TimedProcessTreeTests(TestCase):
                 "import sys\n"
                 f"sys.path.insert(0, {str(checks_dir)!r})\n"
                 "import unity_helpers_source_checks as sc\n"
-                f"sc.run_timed([sys.executable, {str(child)!r}, {str(grandchild)!r}, {str(pid_file)!r}], check=True, timeout=60.0)\n",
+                "import unity_helpers_coverage as coverage\n"
+                "def command():\n"
+                f"    sc.run_timed([sys.executable, {str(child)!r}, {str(grandchild)!r}, {str(pid_file)!r}], check=True, timeout=60.0)\n"
+                + ("coverage.run_independent({'probe': command})\n" if threaded else "command()\n"),
                 encoding="utf-8",
             )
             process = subprocess.Popen(

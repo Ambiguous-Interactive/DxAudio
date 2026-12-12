@@ -35,7 +35,7 @@ _ACTIVE_PROCESSES = ActiveProcessRegistry()
 
 
 @contextlib.contextmanager
-def _stop_active_on_sigterm() -> Iterator[None]:
+def stop_active_on_sigterm() -> Iterator[None]:
     """Ensure an outer gate SIGTERM stops nested session-isolated child commands (#257)."""
     if sys.platform == "win32" or threading.current_thread() is not threading.main_thread():
         yield
@@ -160,7 +160,7 @@ def fetch_once(command: list[str], objects: str) -> str | None:
     """Run one fetch attempt, and return why it failed, or None when it worked."""
     # A session of its own lets `stop` reach git's transport helper too.
     creationflags = subprocess.CREATE_NEW_PROCESS_GROUP if sys.platform == "win32" else 0
-    with _stop_active_on_sigterm():
+    with stop_active_on_sigterm():
         process = subprocess.Popen(
             command,
             stdin=subprocess.PIPE,
@@ -209,7 +209,7 @@ def run_timed(
     creationflags = subprocess.CREATE_NEW_PROCESS_GROUP if sys.platform == "win32" else 0
     stdout_pipe = subprocess.PIPE if capture_output else None
     stderr_pipe = subprocess.PIPE if capture_output else None
-    with _stop_active_on_sigterm():
+    with stop_active_on_sigterm():
         process = subprocess.Popen(
             list(command),
             cwd=str(cwd) if cwd is not None else None,
@@ -534,9 +534,12 @@ SYNTAX_DIRECTORY = Path("Generator~/WallstopStudios.UnityHelpers.SyntaxPolicy")
 SYNTAX_NAME = "WallstopStudios.UnityHelpers.SyntaxPolicy"
 
 
-def run_unsafe_checks(root: Path, upstream: Path, revision: str, destination: Path) -> None:
-    stage_paths(upstream, revision, destination, UNSAFE_PATHS)
+def stage_fixtures(root: Path, upstream: Path, revision: str, destination: Path, paths: tuple[str, ...]) -> None:
+    stage_paths(upstream, revision, destination, paths)
     shutil.copyfile(root / ".net-tests/global.json", destination / "global.json")
+
+
+def run_unsafe_checks(root: Path, destination: Path) -> None:
     environment = dict(os.environ, DOTNET_ROLL_FORWARD="Major")
     report_dir = Path(os.environ["RUNNER_TEMP"]) if os.environ.get("GITHUB_ACTIONS") == "true" else destination
     report = report_dir / "dxaudio-unsafe-code.sarif"
@@ -605,8 +608,7 @@ ANALYZER_FIXTURE_PATHS = (
 )
 
 
-def run_analyzer_fixtures(upstream: Path, revision: str, destination: Path) -> None:
-    stage_paths(upstream, revision, destination, ANALYZER_FIXTURE_PATHS)
+def run_analyzer_fixtures(destination: Path) -> None:
     # The upstream launcher targets .NET 9. Run it on the already pinned .NET 10 runtime.
     environment = dict(os.environ, DOTNET_ROLL_FORWARD="Major")
     subprocess.run(
