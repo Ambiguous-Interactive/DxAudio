@@ -316,8 +316,16 @@ class PlayerBuildTests(unittest.TestCase):
         build = (folder / "AllocationPlayerBuild.cs").read_text(encoding="utf-8")
         results = (folder / "AllocationPlayerResults.cs").read_text(encoding="utf-8")
         for source, line in (
-            (smoke, "public static void WebGl()"),
+            (smoke, f"public static void {validation.WEBGL_BUILD.method}()"),
             (smoke, f'Build("{validation.WEBGL_BUILD.kind}", '),
+            (smoke, f"public static void {validation.ANDROID_BUILD.method}()"),
+            (
+                smoke,
+                f'Build("{validation.ANDROID_BUILD.kind}", BuildTarget.Android, "{validation.ANDROID_APK}")',
+            ),
+            (smoke, "AndroidArchitecture.ARMv7;"),
+            (smoke, "ScriptingImplementation.IL2CPP);"),
+            (smoke, '$"DxAudio {kind} build took {seconds} s."'),
             (smoke, '$"DxAudio {kind} build validation passed."'),
             (smoke, "new PlayerBuildErrors(kind)"),
             (errors, '$"DxAudio {_kind} build error: {error}"'),
@@ -335,6 +343,11 @@ class PlayerBuildTests(unittest.TestCase):
             is not None
         )
         assert validation.IL2CPP_BUILD.receipt == "DxAudio IL2CPP build validation passed."
+        assert (
+            validation.ANDROID_BUILD.time_pattern.fullmatch("DxAudio Android build took 212.4 s.")
+            is not None
+        )
+        assert validation.ANDROID_IL2CPP_LIBRARY == "lib/armeabi-v7a/libil2cpp.so"
         tier_tests = (REPO_ROOT / "Tests/Editor/Core/Dsp/CrossPlatformTierTests.cs").read_text(
             encoding="utf-8"
         )

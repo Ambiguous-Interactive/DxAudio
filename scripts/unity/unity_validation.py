@@ -19,7 +19,9 @@ build fails only its step output, not the command. It writes each run's
 outcome to the step outputs. The ``activate`` command runs only that
 activation. ``run --il2cpp-allocations`` builds the allocation tests into a
 Windows x64 IL2CPP development player, runs it headless, and requires every
-case and positive control to pass (#272).
+case and positive control to pass (#272). ``run --android-build`` builds the
+smoke scene into an Android ARMv7 IL2CPP APK and requires IL2CPP native code
+for armeabi-v7a alone (#191).
 
 The ``tail`` command prints a redacted log tail and the failed NUnit cases
 for a run. It is safe to call from a ``failure()`` step, which a regular
@@ -34,6 +36,7 @@ Examples::
     uv run --no-project scripts/unity/unity_validation.py concurrent --dxmessaging-version 3.3.0
     uv run --no-project scripts/unity/unity_validation.py run --archive-smoke
     uv run --no-project scripts/unity/unity_validation.py run --il2cpp-allocations --label il2cpp
+    uv run --no-project scripts/unity/unity_validation.py run --android-build --label android
     uv run --no-project scripts/unity/unity_validation.py run --graph-canvas-capture
     uv run --no-project scripts/unity/unity_validation.py tail
 """
@@ -55,6 +58,7 @@ import subprocess
 import sys
 import time
 import xml.etree.ElementTree as ET
+import zipfile
 import zlib
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
@@ -157,26 +161,41 @@ class ValidationFailure(Exception):
 
 @dataclass(frozen=True)
 class PlayerBuild:
-    """One player build: its name, Unity target, file prefix and editor time limit."""
+    """One player build: its name, Unity target, file prefix, editor time limit and smoke entry point.
+
+    ``method`` names the ``SmokePlayerBuild`` method that builds a smoke player; the IL2CPP allocation
+    player is built by the test framework instead, so it has none.
+    """
 
     kind: str
     target: str
     prefix: str
     seconds: float
+    method: str = ""
 
     @property
     def receipt(self) -> str:
         return f"DxAudio {self.kind} build validation passed."
 
     @property
+    def time_pattern(self) -> re.Pattern[str]:
+        return re.compile(rf"DxAudio {re.escape(self.kind)} build took [0-9]+(?:\.[0-9]+)? s\.")
+
+    @property
     def folder(self) -> str:
         return f"{self.prefix}-build"
 
 
-WEBGL_BUILD = PlayerBuild("WebGL", "WebGL", "webgl", 3600.0)
+WEBGL_BUILD = PlayerBuild("WebGL", "WebGL", "webgl", 3600.0, "WebGl")
 # The IL2CPP editor gets 900 s from launch to exit, activation retries included; A5's smoke build took 36 s.
 IL2CPP_BUILD = PlayerBuild("IL2CPP", "Win64", "il2cpp", 900.0)
-IL2CPP_TIME_PATTERN = re.compile(r"DxAudio IL2CPP build took [0-9]+(?:\.[0-9]+)? s\.")
+IL2CPP_TIME_PATTERN = IL2CPP_BUILD.time_pattern
+# The Android ARMv7 IL2CPP smoke build (#191, A15): ARMv7 is the supported 32-bit player target. A cold build
+# compiles the IL2CPP C++ with the NDK and packs the APK with Gradle, so it gets more time than the Windows build.
+ANDROID_BUILD = PlayerBuild("Android", "Android", "android", 1500.0, "AndroidArmv7")
+ANDROID_APK = "DxAudioSmoke.apk"
+ANDROID_ABI = "armeabi-v7a"
+ANDROID_IL2CPP_LIBRARY = f"lib/{ANDROID_ABI}/libil2cpp.so"
 # The IL2CPP allocation lane (#272): the player that AllocationPlayerBuild.cs writes, and the limit on its run.
 # EditMode spends about 12 s in the AllocationTests cases the player runs; the 161 s listener peak-tap cases are
 # editor-only and stay in EditorAllocationTests (#259).
@@ -951,7 +970,7 @@ def _stage_player_build(
     assets_path: Path,
     manifest: dict[str, object],
 ) -> list[str]:
-    """Stage the package and the WebGL smoke scripts, and return the build's Unity arguments."""
+    """Stage the package and the smoke scripts, and return the build's Unity arguments."""
     _stage_package(package_root, project_path, manifest)
     editor = assets_path / "Editor"
     _copy_sources(
@@ -968,7 +987,7 @@ def _stage_player_build(
         build.target,
         "-quit",
         "-executeMethod",
-        "WallstopStudios.DxAudio.Validation.SmokePlayerBuild.WebGl",
+        f"WallstopStudios.DxAudio.Validation.SmokePlayerBuild.{build.method}",
     ]
 
 
@@ -1085,6 +1104,46 @@ def _validate_il2cpp_build(build_path: Path, log_path: Path, editor_seconds: flo
     files = [path for path in build_path.rglob("*") if path.is_file()]
     total_bytes = sum(path.stat().st_size for path in files)
     print(f"IL2CPP build inventory: {len(files)} file(s), {total_bytes} byte(s).", flush=True)
+
+
+def _validate_android_build(build_path: Path, log_path: Path, editor_seconds: float) -> None:
+    """Verify that IL2CPP built the APK for armeabi-v7a alone, and print its build time and size."""
+    apk = build_path / ANDROID_APK
+    if not apk.is_file():
+        raise ValidationFailure(f"The Android build wrote no {ANDROID_APK}: {build_path}")
+    try:
+        with zipfile.ZipFile(apk) as archive:
+            sizes = {entry.filename: entry.file_size for entry in archive.infolist()}
+    except zipfile.BadZipFile as error:
+        raise ValidationFailure(
+            f"The Android build's {ANDROID_APK} is not an archive: {error}"
+        ) from error
+    native = sorted(name for name in sizes if name.startswith("lib/") and not name.endswith("/"))
+    abis = sorted({name.split("/")[1] for name in native if name.count("/") == 2})
+    if abis != [ANDROID_ABI]:
+        raise ValidationFailure(
+            f"The Android build holds native code for {', '.join(abis) or 'no ABI'}, "
+            f"not {ANDROID_ABI} alone."
+        )
+    if ANDROID_IL2CPP_LIBRARY not in sizes:
+        raise ValidationFailure(
+            f"The Android build has no {ANDROID_IL2CPP_LIBRARY}, so Unity did not build it with "
+            f"IL2CPP. Native files: {', '.join(native)}"
+        )
+    times = [
+        line
+        for line in log_path.read_text(encoding="utf-8", errors="replace").splitlines()
+        if ANDROID_BUILD.time_pattern.fullmatch(line) is not None
+    ]
+    if not times:
+        raise ValidationFailure("The Android build did not log its build time.")
+    print(times[-1], flush=True)
+    print(f"Android build editor time: {editor_seconds:.0f} s.", flush=True)
+    print(
+        f"Android build: {ANDROID_APK} {apk.stat().st_size} byte(s); "
+        f"{ANDROID_IL2CPP_LIBRARY} {sizes[ANDROID_IL2CPP_LIBRARY]} byte(s).",
+        flush=True,
+    )
 
 
 def write_failed_cases(root: ET.Element) -> int:
@@ -1354,11 +1413,20 @@ def run(options: argparse.Namespace) -> int:
     if artifacts_path.exists():
         shutil.rmtree(artifacts_path)
     artifacts_path.mkdir(parents=True)
-    if options.webgl_build and options.il2cpp_allocations:
-        raise ValidationFailure("Pass one player build: --webgl-build or --il2cpp-allocations.")
-    build = (
-        WEBGL_BUILD if options.webgl_build else IL2CPP_BUILD if options.il2cpp_allocations else None
-    )
+    selected = [
+        candidate
+        for candidate, wanted in (
+            (WEBGL_BUILD, options.webgl_build),
+            (IL2CPP_BUILD, options.il2cpp_allocations),
+            (ANDROID_BUILD, options.android_build),
+        )
+        if wanted
+    ]
+    if len(selected) > 1:
+        raise ValidationFailure(
+            "Pass one player build: --webgl-build, --il2cpp-allocations, or --android-build."
+        )
+    build = selected[0] if selected else None
     capture_mode = bool(options.graph_canvas_capture)
     log_name = (
         "graph-canvas.log" if capture_mode else f"{build.prefix}.log" if build else "editmode.log"
@@ -1405,7 +1473,7 @@ def run(options: argparse.Namespace) -> int:
     elif build:
         build_args = (
             _stage_player_build(build, package_root, project_path, assets_path, manifest)
-            if build is WEBGL_BUILD
+            if build.method
             else _stage_allocation_player(
                 package_root, project_path, assets_path, artifacts_path, manifest
             )
@@ -1584,6 +1652,8 @@ def run(options: argparse.Namespace) -> int:
         _check_receipt(log_path, receipt, import_smoke, f"{build.kind} build")
         if build is WEBGL_BUILD:
             _validate_webgl_build(artifacts_path / build.folder)
+        elif build is ANDROID_BUILD:
+            _validate_android_build(artifacts_path / build.folder, log_path, editor_seconds)
         else:
             _validate_il2cpp_build(artifacts_path / build.folder, log_path, editor_seconds)
             _run_allocation_player(artifacts_path / build.folder, artifacts_path)
@@ -1940,6 +2010,7 @@ def build_parser() -> argparse.ArgumentParser:
     run_parser.add_argument("--unity-import-archive", default="")
     run_parser.add_argument("--webgl-build", action="store_true")
     run_parser.add_argument("--il2cpp-allocations", action="store_true")
+    run_parser.add_argument("--android-build", action="store_true")
     run_parser.add_argument(
         "--activated",
         action="store_true",

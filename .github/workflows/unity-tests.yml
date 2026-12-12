@@ -9,7 +9,8 @@ name: Unity Tests
 # oldest supported editor. That lane runs for no pull request, so its own
 # "Unity Floor Success" aggregate is not a required check. The nightly
 # schedule and a manual dispatch with il2cpp_player also run the allocation
-# tests in a Windows IL2CPP player (#272).
+# tests in a Windows IL2CPP player (#272). A manual dispatch with
+# android_player builds an Android ARMv7 IL2CPP player (#191).
 on:
   pull_request:
   push:
@@ -34,6 +35,10 @@ on:
         default: main
       il2cpp_player:
         description: Run the allocation tests in a Windows IL2CPP player
+        type: boolean
+        default: false
+      android_player:
+        description: Build an Android ARMv7 IL2CPP player
         type: boolean
         default: false
 
@@ -87,8 +92,9 @@ jobs:
           github.event.pull_request.head.repo.full_name == github.repository)
       }}
     runs-on: [self-hosted, Windows, RAM-64GB]
-    # Leave time for license return and lock release after the maximum wait and both validation modes.
-    timeout-minutes: 490
+    # Leave time for license return and lock release after the maximum wait and every validation step,
+    # the dispatch-only player builds included.
+    timeout-minutes: 520
     outputs:
       webgl: ${{ steps.run_unity.outputs.webgl }}
     steps:
@@ -281,6 +287,24 @@ jobs:
           UNITY_EMAIL: ${{ secrets.UNITY_EMAIL }}
           UNITY_PASSWORD: ${{ secrets.UNITY_PASSWORD }}
         run: uv run --no-project scripts/unity/unity_validation.py run --il2cpp-allocations --label il2cpp
+
+      # ARMv7 is the supported 32-bit player target (#191). The command stops
+      # the editor at ANDROID_BUILD's limit, activation retries included, and
+      # prints the build errors before the step limit. A missing Android module,
+      # SDK, NDK or JDK is runner maintenance. It runs only on a dispatch with
+      # android_player; its measured cost is in
+      # .llm/references/android-player-lane.md.
+      - name: Build an Android ARMv7 IL2CPP player
+        if: ${{ inputs.android_player }}
+        timeout-minutes: 30
+        shell: pwsh
+        env:
+          UNITY_VERSION: 6000.5.2f1
+          UNITY_EDITOR_PATH: ${{ steps.ensure_unity_editor.outputs.editor-path }}
+          UNITY_SERIAL: ${{ secrets.UNITY_SERIAL }}
+          UNITY_EMAIL: ${{ secrets.UNITY_EMAIL }}
+          UNITY_PASSWORD: ${{ secrets.UNITY_PASSWORD }}
+        run: uv run --no-project scripts/unity/unity_validation.py run --android-build --label android
 
       - name: Capture graph canvas with batch graphics
         id: capture_graphics

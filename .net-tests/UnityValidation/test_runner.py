@@ -24,6 +24,7 @@ import os
 import subprocess
 import sys
 import time
+import zipfile
 from pathlib import Path
 
 args = sys.argv[1:]
@@ -247,9 +248,35 @@ elif "-buildTarget" in args:
         raise SystemExit(1)
     method = value("-executeMethod")
     output = os.environ.get("DXAUDIO_PLAYER_OUTPUT", "")
-    if not method.endswith(".SmokePlayerBuild.WebGl") or value("-buildTarget") != "WebGL":
+    target = value("-buildTarget")
+    entry = {"WebGL": ".SmokePlayerBuild.WebGl", "Android": ".SmokePlayerBuild.AndroidArmv7"}.get(target)
+    if entry is None or not method.endswith(entry):
         raise SystemExit(2)
-    if control != "webgl-missing-receipt":
+    if target == "Android":
+        # SmokePlayerBuild.AndroidArmv7 writes one APK into the output folder, then its time and its receipt.
+        if control == "android-build-error":
+            with log.open("a", encoding="utf-8") as stream:
+                stream.write("DxAudio Android build error: Android Build Support is not installed.\n")
+            raise SystemExit(1)
+        if control != "android-missing-apk" and output:
+            build = Path(output)
+            build.mkdir(parents=True, exist_ok=True)
+            apk = build / "DxAudioSmoke.apk"
+            if control == "android-not-an-archive":
+                apk.write_bytes(b"not a zip")
+            else:
+                abi = "arm64-v8a" if control == "android-wrong-abi" else "armeabi-v7a"
+                runtime = "libmonobdwgc-2.0.so" if control == "android-mono-output" else "libil2cpp.so"
+                with zipfile.ZipFile(apk, "w") as archive:
+                    archive.writestr("AndroidManifest.xml", b"manifest")
+                    archive.writestr(f"lib/{abi}/libunity.so", b"unity")
+                    archive.writestr(f"lib/{abi}/{runtime}", b"il2cpp")
+        with log.open("a", encoding="utf-8") as stream:
+            if control != "android-missing-time":
+                stream.write("DxAudio Android build took 212.4 s.\n")
+            if control != "android-missing-receipt":
+                stream.write("DxAudio Android build validation passed.\n")
+    elif control != "webgl-missing-receipt":
         if control != "webgl-missing-artifacts" and output:
             build = Path(output)
             (build / "Build").mkdir(parents=True, exist_ok=True)
@@ -847,6 +874,47 @@ class UnityRunnerTests(unittest.TestCase):
             (("--webgl-build", "--archive-smoke"), "The WebGL build runs on its own"),
             (("--webgl-build", "--integration-player-smoke"), "The WebGL build runs on its own"),
             (("--webgl-build", "--dxmessaging-version", "3.3.0"), "The WebGL build runs on its own"),
+        ):
+            with self.subTest(arguments=arguments):
+                status, log = self.run_validation(*arguments, archive=self.archive)
+                self.assertNotEqual(status, 0, log)
+                self.assertIn(expected, log)
+
+    def test_android_build_requires_an_il2cpp_apk_for_armeabi_v7a_alone(self):
+        status, log = self.run_validation("--android-build")
+        self.assertEqual(status, 0, log)
+        project = self.root / f"dxaudio-unity-{VERSION}-control"
+        for path in ("Assets/Editor/SmokePlayerBuild.cs", "Assets/Editor/PlayerBuildErrors.cs", "Assets/WebGlSmokePlayer.cs"):
+            self.assertTrue((project / path).is_file(), path)
+        manifest = json.loads((project / "Packages/manifest.json").read_text(encoding="utf-8-sig"))
+        self.assertNotIn("testables", manifest)
+        self.assertEqual("file:../DxAudio", manifest["dependencies"]["com.wallstop-studios.dxaudio"])
+        results = self.root / f"dxaudio-results-{VERSION}-control"
+        self.assertTrue((results / "android-build/DxAudioSmoke.apk").is_file())
+        self.assertTrue((results / "android.log").is_file())
+        self.assertFalse((results / "editmode-results.xml").exists())
+        self.assertIn("DxAudio Android build took 212.4 s.", log)
+        self.assertRegex(log, r"Android build editor time: [0-9]+ s\.")
+        self.assertRegex(log, r"Android build: DxAudioSmoke\.apk [0-9]+ byte\(s\); lib/armeabi-v7a/libil2cpp\.so 6 byte\(s\)\.")
+        for control, expected in (
+            ("android-build-error", "DxAudio Android build error: Android Build Support is not installed."),
+            ("android-missing-receipt", "did not emit the expected Android build validation receipt"),
+            ("android-missing-apk", "The Android build wrote no DxAudioSmoke.apk"),
+            ("android-not-an-archive", "The Android build's DxAudioSmoke.apk is not an archive"),
+            ("android-wrong-abi", "The Android build holds native code for arm64-v8a, not armeabi-v7a alone."),
+            ("android-mono-output", "The Android build has no lib/armeabi-v7a/libil2cpp.so, so Unity did not build it with IL2CPP."),
+            ("android-missing-time", "The Android build did not log its build time."),
+        ):
+            with self.subTest(control=control):
+                status, log = self.run_validation("--android-build", control=control)
+                self.assertNotEqual(status, 0, log)
+                self.assertIn(expected, log)
+        for arguments, expected in (
+            (("--android-build", "--webgl-build"), "Pass one player build"),
+            (("--android-build", "--il2cpp-allocations"), "Pass one player build"),
+            (("--android-build", "--archive-smoke"), "The Android build runs on its own"),
+            (("--android-build", "--dxmessaging-version", "3.3.0"), "The Android build runs on its own"),
+            (("--android-build", "--with-unity-helpers"), "Unity Helpers validation requires EditMode"),
         ):
             with self.subTest(arguments=arguments):
                 status, log = self.run_validation(*arguments, archive=self.archive)
