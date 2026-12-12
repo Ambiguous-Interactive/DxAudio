@@ -19,6 +19,28 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             return made.Track(AudioClip.Create("test clip", samples, 1, Frequency, stream: false));
         }
 
+        [TestCase(float.NaN)]
+        [TestCase(float.PositiveInfinity)]
+        [TestCase(float.NegativeInfinity)]
+        public void ANonFiniteOffsetOrLengthPlaysFromTheStart(float invalid)
+        {
+            using MadeObjects made = new();
+            AudioClip clip = Clip(made);
+            MusicTrack track = made.Track(MusicTrack.Create(clip, startTimeSeconds: invalid));
+            SfxVariant take = new(clip, invalid);
+            Assert.That(track.StartTimeSeconds, Is.Zero);
+            Assert.That(take.PlaybackStartSeconds, Is.Zero);
+            Assert.That(AudioClipStart.Clamped(invalid, 0.2f), Is.Zero);
+        }
+
+        [TestCase(1f, 0.6f, 0.6f)]
+        [TestCase(1f, 6f, 0.99f)]
+        [TestCase(0.005f, 0.1f, 0f)]
+        public void FiniteStartsLeaveRoomForAudio(float length, float offset, float expected)
+        {
+            Assert.That(AudioClipStart.Clamped(length, offset), Is.EqualTo(expected));
+        }
+
         [Test]
         public void AnSfxLibraryFindsPlayableCuesByKey()
         {
