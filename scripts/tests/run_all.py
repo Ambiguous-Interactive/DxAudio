@@ -57,6 +57,10 @@ ANSI_SGR = re.compile(r"\x1b\[[0-9;]*m")
 # lines keeps one "|" or "+" margin after its nesting indent.
 GROUP_HEADER = re.compile(r"^ *\+ Exception Group Traceback")
 GROUP_DECORATION = re.compile(r"^ *[|+] ?")
+# The headers of a traceback and of an exception group's traceback.
+TRACEBACK_HEADERS = ("Traceback (most recent call last):", "Exception Group Traceback (most recent call last):")
+# A first exception line whose message starts on the next line.
+BARE_EXCEPTION = re.compile(r"[\w.]+:")
 # The lines that join one exception of a chain to the next.
 CHAIN_SEPARATORS = (
     "During handling of the above exception, another exception occurred:",
@@ -212,8 +216,10 @@ def failure_reasons(name: str, output: str, limit: int) -> List[str]:
     for index, line in enumerate(lines):
         if line.startswith("  FAIL: "):
             reasons.append(line.strip())
-        elif line.startswith(("FAIL: ", "ERROR: ")) and lines[index + 1 : index + 2] == [UNITTEST_RULE]:
-            exception = _unittest_exception(lines[index + 2 :])
+        elif line.startswith(("FAIL: ", "ERROR: ")) and UNITTEST_RULE in lines[index + 1 : index + 3]:
+            # A test method's docstring puts its first line between the header and the rule.
+            rule = lines.index(UNITTEST_RULE, index + 1)
+            exception = _unittest_exception(lines[rule + 1 :])
             reasons.append(line if exception is None else f"{line} :: {exception}")
     if not reasons:
         timing = f"[run-all] {name}: "
@@ -231,32 +237,43 @@ def _unittest_exception(block: Sequence[str]) -> Optional[str]:
 
     A block is a chain of exceptions. One starts at the first unindented line
     at the block's start (``sys.tracebacklimit = 0`` prints no traceback),
-    after a chain separator, or after a traceback's indented frames. An
-    exception group's margin is removed while its lines keep one. A first
-    line that ends in a colon takes the next line, where its message starts.
+    after a chain separator, or after a traceback's indented frames. A
+    traceback header counts only before the first exception, after a chain
+    separator, or inside a group, so a traceback quoted in a message, such
+    as a child's stderr, cannot replace the reason. An exception group starts
+    at its traceback header, or, with no header, at a margin line where an
+    exception can start outside frames; its margin is removed while its
+    lines keep one. A bare ``Name:`` first line takes the next line, where
+    its message starts.
     """
     exception: Optional[str] = None
     expecting = True
+    frames = False
+    separated = False
     folding = False
     group = False
     for line in block:
         if line.startswith((UNITTEST_RULE, "=" * 70)):
             break
-        group = GROUP_HEADER.match(line) is not None or (group and line.lstrip().startswith(("|", "+")))
+        margin = line.lstrip().startswith(("|", "+"))
+        group = margin and (group or GROUP_HEADER.match(line) is not None or (expecting and not frames))
         content = GROUP_DECORATION.sub("", line) if group else line
         text = content.strip()
         if not text:
             continue
-        if text.endswith("Traceback (most recent call last):") or text in CHAIN_SEPARATORS:
-            expecting = True
-            folding = False
+        if text in CHAIN_SEPARATORS:
+            expecting = separated = True
+            frames = folding = False
+        elif text in TRACEBACK_HEADERS and (exception is None or separated or group):
+            expecting = frames = True
+            separated = folding = False
         elif folding and exception is not None:
             exception = f"{exception} {text}"
             folding = False
         elif expecting and not content[0].isspace():
             exception = content.rstrip()
-            expecting = False
-            folding = exception.endswith(":")
+            expecting = frames = separated = False
+            folding = BARE_EXCEPTION.fullmatch(exception) is not None
     return exception
 
 
