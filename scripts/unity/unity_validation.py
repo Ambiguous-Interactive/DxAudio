@@ -196,6 +196,10 @@ ANDROID_BUILD = PlayerBuild("Android", "Android", "android", 1500.0, "AndroidArm
 ANDROID_APK = "DxAudioSmoke.apk"
 ANDROID_ABI = "armeabi-v7a"
 ANDROID_IL2CPP_LIBRARY = f"lib/{ANDROID_ABI}/libil2cpp.so"
+ANDROID_METADATA = "Metadata/global-metadata.dat"
+# Only MusicPlayer reaches this runtime type, and the smoke scene holds no MusicPlayer, so IL2CPP converts it only when
+# Minimal stripping keeps the whole DxAudio runtime assembly.
+ANDROID_RUNTIME_MARKER = "MusicDuckStack"
 # The IL2CPP allocation lane (#272): the player that AllocationPlayerBuild.cs writes, and the limit on its run.
 # EditMode spends about 12 s in the AllocationTests cases the player runs; the 161 s listener peak-tap cases are
 # editor-only and stay in EditorAllocationTests (#259).
@@ -1107,13 +1111,15 @@ def _validate_il2cpp_build(build_path: Path, log_path: Path, editor_seconds: flo
 
 
 def _validate_android_build(build_path: Path, log_path: Path, editor_seconds: float) -> None:
-    """Verify that IL2CPP built the APK for armeabi-v7a alone, and print its build time and size."""
+    """Verify that IL2CPP built the whole runtime into the APK for armeabi-v7a alone, and print its time and size."""
     apk = build_path / ANDROID_APK
     if not apk.is_file():
         raise ValidationFailure(f"The Android build wrote no {ANDROID_APK}: {build_path}")
     try:
         with zipfile.ZipFile(apk) as archive:
             sizes = {entry.filename: entry.file_size for entry in archive.infolist()}
+            metadata = [name for name in sizes if name.endswith("/" + ANDROID_METADATA)]
+            converted = archive.read(metadata[0]) if len(metadata) == 1 else b""
     except zipfile.BadZipFile as error:
         raise ValidationFailure(
             f"The Android build's {ANDROID_APK} is not an archive: {error}"
@@ -1130,6 +1136,15 @@ def _validate_android_build(build_path: Path, log_path: Path, editor_seconds: fl
             f"The Android build has no {ANDROID_IL2CPP_LIBRARY}, so Unity did not build it with "
             f"IL2CPP. Native files: {', '.join(native)}"
         )
+    if len(metadata) != 1:
+        raise ValidationFailure(
+            f"The Android build holds {len(metadata)} {ANDROID_METADATA} file(s), not one."
+        )
+    if ANDROID_RUNTIME_MARKER.encode("ascii") not in converted:
+        raise ValidationFailure(
+            f"The Android build's IL2CPP metadata has no {ANDROID_RUNTIME_MARKER}, so IL2CPP did not "
+            "convert the whole DxAudio runtime."
+        )
     times = [
         line
         for line in log_path.read_text(encoding="utf-8", errors="replace").splitlines()
@@ -1141,7 +1156,8 @@ def _validate_android_build(build_path: Path, log_path: Path, editor_seconds: fl
     print(f"Android build editor time: {editor_seconds:.0f} s.", flush=True)
     print(
         f"Android build: {ANDROID_APK} {apk.stat().st_size} byte(s); "
-        f"{ANDROID_IL2CPP_LIBRARY} {sizes[ANDROID_IL2CPP_LIBRARY]} byte(s).",
+        f"{ANDROID_IL2CPP_LIBRARY} {sizes[ANDROID_IL2CPP_LIBRARY]} byte(s); "
+        f"{metadata[0]} {len(converted)} byte(s), with {ANDROID_RUNTIME_MARKER}.",
         flush=True,
     )
 

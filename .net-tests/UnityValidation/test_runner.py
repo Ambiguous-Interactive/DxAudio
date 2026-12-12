@@ -267,10 +267,13 @@ elif "-buildTarget" in args:
             else:
                 abi = "arm64-v8a" if control == "android-wrong-abi" else "armeabi-v7a"
                 runtime = "libmonobdwgc-2.0.so" if control == "android-mono-output" else "libil2cpp.so"
+                types = b"SfxPlayer" if control == "android-stripped-runtime" else b"SfxPlayer MusicDuckStack"
                 with zipfile.ZipFile(apk, "w") as archive:
                     archive.writestr("AndroidManifest.xml", b"manifest")
                     archive.writestr(f"lib/{abi}/libunity.so", b"unity")
                     archive.writestr(f"lib/{abi}/{runtime}", b"il2cpp")
+                    if control != "android-no-metadata":
+                        archive.writestr("assets/bin/Data/Managed/Metadata/global-metadata.dat", types)
         with log.open("a", encoding="utf-8") as stream:
             if control != "android-missing-time":
                 stream.write("DxAudio Android build took 212.4 s.\n")
@@ -895,7 +898,11 @@ class UnityRunnerTests(unittest.TestCase):
         self.assertFalse((results / "editmode-results.xml").exists())
         self.assertIn("DxAudio Android build took 212.4 s.", log)
         self.assertRegex(log, r"Android build editor time: [0-9]+ s\.")
-        self.assertRegex(log, r"Android build: DxAudioSmoke\.apk [0-9]+ byte\(s\); lib/armeabi-v7a/libil2cpp\.so 6 byte\(s\)\.")
+        self.assertRegex(
+            log,
+            r"Android build: DxAudioSmoke\.apk [0-9]+ byte\(s\); lib/armeabi-v7a/libil2cpp\.so 6 byte\(s\); "
+            r"assets/bin/Data/Managed/Metadata/global-metadata\.dat 24 byte\(s\), with MusicDuckStack\.",
+        )
         for control, expected in (
             ("android-build-error", "DxAudio Android build error: Android Build Support is not installed."),
             ("android-missing-receipt", "did not emit the expected Android build validation receipt"),
@@ -904,6 +911,8 @@ class UnityRunnerTests(unittest.TestCase):
             ("android-wrong-abi", "The Android build holds native code for arm64-v8a, not armeabi-v7a alone."),
             ("android-mono-output", "The Android build has no lib/armeabi-v7a/libil2cpp.so, so Unity did not build it with IL2CPP."),
             ("android-missing-time", "The Android build did not log its build time."),
+            ("android-no-metadata", "The Android build holds 0 Metadata/global-metadata.dat file(s), not one."),
+            ("android-stripped-runtime", "IL2CPP metadata has no MusicDuckStack, so IL2CPP did not convert the whole DxAudio runtime."),
         ):
             with self.subTest(control=control):
                 status, log = self.run_validation("--android-build", control=control)

@@ -348,6 +348,13 @@ class PlayerBuildTests(unittest.TestCase):
             is not None
         )
         assert validation.ANDROID_IL2CPP_LIBRARY == "lib/armeabi-v7a/libil2cpp.so"
+        # The marker must stay out of the smoke scene's reach, or it proves nothing about stripping.
+        scene = (folder / "WebGlSmokePlayer.cs").read_text(encoding="utf-8")
+        player = (REPO_ROOT / "Runtime/Players/SfxPlayer.cs").read_text(encoding="utf-8")
+        for source in (smoke, scene, player):
+            assert validation.ANDROID_RUNTIME_MARKER not in source
+        assert (REPO_ROOT / f"Runtime/Core/{validation.ANDROID_RUNTIME_MARKER}.cs").is_file()
+        assert "ManagedStrippingLevel.Minimal);" in smoke
         tier_tests = (REPO_ROOT / "Tests/Editor/Core/Dsp/CrossPlatformTierTests.cs").read_text(
             encoding="utf-8"
         )

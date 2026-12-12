@@ -12,9 +12,11 @@ device test run is a later queue line.
   kept whole, so all of the runtime is compiled, not only the part the scene reaches), ARMv7 alone, and an APK rather
   than an app bundle. It builds `DxAudioSmoke.apk`, a release build with no development flag.
 - The validator fails when the editor fails or exceeds `ANDROID_BUILD.seconds`, and when the APK is missing, is not an
-  archive, holds native code for any ABI but `armeabi-v7a`, or has no `lib/armeabi-v7a/libil2cpp.so`. It prints each
-  build error the builder recorded, Unity's build-report time, the editor's launch-to-exit time, and the APK and
-  `libil2cpp.so` sizes.
+  archive, holds native code for any ABI but `armeabi-v7a`, or has no `lib/armeabi-v7a/libil2cpp.so`. It also fails
+  when IL2CPP's `global-metadata.dat` does not name `ANDROID_RUNTIME_MARKER` (`MusicDuckStack`). Only `MusicPlayer`
+  reaches that type and the scene holds no `MusicPlayer`, so the name proves that the whole runtime was converted. It
+  prints each build error the builder recorded, Unity's build-report time, the editor's launch-to-exit time, and the
+  APK, `libil2cpp.so` and metadata sizes.
 - The lane runs only on a manual dispatch of `unity-tests.yml` with `android_player`. A missing Android module, SDK,
   NDK or JDK on a runner is runner maintenance: the org's `ensure-unity-editor` gate uses the `EditorOnly` profile, so
   it does not check them.
