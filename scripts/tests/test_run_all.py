@@ -10,10 +10,11 @@ and can never let the verdict report success.
 
 from __future__ import annotations
 
+import os
 import subprocess
 import sys
 from pathlib import Path
-from typing import Sequence, Tuple
+from typing import Dict, Sequence, Tuple
 
 sys.dont_write_bytecode = True
 
@@ -30,6 +31,10 @@ from _test_helpers import (
 
 TESTS_DIR = Path(__file__).resolve().parent
 RUNNER_SOURCE = TESTS_DIR / "run_all.py"
+if str(TESTS_DIR.parent) not in sys.path:
+    sys.path.insert(0, str(TESTS_DIR.parent))
+import gate  # noqa: E402
+import run_all  # noqa: E402
 
 
 def new_runner_fixture() -> Path:
@@ -146,6 +151,83 @@ def case_spawn_failure_counts_as_failed(python: str) -> None:
         assert_true(
             "all 1 test file(s) passed" not in output,
             f"a crashed worker must never report success, got: {output}",
+        )
+    finally:
+        remove_temp_root(root)
+
+
+# The gate keeps only the last lines of a failed step (#306). Each planted file fails before a long passing suite in
+# name order, so its own replayed output falls out of that tail and only the summary block can carry its reason.
+REASON_STUBS: Tuple[Tuple[str, str], ...] = (
+    (
+        "test_bravo_helper_fails.py",
+        'print("  PASS: Before")\nprint("  FAIL: Planted_Case :: planted reason (#306)")\n'
+        'print("second line of the planted message")\nraise SystemExit(1)\n',
+    ),
+    (
+        "test_charlie_unittest_fails.py",
+        "import unittest\nclass Planted(unittest.TestCase):\n    def test_planted(self):\n"
+        '        self.fail("planted unittest reason (#306)")\nunittest.main()\n',
+    ),
+    ("test_delta_many_fail.py", 'for index in range(20):\n    print(f"  FAIL: Many_{index} :: many")\nraise SystemExit(1)\n'),
+    ("test_xray_crashes.py", 'raise RuntimeError("planted crash (#306)")\n'),
+    ("test_yankee_long_output.py", 'for index in range(200):\n    print(f"long output line {index}")\n'),
+)
+
+
+def case_failure_reasons_survive_the_gate_tail(python: str) -> None:
+    plain = dict(os.environ, PYTHON_COLORS="0")
+    coloured = {key: value for key, value in os.environ.items() if key not in ("PYTHON_COLORS", "NO_COLOR")}
+    coloured["FORCE_COLOR"] = "1"
+    for environment in (plain, coloured):
+        assert_reasons_survive_the_gate_tail(python, environment)
+
+
+def assert_reasons_survive_the_gate_tail(python: str, environment: Dict[str, str]) -> None:
+    root = new_runner_fixture()
+    for name, source in REASON_STUBS:
+        write_fixture_file(root, f"scripts/tests/{name}", source)
+    try:
+        # Python 3.13 and newer colour the planted tracebacks under FORCE_COLOR; the summary must read the same.
+        completed = subprocess.run(
+            [python, str(root / "scripts" / "tests" / "run_all.py")],
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            check=False,
+            env=environment,
+        )
+        assert_exit_code(1, "the planted failures must fail the run", completed.returncode)
+        stdout = completed.stdout or ""
+        stderr = completed.stderr or ""
+        replay = stdout.splitlines()
+        planted = "  FAIL: Planted_Case :: planted reason (#306)"
+        assert_true(planted in replay, f"the replay must carry the planted line, got: {stdout}")
+        assert_true(
+            gate.FAILURE_OUTPUT_LINES < len(replay) - replay.index(planted),
+            "the long suite must push the replayed line out of the gate's tail, or this case proves nothing",
+        )
+        tail = gate._tail(f"exited {completed.returncode}", stdout, stderr, gate.FAILURE_OUTPUT_LINES).splitlines()
+        rendered = "\n".join(tail)
+        for expected in (
+            "FAIL: Planted_Case :: planted reason (#306)",
+            "FAIL: test_planted (__main__.Planted",
+            "AssertionError: planted unittest reason (#306)",
+            "RuntimeError: planted crash (#306)",
+            "test_zulu_fails.py (exit 1): no output",
+            "Self-tests: 5 of 7 test file(s) failed.",
+        ):
+            assert_true(any(expected in line for line in tail), f"the gate's tail must keep {expected!r}, got:\n{rendered}")
+        many = [line for line in tail if "FAIL: Many_" in line]
+        kept = run_all.REASON_LINES_PER_FILE - 1
+        assert_true(len(many) == kept, f"one file must keep {kept} of its 20 reasons, got {len(many)}:\n{rendered}")
+        assert_true(any("more line(s) in its output above" in line for line in tail), f"a capped file must say so:\n{rendered}")
+        assert_true(
+            tail[-1]
+            == "Failing file(s): test_bravo_helper_fails.py, test_charlie_unittest_fails.py, test_delta_many_fail.py, "
+            "test_xray_crashes.py, test_zulu_fails.py",
+            f"the failing file names must stay the last line, got:\n{rendered}",
         )
     finally:
         remove_temp_root(root)
@@ -294,6 +376,7 @@ def main() -> int:
     run_case("Concurrency_BoundsFileWorkers", lambda: case_bounds_parallel_files(python))
     run_case("Concurrency_CoordinatesStartup", lambda: case_overlaps_files_after_bridge_startup(python))
     run_case("SpawnFailure_CountsAsFailed", lambda: case_spawn_failure_counts_as_failed(python))
+    run_case("FailureReasons_SurviveTheGateTail", lambda: case_failure_reasons_survive_the_gate_tail(python))
 
     failures = failure_count()
     if failures > 0:

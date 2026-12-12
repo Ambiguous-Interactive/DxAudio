@@ -34,6 +34,7 @@ from __future__ import annotations
 import argparse
 import concurrent.futures
 import os
+import re
 import subprocess
 import sys
 import threading
@@ -42,6 +43,13 @@ from pathlib import Path
 from typing import Callable, List, Optional, Sequence, Tuple
 
 TESTS_DIR = Path(__file__).resolve().parent
+# A failed file's summary keeps this many reason lines, so a few failed files
+# fit in the gate's tail beside the counts (#306).
+REASON_LINES_PER_FILE = 8
+# unittest's TextTestResult.separator2: the rule under a FAIL: or ERROR: header.
+UNITTEST_RULE = "-" * 70
+# Python 3.13 and newer colour tracebacks and unittest headers under FORCE_COLOR.
+ANSI_SGR = re.compile(r"\x1b\[[0-9;]*m")
 
 
 def max_file_workers() -> int:
@@ -150,28 +158,73 @@ def run_tests(selected: Sequence[str], python_executable: str) -> int:
         if name not in recorded:
             results.append((name, None, "[run-all] ERROR: no result recorded; the worker crashed before reporting"))
 
-    failed = 0
-    failed_names: List[str] = []
+    failed: List[Tuple[str, Optional[int], str]] = []
     for name, exit_code, output in sorted(results):
         print(f"\nRunning {name}...")
         print(output)
         if exit_code != 0:
-            failed += 1
-            failed_names.append(name)
+            failed.append((name, exit_code, output))
 
     print()
-    if failed > 0:
-        print(f"Self-tests: {failed} of {len(selected)} test file(s) failed.")
-        """
-            Name the failed files in the summary block: a full-suite run on a
-            shared-surface change produces a log whose head is truncated, and the
-            failing file's own output can be cut off with it, while this final
-            line always survives.
-        """
-        print(f"Failing file(s): {', '.join(failed_names)}")
-        return 1
-    print(f"Self-tests: all {len(selected)} test file(s) passed.")
-    return 0
+    if not failed:
+        print(f"Self-tests: all {len(selected)} test file(s) passed.")
+        return 0
+    # The gate keeps only the last lines of a failed step, so a failed file's
+    # replayed output above can be cut off (#306). The summary block repeats
+    # each failed file's reasons, then the counts, and names the failed files
+    # on the last line, which always survives.
+    print("Failure reasons:")
+    for name, exit_code, output in failed:
+        reasons = failure_reasons(name, output)
+        print(f"{name} (exit {exit_code}):{'' if reasons else ' no output'}")
+        for reason in reasons:
+            print(f"  {reason}")
+    print(f"Self-tests: {len(failed)} of {len(selected)} test file(s) failed.")
+    print(f"Failing file(s): {', '.join(name for name, _, _ in failed)}")
+    return 1
+
+
+def failure_reasons(name: str, output: str) -> List[str]:
+    """Return at most ``REASON_LINES_PER_FILE`` lines that say why ``name`` failed.
+
+    A ``_test_helpers`` case prints ``  FAIL: <case> :: <message>``. A
+    ``unittest`` case prints a ``FAIL:`` or ``ERROR:`` header above a dashed
+    rule, and its message is the line that ends the block's last traceback.
+    A file with neither, such as one that crashed before its first case,
+    gives its last lines. Colour codes are removed first.
+    """
+    lines = ANSI_SGR.sub("", output).splitlines()
+    reasons: List[str] = []
+    for index, line in enumerate(lines):
+        if line.startswith("  FAIL: "):
+            reasons.append(line.strip())
+        elif line.startswith(("FAIL: ", "ERROR: ")) and lines[index + 1 : index + 2] == [UNITTEST_RULE]:
+            reasons.append(line)
+            exception = _unittest_exception(lines[index + 2 :])
+            if exception is not None:
+                reasons.append(f"  {exception}")
+    if not reasons:
+        timing = f"[run-all] {name}: "
+        reasons = [line for line in lines if line.strip() and not line.startswith(timing)][-REASON_LINES_PER_FILE:]
+    if REASON_LINES_PER_FILE < len(reasons):
+        kept = REASON_LINES_PER_FILE - 1
+        reasons = [*reasons[:kept], f"... {len(reasons) - kept} more line(s) in its output above"]
+    return reasons
+
+
+def _unittest_exception(block: Sequence[str]) -> Optional[str]:
+    """Return the line that ends the last traceback before the next ``unittest`` rule."""
+    exception: Optional[str] = None
+    in_traceback = False
+    for line in block:
+        if line.startswith((UNITTEST_RULE, "=" * 70)):
+            break
+        if line == "Traceback (most recent call last):":
+            in_traceback = True
+        elif in_traceback and line and not line[0].isspace():
+            exception = line
+            in_traceback = False
+    return exception
 
 
 def _collect(
