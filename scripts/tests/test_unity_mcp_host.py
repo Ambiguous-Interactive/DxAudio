@@ -226,7 +226,6 @@ class HostTests(unittest.TestCase):
         self.env_file.write_text(f'\ufeffexport UNITY_CLI="{PYTHON}"\nUNITY_MCP_PROJECT="{self.project}"\nUNITY_MCP_TOKEN=fixture-secret\nUNITY_MCP_TIMEOUT_MS=1500\n', encoding='utf-8')
         self.log = (self.root / 'bridge.log').open('w+', encoding='utf-8')
         self.addCleanup(self.log.close)
-        self.launch()
         self.addCleanup(self.stop)
 
     def launch(self, command: Optional[list[str]] = None) -> None:
@@ -248,6 +247,8 @@ class HostTests(unittest.TestCase):
         return (self.root / 'bridge.log').read_text(encoding='utf-8')
 
     def stop(self) -> None:
+        if not hasattr(self, 'process'):
+            return
         taskkill_failure: Optional[str] = None
         if os.name == 'nt' and self.process.poll() is None:
             # Windows terminate kills only the parent, leaving the CLI child
@@ -284,6 +285,7 @@ class HostTests(unittest.TestCase):
         return self.http('/mcp', {'jsonrpc': '2.0', 'id': identifier, 'method': method, 'params': {}})[1]
 
     def test_diagnostics_exposes_pinned_host_compatibility_without_editor_tools(self) -> None:
+        self.launch()
         (self.root / 'status').write_text("import json; print(json.dumps({'success': False, 'errors': [{'code': 'STATUS_PIPELINE_LOAD_PENDING', 'message': 'Update the Editor fixture-secret'}]}))", encoding='utf-8')
         self.rpc('initialize')
         tools = self.rpc('tools/list')['result']['tools']
@@ -299,6 +301,7 @@ class HostTests(unittest.TestCase):
 
     def test_play_mode_call_is_refused_before_the_cli_sees_it(self) -> None:
         """The bridge answers a play-mode call itself: play mode stops it answering."""
+        self.launch()
         self.rpc('initialize')
         refused = self.http('/mcp', dict(jsonrpc='2.0', id=8, method='tools/call',
                                         params={'name': 'test_run', 'arguments': {'filter': 'cues'}}))[1]
@@ -319,12 +322,14 @@ class HostTests(unittest.TestCase):
         self.assertIs(health['playModeAllowed'], False)
 
     def test_console_interrupt_exits_without_an_http_wakeup(self) -> None:
+        self.launch()
         self.rpc('initialize')
         interrupt = signal.CTRL_BREAK_EVENT if os.name == 'nt' else signal.SIGINT
         self.process.send_signal(interrupt)
         self.assertEqual(self.process.wait(timeout=4), 0, self.logs())
 
     def test_explicit_reconnect_invalidates_sessions_without_replaying_a_request(self) -> None:
+        self.launch()
         connection = http.client.HTTPConnection('127.0.0.1', self.port, timeout=3)
         self.addCleanup(connection.close)
         connection.request('POST', '/mcp', json.dumps(dict(id=1, method='initialize')),
@@ -344,6 +349,7 @@ class HostTests(unittest.TestCase):
         self.assertNotEqual(self.http('/healthz')[1]['pid'], health['pid'])
 
     def test_catalog_changes_reach_each_initialized_http_session(self) -> None:
+        self.launch()
         connections = []
         for _ in range(2):
             connection = http.client.HTTPConnection('127.0.0.1', self.port, timeout=3)
@@ -375,6 +381,7 @@ class HostTests(unittest.TestCase):
             self.assertEqual(response.readline(), b'\n')
 
     def test_authenticated_stop_exits_with_a_stalled_cli_writer(self) -> None:
+        self.launch()
         self.rpc('initialize')
         self.rpc('pause-input')
         self.http('/mcp', dict(jsonrpc='2.0', id=8, method='large', params={'text': 'x' * 1000000}))
@@ -391,6 +398,7 @@ class HostTests(unittest.TestCase):
         self.assertEqual(self.process.wait(timeout=4), 0, self.logs())
 
     def test_auth_notifications_and_parallel_request_ids(self) -> None:
+        self.launch()
         health = self.http('/healthz')[1]
         self.assertEqual(health['bridge'], 'dxaudio-unity-mcp')
         self.assertEqual(health['bridgePid'], self.process.pid)
@@ -459,6 +467,7 @@ class HostTests(unittest.TestCase):
         self.assertEqual(self.http('/healthz')[0], 200)
 
     def test_timeout_parse_errors_and_batch_requests_keep_the_bridge_usable(self) -> None:
+        self.launch()
         response = self.rpc('never-respond')
         self.assertEqual(response['error']['code'], -32000)
         self.assertIn('Timed out after 1500ms', response['error']['message'])
@@ -478,6 +487,7 @@ class HostTests(unittest.TestCase):
         self.assertEqual(self.rpc('initialize')['result']['serverInfo']['name'], 'fixture')
 
     def test_cli_crash_does_not_poison_restarted_stdout(self) -> None:
+        self.launch()
         self.rpc('initialize')
         result = self.rpc('crash')
         self.assertIn('error', result)
@@ -494,7 +504,6 @@ class HostTests(unittest.TestCase):
         self.assertTrue(self.http('/healthz')[1]['ok'])
 
     def test_workspace_transport_settings_override_legacy_host_file(self) -> None:
-        self.stop()
         legacy = self.home / '.unity-mcp'
         legacy.mkdir()
         (legacy / '.env.local').write_text('UNITY_MCP_TOKEN=stale-home-token\nUNITY_MCP_HTTP_PORT=1\nUNITY_MCP_PROJECT=missing', encoding='utf-8')
@@ -509,7 +518,6 @@ class HostTests(unittest.TestCase):
         self.assertEqual(self.rpc('initialize')['result']['serverInfo']['name'], 'fixture')
 
     def test_workspace_project_alias_precedes_a_legacy_primary_pin(self) -> None:
-        self.stop()
         legacy_project = self.root / 'LegacyProject'
         (legacy_project / 'ProjectSettings').mkdir(parents=True)
         (legacy_project / 'ProjectSettings' / 'ProjectVersion.txt').write_text('6000.5', encoding='utf-8')
@@ -523,7 +531,6 @@ class HostTests(unittest.TestCase):
 
     @unittest.skipUnless(os.name == 'posix', 'restricted PATH fixture requires POSIX symlinks')
     def test_settings_use_python_when_uv_is_unavailable(self) -> None:
-        self.stop()
         binary = self.root / 'bin'
         binary.mkdir()
         (binary / 'python').symlink_to(sys.executable)
@@ -533,7 +540,6 @@ class HostTests(unittest.TestCase):
         self.assertEqual(self.rpc('initialize')['result']['serverInfo']['name'], 'fixture')
 
     def test_invalid_settings_ports_fail_before_startup(self) -> None:
-        self.stop()
         before = self.env_file.read_bytes()
         for value in ('0', '65536', '1.5', 'invalid'):
             with self.subTest(value=value):
@@ -545,7 +551,6 @@ class HostTests(unittest.TestCase):
                 self.assertEqual(self.env_file.read_bytes(), before)
 
     def test_default_wildcard_bind_verifies_its_own_http_instance(self) -> None:
-        self.stop()
         self.env.update(HTTP_PROXY='http://127.0.0.1:1', ALL_PROXY='http://127.0.0.1:1')
         command = self.command()
         del command[2:4]  # Exercise the production default: all interfaces.
@@ -557,7 +562,6 @@ class HostTests(unittest.TestCase):
         self.assertIsNone(health['pid'])  # Health does not start Unity.
 
     def test_loopback_occupant_forces_wildcard_bridge_to_another_port(self) -> None:
-        self.stop()
         with socket.socket() as occupant:
             occupant.bind(('127.0.0.1', 0))
             self.port = occupant.getsockname()[1]
@@ -576,6 +580,7 @@ class HostTests(unittest.TestCase):
 
 
     def test_repeated_start_recognizes_absolute_cli_path(self) -> None:
+        self.launch()
         before = self.env_file.read_text(encoding='utf-8')
         result = subprocess.run(self.command(), cwd=self.root, env=self.env, capture_output=True, text=True, timeout=5)
         self.assertEqual(result.returncode, 0, result.stderr)
@@ -610,6 +615,7 @@ class HostTests(unittest.TestCase):
                 self.assertEqual(self.rpc('initialize')['result']['serverInfo']['name'], 'fixture')
 
     def test_repeated_start_accepts_equivalent_project_spellings(self) -> None:
+        self.launch()
         aliases = [str(self.project) + os.sep, str(self.project / 'ProjectSettings' / '..')]
         if os.name == 'nt':
             aliases.extend((str(self.project).swapcase(), str(self.project).replace('\\', '/')))
@@ -629,12 +635,11 @@ class HostTests(unittest.TestCase):
                 self.assertEqual(self.env_file.read_bytes(), before)
 
     def test_slow_config_sync_keeps_http_responsive_and_uses_selected_port(self) -> None:
-        self.stop()
         configure = self.root / 'scripts/mcp_configure.py'
         configure.write_text(PYTHON_CONFIG_SYNC_FIXTURE, encoding='utf-8')
         self.env['UNITY_MCP_AUTO_SYNC'] = '1'
         self.env['UNITY_MCP_HTTP_PORT'] = '9020'
-        self.env_file.write_text(self.env_file.read_text(encoding='utf-8').replace(f'UNITY_MCP_HTTP_PORT={self.port}', 'UNITY_MCP_HTTP_PORT=9020'), encoding='utf-8')
+        self.env_file.write_text(self.env_file.read_text(encoding='utf-8') + 'UNITY_MCP_HTTP_PORT=9020\n', encoding='utf-8')
         self.process = subprocess.Popen(self.command(), cwd=self.root, env=self.env, stdout=self.log, stderr=self.log)
         deadline = time.monotonic() + 5
         port_file = self.root / 'sync-port'
@@ -648,6 +653,7 @@ class HostTests(unittest.TestCase):
         time.sleep(1.8)
 
     def test_stalled_cli_input_does_not_block_request_timeouts_or_health(self) -> None:
+        self.launch()
         self.rpc('initialize')
         child_pid = self.http('/healthz')[1]['pid']
 
@@ -666,6 +672,7 @@ class HostTests(unittest.TestCase):
 
     @unittest.skipUnless(shutil.which('node'), 'legacy Node entry requires Node')
     def test_legacy_node_entry_reuses_the_python_bridge(self) -> None:
+        self.launch()
         script = self.root / '.llm/mcp/unity-mcp-host.mjs'
         result = subprocess.run([str(shutil.which('node')), str(script), '--host', '127.0.0.1', '--port', str(self.port)],
                                 cwd=self.root, env=self.env, capture_output=True, timeout=10)
@@ -674,6 +681,7 @@ class HostTests(unittest.TestCase):
         self.assertEqual(self.http('/healthz')[1]['bridgePid'], self.process.pid)
 
     def test_http_continue_and_reused_connections_keep_protocol_compatibility(self) -> None:
+        self.launch()
         payload = json.dumps(dict(jsonrpc='2.0', id='expect', method='expect')).encode('utf-8')
         with socket.create_connection(('127.0.0.1', self.port), timeout=5) as client:
             headers = (f'POST /mcp HTTP/1.1\r\nHost: 127.0.0.1\r\nAuthorization: Bearer fixture-secret\r\n'
