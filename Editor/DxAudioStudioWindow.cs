@@ -227,6 +227,7 @@ namespace WallstopStudios.DxAudio.Editor
             if (target is SfxCue cue)
             {
                 _details.Add(new StudioTakes(cue));
+                _details.Add(new StudioVariation(cue));
                 Foldout fields = new() { text = "Cue settings", value = false };
                 fields.Add(DxAudioAssetDetails.Build(target, DxAudioAuthoringWindow.Open));
                 _details.Add(fields);

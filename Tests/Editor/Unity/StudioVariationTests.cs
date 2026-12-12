@@ -1,0 +1,83 @@
+namespace WallstopStudios.DxAudio.Tests.Editor
+{
+    using NUnit.Framework;
+    using UnityEditor;
+    using UnityEditor.UIElements;
+    using UnityEngine;
+    using UnityEngine.UIElements;
+    using WallstopStudios.DxAudio.Editor;
+
+    public sealed class StudioVariationTests
+    {
+        [Test]
+        public void ARangeEditIsUndoableAndKeepsTheOtherVariationFields()
+        {
+            using MadeObjects made = new();
+            SfxVariation initial = new(true, -110f, 90f, -8f, -2f)
+            {
+                UseShuffle = true,
+                UseLowPass = true,
+                MinimumLowPassHertz = 600f,
+                MaximumLowPassHertz = 9000f,
+            };
+            SfxCue cue = made.Track(SfxCue.CreateWithVariation(null, initial, priority: SfxPriority.High, minimumIntervalSeconds: 0.2f));
+            StudioVariation panel = new(cue);
+            Assert.That(panel.Q<MinMaxSlider>("studio-pitch").value, Is.EqualTo(new Vector2(-110f, 90f)));
+            Assert.That(panel.Q<MinMaxSlider>("studio-level").value, Is.EqualTo(new Vector2(-8f, -2f)));
+            Assert.That(panel.Q<PropertyField>("studio-priority").bindingPath, Is.EqualTo("_priority"));
+            Assert.That(panel.Q<PropertyField>("studio-gap").bindingPath, Is.EqualTo("_minimumIntervalSeconds"));
+
+            Undo.IncrementCurrentGroup();
+            panel.SetRange(false, new Vector2(-6f, -1f));
+            Undo.FlushUndoRecordObjects();
+            SfxVariation changed = initial;
+            changed.MinimumAttenuationDecibels = -6f;
+            changed.MaximumAttenuationDecibels = -1f;
+            Assert.That(cue.Variation, Is.EqualTo(changed));
+            Assert.That(cue.Priority, Is.EqualTo(SfxPriority.High));
+            Assert.That(cue.MinimumIntervalSeconds, Is.EqualTo(0.2f));
+
+            Undo.PerformUndo();
+            Assert.That(cue.Variation, Is.EqualTo(initial));
+            panel.Refresh();
+            Assert.That(panel.Q<MinMaxSlider>("studio-level").value, Is.EqualTo(new Vector2(-8f, -2f)));
+        }
+
+        [Test]
+        public void PitchEditsKeepTheLegacyJitterAndRespectTheRuntimeLimits()
+        {
+            using MadeObjects made = new();
+            SfxCue cue = made.Track(SfxCue.Create(null, pitchJitter: 0.25f));
+            StudioVariation panel = new(cue);
+            Assert.That(panel.Q<MinMaxSlider>("studio-pitch").style.display.value, Is.EqualTo(DisplayStyle.None));
+            panel.SetRange(true, new Vector2(-1300f, 150f));
+            Assert.That(cue.Variation.UsePitchCents, Is.True);
+            Assert.That(cue.PitchJitter, Is.EqualTo(0.25f));
+            Assert.That(cue.Variation.MinimumPitchCents, Is.EqualTo(-SfxVariation.PitchLimitCents));
+            Assert.That(cue.Variation.MaximumPitchCents, Is.EqualTo(150f));
+            Assert.That(panel.Q<MinMaxSlider>("studio-pitch").style.display.value, Is.EqualTo(DisplayStyle.Flex));
+        }
+
+        [TestCase(0f, 1f)]
+        [TestCase(2f, 1f)]
+        [TestCase(10f, 0.5f)]
+        [TestCase(18f, 0f)]
+        [TestCase(30f, 0f)]
+        public void TheSpatialCurveMatchesLinearRolloff(float distance, float expected)
+        {
+            Assert.That(StudioVariation.SpatialGain(2f, 18f, distance), Is.EqualTo(expected));
+        }
+
+        [Test]
+        public void FlatAndZeroWidthRangesDoNotClaimASlope()
+        {
+            using MadeObjects made = new();
+            SfxCue flat = made.Track(SfxCue.Create(null));
+            Assert.That(new StudioVariation(flat).Q<Label>("studio-distance").text, Does.Contain("2D"));
+            SfxCue step = made.Track(SfxCue.Create(null, spatialBlend: 1f, falloffStartUnits: 3f, falloffEndUnits: 1f));
+            Assert.That(new StudioVariation(step).Q<Label>("studio-distance").text, Does.Contain("greater"));
+            Assert.That(StudioVariation.SpatialGain(3f, 3f, 3f), Is.EqualTo(1f));
+            Assert.That(StudioVariation.SpatialGain(3f, 3f, 4f), Is.Zero);
+        }
+    }
+}
