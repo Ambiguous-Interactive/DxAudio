@@ -956,51 +956,7 @@ def case_changed_paths_propagate_either_worker_failure() -> None:
                 assert_true(not expected and paths == [], "only a successful scan may return an empty list")
 
 
-def case_a_failed_diff_cannot_produce_an_empty_scope(python: str) -> None:
-    repo = new_temp_root(prefix="gate-scan-")
-    try:
-        subprocess.run(["git", "init", "-q", str(repo)], check=True)
-        output, status = run_gate_driver(
-            python,
-            [
-                f"gate.REPO_ROOT = __import__('pathlib').Path({str(repo)!r})",
-                'gate.scan_diff_scope("absent-base")',
-            ],
-        )
-        assert_true(status != 0 and "git diff" in output, f"a failed diff must stop the gate: {status} {output}")
-    finally:
-        remove_temp_root(repo)
-
-
-def case_project_diff_keeps_the_formatter(python: str) -> None:
-    repo = new_temp_root(prefix="gate-props-")
-    try:
-        git = ["git", "-C", str(repo)]
-        subprocess.run([*git, "init", "-q"], check=True)
-        subprocess.run(
-            [*git, "-c", "user.email=agent@example.com", "-c", "user.name=Agent", "commit", "-q", "--allow-empty", "-m", "fixture"],
-            check=True,
-        )
-        write_fixture_file(repo, "Directory.Build.props", "<Project />\n")
-        output, exit_code = run_gate_driver(
-            python,
-            [
-                f"gate.REPO_ROOT = __import__('pathlib').Path({str(repo)!r})",
-                'scope = gate.scan_diff_scope("HEAD")',
-                'steps = [s.name for _, lane in gate.scoped_lanes(scope) for s in lane]',
-                'print(json.dumps({"steps": steps, "lints": list(gate.CSHARP_LINT_STEPS)}))',
-            ],
-        )
-        assert_exit_code(0, output, exit_code)
-        result = json.loads(output)
-        steps = set(result["steps"])
-        assert_true({"csharp.sdk", "csharp.tool-restore", "csharp.format"} <= steps, f"props must reach CSharpier: {steps}")
-        assert_true(steps.isdisjoint(result["lints"]), f"props must not run C# source lints: {steps}")
-    finally:
-        remove_temp_root(repo)
-
-
-def case_scope_keeps_git_filenames() -> None:
+def case_scope_keeps_git_filenames(python: str) -> None:
     from unittest.mock import patch
 
     import gate
@@ -1012,11 +968,18 @@ def case_scope_keeps_git_filenames() -> None:
         subprocess.run([*git, "init", "-q"], check=True)
         subprocess.run([*git, "config", "core.quotePath", "true"], check=True)
         subprocess.run([*git, "commit", "-q", "--allow-empty", "-m", "base"], check=True)
+        output, status = run_gate_driver(
+            python, [f"gate.REPO_ROOT = __import__('pathlib').Path({str(repo)!r})", 'gate.scan_diff_scope("absent-base")']
+        )
+        assert_true(status != 0 and "git diff" in output, f"a failed diff must stop the gate: {status} {output}")
         old = "Build/Café.PROPS"
         new = "Build/音源.targets"
         write_fixture_file(repo, old, "<Project />\n")
         with patch.object(gate, "REPO_ROOT", repo):
-            assert_true(gate.scan_diff_scope("HEAD").format_changed, "untracked Unicode props")
+            scope = gate.scan_diff_scope("HEAD")
+            steps = {step.name for _, lane in gate.scoped_lanes(scope) for step in lane}
+            assert_true({"csharp.sdk", "csharp.tool-restore", "csharp.format"} <= steps, f"untracked props must reach CSharpier: {steps}")
+            assert_true(steps.isdisjoint(gate.CSHARP_LINT_STEPS), f"props must not run C# source lints: {steps}")
             subprocess.run([*git, "add", "-A"], check=True)
             assert_true(gate.scan_diff_scope("HEAD").format_changed, "staged Unicode props")
             subprocess.run([*git, "commit", "-q", "-m", "add"], check=True)
@@ -1366,7 +1329,7 @@ def main() -> int:
     # These cases temporarily replace process-wide module attributes. Keep the
     # empty and failing Git readers out of the filename and formatter probes.
     run_case("Format_OnlyRegularFiles", case_formatter_only_gets_regular_files)
-    run_case("Scope_KeepsGitFilenames", case_scope_keeps_git_filenames)
+    run_case("Scope_KeepsGitFilenames", lambda: case_scope_keeps_git_filenames(python))
     run_case("Scope_ConcurrentScansPropagateFailures", case_changed_paths_propagate_either_worker_failure)
 
     run_cases([
@@ -1394,9 +1357,7 @@ def main() -> int:
         ("ScopedLaneTable_ScopesTheSuiteSelection", lambda: case_scoped_lane_table_scopes_the_suite_selection(python)),
         ("ScopedLaneTable_KeepsWholeTreeWithoutABase", lambda: case_scoped_lane_table_keeps_whole_tree_without_a_base(python)),
         ("Format_SplitsLongCommands", case_formatter_splits_long_commands),
-        ("Scope_ProjectDiffKeepsTheFormatter", lambda: case_project_diff_keeps_the_formatter(python)),
         ("Scope_FormatterSkipsNestedLinks", lambda: case_formatter_skips_nested_links(python)),
-        ("Scope_FailedDiffStopsGate", lambda: case_a_failed_diff_cannot_produce_an_empty_scope(python)),
         ("PackagePathsChanged_MatchesOnlyThePayload", lambda: case_package_paths_changed_matches_only_the_payload(python)),
         ("Execution_ScopesTheLintStepsToTheScannedDiff", lambda: case_execution_scopes_the_lint_steps_to_the_scanned_diff(python)),
         ("Execution_SkipsTheLintStepsWhenNoCSharpChanged", lambda: case_execution_skips_the_lint_steps_when_no_csharp_changed(python)),

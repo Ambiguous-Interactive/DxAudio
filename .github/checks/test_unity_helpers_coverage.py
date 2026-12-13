@@ -32,7 +32,7 @@ from unity_helpers_coverage import action_pin_violations, audit, is_support_oper
 class IndependentCheckTests(TestCase):
     def test_workers_overlap_and_all_failures_reach_the_caller(self) -> None:
         barrier = threading.Barrier(3, timeout=10)
-        finished = threading.Event()
+        failure = subprocess.CalledProcessError(7, ["analyzer"])
 
         def exception() -> None:
             barrier.wait()
@@ -40,20 +40,14 @@ class IndependentCheckTests(TestCase):
 
         def failed_command() -> None:
             barrier.wait()
-            raise subprocess.CalledProcessError(7, ["analyzer"])
+            raise failure
 
         def check() -> list[str]:
             barrier.wait()
-            finished.set()
             return ["source violation"]
 
         problems = coverage.run_independent({"fixtures": exception, "command": failed_command, "source": check})
-        self.assertTrue(finished.is_set())
-        self.assertEqual(len(problems), 3)
-        self.assertIn("fixtures: missing receipt", problems[0])
-        self.assertIn("command:", problems[1])
-        self.assertIn("7", problems[1])
-        self.assertEqual(problems[2], "source violation")
+        self.assertEqual(["fixtures: missing receipt", f"command: {failure}", "source violation"], problems)
 
     def test_empty_reports_and_successful_commands_pass(self) -> None:
         self.assertEqual(coverage.run_independent({"checks": lambda: [], "tests": lambda: None}), [])
@@ -729,26 +723,34 @@ class TimedProcessTreeTests(TestCase):
     """Timed subprocesses in unity_helpers_source_checks stop their whole process tree (#257)."""
 
     def test_cancellation_before_or_during_launch_never_waits_on_an_untracked_command(self) -> None:
+        def interrupt(_process: subprocess.Popen[str]) -> bool:
+            handler = signal.getsignal(signal.SIGTERM)
+            assert callable(handler)
+            handler(signal.SIGTERM, None)
+            return True
+
         commands = (
             lambda: source_checks.fetch_once(["git"], ""),
             lambda: source_checks.run_timed(["check"], timeout=1, capture_output=True),
         )
         for command in commands:
-            for before in (True, False):
-                with self.subTest(command=command, before=before), ExitStack() as stack:
+            for phase in ("before", "registration", "sigterm"):
+                if phase == "sigterm" and sys.platform == "win32":
+                    continue
+                with self.subTest(command=command, phase=phase), ExitStack() as stack:
                     stack.enter_context(mock.patch.object(source_checks, "environment", return_value={}))
                     registry = stack.enter_context(mock.patch.object(source_checks, "_ACTIVE_PROCESSES"))
                     launch = stack.enter_context(mock.patch.object(subprocess, "Popen"))
                     stop = stack.enter_context(mock.patch.object(source_checks, "stop"))
                     close = stack.enter_context(mock.patch.object(source_checks, "close_pipes"))
-                    registry.cancelled = before
-                    registry.register.return_value = False
+                    registry.cancelled = phase == "before"
+                    registry.register.side_effect = interrupt if phase == "sigterm" else [False]
                     child = launch.return_value
                     child.communicate.return_value = (None, None)
-                    with self.assertRaises(InterruptedError):
+                    with self.assertRaises(SystemExit if phase == "sigterm" else InterruptedError):
                         command()
                     child.communicate.assert_not_called()
-                    if before:
+                    if phase == "before":
                         launch.assert_not_called()
                     else:
                         registry.register.assert_called_once_with(child)
