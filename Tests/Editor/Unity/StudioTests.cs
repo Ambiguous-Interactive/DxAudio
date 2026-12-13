@@ -38,7 +38,17 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             Assert.That(studio.Q<Label>("studio-title").text, Is.EqualTo("Footstep"));
             Assert.That(selection.Library == second, Is.True);
 
+            studio.Search("Door");
+            Assert.That(selection.Target == cue, Is.True);
+            Assert.That(studio.Q<Button>(className: "dxa-selected") == null, Is.True);
+            Assert.That(studio.Q<Label>("studio-empty").text, Does.Contain("Select"));
+            studio.Search(string.Empty);
+            Assert.That(studio.Q<Label>("studio-title").text, Is.EqualTo("Footstep"));
+            Assert.That(selection.Library == second, Is.True);
+
+            studio.Search("Door");
             studio.Select(first, other);
+            studio.Search(string.Empty);
             Assert.That(studio.Q<Label>("studio-title").text, Is.EqualTo("Door"));
             Assert.That(selection.Library == first, Is.True);
             studio.Load(new Object[] { second, cue });

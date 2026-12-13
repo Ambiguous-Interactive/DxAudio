@@ -342,14 +342,18 @@ namespace WallstopStudios.DxAudio.Editor
             {
                 Select(null, _selection.Target);
             }
-            else if (first != null)
+            else if (first != null && (query.Length == 0 || _selection.Target == null))
             {
                 Select(first.Library, first.Target);
             }
             else
             {
                 _details.Clear();
-                string message = query.Length == 0 ? "Create an asset or edit a library to get started." : "No matches. Try a different filter.";
+                // A filter can hide the saved selection. Wait for a click before changing the edit target.
+                string message =
+                    query.Length == 0 ? "Create an asset or edit a library to get started."
+                    : _tree.childCount == 0 ? "No matches. Try a different filter."
+                    : "Select a result to edit it.";
                 _details.Add(new Label(message) { name = "studio-empty" });
             }
         }
