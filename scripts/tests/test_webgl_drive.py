@@ -662,6 +662,19 @@ class FakeBrowserDriveTests(unittest.TestCase):
         report = json.loads(report_path.read_text(encoding="utf-8"))
         assert report["done"] is False
 
+    def test_a_timeout_names_a_malformed_report_and_masks_browser_errors(self) -> None:
+        def redact(text: str) -> str:
+            return text.replace("private-click-value", "[masked]")
+
+        with patch("builtins.print") as log:
+            message = _expect_drive_failure(lambda: self._run("bad-report", 1.0, redact))
+        output = str(log.call_args_list)
+        assert "done marker" in message, message
+        assert "report was not valid JSON" in message, message
+        assert "never installed" not in message, message
+        assert "private-click-value" not in output, output
+        assert "[masked]" in output, output
+
     def test_a_missing_shim_times_out_without_a_report(self) -> None:
         message = _expect_drive_failure(lambda: self._run("no-shim", 3.0))
         assert "never installed window.__audioReport" in message
@@ -841,13 +854,18 @@ def handle_ws():
         method = message.get("method", "")
         params = message.get("params") or {}
         expression = str(params.get("expression", ""))
+        if control == "bad-report" and method == "Input.dispatchMouseEvent":
+            send_text(json.dumps({"id": message.get("id"), "error": "private-click-value"}))
+            continue
         if "document.readyState" in expression:
             value_out = "complete"
         elif "JSON.stringify" in expression:
             value_out = None if control == "no-shim" else json.dumps(report)
+            if control == "bad-report":
+                value_out = "{"
         elif method == "Runtime.evaluate":
             probes += 1
-            value_out = control not in ("no-done", "no-shim", "late-no-played") and probes >= 3
+            value_out = control not in ("no-done", "no-shim", "late-no-played", "bad-report") and probes >= 3
         else:
             value_out = None
         send_text(

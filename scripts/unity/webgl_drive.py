@@ -1086,32 +1086,28 @@ def _poll_for_report(
     deadline = time.monotonic() + timeout_seconds
     while time.monotonic() < deadline:
         if browser_process.poll() is not None:
-            report, _ = _read_report(connection)
-            return report, (
+            stall = (
                 f"the browser exited with code {browser_process.returncode} "
                 "before the smoke finished"
             )
+            break
         try:
             finished = connection.evaluate(DONE_PROBE_EXPRESSION)
         except DriveFailure as error:
-            report, _ = _read_report(connection)
-            return report, f"the page stopped answering ({error})"
+            stall = f"the page stopped answering ({error})"
+            break
         if finished is True:
-            report, problem = _read_report(connection)
-            if report:
-                return report, ""
-            return {}, problem or "the smoke finished but produced no report"
+            stall = ""
+            break
         time.sleep(0.5)
-    report, _ = _read_report(connection)
+    else:
+        stall = f"the smoke never reached its done marker within {timeout_seconds:g} s"
+    report, problem = _read_report(connection)
+    if stall:
+        return report, f"{stall} ({problem or _stall_summary(report)})"
     if report:
-        return report, (
-            f"the smoke never reached its done marker within {timeout_seconds:.0f} seconds "
-            f"({_stall_summary(report)})"
-        )
-    return {}, (
-        f"the smoke never reached its done marker within {timeout_seconds:.0f} seconds "
-        "(the shim never installed window.__audioReport)"
-    )
+        return report, ""
+    return {}, problem or "the smoke finished but produced no report"
 
 
 def _refuse_related_paths(build_dir: Path, workspace_dir: Path) -> None:
@@ -1164,7 +1160,8 @@ def run_drive(options: DriveOptions) -> int:
             try:
                 connection.click(20, 20)
             except DriveFailure as error:
-                print(f"WebGL drive: the synthetic click was refused ({error}).", flush=True)
+                detail = options.redact(str(error))
+                print(f"WebGL drive: the synthetic click was refused ({detail}).", flush=True)
         report, stall = _poll_for_report(connection, browser_process, options.timeout_seconds)
     finally:
         if connection is not None:
@@ -1172,7 +1169,6 @@ def run_drive(options: DriveOptions) -> int:
         _stop_process(browser_process)
         server.stop()
     drum_findings = compare_drum_buffers(report, options.build_dir)
-    report_path = options.report_dir / "webgl-drive-report.json"
     if report:
         report_path.write_text(
             json.dumps(report, indent=2, ensure_ascii=False) + "\n", encoding="utf-8"
