@@ -12,8 +12,8 @@ namespace WallstopStudios.DxAudio.Editor
         private const int BendSteps = 5;
         internal int PathCapacity => 2 + Math.Max(2 * (BendSteps + 1), Math.Min(_corners.Length, DspGraph.MaximumNodes * 4));
 
-        private readonly (float left, float top, float right, float bottom)[] _boxes;
-        private readonly List<(float left, float right, float y, Vector2 start, Vector2 end)> _lanes;
+        private readonly Obstacle[] _boxes;
+        private readonly List<Lane> _lanes;
         private readonly Vector2[] _corners;
         private readonly int[] _neighbors;
         private readonly int[] _neighborCount;
@@ -26,7 +26,7 @@ namespace WallstopStudios.DxAudio.Editor
 
         internal DspGraphWireRouter(int nodes, int edges)
         {
-            _boxes = new (float, float, float, float)[nodes];
+            _boxes = new Obstacle[nodes];
             _lanes = new(edges);
             // Graphs open for repair still need every corner. Skip the quadratic cache above the node limit.
             int corners = nodes * 4;
@@ -163,7 +163,7 @@ namespace WallstopStudios.DxAudio.Editor
                     Expose(start, top, bottom, ref left, ref right);
                     Expose(end, top, bottom, ref left, ref right);
                 }
-                _boxes[index] = (left, top, right, bottom);
+                _boxes[index] = new Obstacle(left, top, right, bottom);
                 int offset = index * 4;
                 _corners[offset] = new Vector2(left, top);
                 _corners[offset + 1] = new Vector2(right, top);
@@ -178,13 +178,13 @@ namespace WallstopStudios.DxAudio.Editor
         {
             int outgoing = 0,
                 incoming = 0;
-            foreach ((float _, float _, float _, Vector2 from, Vector2 to) in _lanes)
+            foreach (Lane lane in _lanes)
             {
-                if (from == start)
+                if (lane.Start == start)
                 {
                     ++outgoing;
                 }
-                if (to == end)
+                if (lane.End == end)
                 {
                     ++incoming;
                 }
@@ -208,9 +208,9 @@ namespace WallstopStudios.DxAudio.Editor
             float bestY = 0f;
             float limit = (end - start).magnitude * 1.3f + 150f * _zoom - (right - left);
 
-            bool Neighbor(float x, float xMax)
+            bool Neighbor(Lane lane)
             {
-                return x < right + 2f * BendRadius * _zoom && left < xMax + 2f * BendRadius * _zoom;
+                return lane.Left < right + 2f * BendRadius * _zoom && left < lane.Right + 2f * BendRadius * _zoom;
             }
 
             void Consider(float y)
@@ -230,14 +230,14 @@ namespace WallstopStudios.DxAudio.Editor
                 }
 
                 float room = margin;
-                foreach ((float x, float top, float xMax, float bottom) in _boxes)
+                foreach (Obstacle box in _boxes)
                 {
-                    if (right <= x || xMax <= left)
+                    if (right <= box.Left || box.Right <= left)
                     {
                         continue;
                     }
 
-                    float gap = Mathf.Max(top - y, y - bottom);
+                    float gap = Mathf.Max(box.Top - y, y - box.Bottom);
                     if (gap < 0f)
                     {
                         return;
@@ -248,11 +248,11 @@ namespace WallstopStudios.DxAudio.Editor
 
                 // Pay a small extra distance for clearance. Prefer sharing a tight passage to a long loop.
                 score += 3f * (margin - room);
-                foreach ((float x, float xMax, float other, Vector2 _, Vector2 _) in _lanes)
+                foreach (Lane lane in _lanes)
                 {
-                    if (Neighbor(x, xMax))
+                    if (Neighbor(lane))
                     {
-                        float gap = Mathf.Abs(y - other);
+                        float gap = Mathf.Abs(y - lane.Y);
                         score += 3f * Mathf.Max(0f, spacing - gap) + 16f * Mathf.Max(0f, minimum - gap);
                     }
                 }
@@ -265,24 +265,24 @@ namespace WallstopStudios.DxAudio.Editor
             }
 
             Consider((start.y + end.y) * 0.5f);
-            foreach ((float x, float top, float xMax, float bottom) in _boxes)
+            foreach (Obstacle box in _boxes)
             {
-                if (left < xMax && x < right)
+                if (left < box.Right && box.Left < right)
                 {
-                    Consider(top - margin);
-                    Consider(bottom + margin);
-                    Consider(top);
-                    Consider(bottom);
+                    Consider(box.Top - margin);
+                    Consider(box.Bottom + margin);
+                    Consider(box.Top);
+                    Consider(box.Bottom);
                 }
             }
-            foreach ((float x, float xMax, float y, Vector2 _, Vector2 _) in _lanes)
+            foreach (Lane lane in _lanes)
             {
-                if (Neighbor(x, xMax))
+                if (Neighbor(lane))
                 {
-                    Consider(y - spacing);
-                    Consider(y + spacing);
-                    Consider(y - minimum);
-                    Consider(y + minimum);
+                    Consider(lane.Y - spacing);
+                    Consider(lane.Y + spacing);
+                    Consider(lane.Y - minimum);
+                    Consider(lane.Y + minimum);
                 }
             }
             if (best == float.PositiveInfinity)
@@ -298,7 +298,7 @@ namespace WallstopStudios.DxAudio.Editor
             path.Add(end);
             if (!preview)
             {
-                _lanes.Add((left, right, bestY, start, end));
+                _lanes.Add(new Lane(left, right, bestY, start, end));
             }
 
             return true;
@@ -416,16 +416,16 @@ namespace WallstopStudios.DxAudio.Editor
             float top = Mathf.Min(start.y, end.y);
             float bottom = Mathf.Max(start.y, end.y);
             Vector2 delta = end - start;
-            foreach ((float x, float y, float xMax, float yMax) in _boxes)
+            foreach (Obstacle box in _boxes)
             {
-                if (right <= x || xMax <= left || bottom <= y || yMax <= top || x == xMax)
+                if (right <= box.Left || box.Right <= left || bottom <= box.Top || box.Bottom <= top || box.Left == box.Right)
                 {
                     continue;
                 }
 
                 // Check the two extreme projections on the segment normal. Touching the padded rim is safe.
-                float low = delta.x * ((delta.x < 0f ? yMax : y) - start.y) - delta.y * ((delta.y < 0f ? x : xMax) - start.x);
-                float high = delta.x * ((delta.x < 0f ? y : yMax) - start.y) - delta.y * ((delta.y < 0f ? xMax : x) - start.x);
+                float low = delta.x * ((delta.x < 0f ? box.Bottom : box.Top) - start.y) - delta.y * ((delta.y < 0f ? box.Left : box.Right) - start.x);
+                float high = delta.x * ((delta.x < 0f ? box.Top : box.Bottom) - start.y) - delta.y * ((delta.y < 0f ? box.Right : box.Left) - start.x);
                 if (low < 0f && 0f < high)
                 {
                     return false;
@@ -433,6 +433,40 @@ namespace WallstopStudios.DxAudio.Editor
             }
 
             return true;
+        }
+
+        private readonly struct Obstacle
+        {
+            internal readonly float Left;
+            internal readonly float Top;
+            internal readonly float Right;
+            internal readonly float Bottom;
+
+            internal Obstacle(float left, float top, float right, float bottom)
+            {
+                Left = left;
+                Top = top;
+                Right = right;
+                Bottom = bottom;
+            }
+        }
+
+        private readonly struct Lane
+        {
+            internal readonly float Left;
+            internal readonly float Right;
+            internal readonly float Y;
+            internal readonly Vector2 Start;
+            internal readonly Vector2 End;
+
+            internal Lane(float left, float right, float y, Vector2 start, Vector2 end)
+            {
+                Left = left;
+                Right = right;
+                Y = y;
+                Start = start;
+                End = end;
+            }
         }
     }
 }

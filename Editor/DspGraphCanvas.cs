@@ -47,13 +47,11 @@ namespace WallstopStudios.DxAudio.Editor
         private Vector2[] _positions = Array.Empty<Vector2>();
         private float[] _nodeHeights = Array.Empty<float>();
         private bool[] _acceptsInput = Array.Empty<bool>();
-        private (int from, int to)[] _links = Array.Empty<(int, int)>();
         private DspGraphWireRouter _router;
         private Rect[] _wireCards = Array.Empty<Rect>();
-        private List<Vector2>[] _wires = Array.Empty<List<Vector2>>();
+        private Wire[] _wires = Array.Empty<Wire>();
         private List<Vector2> _preview;
         private DspGraphNodeMeter[] _nodeMeters = Array.Empty<DspGraphNodeMeter>();
-        private (Label Label, string From, int Decibels, string Status)[] _edgeMeters = Array.Empty<(Label, string, int, string)>();
         private bool _showMeters;
         private Vector2 _pan = new(38f, 48f);
         private float _zoom = 1f;
@@ -277,26 +275,24 @@ namespace WallstopStudios.DxAudio.Editor
                 _edge = -1;
             }
 
-            _links = new (int, int)[_asset.EdgeCount];
-            _router = new DspGraphWireRouter(_asset.NodeCount, _links.Length);
+            _wires = new Wire[_asset.EdgeCount];
+            _router = new DspGraphWireRouter(_asset.NodeCount, _wires.Length);
             _wireCards = new Rect[_asset.NodeCount];
-            _wires = new List<Vector2>[_links.Length];
             _preview = new List<Vector2>(_router.PathCapacity);
-            _edgeMeters = new (Label, string, int, string)[_links.Length];
             _levelLabels.Clear();
             _levelLabels.style.display = DisplayStyle.None;
             _showMeters = false;
             int[] incoming = new int[_asset.NodeCount];
-            for (int index = 0; index < _links.Length; ++index)
+            for (int index = 0; index < _wires.Length; ++index)
             {
                 DspGraphEdge edge = _asset.Edges[index];
-                int from = _edits.Resolve(edge?.From);
-                int to = _edits.Resolve(edge?.To);
-                _links[index] = (from, to);
-                if (0 <= from && 0 <= to)
+                ref Wire wire = ref _wires[index];
+                wire.FromNode = _edits.Resolve(edge?.From);
+                wire.ToNode = _edits.Resolve(edge?.To);
+                if (0 <= wire.FromNode && 0 <= wire.ToNode)
                 {
-                    ++incoming[to];
-                    _wires[index] = new List<Vector2>(_router.PathCapacity);
+                    ++incoming[wire.ToNode];
+                    wire.Path = new List<Vector2>(_router.PathCapacity);
                     Label label = new()
                     {
                         name = "DxAudioGraphEdgeMeter",
@@ -304,7 +300,9 @@ namespace WallstopStudios.DxAudio.Editor
                         usageHints = UsageHints.DynamicTransform,
                     };
                     label.AddToClassList("dxaudio-graph-edge-meter");
-                    _edgeMeters[index] = (label, edge.From, int.MinValue, null);
+                    wire.Label = label;
+                    wire.SourceName = edge.From;
+                    wire.Decibels = int.MinValue;
                     _levelLabels.Add(label);
                 }
             }
@@ -401,16 +399,16 @@ namespace WallstopStudios.DxAudio.Editor
                 _nodeMeters[node].Update(tap.ReadNode(node));
             }
 
-            for (int edge = 0, count = _edgeMeters.Length; edge < count; ++edge)
+            for (int edge = 0, count = _wires.Length; edge < count; ++edge)
             {
-                ref (Label Label, string From, int Decibels, string Status) view = ref _edgeMeters[edge];
+                ref Wire view = ref _wires[edge];
                 if (view.Label == null)
                 {
                     continue;
                 }
 
                 (bool active, float left, float right) = tap.ReadEdge(edge);
-                string status = !active ? DspGraphNodeMeter.MutedBySolo : (_audition.IsGraphNodeBypassed(view.From) ? "Bypassed" : string.Empty);
+                string status = !active ? DspGraphNodeMeter.MutedBySolo : (_audition.IsGraphNodeBypassed(view.SourceName) ? "Bypassed" : string.Empty);
                 int decibels = DspGraphNodeMeter.PeakDb(Mathf.Max(left, right));
                 if (!string.Equals(view.Status, status, StringComparison.Ordinal) || (status.Length == 0 && view.Decibels != decibels))
                 {
@@ -461,12 +459,12 @@ namespace WallstopStudios.DxAudio.Editor
             float selected = float.PositiveInfinity;
             for (int index = 0; index < _wires.Length; ++index)
             {
-                if (_wires[index] == null)
+                if (_wires[index].Path == null)
                 {
                     continue;
                 }
 
-                float distance = DspGraphWireRouter.DistanceSquared(_wires[index], point);
+                float distance = DspGraphWireRouter.DistanceSquared(_wires[index].Path, point);
                 if (index == _edge)
                 {
                     selected = distance;
@@ -496,7 +494,7 @@ namespace WallstopStudios.DxAudio.Editor
             bool hasBounds = false;
             for (int index = 0; index < _positions.Length; ++index)
             {
-                bool endpoint = 0 <= _edge && _edge < _links.Length && (_links[_edge].from == index || _links[_edge].to == index);
+                bool endpoint = 0 <= _edge && _edge < _wires.Length && (_wires[_edge].FromNode == index || _wires[_edge].ToNode == index);
                 if (0 < _selection.Count && !_selection.Contains(index) || _selection.Count == 0 && 0 <= _edge && !endpoint)
                 {
                     continue;
@@ -588,11 +586,11 @@ namespace WallstopStudios.DxAudio.Editor
             int[] incoming = new int[count];
             int[] depth = new int[count];
             Queue<int> ready = new();
-            foreach ((int from, int to) in _links)
+            foreach (Wire wire in _wires)
             {
-                if (0 <= from && 0 <= to)
+                if (wire.Path != null)
                 {
-                    ++incoming[to];
+                    ++incoming[wire.ToNode];
                 }
             }
 
@@ -606,13 +604,14 @@ namespace WallstopStudios.DxAudio.Editor
 
             while (ready.TryDequeue(out int node))
             {
-                foreach ((int from, int to) in _links)
+                foreach (Wire wire in _wires)
                 {
-                    if (from != node || to < 0)
+                    if (wire.FromNode != node || wire.ToNode < 0)
                     {
                         continue;
                     }
 
+                    int to = wire.ToNode;
                     depth[to] = Mathf.Max(depth[to], depth[node] + 1);
                     if (--incoming[to] == 0)
                     {
@@ -792,16 +791,15 @@ namespace WallstopStudios.DxAudio.Editor
                 _router.Layout(_wireCards, _zoom);
                 for (int index = 0; index < _wires.Length; ++index)
                 {
-                    List<Vector2> path = _wires[index];
-                    if (path == null)
+                    ref Wire wire = ref _wires[index];
+                    if (wire.Path == null)
                     {
                         continue;
                     }
 
-                    (int from, int to) = _links[index];
-                    _router.Route(Port(from, output: true), Port(to, output: false), path);
-                    Vector2 point = DspGraphWireRouter.Midpoint(path);
-                    Label label = _edgeMeters[index].Label;
+                    _router.Route(Port(wire.FromNode, output: true), Port(wire.ToNode, output: false), wire.Path);
+                    Vector2 point = DspGraphWireRouter.Midpoint(wire.Path);
+                    Label label = wire.Label;
                     label.style.left = point.x;
                     label.style.top = point.y;
                 }
@@ -1519,14 +1517,14 @@ namespace WallstopStudios.DxAudio.Editor
             {
                 if (index != _edge)
                 {
-                    DrawWire(context, _wires[index], _wire, 2f * stroke);
+                    DrawWire(context, _wires[index].Path, _wire, 2f * stroke);
                 }
             }
 
             // Keep the whole selection visible through crossings and shared passages.
             if (0 <= _edge && _edge < _wires.Length)
             {
-                DrawWire(context, _wires[_edge], _accent, 4f * stroke);
+                DrawWire(context, _wires[_edge].Path, _accent, 4f * stroke);
             }
 
             if (0 <= _source)
@@ -1552,6 +1550,17 @@ namespace WallstopStudios.DxAudio.Editor
             {
                 DrawRect(context, Box(_down - _pan, _pointer - _pan), _marquee);
             }
+        }
+
+        private struct Wire
+        {
+            internal int FromNode;
+            internal int ToNode;
+            internal List<Vector2> Path;
+            internal Label Label;
+            internal string SourceName;
+            internal int Decibels;
+            internal string Status;
         }
     }
 }
