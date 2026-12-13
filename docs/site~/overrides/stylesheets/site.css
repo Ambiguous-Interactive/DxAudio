@@ -215,7 +215,7 @@ body:has(.dxa-home) .md-header__topic + .md-header__topic { display: none; }
 
 @media (min-width: 60em) {
   .md-header__inner { padding: 0 24px; }
-  .md-header__button.md-logo { margin: 0 10px 0 0; padding: 0; }
+  .md-header__inner .md-header__button.md-logo { display: block; margin: 0 10px 0 0; padding: 0; }
   .md-header__option { order: 1; margin-left: 8px; }
   .md-header__source { order: 2; }
   .md-search { padding: 0; }
