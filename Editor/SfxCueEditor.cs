@@ -41,30 +41,66 @@ namespace WallstopStudios.DxAudio.Editor
 
         internal static bool AppendTakes(SerializedObject asset, Object[] items)
         {
-            asset.Update();
-            SerializedProperty takes = asset.FindProperty("_variants");
-            int count = takes.arraySize;
-            foreach (Object item in items)
-            {
-                if (item is AudioClip clip && clip != null)
-                {
-                    int index = takes.arraySize;
-                    takes.InsertArrayElementAtIndex(index);
-                    SerializedProperty take = takes.GetArrayElementAtIndex(index);
-                    take.FindPropertyRelative("_clip").objectReferenceValue = clip;
-                    take.FindPropertyRelative("_startTimeSeconds").floatValue = 0f;
-                    take.FindPropertyRelative("_attenuationDecibels").floatValue = 0f;
-                }
-            }
-
-            if (count == takes.arraySize)
+            if (asset.isEditingMultipleObjects || asset.targetObject is not SfxCue cue || cue == null)
             {
                 return false;
             }
 
-            Undo.SetCurrentGroupName("Add Cue Takes");
-            takes.isExpanded = true;
-            return asset.ApplyModifiedProperties();
+            asset.Update();
+            List<SfxVariant> takes = new(cue.Variants);
+            foreach (Object item in items)
+            {
+                if (item is AudioClip clip && clip != null)
+                {
+                    takes.Add(new SfxVariant(clip));
+                }
+            }
+
+            if (takes.Count == cue.Variants.Count)
+            {
+                return false;
+            }
+
+            // A serialized array insertion can carry the previous take's render recipe into the new slot.
+            SfxCue draft = SfxCue.Create(takes);
+            try
+            {
+                using SerializedObject source = new(draft);
+                Undo.SetCurrentGroupName("Add Cue Takes");
+                asset.CopyFromSerializedProperty(source.FindProperty("_variants"));
+                asset.FindProperty("_variants").isExpanded = true;
+                return asset.ApplyModifiedProperties();
+            }
+            finally
+            {
+                Object.DestroyImmediate(draft);
+            }
+        }
+
+        internal static VisualElement BuildClipDrop(SerializedObject asset)
+        {
+            HelpBox drop = new("Drop AudioClips here to add takes.", HelpBoxMessageType.None) { name = "DxAudioTakeDrop" };
+            drop.RegisterCallback<DragUpdatedEvent>(evt =>
+            {
+                foreach (Object item in DragAndDrop.objectReferences)
+                {
+                    if (item is AudioClip clip && clip != null)
+                    {
+                        DragAndDrop.visualMode = DragAndDropVisualMode.Copy;
+                        evt.StopPropagation();
+                        return;
+                    }
+                }
+            });
+            drop.RegisterCallback<DragPerformEvent>(evt =>
+            {
+                if (AppendTakes(asset, DragAndDrop.objectReferences))
+                {
+                    DragAndDrop.AcceptDrag();
+                    evt.StopPropagation();
+                }
+            });
+            return drop;
         }
 
         private static void RebuildAuthoring(VisualElement container, VisualElement fields, SfxCue cue)
@@ -99,32 +135,6 @@ namespace WallstopStudios.DxAudio.Editor
                     DxAudioAuthoringWindow.Open(finding.Asset);
                     break;
             }
-        }
-
-        private static VisualElement BuildClipDrop(SerializedObject asset)
-        {
-            HelpBox drop = new("Drop AudioClips here to add takes.", HelpBoxMessageType.None) { name = "DxAudioTakeDrop" };
-            drop.RegisterCallback<DragUpdatedEvent>(evt =>
-            {
-                foreach (Object item in DragAndDrop.objectReferences)
-                {
-                    if (item is AudioClip clip && clip != null)
-                    {
-                        DragAndDrop.visualMode = DragAndDropVisualMode.Copy;
-                        evt.StopPropagation();
-                        return;
-                    }
-                }
-            });
-            drop.RegisterCallback<DragPerformEvent>(evt =>
-            {
-                if (AppendTakes(asset, DragAndDrop.objectReferences))
-                {
-                    DragAndDrop.AcceptDrag();
-                    evt.StopPropagation();
-                }
-            });
-            return drop;
         }
 
         private static VisualElement BuildTake(SfxCue cue, SfxVariant variant, int index)
