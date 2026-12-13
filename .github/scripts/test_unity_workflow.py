@@ -80,6 +80,22 @@ def run_script(command: str, **results: str) -> int:
     return subprocess.run(["bash", "-e", "-c", command], env={**os.environ, **results}).returncode
 
 
+class EnrollmentWorkflowTests(unittest.TestCase):
+    def test_workflows_avoid_aliases_the_organization_audit_cannot_read(self):
+        for path in WORKFLOW.parent.iterdir():
+            if path.suffix in (".yml", ".yaml"):
+                with self.subTest(workflow=path.name):
+                    events = yaml.parse(path.read_text(encoding="utf-8"), Loader=yaml.BaseLoader)
+                    self.assertEqual([], [event.anchor for event in events if isinstance(event, yaml.AliasEvent)])
+
+    def test_manual_build_and_publish_cover_the_same_paths(self):
+        source = WORKFLOW.with_name("pages.yml").read_text(encoding="utf-8")
+        triggers = yaml.load(source, Loader=yaml.BaseLoader)["on"]
+        paths = triggers["pull_request"]["paths"]
+        self.assertTrue(paths)
+        self.assertEqual(paths, triggers["push"]["paths"])
+
+
 class UnityWorkflowTests(unittest.TestCase):
     def setUp(self):
         self.workflow = yaml.load(WORKFLOW.read_text(encoding="utf-8"), Loader=yaml.BaseLoader)

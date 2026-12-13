@@ -1,8 +1,9 @@
 name: Manual
 
+# The Unity enrollment audit rejects YAML aliases. A test keeps the two path lists in sync.
 on:
   pull_request:
-    paths: &manual
+    paths:
       - .github/workflows/pages.yml
       - Documentation~/**
       - docs/images/brand/**
@@ -11,7 +12,13 @@ on:
       - package.json
   push:
     branches: [main]
-    paths: *manual
+    paths:
+      - .github/workflows/pages.yml
+      - Documentation~/**
+      - docs/images/brand/**
+      - docs/site~/**
+      - docs/stylesheets/**
+      - package.json
 
 permissions:
   contents: read
