@@ -29,6 +29,7 @@ from _test_helpers import (
     find_python,
     new_temp_root,
     remove_temp_root,
+    run_case,
     run_cases,
     write_fixture_file,
 )
@@ -1362,6 +1363,12 @@ def main() -> int:
     # only need a working interpreter because --plan executes nothing.
     python = find_python()
 
+    # These cases temporarily replace process-wide module attributes. Keep the
+    # empty and failing Git readers out of the filename and formatter probes.
+    run_case("Format_OnlyRegularFiles", case_formatter_only_gets_regular_files)
+    run_case("Scope_KeepsGitFilenames", case_scope_keeps_git_filenames)
+    run_case("Scope_ConcurrentScansPropagateFailures", case_changed_paths_propagate_either_worker_failure)
+
     run_cases([
         ("Plan_PrintsTheFullLaneTable", lambda: case_plan_prints_the_full_lane_table(python)),
         ("Plan_CarriesCommandsAndDependencies", lambda: case_plan_carries_commands_and_dependencies(python)),
@@ -1386,13 +1393,10 @@ def main() -> int:
         ("ScopedLaneTable_DropsTheUnaffectedStepsAndRemapsDependencies", lambda: case_scoped_lane_table_drops_the_unaffected_steps_and_remaps_dependencies(python)),
         ("ScopedLaneTable_ScopesTheSuiteSelection", lambda: case_scoped_lane_table_scopes_the_suite_selection(python)),
         ("ScopedLaneTable_KeepsWholeTreeWithoutABase", lambda: case_scoped_lane_table_keeps_whole_tree_without_a_base(python)),
-        ("Format_OnlyRegularFiles", case_formatter_only_gets_regular_files),
         ("Format_SplitsLongCommands", case_formatter_splits_long_commands),
         ("Scope_ProjectDiffKeepsTheFormatter", lambda: case_project_diff_keeps_the_formatter(python)),
-        ("Scope_KeepsGitFilenames", case_scope_keeps_git_filenames),
         ("Scope_FormatterSkipsNestedLinks", lambda: case_formatter_skips_nested_links(python)),
         ("Scope_FailedDiffStopsGate", lambda: case_a_failed_diff_cannot_produce_an_empty_scope(python)),
-        ("Scope_ConcurrentScansPropagateFailures", case_changed_paths_propagate_either_worker_failure),
         ("PackagePathsChanged_MatchesOnlyThePayload", lambda: case_package_paths_changed_matches_only_the_payload(python)),
         ("Execution_ScopesTheLintStepsToTheScannedDiff", lambda: case_execution_scopes_the_lint_steps_to_the_scanned_diff(python)),
         ("Execution_SkipsTheLintStepsWhenNoCSharpChanged", lambda: case_execution_skips_the_lint_steps_when_no_csharp_changed(python)),
