@@ -7,7 +7,10 @@ import base64
 import hashlib
 import json
 import os
+import shutil
 import socket
+import struct
+import subprocess
 import sys
 import tempfile
 import threading
@@ -425,6 +428,7 @@ class CdpRoundTripTests(unittest.TestCase):
         thread = threading.Thread(target=self._serve, daemon=True)
         thread.start()
         self.addCleanup(self.server.close)
+        self.addCleanup(thread.join, 2)
 
     def _read_exact(self, connection: socket.socket, count: int) -> bytes:
         data = b""
@@ -437,6 +441,8 @@ class CdpRoundTripTests(unittest.TestCase):
 
     def _read_frame(self, connection: socket.socket) -> tuple[int, bytes]:
         header = self._read_exact(connection, 2)
+        if len(header) != 2:
+            raise ConnectionError("the DevTools client closed during a frame")
         length = header[1] & 0x7F
         mask = b""
         if header[1] & 0x80:
@@ -451,6 +457,7 @@ class CdpRoundTripTests(unittest.TestCase):
         return bytes([0x81, len(payload)]) + payload
 
     def _serve(self) -> None:
+        connection: socket.socket | None = None
         try:
             connection, _ = self.server.accept()
             data = b""
@@ -489,12 +496,83 @@ class CdpRoundTripTests(unittest.TestCase):
                     connection.sendall(self._text_frame(reply))
         except OSError:
             return
+        finally:
+            if connection is not None:
+                connection.close()
 
     def test_call_answers_one_id_and_pongs_the_ping(self) -> None:
         connection = webgl_drive.CdpConnection("127.0.0.1", self.port, "/devtools/page/1")
         self.addCleanup(connection.close)
         assert connection.evaluate("1+1") == 2
         assert self.pong_seen.wait(timeout=2), "the client never ponged the ping"
+
+
+class DrumParityTests(unittest.TestCase):
+    def setUp(self) -> None:
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.build = Path(folder.name)
+        self.native = struct.pack("<f", 0.25) * 96_000
+        self.capture: dict[str, dict[str, object]] = {}
+        for preset in ("tight", "open"):
+            (self.build / f"{preset}.f32").write_bytes(self.native)
+            for route in ("baked", "bridge"):
+                self.capture[f"{preset}-{route}"] = {
+                    "rate": 48_000,
+                    "channels": 1,
+                    "starts": 1,
+                    "pcm": base64.b64encode(self.native).decode("ascii"),
+                }
+
+    def check(self) -> list[webgl_drive.Finding]:
+        return webgl_drive.compare_drum_buffers({"drums": self.capture}, self.build)
+
+    def test_shim_distinguishes_unity_resume_from_a_second_play(self) -> None:
+        node = shutil.which("node")
+        assert node is not None, "Node.js is required for the Web Audio shim test"
+        subprocess.run([node, str(TESTS_DIR / "test_webgl_shim.cjs")], timeout=15, check=True)
+
+    def test_every_sample_including_last_is_checked_against_native(self) -> None:
+        for key, error in (("tight-baked", 2**-20), ("open-bridge", 2**-19)):
+            data = self.native[:-4] + struct.pack("<f", 0.25 + error)
+            self.capture[key]["pcm"] = base64.b64encode(data).decode("ascii")
+        results = self.check()
+        assert len(results) == 4
+        errors = [finding.message for finding in results if finding.severity == "fail"]
+        assert len(errors) == 1
+        assert "open-bridge" in errors[0]
+        assert "95999" in errors[0]
+        assert all("pcm" not in entry for entry in self.capture.values())
+
+    def test_bad_buffers_fail_independently(self) -> None:
+        for bad in (
+            self.native[4:],
+            self.native + bytes(4),
+            bytes(len(self.native)),
+            self.native[:-4] + struct.pack("<f", float("nan")),
+            self.native[:-4] + struct.pack("<f", float("inf")),
+        ):
+            with self.subTest(length=len(bad)):
+                entry: dict[str, object] = {
+                    "pcm": base64.b64encode(bad).decode("ascii"),
+                    "starts": 1,
+                    "rate": 48_000,
+                    "channels": 1,
+                }
+                self.capture = {"tight-bridge": entry}
+                assert sum(line.severity == "fail" for line in self.check()) == 4
+
+    def test_missing_duplicate_stereo_and_wrong_rate_fail(self) -> None:
+        del self.capture["tight-baked"]
+        self.capture["tight-bridge"]["starts"] = 2
+        self.capture["open-baked"]["channels"] = 2
+        self.capture["open-bridge"]["rate"] = 44_100
+        assert sum(line.severity == "fail" for line in self.check()) == 4
+
+    def test_bad_native_buffers_fail_both_presets(self) -> None:
+        (self.build / "tight.f32").unlink()
+        (self.build / "open.f32").write_bytes(self.native[:-4] + struct.pack("<f", float("nan")))
+        assert sum(line.severity == "fail" for line in self.check()) >= 2
 
 
 class FakeBrowserDriveTests(unittest.TestCase):
@@ -513,11 +591,13 @@ class FakeBrowserDriveTests(unittest.TestCase):
         (build / "Build" / "smoke.wasm").write_bytes(b"wasm")
         (build / "Build" / "smoke.data").write_bytes(b"data")
         self.build = build
+        for preset in ("tight", "open"):
+            (build / f"{preset}.f32").write_bytes(struct.pack("<f", 0.25) * 96_000)
         self.browser = self.root / "fake-browser.py"
         self.browser.write_text(FAKE_BROWSER, encoding="utf-8")
         self.browser.chmod(0o755)
 
-    def _run(self, control: str, timeout_seconds: float) -> int:
+    def _run(self, control: str, timeout_seconds: float, redact: Callable[[str], str] = str) -> int:
         with patch.dict(os.environ, {"FAKE_CDP_CONTROL": control}):
             return webgl_drive.run_drive(
                 webgl_drive.DriveOptions(
@@ -527,8 +607,17 @@ class FakeBrowserDriveTests(unittest.TestCase):
                     port=0,
                     cdp_port=0,
                     timeout_seconds=timeout_seconds,
+                    redact=redact,
                 )
             )
+
+    def test_browser_exit_during_startup_identifies_the_exit_code(self) -> None:
+        message = _expect_drive_failure(lambda: self._run("exit-at-start", 30.0))
+        assert "exited with code 9 before exposing a page" in message, message
+
+    def test_an_older_player_without_drum_starts_fails(self) -> None:
+        message = _expect_drive_failure(lambda: self._run("no-drums", 30.0))
+        assert "tight-baked" in message
 
     def test_ok_report_passes_and_keeps_the_build_pristine(self) -> None:
         status = self._run("ok", 30.0)
@@ -551,7 +640,20 @@ class FakeBrowserDriveTests(unittest.TestCase):
 
     def test_played_markers_are_required(self) -> None:
         message = _expect_drive_failure(lambda: self._run("no-played", 30.0))
-        assert "did not confirm both cues" in message
+        assert "did not confirm both cues" in message, message
+
+    def test_a_late_report_keeps_the_stall_and_the_missing_cue(self) -> None:
+        def redact(text: str) -> str:
+            return text.replace("shaped", "[masked]")
+
+        message = _expect_drive_failure(lambda: self._run("late-no-played", 1.0, redact))
+        assert "done marker" in message, message
+        assert "did not confirm both cues" in message, message
+        assert "shaped" not in message, message
+        assert "[masked]: False" in message, message
+        report_path = self.root / "report" / "webgl-drive-report.json"
+        report = json.loads(report_path.read_text(encoding="utf-8"))
+        assert report["played"] == {"dry": True, "shaped": False}
 
     def test_a_hung_smoke_times_out_but_keeps_its_report(self) -> None:
         message = _expect_drive_failure(lambda: self._run("no-done", 3.0))
@@ -582,6 +684,8 @@ def value(flag):
 
 port = int(value("--remote-debugging-port") or "0")
 control = os.environ.get("FAKE_CDP_CONTROL", "ok")
+if control == "exit-at-start":
+    sys.exit(9)
 
 def block(kind, rms, when, duration=0.4):
     return {"kind": kind, "when": when, "rms": rms, "duration": duration, "channels": 2}
@@ -621,7 +725,14 @@ REPORTS = {
         "played": {"dry": False, "shaped": False}, "done": False, "errors": [],
     },
 }
-report = REPORTS.get(control, REPORTS["ok"])
+# The final read can see a report that was not ready on any done poll.
+report = REPORTS["no-played"] if control == "late-no-played" else REPORTS.get(control, REPORTS["ok"])
+if control == "ok":
+    pcm = base64.b64encode(struct.pack("<f", 0.25) * 96_000).decode("ascii")
+    report["drums"] = {
+        key: {"starts": 1, "channels": 1, "rate": 48000, "pcm": pcm}
+        for key in ("tight-baked", "tight-bridge", "open-baked", "open-bridge")
+    }
 
 class Handler(BaseHTTPRequestHandler):
     def do_GET(self):
@@ -711,8 +822,10 @@ def handle_ws():
         header = bytes([0x81])
         if len(payload) < 126:
             header += bytes([len(payload)])
-        else:
+        elif len(payload) < 65536:
             header += bytes([126]) + struct.pack(">H", len(payload))
+        else:
+            header += bytes([127]) + struct.pack(">Q", len(payload))
         connection.sendall(header + payload)
 
     while True:
@@ -734,7 +847,7 @@ def handle_ws():
             value_out = None if control == "no-shim" else json.dumps(report)
         elif method == "Runtime.evaluate":
             probes += 1
-            value_out = control not in ("no-done", "no-shim") and probes >= 3
+            value_out = control not in ("no-done", "no-shim", "late-no-played") and probes >= 3
         else:
             value_out = None
         send_text(

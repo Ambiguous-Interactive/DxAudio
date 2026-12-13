@@ -474,6 +474,71 @@ def evaluate_synthetic_report(synthetic: Mapping[str, object]) -> list[Finding]:
     return findings
 
 
+DRUM_FRAMES = 96_000
+DRUM_BYTES = DRUM_FRAMES * 4
+DRUM_BOUND = 2.0**-20
+
+
+def _drum_samples(raw: bytes) -> tuple[float, ...]:
+    if len(raw) != DRUM_BYTES:
+        raise ValueError(f"expected {DRUM_BYTES} bytes, got {len(raw)}")
+    values = struct.unpack(f"<{DRUM_FRAMES}f", raw)
+    if not all(isfinite(value) for value in values):
+        raise ValueError("non-finite sample")
+    if sqrt(sum(value * value for value in values) / DRUM_FRAMES) < SILENT_RMS:
+        raise ValueError("silent buffer")
+    return values
+
+
+def compare_drum_buffers(report: dict[str, object], build: Path) -> list[Finding]:
+    """Check accepted browser starts against the build editor. Keep measurements instead of PCM."""
+    drums = _as_mapping(report.get("drums")) or {}
+    findings: list[Finding] = []
+    for preset in ("tight", "open"):
+        try:
+            with (build / f"{preset}.f32").open("rb") as stream:
+                native = _drum_samples(stream.read(DRUM_BYTES + 1))
+        except (OSError, ValueError) as error:
+            findings.append(_fail(f"Invalid native {preset} drum reference: {error}"))
+            native = ()
+        for route in ("baked", "bridge"):
+            key = f"{preset}-{route}"
+            entry = _as_mapping(drums.get(key)) or {}
+            encoded = entry.pop("pcm", None)
+            if not native:
+                continue
+            if (
+                entry.get("starts") != 1
+                or entry.get("channels") != 1
+                or entry.get("rate") != 48_000
+            ):
+                findings.append(_fail(f"{key} expected one mono start at 48000 Hz"))
+                continue
+            if not isinstance(encoded, str) or len(encoded) != 4 * (DRUM_BYTES // 3):
+                findings.append(_fail(f"{key} expected {DRUM_FRAMES} samples"))
+                continue
+            try:
+                played = _drum_samples(base64.b64decode(encoded, validate=True))
+            except ValueError as error:
+                findings.append(_fail(f"Invalid {key} samples: {error}"))
+                continue
+            maximum = 0.0
+            index = 0
+            for position, (actual, expected) in enumerate(zip(played, native, strict=True)):
+                delta = abs(actual - expected)
+                if delta > maximum:
+                    maximum, index = delta, position
+            entry.update(frames=len(played), maxDifference=maximum, worstIndex=index)
+            verdict = _fail if maximum > DRUM_BOUND else _note
+            findings.append(
+                verdict(
+                    f"{key}: {len(played)} samples, max difference {maximum:.9g} "
+                    f"at sample {index}, bound {DRUM_BOUND:.9g}"
+                )
+            )
+    return findings
+
+
 def evaluate_report(report: Mapping[str, object]) -> list[Finding]:
     """Judge one shim report against the lane's contract and record the red finding."""
     findings: list[Finding] = []
@@ -925,12 +990,19 @@ class CdpConnection:
         return b"".join(fragments).decode("utf-8", errors="replace")
 
 
-def _page_target_url(cdp_port: int, timeout_seconds: float) -> str:
+def _page_target_url(
+    cdp_port: int, timeout_seconds: float, browser: subprocess.Popen[bytes]
+) -> str:
     """Return the page target's websocket URL once the DevTools socket listens."""
     listing_url = f"http://127.0.0.1:{cdp_port}/json/list"
     deadline = time.monotonic() + timeout_seconds
     request = urllib.request.Request(listing_url, method="GET")
     while time.monotonic() < deadline:
+        status = browser.poll()
+        if status is not None:
+            raise DriveFailure(
+                f"the browser exited with code {status} before exposing a page target."
+            )
         try:
             with urllib.request.urlopen(request, timeout=2) as response:  # noqa: S310 - fixed loopback URL.
                 targets = _as_list(json.loads(response.read().decode("utf-8")))
@@ -948,8 +1020,10 @@ def _page_target_url(cdp_port: int, timeout_seconds: float) -> str:
     raise DriveFailure(f"the browser never exposed a page target on port {cdp_port}.")
 
 
-def _connect_to_page(cdp_port: int, timeout_seconds: float) -> CdpConnection:
-    websocket_url = _page_target_url(cdp_port, timeout_seconds)
+def _connect_to_page(
+    cdp_port: int, timeout_seconds: float, browser: subprocess.Popen[bytes]
+) -> CdpConnection:
+    websocket_url = _page_target_url(cdp_port, timeout_seconds, browser)
     parts = urllib.parse.urlsplit(websocket_url)
     host = parts.hostname or "127.0.0.1"
     port = parts.port or cdp_port
@@ -1085,7 +1159,7 @@ def run_drive(options: DriveOptions) -> int:
             stderr=subprocess.DEVNULL,
             start_new_session=sys.platform != "win32",
         )
-        connection = _connect_to_page(cdp_port, 30.0)
+        connection = _connect_to_page(cdp_port, 30.0, browser_process)
         if _wait_for_document_ready(connection, 30.0):
             try:
                 connection.click(20, 20)
@@ -1097,6 +1171,7 @@ def run_drive(options: DriveOptions) -> int:
             connection.close()
         _stop_process(browser_process)
         server.stop()
+    drum_findings = compare_drum_buffers(report, options.build_dir)
     report_path = options.report_dir / "webgl-drive-report.json"
     if report:
         report_path.write_text(
@@ -1113,17 +1188,18 @@ def run_drive(options: DriveOptions) -> int:
         )
     _print_measurement(report)
     findings = evaluate_report(report)
+    findings.extend(drum_findings)
     if stall:
         findings.insert(0, _fail(stall))
-    failed = ""
+    failures: list[str] = []
     for finding in findings:
         message = options.redact(finding.message)
         prefix = {"fail": "", "warning": "::warning::", "note": ""}.get(finding.severity, "")
         print(f"{prefix}{message}", flush=True)
-        if finding.severity == "fail" and not failed:
-            failed = message
-    if failed:
-        raise DriveFailure(failed)
+        if finding.severity == "fail":
+            failures.append(message)
+    if failures:
+        raise DriveFailure("\n".join(failures))
     _write_step_summary(report_path, findings, options.redact)
     print("WebGL drive PASSED.", flush=True)
     return 0

@@ -58,6 +58,25 @@ and on Unity 6000.5.2f1 WebGL (`maxLeadMs 111.3 ms`, `paramLatencyMs 15.49 ms` /
 **Reopen if:** Unity fixes WebGL `PlayScheduled` jitter and adds zero-allocation clip reuse with sub-frame parameter
 latency.
 
+### Drum loop parity
+
+The WebGL smoke build copies `Samples~/Synthesis` into the validation project. Serve the build over HTTP and
+open `index.html?review=drums` to try the sample. `index.html?review=empty` opens the same scene with the
+demo disabled for a visual comparison. Use `index.html` without a query for the automated checks.
+
+The build editor renders Tight and Open with seed 81, then stores each bar as 96,000 little-endian floats
+beside the player. The player renders the same two bars independently. Each bar goes through two paths.
+
+- Bake to 24-bit PCM with `DspWavWriter`, read it back and fill a mono clip.
+- Send the float samples directly through `WebLiveAudioSink`.
+
+The browser records the actual buffer after Web Audio accepts each start. The driver checks 48 kHz mono,
+the frame count, finite samples, audible RMS and every absolute error against `2^-20`. A missing or duplicate
+play fails. Unity can stop and resume a baked clip on a second node. The shim counts a resume separately
+only after an immediate stop, on the same context and buffer, with identical samples. Every bridge start
+counts as a play. The report keeps each path's maximum error and sample index. This covers Web Audio inputs.
+Browser output resampling, lossy file imports and speakers remain outside the comparison.
+
 ### Clip-first
 
 **Decision:** prefer clips. Bake at build time, or render into a clip at warm-up and play it like any

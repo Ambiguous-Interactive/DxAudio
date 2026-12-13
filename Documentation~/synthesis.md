@@ -129,4 +129,19 @@ step to leave the first 0.125 seconds silent. A kick with its default trigger st
 - **During play.** For continuous parameter changes, use `DspLiveVoice` on native players. On Web, use the
   `WebLiveAudioSink` bridge to Web Audio. The native audio filter callback is unavailable there.
 
+## Compare a take across platforms
+
+Use the same sample rate, graph, settings, seed and trigger times. Compare the samples before the device
+resamples or mixes them. A different speaker or an imported clip with lossy compression can change the sound.
+
+- The cross-platform tests require exact matches for decisions such as take selection and voice priority.
+- Floating-point math can change the last bits of a sample. The render tests require the same length and
+  finite samples. The maximum absolute difference per sample is `2^-20` (about 0.00000095). A few feedback
+  paths use `2^-18` in the Unity Editor only.
+- The WebGL test checks both **Tight** and **Open** from the **Drum synthesis** sample. It compares each
+  96,000-frame bar at 48 kHz with the editor render, for both the baked clip and the Web Audio bridge.
+  Both paths use the `2^-20` limit.
+
+If you need identical file bytes, bake once and distribute the same WAV.
+
 _Snippet compiled in CI._
