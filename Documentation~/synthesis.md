@@ -96,8 +96,8 @@ Keep the audio edge from `kick` to `out`.
 Leave **Seconds Per Pulse** at zero. Set the clock's **Bpm** to 120 and **Division** to 4 steps per beat.
 Set the sequencer's **Output Mode** to **Gate**.
 Each step lasts 0.125 seconds. A positive step sends a pulse and a zero rests.
-Try `1 0 0 0 1 0 0 0 1 0 0 0 1 0 1 0`. You should hear four beats and an extra kick just before the repeat.
-Set the recipe length to two seconds so you hear all 16 steps.
+Try `1 0 0 0 1 0 0 0 1 0 0 0 1 0 1 0`. Set **Length Seconds** to `2` and play the cue.
+You should hear four steady kicks and an extra kick at 1.75 seconds. The clip stops after step 16.
 
 A pattern holds 1 to 16 steps. For a looping drum part in code, start with
 `DspLoopRenderer.CreateDrumPatternModule()`. It adds a snare and hi-hat on the same clock.
