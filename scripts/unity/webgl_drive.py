@@ -492,7 +492,7 @@ def _drum_samples(raw: bytes) -> tuple[float, ...]:
 
 def compare_drum_buffers(report: dict[str, object], build: Path) -> list[Finding]:
     """Check accepted browser starts against the build editor. Keep measurements instead of PCM."""
-    drums = _as_mapping(report.get("drums")) or {}
+    drums = _child_mapping(report, "drums")
     findings: list[Finding] = []
     for preset in ("tight", "open"):
         try:
@@ -503,14 +503,14 @@ def compare_drum_buffers(report: dict[str, object], build: Path) -> list[Finding
             native = ()
         for route in ("baked", "bridge"):
             key = f"{preset}-{route}"
-            entry = _as_mapping(drums.get(key)) or {}
+            entry = _child_mapping(drums, key)
             encoded = entry.pop("pcm", None)
             if not native:
                 continue
             if (
-                entry.get("starts") != 1
-                or entry.get("channels") != 1
-                or entry.get("rate") != 48_000
+                _coerce_int(entry.get("starts")) != 1
+                or _coerce_int(entry.get("channels")) != 1
+                or _coerce_int(entry.get("rate")) != 48_000
             ):
                 findings.append(_fail(f"{key} expected one mono start at 48000 Hz"))
                 continue

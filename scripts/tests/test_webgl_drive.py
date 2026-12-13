@@ -569,6 +569,14 @@ class DrumParityTests(unittest.TestCase):
         self.capture["open-bridge"]["rate"] = 44_100
         assert sum(line.severity == "fail" for line in self.check()) == 4
 
+    def test_malformed_start_counts_channels_rates_and_pcm_fail(self) -> None:
+        self.capture["tight-baked"]["starts"] = True
+        self.capture["tight-bridge"]["channels"] = True
+        self.capture["open-baked"]["rate"] = "48000"
+        self.capture["open-bridge"]["pcm"] = "!" * len(base64.b64encode(self.native))
+        assert sum(line.severity == "fail" for line in self.check()) == 4
+        assert all("pcm" not in entry for entry in self.capture.values())
+
     def test_bad_native_buffers_fail_both_presets(self) -> None:
         (self.build / "tight.f32").unlink()
         (self.build / "open.f32").write_bytes(self.native[:-4] + struct.pack("<f", float("nan")))
