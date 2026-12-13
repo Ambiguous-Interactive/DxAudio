@@ -188,23 +188,23 @@ namespace WallstopStudios.DxAudio.Editor
             int segments = path.Count - 1;
             MeshWriteData mesh = context.Allocate(segments * 4, segments * 6);
             float radius = width * 0.5f;
-            Vector2 normal = Vector2.Perpendicular(path[1] - path[0]).normalized;
-            Vector2 previous = normal * radius;
             for (int segment = 1; segment <= segments; ++segment)
             {
                 Vector2 a = path[segment - 1];
                 Vector2 b = path[segment];
-                Vector2 offset = normal * radius;
+                Vector2 cap = (b - a).normalized * radius;
+                Vector2 offset = Vector2.Perpendicular(cap);
+                // Overlap internal ends so a bend shorter than the stroke stays solid at minimum zoom.
+                if (1 < segment)
+                {
+                    a -= cap;
+                }
                 if (segment < segments)
                 {
-                    // Share both vertices across the bend. Limit the join length on sharp turns.
-                    Vector2 next = Vector2.Perpendicular(path[segment + 1] - b).normalized;
-                    Vector2 join = (normal + next).normalized;
-                    offset = join * (radius / Mathf.Max(0.5f, Vector2.Dot(join, normal)));
-                    normal = next;
+                    b += cap;
                 }
-                Quad(mesh, a - previous, b - offset, b + offset, a + previous, color, (ushort)((segment - 1) * 4));
-                previous = offset;
+
+                Quad(mesh, a - offset, b - offset, b + offset, a + offset, color, (ushort)((segment - 1) * 4));
             }
         }
 
@@ -451,6 +451,35 @@ namespace WallstopStudios.DxAudio.Editor
 
             UpdateCards();
             _selectNode(index);
+        }
+
+        internal int EdgeAtGraphPoint(Vector2 point)
+        {
+            const float RadiusSquared = 64f;
+            int result = -1;
+            float best = RadiusSquared;
+            float selected = float.PositiveInfinity;
+            for (int index = 0; index < _wires.Length; ++index)
+            {
+                if (_wires[index] == null)
+                {
+                    continue;
+                }
+
+                float distance = DspGraphWireRouter.DistanceSquared(_wires[index], point);
+                if (index == _edge)
+                {
+                    selected = distance;
+                }
+                if (distance <= best)
+                {
+                    best = distance;
+                    result = index;
+                }
+            }
+
+            // Keep the selected wire on top when two projections coincide within rounding error.
+            return selected <= RadiusSquared && selected <= best + 0.001f ? _edge : result;
         }
 
         internal void SelectEdge(int index)
@@ -860,7 +889,7 @@ namespace WallstopStudios.DxAudio.Editor
 
             Vector2 point = this.WorldToLocal(evt.position);
             int node = HitNode(point);
-            int edge = node < 0 ? HitEdge(point) : -1;
+            int edge = node < 0 ? EdgeAtGraphPoint(point - _pan) : -1;
             if (evt.button == 0 && evt.clickCount == 2 && 0 <= node)
             {
                 DspGraphAsset module = _asset.Nodes[node]?.Module;
@@ -1456,29 +1485,6 @@ namespace WallstopStudios.DxAudio.Editor
             }
 
             return -1;
-        }
-
-        private int HitEdge(Vector2 point)
-        {
-            point -= _pan;
-            int result = -1;
-            float best = 64f;
-            for (int index = 0; index < _wires.Length; ++index)
-            {
-                if (_wires[index] == null)
-                {
-                    continue;
-                }
-
-                float distance = DspGraphWireRouter.DistanceSquared(_wires[index], point);
-                if (distance <= best)
-                {
-                    best = distance;
-                    result = index;
-                }
-            }
-
-            return result;
         }
 
         private void ResolveColors(CustomStyleResolvedEvent evt)

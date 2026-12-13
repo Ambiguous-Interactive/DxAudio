@@ -8,6 +8,11 @@ namespace WallstopStudios.DxAudio.Tests.Editor
 
     public sealed class DspGraphWireRouterTests
     {
+        private static DspGraphNode Node(string name, float x, float y = 0f)
+        {
+            return new DspGraphNode(name, null).CopyAt(name, new Vector2(x, y), true);
+        }
+
         // Clip against the interior on each axis independently of the router's projection test.
         private static bool Crosses(Rect card, Vector2 start, Vector2 end)
         {
@@ -185,26 +190,43 @@ namespace WallstopStudios.DxAudio.Tests.Editor
         }
 
         [Test]
+        public void ARightClickAtACrossingKeepsTheHighlightedWireUntilAnotherIsCloser()
+        {
+            using MadeObjects made = new();
+            DspGraphNode[] nodes = { Node("A", 0f), Node("B", 0f, 104f), Node("C", 262f), Node("D", 262f, 104f) };
+            DspGraphEdge[] edges = { new("A", "D"), new("B", "C") };
+            DspGraphAsset asset = made.Track(DspGraphAsset.Create(nodes, edges, "A", "D"));
+            DspGraphCanvas canvas = new(asset, new DspGraphEdits(asset), new DspAuditionPanel(null, null), null, _ => { }, null, null);
+            Vector2 crossing = new(216f, 86f);
+
+            Assert.That(canvas.EdgeAtGraphPoint(crossing), Is.EqualTo(1));
+            canvas.SelectEdge(0);
+            Assert.That(canvas.EdgeAtGraphPoint(crossing), Is.EqualTo(0));
+            Assert.That(canvas.EdgeAtGraphPoint(new Vector2(219f, 82f)), Is.EqualTo(1));
+            Assert.That(canvas.EdgeAtGraphPoint(Vector2.zero), Is.EqualTo(-1));
+        }
+
+        [Test]
         public void TheCanvasMovesTheMeterWithTheWireAndKeepsSavedNodePositions()
         {
             using MadeObjects made = new();
-            DspGraphNode Node(string name, float x)
-            {
-                return new DspGraphNode(name, null).CopyAt(name, new Vector2(x, 0f), true);
-            }
-
             DspGraphAsset asset = made.Track(DspGraphAsset.Create(new[] { Node("A", 0f), Node("B", 262f), Node("C", 524f) }, new[] { new DspGraphEdge("A", "C") }, "A", "C"));
             DspGraphEdits edits = new(asset);
             DspGraphCanvas canvas = new(asset, edits, new DspAuditionPanel(null, null), null, null, null, null);
             Label meter = canvas.Q<Label>("DxAudioGraphEdgeMeter");
-            Assert.That(meter.style.top.value.value, Is.Not.InRange(0f, 68f));
+            Vector2 detour = new(meter.style.left.value.value, meter.style.top.value.value);
+            Vector2 direct = new(347f, 34f);
+            Assert.That(detour.y, Is.Not.InRange(0f, 68f));
+            Assert.That(canvas.EdgeAtGraphPoint(detour), Is.EqualTo(0));
+            Assert.That(canvas.EdgeAtGraphPoint(direct), Is.EqualTo(-1));
             Assert.That(asset.Nodes[1].EditorPosition, Is.EqualTo(new Vector2(262f, 0f)));
 
             Assert.That(edits.TryMove(new Dictionary<int, Vector2> { [1] = new(262f, 140f) }, out string error), Is.True, error);
             canvas.Refresh();
             meter = canvas.Q<Label>("DxAudioGraphEdgeMeter");
-            Assert.That(meter.style.top.value.value, Is.EqualTo(34f));
-            Assert.That(meter.style.left.value.value, Is.EqualTo(347f));
+            Assert.That(new Vector2(meter.style.left.value.value, meter.style.top.value.value), Is.EqualTo(direct));
+            Assert.That(canvas.EdgeAtGraphPoint(direct), Is.EqualTo(0));
+            Assert.That(canvas.EdgeAtGraphPoint(detour), Is.EqualTo(-1));
         }
     }
 }

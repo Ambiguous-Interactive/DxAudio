@@ -96,6 +96,11 @@ namespace WallstopStudios.DxAudio.Validation
                 frame();
                 WritePng(target, Path.Combine(output, "overview.png"), canvas, repaint, render, redraw);
 
+                // The first return wire crosses the full width of the graph between the two closest rows.
+                Required(canvas.GetType(), "SelectEdge", typeof(int)).Invoke(canvas, new object[] { 3 });
+                WritePng(target, Path.Combine(output, "selected-wire.png"), canvas, repaint, render, redraw);
+                Required(canvas.GetType(), "SelectNode", typeof(int)).Invoke(canvas, new object[] { -1 });
+
                 MethodInfo openModule = windowType.GetMethod("OpenModule", InstanceMethods, null, new[] { typeof(DspGraphAsset) }, null);
                 if (openModule == null)
                 {
