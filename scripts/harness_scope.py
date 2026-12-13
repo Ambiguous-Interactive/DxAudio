@@ -24,6 +24,7 @@ import re
 import stat
 import subprocess
 import sys
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
 from typing import Dict, List, Optional, Sequence, Set, Tuple
@@ -502,11 +503,18 @@ def listed_files(repo_root: Path, *pathspecs: str) -> Optional[List[str]]:
     return None if paths is None else sorted(set(paths))
 
 
+def _required_changes(repo_root: Path, args: Sequence[str]) -> List[str]:
+    paths = _git_records(repo_root, args)
+    if paths is None:
+        raise SystemExit(f"Cannot read changed paths. Check git {args[0]} in this checkout.")
+    return paths
+
+
 def committed_changed_files(repo_root: Path, base_sha: str, head_sha: str = "HEAD") -> List[str]:
     """List the paths that changed between two commits (tree-only, no worktree scan)."""
     if not base_sha or not head_sha:
         return []
-    return _git_records(repo_root, ["diff", "--name-only", "-z", "--no-renames", base_sha, head_sha]) or []
+    return _required_changes(repo_root, ["diff", "--name-only", "-z", "--no-renames", base_sha, head_sha])
 
 
 def working_tree_changed_files(repo_root: Path) -> List[str]:
@@ -520,14 +528,21 @@ def working_tree_changed_files(repo_root: Path) -> List[str]:
     without) and turns every fast-check invocation into a slow one.
     """
     # A rename contributes a deletion and an addition, each with its own XY prefix.
-    records = _git_records(repo_root, ["status", "--porcelain", "-z", "-uall", "--no-renames"])
-    return [record[3:] for record in records or []]
+    records = _required_changes(repo_root, ["status", "--porcelain", "-z", "-uall", "--no-renames"])
+    return [record[3:] for record in records]
+
+
+def changed_files(repo_root: Path, base_sha: str) -> List[str]:
+    """Overlap the two read-only scans on slow mounts. Propagate worker failures before planning any checks."""
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        committed = pool.submit(committed_changed_files, repo_root, base_sha)
+        working = pool.submit(working_tree_changed_files, repo_root)
+        return committed.result() + working.result()
 
 
 def harness_surface_changed(repo_root: Path, base_sha: str) -> bool:
     """Return whether any path changed on the self-test surface."""
-    paths = committed_changed_files(repo_root, base_sha) + working_tree_changed_files(repo_root)
-    return any(is_surface_path(path) for path in paths)
+    return any(is_surface_path(path) for path in changed_files(repo_root, base_sha))
 
 
 def self_test_selection(paths: Sequence[str], available_test_files: Sequence[str] = ()) -> Selection:

@@ -928,6 +928,49 @@ def case_formatter_splits_long_commands() -> None:
         assert_true(size <= csharp_format.ARGUMENT_LIMIT, f"batch used {size} UTF-16 units")
 
 
+def case_changed_paths_propagate_either_worker_failure() -> None:
+    import threading
+    from unittest.mock import patch
+
+    import harness_scope
+
+    barrier = threading.Barrier(2, timeout=10)
+
+    def empty(*_args: object) -> List[str]:
+        barrier.wait()
+        return []
+
+    def crash(*_args: object) -> List[str]:
+        barrier.wait()
+        raise ValueError("worker failed")
+
+    for committed, working in ((empty, empty), (crash, empty), (empty, crash)):
+        with patch.object(harness_scope, "committed_changed_files", committed), patch.object(harness_scope, "working_tree_changed_files", working):
+            expected = committed is crash or working is crash
+            try:
+                paths = harness_scope.changed_files(REPO_ROOT, "HEAD")
+            except ValueError as error:
+                assert_true(expected and str(error) == "worker failed", str(error))
+            else:
+                assert_true(not expected and paths == [], "only a successful scan may return an empty list")
+
+
+def case_a_failed_diff_cannot_produce_an_empty_scope(python: str) -> None:
+    repo = new_temp_root(prefix="gate-scan-")
+    try:
+        subprocess.run(["git", "init", "-q", str(repo)], check=True)
+        output, status = run_gate_driver(
+            python,
+            [
+                f"gate.REPO_ROOT = __import__('pathlib').Path({str(repo)!r})",
+                'gate.scan_diff_scope("absent-base")',
+            ],
+        )
+        assert_true(status != 0 and "git diff" in output, f"a failed diff must stop the gate: {status} {output}")
+    finally:
+        remove_temp_root(repo)
+
+
 def case_project_diff_keeps_the_formatter(python: str) -> None:
     repo = new_temp_root(prefix="gate-props-")
     try:
@@ -1348,6 +1391,8 @@ def main() -> int:
         ("Scope_ProjectDiffKeepsTheFormatter", lambda: case_project_diff_keeps_the_formatter(python)),
         ("Scope_KeepsGitFilenames", case_scope_keeps_git_filenames),
         ("Scope_FormatterSkipsNestedLinks", lambda: case_formatter_skips_nested_links(python)),
+        ("Scope_FailedDiffStopsGate", lambda: case_a_failed_diff_cannot_produce_an_empty_scope(python)),
+        ("Scope_ConcurrentScansPropagateFailures", case_changed_paths_propagate_either_worker_failure),
         ("PackagePathsChanged_MatchesOnlyThePayload", lambda: case_package_paths_changed_matches_only_the_payload(python)),
         ("Execution_ScopesTheLintStepsToTheScannedDiff", lambda: case_execution_scopes_the_lint_steps_to_the_scanned_diff(python)),
         ("Execution_SkipsTheLintStepsWhenNoCSharpChanged", lambda: case_execution_skips_the_lint_steps_when_no_csharp_changed(python)),

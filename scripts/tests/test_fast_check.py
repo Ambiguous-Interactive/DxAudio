@@ -80,6 +80,32 @@ def invoke_fast_check_plan(repo: Path, python: str, base: str = "") -> Dict[str,
     return json.loads(output)
 
 
+def case_bad_index_stops_the_fast_plan_and_ci_verdicts(python: str) -> None:
+    repo = new_plan_repo()
+    try:
+        write_fixture_file(repo, "guide.md", "# Changed\n")
+        write_fixture_file(repo, "scripts/keep.js", "// changed\n")
+        broken = repo / ".git" / "truncated-index"
+        broken.write_bytes(b"truncated")
+        for command in (
+            [str(FAST_CHECK_PATH), "--plan", "--base", "HEAD"],
+            [str(FAST_CHECK_PATH.with_name("should_run_self_tests.py")), "--ci-verdicts", "--base-sha", "HEAD"],
+        ):
+            result = subprocess.run(
+                [python, *command, "--repo-root", str(repo)],
+                env={**os.environ, "GIT_INDEX_FILE": str(broken)},
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+            assert_true(result.returncode != 0 and "git status" in result.stderr, f"failed scan emitted a plan: {result}")
+            assert_true(not result.stdout.strip(), f"partial verdict: {result.stdout}")
+        plan = invoke_fast_check_plan(repo, python)
+        assert_true(plan["harness"] and plan["markdown"] == ["guide.md"], "the real index must still see the changes")
+    finally:
+        remove_temp_root(repo)
+
+
 def case_plan_splits_groups_by_changed_path(python: str) -> None:
     repo = new_plan_repo()
     try:
@@ -444,6 +470,7 @@ def main() -> int:
     python = find_python()
 
     run_case("Plan_SplitsGroupsByChangedPath", lambda: case_plan_splits_groups_by_changed_path(python))
+    run_case("Plan_BadIndexStopsFastPlanAndCI", lambda: case_bad_index_stops_the_fast_plan_and_ci_verdicts(python))
     run_case("Plan_ExcludesFormatTargetsThroughLinks", lambda: case_plan_excludes_format_targets_through_links(python))
     run_case("Plan_IgnoresDocsOnlyTrees", lambda: case_plan_ignores_docs_only_trees(python))
     run_case(

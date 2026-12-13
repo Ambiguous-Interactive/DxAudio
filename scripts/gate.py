@@ -57,11 +57,10 @@ sys.dont_write_bytecode = True
 from csharp_format import EXTENSIONS as CSHARPIER_EXTENSIONS
 from harness_scope import (
     available_test_files,
-    committed_changed_files,
+    changed_files,
     is_surface_path,
     markdown_paths_changed,
     self_test_selection,
-    working_tree_changed_files,
 )
 from process_tree import ActiveProcessRegistry, run_process_tree
 
@@ -374,17 +373,7 @@ def scan_diff_scope(base_sha: str) -> DiffScope:
     files that exist only where a ``--paths`` scan would fail on them:
     deletions and rename old-sides appear in a diff but not on disk.
     """
-    committed: List[str] = []
-    working: List[str] = []
-    threads = [
-        threading.Thread(target=lambda: committed.extend(committed_changed_files(REPO_ROOT, base_sha))),
-        threading.Thread(target=lambda: working.extend(working_tree_changed_files(REPO_ROOT))),
-    ]
-    for thread in threads:
-        thread.start()
-    for thread in threads:
-        thread.join()
-    paths = committed + working
+    paths = changed_files(REPO_ROOT, base_sha)
     existing_csharp = [path for path in paths if path.endswith(".cs") and (REPO_ROOT / path).is_file()]
     selection = self_test_selection(paths, available_test_files())
     return DiffScope(

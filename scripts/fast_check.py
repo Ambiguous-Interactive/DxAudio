@@ -31,7 +31,7 @@ import threading
 import time
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Callable, Dict, List, Optional, Sequence, Tuple
+from typing import Dict, List, Optional, Sequence, Tuple
 
 # Importing the local scope module must not leave scripts/__pycache__ behind:
 # the bytecode cache is an untracked surface path the next scan would see,
@@ -41,11 +41,10 @@ sys.dont_write_bytecode = True
 from harness_scope import (
     REPO_ROOT,
     available_test_files,
-    committed_changed_files,
+    changed_files,
     is_surface_path,
     regular_file,
     self_test_selection,
-    working_tree_changed_files,
 )
 from process_tree import ActiveProcessRegistry, run_process_tree
 
@@ -121,12 +120,7 @@ def build_plan(repo_root: Path, base_sha: str) -> FastCheckPlan:
     file must keep running the self-tests - but the formatter lists feed
     file-argument tools (csharpier, prettier), which fail on missing paths.
     """
-    committed, working, scan_errors = _scan_paths_concurrently(repo_root, base_sha)
-    if scan_errors:
-        # A crashed scan cannot produce an honest plan: fail closed instead
-        # of classifying nothing and reporting success on zero checks.
-        raise SystemExit("fast-check: the change scan crashed: " + "; ".join(scan_errors))
-    changed = sorted(set(committed + working))
+    changed = sorted(set(changed_files(repo_root, base_sha)))
     existing = [path for path in changed if path.endswith((".cs", ".md")) and regular_file(repo_root, path)]
     selection = self_test_selection(changed, available_test_files())
     return FastCheckPlan(
@@ -166,42 +160,6 @@ def build_plan(repo_root: Path, base_sha: str) -> FastCheckPlan:
         self_tests_all=selection.all,
         self_test_names=selection.names,
     )
-
-
-def _scan_paths_concurrently(repo_root: Path, base_sha: str) -> Tuple[List[str], List[str], List[str]]:
-    """Run the committed and working-tree scans side by side.
-
-    Both scans are independent read-only git queries, and on bind-mounted
-    checkouts each costs about a second of filesystem time; running them
-    sequentially doubled the plan floor's wall time. A crashed scan is
-    recorded as an error instead of degrading to an empty list: an empty
-    plan built on a crashed scan would report success while checking
-    nothing.
-    """
-    committed: List[str] = []
-    working: List[str] = []
-    errors: List[str] = []
-    lock = threading.Lock()
-
-    def collect(target: List[str], producer: Callable[[], List[str]], label: str) -> None:
-        try:
-            result = producer()
-        except Exception as error:
-            with lock:
-                errors.append(f"{label}: {error!r}")
-            return
-        with lock:
-            target.extend(result)
-
-    threads = [
-        threading.Thread(target=collect, args=(committed, lambda: committed_changed_files(repo_root, base_sha), "committed scan")),
-        threading.Thread(target=collect, args=(working, lambda: working_tree_changed_files(repo_root), "working-tree scan")),
-    ]
-    for thread in threads:
-        thread.start()
-    for thread in threads:
-        thread.join()
-    return committed, working, errors
 
 
 def plan_document(plan: FastCheckPlan) -> Dict[str, object]:
