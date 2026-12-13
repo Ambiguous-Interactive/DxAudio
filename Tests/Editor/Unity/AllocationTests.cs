@@ -66,6 +66,7 @@ namespace WallstopStudios.DxAudio.Tests.Editor
 
         [TestCase(false)]
         [TestCase(true)]
+        [Category(IntegrationCategory)]
         public void PlayingACueOnAFullPoolDoesNotAllocate(bool varyPlayback)
         {
             using MadeObjects made = new();
@@ -184,6 +185,7 @@ namespace WallstopStudios.DxAudio.Tests.Editor
         }
 
         [Test]
+        [Category(BaseCategory)]
         public void RenderingANoiseGateThroughOpenAndCloseDoesNotAllocate()
         {
             // One cycle per call exercises both transitions throughout the 100,000-call window.
@@ -249,6 +251,7 @@ namespace WallstopStudios.DxAudio.Tests.Editor
         }
 
         [Test]
+        [Category(IntegrationCategory)]
         public void RenderingAMixBusBlockDoesNotAllocate()
         {
             using MadeObjects made = new();
