@@ -435,7 +435,7 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             const int SampleRate = 48_000;
             const int Batches = 21;
             const int BlocksPerRead = 16;
-            const int BlocksPerBatch = 8 * BlocksPerRead;
+            const int BlocksPerBatch = 2 * BlocksPerRead;
             using MadeObjects made = new();
             AudioMixBus bus = Bus(made, null);
             bus.gameObject.SetActive(false);
@@ -512,7 +512,7 @@ namespace WallstopStudios.DxAudio.Tests.Editor
 
             _ = Measure(false);
             _ = Measure(true);
-            // Retain the meter across the shorter batches so the three-second window fills.
+            // At 48 kHz the 21 batches feed the same meter over seven seconds of audio for its three-second window.
             MasterLoudness meter = new();
             _ = Measure(true, meter);
             long[] addedTicks = new long[Batches];
