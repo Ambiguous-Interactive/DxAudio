@@ -55,7 +55,7 @@ namespace WallstopStudios.DxAudio
 
         [SerializeField]
         [Tooltip(
-            "How much of the clip sits in memory while it plays. Auto streams clips longer than 30 seconds and "
+            "How much of the clip sits in memory while it plays. Auto streams clips of 30 seconds or more and "
                 + "decompresses the rest. The clip's import settings hold the real value, which every user of the "
                 + "clip shares; the track inspector applies it."
         )]

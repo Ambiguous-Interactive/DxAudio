@@ -14,7 +14,7 @@ their contexts keeps the playhead. A different chain or graph changes the signal
 
 Unity stores the load type on the clip. Every cue and track that uses the clip shares that setting.
 
-- **Auto** (default) streams a clip longer than 30 seconds and decompresses a clip of 30 seconds or less.
+- **Auto** (default) streams clips of 30 seconds or more and decompresses shorter clips.
 - **Decompress On Load** keeps the whole decoded clip in memory, so playback never touches storage.
 - **Compressed In Memory** keeps the compressed clip and decodes it as it plays.
 - **Streaming** reads from disk as it plays, and reads again at every loop.
