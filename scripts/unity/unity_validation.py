@@ -1034,6 +1034,8 @@ def _stage_player_build(
         ),
         f"{build.kind} smoke",
     )
+    if build == WEBGL_BUILD:
+        shutil.copytree(package_root / "Samples~/Synthesis", assets_path / "Samples/Synthesis")
     return [
         "-buildTarget",
         build.target,
@@ -1545,7 +1547,7 @@ def run(options: argparse.Namespace) -> int:
         receipt = build.receipt
     else:
         staged_package = project_path / "DxAudio"
-        sample_path = assets_path / "BasicUsage"
+        sample_path = assets_path / "Samples"
         docs_path = assets_path / "DocSnippets"
         prepare_script = Path(__file__).resolve().parents[2] / "scripts/unity/prepare-package.py"
         prepare_args = [

@@ -6,6 +6,8 @@ namespace WallstopStudios.DxAudio.Validation
     using System.Globalization;
     using UnityEngine;
 #if UNITY_WEBGL && !UNITY_EDITOR
+    using UnityEngine.SceneManagement;
+    using WallstopStudios.DxAudio.Samples;
     using WallstopStudios.DxAudio.WebGL;
 #endif
 
@@ -117,19 +119,41 @@ namespace WallstopStudios.DxAudio.Validation
             player.Library = library;
         }
 
-        private void Start()
+        private IEnumerator Start()
         {
+#if UNITY_WEBGL && !UNITY_EDITOR
+            // Review both states with the same camera and build. Ordinary runs still start the smoke sequence.
+            string url = Application.absoluteURL;
+            bool empty = url.EndsWith("?review=empty", StringComparison.Ordinal);
+            if (empty || url.EndsWith("?review=drums", StringComparison.Ordinal))
+            {
+                SceneManager.sceneLoaded += OnSampleLoaded;
+                SceneManager.LoadScene("Synthesis");
+                yield break;
+
+                void OnSampleLoaded(Scene scene, LoadSceneMode mode)
+                {
+                    SceneManager.sceneLoaded -= OnSampleLoaded;
+                    foreach (GameObject root in scene.GetRootGameObjects())
+                    {
+                        if (root.TryGetComponent(out SynthesisDemo demo))
+                        {
+                            demo.enabled = !empty;
+                            Debug.Log($"Review scene {scene.name} with demo enabled={demo.enabled}");
+                            return;
+                        }
+                    }
+
+                    Debug.LogError("The drum scene has no SynthesisDemo on a root object.");
+                }
+            }
+#endif
             SfxPlayer player = GetComponent<SfxPlayer>();
             if (player == null)
             {
-                return;
+                yield break;
             }
 
-            StartCoroutine(PlaySequence(player));
-        }
-
-        private IEnumerator PlaySequence(SfxPlayer player)
-        {
             bool dry = player.Play(_dryCue);
             Debug.Log($"{LogPrefix} {{\"event\":\"played\",\"cue\":\"dry\",\"ok\":{(dry ? "true" : "false")}}}");
             yield return new WaitForSeconds(GapSeconds);

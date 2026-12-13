@@ -157,7 +157,7 @@ def assembly_paths(root: Path, pattern: str) -> list[Path]:
 
 def payload_problems(paths: set[str], root: Path = ROOT) -> list[str]:
     allowed = set(ROOT_FILES) | {f"{name}.meta" for name in ROOT_FILES + PACKAGE_DIRS}
-    samples = {path for path in paths if path.startswith("Samples~/BasicUsage/")}
+    samples = {path for path in paths if path.startswith(("Samples~/BasicUsage/", "Samples~/Synthesis/"))}
     stray = {path for path in paths - samples if path not in allowed and PurePosixPath(path).parts[0] not in PACKAGE_DIRS}
     problems = [f"not package content: {path}" for path in sorted(stray)]
     problems += tooling_problems(paths)

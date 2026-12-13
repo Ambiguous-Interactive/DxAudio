@@ -114,7 +114,7 @@ def stage_package(root: Path, stage: Path) -> None:
 def stage_sample(root: Path, destination: Path) -> None:
     if destination.resolve().is_relative_to(root.resolve()):
         raise ValueError("The sample must be staged outside the checkout.")
-    shutil.copytree(root / "Samples~" / "BasicUsage", destination)
+    shutil.copytree(root / "Samples~", destination)
     (destination / "SampleValidation.asmdef").write_text(
         json.dumps({"name": "WallstopStudios.DxAudio.Samples.Validation", "references": ["WallstopStudios.DxAudio"]}),
         encoding="utf-8",
