@@ -56,6 +56,9 @@ if os.environ.get("FAKE_CALLS"):
 if "-projectPath" not in args:
     # A license activation: it opens no project and quits.
     log.write_text("Unity fake activation\n", encoding="utf-8")
+    if control == "wait-for-eof":
+        sys.stdin.buffer.read(1)
+        raise SystemExit(0)
     if os.environ.get("FAKE_ACTIVATION_STALL"):
         time.sleep(30)
     if "-quit" not in args or value("-password") != os.environ.get("UNITY_PASSWORD"):
@@ -900,19 +903,19 @@ class UnityRunnerTests(unittest.TestCase):
         self.assert_editors_stopped(calls, log)
 
     def test_shutdown_check_ignores_a_reused_process_id(self):
-        env = {**os.environ, "FAKE_CALLS": str(self.root / "calls"), "FAKE_ACTIVATION_STALL": "1"}
+        env = {**os.environ, "FAKE_CALLS": str(self.root / "calls"), "CONTROL": "wait-for-eof"}
         command = [sys.executable, str(self.editor), "-logFile", str(self.root / "activation.log")]
-        with subprocess.Popen(command, env=env) as editor:
-            try:
-                deadline = time.monotonic() + 10
-                while not self.editor_calls() and time.monotonic() < deadline:
-                    time.sleep(0.05)
-                calls = self.editor_calls()
-                self.assertEqual([editor.pid], [call["pid"] for call in calls])
-                with self.assertRaisesRegex(AssertionError, str(editor.pid)):
-                    self.assert_editors_stopped(calls, "the original editor is alive", timeout=0)
-            finally:
-                editor.kill()
+        # On Windows the interpreter launcher can have a different PID. Closing stdin
+        # releases the fake editor itself, even when an intermediate process waits for it.
+        with subprocess.Popen(command, env=env, stdin=subprocess.PIPE) as activation:
+            deadline = time.monotonic() + 10
+            while not self.editor_calls() and time.monotonic() < deadline:
+                time.sleep(0.05)
+            calls = self.editor_calls()
+            self.assertEqual(1, len(calls))
+            with self.assertRaisesRegex(AssertionError, str(calls[0]["pid"])):
+                self.assert_editors_stopped(calls, "the original editor is alive", timeout=0)
+        self.assertEqual(0, activation.returncode)
         # Simulate an unrelated live process receiving the dead editor's numeric ID.
         calls[0]["pid"] = os.getpid()
         self.assert_editors_stopped(calls, "the original editor exited")
