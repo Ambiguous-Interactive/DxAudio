@@ -289,10 +289,8 @@ namespace WallstopStudios.DxAudio.Editor
                     affected.Add(item.Library);
                 }
             }
-            foreach (Object changed in affected)
-            {
-                _findings.Remove(changed);
-            }
+            // A filtered-out library can share the edited cue. Invalidate it before the next search.
+            _findings.Clear();
             foreach (Button row in _rows)
             {
                 Entry item = (Entry)row.userData;
@@ -380,7 +378,7 @@ namespace WallstopStudios.DxAudio.Editor
             }
             if (_selection.Target != cue)
             {
-                Object library = _selection.Library;
+                Object library = _selection.Target is SfxLibrary ? _selection.Target : _selection.Library;
                 if (!string.IsNullOrEmpty(_selection.Filter))
                 {
                     Search(string.Empty);
