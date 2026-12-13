@@ -15,6 +15,8 @@ import time
 import unittest
 from unittest import mock
 
+import _fake_lifetime
+
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "scripts"))
@@ -38,6 +40,7 @@ control = os.environ.get("CONTROL", "")
 license = Path(__file__).with_name("license")
 log = Path(value("-logFile"))
 if os.environ.get("FAKE_CALLS"):
+    import _fake_lifetime
     # One file per editor, renamed into place: on Windows, appends from editors that start together are not atomic.
     calls = Path(os.environ["FAKE_CALLS"])
     calls.mkdir(exist_ok=True)
@@ -46,6 +49,8 @@ if os.environ.get("FAKE_CALLS"):
     record = {"project": name, "serial": "-serial" in args, "credentials": credentials, "pid": os.getpid()}
     record["category"] = value("-testCategory") if "-testCategory" in args else ""
     stem = f"{time.time_ns():020d}-{os.getpid()}"
+    record["marker"] = str(calls / f"{stem}.lock")
+    lifetime = _fake_lifetime.hold(Path(record["marker"]))
     (calls / f"{stem}.tmp").write_text(json.dumps(record), encoding="utf-8")
     os.replace(calls / f"{stem}.tmp", calls / f"{stem}.json")
 if "-projectPath" not in args:
@@ -127,7 +132,6 @@ if control == "chatty":
 if control == "timeout":
     child = Path(__file__).with_name("late-child.py")
     process = subprocess.Popen([sys.executable, str(child)])
-    Path(os.environ["LATE_PID"]).write_text(str(process.pid), encoding="utf-8")
     with log.open("a", encoding="utf-8") as stream:
         stream.write("Started descendant\n")
     time.sleep(20)
@@ -580,25 +584,6 @@ def editor_if_block_problems(text):
     return problems
 
 
-def process_is_alive(pid: int) -> bool:
-    """Return whether one process id still names a live process."""
-    if os.name == "nt":
-        completed = subprocess.run(  # noqa: S603, S607 - fixed system command with an integer PID.
-            ["tasklist", "/FI", f"PID eq {pid}"],
-            capture_output=True,
-            text=True,
-            check=False,
-        )
-        return str(pid) in completed.stdout
-    try:
-        os.kill(pid, 0)
-    except ProcessLookupError:
-        return False
-    except PermissionError:
-        return True
-    return True
-
-
 class UnityRunnerTests(unittest.TestCase):
     def setUp(self):
         directory = tempfile.TemporaryDirectory(prefix="dxaudio unity controls ")
@@ -631,6 +616,7 @@ class UnityRunnerTests(unittest.TestCase):
         shutil.copytree(ROOT / "Documentation~", self.fixture / "Documentation~")
         self.editor = self.root / "fake-editor.py"
         self.editor.write_text(FAKE_EDITOR, encoding="utf-8")
+        shutil.copy2(Path(_fake_lifetime.__file__), self.root)
         (self.root / "fake-player.py").write_text(FAKE_PLAYER, encoding="utf-8")
         self.archive = self.root / "archive.tgz"
         self.archive.touch()
@@ -650,7 +636,7 @@ class UnityRunnerTests(unittest.TestCase):
             "DXAUDIO_CONSUMER_ARCHIVE": str(archive),
             "CONTROL": control,
             "LATE_RECEIPT": str(self.root / "late-receipt"),
-            "LATE_PID": str(self.root / "late.pid"),
+            "LATE_LOCK": str(self.root / "late.lock"),
             "GITHUB_STEP_SUMMARY": str(summary),
         }
         flags = {
@@ -664,6 +650,8 @@ class UnityRunnerTests(unittest.TestCase):
             "-DxMessagingVersion": "--dxmessaging-version",
             "-UnityImportArchive": "--unity-import-archive",
         }
+        if control == "timeout":
+            env["FAKE_CALLS"] = str(self.root / "calls")
         translated = [flags.get(argument, argument) for argument in args]
         output = subprocess.run(
             [sys.executable, str(ROOT / "scripts" / "unity" / "unity_validation.py"), "run", *translated],
@@ -710,12 +698,14 @@ class UnityRunnerTests(unittest.TestCase):
         log, _ = process.communicate(timeout=90)
         return process.returncode, log, self.editor_calls(), time.monotonic() - started
 
-    def assert_editors_stopped(self, calls, log):
-        editors = [call["pid"] for call in calls]
-        deadline = time.monotonic() + 10
-        while any(process_is_alive(pid) for pid in editors) and time.monotonic() < deadline:
+    def assert_editors_stopped(self, calls, log, timeout=10):
+        deadline = time.monotonic() + timeout
+        while True:
+            alive = [call["pid"] for call in calls if _fake_lifetime.is_alive(Path(call["marker"]))]
+            if not alive or time.monotonic() >= deadline:
+                self.assertFalse(alive, log)
+                return
             time.sleep(0.1)
-        self.assertFalse([pid for pid in editors if process_is_alive(pid)], log)
 
     def test_concurrent_runs_activate_once_and_overlap(self):
         # Each fake run waits for the other, so this passes only when both run at the same time.
@@ -909,6 +899,27 @@ class UnityRunnerTests(unittest.TestCase):
         self.assertEqual(["no-integration=failure", "integration=failure"], outputs)
         self.assert_editors_stopped(calls, log)
 
+    def test_shutdown_check_ignores_a_reused_process_id(self):
+        env = {**os.environ, "FAKE_CALLS": str(self.root / "calls"), "FAKE_ACTIVATION_STALL": "1"}
+        command = [sys.executable, str(self.editor), "-logFile", str(self.root / "activation.log")]
+        with subprocess.Popen(command, env=env) as editor:
+            try:
+                deadline = time.monotonic() + 10
+                while not self.editor_calls() and time.monotonic() < deadline:
+                    time.sleep(0.05)
+                calls = self.editor_calls()
+                self.assertEqual([editor.pid], [call["pid"] for call in calls])
+                with self.assertRaisesRegex(AssertionError, str(editor.pid)):
+                    self.assert_editors_stopped(calls, "the original editor is alive", timeout=0)
+            finally:
+                editor.kill()
+        # Simulate an unrelated live process receiving the dead editor's numeric ID.
+        calls[0]["pid"] = os.getpid()
+        self.assert_editors_stopped(calls, "the original editor exited")
+        Path(calls[0]["marker"]).unlink()
+        with self.assertRaises(FileNotFoundError):
+            self.assert_editors_stopped(calls, "missing evidence")
+
     def test_a_late_webgl_build_fails_only_its_lane(self):
         status, log, calls, _ = self.run_concurrent("--webgl-build", "--timeout-seconds", "5", control="webgl-stall")
         self.assertEqual(0, status, log)
@@ -917,6 +928,7 @@ class UnityRunnerTests(unittest.TestCase):
         self.assertNotIn("::error::", log)
         outputs = (self.root / "github-output").read_text(encoding="utf-8").splitlines()
         self.assertEqual(["no-integration=success", "integration=success", "webgl=failure"], outputs)
+        self.assertIn(f"dxaudio-unity-{VERSION}-webgl", [call["project"] for call in calls], log)
         self.assert_editors_stopped(calls, log)
 
     def test_an_activated_run_needs_an_active_license(self):
@@ -1289,7 +1301,10 @@ class UnityRunnerTests(unittest.TestCase):
     def test_timeout_kills_the_editor_and_descendant(self):
         child = self.root / "late-child.py"
         child.write_text(
-            "import os, time\nfrom pathlib import Path\ntime.sleep(5)\n"
+            "import os, time\nfrom pathlib import Path\nimport _fake_lifetime\n"
+            'lifetime = _fake_lifetime.hold(Path(os.environ["LATE_LOCK"]))\n'
+            'Path(__file__).with_suffix(".ready").touch()\n'
+            "time.sleep(5)\n"
             "Path(os.environ[\"LATE_RECEIPT\"]).write_text(\"alive\", encoding=\"utf-8\")\n",
             encoding="utf-8",
         )
@@ -1297,14 +1312,12 @@ class UnityRunnerTests(unittest.TestCase):
         self.assertNotEqual(status, 0, log)
         self.assertIn("Started descendant", log)
         self.assertIn("did not exit within 4 seconds", log)
-        pid_file = self.root / "late.pid"
-        deadline = time.time() + 5
-        while not pid_file.exists() and time.time() < deadline:
-            time.sleep(0.05)
-        self.assertTrue(pid_file.exists(), "the descendant did not report its process id")
-        pid = int(pid_file.read_text(encoding="utf-8").strip())
+        calls = self.editor_calls()
+        self.assertEqual(1, len([call for call in calls if call["project"]]), log)
+        self.assert_editors_stopped(calls, log)
+        self.assertTrue(child.with_suffix(".ready").exists(), "the descendant did not start")
         time.sleep(3)
-        self.assertFalse(process_is_alive(pid), "the timeout left the descendant running")
+        self.assertFalse(_fake_lifetime.is_alive(self.root / "late.lock"), "the timeout left the descendant running")
         self.assertFalse((self.root / "late-receipt").exists())
 
     def process_observation(self):
