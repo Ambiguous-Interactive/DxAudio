@@ -830,7 +830,7 @@ def check_integration_results(root: ET.Element, integration: str, enabled: bool)
             raise ValidationFailure(f"{error} The suite must account for its passing test cases.")
 
 
-# The paired EditMode projects share four expensive, integration-independent methods.
+# Split expensive, integration-independent tests between the paired EditMode projects.
 # Exclude only the other project's category. Every untagged case still runs in both.
 PAIRED_PROBES = {
     "no-integration": (
