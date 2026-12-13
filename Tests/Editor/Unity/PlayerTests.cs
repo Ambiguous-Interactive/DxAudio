@@ -616,6 +616,28 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             Assert.That(monitor.Timeline.VoiceWasStolen(victimFrame + 1, 0, 1d), Is.False);
         }
 
+        [TestCase(float.NaN)]
+        [TestCase(float.PositiveInfinity)]
+        [TestCase(float.NegativeInfinity)]
+        public void AnInvalidFrameCannotMoveTheStopDeadline(float seconds)
+        {
+            using MadeObjects made = new();
+            MusicTrack town = made.Track(MusicTrack.Create(Clip(made), context: "town"));
+            MusicPlayer player = MusicPlayer(made);
+            player.Library = made.Track(MusicLibrary.Create(new[] { town }, fadeInSeconds: 0f, fadeOutSeconds: 1f));
+            Assert.That(player.PlayContext("town"), Is.True);
+            player.Paused = true;
+            player.Stop();
+
+            player.Tick(seconds);
+            player.Tick(0.5f);
+            Assert.That(player.TryObserveDeck(0, out MusicTrack fading, out float fade), Is.True);
+            Assert.That(fading, Is.SameAs(town));
+            Assert.That(fade, Is.EqualTo(0.5f).Within(0.001f));
+            player.Tick(0.5f);
+            Assert.That(player.TryObserveDeck(0, out _, out _), Is.False);
+        }
+
         [Test]
         public void TheMusicPlayerReportsOneStopWhenItStopsWhilePaused()
         {
