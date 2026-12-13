@@ -158,6 +158,41 @@ def case_duplicate_heading_anchors_are_numbered() -> None:
         sandbox.destroy()
 
 
+def case_literal_underscores_survive_emphasis_and_code() -> None:
+    sandbox = LintSandbox()
+    try:
+        headings = (
+            ("Play SFX_cue", "play-sfx_cue"),
+            ("Use _italics_ for `clip_gain`", "use-italics-for-clip_gain"),
+            ("Use __gain__ in `_private_field`", "use-gain-in-_private_field"),
+            (r"Escaped \_cue\_", "escaped-_cue_"),
+            ("Use `` `my_key` ``", "use-my_key"),
+            ("A **Mix**_cue and _play_key_", "a-mix_cue-and-play_key"),
+        )
+        sandbox.write("README.md", "".join(f"## {title}\n\n" for title, _ in headings))
+        for valid in (True, False):
+            links = (fragment if valid else fragment.replace("_", "") for _, fragment in headings)
+            sandbox.write_manual("api.md", "".join(f"[API](../README.md#{link})\n" for link in links))
+            sandbox.run()
+            assert_exit_code(0 if valid else 1, sandbox.output, sandbox.last_exit)
+            if not valid:
+                for _, fragment in headings:
+                    assert_true(fragment.replace("_", "") in sandbox.output, "name each broken fragment")
+    finally:
+        sandbox.destroy()
+
+
+def case_heading_numbers_cannot_collide_with_generated_fragments() -> None:
+    sandbox = LintSandbox()
+    try:
+        sandbox.write("README.md", "## Notes\n## Notes-1\n## Notes\n\n## Beats\n## Beats\n## Beats-1\n")
+        sandbox.write_manual("index.md", "[Notes](../README.md#notes-2) and [Beats](../README.md#beats-1-1)\n")
+        sandbox.run()
+        assert_exit_code(0, sandbox.output, sandbox.last_exit)
+    finally:
+        sandbox.destroy()
+
+
 def case_external_and_code_links_are_skipped() -> None:
     sandbox = LintSandbox()
     try:
@@ -234,6 +269,8 @@ CASES = (
     case_missing_page_fails,
     case_missing_anchor_fails,
     case_duplicate_heading_anchors_are_numbered,
+    case_literal_underscores_survive_emphasis_and_code,
+    case_heading_numbers_cannot_collide_with_generated_fragments,
     case_external_and_code_links_are_skipped,
     case_sample_scene_reference_must_resolve,
     case_untracked_targets_are_not_committed,

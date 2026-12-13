@@ -1,11 +1,10 @@
 #!/usr/bin/env python3
 """Check manual page types, documentation links, and sample scene references.
 
-The package ships two ignored trees: ``Documentation~`` (the manual) and
-``Samples~`` (importable example content). Unity never imports them, so a
-renamed page or a deleted script breaks nothing at compile time; the reader
-only finds out when a link leads nowhere or an imported scene loses the
-script on a GameObject. This lint closes both gaps:
+The repository holds the manual in ``Documentation~``. The npm package
+includes the importable examples in ``Samples~`` and excludes the manual.
+A renamed page or a deleted sample script can escape compilation. Check
+both trees before a reader follows a link or imports a scene.
 
 - Each manual page declares exactly one ``doc_type`` in its front matter.
 - Relative links in ``Documentation~``, ``Samples~`` and ``README.md`` must
@@ -49,6 +48,11 @@ DOC_TYPES = ("tutorial", "how-to", "reference", "explanation")
 
 INLINE_LINK = re.compile(r"\[[^\[\]]*\]\(\s*([^()\s]+)(?:\s+\"[^\"]*\")?\s*\)")
 HEADING = re.compile(r"^(#{1,6})\s+(.*?)\s*#*\s*$")
+# Skip code spans and escaped underscores when removing paired emphasis.
+HEADING_MARKUP = re.compile(
+    r"(?P<ticks>`+)(?P<code>.*?)(?P=ticks)|\\_|"
+    r"(?<!\w)(?P<marker>_{1,3})(?![\s_])(?P<body>.+?)(?<![\s_\\])(?P=marker)(?!\w)"
+)
 FENCE = re.compile(r"^\s*(?:```|~~~)")
 SCENE_GUID = re.compile(r"guid: ([0-9a-fA-F]{32})")
 META_GUID = re.compile(r"^guid: ([0-9a-fA-F]{32})\s*$", re.MULTILINE)
@@ -135,25 +139,33 @@ def prose_lines(lines: Iterable[str]) -> List[str]:
 
 def slug(text: str) -> str:
     """Turn a heading into GitHub's anchor form: lower case, punctuation dropped."""
-    lowered = text.strip().lower()
-    without_markup = re.sub(r"[`*_~]", "", lowered)
+    def visible_text(match: re.Match[str]) -> str:
+        code = match.group("code")
+        if code is None:
+            return match.group("body") or "_"
+        # Backtick spans discard a single padding space at both ends.
+        return code[1:-1] if code.startswith(" ") and code.endswith(" ") and code.strip() else code
+
+    lowered = text.strip().lower().replace("*", "").replace("~", "")
+    without_markup = HEADING_MARKUP.sub(visible_text, lowered)
     without_punctuation = re.sub(r"[^\w\- ]", "", without_markup)
     return without_punctuation.replace(" ", "-")
 
 
 def anchors(text: str) -> Set[str]:
     """Collect every anchor a Markdown file declares, duplicates numbered as GitHub does."""
-    found: Set[str] = set()
-    seen: Dict[str, int] = {}
+    next_suffix: Dict[str, int] = {}
     for line in prose_lines(text.splitlines()):
         match = HEADING.match(line)
         if match is None:
             continue
         base = slug(match.group(2))
-        count = seen.get(base, 0)
-        seen[base] = count + 1
-        found.add(base if count == 0 else f"{base}-{count}")
-    return found
+        name = base
+        while name in next_suffix:
+            name = f"{base}-{next_suffix[base]}"
+            next_suffix[base] += 1
+        next_suffix[name] = 1
+    return set(next_suffix)
 
 
 def is_committed(destination: Path, root: Path, tracked: Optional[Set[str]]) -> bool:
