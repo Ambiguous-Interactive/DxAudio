@@ -18,7 +18,7 @@ DxAudio plays sound effects and music in Unity 2021.3 and newer. Designers tune 
 
 - [Install DxAudio](install.md)
 - [Play your first sound](quickstart.md)
-- [Open the BasicUsage sample](../Samples~/BasicUsage/)
+- [Open the Basic usage sample](../Samples~/BasicUsage/)
 - [Try the Drum synthesis sample](../Samples~/Synthesis/)
 
 ## Guides

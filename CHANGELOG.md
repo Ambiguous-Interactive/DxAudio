@@ -17,6 +17,7 @@ All notable changes to this package are documented here. The format follows [Kee
 
 ### Fixed
 
+- Fix the manual links in the installed README and Basic usage sample. The guides now explain how to import the sample from npm, OpenUPM or a release tarball ([#371](https://github.com/Ambiguous-Interactive/DxAudio/issues/371)).
 - Treat non-finite music fades, duck durations and clip offsets as zero so fades finish immediately and playback starts at the beginning ([#309](https://github.com/Ambiguous-Interactive/DxAudio/issues/309)).
 - Show how to move an AudioSource off the listener so the mix bus can process the other voices ([#46](https://github.com/Ambiguous-Interactive/DxAudio/issues/46)).
 - Respect sequencer rests so a connected drum stays silent when a vibe starts on a rest ([#337](https://github.com/Ambiguous-Interactive/DxAudio/issues/337)).

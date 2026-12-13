@@ -1,20 +1,18 @@
 # Basic usage sample
 
-One scene that shows the four things a game does with DxAudio:
-
-- play a one-shot cue;
-- hold a looping voice, then stop it with its handle;
-- start music on a context, with a fade;
-- duck the music while a reason is held.
+Play a short cue, start and stop a loop, and listen to how a duck lowers the music.
+The scene generates its own sounds.
 
 ## Open it
 
-1. Install the package from git. A registry or tarball install carries no sample, so copy this folder from the
-   repository instead.
-2. In **Window > Package Manager**, select **DxAudio** and open the **Samples** tab.
-3. Import **Basic usage**. Unity copies it to `Assets/Samples/DxAudio/<version>/BasicUsage`.
-4. Open `BasicUsage.unity` and press Play.
-5. Use the buttons in the top-left corner:
+1. In **Window > Package Manager**, select **DxAudio**. Open **Samples** and import **Basic usage**.
+2. Under `Assets/Samples`, open the imported `BasicUsage.unity` scene.
+3. Press **Play**. The music fades in. Try **Play cue**, then **Duck music** and **Release duck**.
+
+If you already imported the sample, start at step 2. For a missing sample, check
+[what your install includes](https://ambiguous-interactive.github.io/DxAudio/reference/#what-the-package-contains).
+
+## Controls
 
 | Button       | Calls                                       |
 | ------------ | ------------------------------------------- |
@@ -29,13 +27,12 @@ The scene holds a camera with an `AudioListener`, an `Audio` GameObject with the
 
 ## How the sample stays small
 
-`BasicUsageDemo` builds its clips, cues and libraries in code. A game authors the same assets with **Create > Wallstop Studios > DxAudio >
-Sfx Cue**, **Music Track** and **Music Library**, then assigns them in the inspector. See
-[Documentation~/quickstart.md](../../Documentation~/quickstart.md) for that flow.
+`BasicUsageDemo` builds its clips, cues and libraries in code. To use your own sounds, follow the
+[quickstart](https://ambiguous-interactive.github.io/DxAudio/quickstart/) to create assets and assign them to a player.
 
 ## Next
 
-- [Cues](../../Documentation~/cues.md)
-- [Music](../../Documentation~/music.md)
-- [Ducks](../../Documentation~/ducks.md)
-- [Troubleshooting](../../Documentation~/troubleshooting.md)
+- [Cues](https://ambiguous-interactive.github.io/DxAudio/cues/)
+- [Music](https://ambiguous-interactive.github.io/DxAudio/music/)
+- [Ducks](https://ambiguous-interactive.github.io/DxAudio/ducks/)
+- [Troubleshooting](https://ambiguous-interactive.github.io/DxAudio/troubleshooting/)

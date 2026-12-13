@@ -52,6 +52,7 @@ jobs:
       - name: Build and check the published files
         run: |
           node docs/site~/build.mjs
+          node --test docs/site~/test-search.mjs
           cd .artifacts/site
           test -s index.html
           test -s quickstart/index.html

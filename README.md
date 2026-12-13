@@ -6,18 +6,18 @@
 </picture>
 
 [![Documentation](https://img.shields.io/badge/docs-manual-12705F)](https://ambiguous-interactive.github.io/DxAudio/)
-[![Unity 2021.3 or newer](https://img.shields.io/badge/Unity-2021.3%2B-12705F)](Documentation~/install.md)
-[![npm package version](https://img.shields.io/npm/v/com.wallstop-studios.dxaudio?color=12705F)](Documentation~/install.md#from-npm)
-[![OpenUPM package version](https://img.shields.io/npm/v/com.wallstop-studios.dxaudio?registry_uri=https%3A%2F%2Fpackage.openupm.com&label=OpenUPM&color=12705F)](Documentation~/install.md#from-openupm)
+[![Unity 2021.3 or newer](https://img.shields.io/badge/Unity-2021.3%2B-12705F)](https://ambiguous-interactive.github.io/DxAudio/install/)
+[![npm package version](https://img.shields.io/npm/v/com.wallstop-studios.dxaudio?color=12705F)](https://ambiguous-interactive.github.io/DxAudio/install/#from-npm)
+[![OpenUPM package version](https://img.shields.io/npm/v/com.wallstop-studios.dxaudio?registry_uri=https%3A%2F%2Fpackage.openupm.com&label=OpenUPM&color=12705F)](https://ambiguous-interactive.github.io/DxAudio/install/#from-openupm)
 [![MIT No Attribution license](https://img.shields.io/badge/license-MIT--0-12705F)](LICENSE.md)
 
 Data-driven sound effects and music for Unity, with no package dependencies.
 
 [Docs](https://ambiguous-interactive.github.io/DxAudio/) |
-[Quickstart](Documentation~/quickstart.md) |
-[Editor tools](Documentation~/editor-tools.md) |
+[Quickstart](https://ambiguous-interactive.github.io/DxAudio/quickstart/) |
+[Editor tools](https://ambiguous-interactive.github.io/DxAudio/editor-tools/) |
 [Changelog](CHANGELOG.md) |
-[Sample scene](Samples~/BasicUsage/README.md)
+[Samples](https://ambiguous-interactive.github.io/DxAudio/manual/#getting-started)
 
 ## 30-second tour
 
@@ -37,7 +37,7 @@ public void BeginDialogue() => _dialogue = _music.Duck(_dialogueDuck, holder: th
 public void EndDialogue() => _music.Release(_dialogue);
 ```
 
-The [quickstart](Documentation~/quickstart.md) shows how to create the assets and set up the scene.
+The [quickstart](https://ambiguous-interactive.github.io/DxAudio/quickstart/) shows how to create the assets and set up the scene.
 
 ## Install
 
@@ -95,12 +95,12 @@ In Unity Package Manager, choose **+ > Add package from tarball**.
 
 </details>
 
-See the [install guide](Documentation~/install.md) for registry setup and sample availability.
+See the [install guide](https://ambiguous-interactive.github.io/DxAudio/install/) for registry setup and sample availability.
 
 ## What you get
 
 - **Cues.** Tune takes, pitch jitter, rate limits, priorities and 3D falloff in assets.
-- **[Synthesis](Documentation~/synthesis.md).** Build sounds from sources, sequence a rhythm and bake the takes you like.
+- **[Synthesis](https://ambiguous-interactive.github.io/DxAudio/synthesis/).** Build sounds from sources, sequence a rhythm and bake the takes you like.
 - **Voices.** Play from a fixed pool without allocating. Higher-priority cues can replace one-shots, and loops keep their voices.
 - **Music.** Crossfade between contexts and play temporary overrides.
 - **Ducks.** Lower and filter music for dialogue, menus and cutscenes. Active ducks compose.
@@ -110,20 +110,20 @@ See the [install guide](Documentation~/install.md) for registry setup and sample
 Open **Tools > Wallstop Studios > DxAudio > Studio** to compare takes, edit cues and check your library.
 Choose **Authoring** from the same menu to edit and audition DSP graphs.
 
-| Studio                                                                                                                                                                                                                                            | DSP graph                                                                                                                                                                               |
-| ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| [![Studio with five footstep takes, variation controls and library problems](https://raw.githubusercontent.com/Ambiguous-Interactive/DxAudio/main/Documentation~/images/cue-authoring.png)](Documentation~/editor-tools.md#check-a-cue-in-studio) | [![Graph with parallel audio routes](https://raw.githubusercontent.com/Ambiguous-Interactive/DxAudio/main/Documentation~/images/dsp-graph.png)](Documentation~/effects.md#a-node-graph) |
+| Studio                                                                                                                                                                                                                                                                           | DSP graph                                                                                                                                                                                                              |
+| -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| [![Studio with five footstep takes, variation controls and library problems](https://raw.githubusercontent.com/Ambiguous-Interactive/DxAudio/main/Documentation~/images/cue-authoring.png)](https://ambiguous-interactive.github.io/DxAudio/editor-tools/#check-a-cue-in-studio) | [![Graph with parallel audio routes](https://raw.githubusercontent.com/Ambiguous-Interactive/DxAudio/main/Documentation~/images/dsp-graph.png)](https://ambiguous-interactive.github.io/DxAudio/effects/#a-node-graph) |
 
 ## Documentation
 
-| I want to...                       | Go to                                                                                        |
-| ---------------------------------- | -------------------------------------------------------------------------------------------- |
-| Hear my first sound                | [Getting Started / Quickstart](Documentation~/quickstart.md)                                 |
-| Duck music under dialogue          | [Guides / Ducks](Documentation~/ducks.md)                                                    |
-| Understand why a voice gets stolen | [Concepts / Voice pool](Documentation~/cues.md#how-a-voice-is-chosen)                        |
-| See active voices and ducks        | [Editor Tools / Play Mode diagnostics](Documentation~/editor-tools.md#play-mode-diagnostics) |
-| Look up a field or message         | [Reference](Documentation~/index.md#reference)                                               |
-| Fix a sound that did not play      | [Troubleshooting](Documentation~/troubleshooting.md)                                         |
+| I want to...                       | Go to                                                                                                                       |
+| ---------------------------------- | --------------------------------------------------------------------------------------------------------------------------- |
+| Hear my first sound                | [Getting Started / Quickstart](https://ambiguous-interactive.github.io/DxAudio/quickstart/)                                 |
+| Duck music under dialogue          | [Guides / Ducks](https://ambiguous-interactive.github.io/DxAudio/ducks/)                                                    |
+| Understand why a voice gets stolen | [Concepts / Voice pool](https://ambiguous-interactive.github.io/DxAudio/cues/#how-a-voice-is-chosen)                        |
+| See active voices and ducks        | [Editor Tools / Play Mode diagnostics](https://ambiguous-interactive.github.io/DxAudio/editor-tools/#play-mode-diagnostics) |
+| Look up a field or message         | [Reference](https://ambiguous-interactive.github.io/DxAudio/manual/#reference)                                              |
+| Fix a sound that did not play      | [Troubleshooting](https://ambiguous-interactive.github.io/DxAudio/troubleshooting/)                                         |
 
 Part of the Dx family. [DxMessaging](https://github.com/Ambiguous-Interactive/DxMessaging) |
 [DxVisualizer](https://github.com/Ambiguous-Interactive/DxVisualizer) |

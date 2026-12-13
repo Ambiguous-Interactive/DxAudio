@@ -1,10 +1,10 @@
 #!/usr/bin/env python3
 """Documentation-link and sample-reference lint contract tests.
 
-The lint must fail exactly when a reader would hit a dead end: a relative
-link to a path the repository does not commit, a fragment that names no
-heading, or a sample scene that points at a GUID no committed ``.meta``
-owns. External URLs, site-absolute paths, links inside fenced code, and
+The lint rejects broken relative links, including links that break after
+installation or sample import. It also rejects unknown heading fragments
+and scene GUIDs without a committed ``.meta`` file.
+External URLs, site-absolute paths, links inside fenced code, and
 Unity's built-in resource GUIDs must pass silently. Every case drives the
 real lint as a subprocess against its own throwaway tree.
 """
@@ -14,6 +14,7 @@ from __future__ import annotations
 import subprocess
 import sys
 from pathlib import Path
+from typing import Sequence, Tuple
 
 sys.dont_write_bytecode = True
 
@@ -75,8 +76,8 @@ class LintSandbox:
 
 
 def seed_manual(sandbox: LintSandbox) -> None:
-    """A valid manual: a page, a heading, a cross-file anchor, and a README."""
-    sandbox.write("README.md", "# Package\n\n## Clip lifetime\n\nSee [the manual](Documentation~/index.md).\n")
+    """A manual with a page, a heading, a cross-file anchor and a README."""
+    sandbox.write("README.md", "# Package\n\n## Clip lifetime\n")
     sandbox.write_manual(
         "index.md",
         "# Manual\n\n## Install\n\nSee [clip lifetime](../README.md#clip-lifetime) and [Cues](cues.md).\n",
@@ -158,6 +159,100 @@ def case_duplicate_heading_anchors_are_numbered() -> None:
         sandbox.destroy()
 
 
+def check_heading_links(headings: Sequence[Tuple[str, str, str]]) -> None:
+    sandbox = LintSandbox()
+    try:
+        sandbox.write("README.md", "".join(f"## {title}\n\n" for title, _, _ in headings))
+        for valid in (True, False):
+            links = (good if valid else bad for _, good, bad in headings)
+            sandbox.write_manual("api.md", "".join(f"[API](../README.md#{link})\n" for link in links))
+            sandbox.run()
+            assert_exit_code(0 if valid else 1, sandbox.output, sandbox.last_exit)
+            if not valid:
+                for _, _, bad in headings:
+                    assert_true(f"'../README.md#{bad}'" in sandbox.output, "name each broken fragment")
+    finally:
+        sandbox.destroy()
+
+
+def case_literal_underscores_survive_emphasis_and_code() -> None:
+    headings = (
+        ("Play SFX_cue", "play-sfx_cue"),
+        ("Use _italics_ for `clip_gain`", "use-italics-for-clip_gain"),
+        ("Use __gain__ in `_private_field`", "use-gain-in-_private_field"),
+        (r"Escaped \_cue\_", "escaped-_cue_"),
+        (r"Paired \\_cue_id\\_", "paired-cue_id"),
+        (r"Odd \\\_cue_id\\\_", "odd-_cue_id_"),
+        (r"Escaped \`_cue_id_\`", "escaped-cue_id"),
+        ("Use `` `my_key` ``", "use-my_key"),
+        ("A **Mix**_cue and _play_key_", "a-mix_cue-and-play_key"),
+        ("_voice_id and _music_", "_voice_id-and-music"),
+        ("_voice_id and `_cue_`", "_voice_id-and-_cue_"),
+        ("__level and gain_", "_level-and-gain"),
+    )
+    check_heading_links([(title, fragment, fragment.replace("_", "")) for title, fragment in headings])
+
+
+def case_emphasis_respects_delimiter_runs() -> None:
+    check_heading_links(
+        [
+            ("__Mix:_(gain)___", "mixgain", "mixgain__"),
+            ("__Cue:_(gain)__", "cue_gain", "cuegain_"),
+            ("___Track:___(gain)", "trackgain", "___trackgain___"),
+            ("__Pan:_(gain)____", "__pangain___", "pangain_"),
+            ("**_clip** id_", "_clip-id_", "clip-id"),
+            ("_Left:_►_", "_left", "left_"),
+            ("_gain_", "gain", "_gain_"),
+        ]
+    )
+
+
+def case_heading_numbers_cannot_collide_with_generated_fragments() -> None:
+    sandbox = LintSandbox()
+    try:
+        sandbox.write("README.md", "## Notes\n## Notes-1\n## Notes\n\n## Beats\n## Beats\n## Beats-1\n")
+        sandbox.write_manual("index.md", "[Notes](../README.md#notes-2) and [Beats](../README.md#beats-1-1)\n")
+        sandbox.run()
+        assert_exit_code(0, sandbox.output, sandbox.last_exit)
+    finally:
+        sandbox.destroy()
+
+
+def case_readme_links_survive_install_and_sample_copy() -> None:
+    sandbox = LintSandbox()
+    try:
+        sandbox.write_manual("play.md", "# Play\n")
+        sandbox.write("LICENSE.md", "License\n")
+        sandbox.write("Samples~/Demo/play.cs", "// Example\n")
+        sandbox.write("Samples~/Other/README.md", "# Other\n")
+        sandbox.write(
+            "README.md",
+            "[![Play](missing-badge.png)](Documentation~/play.md)\n"
+            "[Demo](Samples~/Demo/README.md)\n",
+        )
+        sandbox.write(
+            "Samples~/Demo/README.md",
+            "[Guide](../../Documentation~/play.md) and [Other](../Other/README.md)\n",
+        )
+        sandbox.run()
+        assert_exit_code(1, "the checkout has files missing from an install", sandbox.last_exit)
+        for target in (
+            "missing-badge.png",
+            "Documentation~/play.md",
+            "Samples~/Demo/README.md",
+            "../../Documentation~/play.md",
+            "../Other/README.md",
+        ):
+            assert_true(f"'{target}'" in sandbox.output, f"report the missing installed link {target}")
+
+        sandbox.write("README.md", "[License](LICENSE.md)\n[![Play](https://example.org/play.png)](https://example.org/play/)\n")
+        sandbox.write("Samples~/Demo/README.md", "[Script](play.cs)\n[Guide](https://example.org/play/)\n")
+        sandbox.run()
+        assert_exit_code(0, sandbox.output, sandbox.last_exit)
+    finally:
+        sandbox.destroy()
+
+
 def case_external_and_code_links_are_skipped() -> None:
     sandbox = LintSandbox()
     try:
@@ -234,6 +329,10 @@ CASES = (
     case_missing_page_fails,
     case_missing_anchor_fails,
     case_duplicate_heading_anchors_are_numbered,
+    case_literal_underscores_survive_emphasis_and_code,
+    case_emphasis_respects_delimiter_runs,
+    case_heading_numbers_cannot_collide_with_generated_fragments,
+    case_readme_links_survive_install_and_sample_copy,
     case_external_and_code_links_are_skipped,
     case_sample_scene_reference_must_resolve,
     case_untracked_targets_are_not_committed,

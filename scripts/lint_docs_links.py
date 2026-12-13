@@ -1,11 +1,10 @@
 #!/usr/bin/env python3
 """Check manual page types, documentation links, and sample scene references.
 
-The package ships two ignored trees: ``Documentation~`` (the manual) and
-``Samples~`` (importable example content). Unity never imports them, so a
-renamed page or a deleted script breaks nothing at compile time; the reader
-only finds out when a link leads nowhere or an imported scene loses the
-script on a GameObject. This lint closes both gaps:
+The repository holds the manual in ``Documentation~``. The npm package
+includes the importable examples in ``Samples~`` and excludes the manual.
+A renamed page or a deleted sample script can escape compilation. Check
+both trees before a reader follows a link or imports a scene.
 
 - Each manual page declares exactly one ``doc_type`` in its front matter.
 - Relative links in ``Documentation~``, ``Samples~`` and ``README.md`` must
@@ -15,8 +14,9 @@ script on a GameObject. This lint closes both gaps:
   git, the working tree stands in for the committed one. A link with a
   fragment into a Markdown file must also match a heading there, using
   GitHub's anchor rules, so ``[Clip lifetime](../README.md#clip-lifetime)``
-  fails when that section is renamed. External URLs and site-absolute paths
-  are not fetched; they belong to the network, not to this checkout.
+  fails when that section is renamed. The installed README cannot depend on
+  the source manual or samples. Sample links must survive a separate import.
+  The external link check handles URLs and site-absolute paths.
 - Every GUID a sample scene references must match a committed ``.meta``, so
   the scene's scripts survive the sample import, which keeps those GUIDs.
   Unity's built-in resources (a GUID whose first 16 digits are zero) are
@@ -34,8 +34,10 @@ from __future__ import annotations
 import argparse
 import os
 import re
+import string
 import subprocess
 import sys
+import unicodedata
 from pathlib import Path
 from typing import Dict, Iterable, List, Optional, Sequence, Set, Tuple
 
@@ -47,8 +49,11 @@ ROOT_MARKDOWN = ("README.md",)
 DOC_TYPE_FIELD = re.compile(r"^doc_type[ \t]*:[ \t]*(.*)$")
 DOC_TYPES = ("tutorial", "how-to", "reference", "explanation")
 
-INLINE_LINK = re.compile(r"\[[^\[\]]*\]\(\s*([^()\s]+)(?:\s+\"[^\"]*\")?\s*\)")
+# Look ahead so a linked badge checks both the image and the surrounding link.
+INLINE_LINK = re.compile(r'(?=\[(?:[^\[\]]|\[[^\[\]]*\])*\]\(\s*([^()\s]+)(?:\s+"[^"]*")?\s*\))')
 HEADING = re.compile(r"^(#{1,6})\s+(.*?)\s*#*\s*$")
+# Consume escaped backslashes in pairs before deciding whether a tick or underscore is literal.
+HEADING_MARKUP = re.compile(r"(?<!`)(?P<ticks>`+)(?!`)(?P<code>.+?)(?<!`)(?P=ticks)(?!`)|\\[\\`_*]|_+|\*+")
 FENCE = re.compile(r"^\s*(?:```|~~~)")
 SCENE_GUID = re.compile(r"guid: ([0-9a-fA-F]{32})")
 META_GUID = re.compile(r"^guid: ([0-9a-fA-F]{32})\s*$", re.MULTILINE)
@@ -133,27 +138,81 @@ def prose_lines(lines: Iterable[str]) -> List[str]:
     return kept
 
 
+def is_punctuation(char: str) -> bool:
+    """GFM counts ASCII punctuation and Unicode punctuation, including full-width marks."""
+    return char in string.punctuation or unicodedata.category(char).startswith("P")
+
+
+def can_delimit(mark: str, outside: str, inside: str) -> bool:
+    """Check one side of emphasis. Only asterisks can split a word."""
+    if inside.isspace():
+        return False
+    if outside.isspace() or is_punctuation(outside):
+        return True
+    return mark == "*" and not is_punctuation(inside)
+
+
 def slug(text: str) -> str:
     """Turn a heading into GitHub's anchor form: lower case, punctuation dropped."""
-    lowered = text.strip().lower()
-    without_markup = re.sub(r"[`*_~]", "", lowered)
-    without_punctuation = re.sub(r"[^\w\- ]", "", without_markup)
-    return without_punctuation.replace(" ", "-")
+    text = text.strip().lower()
+    visible = list(text)
+    openers: List[Tuple[int, int, bool]] = []
+    lower_bound: Dict[Tuple[str, int], int] = {}
+    for match in HEADING_MARKUP.finditer(text):
+        start, end = match.span()
+        code = match.group("code")
+        if code is not None:
+            # Markdown removes one padding space at each end of a code span.
+            if code.startswith(" ") and code.endswith(" ") and code.strip():
+                visible[match.start("code")] = visible[match.end("code") - 1] = ""
+            continue
+        mark = text[start]
+        if mark not in "_*":
+            continue
+        left = text[start - 1] if start else " "
+        right = text[end] if end < len(text) else " "
+        length = end - start
+        can_open = can_delimit(mark, left, right)
+        can_close = can_delimit(mark, right, left)
+        if can_close:
+            group = (mark, length % 3)
+            limit = lower_bound.get(group, 0)
+            for i in range(len(openers) - 1, -1, -1):
+                if start == end:
+                    break
+                pos, width, also_closes = openers[i]
+                if pos < limit:
+                    break
+                if text[pos] != mark:
+                    continue
+                # GFM rules 9 and 10 use the original run lengths, even after a partial match.
+                if (also_closes or can_open) and width % 3 and (width + length) % 3 == 0:
+                    continue
+                del openers[i:]  # A match cannot cross an already paired span.
+                visible[pos] = visible[start] = ""
+                start += 1
+            # GitHub does not search past an earlier failed closer in the same group.
+            if start < end:
+                lower_bound[group] = start
+        if can_open:
+            openers.extend((pos, length, can_close) for pos in range(start, end))
+    return re.sub(r"[^\w\- ]", "", "".join(visible)).replace(" ", "-")
 
 
 def anchors(text: str) -> Set[str]:
     """Collect every anchor a Markdown file declares, duplicates numbered as GitHub does."""
-    found: Set[str] = set()
-    seen: Dict[str, int] = {}
+    next_suffix: Dict[str, int] = {}
     for line in prose_lines(text.splitlines()):
         match = HEADING.match(line)
         if match is None:
             continue
         base = slug(match.group(2))
-        count = seen.get(base, 0)
-        seen[base] = count + 1
-        found.add(base if count == 0 else f"{base}-{count}")
-    return found
+        name = base
+        while name in next_suffix:
+            name = f"{base}-{next_suffix[base]}"
+            next_suffix[base] += 1
+        next_suffix[name] = 1
+    return set(next_suffix)
 
 
 def is_committed(destination: Path, root: Path, tracked: Optional[Set[str]]) -> bool:
@@ -186,6 +245,15 @@ def check_link(
         return f"'{target}' does not resolve: {display(destination, root)} is not committed"
     if not is_committed(destination, root, tracked):
         return f"'{target}' does not resolve: {display(destination, root)} is not committed"
+    samples = root / SAMPLES_DIRECTORY
+    if source == root / "README.md" and (
+        destination.is_relative_to(root / DOCUMENTATION_DIRECTORY) or destination.is_relative_to(samples)
+    ):
+        return f"'{target}' is absent from the Unity import archive. Link to the published guide instead"
+    if source.is_relative_to(samples):
+        parts = source.relative_to(samples).parts
+        if len(parts) > 1 and not destination.is_relative_to(samples / parts[0]):
+            return f"'{target}' leaves the folder Unity copies when importing {parts[0]}"
     if fragment and destination.suffix.lower() == ".md" and destination.is_file():
         if destination not in anchor_cache:
             anchor_cache[destination] = anchors(destination.read_text(encoding="utf-8-sig", errors="replace"))
