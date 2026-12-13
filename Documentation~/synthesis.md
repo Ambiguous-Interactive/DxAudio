@@ -115,6 +115,9 @@ Check the returned error on failure. On success, check `result.Selected.Count` b
 The quality gate can reject a batch. Pass an accepted candidate to `TryCaptureVariant` to keep its settings
 in a recipe. You can use the returned variant in `SfxCue.Create`.
 
+When the sequencer drives the kick, the generator measures the pattern you wrote. Try a zero on the first
+step to leave the first 0.125 seconds silent. A kick with its default trigger still plays at the start.
+
 ## Choose when to render
 
 - **At edit time.** For a fixed sound, open the saved cue's Inspector menu and choose **Bake Synthetic Variants to WAV**.

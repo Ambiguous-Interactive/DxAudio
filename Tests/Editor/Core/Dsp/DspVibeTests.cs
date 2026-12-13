@@ -95,14 +95,18 @@ namespace WallstopStudios.DxAudio.Tests
             }
         }
 
-        [TestCase("0 0 0 0", false)]
-        [TestCase("0 1 0 0", false)]
-        [TestCase("1 0 0 0", true)]
-        public void CandidateRespectsTheFirstSequencerStep(string pattern, bool hit)
+        [TestCase("0 0 0 0", 4_800, false)]
+        [TestCase("0 1 0 0", 4_800, false)]
+        [TestCase("0 1 0 0", 6_000, false)]
+        [TestCase("0 1 0 0", 12_000, true)]
+        [TestCase("1 0 0 0", 4_800, true)]
+        public void CandidateRespectsSequencerTiming(string pattern, int frames, bool hit)
         {
             DspModuleDefinition drums = DspLoopRenderer.CreateDrumPatternModule(kickPattern: pattern, snarePattern: "0", hatPattern: "0");
             DspKnobRange[] ranges = { new("kick", "kickDecay", 0.09f, 0.1f) };
-            DspVibeDefinition vibe = new("Beat", drums, ranges, renderSeconds: 0.1f, sampleRate: 48_000, candidateCount: 1);
+            // At 120 bpm and four steps per beat the second step starts at frame 6,000.
+            const int SampleRate = 48_000;
+            DspVibeDefinition vibe = new("Beat", drums, ranges, renderSeconds: frames / (float)SampleRate, sampleRate: SampleRate, candidateCount: 1);
             bool generated = DspVibeGenerator.TryGenerate(vibe, DspVibeAmount.Roll, 81UL, 1, out DspVibeBatchResult batch, out string error);
             Assert.That(generated, Is.True, error);
             DspVibeCandidate take = batch.AcceptedCount == 1 ? batch.Accepted[0] : batch.Rejected[0];
@@ -112,7 +116,7 @@ namespace WallstopStudios.DxAudio.Tests
             Assert.That(graph.TryFindNode("kick", out int kick), Is.True);
             Assert.That(graph.TryGetSource(kick, out DspSource source), Is.True);
             Assert.That(source.TrySetParameter("decay", take.KnobValues[0].Value), Is.True);
-            bool rendered = DspLoopRenderer.TryRenderLoop(graph, vibe.SampleRate, 1, take.Seed, 4_800, out float[] pcm, out string renderError, warmupLoops: 0);
+            bool rendered = DspLoopRenderer.TryRenderLoop(graph, vibe.SampleRate, 1, take.Seed, frames, out float[] pcm, out string renderError, warmupLoops: 0);
             Assert.That(rendered, Is.True, renderError);
             AudioLevelSummary first = AudioMeasure.MeasureLevel(pcm);
             Assert.That(0f < first.Peak, Is.EqualTo(hit));
