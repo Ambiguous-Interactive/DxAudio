@@ -127,6 +127,36 @@ class CoverageTests(TestCase):
         self.assertFalse(is_support_operation({"name": "Validate publication manifest", "run": "python3 validate.py"}))
         self.assertFalse(is_support_operation({"name": "Build and test Core", "run": "dotnet test"}))
 
+    def test_manual_build_output_and_sample_checks_need_live_commands(self) -> None:
+        policy = json.loads(coverage.COVERAGE.read_text(encoding="utf-8"))
+        enforced = {
+            (kind, check): policy["gates"][row["gate"]]
+            for row in policy["mappings"]
+            if row["status"] == "enforced"
+            for kind, checks in row["checks"].items()
+            for check in checks
+        }
+        cases = (
+            ("workflow:deploy-pages/build", "5 Build with MkDocs", "docs/site~/build.mjs"),
+            ("workflow:deploy-pages/build", "6 Validate build output", "test -s index.html"),
+            ("workflow:validate-docs/build-mkdocs-test", "4 Build MkDocs site", "docs/site~/build.mjs"),
+            ("workflow:validate-docs/build-mkdocs-test", "5 Verify build output", "test -s index.html"),
+            ("contract", "extract-doc-samples", "compile_docs_snippets.py"),
+            ("command", "lint:doc-samples", "unity_validation.py concurrent"),
+        )
+        for kind, check, command in cases:
+            with self.subTest(check=check):
+                gate = enforced.get((kind, check))
+                if gate is None:
+                    self.fail(f"missing manual check {check}")
+                self.assertIn(command, gate["run"])
+                target = self.root / gate["path"]
+                source = (coverage.ROOT / gate["path"]).read_text(encoding="utf-8")
+                target.write_text(source, encoding="utf-8")
+                self.assertTrue(workflow_command_exists(self.root, gate))
+                target.write_text(source.replace(gate["run"], "echo skipped"), encoding="utf-8")
+                self.assertFalse(workflow_command_exists(self.root, gate))
+
     def test_text_policy_rejects_crlf_bom_and_case_redundancy(self) -> None:
         root = Path(__file__).resolve().parents[2]
         policy = run_path(str(root / ".github/scripts/check_text_files.py"))

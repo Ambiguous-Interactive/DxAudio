@@ -21,7 +21,12 @@
       "path": ".github/workflows/ci.yml",
       "job": "core-tests",
       "run": "python3 .net-tests/run_checks.py --clean",
-      "files": [".net-tests/UnityHelpers.ruleset", ".net-tests/Compatibility/DxAudio.Core.Compatibility.csproj"]
+      "files": [
+        ".net-tests/UnityHelpers.ruleset",
+        ".net-tests/Compatibility/DxAudio.Core.Compatibility.csproj",
+        ".net-tests/DxAudio.Tests.csproj",
+        ".github/scripts/compile_docs_snippets.py"
+      ]
     },
     "package": {
       "path": ".github/workflows/ci.yml",
@@ -33,7 +38,7 @@
       "path": ".github/workflows/unity-tests.yml",
       "job": "unity-tests",
       "run": "uv run --no-project scripts/unity/unity_validation.py concurrent --dxmessaging-version \"3.3.0\" --with-unity-helpers --webgl-build",
-      "files": [".net-tests/UnityValidation/test_runner.py", "scripts/unity/unity_validation.py"]
+      "files": [".net-tests/UnityValidation/test_runner.py", "scripts/unity/unity_validation.py", "scripts/unity/prepare-package.py"]
     },
     "unity-controls": {
       "path": ".github/workflows/ci.yml",
@@ -260,6 +265,24 @@
       "job": "build-package-safety",
       "run": "test \"$CORE_RESULT\" = success && test \"$PACKAGE_RESULT\" = success",
       "files": []
+    },
+    "manual-build": {
+      "path": ".github/workflows/pages.yml",
+      "job": "build",
+      "run": "node docs/site~/build.mjs",
+      "files": ["docs/site~/build.mjs", "docs/site~/mkdocs.yml", "docs/site~/pyproject.toml", "docs/site~/uv.lock"]
+    },
+    "manual-output": {
+      "path": ".github/workflows/pages.yml",
+      "job": "build",
+      "run": "test -s index.html",
+      "files": ["docs/site~/index.md", "Documentation~/quickstart.md", "docs/images/brand/dxaudio-social-preview.png"]
+    },
+    "manual-examples": {
+      "path": ".github/workflows/unity-tests.yml",
+      "job": "static-validation",
+      "run": "python3 .github/scripts/compile_docs_snippets.py --target unity --with-integration --output \"$RUNNER_TEMP/examples\"",
+      "files": [".github/scripts/compile_docs_snippets.py"]
     }
   },
   "mappings": [
@@ -539,7 +562,7 @@
     },
     {
       "status": "inapplicable",
-      "reason": "Tests unity-helpers' own random generator, stream, arithmetic sampler, and TestU01 fixtures. DxAudio has no shipped PRNG implementation.",
+      "reason": "The upstream fixtures require the Unity Helpers stream, arithmetic sampler and TestU01 runner. DxAudio ships its own SfxXoshiro256StarStar stream and tests its draw sequence separately.",
       "checks": {
         "contract": ["bounded-sampling-parser", "random-periods", "evaluate-testu01", "random-quality-stream", "random-quality-outcomes"],
         "command": ["typecheck:random-quality"]
@@ -554,10 +577,17 @@
     },
     {
       "status": "inapplicable",
-      "reason": "Requires GitHub Pages or wiki publishing assets. DxAudio documentation is distributed from the repository and package.",
+      "reason": "These checks require the upstream assets/css/theme.css banner selectors and sortable-table hooks. DxAudio uses the Material theme and its own style sheet.",
       "checks": {
         "lint": ["github-pages-css"],
-        "contract": ["validate-github-pages-css", "github-pages-sortable", "wiki-generation"]
+        "contract": ["validate-github-pages-css", "github-pages-sortable"]
+      }
+    },
+    {
+      "status": "inapplicable",
+      "reason": "The upstream wiki generator requires a wiki tree and templates. DxAudio publishes its manual to GitHub Pages.",
+      "checks": {
+        "contract": ["wiki-generation"]
       }
     },
     {
@@ -640,10 +670,27 @@
       }
     },
     {
-      "status": "inapplicable",
-      "reason": "Requires the generated wiki or Pages artifact and the corresponding deployment workflow.",
+      "status": "enforced",
+      "gate": "manual-build",
+      "evidence": "For changes to manual inputs, Pages runs the locked MkDocs build in strict mode on pull requests and pushes to main.",
       "checks": {
-        "workflow:deploy-pages/build": ["5 Build with MkDocs", "6 Validate build output"],
+        "workflow:deploy-pages/build": ["5 Build with MkDocs"],
+        "workflow:validate-docs/build-mkdocs-test": ["4 Build MkDocs site"]
+      }
+    },
+    {
+      "status": "enforced",
+      "gate": "manual-output",
+      "evidence": "The Pages job requires a nonempty index.html in the built site before it can upload the manual. It also checks the quickstart, search index and preview image.",
+      "checks": {
+        "workflow:deploy-pages/build": ["6 Validate build output"],
+        "workflow:validate-docs/build-mkdocs-test": ["5 Verify build output"]
+      }
+    },
+    {
+      "status": "inapplicable",
+      "reason": "These jobs build and sync the upstream wiki, including its sidebar, footer and generated links. DxAudio publishes a single MkDocs manual.",
+      "checks": {
         "workflow:deploy-wiki/check-wiki": ["1 check"],
         "workflow:deploy-wiki/sync-wiki": [
           "3 Require wiki publisher credentials",
@@ -654,7 +701,6 @@
           "12 Summary"
         ],
         "workflow:deploy-wiki/notify-failure": ["1 Create failure summary"],
-        "workflow:validate-docs/build-mkdocs-test": ["4 Build MkDocs site", "5 Verify build output"],
         "workflow:validate-wiki-links/validate": [
           "3 Generate wiki page names and validate structure",
           "4 Validate internal documentation links",
@@ -1257,10 +1303,18 @@
       }
     },
     {
-      "status": "inapplicable",
-      "reason": "Requires opt-in documentation extraction markers identifying separately compiled snippets. DxAudio has no such marker-based fixture corpus; generic sample extraction is enforced independently.",
+      "status": "enforced",
+      "gate": "manual-examples",
+      "evidence": "The hosted documentation job extracts C# examples from the README and manual with explicit snippet contexts. Missing or invalid contexts fail extraction.",
       "checks": {
-        "contract": ["extract-doc-samples", "markdown-fence-repair"]
+        "contract": ["extract-doc-samples"]
+      }
+    },
+    {
+      "status": "inapplicable",
+      "reason": "The upstream repair utility infers missing fence languages. DxAudio rejects unlabeled code fences and has no automatic language repair command.",
+      "checks": {
+        "contract": ["markdown-fence-repair"]
       }
     },
     {
@@ -1643,10 +1697,25 @@
       }
     },
     {
-      "status": "inapplicable",
-      "reason": "Requires the generated _upm changelog mirror or source-marked documentation snippet publishing projects. DxAudio uses a tracked CHANGELOG and Markdown code examples.",
+      "status": "enforced",
+      "gate": "unity",
+      "evidence": "The Unity jobs compile the manual examples with and without optional integrations. The required Core job compiles the Core snippets through DxAudio.Tests.csproj.",
       "checks": {
-        "command": ["check:upm-changelog", "lint:doc-samples", "lint:doc-samples:reuse-checks"]
+        "command": ["lint:doc-samples"]
+      }
+    },
+    {
+      "status": "inapplicable",
+      "reason": "The upstream reuse variant builds DocSamplesCheck against previously built project references. DxAudio compiles examples inside fresh Core and Unity builds and has no prebuilt DocSamplesCheck project.",
+      "checks": {
+        "command": ["lint:doc-samples:reuse-checks"]
+      }
+    },
+    {
+      "status": "inapplicable",
+      "reason": "The upstream command checks a generated _upm changelog mirror. DxAudio publishes the tracked CHANGELOG.md.",
+      "checks": {
+        "command": ["check:upm-changelog"]
       }
     },
     {
