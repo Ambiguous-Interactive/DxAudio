@@ -17,6 +17,7 @@ namespace WallstopStudios.DxAudio
     /// </remarks>
     [DisallowMultipleComponent]
     [RequireComponent(typeof(AudioSource))]
+    [Icon("Packages/com.wallstop-studios.dxaudio/Editor/Icons/DxAudio.png")]
     [AddComponentMenu("Wallstop Studios/DxAudio/DSP Live Voice")]
     public sealed class DspLiveVoice : MonoBehaviour
     {

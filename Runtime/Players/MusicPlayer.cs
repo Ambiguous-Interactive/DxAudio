@@ -20,6 +20,7 @@ namespace WallstopStudios.DxAudio
     /// components on each voice, switched off while open, so no mixer setup is needed.
     /// </remarks>
     [DisallowMultipleComponent]
+    [Icon("Packages/com.wallstop-studios.dxaudio/Editor/Icons/DxAudio.png")]
     [AddComponentMenu("Wallstop Studios/DxAudio/Music Player")]
     public sealed class MusicPlayer : MonoBehaviour
     {
