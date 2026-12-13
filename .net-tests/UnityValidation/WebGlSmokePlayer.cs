@@ -6,6 +6,7 @@ namespace WallstopStudios.DxAudio.Validation
     using System.Globalization;
     using UnityEngine;
 #if UNITY_WEBGL && !UNITY_EDITOR
+    using UnityEngine.SceneManagement;
     using WallstopStudios.DxAudio.Samples;
     using WallstopStudios.DxAudio.WebGL;
 #endif
@@ -120,6 +121,25 @@ namespace WallstopStudios.DxAudio.Validation
 
         private IEnumerator Start()
         {
+#if UNITY_WEBGL && !UNITY_EDITOR
+            // The two local comparisons share a camera, scene and player build.
+            string url = Application.absoluteURL;
+            bool empty = url.EndsWith("?review=empty", StringComparison.Ordinal);
+            if (empty || url.EndsWith("?review=drums", StringComparison.Ordinal))
+            {
+                SceneManager.sceneLoaded += OnSampleLoaded;
+                SceneManager.LoadScene(1);
+                yield break;
+
+                void OnSampleLoaded(Scene scene, LoadSceneMode mode)
+                {
+                    SceneManager.sceneLoaded -= OnSampleLoaded;
+                    SynthesisDemo demo = GameObject.Find("Drum Groove").GetComponent<SynthesisDemo>();
+                    demo.enabled = !empty;
+                    Debug.Log($"Review scene {scene.name} with demo enabled={demo.enabled}");
+                }
+            }
+#endif
             SfxPlayer player = GetComponent<SfxPlayer>();
             if (player == null)
             {
