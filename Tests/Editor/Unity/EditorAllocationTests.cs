@@ -18,6 +18,7 @@ namespace WallstopStudios.DxAudio.Tests.Editor
         [TestCase(8, 1f)]
         [TestCase(2, 0.5f)]
         [TestCase(8, 0.5f)]
+        [Category(AllocationTests.BaseCategory)]
         public void AListenerPeakTapDoesNotAllocate(int channels, float gain)
         {
             /*

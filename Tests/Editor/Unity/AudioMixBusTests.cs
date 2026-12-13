@@ -429,6 +429,7 @@ namespace WallstopStudios.DxAudio.Tests.Editor
         [TestCase(8, false)]
         [TestCase(2, true)]
         [TestCase(8, true)]
+        [Category(AllocationTests.IntegrationCategory)]
         public void AListenerPeakTapUsesLessThanOnePercentOfABlockDeadline(int channels, bool rampAuditionGain)
         {
             const int Frames = 512;

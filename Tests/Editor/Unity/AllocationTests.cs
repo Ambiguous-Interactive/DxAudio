@@ -13,6 +13,9 @@ namespace WallstopStudios.DxAudio.Tests.Editor
         internal const int MeasuredCalls = 100_000;
         internal const int WarmupCalls = 1_024;
 
+        internal const string BaseCategory = "DxAudioAllocationBase";
+        internal const string IntegrationCategory = "DxAudioAllocationIntegration";
+
         internal static SfxPlayer SfxPlayer(MadeObjects made, SfxLibrary library)
         {
             made.Track(library);
@@ -115,6 +118,7 @@ namespace WallstopStudios.DxAudio.Tests.Editor
         [TestCase("Phaser")]
         [TestCase("Reverb")]
         [TestCase("Stereo Width")]
+        [Category(BaseCategory)]
         public void PlayingACueWithAChainDoesNotAllocate(string stage)
         {
             using MadeObjects made = new();
@@ -218,6 +222,7 @@ namespace WallstopStudios.DxAudio.Tests.Editor
         [TestCase("Phaser", TestName = "Playing a cue with phaser in a graph does not allocate")]
         [TestCase("Reverb", TestName = "Playing a cue with reverb in a graph does not allocate")]
         [TestCase("Stereo Width", TestName = "Playing a cue with stereo width in a graph does not allocate")]
+        [Category(IntegrationCategory)]
         public void PlayingACueWithAGraphDoesNotAllocate(string stage)
         {
             using MadeObjects made = new();

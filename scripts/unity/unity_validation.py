@@ -830,6 +830,43 @@ def check_integration_results(root: ET.Element, integration: str, enabled: bool)
             raise ValidationFailure(f"{error} The suite must account for its passing test cases.")
 
 
+# The paired EditMode projects share four expensive, integration-independent methods.
+# Exclude only the other project's category. Every untagged case still runs in both.
+PAIRED_PROBES = {
+    "no-integration": (
+        "!DxAudioAllocationIntegration",
+        {"PlayingACueWithAChainDoesNotAllocate": 8, "AListenerPeakTapDoesNotAllocate": 4},
+    ),
+    "integration": (
+        "!DxAudioAllocationBase",
+        {
+            "PlayingACueWithAGraphDoesNotAllocate": 6,
+            "AListenerPeakTapUsesLessThanOnePercentOfABlockDeadline": 4,
+        },
+    ),
+}
+
+
+def check_paired_probes(root: ET.Element, label: str) -> None:
+    """Require distinct passing cases for the assigned methods and none from the other group."""
+    for owner, (_, counts) in PAIRED_PROBES.items():
+        for method, count in counts.items():
+            expected = count if owner == label else 0
+            cases = root.findall(f".//test-case[@methodname='{method}']")
+            passed = {
+                case.get("fullname")
+                for case in cases
+                if case.get("result") == "Passed" and case.get("fullname")
+            }
+            if len(cases) != expected or len(passed) != expected:
+                raise ValidationFailure(
+                    f"{label} needs {expected} distinct passing {method} cases. "
+                    f"Found {len(passed)} passed among {len(cases)} results."
+                )
+    total = sum(PAIRED_PROBES[label][1].values())
+    print(f"{label} passed {total} assigned allocation and mix bus cases.", flush=True)
+
+
 def _validate_results(
     results_path: Path,
     dxmessaging_version: str,
@@ -837,9 +874,12 @@ def _validate_results(
     docs_path: Path,
     project_path: Path,
     run_label: str,
+    paired_label: str,
 ) -> None:
     root = parse_nunit_result(results_path)
     passed = assert_passing_nunit_result(root)
+    if paired_label:
+        check_paired_probes(root, paired_label)
     scope = "WallstopStudios.DxAudio.Tests.Editor.AnalyzerActivation."
     for test in (
         "AllExpectedAssembliesUseThePinnedAnalyzers",
@@ -1575,6 +1615,7 @@ def run(options: argparse.Namespace) -> int:
         # After `activate`, the editor uses the license that is already active on this runner.
         *([] if options.activated else credential_args()),
     ]
+    paired_label = ""
     if import_smoke or player_smoke:
         unity_args.extend(smoke_args)
         editor_timeout = smoke_timeout
@@ -1590,6 +1631,11 @@ def run(options: argparse.Namespace) -> int:
         unity_args.extend(
             ["-runTests", "-testPlatform", "EditMode", "-testResults", str(results_path)]
         )
+        if os.environ.get("DXAUDIO_CONCURRENT_WORKER") == "1":
+            paired_label = options.label
+            if paired_label not in PAIRED_PROBES:
+                raise ValidationFailure(f"Unknown concurrent EditMode project {paired_label}.")
+            unity_args.extend(["-testCategory", PAIRED_PROBES[paired_label][0]])
         editor_timeout = float(options.editor_timeout_seconds)
 
     command = editor_command(Path(options.unity_editor_path), unity_args)
@@ -1701,6 +1747,7 @@ def run(options: argparse.Namespace) -> int:
             assets_path / "DocSnippets",
             project_path,
             run_label,
+            paired_label,
         )
     except ValidationFailure as error:
         raise ValidationFailure(safe_report(str(error))) from error

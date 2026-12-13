@@ -44,6 +44,7 @@ if os.environ.get("FAKE_CALLS"):
     name = Path(value("-projectPath")).name if "-projectPath" in args else ""
     credentials = any(os.environ.get(key) for key in ("UNITY_SERIAL", "UNITY_EMAIL", "UNITY_PASSWORD"))
     record = {"project": name, "serial": "-serial" in args, "credentials": credentials, "pid": os.getpid()}
+    record["category"] = value("-testCategory") if "-testCategory" in args else ""
     stem = f"{time.time_ns():020d}-{os.getpid()}"
     (calls / f"{stem}.tmp").write_text(json.dumps(record), encoding="utf-8")
     os.replace(calls / f"{stem}.tmp", calls / f"{stem}.json")
@@ -131,6 +132,10 @@ if control == "timeout":
         stream.write("Started descendant\n")
     time.sleep(20)
     raise SystemExit(0)
+if "-testCategory" in args and (
+    os.environ.get("DXAUDIO_CONCURRENT_WORKER") != "1" or "-testPlatform" not in args or value("-testPlatform") != "EditMode"
+):
+    raise SystemExit("Only paired EditMode projects can share cases.")
 if "-runTests" in args and "-testPlatform" in args and value("-testPlatform") == "StandaloneWindows64":
     # The IL2CPP allocation lane: the test framework builds the player, and the build modifier's cleanup exits.
     settings = json.loads(Path(value("-testSettingsFile")).read_text(encoding="utf-8"))
@@ -165,6 +170,18 @@ if "-runTests" in args:
         (assemblies / "WallstopStudios.DxAudio.Documentation.Validation.dll").touch()
     failed = 1 if control == "contradictory-result" else 0
     passed = 4 if os.environ.get("DXMESSAGING_VERSION") else 3
+    probes = []
+    if "-testCategory" in args:
+        methods = {
+            "!DxAudioAllocationIntegration": [("PlayingACueWithAChainDoesNotAllocate", 8), ("AListenerPeakTapDoesNotAllocate", 4)],
+            "!DxAudioAllocationBase": [("PlayingACueWithAGraphDoesNotAllocate", 6), ("AListenerPeakTapUsesLessThanOnePercentOfABlockDeadline", 4)],
+        }
+        for method, count in methods[value("-testCategory")]:
+            for index in range(count):
+                probes.append(f'<test-case fullname="Tests.{method}({index})" methodname="{method}" result="Passed" duration="0.500"/>')
+        if control == "lost-probe" and os.environ.get("DXMESSAGING_VERSION"):
+            probes.pop()
+        passed += len(probes)
     if control == "render-timing":
         passed += 3
     fixture_time = "120.100" if control == "slow-fixture" else "4.100"
@@ -193,6 +210,7 @@ if "-runTests" in args:
         f'<test-case fullname="{scope}EditorOnlyAssembliesContainNoConcreteMonoBehaviours" result="Passed" duration="1.150"/>'
     )
     parts.append("</test-suite>")
+    parts.extend(probes)
     if os.environ.get("DXMESSAGING_VERSION") and control != "missing-integration":
         suite_count = 2 if control == "mismatched-integration-count" else 1
         case = '<test-case fullname="IntegrationCase" result="Passed" duration="0.200"/>'
@@ -713,6 +731,15 @@ class UnityRunnerTests(unittest.TestCase):
         self.assertIn("Activated the Unity license.", log)
         self.assertIn("::group::no-integration run output", log)
         self.assertIn("::group::integration run output", log)
+        self.assertIn("no-integration passed 12 assigned allocation and mix bus cases.", log)
+        self.assertIn("integration passed 10 assigned allocation and mix bus cases.", log)
+        self.assertEqual(
+            {
+                f"dxaudio-unity-{VERSION}-no-integration": "!DxAudioAllocationIntegration",
+                f"dxaudio-unity-{VERSION}-integration": "!DxAudioAllocationBase",
+            },
+            {call["project"]: call["category"] for call in calls if call["project"]},
+        )
         self.assertIn("Unity compiled the documentation examples.", log)
         headings = [line for line in summary.read_text(encoding="utf-8").splitlines() if line.startswith("### ")]
         self.assertCountEqual(
@@ -745,6 +772,12 @@ class UnityRunnerTests(unittest.TestCase):
         self.assertNotIn("::error::The integration", log)
         self.assertIn("webgl=failure", outputs.read_text(encoding="utf-8").splitlines())
         self.assertIn("integration=success", outputs.read_text(encoding="utf-8").splitlines())
+
+    def test_concurrent_rejects_a_missing_allocation_case_even_when_nunit_passes(self):
+        status, log, _, _ = self.run_concurrent(control="lost-probe")
+        self.assertEqual(1, status, log)
+        self.assertIn("AListenerPeakTapUsesLessThanOnePercentOfABlockDeadline", log)
+        self.assertIn("::error::The integration EditMode run failed", log)
 
     def test_concurrent_reports_one_log_tail_on_editor_exit_two(self):
         summary = self.root / "summary"

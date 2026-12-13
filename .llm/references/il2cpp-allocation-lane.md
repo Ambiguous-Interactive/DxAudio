@@ -21,6 +21,17 @@ The Android ARMv7 IL2CPP build is described in [android-player-lane](./android-p
   editor-only test/unbranched `#if UNITY_EDITOR` block. `.net-tests/UnityValidation/test_runner.py` checks all three.
   Put an editor-only case in `EditorAllocationTests`.
 
+## Paired EditMode runs
+
+Only the concurrent EditMode command splits 22 integration-independent cases across its two projects.
+The base project runs the eight chain and four listener allocation cases. The integration project runs the six graph
+and four listener deadline cases. Both run the remaining tests. Each pooled play case keeps its 100,000 measured calls.
+Each listener allocation case checks 4,096 audio blocks.
+Single EditMode runs and the IL2CPP player keep their full suites.
+
+If you add cases to these methods, update the expected counts in `PAIRED_PROBES` in `scripts/unity/unity_validation.py`.
+Each project checks its NUnit report for distinct passing cases and rejects cases assigned to the other project.
+
 ## Cost and schedule
 
 Measured on the 6000.5.2f1 licensed job. The project is new for each run, so each build is cold.
