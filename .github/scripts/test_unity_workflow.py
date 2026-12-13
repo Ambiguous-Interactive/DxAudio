@@ -112,6 +112,14 @@ class UnityWorkflowTests(unittest.TestCase):
                 self.assertGreater(budget, minutes, name)
             self.assertEqual("Require confirmed Unity cleanup", job["steps"][-1]["name"], name)
 
+    def test_classifier_can_reuse_a_verified_merge_with_read_only_access(self):
+        classifier = self.workflow["jobs"]["change-classifier"]
+        inputs = next(step["with"] for step in classifier["steps"] if step.get("id") == "classify")
+        self.assertEqual("true", inputs.get("incremental-validation"))
+        self.assertEqual("${{ github.token }}", inputs.get("github-token"))
+        permissions = classifier.get("permissions", self.workflow["permissions"])
+        self.assertEqual({"actions": "read", "contents": "read", "pull-requests": "read"}, permissions)
+
     def test_required_status_uses_real_job_outcomes(self):
         job = self.workflow["jobs"]["unity-ci-success"]
         self.assertEqual("Unity CI Success", job["name"])
@@ -267,6 +275,16 @@ class OtherLaneTests(unittest.TestCase):
         # The command stops the editor and prints its build errors before the step limit ends the job.
         needed = unity_validation.ANDROID_BUILD.seconds + 2 * unity_validation.STOP_SECONDS + 60
         self.assertGreaterEqual(int(step["timeout-minutes"]) * 60, needed)
+
+    def test_the_drive_uploads_only_the_report_even_on_failure(self):
+        steps = self.jobs["webgl-drive"]["steps"]
+        upload = next(step for step in steps if step["name"] == "Upload the drive report")
+        report = "${{ runner.temp }}/webgl-drive/webgl-drive-report.json"
+        self.assertEqual(report, upload["with"]["path"])
+        self.assertEqual("warn", upload["with"]["if-no-files-found"])
+        self.assertEqual({"always()", "steps.drive.outcome != ''", "steps.drive.outcome != 'skipped'"}, terms(upload["if"]))
+        tail = next(step for step in steps if step["name"] == "Report the drive log tail")
+        self.assertIn(report, tail["run"])
 
     def test_the_webgl_lane_drives_the_build_of_the_licensed_job(self):
         steps = self.jobs["unity-tests"]["steps"]
