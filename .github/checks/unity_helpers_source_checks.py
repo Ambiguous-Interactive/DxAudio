@@ -156,20 +156,29 @@ def fetch_retried(upstream: Path, arguments: tuple[str, ...], objects: str = "")
         sleep(pause)
 
 
+def _launch(command: Sequence[str], **options: Any) -> subprocess.Popen[Any]:
+    """Either register a new process group or stop it if the supervisor cancelled during launch."""
+    if _ACTIVE_PROCESSES.cancelled:
+        raise InterruptedError("Upstream checks cancelled before launch")
+    process = subprocess.Popen(
+        command,
+        creationflags=subprocess.CREATE_NEW_PROCESS_GROUP if sys.platform == "win32" else 0,
+        start_new_session=sys.platform != "win32",
+        **options,
+    )
+    if not _ACTIVE_PROCESSES.register(process):
+        try:
+            stop(process, grace=0.0)
+        finally:
+            close_pipes(process)
+        raise InterruptedError("Upstream checks cancelled during launch")
+    return process
+
+
 def fetch_once(command: list[str], objects: str) -> str | None:
     """Run one fetch attempt, and return why it failed, or None when it worked."""
-    # A session of its own lets `stop` reach git's transport helper too.
-    creationflags = subprocess.CREATE_NEW_PROCESS_GROUP if sys.platform == "win32" else 0
     with stop_active_on_sigterm():
-        process = subprocess.Popen(
-            command,
-            stdin=subprocess.PIPE,
-            text=True,
-            env=environment(),
-            creationflags=creationflags,
-            start_new_session=sys.platform != "win32",
-        )
-        _ACTIVE_PROCESSES.register(process)
+        process = _launch(command, stdin=subprocess.PIPE, text=True, env=environment())
         stopped = False
         try:
             process.communicate(objects, timeout=FETCH_SECONDS)
@@ -206,11 +215,10 @@ def run_timed(
     """Run a command with closed stdin in its own process group, stopping the whole tree on timeout (#257)."""
     if not math.isfinite(timeout) or timeout <= 0.0:
         raise ValueError(f"timeout must be positive and finite, got {timeout!r}")
-    creationflags = subprocess.CREATE_NEW_PROCESS_GROUP if sys.platform == "win32" else 0
     stdout_pipe = subprocess.PIPE if capture_output else None
     stderr_pipe = subprocess.PIPE if capture_output else None
     with stop_active_on_sigterm():
-        process = subprocess.Popen(
+        process = _launch(
             list(command),
             cwd=str(cwd) if cwd is not None else None,
             env=dict(env) if env is not None else None,
@@ -220,10 +228,7 @@ def run_timed(
             text=text,
             encoding="utf-8" if text else None,
             errors="replace" if text else None,
-            creationflags=creationflags,
-            start_new_session=sys.platform != "win32",
         )
-        _ACTIVE_PROCESSES.register(process)
         try:
             stdout, stderr = process.communicate(timeout=timeout)
         except subprocess.TimeoutExpired as error:

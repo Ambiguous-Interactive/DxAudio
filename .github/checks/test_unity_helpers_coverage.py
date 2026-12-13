@@ -728,6 +728,33 @@ class GateUpstreamParityTests(TestCase):
 class TimedProcessTreeTests(TestCase):
     """Timed subprocesses in unity_helpers_source_checks stop their whole process tree (#257)."""
 
+    def test_cancellation_before_or_during_launch_never_waits_on_an_untracked_command(self) -> None:
+        commands = (
+            lambda: source_checks.fetch_once(["git"], ""),
+            lambda: source_checks.run_timed(["check"], timeout=1, capture_output=True),
+        )
+        for command in commands:
+            for before in (True, False):
+                with self.subTest(command=command, before=before), ExitStack() as stack:
+                    stack.enter_context(mock.patch.object(source_checks, "environment", return_value={}))
+                    registry = stack.enter_context(mock.patch.object(source_checks, "_ACTIVE_PROCESSES"))
+                    launch = stack.enter_context(mock.patch.object(subprocess, "Popen"))
+                    stop = stack.enter_context(mock.patch.object(source_checks, "stop"))
+                    close = stack.enter_context(mock.patch.object(source_checks, "close_pipes"))
+                    registry.cancelled = before
+                    registry.register.return_value = False
+                    child = launch.return_value
+                    child.communicate.return_value = (None, None)
+                    with self.assertRaises(InterruptedError):
+                        command()
+                    child.communicate.assert_not_called()
+                    if before:
+                        launch.assert_not_called()
+                    else:
+                        registry.register.assert_called_once_with(child)
+                        stop.assert_called_once_with(child, grace=0.0)
+                        close.assert_called_once_with(child)
+
     def _assert_terminated(self, pid: int) -> None:
         from process_tree import wait_for_process_exit
 
