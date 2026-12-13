@@ -15,6 +15,7 @@ import sys
 import tempfile
 import threading
 import unittest
+from functools import partial
 from pathlib import Path
 from typing import TYPE_CHECKING
 from unittest.mock import patch
@@ -654,7 +655,11 @@ class FakeBrowserDriveTests(unittest.TestCase):
         def redact(text: str) -> str:
             return text.replace("shaped", "[masked]")
 
-        message = _expect_drive_failure(lambda: self._run("late-no-played", 1.0, redact))
+        with patch("builtins.print") as log:
+            message = _expect_drive_failure(lambda: self._run("late-no-played", 1.0, redact))
+        output = str(log.call_args_list)
+        assert "done marker" not in output, output
+        assert "did not confirm both cues" not in output, output
         assert "done marker" in message, message
         assert "did not confirm both cues" in message, message
         assert "shaped" not in message, message
@@ -662,6 +667,20 @@ class FakeBrowserDriveTests(unittest.TestCase):
         report_path = self.root / "report" / "webgl-drive-report.json"
         report = json.loads(report_path.read_text(encoding="utf-8"))
         assert report["played"] == {"dry": True, "shaped": False}
+
+    def test_live_summary_and_error_use_both_timing_sources(self) -> None:
+        for mode in ("bridge-max", "shim-max", "missing-lead"):
+            with self.subTest(mode=mode), patch("builtins.print") as log:
+                message = _expect_drive_failure(partial(self._run, mode, 30.0))
+                output = str(log.call_args_list)
+                assert "2 underrun(s)" in output, output
+                assert "recorded 2 underrun(s)" in message, message
+                if mode == "missing-lead":
+                    assert "max lead unavailable" in output, output
+                    assert "omitted a finite lead" in message, message
+                else:
+                    assert "max lead 165.0 ms" in output, output
+                    assert "lead (165.0 ms) is outside" in message, message
 
     def test_a_hung_smoke_times_out_but_keeps_its_report(self) -> None:
         message = _expect_drive_failure(lambda: self._run("no-done", 3.0))
@@ -748,7 +767,17 @@ REPORTS = {
 }
 # The final read can see a report that was not ready on any done poll.
 report = REPORTS["no-played"] if control == "late-no-played" else REPORTS.get(control, REPORTS["ok"])
-if control == "ok":
+if control in ("bridge-max", "shim-max", "missing-lead"):
+    shim_max = control == "shim-max"
+    report["live"] = {
+        "ok": True, "option": "B", "started": 240, "peakRms": 0.53,
+        "underruns": 2 if shim_max else 0, "reportedUnderruns": 0 if shim_max else 2,
+        "maxLeadMs": 165 if shim_max else 110, "reportedLeadMs": 110 if shim_max else 165,
+        "preChangeRms": 0.14, "postChangeRms": 0.53, "paramLatencyMs": 18, "p95CpuMs": 0.4,
+    }
+    if control == "missing-lead":
+        del report["live"]["reportedLeadMs"]
+if control in ("ok", "bridge-max", "shim-max", "missing-lead"):
     pcm = base64.b64encode(struct.pack("<f", 0.25) * 96_000).decode("ascii")
     report["drums"] = {
         key: {"starts": 1, "channels": 1, "rate": 48000, "pcm": pcm}

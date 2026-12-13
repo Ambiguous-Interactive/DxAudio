@@ -304,6 +304,16 @@ def _surface_inventory(report: Mapping[str, object]) -> int:
     )
 
 
+def _live_timing(live: Mapping[str, object]) -> tuple[int, float | None]:
+    """Use the higher observation from the browser and bridge in both reports."""
+    underruns = max(_coerce_int(live.get("underruns")), _coerce_int(live.get("reportedUnderruns")))
+    shim = _optional_finite_float(live.get("maxLeadMs"))
+    bridge = _optional_finite_float(live.get("reportedLeadMs"))
+    if shim is None or bridge is None or shim < 0.0 or bridge < 0.0:
+        return underruns, None
+    return underruns, max(shim, bridge)
+
+
 def evaluate_live_report(live: Mapping[str, object]) -> list[Finding]:
     """Judge the W1 live-control metrics against the gap, lead, latency, and CPU budgets."""
     findings: list[Finding] = []
@@ -326,7 +336,7 @@ def evaluate_live_report(live: Mapping[str, object]) -> list[Finding]:
                 f"(peak RMS {peak_rms if peak_rms is not None else -1.0:.4f} under {SILENT_RMS})"
             )
         )
-    underruns = max(_coerce_int(live.get("underruns")), _coerce_int(live.get("reportedUnderruns")))
+    underruns, max_lead_ms = _live_timing(live)
     if underruns > 0:
         findings.append(_fail(f"the WebGL live stream recorded {underruns} underrun(s)"))
     gaps = _coerce_int(live.get("gaps"))
@@ -339,20 +349,15 @@ def evaluate_live_report(live: Mapping[str, object]) -> list[Finding]:
                 f"(max gap {max_gap_ms:.2f} ms)"
             )
         )
-    shim_lead_ms = _optional_finite_float(live.get("maxLeadMs"))
-    reported_lead_ms = _optional_finite_float(live.get("reportedLeadMs"))
-    if shim_lead_ms is None or reported_lead_ms is None or reported_lead_ms < 0.0:
+    if max_lead_ms is None:
         findings.append(_fail("the WebGL live stream omitted a finite lead measurement"))
-        max_lead_ms = -1.0
-    else:
-        max_lead_ms = max(shim_lead_ms, reported_lead_ms)
-        if max_lead_ms <= 0.0 or max_lead_ms > LIVE_MAX_LEAD_MS:
-            findings.append(
-                _fail(
-                    f"the WebGL live stream lead ({max_lead_ms:.1f} ms) is outside "
-                    f"(0, {LIVE_MAX_LEAD_MS:.0f}] ms"
-                )
+    elif max_lead_ms <= 0.0 or max_lead_ms > LIVE_MAX_LEAD_MS:
+        findings.append(
+            _fail(
+                f"the WebGL live stream lead ({max_lead_ms:.1f} ms) is outside "
+                f"(0, {LIVE_MAX_LEAD_MS:.0f}] ms"
             )
+        )
     param_latency_ms = _optional_finite_float(live.get("paramLatencyMs"))
     pre_rms = _optional_finite_float(live.get("preChangeRms"))
     post_rms = _optional_finite_float(live.get("postChangeRms"))
@@ -386,6 +391,7 @@ def evaluate_live_report(live: Mapping[str, object]) -> list[Finding]:
         )
     if (
         not findings
+        and max_lead_ms is not None
         and param_latency_ms is not None
         and pre_rms is not None
         and post_rms is not None
@@ -1190,10 +1196,12 @@ def run_drive(options: DriveOptions) -> int:
     failures: list[str] = []
     for finding in findings:
         message = options.redact(finding.message)
-        prefix = {"fail": "", "warning": "::warning::", "note": ""}.get(finding.severity, "")
-        print(f"{prefix}{message}", flush=True)
         if finding.severity == "fail":
+            # The CLI prints the exception once with all failures.
             failures.append(message)
+        else:
+            prefix = "::warning::" if finding.severity == "warning" else ""
+            print(f"{prefix}{message}", flush=True)
     if failures:
         raise DriveFailure("\n".join(failures))
     _write_step_summary(report_path, findings, options.redact)
@@ -1206,7 +1214,7 @@ def _print_measurement(report: Mapping[str, object]) -> None:
     peak = _coerce_float(report.get("rms"))
     print(
         f"WebGL audio surface: {started} scheduled start(s), peak RMS {peak:.4f}, "
-        f"{_coerce_int(report.get('underruns'))} underrun(s).",
+        f"{_coerce_int(report.get('underruns'))} late start(s).",
         flush=True,
     )
     measurement = measure_inertness(_audio_events(report))
@@ -1231,14 +1239,16 @@ def _print_measurement(report: Mapping[str, object]) -> None:
         )
     live = _as_mapping(report.get("live"))
     if live is not None:
+        underruns, max_lead_ms = _live_timing(live)
+        lead = "unavailable" if max_lead_ms is None else f"{max_lead_ms:.1f} ms"
         print(
             f"WebGL live measurement (option {live.get('option') or '?'}): "
             f"{_coerce_int(live.get('started'))} chunk(s), "
             f"{_coerce_int(live.get('canceled'))} canceled, "
-            f"{_coerce_int(live.get('underruns'))} underrun(s), "
+            f"{underruns} underrun(s), "
             f"{_coerce_int(live.get('gaps'))} gap(s), "
             f"{_coerce_int(live.get('overlaps'))} overlap(s), "
-            f"max lead {_coerce_float(live.get('maxLeadMs')):.1f} ms, "
+            f"max lead {lead}, "
             f"param latency {_coerce_float(live.get('paramLatencyMs')):.2f} ms, "
             f"p95 CPU {_coerce_float(live.get('p95CpuMs')):.2f} ms.",
             flush=True,
