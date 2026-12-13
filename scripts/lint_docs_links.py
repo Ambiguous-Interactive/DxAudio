@@ -48,8 +48,8 @@ DOC_TYPES = ("tutorial", "how-to", "reference", "explanation")
 
 INLINE_LINK = re.compile(r"\[[^\[\]]*\]\(\s*([^()\s]+)(?:\s+\"[^\"]*\")?\s*\)")
 HEADING = re.compile(r"^(#{1,6})\s+(.*?)\s*#*\s*$")
-# An underscore in inline code or after a backslash is always literal.
-HEADING_MARKUP = re.compile(r"(?<!`)(?P<ticks>`+)(?!`)(?P<code>.+?)(?<!`)(?P=ticks)(?!`)|\\_|_+")
+# Consume escaped backslashes in pairs before deciding whether a tick or underscore is literal.
+HEADING_MARKUP = re.compile(r"(?<!`)(?P<ticks>`+)(?!`)(?P<code>.+?)(?<!`)(?P=ticks)(?!`)|\\[\\`_]|_+")
 FENCE = re.compile(r"^\s*(?:```|~~~)")
 SCENE_GUID = re.compile(r"guid: ([0-9a-fA-F]{32})")
 META_GUID = re.compile(r"^guid: ([0-9a-fA-F]{32})\s*$", re.MULTILINE)
