@@ -49,6 +49,8 @@ markdown_extensions:
 extra_css:
   - stylesheets/dxaudio.css
   - stylesheets/site.css
+extra_javascript:
+  - javascripts/search-input.js
 nav:
   - Home: index.md
   - Getting Started:
