@@ -16,7 +16,7 @@ import sys
 import tempfile
 import threading
 import xml.etree.ElementTree as ET
-from collections.abc import Iterator, Mapping, Sequence
+from collections.abc import Callable, Iterator, Mapping, Sequence
 from pathlib import Path
 from time import sleep
 from typing import Any
@@ -35,23 +35,37 @@ _ACTIVE_PROCESSES = ActiveProcessRegistry()
 
 
 @contextlib.contextmanager
-def _stop_active_on_sigterm() -> Iterator[None]:
-    """Ensure an outer gate SIGTERM stops nested session-isolated child commands (#257)."""
+def stop_active_on_sigterm(*, launching: bool = False) -> Iterator[Callable[[], None]]:
+    """Deliver a main-thread launch signal only once the command owns its cleanup (#257)."""
+    supervisor = not launching
+    pending = False
+
+    def ready() -> None:
+        nonlocal launching
+        launching = False
+        if pending:
+            raise SystemExit(128 + signal.SIGTERM)
+
     if sys.platform == "win32" or threading.current_thread() is not threading.main_thread():
-        yield
+        yield ready
         return
     previous = signal.getsignal(signal.SIGTERM)
     if previous != signal.SIG_DFL:
-        yield
+        yield ready
         return
 
     def _handle_sigterm(signum: int, _frame: Any) -> None:
-        _ACTIVE_PROCESSES.cancel(grace_seconds=0.0)
+        nonlocal pending
+        if launching:
+            pending = True
+            return
+        if supervisor:
+            _ACTIVE_PROCESSES.cancel(grace_seconds=0.0)
         raise SystemExit(128 + signum)
 
     signal.signal(signal.SIGTERM, _handle_sigterm)
     try:
-        yield
+        yield ready
     finally:
         signal.signal(signal.SIGTERM, previous)
 
@@ -156,31 +170,44 @@ def fetch_retried(upstream: Path, arguments: tuple[str, ...], objects: str = "")
         sleep(pause)
 
 
+def _abort(process: subprocess.Popen[Any]) -> None:
+    try:
+        stop(process, grace=0.0)
+    finally:
+        close_pipes(process)
+
+
+def _launch(command: Sequence[str], **options: Any) -> subprocess.Popen[Any]:
+    """Either register a new process group or stop it if the supervisor cancelled during launch."""
+    if _ACTIVE_PROCESSES.cancelled:
+        raise InterruptedError("Upstream checks cancelled before launch")
+    process = subprocess.Popen(
+        command,
+        creationflags=subprocess.CREATE_NEW_PROCESS_GROUP if sys.platform == "win32" else 0,
+        start_new_session=sys.platform != "win32",
+        **options,
+    )
+    if not _ACTIVE_PROCESSES.register(process):
+        _abort(process)
+        raise InterruptedError("Upstream checks cancelled during launch")
+    return process
+
+
 def fetch_once(command: list[str], objects: str) -> str | None:
     """Run one fetch attempt, and return why it failed, or None when it worked."""
-    # A session of its own lets `stop` reach git's transport helper too.
-    creationflags = subprocess.CREATE_NEW_PROCESS_GROUP if sys.platform == "win32" else 0
-    with _stop_active_on_sigterm():
-        process = subprocess.Popen(
-            command,
-            stdin=subprocess.PIPE,
-            text=True,
-            env=environment(),
-            creationflags=creationflags,
-            start_new_session=sys.platform != "win32",
-        )
-        _ACTIVE_PROCESSES.register(process)
-        stopped = False
+    with stop_active_on_sigterm(launching=True) as ready:
+        process = _launch(command, stdin=subprocess.PIPE, text=True, env=environment())
         try:
+            ready()
             process.communicate(objects, timeout=FETCH_SECONDS)
         except subprocess.TimeoutExpired:
             stop(process)
-            stopped = True
             return f"stopped at its {FETCH_SECONDS:g} s limit"
+        except BaseException:
+            _abort(process)
+            raise
         finally:
             _ACTIVE_PROCESSES.unregister(process)
-            if not stopped and process.poll() is None:
-                stop(process)
         return None if process.returncode == 0 else f"failed with exit code {process.returncode}"
 
 
@@ -206,11 +233,10 @@ def run_timed(
     """Run a command with closed stdin in its own process group, stopping the whole tree on timeout (#257)."""
     if not math.isfinite(timeout) or timeout <= 0.0:
         raise ValueError(f"timeout must be positive and finite, got {timeout!r}")
-    creationflags = subprocess.CREATE_NEW_PROCESS_GROUP if sys.platform == "win32" else 0
     stdout_pipe = subprocess.PIPE if capture_output else None
     stderr_pipe = subprocess.PIPE if capture_output else None
-    with _stop_active_on_sigterm():
-        process = subprocess.Popen(
+    with stop_active_on_sigterm(launching=True) as ready:
+        process = _launch(
             list(command),
             cwd=str(cwd) if cwd is not None else None,
             env=dict(env) if env is not None else None,
@@ -220,11 +246,9 @@ def run_timed(
             text=text,
             encoding="utf-8" if text else None,
             errors="replace" if text else None,
-            creationflags=creationflags,
-            start_new_session=sys.platform != "win32",
         )
-        _ACTIVE_PROCESSES.register(process)
         try:
+            ready()
             stdout, stderr = process.communicate(timeout=timeout)
         except subprocess.TimeoutExpired as error:
             stop(process, grace=grace)
@@ -239,8 +263,7 @@ def run_timed(
                     err = drain_error.stderr or err
             raise subprocess.TimeoutExpired(command, timeout, output=out, stderr=err) from None
         except BaseException:
-            stop(process, grace=0.0)
-            close_pipes(process)
+            _abort(process)
             raise
         finally:
             _ACTIVE_PROCESSES.unregister(process)
@@ -534,9 +557,12 @@ SYNTAX_DIRECTORY = Path("Generator~/WallstopStudios.UnityHelpers.SyntaxPolicy")
 SYNTAX_NAME = "WallstopStudios.UnityHelpers.SyntaxPolicy"
 
 
-def run_unsafe_checks(root: Path, upstream: Path, revision: str, destination: Path) -> None:
-    stage_paths(upstream, revision, destination, UNSAFE_PATHS)
+def stage_fixtures(root: Path, upstream: Path, revision: str, destination: Path, paths: tuple[str, ...]) -> None:
+    stage_paths(upstream, revision, destination, paths)
     shutil.copyfile(root / ".net-tests/global.json", destination / "global.json")
+
+
+def run_unsafe_checks(root: Path, destination: Path) -> None:
     environment = dict(os.environ, DOTNET_ROLL_FORWARD="Major")
     report_dir = Path(os.environ["RUNNER_TEMP"]) if os.environ.get("GITHUB_ACTIONS") == "true" else destination
     report = report_dir / "dxaudio-unsafe-code.sarif"
@@ -605,8 +631,7 @@ ANALYZER_FIXTURE_PATHS = (
 )
 
 
-def run_analyzer_fixtures(upstream: Path, revision: str, destination: Path) -> None:
-    stage_paths(upstream, revision, destination, ANALYZER_FIXTURE_PATHS)
+def run_analyzer_fixtures(destination: Path) -> None:
     # The upstream launcher targets .NET 9. Run it on the already pinned .NET 10 runtime.
     environment = dict(os.environ, DOTNET_ROLL_FORWARD="Major")
     subprocess.run(

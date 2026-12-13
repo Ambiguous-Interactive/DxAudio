@@ -175,6 +175,26 @@ CASES: List[ChangelogLengthCase] = [
         expect_failure=r"CHANGELOG\.md:7: keep this changelog entry on one line",
     ),
     ChangelogLengthCase(
+        "Fails_WhenAReleasedEntryWraps",
+        "- Add a feature.",
+        False,
+        released_entry="Add support for\n  streamed clips.",
+        expect_failure=r"CHANGELOG\.md:9: keep this changelog entry on one line",
+    ),
+    ChangelogLengthCase(
+        "Fails_WhenAnOlderReleaseHasAContinuationAfterABlankLine",
+        "",
+        False,
+        released_entry="Fix a click.\n\n## [0.0.1]\n\n### Added\n\n1. Add a cue.\n\n   Play it twice.",
+        expect_failure=r"CHANGELOG\.md:15: keep this changelog entry on one line",
+    ),
+    ChangelogLengthCase(
+        "Passes_WhenAReleaseImmediatelyFollowsTheLastEntry",
+        "- Add a feature.",
+        True,
+        released_entry="Fix a click.\n## [0.0.1]\n- Add a cue.",
+    ),
+    ChangelogLengthCase(
         # Every Markdown list marker starts a measured entry; a marker the
         # lint did not recognize would sit outside the cap instead of
         # failing it. Dash and star render at 19, digit at 20 ('digit' has

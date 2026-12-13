@@ -226,9 +226,9 @@ prints its scopes in the `X-OAuth-Scopes` header.
 ### User-Facing Copy
 
 All human-readable text uses Simplified Technical English: short, direct, active. PR titles are at most 50 characters;
-PR bodies carry `**Why:**`, up to five `**What:**` bullets, and `Fixes #N`. CHANGELOG entries are verb-first, one
-sentence on one line, at most 300 rendered characters; Prettier preserves the authored line breaks, and
-`scripts/lint_changelog_length.py` fails an entry that wraps. Source files use the 180-character line length in
+PR bodies carry `**Why:**`, up to five `**What:**` bullets, and `Fixes #N`. Start each new CHANGELOG entry with a verb.
+Use one sentence of at most 300 rendered characters. Prettier joins soft wraps in `CHANGELOG.md`, and
+`scripts/lint_changelog_length.py` rejects wrapped entries in every release. Source files use the 180-character line length in
 `.editorconfig`, which `.prettierrc.json` and `.csharpierrc` carry. See
 [simple-writing](./skills/simple-writing/SKILL.md).
 
