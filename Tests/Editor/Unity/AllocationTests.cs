@@ -281,6 +281,7 @@ namespace WallstopStudios.DxAudio.Tests.Editor
         }
 
         [Test]
+        [Category(IntegrationCategory)]
         public void ImpactSourcesAndSourceGraphDoNotAllocatePerBlock()
         {
             const int Rate = 48_000;

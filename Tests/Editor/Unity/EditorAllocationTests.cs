@@ -72,6 +72,7 @@ namespace WallstopStudios.DxAudio.Tests.Editor
         }
 
         [Test]
+        [Category(AllocationTests.IntegrationCategory)]
         public void PlayingWithTheMixMonitorEnabledDoesNotAllocate()
         {
             using MadeObjects made = new();
@@ -318,6 +319,7 @@ namespace WallstopStudios.DxAudio.Tests.Editor
         }
 
         [Test]
+        [Category(AllocationTests.IntegrationCategory)]
         public void GraphAuditionMetersAndSpectrumDoNotAllocateAtFullCapacity()
         {
             const int Rate = 48_000;

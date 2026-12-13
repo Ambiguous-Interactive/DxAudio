@@ -842,6 +842,9 @@ PAIRED_PROBES = {
         {
             "PlayingACueWithAGraphDoesNotAllocate": 6,
             "AListenerPeakTapUsesLessThanOnePercentOfABlockDeadline": 4,
+            "ImpactSourcesAndSourceGraphDoNotAllocatePerBlock": 1,
+            "PlayingWithTheMixMonitorEnabledDoesNotAllocate": 1,
+            "GraphAuditionMetersAndSpectrumDoNotAllocateAtFullCapacity": 1,
         },
     ),
 }

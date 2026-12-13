@@ -174,7 +174,13 @@ if "-runTests" in args:
     if "-testCategory" in args:
         methods = {
             "!DxAudioAllocationIntegration": [("PlayingACueWithAChainDoesNotAllocate", 8), ("AListenerPeakTapDoesNotAllocate", 4)],
-            "!DxAudioAllocationBase": [("PlayingACueWithAGraphDoesNotAllocate", 6), ("AListenerPeakTapUsesLessThanOnePercentOfABlockDeadline", 4)],
+            "!DxAudioAllocationBase": [
+                ("PlayingACueWithAGraphDoesNotAllocate", 6),
+                ("AListenerPeakTapUsesLessThanOnePercentOfABlockDeadline", 4),
+                ("ImpactSourcesAndSourceGraphDoNotAllocatePerBlock", 1),
+                ("PlayingWithTheMixMonitorEnabledDoesNotAllocate", 1),
+                ("GraphAuditionMetersAndSpectrumDoNotAllocateAtFullCapacity", 1),
+            ],
         }
         for method, count in methods[value("-testCategory")]:
             for index in range(count):
@@ -732,7 +738,7 @@ class UnityRunnerTests(unittest.TestCase):
         self.assertIn("::group::no-integration run output", log)
         self.assertIn("::group::integration run output", log)
         self.assertIn("no-integration passed 12 assigned allocation and mix bus cases.", log)
-        self.assertIn("integration passed 10 assigned allocation and mix bus cases.", log)
+        self.assertIn("integration passed 13 assigned allocation and mix bus cases.", log)
         self.assertEqual(
             {
                 f"dxaudio-unity-{VERSION}-no-integration": "!DxAudioAllocationIntegration",
@@ -776,7 +782,7 @@ class UnityRunnerTests(unittest.TestCase):
     def test_concurrent_rejects_a_missing_allocation_case_even_when_nunit_passes(self):
         status, log, _, _ = self.run_concurrent(control="lost-probe")
         self.assertEqual(1, status, log)
-        self.assertIn("AListenerPeakTapUsesLessThanOnePercentOfABlockDeadline", log)
+        self.assertIn("GraphAuditionMetersAndSpectrumDoNotAllocateAtFullCapacity", log)
         self.assertIn("::error::The integration EditMode run failed", log)
 
     def test_concurrent_reports_one_log_tail_on_editor_exit_two(self):

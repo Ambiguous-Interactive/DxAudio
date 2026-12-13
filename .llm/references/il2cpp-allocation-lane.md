@@ -23,10 +23,11 @@ The Android ARMv7 IL2CPP build is described in [android-player-lane](./android-p
 
 ## Paired EditMode runs
 
-Only the concurrent EditMode command splits 22 integration-independent cases across its two projects.
+Only the concurrent EditMode command splits 25 integration-independent cases across its two projects.
 The base project runs the eight chain and four listener allocation cases. The integration project runs the six graph
-and four listener deadline cases. Both run the remaining tests. Each pooled play case keeps its 100,000 measured calls.
-Each listener allocation case checks 4,096 audio blocks.
+and four listener deadline cases, plus the impact source, monitored play and full-capacity graph meter tests.
+Both projects run the remaining cases and report the Mix Monitor timings. Each pooled play case keeps its 100,000
+measured calls. Each listener allocation case checks 4,096 audio blocks.
 Single EditMode runs and the IL2CPP player keep their full suites.
 
 If you add cases to these methods, update the expected counts in `PAIRED_PROBES` in `scripts/unity/unity_validation.py`.
