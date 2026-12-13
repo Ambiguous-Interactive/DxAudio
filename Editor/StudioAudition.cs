@@ -116,7 +116,11 @@ namespace WallstopStudios.DxAudio.Editor
             if (0 <= next)
             {
                 _takes.Select(next, render: false);
-                Play();
+                // The cue can gain a take before the grid has rebuilt its cards.
+                if (_takes.SelectedIndex == next)
+                {
+                    Play();
+                }
             }
         }
 

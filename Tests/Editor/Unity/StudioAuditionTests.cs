@@ -1,6 +1,7 @@
 namespace WallstopStudios.DxAudio.Tests.Editor
 {
     using NUnit.Framework;
+    using UnityEditor;
     using UnityEngine;
     using UnityEngine.UIElements;
     using WallstopStudios.DxAudio.Editor;
@@ -38,6 +39,14 @@ namespace WallstopStudios.DxAudio.Tests.Editor
                 audition.Stop();
                 Assert.That(SfxAudition.IsPlaying(audition), Is.False);
                 Assert.That(audition.Source == null, Is.True);
+
+                // The asset changed, but this detached grid still has the empty slot.
+                using SerializedObject asset = new(cue);
+                asset.FindProperty("_variants").GetArrayElementAtIndex(2).FindPropertyRelative("_clip").objectReferenceValue = second;
+                Assert.That(asset.ApplyModifiedProperties(), Is.True);
+                Assert.That(audition.NextIndex, Is.EqualTo(2));
+                audition.PlayNext();
+                Assert.That(audition.Source == null, Is.True, "a pending refresh must not replay the previous take");
             }
             finally
             {
