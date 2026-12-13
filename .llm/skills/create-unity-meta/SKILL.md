@@ -17,7 +17,10 @@ Unity tracks every visible asset through a sibling `.meta` file with a stable GU
 3. **Never commit a Unity-generated stub.** Author the `.meta` beside the asset from the first commit.
 4. **Move or rename:** move the `.meta` unchanged; the GUID travels with the file.
 5. **Delete:** delete the `.meta` in the same change.
-6. Unity also ignores any path segment ending in `~`. This package uses no `~` folders.
+6. Unity skips package folders ending in `~`. Leave manual pages under `Documentation~` without companions.
+   Package Manager copies a selected sample from `Samples~` into the project's `Assets` folder. Commit the `.meta` files
+   for assets that the scene references, including scripts, so their GUIDs survive import. Run
+   `python3 scripts/lint_docs_links.py` to check those references.
 7. The compiler-policy files are generated locally by `scripts/sync_compiler_policy.py` and gitignored, so `csc.rsp` and `WarningsAsErrors.ruleset` never carry a committed `.meta`.
 
 ## Folder meta

@@ -177,6 +177,11 @@ LANES: Tuple[Tuple[str, Tuple[Step, ...]], ...] = (
         (
             Step("harness.brand", "Generated brand assets", (*_PYTHON_LAUNCHER, "scripts/brand_check.py")),
             Step(
+                "harness.captures",
+                "Manual screenshots",
+                (*_PYTHON_LAUNCHER, "scripts/unity/unity_validation.py", "check-manual-captures"),
+            ),
+            Step(
                 "harness.skills-index",
                 "Skills index regeneration",
                 (*_PYTHON_LAUNCHER, "scripts/generate_skills_index.py"),
