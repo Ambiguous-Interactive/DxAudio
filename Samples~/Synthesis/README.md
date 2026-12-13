@@ -15,7 +15,7 @@ The scene has its own camera and listener. If you hear nothing, check the Game v
 ## Change the rhythm
 
 Open [DrumGroove.cs](Scripts/DrumGroove.cs). Each row has 16 steps. A `1` plays a hit and a `0` leaves a rest.
-Change the second-to-last kick to `0` to remove the extra hit at the end of the bar. Save and enter Play Mode again.
+In `Kick`, change step 15 (the last `1`) to `0` to remove the extra hit at 1.75 seconds. Save and enter Play Mode again.
 
 The clock runs at 120 beats per minute. Each beat has four steps, so the bar lasts two seconds.
 The kick and snare share the second and fourth beats. The sample halves the final mix to leave room for both.
