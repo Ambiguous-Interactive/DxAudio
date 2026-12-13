@@ -1,0 +1,440 @@
+namespace WallstopStudios.DxAudio.Editor
+{
+    using System;
+    using System.Collections.Generic;
+    using UnityEngine;
+
+    /// <summary>Routes wires in the same coordinates as the cards. Panning moves the whole layer.</summary>
+    internal sealed class DspGraphWireRouter
+    {
+        private const float Clearance = 1.4f;
+        private const float BendRadius = 14f;
+        private const int BendSteps = 5;
+        internal int PathCapacity => 2 + Math.Max(2 * (BendSteps + 1), _corners.Length);
+
+        private readonly (float left, float top, float right, float bottom)[] _boxes;
+        private readonly List<(float left, float right, float y, Vector2 start, Vector2 end)> _lanes;
+        private readonly Vector2[] _corners;
+        private readonly int[] _neighbors;
+        private readonly int[] _neighborCount;
+        private readonly float[] _distance;
+        private readonly float[] _estimate;
+        private readonly int[] _parent;
+        private readonly int[] _pending;
+        private Rect[] _cards;
+        private float _zoom;
+
+        internal DspGraphWireRouter(int nodes, int edges)
+        {
+            _boxes = new (float, float, float, float)[nodes];
+            _lanes = new(edges);
+            // Keep the corner search bounded for over-budget assets that open for repair.
+            int corners = Math.Min(nodes, DspGraph.MaximumNodes) * 4;
+            _corners = new Vector2[corners];
+            _neighbors = new int[corners * corners];
+            _neighborCount = new int[corners];
+            _distance = new float[corners];
+            _estimate = new float[corners];
+            _parent = new int[corners];
+            _pending = new int[corners];
+        }
+
+        internal static Vector2 Midpoint(List<Vector2> path)
+        {
+            float length = 0f;
+            for (int index = 1; index < path.Count; ++index)
+            {
+                length += (path[index] - path[index - 1]).magnitude;
+            }
+
+            float remaining = length * 0.5f;
+            for (int index = 1; index < path.Count; ++index)
+            {
+                Vector2 start = path[index - 1];
+                Vector2 segment = path[index] - start;
+                float span = segment.magnitude;
+                if (0f < span && remaining <= span)
+                {
+                    return start + segment * (remaining / span);
+                }
+
+                remaining -= span;
+            }
+
+            return path[0];
+        }
+
+        internal static float DistanceSquared(List<Vector2> path, Vector2 point)
+        {
+            float best = float.PositiveInfinity;
+            for (int index = 1; index < path.Count; ++index)
+            {
+                Vector2 offset = point - path[index - 1];
+                Vector2 direction = path[index] - path[index - 1];
+                float factor = 0f < direction.sqrMagnitude ? Mathf.Clamp01(Vector2.Dot(offset, direction) / direction.sqrMagnitude) : 0f;
+                best = Mathf.Min(best, (offset - factor * direction).sqrMagnitude);
+            }
+
+            return best;
+        }
+
+        private static void Expose(Vector2 point, float top, float bottom, ref float left, ref float right)
+        {
+            if (left < point.x && point.x < right && top < point.y && point.y < bottom)
+            {
+                if (point.x - left < right - point.x)
+                {
+                    left = point.x;
+                }
+                else
+                {
+                    right = point.x;
+                }
+            }
+        }
+
+        // At a top-left or bottom-right corner, a turn can only use the top-right and bottom-left quadrants.
+        private static bool Tangent(int index, float slope)
+        {
+            return (index & 1) == 0 ? slope <= 0f : 0f <= slope;
+        }
+
+        internal void Layout(Rect[] cards, float zoom)
+        {
+            _cards = cards;
+            _zoom = zoom;
+            _lanes.Clear();
+            SetBounds(Clearance * zoom, new(), new());
+        }
+
+        internal void Route(Vector2 start, Vector2 end, List<Vector2> path, bool preview = false)
+        {
+            path.Clear();
+            if (!Clear(start, end))
+            {
+                // For nearby rows, try two rounded bends with room for parallel wires.
+                if (0 < _cards.Length && Mathf.Abs(start.y - end.y) <= _cards[0].width && TryLane(start, end, path, preview))
+                {
+                    return;
+                }
+
+                int last = FindPath(start, end);
+                bool tight = last < 0;
+                if (tight)
+                {
+                    // The padding can cover a port or close a narrow gap. Try the actual card bounds.
+                    SetBounds(0f, start, end);
+                    if (!Clear(start, end))
+                    {
+                        last = FindPath(start, end);
+                    }
+                }
+
+                while (0 <= last)
+                {
+                    path.Add(_corners[last]);
+                    last = _parent[last];
+                }
+
+                if (tight)
+                {
+                    SetBounds(Clearance * _zoom, new(), new());
+                }
+            }
+
+            // When overlapping cards completely enclose a port, keep the connection between the two ports.
+            path.Add(start);
+            path.Reverse();
+            path.Add(end);
+        }
+
+        private void SetBounds(float padding, Vector2 start, Vector2 end)
+        {
+            for (int index = 0; index < _cards.Length; ++index)
+            {
+                Rect card = _cards[index];
+                float left = card.xMin - padding;
+                float top = card.yMin - padding;
+                float right = card.xMax + padding;
+                float bottom = card.yMax + padding;
+                if (padding == 0f)
+                {
+                    // A covered port or a drag inside a card can still reach its nearer side.
+                    Expose(start, top, bottom, ref left, ref right);
+                    Expose(end, top, bottom, ref left, ref right);
+                }
+                _boxes[index] = (left, top, right, bottom);
+                int offset = index * 4;
+                if (offset < _corners.Length)
+                {
+                    _corners[offset] = new Vector2(left, top);
+                    _corners[offset + 1] = new Vector2(right, top);
+                    _corners[offset + 2] = new Vector2(right, bottom);
+                    _corners[offset + 3] = new Vector2(left, bottom);
+                }
+            }
+
+            Array.Fill(_neighborCount, -1);
+        }
+
+        private bool TryLane(Vector2 start, Vector2 end, List<Vector2> path, bool preview)
+        {
+            int outgoing = 0,
+                incoming = 0;
+            foreach ((float _, float _, float _, Vector2 from, Vector2 to) in _lanes)
+            {
+                if (from == start)
+                {
+                    ++outgoing;
+                }
+                if (to == end)
+                {
+                    ++incoming;
+                }
+            }
+
+            // Let a forward wire slope into the open space. Turn a return wire close to its port.
+            float Lead(int shared)
+            {
+                int tier = Math.Min(2, shared);
+                return start.x < end.x ? Mathf.Min((52f + tier * 9f) * _zoom, (end.x - start.x) * 0.4f) : (10f + tier * 8f) * _zoom;
+            }
+
+            float first = start.x + Lead(outgoing);
+            float second = end.x - Lead(incoming);
+            float left = Mathf.Min(first, second);
+            float right = Mathf.Max(first, second);
+            float spacing = 6f * _zoom;
+            float minimum = 2.5f * _zoom;
+            float margin = 8f * _zoom;
+            float best = float.PositiveInfinity;
+            float bestY = 0f;
+            float limit = (end - start).magnitude * 1.3f + 150f * _zoom - (right - left);
+
+            bool Neighbor(float x, float xMax)
+            {
+                return x < right + 2f * BendRadius * _zoom && left < xMax + 2f * BendRadius * _zoom;
+            }
+
+            void Consider(float y)
+            {
+                Vector2 a = new(first, y);
+                Vector2 b = new(second, y);
+                float score = (a - start).magnitude + (b - end).magnitude;
+                if (best <= score || limit < score)
+                {
+                    return;
+                }
+
+                if (start.y != end.y)
+                {
+                    // Favor lanes between the ports over a turn back around a row.
+                    score += Mathf.Max(0f, Mathf.Max(Mathf.Min(start.y, end.y) - y, y - Mathf.Max(start.y, end.y)));
+                }
+
+                float room = margin;
+                foreach ((float x, float top, float xMax, float bottom) in _boxes)
+                {
+                    if (right <= x || xMax <= left)
+                    {
+                        continue;
+                    }
+
+                    float gap = Mathf.Max(top - y, y - bottom);
+                    if (gap < 0f)
+                    {
+                        return;
+                    }
+
+                    room = Mathf.Min(room, gap);
+                }
+
+                // Pay a small extra distance for clearance. Prefer sharing a tight passage to a long loop.
+                score += 3f * (margin - room);
+                foreach ((float x, float xMax, float other, Vector2 _, Vector2 _) in _lanes)
+                {
+                    if (Neighbor(x, xMax))
+                    {
+                        float gap = Mathf.Abs(y - other);
+                        score += 3f * Mathf.Max(0f, spacing - gap) + 16f * Mathf.Max(0f, minimum - gap);
+                    }
+                }
+
+                if (score < best && Clear(start, a) && Clear(b, end))
+                {
+                    best = score;
+                    bestY = y;
+                }
+            }
+
+            Consider((start.y + end.y) * 0.5f);
+            foreach ((float x, float top, float xMax, float bottom) in _boxes)
+            {
+                if (left < xMax && x < right)
+                {
+                    Consider(top - margin);
+                    Consider(bottom + margin);
+                    Consider(top);
+                    Consider(bottom);
+                }
+            }
+            foreach ((float x, float xMax, float y, Vector2 _, Vector2 _) in _lanes)
+            {
+                if (Neighbor(x, xMax))
+                {
+                    Consider(y - spacing);
+                    Consider(y + spacing);
+                    Consider(y - minimum);
+                    Consider(y + minimum);
+                }
+            }
+            if (best == float.PositiveInfinity)
+            {
+                return false;
+            }
+
+            Vector2 corner = new(first, bestY);
+            Vector2 next = new(second, bestY);
+            path.Add(start);
+            Bend(path, start, corner, next);
+            Bend(path, corner, next, end);
+            path.Add(end);
+            if (!preview)
+            {
+                _lanes.Add((left, right, bestY, start, end));
+            }
+
+            return true;
+        }
+
+        private void Bend(List<Vector2> path, Vector2 start, Vector2 corner, Vector2 end)
+        {
+            float radius = Mathf.Min(BendRadius * _zoom, 0.45f * Mathf.Min((start - corner).magnitude, (end - corner).magnitude));
+            Vector2 a = corner + (start - corner).normalized * radius;
+            Vector2 b = corner + (end - corner).normalized * radius;
+            if (!Clear(a, b))
+            {
+                path.Add(corner);
+                return;
+            }
+
+            for (int step = 0; step <= BendSteps; ++step)
+            {
+                float t = (float)step / BendSteps;
+                float u = 1f - t;
+                path.Add(a * (u * u) + corner * (2f * u * t) + b * (t * t));
+            }
+        }
+
+        // A shortest route around rectangles turns at visible corners. Search those with A*.
+        private int FindPath(Vector2 start, Vector2 end)
+        {
+            Array.Fill(_distance, float.PositiveInfinity);
+            int current = -1;
+            int waiting = 0;
+            Vector2 here = start;
+            float traveled = 0f;
+            while (true)
+            {
+                if (0 <= current && _neighborCount[current] < 0)
+                {
+                    FindNeighbors(current);
+                }
+
+                int count = current < 0 ? _corners.Length : _neighborCount[current];
+                for (int i = 0; i < count; ++i)
+                {
+                    int index = current < 0 ? i : _neighbors[current * _corners.Length + i];
+                    if (_distance[index] < 0f)
+                    {
+                        continue;
+                    }
+
+                    Vector2 point = _corners[index];
+                    Vector2 delta = point - here;
+                    float candidate = traveled + delta.magnitude;
+                    if (candidate < _distance[index] && (0 <= current || (Tangent(index, delta.x * delta.y) && Clear(here, point))))
+                    {
+                        if (_distance[index] == float.PositiveInfinity)
+                        {
+                            _pending[waiting++] = index;
+                        }
+
+                        _distance[index] = candidate;
+                        _estimate[index] = candidate + (point - end).magnitude;
+                        _parent[index] = current;
+                    }
+                }
+
+                float best = float.PositiveInfinity;
+                int slot = -1;
+                for (int i = 0; i < waiting; ++i)
+                {
+                    if (_estimate[_pending[i]] < best)
+                    {
+                        slot = i;
+                        best = _estimate[_pending[i]];
+                    }
+                }
+
+                if (slot < 0)
+                {
+                    return -1;
+                }
+
+                current = _pending[slot];
+                here = _corners[current];
+                if (Clear(here, end))
+                {
+                    return current;
+                }
+
+                _pending[slot] = _pending[--waiting];
+                traveled = _distance[current];
+                _distance[current] = -1f;
+            }
+        }
+
+        private void FindNeighbors(int from)
+        {
+            int count = 0;
+            for (int index = 0; index < _corners.Length; ++index)
+            {
+                Vector2 delta = _corners[index] - _corners[from];
+                float slope = delta.x * delta.y;
+                if (index != from && Tangent(from, slope) && Tangent(index, slope) && Clear(_corners[from], _corners[index]))
+                {
+                    _neighbors[from * _corners.Length + count++] = index;
+                }
+            }
+
+            _neighborCount[from] = count;
+        }
+
+        private bool Clear(Vector2 start, Vector2 end)
+        {
+            float left = Mathf.Min(start.x, end.x);
+            float right = Mathf.Max(start.x, end.x);
+            float top = Mathf.Min(start.y, end.y);
+            float bottom = Mathf.Max(start.y, end.y);
+            Vector2 delta = end - start;
+            foreach ((float x, float y, float xMax, float yMax) in _boxes)
+            {
+                if (right <= x || xMax <= left || bottom <= y || yMax <= top || x == xMax)
+                {
+                    continue;
+                }
+
+                // Check the two extreme projections on the segment normal. Touching the padded rim is safe.
+                float low = delta.x * ((delta.x < 0f ? yMax : y) - start.y) - delta.y * ((delta.y < 0f ? x : xMax) - start.x);
+                float high = delta.x * ((delta.x < 0f ? y : yMax) - start.y) - delta.y * ((delta.y < 0f ? xMax : x) - start.x);
+                if (low < 0f && 0f < high)
+                {
+                    return false;
+                }
+            }
+
+            return true;
+        }
+    }
+}

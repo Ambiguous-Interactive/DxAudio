@@ -1427,6 +1427,7 @@ MANUAL_SOURCES = (
     "Editor/DxAudioAuthoringWindow.cs",
     "Editor/DspGraphBudgetBar.cs",
     "Editor/DspGraphCanvas.cs",
+    "Editor/DspGraphWireRouter.cs",
     "Editor/DspGraphEdits.cs",  # Resolves edge endpoints and the knob rows in module cards.
     "Editor/DspGraphMinimap.cs",
     "Editor/DspGraphSpectrumView.cs",
