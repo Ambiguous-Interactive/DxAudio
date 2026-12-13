@@ -759,6 +759,7 @@ namespace WallstopStudios.DxAudio.Editor
         private void UpdateCards()
         {
             bool layoutChanged = false;
+            bool compact = _zoom < 0.27f;
             for (int index = 0; index < _positions.Length && index < _cards.childCount; ++index)
             {
                 Rect rect = CardRect(index);
@@ -775,7 +776,9 @@ namespace WallstopStudios.DxAudio.Editor
                 card.style.height = rect.height;
                 card.style.fontSize = Mathf.Clamp(13f * _zoom, 8f, 19f);
                 card.EnableInClassList("dxaudio-selected", _selection.Contains(index));
-                card[0].style.display = _zoom < 0.27f ? DisplayStyle.None : DisplayStyle.Flex;
+                // Title padding alone can exceed the width of a card at minimum zoom.
+                card.EnableInClassList("dxaudio-graph-compact", compact);
+                card[0].style.display = compact ? DisplayStyle.None : DisplayStyle.Flex;
                 card[1].style.display = _zoom < 0.58f ? DisplayStyle.None : DisplayStyle.Flex;
                 card[2].style.display = _zoom < 0.75f ? DisplayStyle.None : DisplayStyle.Flex;
                 if (4 < card.childCount && card[4].ClassListContains(KnobsClass))

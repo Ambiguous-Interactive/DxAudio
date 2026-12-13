@@ -101,6 +101,16 @@ namespace WallstopStudios.DxAudio.Validation
                 WritePng(target, Path.Combine(output, "selected-wire.png"), canvas, repaint, render, redraw);
                 Required(canvas.GetType(), "SelectNode", typeof(int)).Invoke(canvas, new object[] { -1 });
 
+                // Check the actual card width when title padding would otherwise cover the output port.
+                FieldInfo zoom = canvas.GetType().GetField("_zoom", InstanceMethods) ?? throw new InvalidOperationException("The graph has no zoom field.");
+                zoom.SetValue(canvas, 0.12f);
+                Required(canvas.GetType(), "UpdateCards").Invoke(canvas, null);
+                center(FirstPanPosition);
+                WritePng(target, Path.Combine(output, "minimum-zoom.png"), canvas, repaint, render, redraw);
+                float compactWidth = canvas.Q<VisualElement>(className: "dxaudio-graph-card").layout.width;
+                frame();
+                Paint(canvas, repaint, render, redraw);
+
                 MethodInfo openModule = windowType.GetMethod("OpenModule", InstanceMethods, null, new[] { typeof(DspGraphAsset) }, null);
                 if (openModule == null)
                 {
@@ -143,6 +153,7 @@ namespace WallstopStudios.DxAudio.Validation
                     nodes = graph.NodeCount,
                     edges = graph.EdgeCount,
                     modules = moduleCount,
+                    minimumZoomCardWidth = compactWidth,
                     stationary = stationary,
                     moving = moving,
                 };
@@ -457,6 +468,7 @@ namespace WallstopStudios.DxAudio.Validation
             public int nodes;
             public int edges;
             public int modules;
+            public float minimumZoomCardWidth;
             public Sample stationary;
             public Sample moving;
         }
