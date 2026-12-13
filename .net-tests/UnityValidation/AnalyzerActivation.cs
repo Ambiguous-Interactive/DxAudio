@@ -44,6 +44,8 @@ namespace WallstopStudios.DxAudio.Tests.Editor
                 ("WallstopStudios.DxAudio.Editor", "DspChainAssetEditor.cs"),
                 ("WallstopStudios.DxAudio.Tests.Editor", "PlayerTests.cs"),
                 ("WallstopStudios.DxAudio.Samples.Validation", "BasicUsageDemo.cs"),
+                ("WallstopStudios.DxAudio.Samples.Validation", "DrumGroove.cs"),
+                ("WallstopStudios.DxAudio.Samples.Validation", "SynthesisDemo.cs"),
             };
             if (!string.IsNullOrEmpty(Environment.GetEnvironmentVariable("DXMESSAGING_VERSION")))
             {

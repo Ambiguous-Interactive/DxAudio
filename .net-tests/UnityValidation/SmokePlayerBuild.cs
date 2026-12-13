@@ -60,7 +60,7 @@ namespace WallstopStudios.DxAudio.Validation
 
             BuildPlayerOptions options = new BuildPlayerOptions
             {
-                scenes = new[] { ScenePath },
+                scenes = target == BuildTarget.WebGL ? new[] { ScenePath, "Assets/Samples/Synthesis/Synthesis.unity" } : new[] { ScenePath },
                 locationPathName = string.IsNullOrEmpty(playerFile) ? output : Path.Combine(output, playerFile),
                 target = target,
             };

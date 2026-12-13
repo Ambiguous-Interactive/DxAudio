@@ -606,6 +606,7 @@ class UnityRunnerTests(unittest.TestCase):
             (self.fixture / (path + ".meta")).touch()
             (self.fixture / path / (path + ".asmdef")).write_text("{}", encoding="utf-8")
         (self.fixture / "package.json").write_text("{}", encoding="utf-8")
+        shutil.copytree(ROOT / "Samples~/Synthesis", self.fixture / "Samples~/Synthesis")
         (self.fixture / ".net-tests" / "prepare_analyzers.py").write_text(FAKE_FETCH, encoding="utf-8")
         for path in (
             "UnityHelpers.ruleset",
@@ -968,6 +969,11 @@ class UnityRunnerTests(unittest.TestCase):
         self.assertTrue((project / "Assets/Editor/SmokePlayerBuild.cs").is_file())
         self.assertTrue((project / "Assets/Editor/PlayerBuildErrors.cs").is_file())
         self.assertTrue((project / "Assets/WebGlSmokePlayer.cs").is_file())
+        sample = ROOT / "Samples~/Synthesis"
+        staged = project / "Assets/Samples/Synthesis"
+        for source in sample.rglob("*"):
+            if source.is_file():
+                self.assertEqual((staged / source.relative_to(sample)).read_bytes(), source.read_bytes())
         manifest = json.loads((project / "Packages/manifest.json").read_text(encoding="utf-8-sig"))
         self.assertNotIn("testables", manifest)
         self.assertNotIn("com.unity.test-framework", manifest["dependencies"])
