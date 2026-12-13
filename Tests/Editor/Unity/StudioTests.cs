@@ -1,6 +1,7 @@
 namespace WallstopStudios.DxAudio.Tests.Editor
 {
     using NUnit.Framework;
+    using UnityEditor;
     using UnityEditor.UIElements;
     using UnityEngine;
     using UnityEngine.UIElements;
@@ -8,6 +9,26 @@ namespace WallstopStudios.DxAudio.Tests.Editor
 
     public sealed class StudioTests
     {
+        [Test]
+        public void AClipDroppedAfterASyntheticTakeDoesNotInheritItsRecipe()
+        {
+            using MadeObjects made = new();
+            AudioClip clip = made.Track(AudioClip.Create("New take", 2400, 1, 48000, false));
+            DspNoiseAsset noise = made.Track(DspNoiseAsset.Create());
+            DspGraphAsset graph = made.Track(DspGraphAsset.CreateSourceGraph(new[] { DspGraphNode.ForSource("noise", noise) }, null, "noise"));
+            SfxVariant synthetic = SfxVariant.FromRecipe(new SfxRenderRecipe(graph, seed: 41UL, lengthSeconds: 0.3f));
+            SfxCue cue = made.Track(SfxCue.Create(new[] { synthetic }));
+            using SerializedObject asset = new(cue);
+            Assert.That(SfxCueEditor.AppendTakes(asset, new Object[] { clip }), Is.True);
+            Assert.That(cue.Variants[0].Recipe.Graph == graph, Is.True);
+            Assert.That(cue.Variants[0].Recipe.Seed, Is.EqualTo(41UL));
+            Assert.That(cue.Variants[1].Clip == clip, Is.True);
+            Assert.That(cue.Variants[1].HasRecipe, Is.False);
+            asset.FindProperty("_variants").GetArrayElementAtIndex(1).FindPropertyRelative("_clip").objectReferenceValue = null;
+            Assert.That(asset.ApplyModifiedProperties(), Is.True);
+            Assert.That(cue.Variants[1].IsPlayable, Is.False);
+        }
+
         [Test]
         public void TakeCardsIncludeTheLastChannelAndFrameAndTrackSelection()
         {
