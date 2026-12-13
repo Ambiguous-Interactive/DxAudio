@@ -173,9 +173,15 @@ if "-runTests" in args:
     probes = []
     if "-testCategory" in args:
         methods = {
-            "!DxAudioAllocationIntegration": [("PlayingACueWithAChainDoesNotAllocate", 8), ("AListenerPeakTapDoesNotAllocate", 4)],
+            "!DxAudioAllocationIntegration": [
+                ("PlayingACueWithAChainDoesNotAllocate", 8),
+                ("RenderingANoiseGateThroughOpenAndCloseDoesNotAllocate", 1),
+            ],
             "!DxAudioAllocationBase": [
                 ("PlayingACueWithAGraphDoesNotAllocate", 6),
+                ("PlayingACueOnAFullPoolDoesNotAllocate", 2),
+                ("RenderingAMixBusBlockDoesNotAllocate", 1),
+                ("AListenerPeakTapDoesNotAllocate", 4),
                 ("AListenerPeakTapUsesLessThanOnePercentOfABlockDeadline", 4),
                 ("ImpactSourcesAndSourceGraphDoNotAllocatePerBlock", 1),
                 ("PlayingWithTheMixMonitorEnabledDoesNotAllocate", 1),
@@ -738,8 +744,8 @@ class UnityRunnerTests(unittest.TestCase):
         self.assertIn("Activated the Unity license.", log)
         self.assertIn("::group::no-integration run output", log)
         self.assertIn("::group::integration run output", log)
-        self.assertIn("no-integration passed 12 assigned allocation and mix bus cases.", log)
-        self.assertIn("integration passed 13 assigned allocation and mix bus cases.", log)
+        self.assertIn("no-integration passed 9 assigned allocation and mix bus cases.", log)
+        self.assertIn("integration passed 20 assigned allocation and mix bus cases.", log)
         self.assertEqual(
             {
                 f"dxaudio-unity-{VERSION}-no-integration": "!DxAudioAllocationIntegration",

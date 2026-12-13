@@ -23,9 +23,14 @@ The Android ARMv7 IL2CPP build is described in [android-player-lane](./android-p
 
 ## Paired EditMode runs
 
-Only the concurrent EditMode command splits 25 integration-independent cases across its two projects.
-The base project runs the eight chain and four listener allocation cases. The integration project runs the six graph
-and four listener deadline cases, plus the impact source, monitored play and full-capacity graph meter tests.
+Only the concurrent EditMode command splits 29 integration-independent cases across its two projects.
+The eight chain cases alone took [37 seconds on the slower runner](https://github.com/Ambiguous-Interactive/DxAudio/actions/runs/49097437274/job/151027625823).
+Balance the groups by time when changing the assignments.
+
+- The base project runs the eight chain cases and the noise gate that opens and closes.
+- The integration project runs six graph cases, two full-pool cases, four listener allocation cases and four
+  listener deadline cases. It also runs the mix bus render, impact source, monitored play and full-capacity graph meter.
+
 Both projects run the remaining cases and report the Mix Monitor timings. Each pooled play case keeps its 100,000
 measured calls. Each listener allocation case checks 4,096 audio blocks.
 Single EditMode runs and the IL2CPP player keep their full suites.

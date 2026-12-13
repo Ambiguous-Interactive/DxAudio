@@ -830,17 +830,23 @@ def check_integration_results(root: ET.Element, integration: str, enabled: bool)
             raise ValidationFailure(f"{error} The suite must account for its passing test cases.")
 
 
-# Split expensive, integration-independent tests between the paired EditMode projects.
+# Balance integration-independent tests by fixture time on the slower runner (#259).
 # Exclude only the other project's category. Every untagged case still runs in both.
 PAIRED_PROBES = {
     "no-integration": (
         "!DxAudioAllocationIntegration",
-        {"PlayingACueWithAChainDoesNotAllocate": 8, "AListenerPeakTapDoesNotAllocate": 4},
+        {
+            "PlayingACueWithAChainDoesNotAllocate": 8,
+            "RenderingANoiseGateThroughOpenAndCloseDoesNotAllocate": 1,
+        },
     ),
     "integration": (
         "!DxAudioAllocationBase",
         {
             "PlayingACueWithAGraphDoesNotAllocate": 6,
+            "PlayingACueOnAFullPoolDoesNotAllocate": 2,
+            "RenderingAMixBusBlockDoesNotAllocate": 1,
+            "AListenerPeakTapDoesNotAllocate": 4,
             "AListenerPeakTapUsesLessThanOnePercentOfABlockDeadline": 4,
             "ImpactSourcesAndSourceGraphDoNotAllocatePerBlock": 1,
             "PlayingWithTheMixMonitorEnabledDoesNotAllocate": 1,
