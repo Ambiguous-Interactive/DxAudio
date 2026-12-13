@@ -41,67 +41,43 @@ namespace WallstopStudios.DxAudio.Editor
 
         internal static bool AppendTakes(SerializedObject asset, Object[] items)
         {
-            asset.Update();
-            SerializedProperty takes = asset.FindProperty("_variants");
-            int count = takes.arraySize;
-            foreach (Object item in items)
-            {
-                if (item is AudioClip clip && clip != null)
-                {
-                    int index = takes.arraySize;
-                    takes.InsertArrayElementAtIndex(index);
-                    SerializedProperty take = takes.GetArrayElementAtIndex(index);
-                    take.FindPropertyRelative("_clip").objectReferenceValue = clip;
-                    take.FindPropertyRelative("_startTimeSeconds").floatValue = 0f;
-                    take.FindPropertyRelative("_attenuationDecibels").floatValue = 0f;
-                }
-            }
-
-            if (count == takes.arraySize)
+            if (asset.isEditingMultipleObjects || asset.targetObject is not SfxCue cue || cue == null)
             {
                 return false;
             }
 
-            Undo.SetCurrentGroupName("Add Cue Takes");
-            takes.isExpanded = true;
-            return asset.ApplyModifiedProperties();
-        }
-
-        private static void RebuildAuthoring(VisualElement container, VisualElement fields, SfxCue cue)
-        {
-            container.Clear();
-            VisualElement check = DxAudioInspectorUi.AddSection(container, "Authoring Check");
-            IReadOnlyList<DxAudioValidation.Finding> findings = DxAudioValidation.Find(cue);
-            check.Add(new DxAudioInspectorUi.ProblemList(findings, "No active problems.", index => () => FixFinding(findings[index], fields)));
-            VisualElement effects = DxAudioInspectorUi.AddSection(container, "Effects");
-            VisualElement rows = new VisualElement();
-            effects.Add(rows);
-            DxAudioInspectorUi.AddChainRows(rows, cue.Chain);
-            DxAudioInspectorUi.RefreshWhilePlaying(rows, cue.Chain);
-        }
-
-        private static void FixFinding(DxAudioValidation.Finding finding, VisualElement fields)
-        {
-            switch (finding.Rule)
+            asset.Update();
+            List<SfxVariant> takes = new(cue.Variants);
+            foreach (Object item in items)
             {
-                case DxAudioValidation.Rule.NoPlayableTake:
-                case DxAudioValidation.Rule.LoopOffset:
-                case DxAudioValidation.Rule.InvalidRenderRecipe:
-                    DxAudioInspectorUi.FocusProperty(fields, "_variants");
-                    break;
-                case DxAudioValidation.Rule.InvalidVariation:
-                    DxAudioInspectorUi.FocusProperty(fields, "_variation");
-                    break;
-                case DxAudioValidation.Rule.SelfFollow:
-                    DxAudioInspectorUi.FocusProperty(fields, "_followsTakeOf");
-                    break;
-                default:
-                    DxAudioAuthoringWindow.Open(finding.Asset);
-                    break;
+                if (item is AudioClip clip && clip != null)
+                {
+                    takes.Add(new SfxVariant(clip));
+                }
+            }
+
+            if (takes.Count == cue.Variants.Count)
+            {
+                return false;
+            }
+
+            // A serialized array insertion can carry the previous take's render recipe into the new slot.
+            SfxCue draft = SfxCue.Create(takes);
+            try
+            {
+                using SerializedObject source = new(draft);
+                Undo.SetCurrentGroupName("Add Cue Takes");
+                asset.CopyFromSerializedProperty(source.FindProperty("_variants"));
+                asset.FindProperty("_variants").isExpanded = true;
+                return asset.ApplyModifiedProperties();
+            }
+            finally
+            {
+                Object.DestroyImmediate(draft);
             }
         }
 
-        private static VisualElement BuildClipDrop(SerializedObject asset)
+        internal static VisualElement BuildClipDrop(SerializedObject asset)
         {
             HelpBox drop = new("Drop AudioClips here to add takes.", HelpBoxMessageType.None) { name = "DxAudioTakeDrop" };
             drop.RegisterCallback<DragUpdatedEvent>(evt =>
@@ -125,6 +101,44 @@ namespace WallstopStudios.DxAudio.Editor
                 }
             });
             return drop;
+        }
+
+        internal static void FixFinding(DxAudioValidation.Finding finding, VisualElement fields)
+        {
+            switch (finding.Rule)
+            {
+                case DxAudioValidation.Rule.NoLookup:
+                case DxAudioValidation.Rule.DuplicateKey:
+                    DxAudioInspectorUi.FocusProperty(fields, "_key");
+                    break;
+                case DxAudioValidation.Rule.NoPlayableTake:
+                case DxAudioValidation.Rule.LoopOffset:
+                case DxAudioValidation.Rule.InvalidRenderRecipe:
+                    DxAudioInspectorUi.FocusProperty(fields, "_variants");
+                    break;
+                case DxAudioValidation.Rule.InvalidVariation:
+                    DxAudioInspectorUi.FocusProperty(fields, "_variation");
+                    break;
+                case DxAudioValidation.Rule.SelfFollow:
+                    DxAudioInspectorUi.FocusProperty(fields, "_followsTakeOf");
+                    break;
+                default:
+                    DxAudioAuthoringWindow.Open(finding.Asset);
+                    break;
+            }
+        }
+
+        private static void RebuildAuthoring(VisualElement container, VisualElement fields, SfxCue cue)
+        {
+            container.Clear();
+            VisualElement check = DxAudioInspectorUi.AddSection(container, "Authoring Check");
+            IReadOnlyList<DxAudioValidation.Finding> findings = DxAudioValidation.Find(cue);
+            check.Add(new DxAudioInspectorUi.ProblemList(findings, "No active problems.", index => () => FixFinding(findings[index], fields)));
+            VisualElement effects = DxAudioInspectorUi.AddSection(container, "Effects");
+            VisualElement rows = new VisualElement();
+            effects.Add(rows);
+            DxAudioInspectorUi.AddChainRows(rows, cue.Chain);
+            DxAudioInspectorUi.RefreshWhilePlaying(rows, cue.Chain);
         }
 
         private static VisualElement BuildTake(SfxCue cue, SfxVariant variant, int index)

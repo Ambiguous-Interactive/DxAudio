@@ -2,6 +2,7 @@ namespace WallstopStudios.DxAudio.Editor
 {
     using UnityEditor;
     using UnityEngine;
+    using UnityEngine.Audio;
 
     /// <summary>Plays one cue take from the point the game would, through a hidden, unsaved source.</summary>
     /// <remarks>
@@ -15,7 +16,7 @@ namespace WallstopStudios.DxAudio.Editor
 
         private static AudioSource _previewSource;
         private static AudioClip _previewSyntheticClip;
-        private static Object _previewOwner;
+        private static object _previewOwner;
         private static SceneView _enabledSceneAudio;
         private static double _releaseCheckAfter;
 
@@ -29,33 +30,7 @@ namespace WallstopStudios.DxAudio.Editor
         /// <returns>The preview source, or null when the take has no clip or valid render recipe to play.</returns>
         public static AudioSource Play(SfxCue cue, SfxVariant variant)
         {
-            if (cue == null || variant == null)
-            {
-                return null;
-            }
-
-            AudioClip clip = variant.Clip;
-            AudioClip ownedSynthetic = null;
-            if (clip == null)
-            {
-                if (!variant.HasRecipe || !DspClipSink.TryRender(variant.Recipe, out ownedSynthetic, out _))
-                {
-                    return null;
-                }
-
-                clip = ownedSynthetic;
-            }
-
-            AudioClip previousSynthetic = _previewSyntheticClip;
-            _previewSyntheticClip = ownedSynthetic;
-            float startSeconds = cue.IsLooping ? 0f : AudioClipStart.Clamped(clip, variant.StartTimeSeconds);
-            AudioSource source = PlayClip(cue, clip, cue.Volume * variant.Gain, startSeconds);
-            if (previousSynthetic != null && !ReferenceEquals(previousSynthetic, ownedSynthetic))
-            {
-                Object.DestroyImmediate(previousSynthetic);
-            }
-
-            return source;
+            return Play(cue, variant, cue, null);
         }
 
         /// <summary>Stops the preview source, if one exists.</summary>
@@ -83,9 +58,40 @@ namespace WallstopStudios.DxAudio.Editor
             _previewOwner = null;
         }
 
-        internal static bool IsPlaying(Object owner)
+        internal static AudioSource Play(SfxCue cue, SfxVariant variant, object owner, AudioMixerGroup output)
         {
-            return owner != null && _previewOwner == owner && _previewSource != null && _previewSource.isPlaying;
+            if (cue == null || variant == null)
+            {
+                return null;
+            }
+
+            AudioClip clip = variant.Clip;
+            AudioClip ownedSynthetic = null;
+            if (clip == null)
+            {
+                if (!variant.HasRecipe || !DspClipSink.TryRender(variant.Recipe, out ownedSynthetic, out _))
+                {
+                    return null;
+                }
+
+                clip = ownedSynthetic;
+            }
+
+            AudioClip previousSynthetic = _previewSyntheticClip;
+            _previewSyntheticClip = ownedSynthetic;
+            float startSeconds = cue.IsLooping ? 0f : AudioClipStart.Clamped(clip, variant.StartTimeSeconds);
+            AudioSource source = PlayClip(owner, clip, cue.Volume * variant.Gain, startSeconds, output);
+            if (previousSynthetic != null && !ReferenceEquals(previousSynthetic, ownedSynthetic))
+            {
+                Object.DestroyImmediate(previousSynthetic);
+            }
+
+            return source;
+        }
+
+        internal static bool IsPlaying(object owner)
+        {
+            return OwnsPreview(owner) && _previewSource != null && _previewSource.isPlaying;
         }
 
         internal static AudioSource Play(MusicTrack track)
@@ -106,12 +112,17 @@ namespace WallstopStudios.DxAudio.Editor
             return source;
         }
 
-        internal static void DestroyPreview(Object owner)
+        internal static void DestroyPreview(object owner)
         {
-            if (owner != null && _previewOwner == owner)
+            if (OwnsPreview(owner))
             {
                 DestroyPreview();
             }
+        }
+
+        private static bool OwnsPreview(object owner)
+        {
+            return owner is Object asset ? asset != null && asset == _previewOwner as Object : owner != null && ReferenceEquals(_previewOwner, owner);
         }
 
         private static void DestroySyntheticPreviewClip()
@@ -123,7 +134,7 @@ namespace WallstopStudios.DxAudio.Editor
             }
         }
 
-        private static AudioSource PlayClip(Object owner, AudioClip clip, float volume, float start)
+        private static AudioSource PlayClip(object owner, AudioClip clip, float volume, float start, AudioMixerGroup output = null)
         {
             DspAuditionPanel.StopCurrent();
             if (_enabledSceneAudio == null && DspAuditionPanel.TryEnableSceneAudio(out SceneView enabled) && enabled != null)
@@ -138,6 +149,7 @@ namespace WallstopStudios.DxAudio.Editor
             AudioSource source = Source();
             _previewOwner = owner;
             source.Stop();
+            source.outputAudioMixerGroup = output;
             source.clip = clip;
             source.loop = false;
             source.volume = volume;

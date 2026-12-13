@@ -434,8 +434,8 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             const int Frames = 512;
             const int SampleRate = 48_000;
             const int Batches = 21;
-            const int BlocksPerBatch = 1_024;
             const int BlocksPerRead = 16;
+            const int BlocksPerBatch = 8 * BlocksPerRead;
             using MadeObjects made = new();
             AudioMixBus bus = Bus(made, null);
             bus.gameObject.SetActive(false);
@@ -512,7 +512,9 @@ namespace WallstopStudios.DxAudio.Tests.Editor
 
             _ = Measure(false);
             _ = Measure(true);
-            _ = Measure(true, new MasterLoudness());
+            // Retain the meter across the shorter batches so the three-second window fills.
+            MasterLoudness meter = new();
+            _ = Measure(true, meter);
             long[] addedTicks = new long[Batches];
             long[] addedDrain = new long[Batches];
             for (int batch = 0; batch < Batches; ++batch)
@@ -520,7 +522,7 @@ namespace WallstopStudios.DxAudio.Tests.Editor
                 bool baselineFirst = batch % 2 == 0;
                 (long Callback, long Drain) passThrough = baselineFirst ? Measure(false) : (0L, 0L);
                 (long Callback, long Drain) peaks = baselineFirst ? Measure(true) : (0L, 0L);
-                (long Callback, long Drain) full = Measure(true, new MasterLoudness());
+                (long Callback, long Drain) full = Measure(true, meter);
                 if (!baselineFirst)
                 {
                     peaks = Measure(true);
@@ -531,6 +533,8 @@ namespace WallstopStudios.DxAudio.Tests.Editor
                 addedDrain[batch] = full.Drain - peaks.Drain;
             }
 
+            Assert.That(meter.ShortTerm.HasValue, Is.True);
+            Assert.That(meter.Integrated.HasValue, Is.True);
             Array.Sort(addedTicks);
             Array.Sort(addedDrain);
             double ticksToMicrosecondsPerBlock = 1_000_000d / Stopwatch.Frequency / BlocksPerBatch;

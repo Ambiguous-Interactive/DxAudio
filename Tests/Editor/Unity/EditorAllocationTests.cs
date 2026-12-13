@@ -19,6 +19,12 @@ namespace WallstopStudios.DxAudio.Tests.Editor
         [TestCase(8, 0.5f)]
         public void AListenerPeakTapDoesNotAllocate(int channels, float gain)
         {
+            /*
+                Even at two channels this fills the queue 32 times and measures 256 drains.
+                Keep the longer play and steal windows for the voice pool.
+            */
+            const int BlocksPerRead = 16;
+            const int MeasuredBlocks = 256 * BlocksPerRead;
             using MadeObjects made = new();
             GameObject host = made.Track(new GameObject("listener tap probe"));
             host.SetActive(false);
@@ -34,7 +40,7 @@ namespace WallstopStudios.DxAudio.Tests.Editor
                 block[0] = 0.5f;
                 block[1] = -0.25f;
                 bus.ProcessBuffer(block, channels);
-                if (++queuedBlocks == 16)
+                if (++queuedBlocks == BlocksPerRead)
                 {
                     queuedBlocks = 0;
                     if (tap.TryReadTruePeak(out float value, out bool overrun))
@@ -53,8 +59,8 @@ namespace WallstopStudios.DxAudio.Tests.Editor
 
             _ = tap.TryRead(out _, out _);
             peak = 0f;
-            Debug.Log($"Measure listener tap allocations over {MeasuredCalls} blocks of 512 frames and {channels} channels.");
-            AllocationCounter.AssertNoAllocations(ProcessBlock, MeasuredCalls, "A listener peak tap block");
+            Debug.Log($"Measure listener tap allocations over {MeasuredBlocks} blocks of 512 frames and {channels} channels.");
+            AllocationCounter.AssertNoAllocations(ProcessBlock, MeasuredBlocks, "A listener peak tap block");
             Assert.That(tap.TryRead(out float left, out float right), Is.True);
             Assert.That(left, Is.EqualTo(0.5f * gain));
             Assert.That(right, Is.EqualTo(0.25f * gain));

@@ -104,16 +104,35 @@
             return report.live;
         }
 
-        function captureDrums(phase, buffer) {
+        var lastDrum = null;
+        function captureDrums(phase, source) {
+            var buffer = source.buffer;
+            var pcm = drumPcm(buffer);
             var entry = report.drums[phase];
-            if (entry) {
+            if (!entry) {
+                entry = { starts: 1, resumes: 0, rate: buffer.sampleRate, channels: buffer.numberOfChannels, pcm: pcm };
+                report.drums[phase] = entry;
+            } else if (
+                // Unity can pause a baked clip and resume it on a new source node.
+                // Only coalesce the stopped play if every sample is unchanged.
+                phase.endsWith("-baked") &&
+                lastDrum.phase === phase &&
+                lastDrum.stopped &&
+                lastDrum.buffer === buffer &&
+                lastDrum.source.context === source.context &&
+                pcm &&
+                entry.pcm === pcm
+            ) {
+                entry.resumes += 1;
+            } else {
                 entry.starts += 1;
-                return;
             }
-            entry = { starts: 1, rate: buffer.sampleRate, channels: buffer.numberOfChannels };
-            report.drums[phase] = entry;
+            lastDrum = { phase: phase, buffer: buffer, source: source, stopped: false };
+        }
+
+        function drumPcm(buffer) {
             if (buffer.length !== 96000 || buffer.numberOfChannels !== 1) {
-                return;
+                return null;
             }
             // Copy the exact samples at start. A later stop can release the Web Audio buffer.
             var channel = buffer.getChannelData(0);
@@ -126,7 +145,7 @@
             for (var offset = 0; offset < bytes.length; offset += 8192) {
                 binary += String.fromCharCode.apply(null, bytes.subarray(offset, offset + 8192));
             }
-            entry.pcm = btoa(binary);
+            return btoa(binary);
         }
 
         function bufferRms(buffer) {
@@ -353,7 +372,7 @@
                 report.started += 1;
                 noteRms(rms);
                 if (this.buffer && /^(tight|open)-(baked|bridge)$/.test(phase)) {
-                    captureDrums(phase, this.buffer);
+                    captureDrums(phase, this);
                 }
                 if (phase === "synthetic") {
                     var synthEntry = ensureSyntheticReport();
@@ -393,6 +412,9 @@
                 var entry = this.__dxAudioEvent;
                 var context = this.context;
                 var result = nativeStop.apply(this, arguments);
+                if (lastDrum && lastDrum.source === this && context) {
+                    lastDrum.stopped = (arguments[0] || 0) <= context.currentTime && context.currentTime < entry.when + entry.duration;
+                }
                 if (entry && !entry.canceled && context && context.currentTime < entry.when) {
                     entry.canceled = true;
                     if (entry.phase === "live" && (!liveContext || context === liveContext)) {

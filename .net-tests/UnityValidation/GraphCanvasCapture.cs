@@ -142,7 +142,7 @@ namespace WallstopStudios.DxAudio.Validation
                     moving = moving,
                 };
                 File.WriteAllText(Path.Combine(output, "report.json"), JsonUtility.ToJson(result, true));
-                CaptureWindows(output, document, target, repaint, render, redraw);
+                CaptureCue(output, document, target, repaint, render, redraw);
                 UnityEngine.Debug.Log("DxAudio graph canvas capture passed.");
             }
             finally
@@ -156,84 +156,13 @@ namespace WallstopStudios.DxAudio.Validation
             }
         }
 
-        private static void CaptureWindows(string output, UIDocument document, RenderTexture target, Action<Event> repaint, Action render, Event redraw)
+        private static void CaptureCue(string output, UIDocument document, RenderTexture target, Action<Event> repaint, Action render, Event redraw)
         {
-            VisualElement root = document.rootVisualElement;
-            root.Clear();
-            void Capture(string path, VisualElement element, int width, int height)
+            Type studio = Type.GetType("WallstopStudios.DxAudio.Editor.DxAudioStudioWindow, WallstopStudios.DxAudio.Editor", false);
+            if (studio == null || Type.GetType("WallstopStudios.DxAudio.Editor.StudioTakes, WallstopStudios.DxAudio.Editor", false) == null)
             {
-                root.Clear();
-                VisualElement frame = new();
-                frame.style.width = width;
-                frame.style.height = height;
-                frame.style.backgroundColor = (Color)(EditorGUIUtility.isProSkin ? new Color32(56, 56, 56, 255) : new Color32(194, 194, 194, 255));
-                frame.Add(element);
-                root.Add(frame);
-                for (int count = 0; count < 6; ++count)
-                {
-                    Paint(frame, repaint, render, redraw);
-                }
-                WritePng(target, Path.Combine(output, path + ".png"), frame, repaint, render, redraw, width, height);
-                UnityEngine.Debug.Log($"Captured {path} at {width} x {height}, content {element.layout}.");
-                element.RemoveFromHierarchy();
-            }
-
-            GameObject sound = new("Inspector Fixture");
-            sound.SetActive(false);
-            try
-            {
-                AudioMixBus bus = sound.AddComponent<AudioMixBus>();
-                foreach (bool withSource in new[] { false, true })
-                {
-                    if (withSource)
-                    {
-                        sound.AddComponent<AudioListener>();
-                        sound.AddComponent<AudioSource>();
-                    }
-                    UnityEditor.Editor editor = UnityEditor.Editor.CreateEditor(bus);
-                    try
-                    {
-                        VisualElement inspector = editor.CreateInspectorGUI();
-                        inspector.Bind(editor.serializedObject);
-                        Capture(withSource ? "local-source" : "no-listener", inspector, 512, 256);
-                        inspector.Unbind();
-                    }
-                    finally
-                    {
-                        Object.DestroyImmediate(editor);
-                    }
-                }
-                VisualElement marks = new();
-                foreach (
-                    Type type in new[]
-                    {
-                        typeof(AudioMixBus),
-                        typeof(AudioFilterHost),
-                        typeof(DspLiveVoice),
-                        typeof(AudioDiagnosticsOverlay),
-                        typeof(SfxPlayer),
-                        typeof(MusicPlayer),
-                    }
-                )
-                {
-                    VisualElement row = new();
-                    row.style.flexDirection = FlexDirection.Row;
-                    row.style.alignItems = Align.Center;
-                    row.style.height = 32;
-                    Texture image = EditorGUIUtility.ObjectContent(null, type).image;
-                    Image icon = new() { image = image };
-                    icon.style.width = 16;
-                    icon.style.height = 16;
-                    icon.style.marginLeft = 14;
-                    row.Add(icon);
-                    row.Add(new Label(ObjectNames.NicifyVariableName(type.Name)));
-                    marks.Add(row);
-                }
-                Capture("components", marks, 288, 192);
-            }
-            finally
-            {
-                Object.DestroyImmediate(sound);
+                // A comparison baseline may predate the take grid.
+                return;
             }
 
             SfxVariant[] variants = new SfxVariant[5];
@@ -279,36 +208,47 @@ namespace WallstopStudios.DxAudio.Validation
             SfxLibrary library = SfxLibrary.Create(new[] { open, slam, steps });
             AssetDatabase.CreateAsset(library, "Assets/Gameplay.asset");
             AssetDatabase.SaveAssets();
-            Type studioType = Type.GetType("WallstopStudios.DxAudio.Editor.DxAudioStudioWindow, WallstopStudios.DxAudio.Editor", false);
-            Type typeToDraw = studioType ?? Type.GetType("WallstopStudios.DxAudio.Editor.DxAudioAuthoringWindow, WallstopStudios.DxAudio.Editor", true);
-            EditorWindow editorWindow = (EditorWindow)ScriptableObject.CreateInstance(typeToDraw);
+
+            EditorWindow window = (EditorWindow)ScriptableObject.CreateInstance(studio);
             try
             {
-                VisualElement view = editorWindow.rootVisualElement;
-                root.Add(view);
-                view.style.flexGrow = 1f;
-                Required(typeToDraw, "CreateGUI").Invoke(editorWindow, null);
-                if (studioType == null)
+                VisualElement view = window.rootVisualElement;
+                document.rootVisualElement.Clear();
+                VisualElement frame = new();
+                document.rootVisualElement.Add(frame);
+                frame.Add(view);
+                view.StretchToParentSize();
+                Required(studio, "CreateGUI").Invoke(window, null);
+                VisualElement browser = view.ElementAt(0);
+                Required(browser.GetType(), "Select", typeof(Object), typeof(Object)).Invoke(browser, new object[] { library, steps });
+                bool hasAudition = Type.GetType("WallstopStudios.DxAudio.Editor.StudioAudition, WallstopStudios.DxAudio.Editor", false) != null;
+
+                void Capture(string name, int width, int height)
                 {
-                    Required(typeToDraw, "SetTarget", typeof(Object)).Invoke(editorWindow, new object[] { steps });
+                    frame.style.width = width;
+                    frame.style.height = height;
+                    for (int pass = 0; pass < 6; ++pass)
+                    {
+                        Paint(frame, repaint, render, redraw);
+                    }
+                    if (
+                        !string.Equals(view.Q<Label>("studio-title")?.text, steps.Key, StringComparison.Ordinal)
+                        || view.Query<Button>(className: "dxa-take").ToList().Count != variants.Length
+                        || (hasAudition && (view.Q("studio-problems") == null || view.Q("studio-play") == null))
+                    )
+                    {
+                        throw new InvalidOperationException($"Studio did not show the footstep and its controls at {width} x {height}.");
+                    }
+                    WritePng(target, Path.Combine(output, name), frame, repaint, render, redraw, width, height);
                 }
-                else
-                {
-                    VisualElement studio = view.ElementAt(0);
-                    Required(studio.GetType(), "Select", typeof(Object), typeof(Object)).Invoke(studio, new object[] { library, steps });
-                }
-                Capture("studio", view, 1440, 940);
-                Capture("narrow", view, 760, 620);
-                if (studioType != null)
-                {
-                    VisualElement studio = view.ElementAt(0);
-                    studio.ToggleInClassList("dxaudio--light");
-                    Capture("alternate-palette", view, 1440, 940);
-                }
+
+                Capture("cue-authoring.png", Width, Height);
+                Capture("studio.png", 1440, 940);
+                Capture("narrow.png", 760, 620);
             }
             finally
             {
-                Object.DestroyImmediate(editorWindow);
+                Object.DestroyImmediate(window);
             }
         }
 
@@ -418,7 +358,7 @@ namespace WallstopStudios.DxAudio.Validation
 
                 if (changed < pixelCount / 100)
                 {
-                    throw new InvalidOperationException("The graph canvas rendered a blank image.");
+                    throw new InvalidOperationException($"The editor rendered a blank image for {Path.GetFileName(path)}.");
                 }
 
                 File.WriteAllBytes(path, ImageConversion.EncodeToPNG(readback));

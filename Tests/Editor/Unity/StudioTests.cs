@@ -1,6 +1,7 @@
 namespace WallstopStudios.DxAudio.Tests.Editor
 {
     using NUnit.Framework;
+    using UnityEditor;
     using UnityEditor.UIElements;
     using UnityEngine;
     using UnityEngine.UIElements;
@@ -8,6 +9,99 @@ namespace WallstopStudios.DxAudio.Tests.Editor
 
     public sealed class StudioTests
     {
+        [Test]
+        public void AClipDroppedAfterASyntheticTakeDoesNotInheritItsRecipe()
+        {
+            using MadeObjects made = new();
+            AudioClip clip = made.Track(AudioClip.Create("New take", 2400, 1, 48000, false));
+            DspNoiseAsset noise = made.Track(DspNoiseAsset.Create());
+            DspGraphAsset graph = made.Track(DspGraphAsset.CreateSourceGraph(new[] { DspGraphNode.ForSource("noise", noise) }, null, "noise"));
+            SfxVariant synthetic = SfxVariant.FromRecipe(new SfxRenderRecipe(graph, seed: 41UL, lengthSeconds: 0.3f));
+            SfxCue cue = made.Track(SfxCue.Create(new[] { synthetic }));
+            using SerializedObject asset = new(cue);
+            Assert.That(SfxCueEditor.AppendTakes(asset, new Object[] { clip }), Is.True);
+            Assert.That(cue.Variants[0].Recipe.Graph == graph, Is.True);
+            Assert.That(cue.Variants[0].Recipe.Seed, Is.EqualTo(41UL));
+            Assert.That(cue.Variants[1].Clip == clip, Is.True);
+            Assert.That(cue.Variants[1].HasRecipe, Is.False);
+            asset.FindProperty("_variants").GetArrayElementAtIndex(1).FindPropertyRelative("_clip").objectReferenceValue = null;
+            Assert.That(asset.ApplyModifiedProperties(), Is.True);
+            Assert.That(cue.Variants[1].IsPlayable, Is.False);
+        }
+
+        [Test]
+        public void TakeCardsIncludeTheLastChannelAndFrameAndTrackSelection()
+        {
+            using MadeObjects made = new();
+            AudioClip clip = made.Track(AudioClip.Create("Tail", 4097, 2, 8000, false));
+            float[] pcm = new float[clip.samples * clip.channels];
+            pcm[pcm.Length - 1] = -0.5f;
+            Assert.That(clip.SetData(pcm, 0), Is.True);
+            SfxCue cue = made.Track(SfxCue.Create(new[] { null, new SfxVariant(clip), new SfxVariant(clip) }));
+            StudioTakes takes = new(cue);
+            Assert.That(takes.SelectedIndex, Is.EqualTo(1));
+            Assert.That(takes.Q<Label>(className: "dxa-heading").text, Does.Contain("random"));
+            Assert.That(takes.Q<Button>("take-0").enabledSelf, Is.False);
+            Assert.That(takes.Q<Label>("peak-1").text, Is.EqualTo("-6.0 dBFS"));
+            Assert.That(takes.Q<Label>("length-1").text, Is.EqualTo("0.51 s"));
+            takes.Select(2);
+            Assert.That(takes.SelectedIndex, Is.EqualTo(2));
+            takes.Select(-1);
+            takes.Select(0);
+            takes.Select(3);
+            Assert.That(takes.SelectedIndex, Is.EqualTo(2));
+            Assert.That(takes.Q<Button>("take-2").ClassListContains("dxa-chosen"), Is.True);
+            Assert.That(takes.Query<Button>(className: "dxa-chosen").ToList().Count, Is.EqualTo(1));
+        }
+
+        [Test]
+        public void TheHeaderDistinguishesShufflingFromRandomDraws()
+        {
+            using MadeObjects made = new();
+            AudioClip clip = made.Track(AudioClip.Create("Take", 400, 1, 8000, false));
+            SfxVariant[] variants = { new(clip), new(clip) };
+            SfxCue shuffle = made.Track(SfxCue.CreateWithVariation(variants, new SfxVariation { UseShuffle = true }));
+            StudioTakes takes = new(shuffle);
+            Assert.That(takes.Q<Label>(className: "dxa-heading").text, Does.Contain("shuffle cycle"));
+        }
+
+        [Test]
+        public void EmptyAndSilentTakesHaveDifferentReadouts()
+        {
+            using MadeObjects made = new();
+            StudioTakes empty = new(made.Track(SfxCue.Create(null)));
+            Assert.That(empty.SelectedIndex, Is.EqualTo(-1));
+            AudioClip silence = made.Track(AudioClip.Create("Rest", 800, 1, 8000, false));
+            StudioTakes takes = new(made.Track(SfxCue.Create(new[] { new SfxVariant(null), new SfxVariant(silence) })));
+            Assert.That(takes.Q<Label>("peak-0").text, Is.EqualTo("No clip"));
+            Assert.That(takes.Q<Label>("peak-1").text, Is.EqualTo("Silent"));
+        }
+
+        [Test]
+        public void RequestingASyntheticWaveformUsesTheRecipe()
+        {
+            using MadeObjects made = new();
+            DspNoiseAsset noise = made.Track(DspNoiseAsset.Create());
+            DspGraphAsset graph = made.Track(DspGraphAsset.CreateSourceGraph(new[] { DspGraphNode.ForSource("noise", noise) }, null, "noise"));
+            SfxVariant take = SfxVariant.FromRecipe(new SfxRenderRecipe(graph, seed: 4UL, lengthSeconds: 0.2f));
+            StudioTakes takes = new(made.Track(SfxCue.Create(new[] { take })));
+            Assert.That(takes.Q<Label>("peak-0").text, Is.EqualTo("Click to render"));
+            takes.Select(0);
+            Assert.That(takes.Q<Label>("peak-0").text, Does.EndWith("dBFS"));
+            Assert.That(take.Clip == null, Is.True);
+        }
+
+        [Test]
+        public void AnOversizedClipStillHasADurationAndCanBeSelected()
+        {
+            using MadeObjects made = new();
+            AudioClip longClip = made.Track(AudioClip.Create("Long", MixMonitorWaveforms.MaxSamples + 1, 1, 48000, false));
+            StudioTakes takes = new(made.Track(SfxCue.Create(new[] { new SfxVariant(longClip) })));
+            Assert.That(takes.SelectedIndex, Is.Zero);
+            Assert.That(takes.Q<Label>("peak-0").text, Is.EqualTo("No waveform"));
+            Assert.That(takes.Q<Label>("length-0").text, Is.EqualTo("41.67 s"));
+        }
+
         [Test]
         public void FilterFindsTheClipAndKeyAndKeepsTheRightLibrary()
         {

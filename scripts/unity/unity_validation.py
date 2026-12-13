@@ -45,6 +45,7 @@ from __future__ import annotations
 
 import argparse
 import contextlib
+import hashlib
 import html
 import io
 import json
@@ -70,6 +71,7 @@ if TYPE_CHECKING:
 
 import webgl_drive
 
+TOOLING_ROOT = Path(__file__).resolve().parents[2]
 UNITY_VERSION_PATTERN = re.compile(r"^\d+\.\d+\.\d+f\d+$")
 LABEL_PATTERN = re.compile(r"^[A-Za-z0-9-]+$")
 COUNT_PATTERN = re.compile(r"^[0-9]{1,9}$")
@@ -732,7 +734,7 @@ def _manifest_dependencies(dxmessaging_version: str) -> dict[str, object]:
 
 
 def _stage_unity_helpers(project_path: Path, staged_package: Path) -> dict[str, str]:
-    inventory = Path(__file__).resolve().parents[2] / ".github/checks/unity-helpers-inventory.json"
+    inventory = TOOLING_ROOT / ".github/checks/unity-helpers-inventory.json"
     revision = json.loads(inventory.read_text(encoding="utf-8"))["revision"]
     helper_path = project_path / "UnityHelpers"
     helper_path.mkdir()
@@ -930,7 +932,7 @@ def _run_smoke(
 
 def _stage_package(package_root: Path, project_path: Path, manifest: dict[str, object]) -> None:
     """Stage the package beside the project and point the manifest at it."""
-    prepare_script = Path(__file__).resolve().parents[2] / "scripts/unity/prepare-package.py"
+    prepare_script = TOOLING_ROOT / "scripts/unity/prepare-package.py"
     prepare_args = [
         sys.executable,
         str(prepare_script),
@@ -1356,20 +1358,133 @@ def _validate_capture_png(path: Path, dimensions: tuple[object, object]) -> None
         raise ValueError(f"{path.name} has invalid PNG image data")
 
 
+# Hash checkout contents. Modification times change on checkout and commit dates on a squash.
+MANUAL_SOURCES = (
+    ".net-tests/UnityValidation/GraphCanvasCapture.cs",
+    "Editor/DxAudio.uss",
+    "Editor/DxAudioEditorTheme.cs",
+    "Editor/DxAudioStudioWindow.cs",
+    "Editor/StudioTakes.cs",
+    "Editor/StudioVariation.cs",
+    "Editor/StudioAudition.cs",
+    "Editor/MixMonitorWaveforms.cs",
+    "Editor/DxAudioInspectorUi.cs",
+    "Editor/DxAudioAssetDetails.cs",
+    "Editor/DxAudioValidation.cs",
+    "Editor/DxAudioProblemSettings.cs",
+    "Editor/SfxCueEditor.cs",
+    "Editor/DxAudioAuthoringWindow.cs",
+    "Editor/DspGraphBudgetBar.cs",
+    "Editor/DspGraphCanvas.cs",
+    "Editor/DspGraphMinimap.cs",
+    "Editor/DspGraphSpectrumView.cs",
+    "Editor/DspGraphNodeMeter.cs",
+    "Editor/DspAuditionPanel.cs",
+)
+MANUAL_CAPTURES = {"cue-authoring.png": "cue-authoring.png", "dsp-graph.png": "overview.png"}
+MANUAL_DIMENSIONS = (1920, 1080)
+
+
+def _fingerprints(root: Path, paths: Sequence[str]) -> dict[str, str]:
+    return {path: hashlib.sha256((root / path).read_bytes()).hexdigest() for path in paths}
+
+
+def record_manual_captures(root: Path, canvas: Path, report: dict[str, object]) -> None:
+    """Package the two rendered windows and their exact inputs beside the graph measurements."""
+    output = canvas / "manual"
+    dimensions = (report["width"], report["height"])
+    try:
+        for name in MANUAL_CAPTURES.values():
+            _validate_capture_png(canvas / name, dimensions)
+        sources = _fingerprints(root, MANUAL_SOURCES)
+        output.mkdir(exist_ok=True)
+        for name, original in MANUAL_CAPTURES.items():
+            shutil.copyfile(canvas / original, output / name)
+        provenance = {key: report[key] for key in ("revision", "unity", "skin", "graphicsApi")}
+        provenance["capturedAt"] = _utc_text(datetime.now(UTC))
+        _write_json(
+            output / "capture-manifest.json",
+            {
+                "schema": 1,
+                "captures": {Path(name).stem: list(dimensions) for name in MANUAL_CAPTURES},
+                "provenance": provenance,
+                "sources": sources,
+                "sha256": _fingerprints(output, tuple(MANUAL_CAPTURES)),
+            },
+        )
+    except (ValueError, OSError, zlib.error) as error:
+        raise ValidationFailure(f"Cannot record manual captures: {error}") from error
+
+
+def _check_capture_origin(report: dict[str, object]) -> None:
+    for key in ("unity", "graphicsApi", "skin", "revision"):
+        field = report.get(key)
+        if not isinstance(field, str) or not field.strip():
+            raise ValueError(f"missing {key}")
+    if re.fullmatch(r"[0-9a-f]{40}", cast("str", report["revision"])) is None:
+        raise ValueError("the receipt needs a full Git revision")
+    if UNITY_VERSION_PATTERN.fullmatch(cast("str", report["unity"])) is None:
+        raise ValueError("invalid Unity version")
+    if report["graphicsApi"] == "Null":
+        raise ValueError("Unity ran without graphics")
+    if report["skin"] not in ("light", "dark"):
+        raise ValueError("unknown editor skin")
+
+
+def check_manual_captures(options: argparse.Namespace) -> int:
+    """Verify the published PNGs against their original capture inputs on any checkout."""
+    root = Path(options.package_root)
+    images = root / "Documentation~/images"
+    manifest = images / "capture-manifest.json"
+    try:
+        raw: object = json.loads(manifest.read_text(encoding="utf-8"))
+        if not isinstance(raw, dict):
+            raise ValueError("expected a JSON object")
+        report = cast("dict[str, object]", raw)
+        if report.get("schema") != 1 or report.get("captures") != {
+            Path(name).stem: list(MANUAL_DIMENSIONS) for name in MANUAL_CAPTURES
+        }:
+            raise ValueError("invalid schema, capture names or dimensions")
+        provenance = report.get("provenance")
+        if not isinstance(provenance, dict):
+            raise ValueError("missing provenance")
+        origin = cast("dict[str, object]", provenance)
+        _check_capture_origin(origin)
+        datetime.strptime(str(origin.get("capturedAt")), "%Y-%m-%dT%H:%M:%S%z")
+        for name in MANUAL_CAPTURES:
+            _validate_capture_png(images / name, MANUAL_DIMENSIONS)
+        for section, actual in (
+            ("sources", _fingerprints(root, MANUAL_SOURCES)),
+            ("sha256", _fingerprints(images, tuple(MANUAL_CAPTURES))),
+        ):
+            expected = report.get(section)
+            if not isinstance(expected, dict):
+                raise ValueError(f"missing {section} list")
+            hashes = cast("dict[str, object]", expected)
+            if hashes.keys() != actual.keys():
+                raise ValueError(f"incomplete {section} list")
+            changed = [name for name, digest in actual.items() if hashes[name] != digest]
+            if changed:
+                raise ValueError(f"changed since capture: {', '.join(changed)}")
+    except (ValueError, OSError, zlib.error) as error:
+        raise ValidationFailure(
+            f"Invalid {manifest.name}: {error}. Refresh the images with Unity Tests (capture_graphics)."
+        ) from error
+    print(f"Manual captures match the recorded sources from {origin['revision']}.")
+    return 0
+
+
 def _graph_capture_report(directory: Path) -> dict[str, object]:
     try:
         parsed: object = json.loads((directory / "report.json").read_text(encoding="utf-8"))
         if not isinstance(parsed, dict):
             raise ValueError("the receipt must be a JSON object")
         report = cast("dict[str, object]", parsed)
-        for key in ("unity", "graphicsApi", "graphicsDevice", "processor", "skin", "revision"):
+        _check_capture_origin(report)
+        for key in ("graphicsDevice", "processor"):
             field = report.get(key)
             if not isinstance(field, str) or not field.strip():
                 raise ValueError(f"missing {key}")
-        if re.fullmatch(r"[0-9a-f]{40}", cast("str", report["revision"])) is None:
-            raise ValueError("the receipt needs a full Git revision")
-        if report["graphicsApi"] == "Null":
-            raise ValueError("Unity ran without graphics")
         if (report.get("nodes"), report.get("edges"), report.get("modules")) != (16, 32, 8):
             raise ValueError("the fixture needs 16 nodes, 32 edges, and eight modules")
         for name in ("overview.png", "module.png"):
@@ -1505,7 +1620,7 @@ def run(options: argparse.Namespace) -> int:
         staged_package = project_path / "DxAudio"
         sample_path = assets_path / "Samples"
         docs_path = assets_path / "DocSnippets"
-        prepare_script = Path(__file__).resolve().parents[2] / "scripts/unity/prepare-package.py"
+        prepare_script = TOOLING_ROOT / "scripts/unity/prepare-package.py"
         prepare_args = [
             sys.executable,
             str(prepare_script),
@@ -1545,10 +1660,13 @@ def run(options: argparse.Namespace) -> int:
     if capture_mode:
         editor = assets_path / "Editor"
         editor.mkdir()
-        tooling_root = Path(__file__).resolve().parents[2]
         shutil.copyfile(
-            tooling_root / ".net-tests/UnityValidation/GraphCanvasCapture.cs",
+            TOOLING_ROOT / ".net-tests/UnityValidation/GraphCanvasCapture.cs",
             editor / "GraphCanvasCapture.cs",
+        )
+        shutil.copyfile(
+            TOOLING_ROOT / ".net-tests/UnityValidation/ReviewGraphCanvasCapture.cs",
+            editor / "ReviewGraphCanvasCapture.cs",
         )
         (assets_path / "DxAudioCaptureTheme.tss").write_text(
             '@import url("unity-theme://default");\n', encoding="utf-8"
@@ -1581,7 +1699,11 @@ def run(options: argparse.Namespace) -> int:
         editor_timeout = smoke_timeout
     elif capture_mode:
         unity_args.extend(
-            ["-executeMethod", "WallstopStudios.DxAudio.Validation.GraphCanvasCapture.Run", "-quit"]
+            [
+                "-executeMethod",
+                "WallstopStudios.DxAudio.Validation.ReviewGraphCanvasCapture.Run",
+                "-quit",
+            ]
         )
         editor_timeout = float(options.editor_timeout_seconds)
     elif build:
@@ -1690,6 +1812,10 @@ def run(options: argparse.Namespace) -> int:
             raise ValidationFailure(
                 "Graph capture evidence does not match the requested editor and revision."
             )
+        # The comparison uses today's renderer for both revisions. Only the candidate
+        # can have a manifest that ties the renderer and the window to one revision.
+        if package_root == TOOLING_ROOT:
+            record_manual_captures(package_root, artifacts_path / "graph-canvas", report)
         return 0
     if not results_path.is_file():
         write_redacted_tail(log_path)
@@ -2089,6 +2215,11 @@ def build_parser() -> argparse.ArgumentParser:
     compare_parser.add_argument("--before", required=True)
     compare_parser.add_argument("--after", required=True)
     compare_parser.set_defaults(handler=compare_graph_canvas)
+    manual_parser = subparsers.add_parser(
+        "check-manual-captures", help="verify the manual's screenshots and editor sources"
+    )
+    manual_parser.add_argument("--package-root", default=TOOLING_ROOT)
+    manual_parser.set_defaults(handler=check_manual_captures)
     return parser
 
 

@@ -107,6 +107,92 @@ class RedactionTests(unittest.TestCase):
 
 
 class GraphCanvasCaptureTests(unittest.TestCase):
+    def test_manual_check_rejects_stale_sources_swapped_images_and_incomplete_receipts(
+        self,
+    ) -> None:
+        with (
+            tempfile.TemporaryDirectory() as directory,
+            patch.object(validation, "MANUAL_SOURCES", ("Editor/Studio.cs",)),
+            patch.object(validation, "MANUAL_DIMENSIONS", (2, 2)),
+        ):
+            root = Path(directory)
+            canvas = root / "graph-canvas"
+            self.write_capture(canvas, "a" * 40, 4.0)
+            report = json.loads((canvas / "report.json").read_text(encoding="utf-8"))
+            window = root / "Editor/Studio.cs"
+            window.parent.mkdir()
+            window.write_text("original", encoding="utf-8")
+            validation.record_manual_captures(root, canvas, report)
+            images = root / "Documentation~/images"
+            shutil.copytree(canvas / "manual", images)
+            cue = images / "cue-authoring.png"
+            graph = images / "dsp-graph.png"
+            manifest = images / "capture-manifest.json"
+            original = manifest.read_bytes()
+            args = ["check-manual-captures", "--package-root", directory]
+
+            def reject(message: str) -> None:
+                with contextlib.redirect_stderr(io.StringIO()) as stderr:
+                    assert validation.main(args) == 1
+                assert message in stderr.getvalue(), stderr.getvalue()
+
+            assert validation.main(args) == 0
+            window.write_text("new layout", encoding="utf-8")
+            reject("Studio.cs")
+            window.write_text("original", encoding="utf-8")
+            cue.write_bytes(graph.read_bytes())
+            reject("cue-authoring.png")
+            shutil.copyfile(canvas / cue.name, cue)
+            for field in ("schema", "sources", "provenance", "sha256", "captures"):
+                receipt = json.loads(original)
+                del receipt[field]
+                manifest.write_text(json.dumps(receipt), encoding="utf-8")
+                reject("capture-manifest.json")
+            for section, key, value in (
+                ("provenance", "revision", "not a sha"),
+                ("provenance", "graphicsApi", "Null"),
+                ("provenance", "unity", "unknown"),
+                ("provenance", "skin", "unknown"),
+                ("provenance", "capturedAt", "not a date"),
+                ("captures", "cue-authoring", [1, 2]),
+                ("sources", "bogus", "a" * 64),
+            ):
+                receipt = json.loads(original)
+                receipt[section][key] = value
+                manifest.write_text(json.dumps(receipt), encoding="utf-8")
+                reject("capture-manifest.json")
+            manifest.write_bytes(original)
+            assert validation.main(args) == 0
+            graph.unlink()
+            reject("dsp-graph.png")
+
+    def test_manual_capture_uses_the_rendered_files_and_window_sources(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            canvas = root / "graph-canvas"
+            self.write_capture(canvas, "a" * 40, 4.0)
+            report = json.loads((canvas / "report.json").read_text(encoding="utf-8"))
+            with patch.object(validation, "MANUAL_SOURCES", ("Editor/Studio.cs",)):
+                window = root / "Editor/Studio.cs"
+                window.parent.mkdir()
+                window.write_text("reviewed layout", encoding="utf-8")
+                validation.record_manual_captures(root, canvas, report)
+                images = canvas / "manual"
+                manifest = json.loads(
+                    (images / "capture-manifest.json").read_text(encoding="utf-8")
+                )
+                assert manifest["provenance"]["revision"] == "a" * 40
+                assert manifest["captures"] == {"cue-authoring": [2, 2], "dsp-graph": [2, 2]}
+                assert (images / "dsp-graph.png").read_bytes() == (
+                    canvas / "overview.png"
+                ).read_bytes()
+                assert set(manifest["sources"]) == {"Editor/Studio.cs"}
+                assert len(manifest["sha256"]["cue-authoring.png"]) == 64
+                (canvas / "cue-authoring.png").write_bytes(b"truncated")
+                _expect_validation_failure(
+                    lambda: validation.record_manual_captures(root, canvas, report)
+                )
+
     def test_requires_two_matched_captures_and_enforces_the_candidate_budget(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
             before = Path(directory) / "baseline"
@@ -232,14 +318,14 @@ class GraphCanvasCaptureTests(unittest.TestCase):
 
         header = struct.pack(">IIBBBBB", 2, 2, 8, 2, 0, 0, 0)
         scanlines = b"\0\xff\0\0\0\xff\0" + b"\0\0\0\xff\xff\xff\xff"
-        png = (
-            b"\x89PNG\r\n\x1a\n"
-            + chunk(b"IHDR", header)
-            + chunk(b"IDAT", zlib.compress(scanlines))
-            + chunk(b"IEND", b"")
-        )
-        (path / "overview.png").write_bytes(png)
-        (path / "module.png").write_bytes(png)
+        for name in ("overview.png", "module.png", "cue-authoring.png"):
+            pixels = bytes(len(scanlines)) if name == "cue-authoring.png" else scanlines
+            (path / name).write_bytes(
+                b"\x89PNG\r\n\x1a\n"
+                + chunk(b"IHDR", header)
+                + chunk(b"IDAT", zlib.compress(pixels))
+                + chunk(b"IEND", b"")
+            )
 
 
 class PlayerBuildTests(unittest.TestCase):

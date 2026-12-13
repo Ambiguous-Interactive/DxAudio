@@ -990,12 +990,19 @@ class CdpConnection:
         return b"".join(fragments).decode("utf-8", errors="replace")
 
 
-def _page_target_url(cdp_port: int, timeout_seconds: float) -> str:
+def _page_target_url(
+    cdp_port: int, timeout_seconds: float, browser: subprocess.Popen[bytes]
+) -> str:
     """Return the page target's websocket URL once the DevTools socket listens."""
     listing_url = f"http://127.0.0.1:{cdp_port}/json/list"
     deadline = time.monotonic() + timeout_seconds
     request = urllib.request.Request(listing_url, method="GET")
     while time.monotonic() < deadline:
+        status = browser.poll()
+        if status is not None:
+            raise DriveFailure(
+                f"the browser exited with code {status} before exposing a page target."
+            )
         try:
             with urllib.request.urlopen(request, timeout=2) as response:  # noqa: S310 - fixed loopback URL.
                 targets = _as_list(json.loads(response.read().decode("utf-8")))
@@ -1013,8 +1020,10 @@ def _page_target_url(cdp_port: int, timeout_seconds: float) -> str:
     raise DriveFailure(f"the browser never exposed a page target on port {cdp_port}.")
 
 
-def _connect_to_page(cdp_port: int, timeout_seconds: float) -> CdpConnection:
-    websocket_url = _page_target_url(cdp_port, timeout_seconds)
+def _connect_to_page(
+    cdp_port: int, timeout_seconds: float, browser: subprocess.Popen[bytes]
+) -> CdpConnection:
+    websocket_url = _page_target_url(cdp_port, timeout_seconds, browser)
     parts = urllib.parse.urlsplit(websocket_url)
     host = parts.hostname or "127.0.0.1"
     port = parts.port or cdp_port
@@ -1150,7 +1159,7 @@ def run_drive(options: DriveOptions) -> int:
             stderr=subprocess.DEVNULL,
             start_new_session=sys.platform != "win32",
         )
-        connection = _connect_to_page(cdp_port, 30.0)
+        connection = _connect_to_page(cdp_port, 30.0, browser_process)
         if _wait_for_document_ready(connection, 30.0):
             try:
                 connection.click(20, 20)
@@ -1182,15 +1191,15 @@ def run_drive(options: DriveOptions) -> int:
     findings.extend(drum_findings)
     if stall:
         findings.insert(0, _fail(stall))
-    failed = ""
+    failures: list[str] = []
     for finding in findings:
         message = options.redact(finding.message)
         prefix = {"fail": "", "warning": "::warning::", "note": ""}.get(finding.severity, "")
         print(f"{prefix}{message}", flush=True)
-        if finding.severity == "fail" and not failed:
-            failed = message
-    if failed:
-        raise DriveFailure(failed)
+        if finding.severity == "fail":
+            failures.append(message)
+    if failures:
+        raise DriveFailure("\n".join(failures))
     _write_step_summary(report_path, findings, options.redact)
     print("WebGL drive PASSED.", flush=True)
     return 0
