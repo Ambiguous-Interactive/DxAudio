@@ -350,7 +350,8 @@ namespace WallstopStudios.DxAudio
         /// <summary>Moves fades, ducks, and player volume on by <paramref name="deltaSeconds"/>. Called each frame.</summary>
         internal void Tick(float deltaSeconds)
         {
-            float step = Math.Max(0f, deltaSeconds);
+            // A non-finite step would poison the clock for every later stop.
+            float step = MusicRamp.ClampDuration(deltaSeconds);
             _clock += step;
             if (_ducks.SweepAbandoned(out _))
             {

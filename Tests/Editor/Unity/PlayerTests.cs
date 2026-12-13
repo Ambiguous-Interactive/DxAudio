@@ -378,6 +378,26 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             Assert.That(musicVoice.volume, Is.EqualTo(0.75f).Within(0.001f));
         }
 
+        [TestCase(float.NaN)]
+        [TestCase(float.PositiveInfinity)]
+        [TestCase(float.NegativeInfinity)]
+        public void NonFiniteMusicDurationsApplyAndReleaseImmediately(float duration)
+        {
+            using MadeObjects made = new();
+            MusicPlayer player = MusicPlayer(made);
+            MusicLibrary library = made.Track(MusicLibrary.Create(null, duration, duration));
+            MusicDuck duck = made.Track(MusicDuck.Create(MusicDuckHolders.One, 0.5f, applySeconds: duration, releaseSeconds: duration));
+            Assert.That(library.FadeInSeconds, Is.Zero);
+            Assert.That(library.FadeOutSeconds, Is.Zero);
+            Assert.That(duck.ApplySeconds, Is.Zero);
+            Assert.That(duck.ReleaseSeconds, Is.Zero);
+
+            MusicDuckLease lease = player.Duck(duck);
+            Assert.That(player.Attenuation.volumeScale, Is.EqualTo(0.5f).Within(0.001f));
+            Assert.That(player.Release(lease), Is.True);
+            Assert.That(player.Attenuation.volumeScale, Is.EqualTo(1f).Within(0.001f));
+        }
+
         [Test]
         public void DucksComposeRampAndRelease()
         {
@@ -594,6 +614,28 @@ namespace WallstopStudios.DxAudio.Tests.Editor
 
             Assert.That(monitor.Timeline.VoiceWasStolen(victimFrame, 0, 1d), Is.EqualTo(steal));
             Assert.That(monitor.Timeline.VoiceWasStolen(victimFrame + 1, 0, 1d), Is.False);
+        }
+
+        [TestCase(float.NaN)]
+        [TestCase(float.PositiveInfinity)]
+        [TestCase(float.NegativeInfinity)]
+        public void AnInvalidFrameCannotMoveTheStopDeadline(float seconds)
+        {
+            using MadeObjects made = new();
+            MusicTrack town = made.Track(MusicTrack.Create(Clip(made), context: "town"));
+            MusicPlayer player = MusicPlayer(made);
+            player.Library = made.Track(MusicLibrary.Create(new[] { town }, fadeInSeconds: 0f, fadeOutSeconds: 1f));
+            Assert.That(player.PlayContext("town"), Is.True);
+            player.Paused = true;
+            player.Stop();
+
+            player.Tick(seconds);
+            player.Tick(0.5f);
+            Assert.That(player.TryObserveDeck(0, out MusicTrack fading, out float fade), Is.True);
+            Assert.That(fading, Is.SameAs(town));
+            Assert.That(fade, Is.EqualTo(0.5f).Within(0.001f));
+            player.Tick(0.5f);
+            Assert.That(player.TryObserveDeck(0, out _, out _), Is.False);
         }
 
         [Test]

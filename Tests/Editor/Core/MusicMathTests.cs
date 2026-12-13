@@ -62,6 +62,36 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             Assert.That(new MusicRamp(0f, 1f, 1f, MusicEase.Linear).Advance(-1f), Is.Zero, "time never runs backwards");
         }
 
+        [TestCase(float.NaN)]
+        [TestCase(float.PositiveInfinity)]
+        [TestCase(float.NegativeInfinity)]
+        [TestCase(-1f)]
+        public void AnInvalidRampDurationLandsOnItsTarget(float seconds)
+        {
+            MusicRamp ramp = new(0f, 1f, seconds, MusicEase.Linear);
+            Assert.That(ramp.seconds, Is.Zero);
+            Assert.That(ramp.IsFinished, Is.True);
+            Assert.That(ramp.Progress, Is.EqualTo(1f));
+            Assert.That(ramp.Value, Is.EqualTo(1f));
+            Assert.That(ramp.Advance(10f), Is.EqualTo(1f));
+
+            MusicRamp fadeOut = ramp.Retarget(0f, seconds, MusicEase.InOutSine);
+            Assert.That(fadeOut.IsFinished, Is.True);
+            Assert.That(fadeOut.Value, Is.Zero.Within(Tolerance));
+        }
+
+        [TestCase(float.NaN)]
+        [TestCase(float.PositiveInfinity)]
+        [TestCase(float.NegativeInfinity)]
+        public void AnInvalidFadeDurationStopsTheVoiceOnce(float seconds)
+        {
+            MusicStopSchedule schedule = new();
+            schedule.Arm(now: 5f, fadeSeconds: seconds);
+            Assert.That(schedule.TryFinish(5f), Is.True);
+            Assert.That(schedule.IsScheduled, Is.False);
+            Assert.That(schedule.TryFinish(5f), Is.False);
+        }
+
         [Test]
         public void AttenuationClampsComposesAndInterpolates()
         {

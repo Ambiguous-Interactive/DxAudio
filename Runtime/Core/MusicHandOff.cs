@@ -58,7 +58,7 @@ namespace WallstopStudios.DxAudio
 
         public void Arm(float now, float fadeSeconds)
         {
-            _deadline = now + Math.Max(0f, fadeSeconds);
+            _deadline = now + MusicRamp.ClampDuration(fadeSeconds);
         }
 
         public void Cancel()

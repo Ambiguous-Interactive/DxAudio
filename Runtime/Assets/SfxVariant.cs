@@ -257,9 +257,10 @@ namespace WallstopStudios.DxAudio
             return clip == null ? 0f : Clamped(clip.length, authoredSeconds);
         }
 
+        /// <summary>A non-finite offset or clip length starts playback at zero.</summary>
         public static float Clamped(float clipLengthSeconds, float authoredSeconds)
         {
-            if (authoredSeconds <= 0f)
+            if (authoredSeconds <= 0f || !AudioMath.IsFinite(authoredSeconds) || !AudioMath.IsFinite(clipLengthSeconds))
             {
                 return 0f;
             }

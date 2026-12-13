@@ -81,14 +81,16 @@ namespace WallstopStudios.DxAudio
             duck._volumeScale = volumeScale;
             duck._lowPassCutoffHz = lowPassCutoffHz;
             duck._highPassCutoffHz = highPassCutoffHz;
-            duck._applySeconds = Mathf.Max(0f, applySeconds);
-            duck._releaseSeconds = Mathf.Max(0f, releaseSeconds);
+            duck._applySeconds = MusicRamp.ClampDuration(applySeconds);
+            duck._releaseSeconds = MusicRamp.ClampDuration(releaseSeconds);
             return duck;
         }
 
         /// <inheritdoc />
         public void OnAfterDeserialize()
         {
+            _applySeconds = MusicRamp.ClampDuration(_applySeconds);
+            _releaseSeconds = MusicRamp.ClampDuration(_releaseSeconds);
             if (CurrentEaseVersion <= _easeVersion)
             {
                 return;
