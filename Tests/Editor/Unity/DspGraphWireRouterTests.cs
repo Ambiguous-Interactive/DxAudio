@@ -144,6 +144,32 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             Assert.That(path.Count, Is.GreaterThan(2));
         }
 
+        [TestCase(true, TestName = "Stacked nodes leave no other nearby turn")]
+        [TestCase(false, TestName = "Distant nodes do not force a long detour")]
+        public void AGraphOpenForRepairRoutesAroundTheLastCardEvenOverBudget(bool stacked)
+        {
+            const int Last = DspGraph.MaximumNodes;
+            Rect[] cards = new Rect[Last + 1];
+            cards[0] = new Rect(-176f, -34f, 170f, 68f);
+            cards[1] = new Rect(6f, 246f, 170f, 68f);
+            for (int index = 2; index < Last; ++index)
+            {
+                cards[index] = stacked ? cards[0] : new Rect(2000f + 200f * index, 0f, 170f, 68f);
+            }
+            cards[Last] = new Rect(-85f, 82f, 170f, 116f);
+            Vector2 start = DspGraphCanvas.PortPosition(cards[0], true, 1f);
+            Vector2 end = DspGraphCanvas.PortPosition(cards[1], false, 1f);
+            DspGraphWireRouter router = new(cards.Length, 1);
+            List<Vector2> path = new(router.PathCapacity);
+            router.Layout(cards, 1f);
+            router.Route(start, end, path);
+            AssertClear(path, start, end, cards);
+            foreach (Vector2 point in path)
+            {
+                Assert.That(Mathf.Abs(point.x), Is.LessThan(90f));
+            }
+        }
+
         [Test]
         public void AnEnclosedPortKeepsBothEndpointsAndRecoversWhenTheGapOpens()
         {

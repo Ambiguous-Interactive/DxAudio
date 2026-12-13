@@ -10,7 +10,7 @@ namespace WallstopStudios.DxAudio.Editor
         private const float Clearance = 1.4f;
         private const float BendRadius = 14f;
         private const int BendSteps = 5;
-        internal int PathCapacity => 2 + Math.Max(2 * (BendSteps + 1), _corners.Length);
+        internal int PathCapacity => 2 + Math.Max(2 * (BendSteps + 1), Math.Min(_corners.Length, DspGraph.MaximumNodes * 4));
 
         private readonly (float left, float top, float right, float bottom)[] _boxes;
         private readonly List<(float left, float right, float y, Vector2 start, Vector2 end)> _lanes;
@@ -28,10 +28,10 @@ namespace WallstopStudios.DxAudio.Editor
         {
             _boxes = new (float, float, float, float)[nodes];
             _lanes = new(edges);
-            // Keep the corner search bounded for over-budget assets that open for repair.
-            int corners = Math.Min(nodes, DspGraph.MaximumNodes) * 4;
+            // Graphs open for repair still need every corner. Skip the quadratic cache above the node limit.
+            int corners = nodes * 4;
             _corners = new Vector2[corners];
-            _neighbors = new int[corners * corners];
+            _neighbors = nodes <= DspGraph.MaximumNodes ? new int[corners * corners] : Array.Empty<int>();
             _neighborCount = new int[corners];
             _distance = new float[corners];
             _estimate = new float[corners];
@@ -165,13 +165,10 @@ namespace WallstopStudios.DxAudio.Editor
                 }
                 _boxes[index] = (left, top, right, bottom);
                 int offset = index * 4;
-                if (offset < _corners.Length)
-                {
-                    _corners[offset] = new Vector2(left, top);
-                    _corners[offset + 1] = new Vector2(right, top);
-                    _corners[offset + 2] = new Vector2(right, bottom);
-                    _corners[offset + 3] = new Vector2(left, bottom);
-                }
+                _corners[offset] = new Vector2(left, top);
+                _corners[offset + 1] = new Vector2(right, top);
+                _corners[offset + 2] = new Vector2(right, bottom);
+                _corners[offset + 3] = new Vector2(left, bottom);
             }
 
             Array.Fill(_neighborCount, -1);
@@ -336,15 +333,16 @@ namespace WallstopStudios.DxAudio.Editor
             float traveled = 0f;
             while (true)
             {
-                if (0 <= current && _neighborCount[current] < 0)
+                bool useCache = 0 <= current && 0 < _neighbors.Length;
+                if (useCache && _neighborCount[current] < 0)
                 {
                     FindNeighbors(current);
                 }
 
-                int count = current < 0 ? _corners.Length : _neighborCount[current];
+                int count = useCache ? _neighborCount[current] : _corners.Length;
                 for (int i = 0; i < count; ++i)
                 {
-                    int index = current < 0 ? i : _neighbors[current * _corners.Length + i];
+                    int index = useCache ? _neighbors[current * _corners.Length + i] : i;
                     if (_distance[index] < 0f)
                     {
                         continue;
@@ -353,7 +351,7 @@ namespace WallstopStudios.DxAudio.Editor
                     Vector2 point = _corners[index];
                     Vector2 delta = point - here;
                     float candidate = traveled + delta.magnitude;
-                    if (candidate < _distance[index] && (0 <= current || (Tangent(index, delta.x * delta.y) && Clear(here, point))))
+                    if (candidate < _distance[index] && (useCache || (Tangent(index, delta.x * delta.y) && Clear(here, point))))
                     {
                         if (_distance[index] == float.PositiveInfinity)
                         {
