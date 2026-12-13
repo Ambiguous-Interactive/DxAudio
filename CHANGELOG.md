@@ -17,6 +17,7 @@ All notable changes to this package are documented here. The format follows [Kee
 
 ### Fixed
 
+- Route DSP graph wires around nodes, keep the selected wire visible at crossings and give endpoint names more room in the inspector ([#373](https://github.com/Ambiguous-Interactive/DxAudio/issues/373)).
 - Fix the manual links in the installed README and Basic usage sample. The guides now explain how to import the sample from npm, OpenUPM or a release tarball ([#371](https://github.com/Ambiguous-Interactive/DxAudio/issues/371)).
 - Treat non-finite music fades, duck durations and clip offsets as zero so fades finish immediately and playback starts at the beginning ([#309](https://github.com/Ambiguous-Interactive/DxAudio/issues/309)).
 - Show how to move an AudioSource off the listener so the mix bus can process the other voices ([#46](https://github.com/Ambiguous-Interactive/DxAudio/issues/46)).

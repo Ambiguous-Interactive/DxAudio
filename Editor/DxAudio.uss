@@ -125,6 +125,11 @@
     overflow: hidden;
 }
 
+.dxaudio-graph-card.dxaudio-graph-compact {
+    padding-left: 0;
+    padding-right: 0;
+}
+
 .dxaudio-graph-card.dxaudio-selected {
     border-color: var(--dxa-theme-accent);
 }

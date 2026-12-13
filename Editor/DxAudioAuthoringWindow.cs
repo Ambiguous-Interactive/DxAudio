@@ -159,6 +159,16 @@ namespace WallstopStudios.DxAudio.Editor
             return string.IsNullOrEmpty(name) ? "Unassigned" : name;
         }
 
+        private static PopupField<string> NodeSelector(string label, List<string> names, string current)
+        {
+            PopupField<string> field = new(label, names, Mathf.Max(0, names.IndexOf(current)), DisplayNodeName, DisplayNodeName);
+            // In the default 260 px pane, the standard label width clips the digits in names like "Branch 03".
+            field.labelElement.style.minWidth = 72;
+            field.tooltip = DisplayNodeName(field.value);
+            field.RegisterValueChangedCallback(evt => field.tooltip = DisplayNodeName(evt.newValue));
+            return field;
+        }
+
         public void CreateGUI()
         {
             VisualElement root = rootVisualElement;
@@ -733,7 +743,7 @@ namespace WallstopStudios.DxAudio.Editor
 
         private void AddEndpoint(string label, string current, List<string> names, bool input)
         {
-            PopupField<string> selector = new(label, names, Mathf.Max(0, names.IndexOf(current)), DisplayNodeName, DisplayNodeName);
+            PopupField<string> selector = NodeSelector(label, names, current);
             selector.RegisterValueChangedCallback(evt =>
             {
                 if (!_edits.TrySetEndpoint(input, selector.index == 0 ? -1 : _edits.Resolve(evt.newValue), out string error))
@@ -803,7 +813,7 @@ namespace WallstopStudios.DxAudio.Editor
 
             if (_edits.Resolve(node.Name) == index)
             {
-                PopupField<string> destination = new("Connect To", names, 0, DisplayNodeName, DisplayNodeName);
+                PopupField<string> destination = NodeSelector("Connect To", names, string.Empty);
                 _details.Add(destination);
                 Button connect = new(() =>
                 {
@@ -852,8 +862,8 @@ namespace WallstopStudios.DxAudio.Editor
         {
             int edgeIndex = _selectedEdge;
             DspGraphEdge edge = _graph.Edges[edgeIndex];
-            PopupField<string> from = new("From", names, Mathf.Max(0, names.IndexOf(edge?.From)), DisplayNodeName, DisplayNodeName);
-            PopupField<string> to = new("To", names, Mathf.Max(0, names.IndexOf(edge?.To)), DisplayNodeName, DisplayNodeName);
+            PopupField<string> from = NodeSelector("From", names, edge?.From);
+            PopupField<string> to = NodeSelector("To", names, edge?.To);
             _details.Add(from);
             _details.Add(to);
             _details.Add(
