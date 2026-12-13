@@ -292,3 +292,110 @@
     background-color: var(--dxa-theme-surface);
     padding: 3px 6px;
 }
+
+.dxa-studio,
+.dxa-studio-body,
+.dxa-studio-details {
+    min-width: 0;
+    min-height: 0;
+    flex-grow: 1;
+    color: var(--dxa-theme-text);
+}
+
+.dxa-studio-body {
+    flex-direction: row;
+    background-color: var(--dxa-theme-canvas);
+}
+
+.dxa-studio-tree {
+    flex-shrink: 0;
+    flex-grow: 0;
+    width: 224px;
+    padding: 8px 4px;
+    background-color: var(--dxa-theme-surface);
+    border-right-width: 1px;
+    border-right-color: var(--dxa-theme-grid);
+}
+
+.dxa-studio-tree .unity-foldout {
+    margin-bottom: 12px;
+}
+
+.dxa-studio-tree .unity-foldout__content {
+    margin-left: 0;
+}
+
+.dxa-studio .dxa-studio-item {
+    flex-direction: row;
+    align-items: center;
+    justify-content: flex-start;
+    height: 26px;
+    margin: 0;
+    padding: 0 6px;
+    border-width: 0;
+    border-radius: 0;
+    background-image: none;
+    background-color: var(--dxa-theme-surface);
+    color: var(--dxa-theme-text);
+}
+
+.dxa-studio .dxa-studio-item:hover,
+.dxa-studio .dxa-studio-item:focus {
+    background-color: var(--dxa-theme-grid);
+}
+
+.dxa-studio .dxa-studio-item.dxa-selected,
+.dxa-studio .dxa-active {
+    background-color: var(--dxa-theme-selection);
+    color: var(--dxa-theme-text);
+    border-left-width: 2px;
+    border-left-color: var(--dxa-theme-accent);
+}
+
+.dxa-studio .dxa-status {
+    width: 7px;
+    height: 7px;
+    margin-right: 5px;
+    background-color: var(--dxa-theme-accent);
+}
+
+.dxa-studio .dxa-error {
+    background-color: var(--dxa-theme-rejected);
+    border-radius: 4px;
+}
+
+.dxa-studio .dxa-warn {
+    background-color: var(--dxa-theme-fit);
+}
+
+.dxa-studio .dxa-info {
+    background-color: var(--dxa-theme-target);
+}
+
+.dxa-studio-details {
+    padding: 12px 16px;
+}
+
+.dxa-studio-header {
+    flex-direction: row;
+    align-items: center;
+    margin-bottom: 14px;
+}
+
+.dxa-studio #studio-title {
+    font-size: 18px;
+    -unity-font-style: bold;
+    margin-right: 10px;
+    max-width: 50%;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+
+.dxa-studio-meta {
+    flex-grow: 1;
+    flex-shrink: 1;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}

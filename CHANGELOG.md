@@ -9,6 +9,7 @@ All notable changes to this package are documented here. The format follows
 ### Added
 
 - Switch between Tight and Open in the **Drum synthesis** sample to compare the decay of two seeded drum loops ([#335](https://github.com/Ambiguous-Interactive/DxAudio/issues/335)).
+- Search libraries by key, clip or label in DxAudio Studio, see the most serious problem on each cue and open it in Authoring ([#131](https://github.com/Ambiguous-Interactive/DxAudio/issues/131)).
 
 ### Changed
 
