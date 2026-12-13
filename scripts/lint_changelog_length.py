@@ -1,16 +1,12 @@
 #!/usr/bin/env python3
-"""Changelog entry length: every entry in the CHANGELOG.md '[Unreleased]'
-section stays within 300 rendered characters.
+"""Keep all CHANGELOG.md entries on one line and cap new entries at 300 rendered characters.
 
 Typed Python port of ``lint-changelog-length.js`` (issue #171): the same
 rendered-length rules, fail-closed section checks, and exit codes, driven
 by the standard library.
 
-The entry style (one or two sentences, at most 300 rendered characters,
-issue references and link targets excluded) lives in the agent guidance,
-but nothing checked it, so the cap was remembered rather than enforced.
-This lint makes the cap a gate. Released sections are immutable history
-and stay unmeasured, so the check reads '[Unreleased]' only.
+Check wrapping and spacing throughout the file. Measure length only in
+'[Unreleased]' so long historical entries keep their original wording.
 
 The measured length is the rendered text: soft-wrapped lines join into one
 line, emphasis and inline-code markers ('**', '*', '`') strip away, and an
@@ -27,9 +23,9 @@ a renamed heading would otherwise silence the cap instead of tripping it.
 A section without entries passes; that is the normal shape right after a
 release rotation.
 
-'--verbose' prints the rendered length of every entry when clean. Exit
-codes: 0 = within the cap, 1 = at least one over-cap entry, a missing or
-duplicated section, or an unreadable input.
+'--verbose' prints the rendered length of each new entry when clean.
+Exit with 1 for a format or length error, missing or duplicated section,
+or unreadable input. Otherwise exit with 0.
 
 'CHANGELOG_LENGTH_CHANGELOG' overrides the input so the self-test can point
 at a fixture file. Nothing in CI sets it.
@@ -148,7 +144,7 @@ def extract_entries(section_lines: List[str], first_line_number: int = 1) -> Lis
             # A blank line does not end the entry: an indented paragraph after it is still the
             # same entry, and the one-line rule must see it.
             continue
-        if SUBSECTION_HEADING.search(line):
+        if SECTION_HEADING.search(line) or SUBSECTION_HEADING.search(line):
             subsection = line
             current = None
             continue
@@ -226,7 +222,7 @@ def main() -> int:
     entries = collect_measured_entries(section, first_line_number)
 
     failures = collect_spacing_failures(lines, changelog)
-    failures.extend(collect_wrapped_entry_failures([measured.entry for measured in entries], changelog))
+    failures.extend(collect_wrapped_entry_failures(extract_entries(lines), changelog))
     for measured in entries:
         if measured.length > CAP:
             origin = f" {measured.entry.subsection}" if measured.entry.subsection else ""
