@@ -33,8 +33,10 @@ from __future__ import annotations
 import argparse
 import os
 import re
+import string
 import subprocess
 import sys
+import unicodedata
 from pathlib import Path
 from typing import Dict, Iterable, List, Optional, Sequence, Set, Tuple
 
@@ -49,7 +51,7 @@ DOC_TYPES = ("tutorial", "how-to", "reference", "explanation")
 INLINE_LINK = re.compile(r"\[[^\[\]]*\]\(\s*([^()\s]+)(?:\s+\"[^\"]*\")?\s*\)")
 HEADING = re.compile(r"^(#{1,6})\s+(.*?)\s*#*\s*$")
 # Consume escaped backslashes in pairs before deciding whether a tick or underscore is literal.
-HEADING_MARKUP = re.compile(r"(?<!`)(?P<ticks>`+)(?!`)(?P<code>.+?)(?<!`)(?P=ticks)(?!`)|\\[\\`_]|_+")
+HEADING_MARKUP = re.compile(r"(?<!`)(?P<ticks>`+)(?!`)(?P<code>.+?)(?<!`)(?P=ticks)(?!`)|\\[\\`_*]|_+|\*+")
 FENCE = re.compile(r"^\s*(?:```|~~~)")
 SCENE_GUID = re.compile(r"guid: ([0-9a-fA-F]{32})")
 META_GUID = re.compile(r"^guid: ([0-9a-fA-F]{32})\s*$", re.MULTILINE)
@@ -134,11 +136,26 @@ def prose_lines(lines: Iterable[str]) -> List[str]:
     return kept
 
 
+def is_punctuation(char: str) -> bool:
+    """GFM counts ASCII punctuation and Unicode punctuation, including full-width marks."""
+    return char in string.punctuation or unicodedata.category(char).startswith("P")
+
+
+def can_delimit(mark: str, outside: str, inside: str) -> bool:
+    """Check one side of emphasis. Only asterisks can split a word."""
+    if inside.isspace():
+        return False
+    if outside.isspace() or is_punctuation(outside):
+        return True
+    return mark == "*" and not is_punctuation(inside)
+
+
 def slug(text: str) -> str:
     """Turn a heading into GitHub's anchor form: lower case, punctuation dropped."""
     text = text.strip().lower()
     visible = list(text)
-    openers: List[int] = []
+    openers: List[Tuple[int, int, bool]] = []
+    lower_bound: Dict[Tuple[str, int], int] = {}
     for match in HEADING_MARKUP.finditer(text):
         start, end = match.span()
         code = match.group("code")
@@ -146,16 +163,37 @@ def slug(text: str) -> str:
             # Markdown removes one padding space at each end of a code span.
             if code.startswith(" ") and code.endswith(" ") and code.strip():
                 visible[match.start("code")] = visible[match.end("code") - 1] = ""
-        elif text[start] == "_":
-            left = text[start - 1] if start else " "
-            right = text[end] if end < len(text) else " "
-            # Pair the nearest emphasis markers. Keep identifiers and unmatched underscores.
-            if not left.isspace() and not right.isalnum():
-                while openers and start < end:
-                    visible[openers.pop()] = visible[start] = ""
-                    start += 1
-            if not right.isspace() and not left.isalnum():
-                openers.extend(range(start, end))
+            continue
+        mark = text[start]
+        if mark not in "_*":
+            continue
+        left = text[start - 1] if start else " "
+        right = text[end] if end < len(text) else " "
+        length = end - start
+        can_open = can_delimit(mark, left, right)
+        can_close = can_delimit(mark, right, left)
+        if can_close:
+            group = (mark, length % 3)
+            limit = lower_bound.get(group, 0)
+            for i in range(len(openers) - 1, -1, -1):
+                if start == end:
+                    break
+                pos, width, also_closes = openers[i]
+                if pos < limit:
+                    break
+                if text[pos] != mark:
+                    continue
+                # GFM rules 9 and 10 use the original run lengths, even after a partial match.
+                if (also_closes or can_open) and width % 3 and (width + length) % 3 == 0:
+                    continue
+                del openers[i:]  # A match cannot cross an already paired span.
+                visible[pos] = visible[start] = ""
+                start += 1
+            # GitHub does not search past an earlier failed closer in the same group.
+            if start < end:
+                lower_bound[group] = start
+        if can_open:
+            openers.extend((pos, length, can_close) for pos in range(start, end))
     return re.sub(r"[^\w\- ]", "", "".join(visible)).replace(" ", "-")
 
 

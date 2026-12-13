@@ -14,6 +14,7 @@ from __future__ import annotations
 import subprocess
 import sys
 from pathlib import Path
+from typing import Sequence, Tuple
 
 sys.dont_write_bytecode = True
 
@@ -158,34 +159,52 @@ def case_duplicate_heading_anchors_are_numbered() -> None:
         sandbox.destroy()
 
 
-def case_literal_underscores_survive_emphasis_and_code() -> None:
+def check_heading_links(headings: Sequence[Tuple[str, str, str]]) -> None:
     sandbox = LintSandbox()
     try:
-        headings = (
-            ("Play SFX_cue", "play-sfx_cue"),
-            ("Use _italics_ for `clip_gain`", "use-italics-for-clip_gain"),
-            ("Use __gain__ in `_private_field`", "use-gain-in-_private_field"),
-            (r"Escaped \_cue\_", "escaped-_cue_"),
-            (r"Paired \\_cue_id\\_", "paired-cue_id"),
-            (r"Odd \\\_cue_id\\\_", "odd-_cue_id_"),
-            (r"Escaped \`_cue_id_\`", "escaped-cue_id"),
-            ("Use `` `my_key` ``", "use-my_key"),
-            ("A **Mix**_cue and _play_key_", "a-mix_cue-and-play_key"),
-            ("_voice_id and _music_", "_voice_id-and-music"),
-            ("_voice_id and `_cue_`", "_voice_id-and-_cue_"),
-            ("__level and gain_", "_level-and-gain"),
-        )
-        sandbox.write("README.md", "".join(f"## {title}\n\n" for title, _ in headings))
+        sandbox.write("README.md", "".join(f"## {title}\n\n" for title, _, _ in headings))
         for valid in (True, False):
-            links = (fragment if valid else fragment.replace("_", "") for _, fragment in headings)
+            links = (good if valid else bad for _, good, bad in headings)
             sandbox.write_manual("api.md", "".join(f"[API](../README.md#{link})\n" for link in links))
             sandbox.run()
             assert_exit_code(0 if valid else 1, sandbox.output, sandbox.last_exit)
             if not valid:
-                for _, fragment in headings:
-                    assert_true(fragment.replace("_", "") in sandbox.output, "name each broken fragment")
+                for _, _, bad in headings:
+                    assert_true(f"'../README.md#{bad}'" in sandbox.output, "name each broken fragment")
     finally:
         sandbox.destroy()
+
+
+def case_literal_underscores_survive_emphasis_and_code() -> None:
+    headings = (
+        ("Play SFX_cue", "play-sfx_cue"),
+        ("Use _italics_ for `clip_gain`", "use-italics-for-clip_gain"),
+        ("Use __gain__ in `_private_field`", "use-gain-in-_private_field"),
+        (r"Escaped \_cue\_", "escaped-_cue_"),
+        (r"Paired \\_cue_id\\_", "paired-cue_id"),
+        (r"Odd \\\_cue_id\\\_", "odd-_cue_id_"),
+        (r"Escaped \`_cue_id_\`", "escaped-cue_id"),
+        ("Use `` `my_key` ``", "use-my_key"),
+        ("A **Mix**_cue and _play_key_", "a-mix_cue-and-play_key"),
+        ("_voice_id and _music_", "_voice_id-and-music"),
+        ("_voice_id and `_cue_`", "_voice_id-and-_cue_"),
+        ("__level and gain_", "_level-and-gain"),
+    )
+    check_heading_links([(title, fragment, fragment.replace("_", "")) for title, fragment in headings])
+
+
+def case_emphasis_respects_delimiter_runs() -> None:
+    check_heading_links(
+        [
+            ("__Mix:_(gain)___", "mixgain", "mixgain__"),
+            ("__Cue:_(gain)__", "cue_gain", "cuegain_"),
+            ("___Track:___(gain)", "trackgain", "___trackgain___"),
+            ("__Pan:_(gain)____", "__pangain___", "pangain_"),
+            ("**_clip** id_", "_clip-id_", "clip-id"),
+            ("_Left:_►_", "_left", "left_"),
+            ("_gain_", "gain", "_gain_"),
+        ]
+    )
 
 
 def case_heading_numbers_cannot_collide_with_generated_fragments() -> None:
@@ -276,6 +295,7 @@ CASES = (
     case_missing_anchor_fails,
     case_duplicate_heading_anchors_are_numbered,
     case_literal_underscores_survive_emphasis_and_code,
+    case_emphasis_respects_delimiter_runs,
     case_heading_numbers_cannot_collide_with_generated_fragments,
     case_external_and_code_links_are_skipped,
     case_sample_scene_reference_must_resolve,
