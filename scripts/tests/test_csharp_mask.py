@@ -22,7 +22,9 @@ class CSharpMaskTests(unittest.TestCase):
             '$"Hide {Keep(new[] { "Hide", "Hide" })} {Keep(2)}"',
             """$"Hide {Keep('}')} {Keep(2) /* Hide } */}" """,
             '$@"Hide {Keep(1) // Hide }\n} {Keep(2)}"',
-            '$"{global::Keep((true ? "Hide" : "Hide")):Hide} {Keep(2)}"',
+            '$"{(global::Keep((true ? "Hide" : "Hide"))):Hide} {Keep(2)}"',
+            '$"{Keep(1)::Hide} {Keep(2)}"',
+            '$"{Keep(global::Type.Member)} {Keep(2)}"',
             '$$"""Hide {Hide} {{Keep("Hide")}} {{{Keep(2)}}}"""',
             '$"""Hide {Keep("Hide")} {Keep(2)}"""',
         )
@@ -37,6 +39,9 @@ class CSharpMaskTests(unittest.TestCase):
 
     def test_literals_and_comments_preserve_following_code_and_crlf(self) -> None:
         for value in (
+            '"Hide"u8',
+            '@"Hide"U8',
+            '"""Hide"""u8',
             r'"Hide \" Hide"',
             r"'\''",
             "'\"'",
@@ -49,6 +54,11 @@ class CSharpMaskTests(unittest.TestCase):
                 source = f"Keep {value}\r\nNext"
                 expected = "".join(c if c in "\r\n" else " " for c in value)
                 assert mask(source) == f"Keep {expected}\r\nNext"
+
+    def test_all_csharp_line_breaks_end_a_comment(self) -> None:
+        for line_break in ("\r", "\n", "\r\n", "\u0085", "\u2028", "\u2029"):
+            with self.subTest(line_break=line_break):
+                assert mask(f"// Hide{line_break}Keep") == f"       {line_break}Keep"
 
     def test_unfinished_edits_preserve_source_length(self) -> None:
         for source in ('"Hide', '"Hide\\', "/* Hide", '$"Hide {Keep()', "'"):

@@ -4,9 +4,11 @@ from __future__ import annotations
 
 import re
 
-_TOKEN = re.compile(r"""//|/\*|'(?:\\.|[^'\\\r\n])*'?|(?:\$@|@\$?|\$+)?["]""")
-_EXPRESSION = re.compile(_TOKEN.pattern + r"|::|[(){}\[\]:]")
-_TEXT = re.compile(r"[^\r\n]")
+_BREAKS = r"\r\n\u0085\u2028\u2029"
+_LINE_END = re.compile(f"[{_BREAKS}]")
+_TOKEN = re.compile(rf"""//|/\*|'(?:\\.|[^'\\{_BREAKS}])*'?|(?:\$@|@\$?|\$+)?["]""")
+_EXPRESSION = re.compile(_TOKEN.pattern + r"|[(){}\[\]:]")
+_TEXT = re.compile(f"[^{_BREAKS}]")
 
 
 def mask(source: str) -> str:
@@ -33,6 +35,8 @@ def mask(source: str) -> str:
                 index += 2
             elif source.startswith(fence, index):
                 index += len(fence)
+                if not braces and source.startswith(("u8", "U8"), index):
+                    index += 2
                 break
             elif not raw and not verbatim and source[index] == "\\":
                 index += 2
@@ -61,8 +65,8 @@ def mask(source: str) -> str:
             start = match.start()
             index = match.end()
             if lexeme == "//":
-                end = source.find("\n", index)
-                index = length if end < 0 else end
+                line_end = _LINE_END.search(source, index)
+                index = length if line_end is None else line_end.start()
             elif lexeme == "/*":
                 end = source.find("*/", index)
                 index = length if end < 0 else end + 2
@@ -77,8 +81,8 @@ def mask(source: str) -> str:
                 elif lexeme in (")", "]", "}"):
                     depth -= 1
                 elif lexeme == ":" and depth == 0:
-                    # A top-level colon starts the format text. A scope operator
-                    # is one lexeme, and a conditional expression needs parentheses.
+                    # The first top-level colon starts format text, even in ::.
+                    # Scope operators and conditional expressions go inside parentheses.
                     end = source.find("}" * braces, index)
                     blank(start, length if end < 0 else end)
                     return length if end < 0 else end + braces
