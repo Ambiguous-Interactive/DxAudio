@@ -168,6 +168,9 @@ def case_literal_underscores_survive_emphasis_and_code() -> None:
             (r"Escaped \_cue\_", "escaped-_cue_"),
             ("Use `` `my_key` ``", "use-my_key"),
             ("A **Mix**_cue and _play_key_", "a-mix_cue-and-play_key"),
+            ("_voice_id and _music_", "_voice_id-and-music"),
+            ("_voice_id and `_cue_`", "_voice_id-and-_cue_"),
+            ("__level and gain_", "_level-and-gain"),
         )
         sandbox.write("README.md", "".join(f"## {title}\n\n" for title, _ in headings))
         for valid in (True, False):

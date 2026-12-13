@@ -48,11 +48,8 @@ DOC_TYPES = ("tutorial", "how-to", "reference", "explanation")
 
 INLINE_LINK = re.compile(r"\[[^\[\]]*\]\(\s*([^()\s]+)(?:\s+\"[^\"]*\")?\s*\)")
 HEADING = re.compile(r"^(#{1,6})\s+(.*?)\s*#*\s*$")
-# Skip code spans and escaped underscores when removing paired emphasis.
-HEADING_MARKUP = re.compile(
-    r"(?P<ticks>`+)(?P<code>.*?)(?P=ticks)|\\_|"
-    r"(?<!\w)(?P<marker>_{1,3})(?![\s_])(?P<body>.+?)(?<![\s_\\])(?P=marker)(?!\w)"
-)
+# An underscore in inline code or after a backslash is always literal.
+HEADING_MARKUP = re.compile(r"(?<!`)(?P<ticks>`+)(?!`)(?P<code>.+?)(?<!`)(?P=ticks)(?!`)|\\_|_+")
 FENCE = re.compile(r"^\s*(?:```|~~~)")
 SCENE_GUID = re.compile(r"guid: ([0-9a-fA-F]{32})")
 META_GUID = re.compile(r"^guid: ([0-9a-fA-F]{32})\s*$", re.MULTILINE)
@@ -139,17 +136,27 @@ def prose_lines(lines: Iterable[str]) -> List[str]:
 
 def slug(text: str) -> str:
     """Turn a heading into GitHub's anchor form: lower case, punctuation dropped."""
-    def visible_text(match: re.Match[str]) -> str:
+    text = text.strip().lower()
+    visible = list(text)
+    openers: List[int] = []
+    for match in HEADING_MARKUP.finditer(text):
+        start, end = match.span()
         code = match.group("code")
-        if code is None:
-            return match.group("body") or "_"
-        # Backtick spans discard a single padding space at both ends.
-        return code[1:-1] if code.startswith(" ") and code.endswith(" ") and code.strip() else code
-
-    lowered = text.strip().lower().replace("*", "").replace("~", "")
-    without_markup = HEADING_MARKUP.sub(visible_text, lowered)
-    without_punctuation = re.sub(r"[^\w\- ]", "", without_markup)
-    return without_punctuation.replace(" ", "-")
+        if code is not None:
+            # Markdown removes one padding space at each end of a code span.
+            if code.startswith(" ") and code.endswith(" ") and code.strip():
+                visible[match.start("code")] = visible[match.end("code") - 1] = ""
+        elif text[start] == "_":
+            left = text[start - 1] if start else " "
+            right = text[end] if end < len(text) else " "
+            # Pair the nearest emphasis markers. Keep identifiers and unmatched underscores.
+            if not left.isspace() and not right.isalnum():
+                while openers and start < end:
+                    visible[openers.pop()] = visible[start] = ""
+                    start += 1
+            if not right.isspace() and not left.isalnum():
+                openers.extend(range(start, end))
+    return re.sub(r"[^\w\- ]", "", "".join(visible)).replace(" ", "-")
 
 
 def anchors(text: str) -> Set[str]:
