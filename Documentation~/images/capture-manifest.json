@@ -5,11 +5,11 @@
     "dsp-graph": [1920, 1080]
   },
   "provenance": {
-    "revision": "79566baedef10bbd85372d8d6bcaa7969ded0ad2",
+    "revision": "69b4ec4e2988f0c936dc05721ab047edb7891dd1",
     "unity": "6000.5.2f1",
     "skin": "dark",
     "graphicsApi": "Direct3D12",
-    "capturedAt": "2026-12-13T20:11:43Z"
+    "capturedAt": "2026-12-13T23:13:06Z"
   },
   "sources": {
     ".net-tests/UnityValidation/GraphCanvasCapture.cs": "f36b3d6a0f3e598265d7280ebfbc3f39ff4fc22e248394dd5834db8e94a3e424",
@@ -27,8 +27,8 @@
     "Editor/SfxCueEditor.cs": "00c811c11ffb69273972377358f7e03dded458f2ebbf2ad7070bd18e6294f6c5",
     "Editor/DxAudioAuthoringWindow.cs": "26801b80cb964cdc4c0d94500195b297e85b150d6a9238497a2301682c08e284",
     "Editor/DspGraphBudgetBar.cs": "5eb667d67eb85df5fd586805b37db91d4172be21e1457268510ac8463246dc2c",
-    "Editor/DspGraphCanvas.cs": "c7c28ddee2ff61c5b6d3a790cd9df4c3f1f2cdc70e1b937be1f72a376ea6bc09",
-    "Editor/DspGraphWireRouter.cs": "ba09176b68b9171691ac8b73d2d73d75bc2eac4dc41eeb9dfcf7bb7e3b02a9c8",
+    "Editor/DspGraphCanvas.cs": "d6b0545ec32abc60c121bba439c7d40fd4296225e9fe14b88bbcd28908911a34",
+    "Editor/DspGraphWireRouter.cs": "1b921f00318e04da353dabee5eba5300d169d32af19867bdb51fe53f0dc5b0be",
     "Editor/DspGraphEdits.cs": "d20205dffc73ef2cf375a5a39dfa692fe726c5348ada310aaed203fd3d7e8060",
     "Editor/DspGraphMinimap.cs": "e037f3cda4ffae084aed3958aff40c1a22cdd009bd4d0ca58aa9018612b7944a",
     "Editor/DspGraphSpectrumView.cs": "6d48684c4d36e0d4b7c7d36c5ddb6ac1bbdc69104403dddb7315997e5ddddcb5",
