@@ -294,4 +294,4 @@ path, which is the invariant this package keeps.
 ## DSP mix bus
 
 For a scene-wide chain and ceiling, attach `AudioMixBus` to an `AudioListener` object without an `AudioSource`. Use Unity effects on Music and SFX mixer groups and keep composed ducks on each music voice. See the
-[managed cost comparison and routing limits](./dsp-mix-bus.md#category-mixer-groups).
+[group routing, playback measurements and managed cost comparison](./dsp-mix-bus.md#category-mixer-groups).

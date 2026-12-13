@@ -96,6 +96,56 @@ platform-specific builds. The managed filter callback has no group target. The r
 `MusicDuckStack` composes gain and low- and high-pass cutoffs on each music voice before the group sum. A group Duck Volume effect, if
 authored, applies independently at its position in the mixer stack. Its gain can change a later compressor's input.
 
+### Playback through sibling groups
+
+The [Windows player](https://github.com/Ambiguous-Interactive/DxAudio/actions/runs/49038135870/job/150837837544)
+used Unity 6000.5.2f1 on Windows 11 with a Core i9-13900KF, 48 kHz stereo and four 1,024-frame buffers.
+The build created sibling groups under Master and assigned them to the libraries before playback.
+Each path had a matching group with its low-pass bypassed. The Music cutoff was 1,000 Hz and SFX used 120 Hz.
+Each measurement used 6,000 frames from the first output channel, with a Hann window and a projection at each
+tone frequency. Values are peak amplitude in dBFS. Each row had one music voice and one SFX voice.
+
+| Stage                       | SFX, 375 Hz | Music A, 3,000 Hz |
+| --------------------------- | ----------: | ----------------: |
+| Both bypassed               |      -29.03 |            -29.04 |
+| Music filter only           |      -29.03 |            -67.61 |
+| SFX filter only             |      -68.63 |            -29.04 |
+| Two ducks, gain 0.8 and 0.5 |      -29.03 |            -35.06 |
+| Half gain on the listener   |      -35.06 |            -35.06 |
+
+The group filters cut their own tones by 38.57 and 39.59 dB. The other tone did not change at the logged
+0.0001 dB precision. Two ducks produced a single 0.5 gain on music. During the 0.8 s crossfade, both decks
+played with the ducks held. Music A measured -40.49 dBFS and Music B (4,500 Hz) measured -38.39 dBFS in the
+same window. SFX remained at -29.03 dBFS.
+
+The listener callback saw the bypassed sum peak at 0.070003. Halving it reduced both tones by 6.02 dB and
+the output peak to 0.035001. This confirms the [dedicated listener](#player-capture) receives the
+group outputs. Keep sources on separate objects when using a scene-wide bus.
+
+### Native effect cost
+
+In a [second Windows player run](https://github.com/Ambiguous-Interactive/DxAudio/actions/runs/49042567039/job/150852254026),
+Unity 6000.5.2f1 ran on the same Core i9-13900KF with 48 kHz stereo and four 1,024-frame buffers.
+After the routing check, the player stopped offline capture. It played the same looping SFX through
+the bypassed group and the group with a 120 Hz low-pass. The listener counted blocks and muted device output.
+
+The player alternated which group ran first over five pairs at each voice count. Each pass warmed for
+100 frames, then recorded 97 frames at a target of 60 fps. The listener received 74 to 76 blocks per pass.
+For each pass, both `Playing Audio Sources` and `Audio Voices` matched the target on all 80 measured frames
+(offsets 12 through 91). The table gives the median and nearest-rank p95 of the Audio Profiler's `DSP CPU`
+reading across 400 frames per cell.
+
+| SFX voices | Bypassed median | Bypassed p95 | Enabled median | Enabled p95 |
+| ---------: | --------------: | -----------: | -------------: | ----------: |
+|          1 |            1.5% |         1.6% |           1.5% |        1.6% |
+|          8 |            1.6% |         1.8% |           1.6% |        1.7% |
+
+The first bypassed reading at one voice rose from 0.0% to 0.6% across its window. Dropping the first pair
+at each voice count left all four p95s unchanged. Only one median moved, from 1.5% to 1.45% with one voice
+and the filter enabled. The profiler reports tenths of a percentage point, and adjacent frames often repeat.
+The variation across passes was larger than the differences between groups. This test could not resolve
+the cost of one low-pass on this machine. Measure heavier effects and other devices separately.
+
 ### Managed stage cost
 
 Unity 6000.6.7f1 EditMode on the development host. Each input was 1,024 stereo frames at 48 kHz.

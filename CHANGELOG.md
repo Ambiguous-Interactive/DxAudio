@@ -8,11 +8,13 @@ All notable changes to this package are documented here. The format follows
 
 ### Changed
 
+- Recommend streaming in Auto mode at exactly 30 seconds while preserving explicit preferences and existing imports ([#46](https://github.com/Ambiguous-Interactive/DxAudio/issues/46)).
 - Move per-sample recursive DSP state in the filter, distortion, dynamics, sample-and-hold, and live ring sink to double precision, improving Unity editor speed and matching IL2CPP output bits with slight changes in rendered output ([#311](https://github.com/Ambiguous-Interactive/DxAudio/issues/311)).
 
 ### Fixed
 
 - Treat non-finite music fades, duck durations and clip offsets as zero so fades finish immediately and playback starts at the beginning ([#309](https://github.com/Ambiguous-Interactive/DxAudio/issues/309)).
+- Show how to move an AudioSource off the listener so the mix bus can process the other voices ([#46](https://github.com/Ambiguous-Interactive/DxAudio/issues/46)).
 - Canonicalize NaN bit patterns in `DspBakeHash`, `SfxRandomStream.Fork`, and `UnityHelpersRandomStream.Fork` so fingerprints and forked streams match across CoreCLR, Mono, and IL2CPP; streams forked without a pending Gaussian spare change seeds on x86 CoreCLR/Mono ([#191](https://github.com/Ambiguous-Interactive/DxAudio/issues/191)).
 - Guard non-finite random draws in `SfxSelection` and `SfxShuffleBag`, non-finite samples in `DspBitCrusher`, wrap-boundary reads in `DspPitchShifter`, and oversized frame counts in `WebLiveAudioSink.TryFlushAfter` ([#191](https://github.com/Ambiguous-Interactive/DxAudio/issues/191)).
 - Give a NaN or infinite `MusicAttenuation` volume or cutoff its open value, so a bad duck no longer stores a NaN that equals silence on some runtimes and not on others ([#299](https://github.com/Ambiguous-Interactive/DxAudio/issues/299)).
