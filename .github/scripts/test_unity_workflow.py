@@ -112,6 +112,14 @@ class UnityWorkflowTests(unittest.TestCase):
                 self.assertGreater(budget, minutes, name)
             self.assertEqual("Require confirmed Unity cleanup", job["steps"][-1]["name"], name)
 
+    def test_classifier_can_reuse_a_verified_merge_with_read_only_access(self):
+        classifier = self.workflow["jobs"]["change-classifier"]
+        inputs = next(step["with"] for step in classifier["steps"] if step.get("id") == "classify")
+        self.assertEqual("true", inputs.get("incremental-validation"))
+        self.assertEqual("${{ github.token }}", inputs.get("github-token"))
+        permissions = classifier.get("permissions", self.workflow["permissions"])
+        self.assertEqual({"actions": "read", "contents": "read", "pull-requests": "read"}, permissions)
+
     def test_required_status_uses_real_job_outcomes(self):
         job = self.workflow["jobs"]["unity-ci-success"]
         self.assertEqual("Unity CI Success", job["name"])

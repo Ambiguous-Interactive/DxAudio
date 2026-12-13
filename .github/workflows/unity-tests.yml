@@ -94,6 +94,10 @@ jobs:
           base-sha: ${{ github.event.pull_request.base.sha }}
           head-sha: ${{ github.event.pull_request.head.sha }}
           independent-paths: docs/**
+          # A successful PR can cover the identical squash merge. When the
+          # classifier cannot verify that record it still requests an editor.
+          incremental-validation: true
+          github-token: ${{ github.token }}
 
   runner-preflight:
     name: Self-hosted runner registration preflight

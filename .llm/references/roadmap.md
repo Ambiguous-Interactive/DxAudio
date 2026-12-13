@@ -5,11 +5,14 @@ not a fixed queue.
 
 ## 1. Run the Unity suites in CI (delivered)
 
-`Unity Tests` runs EditMode on 6000.5.2f1 for trusted pull requests that need Unity and for pushes to `main`.
+`Unity Tests` runs EditMode on 6000.5.2f1 for trusted changes that need Unity. For a push to `main`, the
+organization classifier can reuse a successful pull request run that covers the merged base and the exact Git tree.
+It can also reuse a run on the same branch if only independent files changed since that run and the base is covered.
+When it cannot verify the run history, it requests a licensed editor.
 The nightly schedule and manual dispatch add 2021.3.45f1. Both editors use the organization build lock.
 The central classifier skips independent changes such as site assets under `docs/`. The manual in
 `Documentation~/` contains compiled examples, so its changes still run Unity. A failed Unity 6 job fails the
-required `Unity CI Success` check. See issues #1, #62 and #65.
+required `Unity CI Success` check. See issues #1, #62, #65 and #342.
 
 ## 2. Editor authoring UX
 
