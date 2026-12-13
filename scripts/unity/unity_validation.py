@@ -1409,8 +1409,9 @@ def _validate_capture_png(path: Path, dimensions: tuple[object, object]) -> None
 
 
 # Hash checkout contents. Modification times change on checkout and commit dates on a squash.
+CAPTURE_RENDERER = ".net-tests/UnityValidation/GraphCanvasCapture.cs"
 MANUAL_SOURCES = (
-    ".net-tests/UnityValidation/GraphCanvasCapture.cs",
+    CAPTURE_RENDERER,
     "Editor/DxAudio.uss",
     "Editor/DxAudioEditorTheme.cs",
     "Editor/DxAudioStudioWindow.cs",
@@ -1436,18 +1437,25 @@ MANUAL_CAPTURES = {"cue-authoring.png": "cue-authoring.png", "dsp-graph.png": "o
 MANUAL_DIMENSIONS = (1920, 1080)
 
 
+def _sha256(path: Path) -> str:
+    return hashlib.sha256(path.read_bytes()).hexdigest()
+
+
 def _fingerprints(root: Path, paths: Sequence[str]) -> dict[str, str]:
-    return {path: hashlib.sha256((root / path).read_bytes()).hexdigest() for path in paths}
+    return {path: _sha256(root / path) for path in paths}
 
 
-def record_manual_captures(root: Path, canvas: Path, report: dict[str, object]) -> None:
+def record_manual_captures(
+    root: Path, canvas: Path, report: dict[str, object], sources: dict[str, str]
+) -> None:
     """Package the two rendered windows and their exact inputs beside the graph measurements."""
     output = canvas / "manual"
     dimensions = (report["width"], report["height"])
     try:
         for name in MANUAL_CAPTURES.values():
             _validate_capture_png(canvas / name, dimensions)
-        sources = _fingerprints(root, MANUAL_SOURCES)
+        if _fingerprints(root, MANUAL_SOURCES) != sources:
+            raise ValueError("manual screenshot sources changed during capture")
         output.mkdir(exist_ok=True)
         for name, original in MANUAL_CAPTURES.items():
             shutil.copyfile(canvas / original, output / name)
@@ -1653,10 +1661,17 @@ def run(options: argparse.Namespace) -> int:
             f"The {build.kind} build runs on its own, without the archive, import, or DxMessaging "
             "modes."
         )
+    # Both runs use today's renderer. Only the candidate can tie every input to one checkout.
+    manual_sources = (
+        _fingerprints(package_root, MANUAL_SOURCES)
+        if capture_mode and package_root == TOOLING_ROOT
+        else None
+    )
     build_args: list[str] = []
     smoke_args: list[str] = []
     receipt = ""
     smoke_timeout = 0.0
+    staged_package = project_path / "DxAudio"
     if options.unity_import_archive or player_smoke:
         smoke_args, receipt, smoke_timeout = _run_smoke(
             options, package_root, assets_path, packages_path, manifest
@@ -1671,7 +1686,6 @@ def run(options: argparse.Namespace) -> int:
         )
         receipt = build.receipt
     else:
-        staged_package = project_path / "DxAudio"
         sample_path = assets_path / "Samples"
         docs_path = assets_path / "DocSnippets"
         prepare_script = TOOLING_ROOT / "scripts/unity/prepare-package.py"
@@ -1714,10 +1728,16 @@ def run(options: argparse.Namespace) -> int:
     if capture_mode:
         editor = assets_path / "Editor"
         editor.mkdir()
-        shutil.copyfile(
-            TOOLING_ROOT / ".net-tests/UnityValidation/GraphCanvasCapture.cs",
-            editor / "GraphCanvasCapture.cs",
-        )
+        renderer = editor / Path(CAPTURE_RENDERER).name
+        shutil.copyfile(TOOLING_ROOT / CAPTURE_RENDERER, renderer)
+        if manual_sources is not None:
+            # Check the staged bytes too, in case an edit was reverted while the files copied.
+            for name, digest in manual_sources.items():
+                staged_input = renderer if name == CAPTURE_RENDERER else staged_package / name
+                if _sha256(staged_input) != digest:
+                    raise ValidationFailure(
+                        f"Manual screenshot source changed during staging: {name}"
+                    )
         (assets_path / "DxAudioCaptureTheme.tss").write_text(
             '@import url("unity-theme://default");\n', encoding="utf-8"
         )
@@ -1864,10 +1884,10 @@ def run(options: argparse.Namespace) -> int:
             raise ValidationFailure(
                 "Graph capture evidence does not match the requested editor and revision."
             )
-        # The comparison uses today's renderer for both revisions. Only the candidate
-        # can have a manifest that ties the renderer and the window to one revision.
-        if package_root == TOOLING_ROOT:
-            record_manual_captures(package_root, artifacts_path / "graph-canvas", report)
+        if manual_sources is not None:
+            record_manual_captures(
+                package_root, artifacts_path / "graph-canvas", report, manual_sources
+            )
         return 0
     if not results_path.is_file():
         write_redacted_tail(log_path)

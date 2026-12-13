@@ -140,6 +140,10 @@ def case_plan_carries_commands_and_dependencies(python: str) -> None:
         steps["harness.captures"]["args"][1:] == ["scripts/unity/unity_validation.py", "check-manual-captures"],
         "the gate must verify manual screenshots without starting Unity",
     )
+    assert_true(
+        steps["harness.captures"]["after"] == ["csharp.format"],
+        "verify the screenshot inputs after CSharpier finishes writing the editor sources",
+    )
     # CI runs the same npm script, so the gate and CI lint workflows with the same pinned tools (#256).
     assert_true(
         steps["harness.workflows"]["args"] == ["npm", "run", "lint:workflows"],
@@ -774,6 +778,7 @@ def case_scoped_lane_table_drops_the_csharp_lane_when_no_csharp_changed(python: 
         [
             "scoped = gate.scoped_lanes(gate.DiffScope(changed_csharp=()))",
             "steps = [step.name for _, lane in scoped for step in lane]",
+            "assert not next(step.after for _, lane in scoped for step in lane if step.name == 'harness.captures')",
             "dropped = [name for name in ['csharp.sdk', 'csharp.tool-restore', 'csharp.format', *gate.CSHARP_LINT_STEPS] if name not in steps]",
             'print(json.dumps({"steps": steps, "dropped": dropped, "lanes": [name for name, _ in scoped]}))',
         ],

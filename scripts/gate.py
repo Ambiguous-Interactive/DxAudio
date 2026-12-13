@@ -180,6 +180,7 @@ LANES: Tuple[Tuple[str, Tuple[Step, ...]], ...] = (
                 "harness.captures",
                 "Manual screenshots",
                 (*_PYTHON_LAUNCHER, "scripts/unity/unity_validation.py", "check-manual-captures"),
+                ("csharp.format",),
             ),
             Step(
                 "harness.skills-index",

@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import argparse
 import contextlib
+import hashlib
 import io
 import json
 import os
@@ -146,7 +147,8 @@ class GraphCanvasCaptureTests(unittest.TestCase):
             window = root / "Editor/Studio.cs"
             window.parent.mkdir()
             window.write_text("original", encoding="utf-8")
-            validation.record_manual_captures(root, canvas, report)
+            sources = {"Editor/Studio.cs": hashlib.sha256(window.read_bytes()).hexdigest()}
+            validation.record_manual_captures(root, canvas, report, sources)
             images = root / "Documentation~/images"
             shutil.copytree(canvas / "manual", images)
             cue = images / "cue-authoring.png"
@@ -205,7 +207,14 @@ class GraphCanvasCaptureTests(unittest.TestCase):
                 window = root / "Editor/Studio.cs"
                 window.parent.mkdir()
                 window.write_text("reviewed layout", encoding="utf-8")
-                validation.record_manual_captures(root, canvas, report)
+                sources = {"Editor/Studio.cs": hashlib.sha256(window.read_bytes()).hexdigest()}
+                window.write_text("edited during capture", encoding="utf-8")
+                _expect_validation_failure(
+                    lambda: validation.record_manual_captures(root, canvas, report, sources)
+                )
+                assert not (canvas / "manual/capture-manifest.json").exists()
+                window.write_text("reviewed layout", encoding="utf-8")
+                validation.record_manual_captures(root, canvas, report, sources)
                 images = canvas / "manual"
                 manifest = json.loads(
                     (images / "capture-manifest.json").read_text(encoding="utf-8")
@@ -215,11 +224,11 @@ class GraphCanvasCaptureTests(unittest.TestCase):
                 assert (images / "dsp-graph.png").read_bytes() == (
                     canvas / "overview.png"
                 ).read_bytes()
-                assert set(manifest["sources"]) == {"Editor/Studio.cs"}
+                assert manifest["sources"] == sources
                 assert len(manifest["sha256"]["cue-authoring.png"]) == 64
                 (canvas / "cue-authoring.png").write_bytes(b"truncated")
                 _expect_validation_failure(
-                    lambda: validation.record_manual_captures(root, canvas, report)
+                    lambda: validation.record_manual_captures(root, canvas, report, sources)
                 )
 
     def test_requires_two_matched_captures_and_enforces_the_candidate_budget(self) -> None:

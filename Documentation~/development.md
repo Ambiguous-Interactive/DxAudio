@@ -22,8 +22,9 @@ The README and [editor guide](editor-tools.md) share two screenshots. After a la
 on the branch with **Compare DSP graph screenshots and repaint timing** checked. Use `main` for the baseline.
 The job renders a five-take cue in Studio and a graph in Authoring with the same 1920 × 1080 viewport.
 
-1. Download the `graph-canvas-1` artifact for that run. Find `graph-canvas/manual` under the folder ending in
-   `canvas-after`. Check both images for clipped labels, missing controls and empty panels.
+1. Download `graph-canvas-<run attempt>` from the successful attempt. For example, attempt 2 produces
+   `graph-canvas-2`. Find `graph-canvas/manual` under the folder ending in `canvas-after`. Check both images for
+   clipped labels, missing controls and empty panels.
 2. Copy both PNGs and `capture-manifest.json` together into `Documentation~/images`. The manifest records the
    editor, skin, graphics API, revision, dimensions and SHA-256 hashes of the images and window sources.
 3. From the repository root, format the downloaded JSON with the project's Prettier installation.
