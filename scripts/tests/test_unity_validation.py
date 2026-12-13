@@ -72,6 +72,30 @@ class RunNameTests(unittest.TestCase):
         _expect_validation_failure(lambda: validation.run_name("6000.5.2f1", "bad label"))
 
 
+class PairedAllocationTests(unittest.TestCase):
+    def test_each_assigned_probe_must_pass_once_in_its_project(self) -> None:
+        def check(group: str, rows: list[str]) -> None:
+            root = validation.parse_nunit_result_from_text(_nunit(cases="".join(rows)))
+            validation.check_paired_probes(root, group)
+
+        def reject(group: str, rows: list[str]) -> None:
+            _expect_validation_failure(lambda: check(group, rows))
+
+        for label, (_, counts) in validation.PAIRED_PROBES.items():
+            cases = [
+                f'<test-case methodname="{method}" fullname="{method}({index})" result="Passed"/>'
+                for method, count in counts.items()
+                for index in range(count)
+            ]
+
+            with self.subTest(project=label):
+                check(label, cases)
+                other = "integration" if label == "no-integration" else "no-integration"
+                reject(other, cases)
+                for replacement in ("", cases[1], cases[0].replace("Passed", "Skipped")):
+                    reject(label, [replacement, *cases[1:]])
+
+
 class RedactionTests(unittest.TestCase):
     def test_redacts_every_credential_shape_and_control_byte(self) -> None:
         text = (
@@ -519,7 +543,10 @@ class StopTests(unittest.TestCase):
                 ):
                     # The cleanup path under test has no public entry but the whole command.
                     stopped = validation._stop(worker)  # pyright: ignore[reportPrivateUsage]
-                assert stopped
+                # Escalation fails the run even when both kills work. Keep proving that
+                # it actually stops the worker and the editor in its separate session.
+                assert not stopped
+                assert process.poll() is not None
                 for _ in range(100):
                     if not running(editor_pid):
                         break

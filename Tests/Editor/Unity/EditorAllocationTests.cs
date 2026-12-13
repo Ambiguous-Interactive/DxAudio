@@ -2,6 +2,7 @@ namespace WallstopStudios.DxAudio.Tests.Editor
 {
     using System;
     using NUnit.Framework;
+    using UnityEditor.Compilation;
     using UnityEngine;
     using WallstopStudios.DxAudio.Editor;
     using Stopwatch = System.Diagnostics.Stopwatch;
@@ -17,12 +18,14 @@ namespace WallstopStudios.DxAudio.Tests.Editor
         [TestCase(8, 1f)]
         [TestCase(2, 0.5f)]
         [TestCase(8, 0.5f)]
+        [Category(AllocationTests.BaseCategory)]
         public void AListenerPeakTapDoesNotAllocate(int channels, float gain)
         {
             /*
-                Even at two channels this fills the queue 32 times and measures 256 drains.
+                Even at two channels the queue wraps eight times in 256 drains. The deadline test uses 512 frames.
                 Keep the longer play and steal windows for the voice pool.
             */
+            const int Frames = 128;
             const int BlocksPerRead = 16;
             const int MeasuredBlocks = 256 * BlocksPerRead;
             using MadeObjects made = new();
@@ -31,7 +34,7 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             AudioMixBus bus = host.AddComponent<AudioMixBus>();
             Assert.That(bus.TryAttachPeakTap(out StereoPeakTap tap), Is.True);
             tap.AuditionGain = gain;
-            float[] block = new float[512 * channels];
+            float[] block = new float[Frames * channels];
             int queuedBlocks = 0;
             bool lostAudio = false;
             float peak = 0f;
@@ -59,7 +62,7 @@ namespace WallstopStudios.DxAudio.Tests.Editor
 
             _ = tap.TryRead(out _, out _);
             peak = 0f;
-            Debug.Log($"Measure listener tap allocations over {MeasuredBlocks} blocks of 512 frames and {channels} channels.");
+            Debug.Log($"Measure listener tap allocations over {MeasuredBlocks} blocks of {Frames} frames and {channels} channels.");
             AllocationCounter.AssertNoAllocations(ProcessBlock, MeasuredBlocks, "A listener peak tap block");
             Assert.That(tap.TryRead(out float left, out float right), Is.True);
             Assert.That(left, Is.EqualTo(0.5f * gain));
@@ -69,6 +72,7 @@ namespace WallstopStudios.DxAudio.Tests.Editor
         }
 
         [Test]
+        [Category(AllocationTests.IntegrationCategory)]
         public void PlayingWithTheMixMonitorEnabledDoesNotAllocate()
         {
             using MadeObjects made = new();
@@ -189,6 +193,7 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             monitor.SamplePlayer();
             TestContext.Out.WriteLine(
                 $"Mix Monitor Play probe over {MeasuredCalls} single-voice plays on {SystemInfo.processorType}. "
+                    + $"Optimization {CompilationPipeline.codeOptimization}. "
                     + $"Off {unmeasuredMilliseconds:F3} ms, {unmeasured} allocation events. On {elapsed.Elapsed.TotalMilliseconds:F3} ms, {measured} allocation events."
             );
             Assert.That(started, Is.EqualTo(MeasuredCalls));
@@ -314,6 +319,7 @@ namespace WallstopStudios.DxAudio.Tests.Editor
         }
 
         [Test]
+        [Category(AllocationTests.IntegrationCategory)]
         public void GraphAuditionMetersAndSpectrumDoNotAllocateAtFullCapacity()
         {
             const int Rate = 48_000;

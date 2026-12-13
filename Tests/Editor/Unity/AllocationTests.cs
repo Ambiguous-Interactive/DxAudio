@@ -13,6 +13,9 @@ namespace WallstopStudios.DxAudio.Tests.Editor
         internal const int MeasuredCalls = 100_000;
         internal const int WarmupCalls = 1_024;
 
+        internal const string BaseCategory = "DxAudioAllocationBase";
+        internal const string IntegrationCategory = "DxAudioAllocationIntegration";
+
         internal static SfxPlayer SfxPlayer(MadeObjects made, SfxLibrary library)
         {
             made.Track(library);
@@ -115,6 +118,7 @@ namespace WallstopStudios.DxAudio.Tests.Editor
         [TestCase("Phaser")]
         [TestCase("Reverb")]
         [TestCase("Stereo Width")]
+        [Category(BaseCategory)]
         public void PlayingACueWithAChainDoesNotAllocate(string stage)
         {
             using MadeObjects made = new();
@@ -182,7 +186,9 @@ namespace WallstopStudios.DxAudio.Tests.Editor
         [Test]
         public void RenderingANoiseGateThroughOpenAndCloseDoesNotAllocate()
         {
-            const int Frames = 1_024;
+            // One cycle per call exercises both transitions throughout the 100,000-call window.
+            const int HalfPeriod = 64;
+            const int Frames = 2 * HalfPeriod;
             const int Channels = 2;
             DspNoiseGate gate = new();
             Assert.That(gate.TryPrepare(48_000, Frames, Channels), Is.True);
@@ -190,7 +196,7 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             float[] audio = new float[input.Length];
             for (int frame = 0; frame < Frames; ++frame)
             {
-                input[frame * Channels + 1] = frame % 128 < 64 ? 0.001f : 0.25f;
+                input[frame * Channels + 1] = frame < HalfPeriod ? 0.001f : 0.25f;
             }
 
             Action render = () =>
@@ -205,6 +211,9 @@ namespace WallstopStudios.DxAudio.Tests.Editor
 
             gate.Reset();
             AllocationCounter.AssertNoAllocations(render, MeasuredCalls, "A noise gate render through open and close");
+            int midpoint = HalfPeriod * Channels;
+            Assert.That(audio[midpoint - 1], Is.LessThan(audio[1]), "The gate must close on quiet frames.");
+            Assert.That(audio[audio.Length - 1], Is.GreaterThan(audio[midpoint + 1]), "The gate must open on loud frames.");
         }
 
         [TestCase("Distortion", TestName = "Playing a cue with distortion in a graph does not allocate")]
@@ -213,6 +222,7 @@ namespace WallstopStudios.DxAudio.Tests.Editor
         [TestCase("Phaser", TestName = "Playing a cue with phaser in a graph does not allocate")]
         [TestCase("Reverb", TestName = "Playing a cue with reverb in a graph does not allocate")]
         [TestCase("Stereo Width", TestName = "Playing a cue with stereo width in a graph does not allocate")]
+        [Category(IntegrationCategory)]
         public void PlayingACueWithAGraphDoesNotAllocate(string stage)
         {
             using MadeObjects made = new();
@@ -271,6 +281,7 @@ namespace WallstopStudios.DxAudio.Tests.Editor
         }
 
         [Test]
+        [Category(IntegrationCategory)]
         public void ImpactSourcesAndSourceGraphDoNotAllocatePerBlock()
         {
             const int Rate = 48_000;

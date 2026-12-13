@@ -1,5 +1,7 @@
 """Negative controls for the disposable Unity CI runner."""
 
+from concurrent.futures import ThreadPoolExecutor
+import io
 import json
 import os
 from pathlib import Path
@@ -11,6 +13,7 @@ import sys
 import tempfile
 import time
 import unittest
+from unittest import mock
 
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -41,6 +44,7 @@ if os.environ.get("FAKE_CALLS"):
     name = Path(value("-projectPath")).name if "-projectPath" in args else ""
     credentials = any(os.environ.get(key) for key in ("UNITY_SERIAL", "UNITY_EMAIL", "UNITY_PASSWORD"))
     record = {"project": name, "serial": "-serial" in args, "credentials": credentials, "pid": os.getpid()}
+    record["category"] = value("-testCategory") if "-testCategory" in args else ""
     stem = f"{time.time_ns():020d}-{os.getpid()}"
     (calls / f"{stem}.tmp").write_text(json.dumps(record), encoding="utf-8")
     os.replace(calls / f"{stem}.tmp", calls / f"{stem}.json")
@@ -128,6 +132,10 @@ if control == "timeout":
         stream.write("Started descendant\n")
     time.sleep(20)
     raise SystemExit(0)
+if "-testCategory" in args and (
+    os.environ.get("DXAUDIO_CONCURRENT_WORKER") != "1" or "-testPlatform" not in args or value("-testPlatform") != "EditMode"
+):
+    raise SystemExit("Only paired EditMode projects can share cases.")
 if "-runTests" in args and "-testPlatform" in args and value("-testPlatform") == "StandaloneWindows64":
     # The IL2CPP allocation lane: the test framework builds the player, and the build modifier's cleanup exits.
     settings = json.loads(Path(value("-testSettingsFile")).read_text(encoding="utf-8"))
@@ -162,6 +170,24 @@ if "-runTests" in args:
         (assemblies / "WallstopStudios.DxAudio.Documentation.Validation.dll").touch()
     failed = 1 if control == "contradictory-result" else 0
     passed = 4 if os.environ.get("DXMESSAGING_VERSION") else 3
+    probes = []
+    if "-testCategory" in args:
+        methods = {
+            "!DxAudioAllocationIntegration": [("PlayingACueWithAChainDoesNotAllocate", 8), ("AListenerPeakTapDoesNotAllocate", 4)],
+            "!DxAudioAllocationBase": [
+                ("PlayingACueWithAGraphDoesNotAllocate", 6),
+                ("AListenerPeakTapUsesLessThanOnePercentOfABlockDeadline", 4),
+                ("ImpactSourcesAndSourceGraphDoNotAllocatePerBlock", 1),
+                ("PlayingWithTheMixMonitorEnabledDoesNotAllocate", 1),
+                ("GraphAuditionMetersAndSpectrumDoNotAllocateAtFullCapacity", 1),
+            ],
+        }
+        for method, count in methods[value("-testCategory")]:
+            for index in range(count):
+                probes.append(f'<test-case fullname="Tests.{method}({index})" methodname="{method}" result="Passed" duration="0.500"/>')
+        if control == "lost-probe" and os.environ.get("DXMESSAGING_VERSION"):
+            probes.pop()
+        passed += len(probes)
     if control == "render-timing":
         passed += 3
     fixture_time = "120.100" if control == "slow-fixture" else "4.100"
@@ -190,6 +216,7 @@ if "-runTests" in args:
         f'<test-case fullname="{scope}EditorOnlyAssembliesContainNoConcreteMonoBehaviours" result="Passed" duration="1.150"/>'
     )
     parts.append("</test-suite>")
+    parts.extend(probes)
     if os.environ.get("DXMESSAGING_VERSION") and control != "missing-integration":
         suite_count = 2 if control == "mismatched-integration-count" else 1
         case = '<test-case fullname="IntegrationCase" result="Passed" duration="0.200"/>'
@@ -223,6 +250,8 @@ if "-runTests" in args:
     if control == "external-entity":
         xml = '<!DOCTYPE test-run [<!ENTITY control SYSTEM "file:///missing.xml">]>' + xml
     Path(value("-testResults")).write_text(xml, encoding="utf-8")
+    if control == "integration-exit" and os.environ.get("DXMESSAGING_VERSION"):
+        raise SystemExit(2)
     if control == "broken-analyzer":
         with log.open("a", encoding="utf-8") as stream:
             stream.write("warning CS8032: invalid analyzer\n")
@@ -683,7 +712,15 @@ class UnityRunnerTests(unittest.TestCase):
 
     def test_concurrent_runs_activate_once_and_overlap(self):
         # Each fake run waits for the other, so this passes only when both run at the same time.
-        status, log, calls, _ = self.run_concurrent(control="rendezvous")
+        summary = self.root / "step-summary"
+        status, log, calls, _ = self.run_concurrent(
+            "--unity-version", VERSION, "--unity-editor-path", str(self.editor), control="rendezvous",
+            extra={
+                "UNITY_VERSION": "6000.0.1f1",
+                "UNITY_EDITOR_PATH": str(self.root / "missing"),
+                "GITHUB_STEP_SUMMARY": str(summary),
+            },
+        )
         self.assertEqual(0, status, log)
         self.assertEqual([{"project": "", "serial": True, "credentials": True}], [
             {key: call[key] for key in ("project", "serial", "credentials")} for call in calls if not call["project"]
@@ -700,7 +737,21 @@ class UnityRunnerTests(unittest.TestCase):
         self.assertIn("Activated the Unity license.", log)
         self.assertIn("::group::no-integration run output", log)
         self.assertIn("::group::integration run output", log)
+        self.assertIn("no-integration passed 12 assigned allocation and mix bus cases.", log)
+        self.assertIn("integration passed 13 assigned allocation and mix bus cases.", log)
+        self.assertEqual(
+            {
+                f"dxaudio-unity-{VERSION}-no-integration": "!DxAudioAllocationIntegration",
+                f"dxaudio-unity-{VERSION}-integration": "!DxAudioAllocationBase",
+            },
+            {call["project"]: call["category"] for call in calls if call["project"]},
+        )
         self.assertIn("Unity compiled the documentation examples.", log)
+        headings = [line for line in summary.read_text(encoding="utf-8").splitlines() if line.startswith("### ")]
+        self.assertCountEqual(
+            [f"### Unity EditMode timings ({VERSION}-{label})" for label in ("integration", "no-integration")],
+            headings,
+        )
         self.assertNotIn("dummy password", log)
         self.assertNotIn("dummy-serial", log)
 
@@ -711,6 +762,7 @@ class UnityRunnerTests(unittest.TestCase):
         self.assertEqual(0, status, log)
         self.assertEqual(1, sum(1 for call in calls if not call["project"]), log)
         self.assertIn((f"dxaudio-unity-{VERSION}-webgl", False), [(call["project"], call["serial"]) for call in calls])
+        self.assertEqual([False, False, False], [call["credentials"] for call in calls if call["project"]])
         self.assertTrue((self.root / f"dxaudio-results-{VERSION}-webgl" / "webgl-build" / "index.html").is_file())
         self.assertIn("::group::webgl run output", log)
         self.assertEqual(
@@ -726,6 +778,75 @@ class UnityRunnerTests(unittest.TestCase):
         self.assertNotIn("::error::The integration", log)
         self.assertIn("webgl=failure", outputs.read_text(encoding="utf-8").splitlines())
         self.assertIn("integration=success", outputs.read_text(encoding="utf-8").splitlines())
+
+    def test_concurrent_rejects_a_missing_allocation_case_even_when_nunit_passes(self):
+        status, log, _, _ = self.run_concurrent(control="lost-probe")
+        self.assertEqual(1, status, log)
+        self.assertIn("GraphAuditionMetersAndSpectrumDoNotAllocateAtFullCapacity", log)
+        self.assertIn("::error::The integration EditMode run failed", log)
+
+    def test_concurrent_reports_one_log_tail_on_editor_exit_two(self):
+        summary = self.root / "summary"
+        extra = {"FAKE_LOG_TEXT": "Unique compiler diagnostic.\n", "GITHUB_STEP_SUMMARY": str(summary)}
+        status, log, _, _ = self.run_concurrent(control="integration-exit", extra=extra)
+        self.assertEqual(1, status, log)
+        self.assertIn("Unity failed with exit code 2", log)
+        self.assertEqual(1, log.count("Unique compiler diagnostic."), log)
+        self.assertEqual(1, log.count("Unity EditMode failures:"), log)
+        self.assertIn(f"### Unity EditMode timings ({VERSION}-integration)", summary.read_text(encoding="utf-8"))
+
+    def test_concurrent_protects_all_stops_and_fails_when_one_cannot_stop(self):
+        # Both tests succeeded. The first editor alone fails to stop.
+        numbers = [signal.SIGINT, signal.SIGTERM]
+        if sys.platform == "win32":
+            numbers.append(signal.SIGBREAK)
+        previous = [signal.getsignal(number) for number in numbers]
+        cleanup = []
+
+        def finish(worker, _environment):
+            worker.exit_code = 0
+
+        def stop(worker):
+            cleanup.append((worker.label, [signal.getsignal(number) for number in numbers]))
+            return worker.label == "integration"
+
+        options = unity_validation.build_parser().parse_args(
+            ["concurrent", "--unity-version", VERSION, "--dxmessaging-version", "3.3.0"]
+        )
+        with (
+            mock.patch.dict(os.environ, {"GITHUB_OUTPUT": ""}),
+            mock.patch.object(unity_validation, "require_editor", return_value=self.root),
+            mock.patch.object(unity_validation, "activate"),
+            mock.patch.object(unity_validation, "_start", side_effect=finish),
+            mock.patch.object(unity_validation, "_stop", side_effect=stop),
+        ):
+            status = unity_validation.concurrent(options)
+        self.assertEqual(1, status)
+        ignored = [signal.SIG_IGN] * len(numbers)
+        self.assertEqual([("no-integration", ignored), ("integration", ignored)], cleanup)
+        self.assertEqual(previous, [signal.getsignal(number) for number in numbers])
+
+    @unittest.skipIf(sys.platform == "win32", "POSIX process groups")
+    def test_forced_stop_cannot_certify_editor_cleanup(self):
+        # The worker ignores SIGINT. Even after it dies, the editor has a separate session.
+        process = mock.Mock(pid=os.getpgrp() + 1)
+        process.poll.return_value = None
+        process.wait.side_effect = [subprocess.TimeoutExpired("run", 10), -signal.SIGKILL]
+        worker = unity_validation.Worker("integration", [], self.root / "run.log", process=process)
+        editor = process.pid + 1
+        with (
+            mock.patch.object(unity_validation, "_children", return_value=[editor]),
+            mock.patch.object(os, "getpgid", side_effect=lambda pid: pid),
+            mock.patch.object(os, "killpg") as kill,
+            mock.patch("sys.stdout", new_callable=io.StringIO) as output,
+        ):
+            stopped = unity_validation._stop(worker)
+        self.assertFalse(stopped)
+        self.assertIn("Editor exit unknown", output.getvalue())
+        self.assertEqual(
+            [mock.call(process.pid, signal.SIGINT), mock.call(editor, signal.SIGKILL), mock.call(process.pid, signal.SIGKILL)],
+            kill.call_args_list,
+        )
 
     def test_concurrent_reports_the_run_that_failed(self):
         # The fake log holds a credential, and the log and results hold a character that the
@@ -1288,5 +1409,70 @@ class UnityRunnerTests(unittest.TestCase):
         self.assertIn("2.325s  [REDACTED]", output.stdout)
 
 
+def isolated_case(name):
+    # Signal handlers and patches are process-wide. Give each test its own interpreter.
+    started = time.monotonic()
+    try:
+        child = subprocess.run(
+            [sys.executable, __file__, "--case", name],
+            stdout=subprocess.PIPE,
+            stderr=subprocess.STDOUT,
+            text=True,
+            errors="replace",
+            check=False,
+        )
+    except OSError as error:
+        return False, f"FAIL {name}: {error}"
+    # An early exit, even with code zero, cannot stand in for a completed assertion.
+    receipt = child.stdout.rstrip().rpartition("\n")[2]
+    if child.returncode or not (receipt == f"PASS {name}" or receipt.startswith(f"SKIP {name}: ")):
+        return False, f"FAIL {name} (exit {child.returncode})\n{child.stdout}"
+    return True, f"{receipt} ({time.monotonic() - started:.2f}s)"
+
+
+def run_controls():
+    suite = unittest.defaultTestLoader.loadTestsFromModule(sys.modules[__name__])
+    names = [test.id().removeprefix("__main__.") for group in suite for test in group]
+    if not names or len(names) != suite.countTestCases():
+        raise RuntimeError("The runner could not enumerate every Unity control.")
+    started = time.monotonic()
+    # Overlap the fake editors' real waits. Each case may itself launch three editors.
+    with ThreadPoolExecutor(max_workers=4) as pool:
+        results = list(pool.map(isolated_case, names))
+    for _, report in results:
+        print(report)
+    failed = sum(not passed for passed, _ in results)
+    print(f"Ran {len(results)} tests in {time.monotonic() - started:.3f}s, {failed} failed.")
+    return int(failed != 0)
+
+
+class ControlWorkerTests(unittest.TestCase):
+    def test_only_success_with_a_matching_receipt_counts(self):
+        for code, output, expected in (
+            (0, "PASS case", True),
+            (0, "SKIP case: Windows", True),
+            (1, "PASS case", False),
+            (0, "PASS case2", False),
+            (0, "", False),
+            (2, "assertion failed", False),
+        ):
+            with self.subTest(code=code, output=output):
+                child = subprocess.CompletedProcess([], code, output)
+                with mock.patch.object(subprocess, "run", return_value=child):
+                    passed, report = isolated_case("case")
+                self.assertEqual(passed, expected)
+                self.assertIn("case", report)
+                self.assertIn(output, report)
+
+
 if __name__ == "__main__":
-    unittest.main()
+    if len(sys.argv) == 1:
+        sys.exit(run_controls())
+    if sys.argv[1] == "--case":
+        name = sys.argv[2]
+        result = unittest.main(argv=[__file__, "-q", name], exit=False).result
+        if result.testsRun != 1 or not result.wasSuccessful():
+            sys.exit(1)
+        print(f"SKIP {name}: {result.skipped[0][1]}" if result.skipped else f"PASS {name}")
+    else:
+        unittest.main()
