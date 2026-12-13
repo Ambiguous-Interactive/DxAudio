@@ -49,6 +49,12 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             takes.Select(-1);
             takes.Select(0);
             takes.Select(3);
+            // A second Inspector cleared this clip before the grid refreshed.
+            using SerializedObject asset = new(cue);
+            asset.FindProperty("_variants").GetArrayElementAtIndex(1).FindPropertyRelative("_clip").objectReferenceValue = null;
+            Assert.That(asset.ApplyModifiedProperties(), Is.True);
+            Assert.That(cue.Variants[1].IsPlayable, Is.False);
+            takes.Select(1);
             Assert.That(takes.SelectedIndex, Is.EqualTo(2));
             Assert.That(takes.Q<Button>("take-2").ClassListContains("dxa-chosen"), Is.True);
             Assert.That(takes.Query<Button>(className: "dxa-chosen").ToList().Count, Is.EqualTo(1));

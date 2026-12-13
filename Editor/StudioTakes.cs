@@ -92,10 +92,15 @@ namespace WallstopStudios.DxAudio.Editor
                 return;
             }
 
-            Highlight(index);
             SfxVariant take = _cue.Variants[index];
+            if (take == null || !take.IsPlayable)
+            {
+                return;
+            }
+
+            Highlight(index);
             VisualElement waveform = _cards[index].Q<VisualElement>("waveform");
-            if (take == null || take.Clip != null || !take.HasRecipe || waveform.userData != null)
+            if (take.Clip != null || !take.HasRecipe || waveform.userData != null)
             {
                 return;
             }
