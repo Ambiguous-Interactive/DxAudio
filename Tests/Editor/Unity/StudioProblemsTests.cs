@@ -36,8 +36,9 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             DxAudioProblemSettings.SetPersonalSilence(Rule.NoPlayableTake, _hidden, notify: false);
         }
 
-        [Test]
-        public void FixOpensTheOtherCueAndAddingATakeClearsItsLibraryFinding()
+        [TestCase(false)]
+        [TestCase(true)]
+        public void FixOpensTheOtherCueAndAddingATakeClearsItsLibraryFinding(bool editLibrary)
         {
             using MadeObjects made = new();
             AudioClip clip = made.Track(AudioClip.Create("Step", 8000, 1, 8000, false));
@@ -48,7 +49,11 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             DxAudioStudio studio = new(selection);
             Object[] assets = { library, good, empty };
             studio.Load(assets);
-
+            if (editLibrary)
+            {
+                AssetDetailsTests.Press(studio, "Edit library");
+                Assert.That(selection.Target == library, Is.True);
+            }
             Assert.That(studio.Q<Label>("studio-problem-count").text, Does.Contain("1 problem"));
             VisualElement problems = studio.Q("studio-problems");
             AssetDetailsTests.Press(problems, "Fix");
@@ -59,6 +64,29 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             Assert.That(SfxCueEditor.AppendTakes(asset, new Object[] { clip }), Is.True);
             studio.RefreshProblems();
             Assert.That(studio.Q<Label>("studio-problem-count").text, Does.Contain("0 problems"));
+            Assert.That(studio.Q(className: "dxa-error") == null, Is.True);
+        }
+
+        [Test]
+        public void FixingASharedCueClearsFindingsInTheFilteredOutLibrary()
+        {
+            using MadeObjects made = new();
+            AudioClip clip = made.Track(AudioClip.Create("Door", 8000, 1, 8000, false));
+            SfxCue empty = made.Track(SfxCue.Create(null, "Slam"));
+            SfxLibrary inside = made.Track(SfxLibrary.Create(new[] { empty }));
+            inside.name = "Inside";
+            SfxLibrary outside = made.Track(SfxLibrary.Create(new[] { empty }));
+            outside.name = "Outside";
+            DxAudioStudio studio = new(new StudioSelection());
+            studio.Load(new Object[] { inside, outside, empty });
+            Assert.That(studio.Query(className: "dxa-error").ToList().Count, Is.EqualTo(2));
+            studio.Search("Inside");
+            Assert.That(studio.Query(className: "dxa-error").ToList().Count, Is.EqualTo(1));
+            using SerializedObject asset = new(empty);
+            Assert.That(SfxCueEditor.AppendTakes(asset, new Object[] { clip }), Is.True);
+            studio.RefreshProblems();
+            studio.Search(string.Empty);
+            Assert.That(studio.Query<Button>(className: "dxa-studio-item").ToList().Count, Is.EqualTo(2));
             Assert.That(studio.Q(className: "dxa-error") == null, Is.True);
         }
 
