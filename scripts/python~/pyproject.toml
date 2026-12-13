@@ -80,6 +80,7 @@ include = [
     "../../.net-tests/run_checks.py",
     "../../.net-tests/run_cross_platform_tiers.py",
     "../../.net-tests/DspInstructions/check_dsp_instructions.py",
+    "../../.net-tests/UnityValidation/_fake_lifetime.py",
     "check.py",
     "../../.devcontainer/antigravity_cli.py",
     "../brand_check.py",
