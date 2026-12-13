@@ -464,15 +464,14 @@ def is_link(path: Path) -> bool:
     one, so the reparse tag decides on Windows. Only the two link tags
     count: a OneDrive placeholder is a reparse point too, and it is a file.
     """
-    if path.is_symlink():
-        return True
-    if sys.platform == "win32":
+    linked = path.is_symlink()
+    if sys.platform == "win32" and not linked:
         try:
             tag = os.lstat(path).st_reparse_tag
         except OSError:
             return False
         return tag in (stat.IO_REPARSE_TAG_SYMLINK, stat.IO_REPARSE_TAG_MOUNT_POINT)
-    return False
+    return linked
 
 
 def regular_file(repo_root: Path, path: str) -> bool:
