@@ -801,7 +801,7 @@ jobs:
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
           name: dxaudio-webgl-drive-report-6000.5.2f1
-          path: ${{ runner.temp }}/webgl-drive
+          path: ${{ runner.temp }}/webgl-drive/webgl-drive-report.json
           if-no-files-found: warn
 
   # One always-reporting context so a default-branch ruleset can require a
