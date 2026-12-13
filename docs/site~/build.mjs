@@ -8,7 +8,11 @@ import { fileURLToPath } from "node:url";
 const project = fileURLToPath(new URL(".", import.meta.url));
 const root = resolve(project, "../..");
 const manual = join(root, "Documentation~");
-const { version, name } = JSON.parse(readFileSync(join(root, "package.json"), "utf8"));
+const { version, name, documentationUrl } = JSON.parse(readFileSync(join(root, "package.json"), "utf8"));
+const site = new URL(documentationUrl, import.meta.url);
+if (site.protocol !== "https:" || !site.pathname.endsWith("/") || site.search || site.hash || site.username || site.password) {
+    throw new Error("package.json documentationUrl must be an absolute HTTPS directory URL ending in a slash.");
+}
 const github = "https://github.com/Ambiguous-Interactive/DxAudio";
 const stage = mkdtempSync(join(tmpdir(), "dxaudio-manual-"));
 
@@ -34,7 +38,8 @@ try {
     }
 
     const config = readFileSync(join(project, "mkdocs.yml"), "utf8");
-    writeFileSync(join(stage, "mkdocs.yml"), config + "\nextra: " + JSON.stringify({ version, name }) + "\n");
+    const metadata = `\nsite_url: ${JSON.stringify(site.href)}\nextra: ${JSON.stringify({ version, name })}\n`;
+    writeFileSync(join(stage, "mkdocs.yml"), config + metadata);
     cpSync(join(project, "overrides"), join(stage, "overrides"), { recursive: true });
     copyFileSync(join(project, "index.md"), join(pages, "index.md"));
 

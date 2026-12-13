@@ -44,6 +44,7 @@ See [.devcontainer/README.md](../.devcontainer/README.md) for the container life
 
 Edit the pages in `Documentation~`. For each new page, add a link under `nav` in
 the [site configuration](../docs/site~/mkdocs.yml). The home page and theme live in `docs/site~`.
+The build uses `documentationUrl` from `package.json` for canonical links and social previews.
 
 From the repository root, build the site with Node.js and uv. Then serve it on your machine.
 
