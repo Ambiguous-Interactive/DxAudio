@@ -427,7 +427,9 @@ def write_nunit_timings(root: ET.Element) -> None:
                 )
         timings.sort(key=lambda item: (-item[1], item[0]))
         lines.append(f"Unity EditMode slowest {label}:")
-        for name, seconds in timings[:30]:
+        for rank, (name, seconds) in enumerate(timings):
+            if rank >= 30 and ".AListenerPeakTap" not in name:
+                continue
             safe_name = WHITESPACE_PATTERN.sub(" ", safe_report(name))
             lines.append(f"  | {seconds:.3f}s  {safe_name}")
 
@@ -1710,6 +1712,9 @@ def run(options: argparse.Namespace) -> int:
         unity_args.extend(build_args)
         editor_timeout = float(min(options.editor_timeout_seconds, build.seconds))
     else:
+        # In the probe only, compare one session override with the runner default.
+        if options.label == "no-integration":
+            unity_args.append("-releaseCodeOptimization")
         unity_args.extend(
             ["-runTests", "-testPlatform", "EditMode", "-testResults", str(results_path)]
         )

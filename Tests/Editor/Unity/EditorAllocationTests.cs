@@ -2,6 +2,7 @@ namespace WallstopStudios.DxAudio.Tests.Editor
 {
     using System;
     using NUnit.Framework;
+    using UnityEditor.Compilation;
     using UnityEngine;
     using WallstopStudios.DxAudio.Editor;
     using Stopwatch = System.Diagnostics.Stopwatch;
@@ -189,6 +190,7 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             monitor.SamplePlayer();
             TestContext.Out.WriteLine(
                 $"Mix Monitor Play probe over {MeasuredCalls} single-voice plays on {SystemInfo.processorType}. "
+                    + $"Optimization {CompilationPipeline.codeOptimization}. "
                     + $"Off {unmeasuredMilliseconds:F3} ms, {unmeasured} allocation events. On {elapsed.Elapsed.TotalMilliseconds:F3} ms, {measured} allocation events."
             );
             Assert.That(started, Is.EqualTo(MeasuredCalls));
