@@ -146,7 +146,7 @@ namespace WallstopStudios.DxAudio.Samples
             }
 
             GUILayout.Label(_message);
-            GUILayout.Label($"Music playing: {_music.IsPlaying}");
+            GUILayout.Label(_music.IsPlaying ? "Music playing: True" : "Music playing: False");
             GUILayout.EndArea();
         }
 

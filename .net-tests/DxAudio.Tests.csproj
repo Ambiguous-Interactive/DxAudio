@@ -24,6 +24,7 @@
   </PropertyGroup>
   <ItemGroup>
     <Compile Include="../Runtime/Core/**/*.cs" />
+    <Compile Include="../Samples~/Synthesis/Scripts/DrumGroove.cs" />
     <Compile Include="../Tests/Editor/Core/**/*.cs" />
     <Compile Include="../Editor/DspAuditionProcessor.cs" />
     <Compile Include="../Tests/Editor/Unity/DspAuditionProcessorTests.cs" />

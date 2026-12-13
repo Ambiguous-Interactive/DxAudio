@@ -173,9 +173,59 @@ namespace WallstopStudios.DxAudio.Validation
             yield return new WaitForSeconds(GapSeconds);
 
             yield return RunLiveControl();
+#if UNITY_WEBGL && !UNITY_EDITOR
+            yield return RunDrums("tight", false);
+            yield return RunDrums("open", true);
+#endif
 
             Debug.Log($"{LogPrefix} {{\"event\":\"done\",\"voices\":{player.VoiceCount},\"held\":{player.HeldVoiceCount}}}");
         }
+
+#if UNITY_WEBGL && !UNITY_EDITOR
+        private IEnumerator RunDrums(string name, bool open)
+        {
+            if (
+                !DrumGroove.TryRender(open, DrumGroove.Seed, out float[] pcm, out string error)
+                || !DspWavWriter.TryWriteBytes(pcm, pcm.Length, 1, DrumGroove.SampleRate, DspWavBitDepth.Pcm24, out byte[] wav, out error)
+                || !DspWavWriter.TryRead(wav, out float[] baked, out int frames, out int channels, out int rate, out _, out error)
+            )
+            {
+                Debug.LogError($"Drum render failed for {name}. {error}");
+                yield break;
+            }
+
+            AudioClip clip = _ownedObjects.Track(AudioClip.Create(name, frames, channels, rate, false));
+            if (clip == null || !clip.SetData(baked, 0))
+            {
+                Debug.LogError($"Could not load baked drum loop {name}.");
+                yield break;
+            }
+
+            AudioSource voice = gameObject.AddComponent<AudioSource>();
+            voice.playOnAwake = false;
+            voice.clip = clip;
+            Debug.Log($"{LogPrefix} {{\"event\":\"phase\",\"name\":\"{name}-baked\"}}");
+            voice.Play();
+            yield return new WaitForSeconds(2.1f);
+            voice.Stop();
+
+            Debug.Log($"{LogPrefix} {{\"event\":\"phase\",\"name\":\"{name}-bridge\"}}");
+            if (!WebLiveAudioSink.TryCreate(DrumGroove.SampleRate, 1, LiveAudioPump.DefaultTargetLeadSeconds, out WebLiveAudioSink sink))
+            {
+                Debug.LogError("Could not open the drum bridge.");
+                yield break;
+            }
+            using (sink)
+            {
+                if (!sink.TryPush(pcm, pcm.Length, out _))
+                {
+                    Debug.LogError($"Could not send drum loop {name}.");
+                    yield break;
+                }
+                yield return new WaitForSeconds(2.1f);
+            }
+        }
+#endif
 
         private IEnumerator RunLiveControl()
         {

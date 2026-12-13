@@ -9,6 +9,9 @@ namespace WallstopStudios.DxAudio.Validation
     using UnityEditor.SceneManagement;
     using UnityEngine;
     using UnityEngine.SceneManagement;
+#if UNITY_WEBGL
+    using WallstopStudios.DxAudio.Samples;
+#endif
 
     /*
         Builds the smoke player for the CI lanes (PLAN.md W-CI, spec map 01). The disposable validation project stages
@@ -28,6 +31,23 @@ namespace WallstopStudios.DxAudio.Validation
             PlayerSettings.WebGL.decompressionFallback = false;
             Build("WebGL", BuildTarget.WebGL, "");
         }
+
+#if UNITY_WEBGL
+        private static void WriteReference(string output, string name, bool open)
+        {
+            if (!DrumGroove.TryRender(open, DrumGroove.Seed, out float[] samples, out string error))
+            {
+                throw new InvalidOperationException(error);
+            }
+
+            // BinaryWriter writes little-endian floats. Keep this reference outside the Web player data.
+            using BinaryWriter writer = new(File.Create(Path.Combine(output, name + ".f32")));
+            foreach (float sample in samples)
+            {
+                writer.Write(sample);
+            }
+        }
+#endif
 
         // Minimal stripping keeps every DxAudio assembly whole, so IL2CPP compiles all of the runtime for armeabi-v7a.
         public static void AndroidArmv7()
@@ -83,6 +103,14 @@ namespace WallstopStudios.DxAudio.Validation
                     throw new InvalidOperationException($"The {kind} build reported {report.summary.result} with {report.summary.totalErrors} error(s).");
                 }
             }
+
+#if UNITY_WEBGL
+            if (target == BuildTarget.WebGL)
+            {
+                WriteReference(output, "tight", false);
+                WriteReference(output, "open", true);
+            }
+#endif
 
             long totalBytes = 0;
             int fileCount = 0;

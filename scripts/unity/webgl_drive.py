@@ -304,6 +304,16 @@ def _surface_inventory(report: Mapping[str, object]) -> int:
     )
 
 
+def _live_timing(live: Mapping[str, object]) -> tuple[int, float | None]:
+    """Use the higher observation from the browser and bridge in both reports."""
+    underruns = max(_coerce_int(live.get("underruns")), _coerce_int(live.get("reportedUnderruns")))
+    shim = _optional_finite_float(live.get("maxLeadMs"))
+    bridge = _optional_finite_float(live.get("reportedLeadMs"))
+    if shim is None or bridge is None or shim < 0.0 or bridge < 0.0:
+        return underruns, None
+    return underruns, max(shim, bridge)
+
+
 def evaluate_live_report(live: Mapping[str, object]) -> list[Finding]:
     """Judge the W1 live-control metrics against the gap, lead, latency, and CPU budgets."""
     findings: list[Finding] = []
@@ -326,7 +336,7 @@ def evaluate_live_report(live: Mapping[str, object]) -> list[Finding]:
                 f"(peak RMS {peak_rms if peak_rms is not None else -1.0:.4f} under {SILENT_RMS})"
             )
         )
-    underruns = max(_coerce_int(live.get("underruns")), _coerce_int(live.get("reportedUnderruns")))
+    underruns, max_lead_ms = _live_timing(live)
     if underruns > 0:
         findings.append(_fail(f"the WebGL live stream recorded {underruns} underrun(s)"))
     gaps = _coerce_int(live.get("gaps"))
@@ -339,20 +349,15 @@ def evaluate_live_report(live: Mapping[str, object]) -> list[Finding]:
                 f"(max gap {max_gap_ms:.2f} ms)"
             )
         )
-    shim_lead_ms = _optional_finite_float(live.get("maxLeadMs"))
-    reported_lead_ms = _optional_finite_float(live.get("reportedLeadMs"))
-    if shim_lead_ms is None or reported_lead_ms is None or reported_lead_ms < 0.0:
+    if max_lead_ms is None:
         findings.append(_fail("the WebGL live stream omitted a finite lead measurement"))
-        max_lead_ms = -1.0
-    else:
-        max_lead_ms = max(shim_lead_ms, reported_lead_ms)
-        if max_lead_ms <= 0.0 or max_lead_ms > LIVE_MAX_LEAD_MS:
-            findings.append(
-                _fail(
-                    f"the WebGL live stream lead ({max_lead_ms:.1f} ms) is outside "
-                    f"(0, {LIVE_MAX_LEAD_MS:.0f}] ms"
-                )
+    elif max_lead_ms <= 0.0 or max_lead_ms > LIVE_MAX_LEAD_MS:
+        findings.append(
+            _fail(
+                f"the WebGL live stream lead ({max_lead_ms:.1f} ms) is outside "
+                f"(0, {LIVE_MAX_LEAD_MS:.0f}] ms"
             )
+        )
     param_latency_ms = _optional_finite_float(live.get("paramLatencyMs"))
     pre_rms = _optional_finite_float(live.get("preChangeRms"))
     post_rms = _optional_finite_float(live.get("postChangeRms"))
@@ -386,6 +391,7 @@ def evaluate_live_report(live: Mapping[str, object]) -> list[Finding]:
         )
     if (
         not findings
+        and max_lead_ms is not None
         and param_latency_ms is not None
         and pre_rms is not None
         and post_rms is not None
@@ -471,6 +477,71 @@ def evaluate_synthetic_report(synthetic: Mapping[str, object]) -> list[Finding]:
                 f"over {_coerce_float(synthetic.get('clipSeconds')):.4f} s, SupportsPerBlockDsp=false"
             )
         )
+    return findings
+
+
+DRUM_FRAMES = 96_000
+DRUM_BYTES = DRUM_FRAMES * 4
+DRUM_BOUND = 2.0**-20
+
+
+def _drum_samples(raw: bytes) -> tuple[float, ...]:
+    if len(raw) != DRUM_BYTES:
+        raise ValueError(f"expected {DRUM_BYTES} bytes, got {len(raw)}")
+    values = struct.unpack(f"<{DRUM_FRAMES}f", raw)
+    if not all(isfinite(value) for value in values):
+        raise ValueError("non-finite sample")
+    if sqrt(sum(value * value for value in values) / DRUM_FRAMES) < SILENT_RMS:
+        raise ValueError("silent buffer")
+    return values
+
+
+def compare_drum_buffers(report: dict[str, object], build: Path) -> list[Finding]:
+    """Check accepted browser starts against the build editor. Keep measurements instead of PCM."""
+    drums = _child_mapping(report, "drums")
+    findings: list[Finding] = []
+    for preset in ("tight", "open"):
+        try:
+            with (build / f"{preset}.f32").open("rb") as stream:
+                native = _drum_samples(stream.read(DRUM_BYTES + 1))
+        except (OSError, ValueError) as error:
+            findings.append(_fail(f"Invalid native {preset} drum reference: {error}"))
+            native = ()
+        for route in ("baked", "bridge"):
+            key = f"{preset}-{route}"
+            entry = _child_mapping(drums, key)
+            encoded = entry.pop("pcm", None)
+            if not native:
+                continue
+            if (
+                _coerce_int(entry.get("starts")) != 1
+                or _coerce_int(entry.get("channels")) != 1
+                or _coerce_int(entry.get("rate")) != 48_000
+            ):
+                findings.append(_fail(f"{key} expected one mono start at 48000 Hz"))
+                continue
+            if not isinstance(encoded, str) or len(encoded) != 4 * (DRUM_BYTES // 3):
+                findings.append(_fail(f"{key} expected {DRUM_FRAMES} samples"))
+                continue
+            try:
+                played = _drum_samples(base64.b64decode(encoded, validate=True))
+            except ValueError as error:
+                findings.append(_fail(f"Invalid {key} samples: {error}"))
+                continue
+            maximum = 0.0
+            index = 0
+            for position, (actual, expected) in enumerate(zip(played, native, strict=True)):
+                delta = abs(actual - expected)
+                if delta > maximum:
+                    maximum, index = delta, position
+            entry.update(frames=len(played), maxDifference=maximum, worstIndex=index)
+            verdict = _fail if maximum > DRUM_BOUND else _note
+            findings.append(
+                verdict(
+                    f"{key}: {len(played)} samples, max difference {maximum:.9g} "
+                    f"at sample {index}, bound {DRUM_BOUND:.9g}"
+                )
+            )
     return findings
 
 
@@ -925,12 +996,19 @@ class CdpConnection:
         return b"".join(fragments).decode("utf-8", errors="replace")
 
 
-def _page_target_url(cdp_port: int, timeout_seconds: float) -> str:
+def _page_target_url(
+    cdp_port: int, timeout_seconds: float, browser: subprocess.Popen[bytes]
+) -> str:
     """Return the page target's websocket URL once the DevTools socket listens."""
     listing_url = f"http://127.0.0.1:{cdp_port}/json/list"
     deadline = time.monotonic() + timeout_seconds
     request = urllib.request.Request(listing_url, method="GET")
     while time.monotonic() < deadline:
+        status = browser.poll()
+        if status is not None:
+            raise DriveFailure(
+                f"the browser exited with code {status} before exposing a page target."
+            )
         try:
             with urllib.request.urlopen(request, timeout=2) as response:  # noqa: S310 - fixed loopback URL.
                 targets = _as_list(json.loads(response.read().decode("utf-8")))
@@ -948,8 +1026,10 @@ def _page_target_url(cdp_port: int, timeout_seconds: float) -> str:
     raise DriveFailure(f"the browser never exposed a page target on port {cdp_port}.")
 
 
-def _connect_to_page(cdp_port: int, timeout_seconds: float) -> CdpConnection:
-    websocket_url = _page_target_url(cdp_port, timeout_seconds)
+def _connect_to_page(
+    cdp_port: int, timeout_seconds: float, browser: subprocess.Popen[bytes]
+) -> CdpConnection:
+    websocket_url = _page_target_url(cdp_port, timeout_seconds, browser)
     parts = urllib.parse.urlsplit(websocket_url)
     host = parts.hostname or "127.0.0.1"
     port = parts.port or cdp_port
@@ -1012,32 +1092,28 @@ def _poll_for_report(
     deadline = time.monotonic() + timeout_seconds
     while time.monotonic() < deadline:
         if browser_process.poll() is not None:
-            report, _ = _read_report(connection)
-            return report, (
+            stall = (
                 f"the browser exited with code {browser_process.returncode} "
                 "before the smoke finished"
             )
+            break
         try:
             finished = connection.evaluate(DONE_PROBE_EXPRESSION)
         except DriveFailure as error:
-            report, _ = _read_report(connection)
-            return report, f"the page stopped answering ({error})"
+            stall = f"the page stopped answering ({error})"
+            break
         if finished is True:
-            report, problem = _read_report(connection)
-            if report:
-                return report, ""
-            return {}, problem or "the smoke finished but produced no report"
+            stall = ""
+            break
         time.sleep(0.5)
-    report, _ = _read_report(connection)
+    else:
+        stall = f"the smoke never reached its done marker within {timeout_seconds:g} s"
+    report, problem = _read_report(connection)
+    if stall:
+        return report, f"{stall} ({problem or _stall_summary(report)})"
     if report:
-        return report, (
-            f"the smoke never reached its done marker within {timeout_seconds:.0f} seconds "
-            f"({_stall_summary(report)})"
-        )
-    return {}, (
-        f"the smoke never reached its done marker within {timeout_seconds:.0f} seconds "
-        "(the shim never installed window.__audioReport)"
-    )
+        return report, ""
+    return {}, problem or "the smoke finished but produced no report"
 
 
 def _refuse_related_paths(build_dir: Path, workspace_dir: Path) -> None:
@@ -1085,19 +1161,20 @@ def run_drive(options: DriveOptions) -> int:
             stderr=subprocess.DEVNULL,
             start_new_session=sys.platform != "win32",
         )
-        connection = _connect_to_page(cdp_port, 30.0)
+        connection = _connect_to_page(cdp_port, 30.0, browser_process)
         if _wait_for_document_ready(connection, 30.0):
             try:
                 connection.click(20, 20)
             except DriveFailure as error:
-                print(f"WebGL drive: the synthetic click was refused ({error}).", flush=True)
+                detail = options.redact(str(error))
+                print(f"WebGL drive: the synthetic click was refused ({detail}).", flush=True)
         report, stall = _poll_for_report(connection, browser_process, options.timeout_seconds)
     finally:
         if connection is not None:
             connection.close()
         _stop_process(browser_process)
         server.stop()
-    report_path = options.report_dir / "webgl-drive-report.json"
+    drum_findings = compare_drum_buffers(report, options.build_dir)
     if report:
         report_path.write_text(
             json.dumps(report, indent=2, ensure_ascii=False) + "\n", encoding="utf-8"
@@ -1113,17 +1190,20 @@ def run_drive(options: DriveOptions) -> int:
         )
     _print_measurement(report)
     findings = evaluate_report(report)
+    findings.extend(drum_findings)
     if stall:
         findings.insert(0, _fail(stall))
-    failed = ""
+    failures: list[str] = []
     for finding in findings:
         message = options.redact(finding.message)
-        prefix = {"fail": "", "warning": "::warning::", "note": ""}.get(finding.severity, "")
-        print(f"{prefix}{message}", flush=True)
-        if finding.severity == "fail" and not failed:
-            failed = message
-    if failed:
-        raise DriveFailure(failed)
+        if finding.severity == "fail":
+            # The CLI prints the exception once with all failures.
+            failures.append(message)
+        else:
+            prefix = "::warning::" if finding.severity == "warning" else ""
+            print(f"{prefix}{message}", flush=True)
+    if failures:
+        raise DriveFailure("\n".join(failures))
     _write_step_summary(report_path, findings, options.redact)
     print("WebGL drive PASSED.", flush=True)
     return 0
@@ -1134,7 +1214,7 @@ def _print_measurement(report: Mapping[str, object]) -> None:
     peak = _coerce_float(report.get("rms"))
     print(
         f"WebGL audio surface: {started} scheduled start(s), peak RMS {peak:.4f}, "
-        f"{_coerce_int(report.get('underruns'))} underrun(s).",
+        f"{_coerce_int(report.get('underruns'))} late start(s).",
         flush=True,
     )
     measurement = measure_inertness(_audio_events(report))
@@ -1159,14 +1239,16 @@ def _print_measurement(report: Mapping[str, object]) -> None:
         )
     live = _as_mapping(report.get("live"))
     if live is not None:
+        underruns, max_lead_ms = _live_timing(live)
+        lead = "unavailable" if max_lead_ms is None else f"{max_lead_ms:.1f} ms"
         print(
             f"WebGL live measurement (option {live.get('option') or '?'}): "
             f"{_coerce_int(live.get('started'))} chunk(s), "
             f"{_coerce_int(live.get('canceled'))} canceled, "
-            f"{_coerce_int(live.get('underruns'))} underrun(s), "
+            f"{underruns} underrun(s), "
             f"{_coerce_int(live.get('gaps'))} gap(s), "
             f"{_coerce_int(live.get('overlaps'))} overlap(s), "
-            f"max lead {_coerce_float(live.get('maxLeadMs')):.1f} ms, "
+            f"max lead {lead}, "
             f"param latency {_coerce_float(live.get('paramLatencyMs')):.2f} ms, "
             f"p95 CPU {_coerce_float(live.get('p95CpuMs')):.2f} ms.",
             flush=True,
