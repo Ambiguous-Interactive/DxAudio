@@ -6,6 +6,7 @@ namespace WallstopStudios.DxAudio.Samples
     [AddComponentMenu("Wallstop Studios/DxAudio/Samples/Synthesis Demo")]
     public sealed class SynthesisDemo : MonoBehaviour
     {
+        private static readonly string BeatDescription = $"120 BPM     /     16 steps     /     Seed {DrumGroove.Seed}";
         private readonly DspStepSequencer _kick = new();
         private readonly DspStepSequencer _snare = new();
         private readonly DspStepSequencer _hat = new();
@@ -125,7 +126,7 @@ namespace WallstopStudios.DxAudio.Samples
                     return;
                 }
 
-                GUI.Label(new Rect(32f, 72f, 650f, 32f), $"120 BPM     /     16 steps     /     Seed {DrumGroove.Seed}", _label);
+                GUI.Label(new Rect(32f, 72f, 650f, 32f), BeatDescription, _label);
                 int step = _player.isPlaying ? _player.timeSamples * 16 / _player.clip.samples : -1;
                 Row(123f, "Kick", _kick, step, new Color(1f, 0.65f, 0.24f));
                 Row(166f, "Snare", _snare, step, new Color(0.61f, 0.78f, 1f));
