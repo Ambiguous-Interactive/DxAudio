@@ -101,6 +101,24 @@ namespace WallstopStudios.DxAudio.Editor
             return string.IsNullOrEmpty(name) ? "Unnamed duck" : name;
         }
 
+        internal static void SampleSfxSource(AudioSource source, bool hasRightChannel, float[] buffer, MixMonitorPlayerMeter meter)
+        {
+            if (!VoiceClip.IsSounding(source) || source.mute || source.isVirtual || source.volume <= 0f)
+            {
+                return;
+            }
+
+            Array.Clear(buffer, 0, buffer.Length);
+            source.GetOutputData(buffer, 0);
+            meter.AddChannel(buffer, right: false);
+            if (hasRightChannel)
+            {
+                Array.Clear(buffer, 0, buffer.Length);
+                source.GetOutputData(buffer, 1);
+                meter.AddChannel(buffer, right: true);
+            }
+        }
+
         internal static string BuildWebCapabilityWarning(SfxPlayer sfx, MusicPlayer music, AudioMixBus masterBus, bool targetIsWebGl)
         {
             if (DxAudioAudioCapabilities.SupportsPerBlockDspForPlatform(targetIsWebGl))
@@ -631,7 +649,7 @@ namespace WallstopStudios.DxAudio.Editor
                 bool hasRightChannel = AudioSettings.speakerMode != AudioSpeakerMode.Mono;
                 for (int index = 0; index < voiceCount; ++index)
                 {
-                    SampleSfxSource(_player.GetMonitorSource(index), hasRightChannel);
+                    SampleSfxSource(_player.GetMonitorSource(index), hasRightChannel, _meterSamples, _sfxMeter);
                 }
             }
             _sfxMeter.FinishSample(now);
@@ -688,24 +706,6 @@ namespace WallstopStudios.DxAudio.Editor
             }
             _musicTaps[index] = null;
             _musicTapSources[index] = null;
-        }
-
-        private void SampleSfxSource(AudioSource source, bool hasRightChannel)
-        {
-            if (!VoiceClip.IsSounding(source) || source.mute || source.isVirtual || source.volume <= 0f)
-            {
-                return;
-            }
-
-            Array.Clear(_meterSamples, 0, _meterSamples.Length);
-            source.GetOutputData(_meterSamples, 0);
-            _sfxMeter.AddChannel(_meterSamples, right: false);
-            if (hasRightChannel)
-            {
-                Array.Clear(_meterSamples, 0, _meterSamples.Length);
-                source.GetOutputData(_meterSamples, 1);
-                _sfxMeter.AddChannel(_meterSamples, right: true);
-            }
         }
 
         private void DrawWindow()

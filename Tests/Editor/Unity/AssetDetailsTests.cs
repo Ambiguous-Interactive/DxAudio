@@ -11,6 +11,17 @@ namespace WallstopStudios.DxAudio.Tests.Editor
 
     public sealed class AssetDetailsTests
     {
+        internal static void Press(VisualElement panel, string title)
+        {
+            Button button = FindButton(panel, title);
+            Assert.That(button.enabledSelf, Is.True, title);
+
+            // Use the registered click handler without an EditorWindow or event loop.
+            MethodInfo invoke = typeof(Clickable).GetMethod("Invoke", BindingFlags.Instance | BindingFlags.NonPublic);
+            Assert.That(invoke != null, Is.True);
+            invoke.Invoke(button.clickable, new object[] { null });
+        }
+
         private static AudioClip ConstantTake(MadeObjects made, float amplitude, int leadIn = 0)
         {
             AudioClip clip = made.Track(AudioClip.Create("Level fixture", 1_600, 1, 8_000, false));
@@ -34,17 +45,6 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             Button button = panel.Query<Button>().Where(candidate => string.Equals(candidate.text, title, System.StringComparison.Ordinal)).First();
             Assert.That(button != null, Is.True, title);
             return button;
-        }
-
-        private static void Press(VisualElement panel, string title)
-        {
-            Button button = FindButton(panel, title);
-            Assert.That(button.enabledSelf, Is.True, title);
-
-            // Use the registered click handler without an EditorWindow or event loop.
-            MethodInfo invoke = typeof(Clickable).GetMethod("Invoke", BindingFlags.Instance | BindingFlags.NonPublic);
-            Assert.That(invoke != null, Is.True);
-            invoke.Invoke(button.clickable, new object[] { null });
         }
 
         private static AudioSource FindPreviewSource(AudioClip clip)

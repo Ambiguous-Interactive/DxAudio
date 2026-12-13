@@ -10,6 +10,8 @@ namespace WallstopStudios.DxAudio.Editor
 
     internal sealed class StudioTakes : VisualElement
     {
+        internal event Action SelectionChanged;
+
         internal int SelectedIndex { get; private set; } = -1;
 
         private readonly SfxCue _cue;
@@ -85,7 +87,7 @@ namespace WallstopStudios.DxAudio.Editor
             waveform.MarkDirtyRepaint();
         }
 
-        internal void Select(int index)
+        internal void Select(int index, bool render = true)
         {
             if (_cue == null || index < 0 || _cards.Count <= index || _cue.Variants.Count <= index || !_cards[index].enabledSelf)
             {
@@ -99,6 +101,10 @@ namespace WallstopStudios.DxAudio.Editor
             }
 
             Highlight(index);
+            if (!render)
+            {
+                return;
+            }
             VisualElement waveform = _cards[index].Q<VisualElement>("waveform");
             if (take.Clip != null || !take.HasRecipe || waveform.userData != null)
             {
@@ -129,6 +135,7 @@ namespace WallstopStudios.DxAudio.Editor
             {
                 _cards[card].EnableInClassList("dxa-chosen", card == index);
             }
+            SelectionChanged?.Invoke();
         }
 
         private void UpdateHeading()

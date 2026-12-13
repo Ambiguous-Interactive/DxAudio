@@ -9,7 +9,7 @@ All notable changes to this package are documented here. The format follows
 ### Added
 
 - Switch between Tight and Open in the **Drum synthesis** sample to compare the decay of two seeded drum loops ([#335](https://github.com/Ambiguous-Interactive/DxAudio/issues/335)).
-- Search libraries in DxAudio Studio, compare waveforms, lengths and peaks, edit variation and check 3D falloff ([#131](https://github.com/Ambiguous-Interactive/DxAudio/issues/131)).
+- Use DxAudio Studio to search libraries, compare and audition takes, edit variation and 3D falloff, and fix or silence problems ([#131](https://github.com/Ambiguous-Interactive/DxAudio/issues/131)).
 
 ### Changed
 
