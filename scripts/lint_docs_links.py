@@ -14,8 +14,9 @@ both trees before a reader follows a link or imports a scene.
   git, the working tree stands in for the committed one. A link with a
   fragment into a Markdown file must also match a heading there, using
   GitHub's anchor rules, so ``[Clip lifetime](../README.md#clip-lifetime)``
-  fails when that section is renamed. External URLs and site-absolute paths
-  are not fetched; they belong to the network, not to this checkout.
+  fails when that section is renamed. The installed README cannot depend on
+  the source manual or samples. Sample links must survive a separate import.
+  The external link check handles URLs and site-absolute paths.
 - Every GUID a sample scene references must match a committed ``.meta``, so
   the scene's scripts survive the sample import, which keeps those GUIDs.
   Unity's built-in resources (a GUID whose first 16 digits are zero) are
@@ -48,7 +49,8 @@ ROOT_MARKDOWN = ("README.md",)
 DOC_TYPE_FIELD = re.compile(r"^doc_type[ \t]*:[ \t]*(.*)$")
 DOC_TYPES = ("tutorial", "how-to", "reference", "explanation")
 
-INLINE_LINK = re.compile(r"\[[^\[\]]*\]\(\s*([^()\s]+)(?:\s+\"[^\"]*\")?\s*\)")
+# Look ahead so a linked badge checks both the image and the surrounding link.
+INLINE_LINK = re.compile(r'(?=\[(?:[^\[\]]|\[[^\[\]]*\])*\]\(\s*([^()\s]+)(?:\s+"[^"]*")?\s*\))')
 HEADING = re.compile(r"^(#{1,6})\s+(.*?)\s*#*\s*$")
 # Consume escaped backslashes in pairs before deciding whether a tick or underscore is literal.
 HEADING_MARKUP = re.compile(r"(?<!`)(?P<ticks>`+)(?!`)(?P<code>.+?)(?<!`)(?P=ticks)(?!`)|\\[\\`_*]|_+|\*+")
@@ -243,6 +245,15 @@ def check_link(
         return f"'{target}' does not resolve: {display(destination, root)} is not committed"
     if not is_committed(destination, root, tracked):
         return f"'{target}' does not resolve: {display(destination, root)} is not committed"
+    samples = root / SAMPLES_DIRECTORY
+    if source == root / "README.md" and (
+        destination.is_relative_to(root / DOCUMENTATION_DIRECTORY) or destination.is_relative_to(samples)
+    ):
+        return f"'{target}' is absent from the Unity import archive. Link to the published guide instead"
+    if source.is_relative_to(samples):
+        parts = source.relative_to(samples).parts
+        if len(parts) > 1 and not destination.is_relative_to(samples / parts[0]):
+            return f"'{target}' leaves the folder Unity copies when importing {parts[0]}"
     if fragment and destination.suffix.lower() == ".md" and destination.is_file():
         if destination not in anchor_cache:
             anchor_cache[destination] = anchors(destination.read_text(encoding="utf-8-sig", errors="replace"))

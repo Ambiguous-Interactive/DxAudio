@@ -69,9 +69,15 @@ retest.
 
 ## The sample scene will not open
 
-The npm payload carries no sample. Install the package from git or a checkout to list it in the Package Manager
-**Samples** tab, or copy `Samples~/BasicUsage` into the project's `Assets/` folder; Unity does not show folders whose
-name ends in `~`. A copy under `Assets/` keeps its script references.
+Open the imported copy under `Assets/Samples`. Unity hides the package's `Samples~` folder.
+
+1. In **Window > Package Manager**, select **DxAudio** and open **Samples**.
+2. Choose **Import** next to **Basic usage** or **Drum synthesis**.
+3. In the Project window, find `BasicUsage.unity` or `Synthesis.unity` under `Assets/Samples`. Open it and press **Play**.
+
+If a sample is missing, check [what your version includes](reference.md#what-the-package-contains).
+The `.unitypackage` archive omits the sample scenes. For samples, install the
+[Package Manager tarball](install.md#from-a-tarball) instead.
 
 ## More
 

@@ -86,13 +86,17 @@ The playback call controls looping. An `AudioClip` has no loop flag.
 
 ## What the package contains
 
-| Folder            | Ships | Contents                                                           |
-| ----------------- | ----- | ------------------------------------------------------------------ |
-| `Runtime/`        | Yes   | Cues, tracks, ducks, libraries and the two players                 |
-| `Editor/`         | Yes   | Cue, duck and music track inspectors, library validation           |
-| `Tests/`          | Yes   | EditMode tests, run only when the package is listed in `testables` |
-| `Documentation~/` | No    | These pages                                                        |
-| `Samples~/`       | No    | The `BasicUsage` sample                                            |
+Package Manager uses the `.tgz` format for npm and OpenUPM installs. You can also
+[install a release tarball](install.md#from-a-tarball). The separate `.unitypackage` file imports Unity assets.
 
-Unity ignores folders whose name ends in `~` and npm does not pack them, so neither adds to a build or a download. A
-registry or tarball install has no sample; install from git, or copy `Samples~/BasicUsage` from the repository.
+| Folder            | `.tgz` | `.unitypackage` | Contents                                                     |
+| ----------------- | ------ | --------------- | ------------------------------------------------------------ |
+| `Runtime/`        | Yes    | Yes             | Cues, tracks, ducks, players and synthesis                   |
+| `Editor/`         | Yes    | Yes             | Studio, inspectors, diagnostics and authoring tools          |
+| `Tests/`          | Yes    | Yes             | EditMode tests. List the package in `testables` to run them. |
+| `Samples~/`       | Yes    | No              | Scenes and scripts you can import in Package Manager         |
+| `Documentation~/` | No     | No              | The source for this manual                                   |
+
+Version 0.6.0 includes only the **Basic usage** sample. The current checkout and tarballs built from it also
+include **Drum synthesis**. Select **DxAudio** in Package Manager and open **Samples** to see what your version offers.
+Choose **Import** to copy a sample under `Assets/Samples`.

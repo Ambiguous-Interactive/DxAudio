@@ -1,10 +1,10 @@
 #!/usr/bin/env python3
 """Documentation-link and sample-reference lint contract tests.
 
-The lint must fail exactly when a reader would hit a dead end: a relative
-link to a path the repository does not commit, a fragment that names no
-heading, or a sample scene that points at a GUID no committed ``.meta``
-owns. External URLs, site-absolute paths, links inside fenced code, and
+The lint rejects broken relative links, including links that break after
+installation or sample import. It also rejects unknown heading fragments
+and scene GUIDs without a committed ``.meta`` file.
+External URLs, site-absolute paths, links inside fenced code, and
 Unity's built-in resource GUIDs must pass silently. Every case drives the
 real lint as a subprocess against its own throwaway tree.
 """
@@ -76,8 +76,8 @@ class LintSandbox:
 
 
 def seed_manual(sandbox: LintSandbox) -> None:
-    """A valid manual: a page, a heading, a cross-file anchor, and a README."""
-    sandbox.write("README.md", "# Package\n\n## Clip lifetime\n\nSee [the manual](Documentation~/index.md).\n")
+    """A manual with a page, a heading, a cross-file anchor and a README."""
+    sandbox.write("README.md", "# Package\n\n## Clip lifetime\n")
     sandbox.write_manual(
         "index.md",
         "# Manual\n\n## Install\n\nSee [clip lifetime](../README.md#clip-lifetime) and [Cues](cues.md).\n",
@@ -218,6 +218,41 @@ def case_heading_numbers_cannot_collide_with_generated_fragments() -> None:
         sandbox.destroy()
 
 
+def case_readme_links_survive_install_and_sample_copy() -> None:
+    sandbox = LintSandbox()
+    try:
+        sandbox.write_manual("play.md", "# Play\n")
+        sandbox.write("LICENSE.md", "License\n")
+        sandbox.write("Samples~/Demo/play.cs", "// Example\n")
+        sandbox.write("Samples~/Other/README.md", "# Other\n")
+        sandbox.write(
+            "README.md",
+            "[![Play](missing-badge.png)](Documentation~/play.md)\n"
+            "[Demo](Samples~/Demo/README.md)\n",
+        )
+        sandbox.write(
+            "Samples~/Demo/README.md",
+            "[Guide](../../Documentation~/play.md) and [Other](../Other/README.md)\n",
+        )
+        sandbox.run()
+        assert_exit_code(1, "the checkout has files missing from an install", sandbox.last_exit)
+        for target in (
+            "missing-badge.png",
+            "Documentation~/play.md",
+            "Samples~/Demo/README.md",
+            "../../Documentation~/play.md",
+            "../Other/README.md",
+        ):
+            assert_true(f"'{target}'" in sandbox.output, f"report the missing installed link {target}")
+
+        sandbox.write("README.md", "[License](LICENSE.md)\n[![Play](https://example.org/play.png)](https://example.org/play/)\n")
+        sandbox.write("Samples~/Demo/README.md", "[Script](play.cs)\n[Guide](https://example.org/play/)\n")
+        sandbox.run()
+        assert_exit_code(0, sandbox.output, sandbox.last_exit)
+    finally:
+        sandbox.destroy()
+
+
 def case_external_and_code_links_are_skipped() -> None:
     sandbox = LintSandbox()
     try:
@@ -297,6 +332,7 @@ CASES = (
     case_literal_underscores_survive_emphasis_and_code,
     case_emphasis_respects_delimiter_runs,
     case_heading_numbers_cannot_collide_with_generated_fragments,
+    case_readme_links_survive_install_and_sample_copy,
     case_external_and_code_links_are_skipped,
     case_sample_scene_reference_must_resolve,
     case_untracked_targets_are_not_committed,
