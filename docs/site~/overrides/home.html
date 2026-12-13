@@ -1,0 +1,61 @@
+{% extends "main.html" %}
+
+{% block content %}
+  <div class="dxa-home">
+    <section class="dxa-hero">
+      <div class="dxa-mark" aria-hidden="true"></div>
+      <div>
+        <div class="dxa-eyebrow">Unity · C# · No dependencies</div>
+        {{ page.content }}
+        <div class="dxa-actions">
+          <a href="{{ 'quickstart/' | url }}">Quick Start</a>
+          <a href="#install">Install</a>
+        </div>
+      </div>
+    </section>
+
+    <h2>Start here</h2>
+    <div class="dxa-guide">
+      {% for label, path, note in [
+        ("Quick Start", "quickstart/", "Play your first cue and add music to the scene."),
+        ("Cues", "cues/", "Takes, priority, rate limits and 3D falloff."),
+        ("Music and ducks", "music/", "Contexts, crossfades, overrides and quieter music during dialogue."),
+        ("Editor Tools", "editor-tools/", "Authoring, the DSP graph and the Mix Monitor."),
+        ("Troubleshooting", "troubleshooting/", "Find out why a sound did not play.")
+      ] %}
+        <a href="{{ path | url }}"><strong>{{ label }}</strong><span>{{ note }}</span></a>
+      {% endfor %}
+    </div>
+
+    <h2 id="install">Install</h2>
+    <div class="dxa-install" role="group" aria-label="Install method">
+      {% for label, command in [
+        ("OpenUPM", "openupm add " ~ config.extra.name),
+        ("Git URL", config.repo_url ~ ".git#v" ~ config.extra.version),
+        ("npm registry", '"' ~ config.extra.name ~ '": "' ~ config.extra.version ~ '"')
+      ] %}
+        <input type="radio" name="install" id="method-{{ loop.index }}" {{ "checked" if loop.first else "" }}>
+        <label for="method-{{ loop.index }}">{{ label }}</label>
+        <pre><code>{{ command | e }}</code></pre>
+      {% endfor %}
+    </div>
+    <p class="dxa-note">Unity 2021.3 or newer. See the <a href="{{ 'install/' | url }}">install guide</a> for scoped registries and tarballs.</p>
+
+    <h2>Why teams use it</h2>
+    <div class="dxa-cards">
+      <section><h3>Editable assets</h3>Designers change volume, takes and falloff on the cue. Code calls Play.</section>
+      <section><h3>Zero allocations</h3>Steady playback uses a fixed pool. CI checks allocations in the player.</section>
+      <section><h3>Ducks compose</h3>Every active duck contributes. The lowest volume and tightest filters win.</section>
+      <section><h3>Editor visibility</h3>See voices, ducks and fades in the Mix Monitor while the game runs.</section>
+    </div>
+
+    <aside class="dxa-credit">
+      <strong>AI assistance disclosure</strong>
+      AI tools helped write code, tests and documentation for DxAudio.
+      See the <a href="{{ config.repo_url }}/pulls?q=is%3Apr+is%3Amerged">merged pull requests</a> for changes and reviews.
+    </aside>
+    <nav class="dxa-pages" aria-label="Next page">
+      <a rel="next" href="{{ 'quickstart/' | url }}"><small>Next</small>Quick Start →</a>
+    </nav>
+  </div>
+{% endblock %}

@@ -5,7 +5,7 @@
   <img src="https://raw.githubusercontent.com/Ambiguous-Interactive/DxAudio/main/docs/images/brand/dxaudio-banner.svg" alt="DxAudio. Cue assets, pooled voices and music ducks." width="800" height="200">
 </picture>
 
-[![Documentation](https://img.shields.io/badge/docs-manual-12705F)](Documentation~/index.md)
+[![Documentation](https://img.shields.io/badge/docs-manual-12705F)](https://ambiguous-interactive.github.io/DxAudio/)
 [![Unity 2021.3 or newer](https://img.shields.io/badge/Unity-2021.3%2B-12705F)](Documentation~/install.md)
 [![npm package version](https://img.shields.io/npm/v/com.wallstop-studios.dxaudio?color=12705F)](Documentation~/install.md#from-npm)
 [![OpenUPM package version](https://img.shields.io/npm/v/com.wallstop-studios.dxaudio?registry_uri=https%3A%2F%2Fpackage.openupm.com&label=OpenUPM&color=12705F)](Documentation~/install.md#from-openupm)
@@ -13,7 +13,7 @@
 
 Data-driven sound effects and music for Unity, with no package dependencies.
 
-[Docs](Documentation~/index.md) |
+[Docs](https://ambiguous-interactive.github.io/DxAudio/) |
 [Quickstart](Documentation~/quickstart.md) |
 [Editor tools](Documentation~/editor-tools.md) |
 [Changelog](CHANGELOG.md) |

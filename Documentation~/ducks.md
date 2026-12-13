@@ -4,16 +4,17 @@ doc_type: how-to
 
 # Ducks
 
-A duck lowers and filters the music while it is held: for dialogue, a menu, a cutscene. Ducks compose, so several
-systems duck and release without knowing about each other.
+A duck lowers and filters the music while something holds it. Use one for dialogue, a menu or a cutscene.
+Several systems can hold and release ducks without knowing about each other.
 
-## Make a duck
+<a id="make-a-duck"></a>
 
-Choose **Create > Wallstop Studios > DxAudio > Music Duck**.
+## Hold and release
 
-Choose a holder policy and set the gain, filters, and times in the Inspector. See [duck fields](reference.md#duck-fields).
+Choose **Create > Wallstop Studios > DxAudio > Music Duck**. Set the [gain, filters and times](reference.md#duck-fields)
+in the Inspector. Assign the asset to `_dialogueDuck` and the music player to `_music`.
 
-## Hold it
+<a id="hold-it"></a>
 
 <!-- snippet: unity statements MusicPlayer _music, MusicDuck _dialogueDuck -->
 
@@ -26,9 +27,16 @@ _music.Release(lease);
 `Duck` returns a lease. `Release` releases that lease. `Unduck` releases a duck by asset and holder. A lease that was
 already released, or whose duck is gone, releases nothing.
 
+> [!TIP]
+> If a **Many** holder is destroyed without releasing its duck, the player releases that hold on the next frame.
+
 ## One or Many
 
-[Choose a holder policy](duck-concepts.md#one-or-many).
+Choose **One** for an on or off state such as a menu. Choose **Many** to count each holder, such as two
+characters speaking at the same time. See [holder policies](duck-concepts.md#one-or-many).
+
+> [!WARNING]
+> Releasing a **One** duck ends it for every holder.
 
 ## Composing
 
