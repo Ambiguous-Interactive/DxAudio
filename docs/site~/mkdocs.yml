@@ -59,6 +59,7 @@ nav:
       - Music: music.md
       - Ducks: ducks.md
       - Effects: effects.md
+      - Synthesis: synthesis.md
       - DxMessaging integration: integration.md
   - Concepts:
       - Cues: cue-concepts.md

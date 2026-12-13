@@ -296,7 +296,7 @@ namespace WallstopStudios.DxAudio
                 {
                     for (int nodeIndex = 0; nodeIndex < nodeCount; ++nodeIndex)
                     {
-                        if (explicitlyTriggered[nodeIndex] || !graph.TryGetSource(nodeIndex, out DspSource source))
+                        if (explicitlyTriggered[nodeIndex] || graph.HasIncomingModulation(nodeIndex, "trigger") || !graph.TryGetSource(nodeIndex, out DspSource source))
                         {
                             continue;
                         }

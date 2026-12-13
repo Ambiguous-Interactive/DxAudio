@@ -95,6 +95,54 @@ namespace WallstopStudios.DxAudio.Tests
             }
         }
 
+        [TestCase("0 0 0 0", 4_800, false)]
+        [TestCase("0 1 0 0", 4_800, false)]
+        [TestCase("0 1 0 0", 6_000, false)]
+        [TestCase("0 1 0 0", 12_000, true)]
+        [TestCase("1 0 0 0", 4_800, true)]
+        public void CandidateRespectsSequencerTiming(string pattern, int frames, bool hit)
+        {
+            DspModuleDefinition drums = DspLoopRenderer.CreateDrumPatternModule(kickPattern: pattern, snarePattern: "0", hatPattern: "0");
+            DspKnobRange[] ranges = { new("kick", "kickDecay", 0.09f, 0.1f) };
+            // At 120 bpm and four steps per beat the second step starts at frame 6,000.
+            const int SampleRate = 48_000;
+            DspVibeDefinition vibe = new("Beat", drums, ranges, renderSeconds: frames / (float)SampleRate, sampleRate: SampleRate, candidateCount: 1);
+            bool generated = DspVibeGenerator.TryGenerate(vibe, DspVibeAmount.Roll, 81UL, 1, out DspVibeBatchResult batch, out string error);
+            Assert.That(generated, Is.True, error);
+            DspVibeCandidate take = batch.AcceptedCount == 1 ? batch.Accepted[0] : batch.Rejected[0];
+
+            // Keep the original node path so the seeded kick click uses the same random stream.
+            Assert.That(DspModuleFlattener.TryFlatten(drums, out DspGraph graph, out _), Is.True);
+            Assert.That(graph.TryFindNode("kick", out int kick), Is.True);
+            Assert.That(graph.TryGetSource(kick, out DspSource source), Is.True);
+            Assert.That(source.TrySetParameter("decay", take.KnobValues[0].Value), Is.True);
+            bool rendered = DspLoopRenderer.TryRenderLoop(graph, vibe.SampleRate, 1, take.Seed, frames, out float[] pcm, out string renderError, warmupLoops: 0);
+            Assert.That(rendered, Is.True, renderError);
+            AudioLevelSummary first = AudioMeasure.MeasureLevel(pcm);
+            Assert.That(0f < first.Peak, Is.EqualTo(hit));
+            Assert.That(take.Features.Level.Peak, Is.EqualTo(first.Peak));
+            Assert.That(take.Features.Level.Rms, Is.EqualTo(first.Rms));
+            Assert.That(take.Rejection, Is.EqualTo(hit ? DspVibeRejectionReason.Accepted : DspVibeRejectionReason.Silent));
+        }
+
+        [TestCase(false)]
+        [TestCase(true)]
+        public void AnUnwiredDrumStartsUnlessTheVibeMutesItsTrigger(bool muted)
+        {
+            DspModuleNodeDefinition drum = DspModuleNodeDefinition.ForSource("kick", () => new DspKickDrum());
+            DspExposedKnob[] knobs = { new("strike", "kick", "trigger", 1f, 0f, 1f), new("decay", "kick", "decay", 0.2f, 0.1f, 0.3f) };
+            DspModuleDefinition graph = new("One hit", new[] { drum }, Array.Empty<DspModuleEdgeDefinition>(), string.Empty, "kick", knobs);
+            DspKnobLock[] locks = muted ? new[] { new DspKnobLock("kick", "strike", 0f) } : Array.Empty<DspKnobLock>();
+            DspVibeDefinition vibe = new("Kick", graph, new[] { new DspKnobRange("kick", "decay", 0.1f, 0.2f) }, locks, candidateCount: 1);
+            bool generated = DspVibeGenerator.TryGenerate(vibe, DspVibeAmount.Roll, 81UL, 1, out DspVibeBatchResult batch, out string error);
+            Assert.That(generated, Is.True, error);
+            Assert.That(batch.AcceptedCount, Is.EqualTo(muted ? 0 : 1));
+            if (muted)
+            {
+                Assert.That(batch.Rejected[0].Rejection, Is.EqualTo(DspVibeRejectionReason.Silent));
+            }
+        }
+
         [Test]
         public void EveryCandidateStaysInsideRangesAndHonorsLocksAcrossAllAmounts()
         {
