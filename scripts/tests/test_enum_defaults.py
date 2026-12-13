@@ -108,6 +108,15 @@ def case_ignores_prose_and_strings() -> None:
     run_fixture(source, ["--verbose"], 0, "0 enum(s) scanned.")
 
 
+def case_nested_strings_do_not_declare_an_enum() -> None:
+    source = (
+        'class Counts { string Show() => $"Kept {Count("enum")} enum and {Count("type-parameter")} values."; }\n'
+        + GOOD_ENUM
+    )
+    run_fixture(source, ["--verbose"], 0, "Enum defaults in range: 1 enum(s) scanned.")
+    run_fixture(source.replace("Auto = 1", "Auto"), [], 1, "'Auto' has none")
+
+
 def case_passes_against_the_repository_itself() -> None:
     output, code = run_tool_output([find_python(), str(LINT_SCRIPT), "--verbose"])
     assert_exit_code(0, f"the repository must satisfy the enum rule: {output}", code)
@@ -126,6 +135,7 @@ def main() -> int:
             ("Fails_WhenTheAttributeIsNotObsolete", case_fails_when_the_attribute_is_not_obsolete),
             ("Fails_WhenALaterMemberHasNoValue", case_fails_when_a_later_member_has_no_value),
             ("Ignores_ProseAndStrings", case_ignores_prose_and_strings),
+            ("NestedStringsInHoles", case_nested_strings_do_not_declare_an_enum),
             ("Passes_AgainstTheRepositoryItself", case_passes_against_the_repository_itself),
         ]
     )

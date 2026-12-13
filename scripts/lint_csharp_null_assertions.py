@@ -18,8 +18,7 @@ binds Unity's overloaded operators and matches the lifetime the test means.
 
 Comments and string literals are masked before scanning, so prose or
 fixture text that mentions the banned forms cannot fail the scan.
-Interpolated strings are masked whole, which can only hide a violation
-inside a hole, never fabricate one.
+Expressions inside interpolation holes are still code and get checked.
 
 '--verbose' also prints the scanned file count when clean. '--paths'
 scans only the named C# files (the fast check's per-iteration loop and
@@ -39,6 +38,7 @@ from typing import List, Optional
 
 sys.dont_write_bytecode = True
 
+from csharp_mask import mask
 from repo_walk import SkipMatcher, build_skip_matcher, iter_files
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
@@ -63,64 +63,6 @@ class ScannedFile:
 
     full_path: Path
     display: str
-
-
-def mask_noise(text: str) -> str:
-    """Replace every comment and string/char literal with spaces.
-
-    Length and newlines are preserved, so prose or fixture text that
-    mentions a banned form cannot fail the scan. Interpolated strings are
-    masked whole, which can only hide a violation inside a hole, never
-    fabricate one.
-    """
-    out = list(text)
-
-    def blank(start: int, end: int) -> None:
-        for index in range(start, min(end, len(out))):
-            if out[index] != "\n":
-                out[index] = " "
-
-    index = 0
-    while index < len(text):
-        char = text[index]
-        next = text[index + 1] if index + 1 < len(text) else ""
-
-        if char == "/" and next == "/":
-            end = text.find("\n", index)
-            end = len(text) if end < 0 else end
-            blank(index, end)
-            index = end
-            continue
-        if char == "/" and next == "*":
-            end = text.find("*/", index + 2)
-            close = len(text) if end < 0 else end + 2
-            blank(index, close)
-            index = close
-            continue
-        if char == '"' or (char == "@" and next == '"') or (char == "$" and next == '"'):
-            verbatim = char == "@"
-            quote = index + 1 if (verbatim or char == "$") else index
-            cursor = quote + 1
-            while cursor < len(text):
-                if verbatim:
-                    if text[cursor] == '"' and cursor + 1 < len(text) and text[cursor + 1] == '"':
-                        cursor += 2
-                        continue
-                    if text[cursor] == '"':
-                        break
-                    cursor += 1
-                    continue
-                if text[cursor] == "\\":
-                    cursor += 2
-                    continue
-                if text[cursor] == '"':
-                    break
-                cursor += 1
-            blank(index, min(cursor + 1, len(text)))
-            index = min(cursor + 1, len(text))
-            continue
-        index += 1
-    return "".join(out)
 
 
 def display_for(full_path: Path) -> str:
@@ -238,7 +180,7 @@ def main() -> int:
     for file in scannable:
         scanned += 1
         text = file.full_path.read_text(encoding="utf-8")
-        masked = mask_noise(text)
+        masked = mask(text)
         for line_index, line in enumerate(masked.split("\n")):
             if BANNED_ASSERTION.search(line) or BANNED_CONSTRAINT.search(line):
                 violations.append(f"{file.display}:{line_index + 1}")

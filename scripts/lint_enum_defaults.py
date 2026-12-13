@@ -31,6 +31,7 @@ from typing import List, Optional, Tuple
 
 sys.dont_write_bytecode = True
 
+from csharp_mask import mask
 from repo_walk import build_skip_matcher, iter_files
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
@@ -45,57 +46,6 @@ ENUM_START = re.compile(r"\benum\s+(\w+)")
 ATTRIBUTE = re.compile(r"^\s*\[")
 OBSOLETE = re.compile(r"\[\s*(?:System\s*\.\s*)?Obsolete\s*\(")
 MEMBER = re.compile(r"^\s*(\w+)\s*(?:=\s*(-?\d+))?\s*,?\s*$")
-
-
-def mask(source: str) -> str:
-    """Blank comments, character literals and string bodies, keeping line numbers stable."""
-    kept: List[str] = []
-    index = 0
-    length = len(source)
-    while index < length:
-        character = source[index]
-        nxt = source[index + 1] if index + 1 < length else ""
-        if character == "/" and nxt == "/":
-            end = source.find("\n", index)
-            index = length if end < 0 else end
-            continue
-        if character == "/" and nxt == "*":
-            end = source.find("*/", index + 2)
-            end = length if end < 0 else end + 2
-            kept.append("".join("\n" if item == "\n" else " " for item in source[index:end]))
-            index = end
-            continue
-        if character == "'":
-            end = index + 1
-            while end < length and source[end] != "'":
-                end += 2 if source[end] == "\\" else 1
-            kept.append(" " * min(end + 1 - index, length - index))
-            index = end + 1
-            continue
-        if character == '"':
-            verbatim = 0 < index and source[index - 1] == "@"
-            raw = source.startswith('"""', index)
-            end = index + (3 if raw else 1)
-            while end < length:
-                if raw and source.startswith('"""', end):
-                    end += 3
-                    break
-                if not raw and verbatim and source.startswith('""', end):
-                    end += 2
-                    continue
-                if not raw and not verbatim and source[end] == "\\":
-                    end += 2
-                    continue
-                if not raw and source[end] == '"':
-                    end += 1
-                    break
-                end += 1
-            kept.append("".join("\n" if item == "\n" else " " for item in source[index:end]))
-            index = end
-            continue
-        kept.append(character)
-        index += 1
-    return "".join(kept)
 
 
 def enum_bodies(source: str) -> List[Tuple[str, int, List[str]]]:

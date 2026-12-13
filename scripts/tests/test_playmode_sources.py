@@ -121,10 +121,18 @@ def case_nested_and_generated_folders_are_scanned() -> None:
     try:
         sandbox.write(
             "Tests/PlayMode/Probes/Inner/Nested.cs",
-            "// placeholder\npublic sealed class Nested\n{\n    // AssetDatabase in a comment is prose\n}\n",
+            'class Nested { string Name() => $"No {Label("AssetDatabase")} writes"; /* File.Create */ }\n'
+            '// AssetDatabase in a comment is prose\n',
         )
         sandbox.run()
         assert_exit_code(0, f"a comment mentioning the form must not fail: {sandbox.output}", sandbox.last_exit)
+        sandbox.write(
+            "Tests/PlayMode/Probes/Inner/Nested.cs",
+            'class Nested { string Name() => $"{File.Create("file")}"; }\n',
+        )
+        sandbox.run()
+        assert_exit_code(1, "a file write in an interpolation must fail", sandbox.last_exit)
+        assert_contains("the failure names the write", "File.Create", sandbox.output)
         sandbox.write("Tests/PlayMode/Probes/Inner/Nested.cs", "public sealed class Nested\n{\n    void M() { File.AppendAllText(p, \"x\"); }\n}\n")
         sandbox.run()
         assert_exit_code(1, "a nested PlayMode source must be scanned", sandbox.last_exit)
