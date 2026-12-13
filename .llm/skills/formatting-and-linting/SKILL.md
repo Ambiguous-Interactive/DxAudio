@@ -19,6 +19,10 @@ metadata:
 
 Run `dotnet tool restore` first. The `dotnet-tool-restore` hook runs on every commit and fails fast when tools are missing.
 
+Use `npm run lint:python` and `npm run lint:workflows` for the checks under `scripts/python~/`. They run in
+isolated environments. A direct `uv run` in that project can replace the shared devcontainer environment
+when its Python version differs from the project pin.
+
 ## Formatting
 
 1. Format only touched files: `dotnet tool run csharpier format <paths>`.
