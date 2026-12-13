@@ -285,7 +285,6 @@ SHARED_PREFIXES: Tuple[str, ...] = (
 )
 
 _SELF_TEST_FILE_PATTERN = re.compile(r"^scripts/tests/(test-[a-z0-9-]+\.ps1|test_[a-z0-9_]+\.py)$")
-_RENAME_PATTERN = re.compile(r"^(.*) -> (.*)$")
 
 
 @dataclass(frozen=True)
@@ -363,6 +362,10 @@ def markdown_check_files(paths: Sequence[str], repo_root: Path = REPO_ROOT) -> s
     files = [path for path in files if not any(path.startswith(prefix) for prefix in prefixes)]
     if not files:
         return _MARKDOWN_UNCHANGED
+    # The workflow passes a single comma-separated token to Bash or PowerShell.
+    # Let the formatter list the files itself for names outside that grammar.
+    if any(not re.fullmatch(r"[A-Za-z0-9_./-][A-Za-z0-9_./~-]*", path) for path in files):
+        return _MARKDOWN_CHECK_ALL
     return ",".join(sorted(set(files)))
 
 
@@ -422,22 +425,20 @@ def available_test_files() -> Tuple[str, ...]:
     return tuple(sorted(path.name for path in tests_dir.glob("test_*.py")))
 
 
-def _git_lines(repo_root: Path, args: Sequence[str]) -> List[str]:
+def _git_records(repo_root: Path, args: Sequence[str]) -> Optional[List[str]]:
+    """Read NUL-terminated records without Git quoting or translating path bytes."""
     try:
         completed = subprocess.run(
-            ["git", *args],
+            ["git", "--no-optional-locks", *args],
             cwd=str(repo_root),
             capture_output=True,
-            text=True,
-            encoding="utf-8",
-            errors="replace",
             check=False,
         )
     except OSError:
-        return []
+        return None
     if completed.returncode != 0:
-        return []
-    return [line for line in (completed.stdout or "").splitlines() if line.strip()]
+        return None
+    return [os.fsdecode(record) for record in completed.stdout.split(b"\0") if record]
 
 
 def glob_pathspecs(*extensions: str, ignore_case: bool = False) -> Tuple[str, ...]:
@@ -497,25 +498,15 @@ def listed_files(repo_root: Path, *pathspecs: str) -> Optional[List[str]]:
     Paths decode with ``os.fsdecode``, so a name that is not UTF-8 still
     names its file.
     """
-    try:
-        completed = subprocess.run(
-            ["git", "--no-optional-locks", "ls-files", "-z", "--cached", "--others", "--exclude-standard", "--", *pathspecs],
-            cwd=str(repo_root),
-            capture_output=True,
-            check=False,
-        )
-    except OSError:
-        return None
-    if completed.returncode != 0:
-        return None
-    return sorted({os.fsdecode(path) for path in completed.stdout.split(b"\0") if path})
+    paths = _git_records(repo_root, ["ls-files", "-z", "--cached", "--others", "--exclude-standard", "--", *pathspecs])
+    return None if paths is None else sorted(set(paths))
 
 
 def committed_changed_files(repo_root: Path, base_sha: str, head_sha: str = "HEAD") -> List[str]:
     """List the paths that changed between two commits (tree-only, no worktree scan)."""
     if not base_sha or not head_sha:
         return []
-    return _git_lines(repo_root, ["--no-optional-locks", "diff", "--name-only", base_sha, head_sha])
+    return _git_records(repo_root, ["diff", "--name-only", "-z", "--no-renames", base_sha, head_sha]) or []
 
 
 def working_tree_changed_files(repo_root: Path) -> List[str]:
@@ -528,18 +519,9 @@ def working_tree_changed_files(repo_root: Path) -> List[str]:
     bind-mounted working trees (measured ~13 s there with the write vs ~2 s
     without) and turns every fast-check invocation into a slow one.
     """
-    paths: List[str] = []
-    for line in _git_lines(repo_root, ["--no-optional-locks", "status", "--porcelain", "-uall"]):
-        path = line[3:]
-        rename = _RENAME_PATTERN.match(path)
-        if rename:
-            # A staged rename reports both sides; the old side is kept for
-            # group triggering and filtered out later by the existence check.
-            paths.append(rename.group(1))
-            paths.append(rename.group(2))
-            continue
-        paths.append(path)
-    return [path for path in paths if path]
+    # A rename contributes a deletion and an addition, each with its own XY prefix.
+    records = _git_records(repo_root, ["status", "--porcelain", "-z", "-uall", "--no-renames"])
+    return [record[3:] for record in records or []]
 
 
 def harness_surface_changed(repo_root: Path, base_sha: str) -> bool:

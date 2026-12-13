@@ -956,6 +956,38 @@ def case_project_diff_keeps_the_formatter(python: str) -> None:
         remove_temp_root(repo)
 
 
+def case_scope_keeps_git_filenames() -> None:
+    from unittest.mock import patch
+
+    import gate
+    import harness_scope
+
+    repo = new_temp_root(prefix="gate-names-")
+    try:
+        git = ["git", "-C", str(repo), "-c", "user.email=agent@example.com", "-c", "user.name=Agent"]
+        subprocess.run([*git, "init", "-q"], check=True)
+        subprocess.run([*git, "config", "core.quotePath", "true"], check=True)
+        subprocess.run([*git, "commit", "-q", "--allow-empty", "-m", "base"], check=True)
+        old = "Build/Café.PROPS"
+        new = "Build/音源.targets"
+        write_fixture_file(repo, old, "<Project />\n")
+        with patch.object(gate, "REPO_ROOT", repo):
+            assert_true(gate.scan_diff_scope("HEAD").format_changed, "untracked Unicode props")
+            subprocess.run([*git, "add", "-A"], check=True)
+            assert_true(gate.scan_diff_scope("HEAD").format_changed, "staged Unicode props")
+            subprocess.run([*git, "commit", "-q", "-m", "add"], check=True)
+            assert_true(gate.scan_diff_scope("HEAD^").format_changed, "committed Unicode props")
+            subprocess.run([*git, "mv", old, new], check=True)
+            assert_true(set(harness_scope.working_tree_changed_files(repo)) == {old, new}, "both sides of a rename")
+            assert_true(gate.scan_diff_scope("HEAD").format_changed, "renamed Unicode project")
+        write_fixture_file(repo, ".prettierignore", "ignored/\n")
+        for name in ("Manual page.md", "Guide,one.md", "音源.md"):
+            write_fixture_file(repo, name, "# Guide\n")
+            assert_true(harness_scope.markdown_check_files([name], repo) == "all", "keep the CI argument one plain token")
+    finally:
+        remove_temp_root(repo)
+
+
 def case_formatter_skips_nested_links(python: str) -> None:
     # Run the actual gate command where the pinned tool is installed. CI also runs
     # the file selection tests without requiring a .NET SDK in the harness job.
@@ -1314,6 +1346,7 @@ def main() -> int:
         ("Format_OnlyRegularFiles", case_formatter_only_gets_regular_files),
         ("Format_SplitsLongCommands", case_formatter_splits_long_commands),
         ("Scope_ProjectDiffKeepsTheFormatter", lambda: case_project_diff_keeps_the_formatter(python)),
+        ("Scope_KeepsGitFilenames", case_scope_keeps_git_filenames),
         ("Scope_FormatterSkipsNestedLinks", lambda: case_formatter_skips_nested_links(python)),
         ("PackagePathsChanged_MatchesOnlyThePayload", lambda: case_package_paths_changed_matches_only_the_payload(python)),
         ("Execution_ScopesTheLintStepsToTheScannedDiff", lambda: case_execution_scopes_the_lint_steps_to_the_scanned_diff(python)),
