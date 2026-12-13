@@ -79,7 +79,7 @@ def case_plan_prints_the_full_lane_table(python: str) -> None:
         f"the plan must list the five lanes in order, got: {','.join(names)}",
     )
     steps = step_names(plan)
-    assert_true(len(steps) == 30, f"the plan must list 30 steps, got {len(steps)}")
+    assert_true(len(steps) == 31, f"the plan must list 31 steps, got {len(steps)}")
     assert_true(len(steps) == len(set(steps)), "step names must be unique")
     for name in steps:
         assert_true(
@@ -135,6 +135,14 @@ def case_plan_carries_commands_and_dependencies(python: str) -> None:
     assert_true(
         steps["csharp.tool-restore"]["after"] == ["csharp.sdk"],
         f"the restore must wait for the SDK check, got: {steps['csharp.tool-restore']['after']}",
+    )
+    assert_true(
+        steps["harness.captures"]["args"][1:] == ["scripts/unity/unity_validation.py", "check-manual-captures"],
+        "the gate must verify manual screenshots without starting Unity",
+    )
+    assert_true(
+        steps["harness.captures"]["after"] == ["csharp.format"],
+        "verify the screenshot inputs after CSharpier finishes writing the editor sources",
     )
     # CI runs the same npm script, so the gate and CI lint workflows with the same pinned tools (#256).
     assert_true(
@@ -770,6 +778,7 @@ def case_scoped_lane_table_drops_the_csharp_lane_when_no_csharp_changed(python: 
         [
             "scoped = gate.scoped_lanes(gate.DiffScope(changed_csharp=()))",
             "steps = [step.name for _, lane in scoped for step in lane]",
+            "assert not next(step.after for _, lane in scoped for step in lane if step.name == 'harness.captures')",
             "dropped = [name for name in ['csharp.sdk', 'csharp.tool-restore', 'csharp.format', *gate.CSHARP_LINT_STEPS] if name not in steps]",
             'print(json.dumps({"steps": steps, "dropped": dropped, "lanes": [name for name, _ in scoped]}))',
         ],

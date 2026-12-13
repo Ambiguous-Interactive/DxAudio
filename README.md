@@ -107,11 +107,12 @@ See the [install guide](Documentation~/install.md) for registry setup and sample
 
 ## Editor tools
 
-Open **Tools > Wallstop Studios > DxAudio > Authoring** to audition cues, edit DSP graphs and check libraries.
+Open **Tools > Wallstop Studios > DxAudio > Studio** to compare takes, edit cues and check your library.
+Choose **Authoring** from the same menu to edit and audition DSP graphs.
 
-| Cue authoring                                                                                                                                                                                   | DSP graph                                                                                                                                                                               |
-| ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| [![Cue settings and audition controls](https://raw.githubusercontent.com/Ambiguous-Interactive/DxAudio/main/Documentation~/images/cue-authoring.png)](Documentation~/editor-tools.md#authoring) | [![Graph with parallel audio routes](https://raw.githubusercontent.com/Ambiguous-Interactive/DxAudio/main/Documentation~/images/dsp-graph.png)](Documentation~/effects.md#a-node-graph) |
+| Studio                                                                                                                                                                                                                                            | DSP graph                                                                                                                                                                               |
+| ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| [![Studio with five footstep takes, variation controls and library problems](https://raw.githubusercontent.com/Ambiguous-Interactive/DxAudio/main/Documentation~/images/cue-authoring.png)](Documentation~/editor-tools.md#check-a-cue-in-studio) | [![Graph with parallel audio routes](https://raw.githubusercontent.com/Ambiguous-Interactive/DxAudio/main/Documentation~/images/dsp-graph.png)](Documentation~/effects.md#a-node-graph) |
 
 ## Documentation
 

@@ -132,13 +132,13 @@ def case_tilde_folders_are_exempt() -> None:
     sandbox = LintSandbox()
     try:
         seed_baseline(sandbox)
-        # Unity's ignore marker: documentation and samples ship outside the
-        # asset database, so neither the files nor their folders get a meta.
+        # Unity skips these folders in the package. Sample scene GUIDs have
+        # their own check in lint_docs_links.py.
         sandbox.write("Documentation~/index.md", "# Manual\n")
         sandbox.write("Samples~/BasicUsage/BasicUsage.unity", "%YAML 1.1\n")
         sandbox.commit_all()
         sandbox.run()
-        assert_exit_code(0, "paths under a folder ending in ~ never need companions", sandbox.last_exit)
+        assert_exit_code(0, "the companion lint skips folders ending in ~", sandbox.last_exit)
 
         # The exemption is the folder marker, not the character: a plain file
         # whose name happens to contain ~ still needs its companion.

@@ -1,7 +1,7 @@
 # Roadmap
 
-Candidate milestones, ordered by user impact. Each needs an issue before work starts. This file is a scope reference,
-not a fixed queue.
+Use the [open issues](https://github.com/Ambiguous-Interactive/DxAudio/issues) to choose work. This record
+connects the original milestones to the implementation, its measurements and the remaining limits.
 
 ## 1. Run the Unity suites in CI (delivered)
 
@@ -14,95 +14,63 @@ The central classifier skips independent changes such as site assets under `docs
 `Documentation~/` contains compiled examples, so its changes still run Unity. A failed Unity 6 job fails the
 required `Unity CI Success` check. See issues #1, #62, #65 and #342.
 
-## 2. Editor authoring UX
+## 2. Editor authoring
 
-**Issue:** [#12](https://github.com/Ambiguous-Interactive/DxAudio/issues/12)
+[Editor tools](../../Documentation~/editor-tools.md) cover the cue and duck inspectors, clip previews and
+library validation from [#12](https://github.com/Ambiguous-Interactive/DxAudio/issues/12). Studio brings
+take selection, audition, variation, 3D falloff and problems into one window. Authoring and Validate Libraries
+remain available. We checked the workflows in the editor. We have no participant timing data.
 
-**Problem:** cues, tracks, and libraries are authored through Unity's default inspector. Nothing previews a cue,
-validates a library, or shows a falloff.
+## 3. Mixer routing
 
-**Scope:**
-
-- Cue inspector with an audition button, variant list, and start-offset preview.
-- Library validation: duplicate keys, missing clips, unreachable tracks.
-- Duck inspector showing composed attenuation at a chosen set of holders.
-
-**Acceptance:** a new `Editor/` assembly with EditMode tests; no runtime behavior change; package payload whitelist
-updated.
-
-## 3. Mixer routing, measured
-
-**Issue:** [#13](https://github.com/Ambiguous-Interactive/DxAudio/issues/13)
-
-**Problem:** users expect volume groups (Master, Music, SFX) and snapshot-style ducking. DxAudio composes attenuation
-itself.
-
-**Scope:** benchmark per-source volume fading versus an `AudioMixer` group and snapshots for the same duck scenario.
-Decide with numbers, not preference.
-
-**Acceptance:** a decision in `.llm/references/product-decisions.md`, a measurement table, and (if adopted) an optional
-integration that does not break the zero-dependency install.
+[The routing decision](./product-decisions.md#ducks-compose-in-package-code) compares volume changes and
+snapshot transitions for [#13](https://github.com/Ambiguous-Interactive/DxAudio/issues/13). Music ducks
+compose on the voices. A library can send its output to an optional mixer group. See the
+[mix bus measurements](./dsp-mix-bus.md) for sibling group isolation, crossfades, DSP cost and the difference
+between a listener filter and a source filter.
 
 ## 4. Runtime diagnostics
 
-**Issue:** [#14](https://github.com/Ambiguous-Interactive/DxAudio/issues/14)
+For [#14](https://github.com/Ambiguous-Interactive/DxAudio/issues/14), the **Audio Diagnostics** overlay
+shows voices, priorities, loop leases, duck holders and drops by reason. Enable it to start sampling.
+The **Mix Monitor** in the editor plots voices, both music decks and duck gain. See
+[the editor guide](../../Documentation~/editor-tools.md).
 
-**Problem:** when a cue is dropped or a duck sticks, the only signal is `CueDropped` and `DescribeDucks()`.
+## 5. Clip lifetime and loading
 
-**Scope:** a diagnostics overlay showing live voices, priorities, loop handles, active ducks and holders, and
-dropped-cue counters.
+[Clip lifetime](./audio-design.md#clip-lifetime) covers destroyed clips and unloaded audio for
+[#15](https://github.com/Ambiguous-Interactive/DxAudio/issues/15). The caller owns loading and release.
+DxAudio has no required Addressables dependency. For music, the automatic import recommendation uses streaming
+from 30 seconds. The [load table](./audio-design.md#clip-load-type) includes first output and frame times
+across five loop boundaries on a Windows player. It does not measure latency at the speakers.
 
-**Acceptance:** sampling allocates only when the overlay is enabled; tests cover the disabled path.
+## 6. Manual and samples
 
-## 5. Addressables and streaming
+[The manual](https://ambiguous-interactive.github.io/DxAudio/) builds from
+[the Unity guides](../../Documentation~/index.md) for [#16](https://github.com/Ambiguous-Interactive/DxAudio/issues/16).
+[ADR 0001](../../docs/adr/0001-docs-stack.md) records the builder choice. The npm archive includes
+`Samples~/BasicUsage` and `Samples~/Synthesis`. The manual stays outside the archive.
+Run `python3 .github/scripts/package_check.py` to verify the package. Use
+[the development guide](../../Documentation~/development.md) to refresh screenshots.
 
-**Issue:** [#15](https://github.com/Ambiguous-Interactive/DxAudio/issues/15)
+## 7. Synthesis and platform coverage
 
-**Problem:** long tracks and large cue sets need async loading and unloading.
+[The synthesis guide](../../Documentation~/synthesis.md) walks through a source graph, a sequence, a vibe and
+a bake. [Procedural synthesis](./procedural-synthesis.md) records the decisions for
+[#195](https://github.com/Ambiguous-Interactive/DxAudio/issues/195) and the browser checks for
+[#191](https://github.com/Ambiguous-Interactive/DxAudio/issues/191).
 
-**Scope:** clip lifetime is delivered (PR #31, unreleased): a destroyed clip frees its voice within a frame while the
-player is enabled, a released cue is refused as `NotPlayable`, and music whose clip is gone stops and can start again. A
-clip object that survives with its audio data unloaded is detected too (issue #32). What remains is streaming versus
-decompressed clips for long tracks.
+- [The hosted matrix](../../.github/workflows/cross-platform-tier-tests.yml) runs on Linux, macOS and Windows,
+  each on x64 and ARM64. Tier 1 decisions match exactly. Tier 2 checks sample counts and bounds each
+  absolute error by `2^-20`. In the editor the phaser, delay, reverb and drum loop fixtures allow `2^-18`.
+  [The fixture catalog](../../Tests/Editor/Core/Dsp/CrossPlatformFixtureCatalog.cs) owns those exceptions.
+- [Windows IL2CPP](./il2cpp-allocation-lane.md) runs the same tier tests and allocation probes.
+  [Android ARMv7](./android-player-lane.md) checks that the player builds. It provides no device measurements.
+- The WebGL lane checks both Drum synthesis presets against native buffers, through the bake and Web Audio
+  bridge. The comparison covers the submitted samples, before the browser mixes them for the device.
 
-**Acceptance:** a measurement that decides streaming versus decompressed for a long track, recorded in
-[audio-design](./audio-design.md).
+## Historical baseline
 
-## 6. Documentation site and sample scene
-
-**Issue:** [#16](https://github.com/Ambiguous-Interactive/DxAudio/issues/16)
-
-**Scope:** `Documentation~/` pages for install, quickstart, cues, music, ducks, and troubleshooting; one sample scene
-that demonstrates the README flows.
-
-**Acceptance:** links resolve, the sample compiles, and the npm payload excludes sample and documentation folders.
-
-## 7. Composable synthesis
-
-**Issue:** [#195](https://github.com/Ambiguous-Interactive/DxAudio/issues/195) records the decisions; steps land
-one issue at a time.
-
-**Problem:** sounds are authored as imported clips. A graph asset that renders sound at build time or at runtime,
-with reusable modules, vibe-driven randomization, and runtime control that reaches Web, needs its foundations
-decided and measured first.
-
-**Scope:** engine-free random foundation and acoustic measurement kit, impact and pluck sources, the offline
-renderer, clip sinks, inputs as knobs or wires, modules, vibes, clock and loops, bake and JSON interchange, and a
-WebGL CI lane with live control. Steps and ordering live in the session plan; decisions in
-[procedural synthesis](./procedural-synthesis.md).
-
-**Acceptance:** every step keeps the design contract (bake equals live, same seed same sound, control within two
-frames, no allocation on a warmed audio path) with a test; measurements land in `progress/`.
-
-## Current baseline
-
-Measured during bootstrap on Unity 6000.6.7f1:
-
-- Engine-free core: 80 NUnit tests pass on .NET 9.
-- Unity EditMode: 94 tests pass in about 0.5 s.
-- Allocation probes (`Tests/Editor/Unity/AllocationTests.cs`): `Play` and keyed `Play` each allocated **0 bytes** over
-  1,000 warmed calls on Unity's Mono.
-- A fresh CI project built by `scripts/ci_prepare_project.py` resolves the package by `file:` reference and runs the
-  suite.
-- Coverage gaps: no test drives `SfxPlayer` through a real `AudioSource` completion callback; duck composition has no
-  per-frame allocation probe yet.
+The bootstrap run on Unity 6000.6.7f1 passed 80 Core tests on .NET 9 and 94 EditMode tests. Its warmed
+`Play` and keyed `Play` probes each allocated zero bytes in 1,000 calls on Mono. Use the current CI reports for
+present coverage. [Unity validation](../../scripts/unity/unity_validation.py) stages the disposable project.

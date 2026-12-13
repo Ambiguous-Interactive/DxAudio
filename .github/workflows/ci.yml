@@ -177,6 +177,8 @@ jobs:
         run: python3 .net-tests/UnityValidation/test_runner.py
       - name: Check generated brand assets
         run: uv run scripts/brand_check.py
+      - name: Check manual screenshots
+        run: uv run scripts/unity/unity_validation.py check-manual-captures
       - name: Check the repository description, homepage and topics
         if: github.event.repository.fork == false
         env:

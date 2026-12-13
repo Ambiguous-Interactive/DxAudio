@@ -11,6 +11,8 @@ If it belongs to several libraries, choose the one whose mixer group and problem
 Search by key, clip name, asset name or Unity label. **Outside libraries** lists cues you can play by reference.
 Use **Music**, **Ducks** or **Effects** to inspect other assets.
 
+![Studio with five takes for a wooden footstep and a missing clip on a door cue](images/cue-authoring.png)
+
 1. Select a take. Each card shows its length and the highest sample in the whole source, before cue gain and
    start offsets. **No waveform** means Studio could not read the samples. It leaves streamed clips and sources
    above two million samples alone. Select a synthetic take to render its preview.
@@ -34,6 +36,8 @@ Studio keeps **Authoring** and **Validate Libraries** available. Use **Refresh**
 ## Authoring
 
 Open **Tools > Wallstop Studios > DxAudio > Authoring** to browse and edit audio assets. Open a scene mix bus from its Inspector.
+
+![A DSP graph with parallel routes between the input and output](images/dsp-graph.png)
 
 - **DSP graphs.** Drag from an output port to connect nodes, or drop on empty space to choose a new node. Open a wire's
   context menu to insert a node. Use **Find Node** or select a validation finding to jump to the affected route.
