@@ -294,6 +294,38 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             player.Tick(2f);
         }
 
+        [TestCase(false)]
+        [TestCase(true)]
+        public void AReleasedOverrideFadesEvenWhenTheContextEffectThrows(bool paused)
+        {
+            using MadeObjects made = new();
+            MusicTrack bridge = Track(made, "bridge");
+            MusicPlayer player = Player(made, bridge);
+            DspChainAsset chain = Chain(made, 0.5f);
+            MusicTrack town = Track(made, "town", chain);
+            player.Play(town);
+            _ = player.Override(bridge);
+            player.Tick(2f);
+            MusicOverrideLease active = player.Override(Track(made, "battle"));
+            player.Tick(2f);
+            player.Paused = paused;
+            ((Stage)chain.Effects[0]).create = () => throw new InvalidOperationException();
+            Assert.Throws<InvalidOperationException>(() => active.Dispose());
+            Assert.That(player.IsOverridden, Is.False);
+            Assert.That(player.Current, Is.SameAs(town));
+            player.Tick(2f);
+            player.Paused = false;
+            foreach (AudioSource voice in player.GetComponentsInChildren<AudioSource>())
+            {
+                Assert.That(voice.isPlaying, Is.False);
+            }
+            player.Play(town);
+            player.Tick(2f);
+            Assert.That(player.IsPlaying, Is.True);
+            player.Stop();
+            player.Tick(2f);
+        }
+
         [Test]
         public void AnOverrideCannotStickIfRestartingItsTrackThrows()
         {
@@ -310,11 +342,13 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             player.Tick(2f);
         }
 
-        [TestCase(false, false)]
-        [TestCase(true, false)]
-        [TestCase(false, true)]
-        [TestCase(true, true)]
-        public void AReplayDuringListenerPauseRestartsOnlyAFinishedTrack(bool ended, bool localPause)
+        [TestCase(false, false, false)]
+        [TestCase(true, false, false)]
+        [TestCase(false, true, false)]
+        [TestCase(true, true, false)]
+        [TestCase(false, false, true)]
+        [TestCase(true, false, true)]
+        public void AReplayDuringListenerPauseRestartsOnlyAFinishedTrack(bool ended, bool localPause, bool pauseAgain)
         {
             using MadeObjects made = new();
             MusicTrack intro = Track(made, "intro", loop: false);
@@ -346,6 +380,12 @@ namespace WallstopStudios.DxAudio.Tests.Editor
                 if (localPause)
                 {
                     player.Play(intro);
+                    player.Paused = false;
+                }
+                if (pauseAgain)
+                {
+                    player.Paused = true;
+                    player.Tick(0.05f);
                     player.Paused = false;
                 }
                 player.Tick(0.05f);

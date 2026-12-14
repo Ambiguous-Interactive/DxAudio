@@ -129,15 +129,20 @@ namespace WallstopStudios.DxAudio
                         continue;
                     }
 
+                    // The listener pause may have ended since the request, before Tick could check it.
+                    bool replay = voice == _current && _checkOnResume;
                     if (!value)
                     {
                         voice.source.UnPause();
-                        if (voice == _current && _checkOnResume && voice.source.isPlaying)
+                        if (replay && voice.source.isPlaying)
                         {
                             _checkOnResume = false;
                         }
                     }
-                    else if (voice.track != null && (VoiceClip.HasLostSound(voice.source) || (Finished(voice.source) && voice.source.clip.loadState == AudioDataLoadState.Loaded)))
+                    else if (
+                        voice.track != null
+                        && (VoiceClip.HasLostSound(voice.source) || (!replay && Finished(voice.source) && voice.source.clip.loadState == AudioDataLoadState.Loaded))
+                    )
                     {
                         if (voice == _current)
                         {
@@ -527,6 +532,11 @@ namespace WallstopStudios.DxAudio
             {
                 _selectionPending = false;
                 StartSelection(Current, prepared);
+            }
+            else if (firstError != null && !_selectionPending && !IsOverridden && _current != null && !MusicTrack.SameMusic(_current.track, Current))
+            {
+                // A released override must still fade if the context's effects could not start.
+                StartSelection(null, null);
             }
             firstError?.Throw();
         }
