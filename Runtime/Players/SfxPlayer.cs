@@ -67,7 +67,7 @@ namespace WallstopStudios.DxAudio
     [AddComponentMenu("Wallstop Studios/DxAudio/Sfx Player")]
     public sealed class SfxPlayer : MonoBehaviour
     {
-        /// <summary>Raised for every cue that did not play, and why.</summary>
+        /// <summary>Reports why a cue did not play. Drops inside a handler still count but do not call it recursively.</summary>
         public event Action<SfxCue, SfxDropReason> CueDropped;
 
         // Unity starts voices on the main thread. One sequence separates claims across players and pool rebuilds.
@@ -190,29 +190,22 @@ namespace WallstopStudios.DxAudio
                 for (int index = 0; index < _voices.Length; ++index)
                 {
                     AudioSource voice = _voices[index];
-                    if (voice == null)
-                    {
-                        continue;
-                    }
-
                     if (value)
                     {
-                        if (!voice.isPlaying)
-                        {
-                            continue;
-                        }
-
-                        // Pausing hides the playback flag that distinguishes an unload from a pending start.
-                        if (!VoiceClip.HoldsSound(voice))
+                        // Check even silent holds. Only playback distinguishes an unload from a pending start.
+                        bool playing = voice != null && voice.isPlaying;
+                        if ((playing || _plays[index].Held) && VoiceClip.HasLostSound(voice, requireData: playing))
                         {
                             StopVoice(index);
                             continue;
                         }
-
-                        voice.Pause();
-                        _plays[index].paused = true;
+                        if (playing)
+                        {
+                            voice.Pause();
+                            _plays[index].paused = true;
+                        }
                     }
-                    else
+                    else if (voice != null)
                     {
                         voice.UnPause();
                         _plays[index].paused = false;
@@ -284,6 +277,7 @@ namespace WallstopStudios.DxAudio
         private int[] _heldVoices = Array.Empty<int>();
         private int _heldCount;
         private bool _preparing;
+        private bool _reportingDrop;
         private bool _rebuildPending;
         private int _roundRobin;
         private int _droppedNotPlayable;
@@ -367,15 +361,14 @@ namespace WallstopStudios.DxAudio
         /// <remarks>A lost source or clip frees its voice and invalidates the handle.</remarks>
         public bool IsLoopHeld(in SfxLoopHandle handle)
         {
-            int index = handle.voice;
-            if (index < 0 || _voices.Length <= index || !handle.Matches(_plays[index].loop))
+            if (!OwnsLoop(handle))
             {
                 return false;
             }
 
-            if (VoiceClip.HasLostSound(_voices[index]))
+            if (VoiceClip.HasLostSound(_voices[handle.voice]))
             {
-                StopVoice(index);
+                StopVoice(handle.voice);
                 return false;
             }
 
@@ -437,10 +430,10 @@ namespace WallstopStudios.DxAudio
         }
 
         /// <summary>Stops the loop <paramref name="handle"/> holds. A stale handle stops nothing.</summary>
-        /// <returns>Whether a loop was stopped.</returns>
+        /// <returns>Whether the handle released its hold, even if its source has disappeared.</returns>
         public bool StopLoop(in SfxLoopHandle handle)
         {
-            if (!IsLoopHeld(handle))
+            if (!OwnsLoop(handle))
             {
                 return false;
             }
@@ -898,6 +891,12 @@ namespace WallstopStudios.DxAudio
             }
         }
 
+        private bool OwnsLoop(in SfxLoopHandle handle)
+        {
+            int index = handle.voice;
+            return 0 <= index && index < _plays.Length && handle.Matches(_plays[index].loop);
+        }
+
         private void StopVoice(int index)
         {
             ref VoicePlayback active = ref _plays[index];
@@ -922,7 +921,18 @@ namespace WallstopStudios.DxAudio
         private bool Drop(SfxCue cue, SfxDropReason reason)
         {
             CountDrop(reason);
-            CueDropped?.Invoke(cue, reason);
+            if (!_reportingDrop && CueDropped != null)
+            {
+                _reportingDrop = true;
+                try
+                {
+                    CueDropped.Invoke(cue, reason);
+                }
+                finally
+                {
+                    _reportingDrop = false;
+                }
+            }
             return false;
         }
 

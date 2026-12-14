@@ -4,7 +4,6 @@ namespace WallstopStudios.DxAudio.Tests.Editor
     using NUnit.Framework;
     using UnityEditor;
     using UnityEngine;
-    using Object = UnityEngine.Object;
 
     /// <summary>What the players promise when a clip is released while a voice still refers to it.</summary>
     public sealed class ClipLifetimeTests
@@ -210,6 +209,55 @@ namespace WallstopStudios.DxAudio.Tests.Editor
 
             Assert.That(clip == null, Is.True, "an edit-mode clip is destroyed at once");
             Assert.That(voice == null, Is.True, "an edit-mode GameObject is destroyed at once");
+        }
+
+        [TestCase(false, false)]
+        [TestCase(false, true)]
+        [TestCase(true, false)]
+        [TestCase(true, true)]
+        public void PausingOrStoppingReleasesASilentLostSourceOnce(bool destroySource, bool pause)
+        {
+            using MadeObjects made = new();
+            SfxCue hum = Cue(made, Clip(made), loop: true);
+            SfxPlayer player = SfxPlayer(made, SfxLibrary.Create(new[] { hum }, voiceCount: 1));
+            Assert.That(player.TryPlayLooping(hum, out SfxLoopHandle held), Is.True);
+            AudioSource voice = player.GetMonitorSource(held.voice);
+            voice.Stop();
+            if (destroySource)
+            {
+                made.DestroyNow(made.Track(voice.gameObject));
+            }
+            else
+            {
+                voice.clip = null;
+            }
+            player.Paused = pause;
+            Assert.That(player.StopLoop(held), Is.EqualTo(!pause));
+            Assert.That(player.HeldVoiceCount, Is.Zero);
+            Assert.That(player.StopLoop(held), Is.False);
+        }
+
+        [Test]
+        public void UnloadingDataAfterPauseKeepsTheHoldForAnExplicitStop()
+        {
+            using MadeObjects made = new();
+            AudioClip clip = ImportedClip();
+            try
+            {
+                SfxCue cue = Cue(made, clip, loop: true);
+                SfxPlayer player = SfxPlayer(made, SfxLibrary.Create(new[] { cue }, voiceCount: 1));
+                Assert.That(player.TryPlayLooping(cue, out SfxLoopHandle held), Is.True);
+                player.Paused = true;
+                Assert.That(clip.UnloadAudioData(), Is.True);
+                player.ReclaimLostHolds();
+                Assert.That(player.IsLoopHeld(held), Is.True);
+                Assert.That(player.TrySetLoopGain(held, 0.5f), Is.True);
+                Assert.That(player.StopLoop(held), Is.True);
+            }
+            finally
+            {
+                clip.LoadAudioData();
+            }
         }
 
         [TestCase(false, false)]

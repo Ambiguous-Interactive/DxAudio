@@ -50,6 +50,8 @@ _sfx.Play("door/creak");               // by key, through the library
 ```
 
 `Play` returns `false` when nothing started. `CueDropped` reports the reason.
+If a drop handler tries a fallback on the same player and that also fails, the player counts both
+failures in `DropCounts` and sends one event. This keeps the handler from calling itself.
 
 To supply a custom random generator, set `SfxPlayer.RandomFactory` before assigning the library. Return a fresh
 `ISfxRandom` for each seed. The player requests independent streams for take and pitch, and for level. To use a

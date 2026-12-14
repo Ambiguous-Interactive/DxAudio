@@ -19,6 +19,7 @@ All notable changes to this package are documented here. The format follows [Kee
 
 ### Fixed
 
+- Count failed fallback plays without calling the same player's `CueDropped` handlers recursively ([#394](https://github.com/Ambiguous-Interactive/DxAudio/pull/394)).
 - Keep the complete 12-byte `SfxLoopHandle` to reject stale and foreign handles after a lease wraps, and rebuild any native layouts that used the old 8-byte handle ([#386](https://github.com/Ambiguous-Interactive/DxAudio/issues/386)).
 - Release a lost loop when diagnostics read the voice and stop SFX and music that lost their data just before a pause ([#388](https://github.com/Ambiguous-Interactive/DxAudio/issues/388)).
 - Balance new cue takes over complete audio frames so swapping channels preserves the level ([#384](https://github.com/Ambiguous-Interactive/DxAudio/issues/384)).

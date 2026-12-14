@@ -284,6 +284,7 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             SfxLibrary library = SfxLibrary.Create(new[] { cue }, voiceCount: 1, loopingVoiceLimit: 1, drawSeed: Seed);
             SfxPlayer player = SfxPlayer(made, library);
             DrawOnce draw = new();
+            DrawOnce original = draw;
             player.RandomFactory = seed => seed == Seed ? draw : new DrawOnce();
             draw.onDraw = () =>
             {
@@ -300,11 +301,39 @@ namespace WallstopStudios.DxAudio.Tests.Editor
 
             Assert.That(player.TryPlayLooping(cue, out SfxLoopHandle loop), Is.EqualTo(!rebuild));
             Assert.That(player.DropCounts.noVoice, Is.EqualTo(1));
+            Assert.That(original.count, Is.EqualTo(2), "Finish both take and pitch on the original stream.");
             Assert.That(draw.count, Is.EqualTo(rebuild ? 0 : 2), "The cancelled play cannot draw pitch from the next bank.");
             player.ReclaimLostHolds();
             Assert.That(player.StopLoop(loop), Is.EqualTo(!rebuild));
             Assert.That(player.TryPlayLooping(cue, out loop), Is.True);
             Assert.That(player.StopLoop(loop), Is.True);
+        }
+
+        [Test]
+        public void ARejectedFallbackCountsWithoutCallingTheSameDropHandlerAgain()
+        {
+            using MadeObjects made = new();
+            SfxCue loop = Cue(made, loop: true);
+            SfxCue fallback = Cue(made, loop: false);
+            const int Seed = 215;
+            SfxPlayer player = SfxPlayer(made, SfxLibrary.Create(new[] { loop, fallback }, voiceCount: 1, drawSeed: Seed));
+            DrawOnce draw = new() { onDraw = () => Assert.That(player.Play(fallback), Is.False) };
+            player.RandomFactory = seed => seed == Seed ? draw : new DrawOnce();
+            int events = 0;
+            player.CueDropped += (_, reason) =>
+            {
+                ++events;
+                if (events == 1 && reason == SfxDropReason.NoVoice)
+                {
+                    Assert.That(player.Play(fallback), Is.False);
+                }
+            };
+            Assert.That(player.TryPlayLooping(loop, out SfxLoopHandle held), Is.True);
+            Assert.That(events, Is.EqualTo(1));
+            Assert.That(player.DropCounts.noVoice, Is.EqualTo(2));
+            Assert.That(player.StopLoop(held), Is.True);
+            Assert.That(player.Play("missing"), Is.False);
+            Assert.That(events, Is.EqualTo(2));
         }
 
         [Test]
