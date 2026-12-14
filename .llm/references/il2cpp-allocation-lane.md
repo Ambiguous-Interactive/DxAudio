@@ -8,7 +8,7 @@ The Android ARMv7 IL2CPP build is described in [android-player-lane](./android-p
 ## What runs
 
 - `scripts/unity/unity_validation.py run --il2cpp-allocations` stages the package and keeps only the test sources in
-  `ALLOCATION_SUITE` (the five allocation fixtures plus `CrossPlatformFixtureCatalog`, `CrossPlatformFixtureReferences`,
+  `ALLOCATION_SUITE` (the six allocation fixtures plus `CrossPlatformFixtureCatalog`, `CrossPlatformFixtureReferences`,
   and `CrossPlatformTierTests`). The Unity Test Framework builds them into a player: `-testPlatform StandaloneWindows64`,
   with IL2CPP set by a test settings file.
 - `.net-tests/UnityValidation/AllocationPlayerBuild.cs` stops the framework from launching the player.
@@ -20,6 +20,9 @@ The Android ARMv7 IL2CPP build is described in [android-player-lane](./android-p
 - A suite source must not use the editor assembly, a Runtime member declared only under `#if UNITY_EDITOR`, or an
   editor-only test/unbranched `#if UNITY_EDITOR` block. `.net-tests/UnityValidation/test_runner.py` checks all three.
   Put an editor-only case in `EditorAllocationTests`.
+
+The music duck tests measure release by reason, holder and lease, and clearing two simultaneous reasons. A separate
+case destroys a holder and checks that the first sweep leaves the other holders active without allocating.
 
 ## Paired EditMode runs
 

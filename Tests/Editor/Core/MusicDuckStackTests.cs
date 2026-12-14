@@ -62,6 +62,104 @@ namespace WallstopStudios.DxAudio.Tests.Editor
         }
 
         [Test]
+        public void ReusingHoldsAfterClearPreservesOnlyTheNewLeasesAndLevels()
+        {
+            MusicDuckStack stack = new();
+            Reason menu = new("menu", MusicDuckHolders.One);
+            Reason dialogue = new("dialogue", MusicDuckHolders.Many);
+            MusicDuckLease oldMenu = stack.Take(menu, Half);
+            MusicDuckLease oldSpeaker = stack.Take(dialogue, Quiet, "former");
+            _ = stack.Take(dialogue, Quiet, "another");
+            Assert.That(stack.Clear(), Is.True);
+            Assert.That(stack.Clear(), Is.False);
+
+            MusicDuckLease current = stack.Take(dialogue, Half, "first");
+            MusicDuckLease second = stack.Take(dialogue, Quiet, "second");
+            Assert.That(stack.Current, Is.EqualTo(Quiet), "a repeat replaces the attenuation for the reason");
+            Assert.That(stack.Release(oldSpeaker), Is.False);
+            Assert.That(stack.Release(dialogue, "former"), Is.False);
+            Assert.That(stack.HolderCount(dialogue), Is.EqualTo(2));
+            Assert.That(stack.Release(second), Is.False);
+            Assert.That(stack.Current, Is.EqualTo(Quiet));
+            Assert.That(stack.IsHeld(current), Is.True);
+
+            MusicDuckLease newMenu = stack.Take(menu, Half);
+            Assert.That(stack.Release(oldMenu), Is.False);
+            Assert.That(stack.IsHeld(newMenu), Is.True);
+            Assert.That(stack.Release(current), Is.True);
+            Assert.That(stack.Current, Is.EqualTo(Half));
+            Assert.That(stack.Release(menu), Is.True);
+            Assert.That(stack.ActiveCount, Is.Zero);
+        }
+
+        [Test]
+        public void ReleasingAndClearingWarmedDucksDoesNotAllocate()
+        {
+            MusicDuckStack stack = new();
+            Reason menu = new("menu", MusicDuckHolders.One);
+            Reason dialogue = new("dialogue", MusicDuckHolders.Many);
+            int completed = 0;
+
+            void Cycle()
+            {
+                _ = stack.Take(menu, Half);
+                MusicDuckLease speaker = stack.Take(dialogue, Quiet, "speaker");
+                bool menuRemoved = stack.Release(menu);
+                bool speakerRemoved = stack.Release(speaker);
+                _ = stack.Take(dialogue, Half, "speaker");
+                bool holderRemoved = stack.Release(dialogue, "speaker");
+                _ = stack.Take(menu, Quiet);
+                _ = stack.Take(dialogue, Half, "other");
+                if (menuRemoved && speakerRemoved && holderRemoved && stack.ActiveCount == 2 && stack.Clear())
+                {
+                    ++completed;
+                }
+            }
+
+            for (int index = 0; index < 8; ++index)
+            {
+                Cycle();
+            }
+            completed = 0;
+            const int Calls = 1_000;
+            AllocationCounter.AssertNoAllocations(Cycle, Calls, "Take two reasons, release by reason, lease and holder, then clear");
+            Assert.That(completed, Is.EqualTo(Calls));
+            Assert.That(stack.ActiveCount, Is.Zero);
+        }
+
+#if !UNITY_5_3_OR_NEWER
+        // Keep the objects out of the collecting frame. Unity's conservative collector can retain stale stack roots.
+        [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]
+        private static (System.WeakReference reason, System.WeakReference holder) DropReferences(MusicDuckStack stack, bool clear)
+        {
+            Reason reason = new("dialogue", MusicDuckHolders.Many);
+            object holder = new();
+            MusicDuckLease lease = stack.Take(reason, Half, holder);
+            if (clear)
+            {
+                _ = stack.Clear();
+            }
+            else
+            {
+                _ = stack.Release(lease);
+            }
+            return (new System.WeakReference(reason), new System.WeakReference(holder));
+        }
+
+        [TestCase(false, TestName = "Released ducks do not retain reasons or holders")]
+        [TestCase(true, TestName = "Cleared ducks do not retain reasons or holders")]
+        public void UnusedStorageDropsReferences(bool clear)
+        {
+            MusicDuckStack stack = new();
+            (System.WeakReference reason, System.WeakReference holder) = DropReferences(stack, clear);
+            System.GC.Collect();
+            Assert.That(reason.IsAlive, Is.False);
+            Assert.That(holder.IsAlive, Is.False);
+            System.GC.KeepAlive(stack);
+        }
+#endif
+
+        [Test]
         public void StaleForeignAndDefaultLeasesReleaseNothing()
         {
             MusicDuckStack stack = new();

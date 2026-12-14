@@ -376,6 +376,7 @@ fixtures = {
         "A struct key does not allocate in SfxThrottle.IsReady on a double clock",
     ],
     "DspWarmCacheTests": ["StructKeyCacheHitsStayAllocationFreeAndReuseFreedSlots"],
+    "MusicDuckStackTests": ["ReleasingAndClearingWarmedDucksDoesNotAllocate"],
     "DspClockPatternLoopTests": ["WarmedDrumPatternGraphProcessesWithoutAllocations"],
     "DspLiveVoiceCoreTests": ["WarmedLiveAudioPathAllocatesZeroBytesAcrossPumpControlAndCallback"],
     "CrossPlatformTierTests": [
@@ -1136,7 +1137,7 @@ class UnityRunnerTests(unittest.TestCase):
         self.assertIn("DxAudio IL2CPP build took 12.5 s.", log)
         self.assertRegex(log, r"IL2CPP build editor time: [0-9]+ s\.")
         self.assertRegex(log, r"IL2CPP allocation player time: [0-9]+ s\.")
-        self.assertIn("IL2CPP allocation suite: 11 case(s) passed in 6 fixture(s), with 4 positive control(s).", log)
+        self.assertIn("IL2CPP allocation suite: 12 case(s) passed in 7 fixture(s), with 4 positive control(s).", log)
         self.assertIn("CrossPlatformTier2: 38/39 bit-exact, 1 non-bit-exact. Non-bit-exact fixtures:", log)
         self.assertIn(
             "  - effect.phaser: hash=1111111111111111 (ref=2222222222222222) diff=12/960 maxDiff=2.235e-007 bound=9.537e-007",
@@ -1208,6 +1209,7 @@ class UnityRunnerTests(unittest.TestCase):
         self.assertEqual(
             (
                 "StructKeyAllocationTests",
+                "MusicDuckStackTests",
                 "DspWarmCacheTests",
                 "DspClockPatternLoopTests",
                 "DspLiveVoiceCoreTests",

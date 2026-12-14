@@ -12,6 +12,7 @@ namespace WallstopStudios.DxAudio
     ///
     /// Pure, so the rules are tested against tables of holds rather than by listening.
     /// <c>MusicPlayer</c> reads <see cref="Current"/> and fades toward it.
+    /// The stack keeps the storage for its peak number of simultaneous reasons and holders for reuse.
     /// </remarks>
     public sealed class MusicDuckStack
     {
@@ -21,7 +22,7 @@ namespace WallstopStudios.DxAudio
         /// <summary>How many reasons hold the music down.</summary>
         public int ActiveCount => _active.Count;
         private readonly Dictionary<IMusicDuckReason, ReasonHold> _active = new();
-        private readonly List<IMusicDuckReason> _unheld = new();
+        private ReasonHold _free;
 
         private long _nextId = MusicDuckLease.NoneId + 1;
 
@@ -73,7 +74,9 @@ namespace WallstopStudios.DxAudio
             bool many = reason.Holders == MusicDuckHolders.Many;
             if (!_active.TryGetValue(reason, out ReasonHold held))
             {
-                held = new ReasonHold();
+                held = _free ?? new ReasonHold();
+                _free = held.next;
+                held.next = null;
                 _active[reason] = held;
             }
             else if (!many && 0 < held.holders.Count)
@@ -130,7 +133,7 @@ namespace WallstopStudios.DxAudio
 
             if (reason.Holders != MusicDuckHolders.Many)
             {
-                _ = _active.Remove(reason);
+                Remove(reason, held);
                 return Recompose();
             }
 
@@ -157,6 +160,7 @@ namespace WallstopStudios.DxAudio
         public bool SweepAbandoned(out int reclaimed)
         {
             int swept = 0;
+            ReasonHold unheld = null;
             foreach (KeyValuePair<IMusicDuckReason, ReasonHold> entry in _active)
             {
                 List<Hold> holders = entry.Value.holders;
@@ -168,29 +172,29 @@ namespace WallstopStudios.DxAudio
                         ++swept;
                     }
                 }
-            }
 
-            if (swept == 0)
-            {
-                reclaimed = 0;
-                return false;
-            }
-
-            _unheld.Clear();
-            foreach (KeyValuePair<IMusicDuckReason, ReasonHold> entry in _active)
-            {
-                if (entry.Value.holders.Count == 0)
+                // Defer dictionary removals until iteration ends. Link the empty entries themselves.
+                if (holders.Count == 0)
                 {
-                    _unheld.Add(entry.Key);
+                    entry.Value.pendingRemoval = entry.Key;
+                    entry.Value.next = unheld;
+                    unheld = entry.Value;
                 }
             }
 
-            foreach (IMusicDuckReason reason in _unheld)
+            if (unheld == null)
             {
-                _ = _active.Remove(reason);
+                // Removing one of several holders leaves the reason's attenuation unchanged.
+                reclaimed = swept;
+                return false;
             }
 
-            _unheld.Clear();
+            while (unheld != null)
+            {
+                ReasonHold held = unheld;
+                unheld = held.next;
+                Remove(held.pendingRemoval, held);
+            }
             reclaimed = swept;
             return Recompose();
         }
@@ -198,6 +202,10 @@ namespace WallstopStudios.DxAudio
         /// <summary>Releases everything. Returns whether <see cref="Current"/> changed.</summary>
         public bool Clear()
         {
+            foreach (KeyValuePair<IMusicDuckReason, ReasonHold> entry in _active)
+            {
+                Recycle(entry.Value);
+            }
             _active.Clear();
             return Recompose();
         }
@@ -276,8 +284,24 @@ namespace WallstopStudios.DxAudio
         {
             if (held.holders.Count == 0)
             {
-                _ = _active.Remove(reason);
+                Remove(reason, held);
             }
+        }
+
+        private void Remove(IMusicDuckReason reason, ReasonHold held)
+        {
+            if (_active.Remove(reason))
+            {
+                Recycle(held);
+            }
+        }
+
+        private void Recycle(ReasonHold held)
+        {
+            held.holders.Clear();
+            held.pendingRemoval = null;
+            held.next = _free;
+            _free = held;
         }
 
         private bool Recompose()
@@ -301,6 +325,10 @@ namespace WallstopStudios.DxAudio
         {
             internal readonly List<Hold> holders = new();
             internal MusicAttenuation attenuation;
+
+            // An empty entry belongs to the pending sweep or the free list, never both.
+            internal ReasonHold next;
+            internal IMusicDuckReason pendingRemoval;
         }
 
         private readonly struct Hold

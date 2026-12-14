@@ -17,6 +17,7 @@ All notable changes to this package are documented here. The format follows [Kee
 
 ### Fixed
 
+- Reuse music duck storage so releasing and retaking warmed holds avoids managed allocations ([#380](https://github.com/Ambiguous-Interactive/DxAudio/issues/380)).
 - Keep DSP graph ports visible in crowded layouts, separate wires at minimum zoom and click a port to follow each connection ([#377](https://github.com/Ambiguous-Interactive/DxAudio/issues/377)).
 - Route DSP graph wires around nodes, use distinct colors at shared ports, keep the selected wire visible at crossings, add **Space Nodes** for crowded layouts and give endpoint names more room in the inspector ([#373](https://github.com/Ambiguous-Interactive/DxAudio/issues/373)).
 - Fix manual links in the installed README and Basic usage sample and explain how to import the sample from npm, OpenUPM or a release tarball ([#371](https://github.com/Ambiguous-Interactive/DxAudio/issues/371)).

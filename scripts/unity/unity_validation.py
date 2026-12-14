@@ -214,6 +214,7 @@ ALLOCATION_RUN_SECONDS = 600.0
 ALLOCATION_SUITE = (
     "Core/AllocationCounter.cs",
     "Core/StructKeyAllocationTests.cs",
+    "Core/MusicDuckStackTests.cs",
     "Core/Dsp/DspWarmCacheTests.cs",
     "Core/Dsp/DspClockPatternLoopTests.cs",
     "Core/Dsp/DspLiveVoiceCoreTests.cs",
