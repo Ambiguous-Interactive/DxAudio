@@ -700,16 +700,17 @@ namespace WallstopStudios.DxAudio
             // Both a random draw and a cold DSP factory can try to claim this slot or replace the bank.
             SfxLibrary selected = _library;
             AudioSource voice = _voices[index];
+            SfxPlayback play;
             bool resolved;
             bool rebuilt;
             _preparing = true;
             try
             {
-                resolved = _playback.TryResolve(cue, out SfxPlayback play);
+                resolved = _playback.TryResolve(cue, out play);
                 if (resolved && !_rebuildPending && voice != null)
                 {
                     voice.Stop();
-                    Configure(index, cue, play, position);
+                    PrepareEffects(index, cue, play);
                 }
             }
             finally
@@ -742,6 +743,8 @@ namespace WallstopStudios.DxAudio
             }
 
             _roundRobin = index + 1;
+            // Publish the new loop and seek position only after callbacks that can stop or replace a voice.
+            Configure(index, cue, play, position);
             ref VoicePlayback active = ref _plays[index];
             active.priority = cue.Priority;
             active.startedAt = (float)now;
@@ -819,12 +822,17 @@ namespace WallstopStudios.DxAudio
             {
                 voice.transform.localPosition = Vector3.zero;
             }
+        }
 
+        private void PrepareEffects(int index, SfxCue cue, SfxPlayback play)
+        {
             AudioFilterHost host = _hosts[index];
             if (host != null)
             {
-                // Assign every stage, even a missing one, to clear the previous sound and its bus history.
-                // Call Warm(cue) before playing an unlisted cue to move cold DSP setup off this path.
+                /*
+                    Assign every stage, even a missing one, to clear the previous sound and its bus history.
+                    Call Warm(cue) before playing an unlisted cue to move cold DSP setup off this path.
+                */
                 host.SetCueLowPass(play.LowPassHertz);
                 host.Chain = cue.Chain;
                 host.Graph = cue.Graph;
