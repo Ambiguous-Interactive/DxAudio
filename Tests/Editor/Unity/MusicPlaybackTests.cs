@@ -28,6 +28,20 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             return made.Track(DspChainAsset.Create(new[] { stage }));
         }
 
+        private static void AssertPlaying(MusicPlayer player, AudioClip expected)
+        {
+            int sounding = 0;
+            foreach (AudioSource voice in player.GetComponentsInChildren<AudioSource>())
+            {
+                if (voice.isPlaying)
+                {
+                    Assert.That(voice.clip, Is.SameAs(expected));
+                    ++sounding;
+                }
+            }
+            Assert.That(sounding, Is.EqualTo(expected == null ? 0 : 1));
+        }
+
         [TestCase(true, false)]
         [TestCase(false, false)]
         [TestCase(true, true)]
@@ -78,10 +92,7 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             player.Stop();
             player.Tick(2f);
             Assert.That(stops, Is.EqualTo(2));
-            foreach (AudioSource source in player.GetComponentsInChildren<AudioSource>())
-            {
-                Assert.That(source.isPlaying, Is.False);
-            }
+            AssertPlaying(player, null);
         }
 
         [TestCase(false, false)]
@@ -182,8 +193,6 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             player.Paused = false;
             player.Tick(2f);
             Assert.That(voice.isPlaying, Is.True);
-            player.Stop();
-            player.Tick(2f);
         }
 
         [Test]
@@ -200,8 +209,6 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             player.Play(next);
             Assert.That(free.clip, Is.SameAs(next.Clip));
             Assert.That(free.isPlaying, Is.True);
-            player.Stop();
-            player.Tick(2f);
         }
 
         [TestCase(21_600f, 144, false)]
@@ -254,18 +261,7 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             Assert.Throws<InvalidOperationException>(() => player.Play(first));
             player.Tick(2f);
             Assert.That(player.IsPlaying, Is.EqualTo(!stop));
-            int sounding = 0;
-            foreach (AudioSource voice in player.GetComponentsInChildren<AudioSource>())
-            {
-                if (voice.isPlaying)
-                {
-                    Assert.That(voice.clip, Is.SameAs(winner.Clip));
-                    ++sounding;
-                }
-            }
-            Assert.That(sounding, Is.EqualTo(stop ? 0 : 1));
-            player.Stop();
-            player.Tick(2f);
+            AssertPlaying(player, stop ? null : winner.Clip);
         }
 
         [TestCase(false)]
@@ -290,8 +286,6 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             player.Tick(2f);
             Assert.That(player.GetMonitorSource(0).clip, Is.SameAs(town.Clip));
             Assert.That(player.GetMonitorSource(0).isPlaying, Is.True);
-            player.Stop();
-            player.Tick(2f);
         }
 
         [TestCase(false, false, false)]
@@ -337,15 +331,10 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             stage.create = null;
             player.Tick(2f);
             player.Paused = false;
-            foreach (AudioSource voice in player.GetComponentsInChildren<AudioSource>())
-            {
-                Assert.That(voice.isPlaying, Is.False);
-            }
+            AssertPlaying(player, null);
             player.Play(town);
             player.Tick(2f);
             Assert.That(player.IsPlaying, Is.True);
-            player.Stop();
-            player.Tick(2f);
         }
 
         [TestCase(false)]
@@ -357,15 +346,14 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             MusicPlayer player = Player(made, town);
             player.Play(town);
             player.Paused = paused;
-            Stage effect = made.Track(ScriptableObject.CreateInstance<Stage>());
-            DspChainAsset chain = made.Track(DspChainAsset.Create(new[] { effect }));
+            DspChainAsset chain = Chain(made, 1f);
             DspChainAsset reset = Chain(made, 1f, () =>
             {
                 foreach (AudioFilterHost host in player.GetComponentsInChildren<AudioFilterHost>())
                 {
                     host.OnAudioConfigurationChanged(true);
                 }
-                effect.create = player.Stop;
+                ((Stage)chain.Effects[0]).create = player.Stop;
             });
             DspGraphAsset graph = made.Track(
                 DspGraphAsset.Create(new[] { new DspGraphNode("in", reset), new DspGraphNode("out", null) }, new[] { new DspGraphEdge("in", "out") }, "in", "out")
@@ -377,10 +365,41 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             player.Tick(2f);
             Assert.That(player.Current == null);
             Assert.That(player.IsPlaying, Is.False);
-            foreach (AudioSource source in player.GetComponentsInChildren<AudioSource>())
+            AssertPlaying(player, null);
+        }
+
+        [TestCase(false)]
+        [TestCase(true)]
+        public void AThrowingStopHandlerCannotDelayAFadeOrLoseAReplay(bool replay)
+        {
+            using MadeObjects made = new();
+            MusicTrack intro = Track(made, "intro", loop: false);
+            MusicPlayer player = Player(made, intro, fade: 0.25f);
+            player.Play(intro);
+            player.Play(Track(made, "theme"));
+            player.Play(intro);
+            AudioSource outgoing = player.GetMonitorSource(1);
+            Assert.That(outgoing.isPlaying, Is.True);
+            AudioSource first = player.GetMonitorSource(0);
+            first.Stop();
+            if (replay)
             {
-                Assert.That(source.isPlaying, Is.False);
+                first.ignoreListenerPause = false;
+                bool paused = AudioListener.pause;
+                try
+                {
+                    AudioListener.pause = true;
+                    player.Play(intro);
+                }
+                finally
+                {
+                    AudioListener.pause = paused;
+                }
             }
+            player.Stopped += () => throw new InvalidOperationException();
+            Assert.Throws<InvalidOperationException>(() => player.Tick(0.25f));
+            Assert.That(outgoing.isPlaying, Is.False);
+            Assert.That(player.IsPlaying, Is.EqualTo(replay));
         }
 
         [Test]
@@ -419,8 +438,6 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             Assert.Throws<InvalidOperationException>(() => player.Override(town));
             Assert.That(player.IsOverridden, Is.False);
             Assert.That(player.Current, Is.SameAs(town));
-            player.Stop();
-            player.Tick(2f);
         }
 
         [TestCase(false, false, false)]

@@ -422,17 +422,6 @@ namespace WallstopStudios.DxAudio
         /// <summary>Moves fades, ducks, and player volume on by <paramref name="deltaSeconds"/>. Called each frame.</summary>
         internal void Tick(float deltaSeconds)
         {
-            // A pause or background load can hide the end of a one-shot. Wait until both clear.
-            if (_checkOnResume && !_paused)
-            {
-                _checkOnResume = false;
-                bool selected = _current != null && _current.source != null && MusicTrack.SameMusic(_current.track, Current);
-                if (selected && Finished(_current, out _checkOnResume) && VoiceClip.HoldsSound(_current.source))
-                {
-                    OnSelectionChanged(Current);
-                }
-            }
-
             float step = MusicRamp.ClampDuration(deltaSeconds);
             if (_ducks.SweepAbandoned(out _))
             {
@@ -441,6 +430,8 @@ namespace WallstopStudios.DxAudio
 
             Attenuation = MusicAttenuation.Lerp(_rampFrom, _rampTo, _duckProgress.Advance(step));
             float volume = _volumeRamp.IsFinished ? _volumeRamp.to : _volumeRamp.Advance(step);
+            bool ended = false;
+            bool replay = false;
             foreach (Voice voice in _voices)
             {
                 if (voice == null || voice.source == null)
@@ -450,12 +441,14 @@ namespace WallstopStudios.DxAudio
 
                 if (voice.track != null && VoiceClip.HasLostSound(voice.source))
                 {
-                    /*
-                        Unity clears the source's clip when the track's clip asset is destroyed, and keeps the source
-                        reporting playback with no sound when its audio data is unloaded. Music asked for again starts
-                        once a clip with data is back.
-                    */
-                    Silence(voice);
+                    if (voice == _current)
+                    {
+                        ended = true;
+                    }
+                    else
+                    {
+                        Silence(voice);
+                    }
                     continue;
                 }
 
@@ -463,14 +456,16 @@ namespace WallstopStudios.DxAudio
                 {
                     voice.waitingToPlay = false;
                 }
-                if (voice == _current && !_paused && !_checkOnResume && voice.track != null && !voice.source.loop && Finished(voice, out _))
+                if (voice == _current && !_paused && (_checkOnResume || !voice.source.loop))
                 {
-                    /*
-                        A one-shot track ended on its own. Clear it, so a listener hears the stop and the same context
-                        can start again.
-                    */
-                    Silence(voice);
-                    continue;
+                    // A pause or background load can hide the end of a one-shot.
+                    ended = Finished(voice, out bool waiting);
+                    replay = ended && _checkOnResume && MusicTrack.SameMusic(voice.track, Current) && VoiceClip.HoldsSound(voice.source);
+                    _checkOnResume = _checkOnResume && waiting;
+                    if (ended)
+                    {
+                        continue;
+                    }
                 }
 
                 float fade = voice.fade.Advance(step);
@@ -481,6 +476,16 @@ namespace WallstopStudios.DxAudio
                 }
 
                 Apply(voice, fade, volume);
+            }
+
+            // Finish every fade before a listener can throw or replace a voice.
+            if (replay)
+            {
+                OnSelectionChanged(Current);
+            }
+            else if (ended)
+            {
+                Silence(_current);
             }
         }
 
@@ -527,8 +532,6 @@ namespace WallstopStudios.DxAudio
                 */
                 for (int pass = 0; pass < 8; ++pass)
                 {
-                    // A callback can request even the same music before throwing.
-                    _selectionPending = false;
                     try
                     {
                         prepared = PrepareSelection();
@@ -575,6 +578,8 @@ namespace WallstopStudios.DxAudio
             {
                 Silence(_current);
             }
+            // Keep the request pending through Stopped. Later failures need a fresh request.
+            _selectionPending = false;
             MusicTrack requested = Current;
             if (requested == null)
             {
