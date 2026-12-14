@@ -308,11 +308,11 @@ if "-runTests" in args or drain:
     reported = 2 if control == "completion-failed" else 0
     if drain and control != "missing-drain":
         with log.open("a", encoding="utf-8") as stream:
-            stream.write("EditMode started with idleWorkerCount=0, desiredWorkerCount=0.\n")
+            stream.write("EditMode started with idleWorkerCount=0, desiredWorkerCount=1.\n")
             stream.write("Testing\n" * 50)
-            stream.write("EditMode requested zero import workers. Active target: 0.\n")
+            stream.write("EditMode requested one import worker.\n")
             stream.write("EditMode cleanup took 0.615 seconds.\n")
-            receipt = f"Test run completed. Exiting with code {reported}. No import workers.\n"
+            receipt = f"Test run completed. Exiting with code {reported}. Import workers idle. Standby: 0.\n"
             if control == "wrong-drain":
                 receipt = "Skipped " + receipt
             stream.write(receipt * (2 if control == "duplicate-drain" else 1))
@@ -1062,7 +1062,7 @@ class UnityRunnerTests(unittest.TestCase):
                         self.assertEqual(0, status, log)
                         self.assertIn("Unity confirmed in-process asset refresh", log)
 
-    def test_affected_editor_requires_one_finished_test_job_with_no_workers(self):
+    def test_affected_editor_requires_one_finished_test_job_with_idle_workers(self):
         for integration in ("", "3.3.0"):
             for control in ("missing-drain", "duplicate-drain", "wrong-drain"):
                 with self.subTest(integration=integration, control=control):
@@ -1082,7 +1082,7 @@ class UnityRunnerTests(unittest.TestCase):
                 observation = self.process_observation("6000.5.2f1")
                 self.assertEqual(origin, observation["Origin"])
                 self.assertEqual(code, observation["ExitCode"])
-                self.assertIn("EditMode started with idleWorkerCount=0, desiredWorkerCount=0.", log)
+                self.assertIn("EditMode started with idleWorkerCount=0, desiredWorkerCount=1.", log)
 
     def test_affected_editor_keeps_both_filters_until_shutdown(self):
         status, log, calls, _ = self.run_concurrent("--unity-version", "6000.5.2f1", control="rendezvous")
@@ -1092,8 +1092,8 @@ class UnityRunnerTests(unittest.TestCase):
             [call["category"] for call in calls if call["project"]],
         )
         self.assertEqual(2, log.count("Unity confirmed import worker shutdown"), log)
-        self.assertEqual(2, log.count("EditMode started with idleWorkerCount=0, desiredWorkerCount=0."), log)
-        self.assertEqual(2, log.count("EditMode requested zero import workers. Active target: 0."), log)
+        self.assertEqual(2, log.count("EditMode started with idleWorkerCount=0, desiredWorkerCount=1."), log)
+        self.assertEqual(2, log.count("EditMode requested one import worker."), log)
         self.assertEqual(2, log.count("EditMode cleanup took 0.615 seconds."), log)
         self.assert_editors_stopped(calls, log)
 

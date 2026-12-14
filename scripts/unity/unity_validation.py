@@ -45,6 +45,7 @@ from __future__ import annotations
 
 import argparse
 import contextlib
+import ctypes
 import hashlib
 import html
 import io
@@ -70,6 +71,7 @@ if TYPE_CHECKING:
     from collections.abc import Callable, Sequence
 
 import doc_examples
+import editor_workers
 import webgl_drive
 
 TOOLING_ROOT = Path(__file__).resolve().parents[2]
@@ -86,6 +88,10 @@ STOP_SECONDS = 10.0
 CREDENTIALS = ("UNITY_SERIAL", "UNITY_EMAIL", "UNITY_PASSWORD")
 COMPLETION_PATTERN = re.compile(
     r"^Test run completed\. Exiting with code (?P<code>[0-9]{1,3})(?:[ .(][^\r\n]*)?$"
+)
+EDIT_MODE_RUN = "WallstopStudios.DxAudio.Validation.EditModeRun.Run"
+WORKER_RECEIPT = re.compile(
+    r"Test run completed\. Exiting with code 0\. Import workers idle\. Standby: ([01])\."
 )
 ANALYZER_FAILURE_PATTERN = re.compile(r"\b(?:AD0001|AD0002|CS8032|CS8034|CS9057)\b")
 ACTIVATION_TRANSIENT_PATTERN = re.compile(
@@ -249,6 +255,7 @@ class ProcessObservation:
     raw_exit_code: int | None = None
     exit_code: int | None = None
     completion_exit_code: int | None = None
+    worker_exit_codes: list[int] | None = None
     started_utc: datetime = field(default_factory=lambda: datetime.now(UTC))
     ended_utc: datetime | None = None
 
@@ -261,6 +268,7 @@ class ProcessObservation:
             "RawExitCode": self.raw_exit_code,
             "ExitCode": self.exit_code,
             "CompletionExitCode": self.completion_exit_code,
+            "WorkerExitCodes": self.worker_exit_codes,
         }
 
 
@@ -568,6 +576,7 @@ def invoke_unity(
     """Run Unity with a wall, stall, and completion watchdog."""
     observation = ProcessObservation()
     process: subprocess.Popen[bytes] | None = None
+    workers: editor_workers.EditorWorkers | None = None
     started = time.monotonic()
     try:
         creation_flags = 0
@@ -583,12 +592,16 @@ def invoke_unity(
         )
         observation.process_id = process.pid
         observation.origin = "process-exit"
+        if sys.platform == "win32" and EDIT_MODE_RUN in command:
+            workers = editor_workers.EditorWorkers(ctypes.WinDLL("kernel32"), process.pid)
         last_output = 0.0
         completed_time = 0.0
         offset = 0
         observed_length = 0
         partial_line = ""
         while process.poll() is None:
+            if workers is not None:
+                workers.sample()
             elapsed = time.monotonic() - started
             if watch_test_completion and observation.completion_exit_code is None:
                 try:
@@ -650,8 +663,12 @@ def invoke_unity(
             observation.exit_code = observation.completion_exit_code
         else:
             observation.exit_code = observation.raw_exit_code
+            if workers is not None and observation.exit_code == 0:
+                observation.worker_exit_codes = workers.results()
         return observation
     finally:
+        if workers is not None:
+            workers.close()
         if process is not None:
             try:
                 if process.poll() is None:
@@ -664,6 +681,26 @@ def invoke_unity(
         observation_path.write_text(
             json.dumps(observation.as_json(), indent=2) + "\n", encoding="utf-8"
         )
+
+
+def check_worker_exits(
+    log_text: str, project: Path, observation: ProcessObservation, label: str
+) -> None:
+    messages = [
+        match[1] for line in log_text.splitlines() if (match := WORKER_RECEIPT.fullmatch(line))
+    ]
+    count = len(list((project / "Logs").glob("AssetImportWorker*.log")))
+    codes = observation.worker_exit_codes
+    print(f"EditMode import worker logs: {count}.", flush=True)
+    if observation.origin != "process-exit" or len(messages) != 1:
+        raise ValidationFailure(f"Unity did not confirm import worker shutdown on {label}.")
+    if codes is not None:
+        print(f"EditMode worker exits before editor exit: {codes}.", flush=True)
+        if len(codes) < max(count, int(messages[0])) or any(codes):
+            raise ValidationFailure(f"Missing or failed import worker shutdown on {label}.")
+    elif sys.platform == "win32":
+        raise ValidationFailure(f"Missing import worker shutdown evidence on {label}.")
+    print(f"Unity confirmed import worker shutdown on {label}.", flush=True)
 
 
 def invoke_with_retry(
@@ -1810,11 +1847,19 @@ def run(options: argparse.Namespace) -> int:
         # After `activate`, the editor uses the license that is already active on this runner.
         *([] if options.activated else credential_args()),
     ]
-    # EditMode sets the idle policy in the disposable project. CLI overrides would mask it.
+    # UUM-135237: killing an import worker during shutdown can corrupt the editor heap.
+    # UUM-150028: both the target and the standby count have a minimum of one.
     if in_process:
-        unity_args.extend(["-refreshImportMode", "InProcess"])
-        if not edit_mode:
-            unity_args.extend(["-standbyWorkerCount", "0", "-idleWorkerShutdownDelay", "100"])
+        unity_args.extend(
+            [
+                "-refreshImportMode",
+                "InProcess",
+                "-standbyWorkerCount",
+                "1",
+                "-idleWorkerShutdownDelay",
+                "100",
+            ]
+        )
     paired_label = ""
     if import_smoke or player_smoke:
         unity_args.extend(smoke_args)
@@ -1829,11 +1874,7 @@ def run(options: argparse.Namespace) -> int:
         editor_timeout = float(min(options.editor_timeout_seconds, build.seconds))
     else:
         if in_process:
-            # Request the lowest target even during the initial import.
-            unity_args.extend(["-desiredWorkerCount", "0"])
-            unity_args.extend(
-                ["-executeMethod", "WallstopStudios.DxAudio.Validation.EditModeRun.Run"]
-            )
+            unity_args.extend(["-desiredWorkerCount", "1", "-executeMethod", EDIT_MODE_RUN])
         else:
             unity_args.append("-runTests")
         unity_args.extend(["-testPlatform", "EditMode", "-testResults", str(results_path)])
@@ -1913,14 +1954,12 @@ def run(options: argparse.Namespace) -> int:
     if in_process and edit_mode:
         prefixes = (
             "EditMode started with ",
-            "EditMode requested zero import workers.",
+            "EditMode requested one import worker.",
             "EditMode cleanup took ",
         )
         for line in log_text.splitlines():
             if line.startswith(prefixes):
                 print(safe_report(line), flush=True)
-        workers = list((project_path / "Logs").glob("AssetImportWorker*.log"))
-        print(f"EditMode import worker logs: {len(workers)}.", flush=True)
     if exit_code != 0:
         write_redacted_tail(log_path)
         if build:
@@ -1967,10 +2006,7 @@ def run(options: argparse.Namespace) -> int:
         write_redacted_tail(log_path)
         raise ValidationFailure(f"Unity did not write an EditMode result file. Log: {log_path}")
     if in_process:
-        marker = "Test run completed. Exiting with code 0. No import workers."
-        if observation.origin != "process-exit" or log_text.splitlines().count(marker) != 1:
-            raise ValidationFailure(f"Unity did not confirm import worker shutdown on {run_label}.")
-        print(f"Unity confirmed import worker shutdown on {run_label}.", flush=True)
+        check_worker_exits(log_text, project_path, observation, run_label)
     try:
         _validate_results(
             results_path,

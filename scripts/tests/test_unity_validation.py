@@ -858,6 +858,35 @@ class WatchdogTests(unittest.TestCase):
 
 
 class MainTests(unittest.TestCase):
+    def test_import_workers_must_exit_cleanly_before_the_editor(self) -> None:
+        message = "Test run completed. Exiting with code 0. Import workers idle. Standby: 1."
+        with tempfile.TemporaryDirectory() as directory, contextlib.redirect_stdout(io.StringIO()):
+            project = Path(directory)
+            logs = project / "Logs"
+            logs.mkdir()
+            observed = validation.ProcessObservation(origin="process-exit", worker_exit_codes=[])
+
+            def check() -> None:
+                validation.check_worker_exits(message, project, observed, "fixture")
+
+            _expect_validation_failure(check)
+            observed.worker_exit_codes = [0]
+            check()
+            for index in range(2):
+                (logs / f"AssetImportWorker{index}.log").touch()
+            _expect_validation_failure(check)
+            for status in (1, 259, 3221225477):
+                observed.worker_exit_codes = [0, status]
+                _expect_validation_failure(check)
+            observed.worker_exit_codes = [0, 0]
+            check()
+            with patch.object(sys, "platform", "win32"):
+                observed.worker_exit_codes = None
+                _expect_validation_failure(check)
+            observed.worker_exit_codes = [0, 0]
+            message = message.replace("Standby: 1.", "Standby: 2.")
+            _expect_validation_failure(check)
+
     def test_import_workers_on_the_affected_editor_and_crash_after_passing_tests(self) -> None:
         def stage(command: Sequence[str], **_options: object) -> subprocess.CompletedProcess[str]:
             docs = Path(command[command.index("--docs-destination") + 1])
@@ -910,7 +939,7 @@ class MainTests(unittest.TestCase):
                 if version == "6000.5.2f1":
                     assert "-runTests" not in args
                     assert args.count("-desiredWorkerCount") == 1
-                    assert args[args.index("-desiredWorkerCount") + 1] == "0"
+                    assert args[args.index("-desiredWorkerCount") + 1] == "1"
                     assert args[args.index("-executeMethod") + 1] == (
                         "WallstopStudios.DxAudio.Validation.EditModeRun.Run"
                     )
@@ -918,13 +947,16 @@ class MainTests(unittest.TestCase):
                     assert "-runTests" in args
                     assert "-executeMethod" not in args
                     assert "-desiredWorkerCount" not in args
-                assert "-standbyWorkerCount" not in args
-                assert "-idleWorkerShutdownDelay" not in args
-                if version == "6000.5.2f1":
-                    assert args.count("-refreshImportMode") == 1
-                    assert args[args.index("-refreshImportMode") + 1] == "InProcess"
-                else:
-                    assert "-refreshImportMode" not in args
+                for flag, value in (
+                    ("-refreshImportMode", "InProcess"),
+                    ("-standbyWorkerCount", "1"),
+                    ("-idleWorkerShutdownDelay", "100"),
+                ):
+                    if version == "6000.5.2f1":
+                        assert args.count(flag) == 1, flag
+                        assert args[args.index(flag) + 1] == value
+                    else:
+                        assert flag not in args
 
     def test_tail_prints_a_redacted_result_and_failure(self) -> None:
         with tempfile.TemporaryDirectory(prefix="dxaudio-tail-") as directory:

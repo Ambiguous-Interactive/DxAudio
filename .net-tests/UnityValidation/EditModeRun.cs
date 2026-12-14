@@ -19,7 +19,6 @@ namespace WallstopStudios.DxAudio.Validation
         private const string Results = "DxAudio.EditMode.Results";
         private const string Outcome = "DxAudio.EditMode.Outcome";
         private const string Finished = "DxAudio.EditMode.Finished";
-        private const string IdleWorkers = "idleWorkerCount";
 
         private static int ExitCode
         {
@@ -30,19 +29,12 @@ namespace WallstopStudios.DxAudio.Validation
         // Neither live count is part of the public API. Only the affected CI pin stages this file.
         private static readonly MethodInfo Running = typeof(TestRunnerApi).GetMethod("IsRunActive", StaticMethods, null, Type.EmptyTypes, null);
         private static readonly MethodInfo Workers = typeof(AssetDatabase).GetMethod("GetWorkerStats", StaticMethods);
-        private static readonly string[] Counts =
-        {
-            "connectingWorkerCount",
-            "resettingWorkerCount",
-            "importingWorkerCount",
-            "suspendedWorkerCount",
-            IdleWorkers,
-            "operationalWorkerCount",
-        };
+        private static readonly string[] BusyCounts = { "connectingWorkerCount", "resettingWorkerCount", "importingWorkerCount", "suspendedWorkerCount" };
 
         private readonly string _results;
         private double _finished = SessionState.GetFloat(Finished, -1f);
         private double _quietSince = -1;
+        private int _standby = -1;
         private bool _requestedShutdown;
 
         private EditModeRun(string results)
@@ -61,11 +53,6 @@ namespace WallstopStudios.DxAudio.Validation
 
             int category = Array.IndexOf(args, "-testCategory");
             Filter filter = new() { testMode = TestMode.EditMode, categoryNames = category < 0 ? null : new[] { args[category + 1] } };
-            // A zero target alone left two idle workers. Apply the standby policy in this disposable project.
-            EditorUserSettings.standbyImportWorkerCount = 0;
-            EditorUserSettings.idleImportWorkerShutdownDelayMilliseconds = 100;
-            AssetDatabase.RefreshSettings();
-            AssetDatabase.DesiredWorkerCount = 0;
             Debug.Log($"EditMode started with {WorkerCounts()}.");
             SessionState.SetString(Results, args[results + 1]);
             AttachToRun();
@@ -83,8 +70,13 @@ namespace WallstopStudios.DxAudio.Validation
         private static string WorkerCounts()
         {
             object workers = Workers.Invoke(null, null);
-            string counts = string.Join(", ", Array.ConvertAll(workers.GetType().GetFields(), field => $"{field.Name}={field.GetValue(workers)}"));
-            return $"{counts}, standby={EditorUserSettings.standbyImportWorkerCount}, idleDelayMs={EditorUserSettings.idleImportWorkerShutdownDelayMilliseconds}";
+            return string.Join(", ", Array.ConvertAll(workers.GetType().GetFields(), field => $"{field.Name}={field.GetValue(workers)}"));
+        }
+
+        private static int Count(object workers, string name)
+        {
+            FieldInfo count = workers.GetType().GetField(name) ?? throw new MissingFieldException(workers.GetType().FullName, name);
+            return (int)count.GetValue(workers);
         }
 
         // Unity restores the test job across Play Mode reloads. Reattach only the listener.
@@ -151,8 +143,9 @@ namespace WallstopStudios.DxAudio.Validation
             }
         }
 
-        private string Busy()
+        private string Busy(out int idle)
         {
+            idle = 0;
             if ((bool)Running.Invoke(null, null))
             {
                 return "test job";
@@ -164,30 +157,29 @@ namespace WallstopStudios.DxAudio.Validation
             }
 
             object workers = Workers.Invoke(null, null);
-            foreach (string name in Counts)
+            foreach (string name in BusyCounts)
             {
-                FieldInfo count = workers.GetType().GetField(name) ?? throw new MissingFieldException(workers.GetType().FullName, name);
-                if ((int)count.GetValue(workers) != 0)
+                if (Count(workers, name) != 0)
                 {
-                    if (!_requestedShutdown && string.Equals(name, IdleWorkers, StringComparison.Ordinal))
-                    {
-                        /*
-                            Batch mode can retain idle workers after the test run. Request retirement once
-                            and verify the live counts on later updates. If the target stays positive,
-                            forcing it would start workers. Leave those workers to the idle timer.
-                        */
-                        _requestedShutdown = true;
-                        AssetDatabase.DesiredWorkerCount = 0;
-                        int target = AssetDatabase.DesiredWorkerCount;
-                        if (target == 0)
-                        {
-                            AssetDatabase.ForceToDesiredWorkerCount();
-                        }
-                        Debug.Log($"EditMode requested zero import workers. Active target: {target}. {WorkerCounts()}.");
-                    }
-
                     return name;
                 }
+            }
+
+            idle = Count(workers, "idleWorkerCount");
+            if (idle < 0 || idle != Count(workers, "operationalWorkerCount"))
+            {
+                return "worker transition";
+            }
+            if (1 < idle)
+            {
+                // Retire only excess idle workers. The launcher checks the standby process at editor exit.
+                if (!_requestedShutdown && AssetDatabase.DesiredWorkerCount == 1)
+                {
+                    _requestedShutdown = true;
+                    AssetDatabase.ForceToDesiredWorkerCount();
+                    Debug.Log($"EditMode requested one import worker. {WorkerCounts()}.");
+                }
+                return "idleWorkerCount";
             }
 
             _requestedShutdown = false;
@@ -199,7 +191,7 @@ namespace WallstopStudios.DxAudio.Validation
             try
             {
                 double now = EditorApplication.timeSinceStartup;
-                string busy = Busy();
+                string busy = Busy(out int idle);
                 if (_finished + TimeoutSeconds <= now)
                 {
                     throw new TimeoutException(
@@ -213,8 +205,9 @@ namespace WallstopStudios.DxAudio.Validation
                     return;
                 }
 
-                if (_quietSince < 0)
+                if (_quietSince < 0 || _standby != idle)
                 {
+                    _standby = idle;
                     _quietSince = now;
                     return;
                 }
@@ -226,7 +219,7 @@ namespace WallstopStudios.DxAudio.Validation
 
                 Debug.Log($"EditMode cleanup took {now - _finished:F3} seconds.");
                 // Keep the test framework prefix so the launcher starts its shutdown timer.
-                Debug.Log($"Test run completed. Exiting with code {ExitCode}. No import workers.");
+                Debug.Log($"Test run completed. Exiting with code {ExitCode}. Import workers idle. Standby: {idle}.");
             }
             catch (Exception error)
             {
