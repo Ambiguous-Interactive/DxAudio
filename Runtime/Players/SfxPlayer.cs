@@ -74,18 +74,20 @@ namespace WallstopStudios.DxAudio
         private static long _nextLease;
 
         /// <summary>The bank cues are looked up in, and the source of the voice count. Setting it rebuilds the voices.</summary>
+        /// <remarks>A change during a custom draw or effect setup cancels the pending play and rebuilds after setup.</remarks>
         public SfxLibrary Library
         {
             get => _library;
             set
             {
                 bool libraryChanged = !ReferenceEquals(_library, value);
-                if (libraryChanged)
-                {
-                    _playback.ClearShuffleBags();
-                }
-
                 _library = value;
+                if (_preparing)
+                {
+                    // Finish the current draw on its original streams before seeding the new bank.
+                    _rebuildPending = true;
+                    return;
+                }
                 BuildVoices(clearWarmClips: libraryChanged);
             }
         }
@@ -281,7 +283,8 @@ namespace WallstopStudios.DxAudio
 #endif
         private int[] _heldVoices = Array.Empty<int>();
         private int _heldCount;
-        private bool _resolving;
+        private bool _preparing;
+        private bool _rebuildPending;
         private int _roundRobin;
         private int _droppedNotPlayable;
         private int _droppedThrottled;
@@ -631,7 +634,7 @@ namespace WallstopStudios.DxAudio
 
         private bool TryStart(SfxCue cue, bool looping, Vector3? position, out SfxLoopHandle handle)
         {
-            if (_resolving)
+            if (_preparing)
             {
                 handle = new();
                 return Drop(cue, SfxDropReason.NoVoice);
@@ -694,21 +697,34 @@ namespace WallstopStudios.DxAudio
                 position = location;
             }
 
-            // A custom draw can call back into the player or replace its library.
-            AudioSource[] pool = _voices;
+            // Both a random draw and a cold DSP factory can try to claim this slot or replace the bank.
+            SfxLibrary selected = _library;
+            AudioSource voice = _voices[index];
             bool resolved;
-            SfxPlayback play;
-            _resolving = true;
+            bool rebuilt;
+            _preparing = true;
             try
             {
-                resolved = _playback.TryResolve(cue, out play);
+                resolved = _playback.TryResolve(cue, out SfxPlayback play);
+                if (resolved && !_rebuildPending && voice != null)
+                {
+                    voice.Stop();
+                    Configure(index, cue, play, position);
+                }
             }
             finally
             {
-                _resolving = false;
+                _preparing = false;
+                rebuilt = _rebuildPending;
+                if (rebuilt)
+                {
+                    _rebuildPending = false;
+                    _playback.ClearHistory();
+                    BuildVoices(clearWarmClips: !ReferenceEquals(selected, _library));
+                }
             }
 
-            if (pool != _voices || pool[index] == null)
+            if (rebuilt || voice == null)
             {
                 handle = new();
                 return Drop(cue, SfxDropReason.NoVoice);
@@ -726,22 +742,6 @@ namespace WallstopStudios.DxAudio
             }
 
             _roundRobin = index + 1;
-            AudioSource voice = _voices[index];
-            voice.Stop();
-            Configure(index, cue, play, position);
-            AudioFilterHost host = _hosts[index];
-            if (host != null)
-            {
-                host.SetCueLowPass(play.LowPassHertz);
-                /*
-                    The chain is cleared here, not at stop: a voice is about to start a new play, and it must not
-                    inherit the last one's delay line or envelope. The bus is cleared by the same assignment.
-                    A cue the library does not list is built on this voice now, which is its first and only allocation;
-                    a game that plays such a cue by reference can call Warm(cue) to move that cost off the play.
-                */
-                host.Chain = cue.Chain;
-                host.Graph = cue.Graph;
-            }
             ref VoicePlayback active = ref _plays[index];
             active.priority = cue.Priority;
             active.startedAt = (float)now;
@@ -818,6 +818,16 @@ namespace WallstopStudios.DxAudio
             else
             {
                 voice.transform.localPosition = Vector3.zero;
+            }
+
+            AudioFilterHost host = _hosts[index];
+            if (host != null)
+            {
+                // Assign every stage, even a missing one, to clear the previous sound and its bus history.
+                // Call Warm(cue) before playing an unlisted cue to move cold DSP setup off this path.
+                host.SetCueLowPass(play.LowPassHertz);
+                host.Chain = cue.Chain;
+                host.Graph = cue.Graph;
             }
         }
 
@@ -996,6 +1006,7 @@ namespace WallstopStudios.DxAudio
             DestroyVoices();
             if (clearWarmClips)
             {
+                _playback.ClearShuffleBags();
                 _playback.ClearWarmClips();
             }
             int count = _library != null ? _library.VoiceCount : 0;

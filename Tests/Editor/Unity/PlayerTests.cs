@@ -289,6 +289,7 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             {
                 if (rebuild)
                 {
+                    draw = new DrawOnce();
                     player.Library = library;
                 }
                 else
@@ -299,6 +300,7 @@ namespace WallstopStudios.DxAudio.Tests.Editor
 
             Assert.That(player.TryPlayLooping(cue, out SfxLoopHandle loop), Is.EqualTo(!rebuild));
             Assert.That(player.DropCounts.noVoice, Is.EqualTo(1));
+            Assert.That(draw.count, Is.EqualTo(rebuild ? 0 : 2), "The cancelled play cannot draw pitch from the next bank.");
             player.ReclaimLostHolds();
             Assert.That(player.StopLoop(loop), Is.EqualTo(!rebuild));
             Assert.That(player.TryPlayLooping(cue, out loop), Is.True);
@@ -882,9 +884,11 @@ namespace WallstopStudios.DxAudio.Tests.Editor
         private sealed class DrawOnce : ISfxRandom
         {
             internal System.Action onDraw;
+            internal int count;
 
             public double NextDouble()
             {
+                ++count;
                 System.Action draw = onDraw;
                 onDraw = null;
                 draw?.Invoke();
