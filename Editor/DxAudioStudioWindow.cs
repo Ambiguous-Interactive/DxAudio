@@ -80,7 +80,7 @@ namespace WallstopStudios.DxAudio.Editor
         private readonly List<Button> _rows = new();
         private bool _showInfo;
         private bool _searching;
-        private bool _spaceDown;
+        private bool? _previewPress;
 
         internal DxAudioStudio(StudioSelection selection)
         {
@@ -91,7 +91,7 @@ namespace WallstopStudios.DxAudio.Editor
             RegisterCallback<KeyDownEvent>(KeyDown, TrickleDown.TrickleDown);
             RegisterCallback<NavigationSubmitEvent>(FinishShortcut, TrickleDown.TrickleDown);
             RegisterCallback<KeyUpEvent>(FinishShortcut, TrickleDown.TrickleDown);
-            RegisterCallback<FocusOutEvent>(_ => _spaceDown = false);
+            RegisterCallback<FocusOutEvent>(_ => _previewPress = null);
             VisualElement toolbar = DxAudioInspectorUi.Row();
             toolbar.AddToClassList("dxa-bar");
             toolbar.Add(new Button(() => DxAudioAuthoringWindow.NewAssetMenu(Created)) { text = "Create...", tooltip = "Create an audio asset" });
@@ -345,15 +345,15 @@ namespace WallstopStudios.DxAudio.Editor
 
         private void KeyDown(KeyDownEvent evt)
         {
-            if ((evt.keyCode != KeyCode.Space && evt.character != ' ') || evt.altKey || evt.ctrlKey || evt.shiftKey || evt.commandKey)
+            if (evt.keyCode != KeyCode.Space && evt.character != ' ')
             {
                 return;
             }
 
-            if (_spaceDown || TryTogglePreview(evt.target as VisualElement, evt.keyCode))
+            // A native click can change selection before the character event or a key repeat.
+            _previewPress ??= !evt.altKey && !evt.ctrlKey && !evt.shiftKey && !evt.commandKey && TryTogglePreview(evt.target as VisualElement, evt.keyCode);
+            if (_previewPress == true)
             {
-                _spaceDown = true;
-                // Unity can also send a character event and translate Space into a button click.
                 evt.imguiEvent?.Use();
                 evt.StopImmediatePropagation();
             }
@@ -361,12 +361,14 @@ namespace WallstopStudios.DxAudio.Editor
 
         private void FinishShortcut(EventBase evt)
         {
-            if (!_spaceDown || (evt is KeyUpEvent up && up.keyCode != KeyCode.Space))
+            if (_previewPress == true && (evt is not KeyUpEvent up || up.keyCode == KeyCode.Space))
             {
-                return;
+                evt.StopImmediatePropagation();
             }
-            evt.StopImmediatePropagation();
-            _spaceDown = evt is NavigationSubmitEvent;
+            if (evt is KeyUpEvent { keyCode: KeyCode.Space })
+            {
+                _previewPress = null;
+            }
         }
 
         private void ShowProblems()
