@@ -14,6 +14,7 @@ All notable changes to this package are documented here. The format follows [Kee
 
 ### Changed
 
+- Grow Mix Monitor loudness history in small batches so long captures keep exact readings without copying every block ([#383](https://github.com/Ambiguous-Interactive/DxAudio/issues/383)).
 - Stop checking a cue for eligibility at its first playable take ([#389](https://github.com/Ambiguous-Interactive/DxAudio/issues/389)).
 - Recommend streaming in Auto mode at exactly 30 seconds while preserving explicit preferences and existing imports ([#46](https://github.com/Ambiguous-Interactive/DxAudio/issues/46)).
 - Move per-sample recursive DSP state in the filter, distortion, dynamics, sample-and-hold, and live ring sink to double precision, improving Unity editor speed and matching IL2CPP output bits with slight changes in rendered output ([#311](https://github.com/Ambiguous-Interactive/DxAudio/issues/311)).

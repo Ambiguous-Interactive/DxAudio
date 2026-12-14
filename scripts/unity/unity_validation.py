@@ -127,7 +127,7 @@ ASSIGNMENT_PATTERN = re.compile(
     r"(?i)(\b(?:UNITY_SERIAL|UNITY_EMAIL|UNITY_PASSWORD|GITHUB_TOKEN|API_KEY)\s*=|"
     r"-(?:serial|username|password)\s+)(?:\"[^\"\r\n]*\"|'[^'\r\n]*'|[^\s\[\]<>]+)"
 )
-MEASUREMENTS: tuple[tuple[str, str, str, bool], ...] = (
+MEASUREMENTS: tuple[tuple[str, str | tuple[str, ...], str, bool], ...] = (
     (
         "DspHostTests.RecordDspRenderWallTime(",
         "DxAudio DSP render: ",
@@ -156,6 +156,12 @@ MEASUREMENTS: tuple[tuple[str, str, str, bool], ...] = (
         "MixMonitorNativeAudioTests.MusicSpectrumRespondsToDucksAndSfxMeterFollowsPan",
         "Held loop output ",
         "Rendered loop output",
+        False,
+    ),
+    (
+        "AudioMixBusTests.AListenerPeakTapUsesLessThanOnePercentOfABlockDeadline(",
+        ("Listener meter tap, ", "Added loudness drain per "),
+        "Listener meter timings",
         False,
     ),
     (

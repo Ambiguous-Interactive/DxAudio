@@ -134,6 +134,69 @@ namespace WallstopStudios.DxAudio.Tests.Editor
         }
 
         [Test]
+        public void AnEnergyExactlyOnTheRelativeGateDoesNotContribute()
+        {
+            LoudnessGate gate = new(0.25d);
+            double kept = 0d;
+            int count = 0;
+            // Each pair sums to 20 exactly, so the relative gate is 1 even after several rotations.
+            for (int index = -128; index < 128; ++index)
+            {
+                double low = 1d + index / 256d;
+                double high = 20d - low;
+                gate.Add(low);
+                gate.Add(high);
+                kept += high;
+                ++count;
+                if (0 < index)
+                {
+                    kept += low;
+                    ++count;
+                }
+            }
+
+            Assert.That(gate.Mean(), Is.EqualTo(kept / count));
+        }
+
+        [Test]
+        public void RepeatedEnergiesAndClearingAFullHistoryReuseStorage()
+        {
+            LoudnessGate gate = new(1e-7d);
+            double? mean = null;
+            Action refill = () =>
+            {
+                gate.Clear();
+                for (int index = 0; index < 4_096; ++index)
+                {
+                    gate.Add(4_096d + index);
+                }
+
+                mean = gate.Mean();
+            };
+
+            refill();
+            AllocationCounter.AssertNoAllocations(refill, 3, "Reuse a cleared loudness history");
+            Assert.That(mean, Is.EqualTo(6_143.5d));
+
+            // Fill the first page of a new gate. One node is the empty subtree.
+            gate = new LoudnessGate(1e-7d);
+            Action repeat = () =>
+            {
+                gate.Add(256d);
+                mean = gate.Mean();
+            };
+            repeat();
+            repeat();
+            for (int energy = 257; energy <= 510; ++energy)
+            {
+                gate.Add(energy);
+            }
+
+            AllocationCounter.AssertNoAllocations(repeat, 1, "Repeat an energy at capacity");
+            Assert.That(mean, Is.EqualTo((383d * 255d + 512d) / 257d));
+        }
+
+        [Test]
         public void ShortTermRollsOverTheLastThreeSecondsWithoutGating()
         {
             const int Rate = 48_000;
