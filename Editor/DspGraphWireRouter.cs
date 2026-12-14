@@ -7,10 +7,17 @@ namespace WallstopStudios.DxAudio.Editor
     /// <summary>Routes wires in the same coordinates as the cards. Panning moves the whole layer.</summary>
     internal sealed class DspGraphWireRouter
     {
-        private const float Clearance = 1.4f;
+        private const float Tolerance = 0.001f;
         private const float BendRadius = 14f;
         private const int BendSteps = 5;
+        internal float StrokeWidth { get; private set; }
+
         internal int PathCapacity => 2 + Math.Max(2 * (BendSteps + 1), Math.Min(_corners.Length, DspGraph.MaximumNodes * 4));
+
+        internal float SelectedWidth => StrokeWidth * 2f;
+
+        // A selected segment ends in a square. At a bend its corner can reach half the diagonal.
+        private float Padding => SelectedWidth * 0.5f * Mathf.Sqrt(2f);
 
         private readonly Obstacle[] _boxes;
         private readonly List<Lane> _lanes;
@@ -104,7 +111,8 @@ namespace WallstopStudios.DxAudio.Editor
             _cards = cards;
             _zoom = zoom;
             _lanes.Clear();
-            SetBounds(Clearance * zoom, new(), new());
+            StrokeWidth = Mathf.Clamp(4f * zoom, 1f, 2f);
+            SetBounds(Padding, new(), new());
         }
 
         internal void Route(Vector2 start, Vector2 end, List<Vector2> path, bool preview = false)
@@ -112,8 +120,7 @@ namespace WallstopStudios.DxAudio.Editor
             path.Clear();
             if (!Clear(start, end))
             {
-                // For nearby rows, try two rounded bends with room for parallel wires.
-                if (0 < _cards.Length && Mathf.Abs(start.y - end.y) <= _cards[0].width && TryLane(start, end, path, preview))
+                if (!HasInterveningCard(start, end) && TryLane(start, end, path, preview))
                 {
                     return;
                 }
@@ -138,11 +145,11 @@ namespace WallstopStudios.DxAudio.Editor
 
                 if (tight)
                 {
-                    SetBounds(Clearance * _zoom, new(), new());
+                    SetBounds(Padding, new(), new());
                 }
             }
 
-            // When overlapping cards completely enclose a port, keep the connection between the two ports.
+            // A drag can end inside an obstacle. Keep the pointer attached even there.
             path.Add(start);
             path.Reverse();
             path.Add(end);
@@ -174,6 +181,23 @@ namespace WallstopStudios.DxAudio.Editor
             Array.Fill(_neighborCount, -1);
         }
 
+        // Adjacent rows can share a channel at any pitch. Use the corner search to cross other rows.
+        private bool HasInterveningCard(Vector2 start, Vector2 end)
+        {
+            float left = Mathf.Min(start.x, end.x);
+            float right = Mathf.Max(start.x, end.x);
+            float top = Mathf.Min(start.y, end.y);
+            float bottom = Mathf.Max(start.y, end.y);
+            foreach (Obstacle box in _boxes)
+            {
+                if (left < box.Right && box.Left < right && top < box.Top && box.Bottom < bottom)
+                {
+                    return true;
+                }
+            }
+            return false;
+        }
+
         private bool TryLane(Vector2 start, Vector2 end, List<Vector2> path, bool preview)
         {
             int outgoing = 0,
@@ -190,19 +214,21 @@ namespace WallstopStudios.DxAudio.Editor
                 }
             }
 
+            bool forward = start.x < end.x;
             // Let a forward wire slope into the open space. Turn a return wire close to its port.
             float Lead(int shared)
             {
                 int tier = Math.Min(2, shared);
-                return start.x < end.x ? Mathf.Min((52f + tier * 9f) * _zoom, (end.x - start.x) * 0.4f) : (10f + tier * 8f) * _zoom;
+                return forward ? Mathf.Min((52f + tier * 9f) * _zoom, (end.x - start.x) * 0.4f) : (10f + tier * 8f) * _zoom;
             }
 
             float first = start.x + Lead(outgoing);
             float second = end.x - Lead(incoming);
             float left = Mathf.Min(first, second);
             float right = Mathf.Max(first, second);
-            float spacing = 6f * _zoom;
-            float minimum = 2.5f * _zoom;
+            // Leave room to highlight either of two neighboring wires.
+            float minimum = Mathf.Max(2.5f * _zoom, (StrokeWidth + SelectedWidth) * 0.5f);
+            float spacing = Mathf.Max(6f * _zoom, minimum);
             float margin = 8f * _zoom;
             float best = float.PositiveInfinity;
             float bestY = 0f;
@@ -253,11 +279,16 @@ namespace WallstopStudios.DxAudio.Editor
                     if (Neighbor(lane))
                     {
                         float gap = Mathf.Abs(y - lane.Y);
-                        score += 3f * Mathf.Max(0f, spacing - gap) + 16f * Mathf.Max(0f, minimum - gap);
+                        score += 3f * Mathf.Max(0f, spacing - gap);
+                        if (gap + Tolerance < minimum)
+                        {
+                            score += 6f * spacing;
+                        }
                     }
                 }
 
-                if (score < best && Clear(start, a) && Clear(b, end))
+                // Keep the first of two equal detours when rounding changes with zoom.
+                if (score + Tolerance < best && Clear(start, a) && Clear(b, end))
                 {
                     best = score;
                     bestY = y;
@@ -281,8 +312,11 @@ namespace WallstopStudios.DxAudio.Editor
                 {
                     Consider(lane.Y - spacing);
                     Consider(lane.Y + spacing);
-                    Consider(lane.Y - minimum);
-                    Consider(lane.Y + minimum);
+                    if (minimum < spacing)
+                    {
+                        Consider(lane.Y - minimum);
+                        Consider(lane.Y + minimum);
+                    }
                 }
             }
             if (best == float.PositiveInfinity)
@@ -292,16 +326,50 @@ namespace WallstopStudios.DxAudio.Editor
 
             Vector2 corner = new(first, bestY);
             Vector2 next = new(second, bestY);
+            if (0 < outgoing)
+            {
+                corner = SeparateExit(start, corner, forward, output: true);
+            }
+            if (0 < incoming)
+            {
+                next = SeparateExit(end, next, forward, output: false);
+            }
             path.Add(start);
             Bend(path, start, corner, next);
             Bend(path, corner, next, end);
             path.Add(end);
             if (!preview)
             {
-                _lanes.Add(new Lane(left, right, bestY, start, end));
+                _lanes.Add(new Lane(start, corner, next, end));
             }
 
             return true;
+        }
+
+        // Turns at different distances can still leave a port along the same line.
+        private Vector2 SeparateExit(Vector2 port, Vector2 bend, bool forward, bool output)
+        {
+            if (bend.y == port.y)
+            {
+                return bend;
+            }
+
+            Vector2 nearer = new(forward ? (port.x + bend.x) * 0.5f : port.x, bend.y);
+            Vector2 direction = (bend - port).normalized;
+            Vector2 alternate = (nearer - port).normalized;
+            float current = -1f;
+            float candidate = -1f;
+            foreach (Lane lane in _lanes)
+            {
+                if ((output ? lane.Start : lane.End) == port)
+                {
+                    Vector2 previous = output ? lane.StartDirection : lane.EndDirection;
+                    current = Mathf.Max(current, Vector2.Dot(direction, previous));
+                    candidate = Mathf.Max(candidate, Vector2.Dot(alternate, previous));
+                }
+            }
+
+            return candidate + Tolerance < current && Clear(port, nearer) && Clear(nearer, bend) ? nearer : bend;
         }
 
         private void Bend(List<Vector2> path, Vector2 start, Vector2 corner, Vector2 end)
@@ -459,13 +527,18 @@ namespace WallstopStudios.DxAudio.Editor
             internal readonly Vector2 Start;
             internal readonly Vector2 End;
 
-            internal Lane(float left, float right, float y, Vector2 start, Vector2 end)
+            internal readonly Vector2 StartDirection;
+            internal readonly Vector2 EndDirection;
+
+            internal Lane(Vector2 start, Vector2 first, Vector2 second, Vector2 end)
             {
-                Left = left;
-                Right = right;
-                Y = y;
+                Left = Mathf.Min(first.x, second.x);
+                Right = Mathf.Max(first.x, second.x);
+                Y = first.y;
                 Start = start;
                 End = end;
+                StartDirection = (first - start).normalized;
+                EndDirection = (second - end).normalized;
             }
         }
     }

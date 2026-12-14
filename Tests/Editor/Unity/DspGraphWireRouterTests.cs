@@ -61,20 +61,47 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             Assert.That(DspGraphWireRouter.DistanceSquared(path, meter), Is.LessThan(0.001f));
         }
 
+        private static Vector2[] SpacedPositions(Vector2[] saved, float[] heights)
+        {
+            Vector2[] positions = (Vector2[])saved.Clone();
+            DspGraphCanvas.SpacePositions(positions, heights, new int[positions.Length]);
+            return positions;
+        }
+
         private static void AssertManualLayout(Vector2[] positions, float[] heights, float zoom, bool checkSpacing)
         {
             int nodes = positions.Length;
             List<Rect> lanes = new();
+            List<(Vector2 Port, Vector2 Direction)> exits = new();
+            void CheckExit(Vector2 port, Vector2 bend)
+            {
+                Vector2 direction = bend - port;
+                if (11f * DspGraphCanvas.PortScale(zoom) < direction.magnitude)
+                {
+                    direction.Normalize();
+                    foreach ((Vector2 other, Vector2 previous) in exits)
+                    {
+                        if (other == port)
+                        {
+                            Assert.That((direction - previous).sqrMagnitude, Is.GreaterThan(0.000001f), "Two wires leave the port along the same line.");
+                        }
+                    }
+
+                    exits.Add((port, direction));
+                }
+            }
             Rect[] cards = new Rect[nodes];
             for (int index = 0; index < nodes; ++index)
             {
-                cards[index] = new Rect(positions[index] * zoom, new Vector2(170f, heights[index]) * zoom);
+                cards[index] = new Rect(positions[index] * zoom, new Vector2(170f, DspGraphCanvas.DisplayHeight(heights[index], zoom)) * zoom);
             }
 
             const int Edges = 32;
             DspGraphWireRouter router = new(nodes, Edges);
             List<Vector2> path = new(router.PathCapacity);
             router.Layout(cards, zoom);
+            Assert.That(router.StrokeWidth, Is.EqualTo(Mathf.Clamp(4f * zoom, 1f, 2f)));
+            Assert.That(router.SelectedWidth, Is.EqualTo(router.StrokeWidth * 2f));
             int edge = 0;
             for (int span = 1; edge < Edges; ++span)
             {
@@ -86,13 +113,16 @@ namespace WallstopStudios.DxAudio.Tests.Editor
                     AssertClear(path, start, end, cards);
                     if (checkSpacing)
                     {
+                        CheckExit(start, path[1]);
+                        CheckExit(end, path[path.Count - 2]);
                         for (int point = 1, length = path.Count; point < length; ++point)
                         {
                             Vector2 a = path[point - 1];
                             Vector2 b = path[point];
-                            if (a.y == b.y && 2f <= Mathf.Abs(b.x - a.x))
+                            if (Mathf.Abs(a.y - b.y) < 0.001f && 2f <= Mathf.Abs(b.x - a.x))
                             {
-                                Rect stroke = new(Mathf.Min(a.x, b.x), a.y - 1f, Mathf.Abs(b.x - a.x), 2f);
+                                float width = (router.StrokeWidth + router.SelectedWidth) * 0.5f - 0.001f;
+                                Rect stroke = new(Mathf.Min(a.x, b.x), a.y - width * 0.5f, Mathf.Abs(b.x - a.x), width);
                                 foreach (Rect earlier in lanes)
                                 {
                                     Assert.That(stroke.Overlaps(earlier), Is.False, "Two wires share a horizontal lane.");
@@ -158,12 +188,12 @@ namespace WallstopStudios.DxAudio.Tests.Editor
         {
             Vector2[] original = { new(280f, 124f), new(0f, 0f), new(0f, 124f), new(280f, 0f), new(0f, 600f) };
             float[] heights = { 68f, 68f, 68f, 116f, 68f };
-            Vector2[] spaced = DspGraphCanvas.SpacedPositions(original, heights);
+            Vector2[] spaced = SpacedPositions(original, heights);
             Assert.That(spaced[0].y, Is.EqualTo(116f + DspGraphCanvas.VerticalSpacing));
             Assert.That(spaced[2].y, Is.EqualTo(spaced[0].y));
             Assert.That(spaced[4], Is.EqualTo(original[4]));
             Assert.That(original[0].y, Is.EqualTo(124f));
-            Assert.That(DspGraphCanvas.SpacedPositions(spaced, heights), Is.EqualTo(spaced));
+            Assert.That(SpacedPositions(spaced, heights), Is.EqualTo(spaced));
         }
 
         [Test]
@@ -201,6 +231,8 @@ namespace WallstopStudios.DxAudio.Tests.Editor
         }
 
         [TestCase(0.12f, TestName = "Manual graph at minimum zoom")]
+        [TestCase(0.122f, TestName = "Equal detours at fractional zoom")]
+        [TestCase(0.16f, TestName = "Manual graph before the old lanes reach one pixel")]
         [TestCase(0.25f, TestName = "Manual graph with hidden titles")]
         [TestCase(0.58f, TestName = "Manual graph at the meter threshold")]
         [TestCase(0.75f, TestName = "Manual graph at the module control threshold")]
@@ -219,7 +251,15 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             }
 
             AssertManualLayout(positions, heights, zoom, checkSpacing: false);
-            AssertManualLayout(DspGraphCanvas.SpacedPositions(positions, heights), heights, zoom, checkSpacing: zoom == 1.15f);
+            Vector2[] spaced = SpacedPositions(positions, heights);
+            AssertManualLayout(spaced, heights, zoom, checkSpacing: true);
+
+            // Return wires used to share their sloping ends when the row pitch exceeded the card width.
+            for (int index = 0, count = spaced.Length; index < count; ++index)
+            {
+                spaced[index].y += index / 4 * 12f;
+            }
+            AssertManualLayout(spaced, heights, zoom, checkSpacing: true);
         }
 
         [Test]
@@ -287,20 +327,93 @@ namespace WallstopStudios.DxAudio.Tests.Editor
         }
 
         [Test]
-        public void AnEnclosedPortKeepsBothEndpointsAndRecoversWhenTheGapOpens()
+        public void ADragPreviewKeepsBothEndpointsEvenInsideAClosedObstacle()
         {
             Rect[] cards = { new(-120f, -120f, 80f, 240f), new(40f, -120f, 80f, 240f), new(-60f, -100f, 120f, 60f), new(-60f, 40f, 120f, 60f) };
             Vector2 end = new(210f, 0f);
             DspGraphWireRouter router = new(cards.Length, 1);
             List<Vector2> path = new(router.PathCapacity);
             router.Layout(cards, 1f);
-            router.Route(Vector2.zero, end, path);
-            Assert.That(path, Is.EqualTo(new[] { Vector2.zero, end }));
+            router.Route(Vector2.zero, end, path, preview: true);
+            Assert.That(path[0], Is.EqualTo(Vector2.zero));
+            Assert.That(path[path.Count - 1], Is.EqualTo(end));
 
             cards[2].y = -220f;
             router.Layout(cards, 1f);
-            router.Route(Vector2.zero, end, path);
+            router.Route(Vector2.zero, end, path, preview: true);
             AssertClear(path, Vector2.zero, end, cards);
+        }
+
+        [Test]
+        public void TheCanvasOpensAChannelForAnEnclosedPortWithoutWritingTheLayout()
+        {
+            using MadeObjects made = new();
+            // The input's output port sits in the hole between the first four cards.
+            DspGraphNode[] nodes = { Node("In", 0f, 90f), Node("Top", 100f, 32f), Node("Right", 222f, 90f), Node("Bottom", 100f, 148f), Node("Out", 540f, 90f) };
+            DspGraphEdge[] edges = { new("In", "Out") };
+            DspGraphAsset asset = made.Track(DspGraphAsset.Create(nodes, edges, "In", "Out"));
+            string original = EditorJsonUtility.ToJson(asset);
+            int dirty = EditorUtility.GetDirtyCount(asset);
+            DspGraphEdits edits = new(asset);
+            DspGraphCanvas canvas = new(asset, edits, new DspAuditionPanel(null, null), _ => { }, null, error => Assert.Fail(error), null);
+            edits.Changed += canvas.Refresh;
+            VisualElement cards = canvas.Q<VisualElement>(className: "dxaudio-graph-card").parent;
+            Rect[] obstacles = new Rect[nodes.Length];
+            for (int index = 0, count = nodes.Length; index < count; ++index)
+            {
+                IStyle style = cards[index].style;
+                obstacles[index] = new Rect(style.left.value.value, style.top.value.value, style.width.value.value, style.height.value.value);
+            }
+
+            Vector2 start = DspGraphCanvas.PortPosition(obstacles[0], true, 1f);
+            Vector2 end = DspGraphCanvas.PortPosition(obstacles[4], false, 1f);
+            DspGraphWireRouter router = new(nodes.Length, edges.Length);
+            List<Vector2> path = new(router.PathCapacity);
+            router.Layout(obstacles, 1f);
+            router.Route(start, end, path);
+            AssertClear(path, start, end, obstacles);
+            Assert.That(canvas.EdgeAtGraphPoint(DspGraphWireRouter.Midpoint(path)), Is.EqualTo(0));
+            Assert.That(EditorJsonUtility.ToJson(asset), Is.EqualTo(original));
+            Assert.That(EditorUtility.GetDirtyCount(asset), Is.EqualTo(dirty));
+
+            canvas.SpaceNodes();
+            for (int index = 0, count = nodes.Length; index < count; ++index)
+            {
+                Assert.That(asset.Nodes[index].EditorPosition, Is.EqualTo(obstacles[index].position));
+            }
+
+            Undo.PerformUndo();
+            Assert.That(EditorJsonUtility.ToJson(asset), Is.EqualTo(original));
+        }
+
+        [Test]
+        public void TheCanvasCyclesThroughEveryWireAtBothEndsOfAStar()
+        {
+            using MadeObjects made = new();
+            DspGraphNode[] nodes = { Node("In", 0f), Node("A", 200f), Node("B", 200f), Node("C", 200f), Node("D", 200f), Node("E", 200f), Node("Out", 500f) };
+            DspGraphEdge[] edges = new DspGraphEdge[10];
+            for (int index = 0; index < 5; ++index)
+            {
+                string branch = nodes[index + 1].Name;
+                edges[index * 2] = new DspGraphEdge("In", branch);
+                edges[index * 2 + 1] = new DspGraphEdge(branch, "Out");
+            }
+
+            DspGraphAsset asset = made.Track(DspGraphAsset.Create(nodes, edges, "In", "Out"));
+            int selected = -1;
+            DspGraphCanvas canvas = new(asset, new DspGraphEdits(asset), new DspAuditionPanel(null, null), _ => { }, index => selected = index, null, null);
+            for (int step = 0; step <= 5; ++step)
+            {
+                canvas.SelectNextWire(0, output: true);
+                Assert.That(selected, Is.EqualTo(step % 5 * 2));
+            }
+
+            canvas.SelectNode(-1);
+            for (int step = 0; step <= 5; ++step)
+            {
+                canvas.SelectNextWire(6, output: false);
+                Assert.That(selected, Is.EqualTo(step % 5 * 2 + 1));
+            }
         }
 
         [Test]
