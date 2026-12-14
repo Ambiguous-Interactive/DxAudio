@@ -1765,6 +1765,19 @@ def run(options: argparse.Namespace) -> int:
         # After `activate`, the editor uses the license that is already active on this runner.
         *([] if options.activated else credential_args()),
     ]
+    # UUM-135237: killing an import worker during shutdown can corrupt the editor heap.
+    # Keep refresh in process and retire idle workers on the affected CI pin (fixed in 6000.5.8f1).
+    if unity_version == "6000.5.2f1":
+        unity_args.extend(
+            [
+                "-refreshImportMode",
+                "InProcess",
+                "-standbyWorkerCount",
+                "0",
+                "-idleWorkerShutdownDelay",
+                "0",
+            ]
+        )
     paired_label = ""
     if import_smoke or player_smoke:
         unity_args.extend(smoke_args)

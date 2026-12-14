@@ -856,6 +856,53 @@ class WatchdogTests(unittest.TestCase):
 
 
 class MainTests(unittest.TestCase):
+    def test_import_workers_on_the_affected_editor_and_crash_after_passing_tests(self) -> None:
+        def crash(
+            command: Sequence[str], _env: dict[str, str], log: Path, *_args: object
+        ) -> validation.ProcessObservation:
+            results = Path(command[command.index("-testResults") + 1])
+            results.write_text(_nunit(), encoding="utf-8")
+            log.write_text("Test run completed. Exiting with code 0.\n", encoding="utf-8")
+            return validation.ProcessObservation(
+                origin="process-exit", raw_exit_code=3221225477, exit_code=3221225477
+            )
+
+        for version in ("2021.3.45f1", "6000.5.2f1", "6000.5.8f1"):
+            with (
+                self.subTest(version=version),
+                tempfile.TemporaryDirectory() as directory,
+                patch.dict(os.environ, {"RUNNER_TEMP": directory}),
+                patch.object(validation, "invoke_unity", side_effect=crash) as editor,
+                contextlib.redirect_stdout(io.StringIO()),
+                contextlib.redirect_stderr(io.StringIO()) as errors,
+            ):
+                status = validation.main(
+                    [
+                        "run",
+                        "--activated",
+                        "--unity-version",
+                        version,
+                        "--unity-editor-path",
+                        "ShutdownFixture",
+                        "--package-root",
+                        str(REPO_ROOT),
+                    ]
+                )
+                editor.assert_called_once()
+                assert status == 1
+                assert "Unity failed with exit code 3221225477" in errors.getvalue()
+                args = editor.call_args.args[0]
+                for flag, value in (
+                    ("-refreshImportMode", "InProcess"),
+                    ("-standbyWorkerCount", "0"),
+                    ("-idleWorkerShutdownDelay", "0"),
+                ):
+                    if version == "6000.5.2f1":
+                        assert args.count(flag) == 1, flag
+                        assert args[args.index(flag) + 1] == value
+                    else:
+                        assert flag not in args
+
     def test_tail_prints_a_redacted_result_and_failure(self) -> None:
         with tempfile.TemporaryDirectory(prefix="dxaudio-tail-") as directory:
             root = Path(directory)
