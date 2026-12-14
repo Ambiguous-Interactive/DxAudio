@@ -425,9 +425,9 @@ namespace WallstopStudios.DxAudio
             // A pause or background load can hide the end of a one-shot. Wait until both clear.
             if (_checkOnResume && !_paused)
             {
-                bool silent = _current != null && MusicTrack.SameMusic(_current.track, Current) && _current.source != null && !_current.source.isPlaying;
-                _checkOnResume = silent && WaitingForPlayback(_current.source);
-                if (silent && !_checkOnResume && VoiceClip.HoldsSound(_current.source))
+                _checkOnResume = false;
+                bool selected = _current != null && _current.source != null && MusicTrack.SameMusic(_current.track, Current);
+                if (selected && Finished(_current, out _checkOnResume) && VoiceClip.HoldsSound(_current.source))
                 {
                     OnSelectionChanged(Current);
                 }
