@@ -35,6 +35,7 @@ class EditorWorkers:
             raise OSError("Could not observe the Unity editor.")
         self.editor = ctypes.c_void_p(editor)
         self.workers: dict[int, ctypes.c_void_p] = {}
+        self.missing: set[int] = set()
 
     def sample(self) -> None:
         snapshot = self.kernel.CreateToolhelp32Snapshot(2, 0)  # TH32CS_SNAPPROCESS
@@ -53,10 +54,13 @@ class EditorWorkers:
                     and row.image.lower() == "unity.exe"
                     and row.pid not in self.workers
                 ):
-                    # A worker can exit during enumeration. Check coverage against its log.
+                    # Retry on the next sample. A worker can exit before it writes its first log.
                     child = self.kernel.OpenProcess(0x1000, False, row.pid)
                     if child:
                         self.workers[row.pid] = ctypes.c_void_p(child)
+                        self.missing.discard(row.pid)
+                    else:
+                        self.missing.add(row.pid)
                 found = self.kernel.Process32NextW(handle, ctypes.byref(row))
         finally:
             self.kernel.CloseHandle(handle)
@@ -72,6 +76,8 @@ class EditorWorkers:
         ) | end.dwLowDateTime
 
     def results(self) -> list[int]:
+        if self.missing:
+            raise OSError(f"Could not observe Unity worker exits for {sorted(self.missing)}.")
         started, exited = self._lifetime(self.editor)
         codes: list[int] = []
         for worker in self.workers.values():
@@ -81,8 +87,8 @@ class EditorWorkers:
             code = wintypes.DWORD()
             if not self.kernel.GetExitCodeProcess(worker, ctypes.byref(code)):
                 raise OSError("Could not read a Unity import worker exit code.")
-            if not ended or exited < ended:
-                raise OSError(f"A Unity import worker outlived the editor (status {code.value}).")
+            if not ended or exited <= ended:
+                raise OSError(f"Could not confirm worker exit before editor exit (status {code.value}).")
             codes.append(code.value)
         return codes
 
