@@ -146,8 +146,20 @@ body:has(.dxa-home) .md-header__topic + .md-header__topic { display: none; }
   overflow: hidden;
 }
 .md-typeset .highlight { position: relative; background: var(--well); }
-.md-typeset div.highlight .filename { margin: 0; border: 0; border-bottom: 1px solid var(--edge); padding: 8px 12px; background: transparent; color: var(--subtle); font-size: 12px; }
+.md-typeset div.highlight .filename {
+  margin: 0;
+  border: 0;
+  border-bottom: 1px solid var(--edge);
+  padding: 8px 48px 8px 12px;
+  background: transparent;
+  color: var(--subtle);
+  font-size: 12px;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
 .md-typeset div.highlight pre { position: static; margin: 0; }
+/* When an author omits the title, reserve the copy button's height and both toolbar insets. */
+.md-typeset div.highlight > pre:first-child { padding-top: calc(1.5em + .4rem); }
 .md-typeset .highlight pre code { padding: 14px 16px; font-size: 14px; line-height: 1.65; white-space: pre-wrap; overflow-wrap: anywhere; }
 .md-typeset .highlight .md-code__nav { top: 0; right: 6px; }
 .md-typeset .md-code__button { opacity: 1; color: var(--subtle); }
