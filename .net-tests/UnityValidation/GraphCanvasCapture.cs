@@ -94,7 +94,24 @@ namespace WallstopStudios.DxAudio.Validation
                 Sample stationary = Measure(canvas, repaint, render, redraw, null);
                 Sample moving = Measure(canvas, repaint, render, redraw, center);
                 frame();
+                // Measure the same saved coordinates on both revisions, then exercise the editor
+                // command when available. Older baselines keep the original row spacing.
+                WritePng(target, Path.Combine(output, "saved-layout.png"), canvas, repaint, render, redraw);
+                MethodInfo space = canvas.GetType().GetMethod("SpaceNodes", InstanceMethods, null, Type.EmptyTypes, null);
+                if (space != null)
+                {
+                    space.Invoke(canvas, null);
+                    Paint(canvas, repaint, render, redraw);
+                    frame();
+                }
+
                 WritePng(target, Path.Combine(output, "overview.png"), canvas, repaint, render, redraw);
+                bool light = canvas.ClassListContains("dxaudio--light");
+                canvas.EnableInClassList("dxaudio--light", !light);
+                Paint(canvas, repaint, render, redraw);
+                WritePng(target, Path.Combine(output, "alternate-theme.png"), canvas, repaint, render, redraw);
+                canvas.EnableInClassList("dxaudio--light", light);
+                Paint(canvas, repaint, render, redraw);
 
                 // The first return wire crosses the full width of the graph between the two closest rows.
                 Required(canvas.GetType(), "SelectEdge", typeof(int)).Invoke(canvas, new object[] { 3 });

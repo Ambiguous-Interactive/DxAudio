@@ -682,7 +682,8 @@ namespace WallstopStudios.DxAudio.Editor
             actions.Add(new Button(() => _canvas.AddNode()) { text = "Add Node…" });
             actions.Add(new Button(() => _canvas.FindNode()) { text = "Find Node…" });
             actions.Add(new Button(() => _canvas.FrameSelection()) { text = "Frame Selection" });
-            actions.Add(new Button(() => _canvas.Arrange()) { text = "Arrange Nodes" });
+            actions.Add(new Button(() => _canvas.Arrange()) { text = "Arrange Nodes", tooltip = "Lay out nodes in signal order." });
+            actions.Add(new Button(() => _canvas.SpaceNodes()) { text = "Space Nodes", tooltip = "Make room for wires while keeping the current rows together." });
             _details.Add(actions);
 
             List<string> uniqueNames = new() { string.Empty };

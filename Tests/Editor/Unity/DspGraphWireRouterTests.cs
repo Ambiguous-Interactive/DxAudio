@@ -2,6 +2,7 @@ namespace WallstopStudios.DxAudio.Tests.Editor
 {
     using System.Collections.Generic;
     using NUnit.Framework;
+    using UnityEditor;
     using UnityEngine;
     using UnityEngine.UIElements;
     using WallstopStudios.DxAudio.Editor;
@@ -60,37 +61,48 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             Assert.That(DspGraphWireRouter.DistanceSquared(path, meter), Is.LessThan(0.001f));
         }
 
-        [TestCase(0.12f, TestName = "Manual graph at minimum zoom")]
-        [TestCase(0.25f, TestName = "Manual graph with hidden titles")]
-        [TestCase(0.58f, TestName = "Manual graph at the meter threshold")]
-        [TestCase(0.75f, TestName = "Manual graph at the module control threshold")]
-        [TestCase(1f, TestName = "Manual graph at actual size")]
-        [TestCase(1.15f, TestName = "Manual graph as captured")]
-        [TestCase(1.8f, TestName = "Manual graph at maximum zoom")]
-        public void AllWiresInTheManualClearTheCardsAndTheirControls(float zoom)
+        private static void AssertManualLayout(Vector2[] positions, float[] heights, float zoom, bool checkSpacing)
         {
-            // Same layout and edge order as GraphCanvasCapture, including the eight taller modules.
-            const int Nodes = 16;
-            Rect[] cards = new Rect[Nodes];
-            for (int index = 0; index < Nodes; ++index)
+            int nodes = positions.Length;
+            List<Rect> lanes = new();
+            Rect[] cards = new Rect[nodes];
+            for (int index = 0; index < nodes; ++index)
             {
-                float height = 1 <= index && index <= 8 ? 116f : 68f;
-                cards[index] = new Rect(index % 4 * 262f * zoom, index / 4 * 124f * zoom, 170f * zoom, height * zoom);
+                cards[index] = new Rect(positions[index] * zoom, new Vector2(170f, heights[index]) * zoom);
             }
 
             const int Edges = 32;
-            DspGraphWireRouter router = new(Nodes, Edges);
+            DspGraphWireRouter router = new(nodes, Edges);
             List<Vector2> path = new(router.PathCapacity);
             router.Layout(cards, zoom);
             int edge = 0;
             for (int span = 1; edge < Edges; ++span)
             {
-                for (int from = 0; from + span < Nodes && edge < Edges; ++from, ++edge)
+                for (int from = 0; from + span < nodes && edge < Edges; ++from, ++edge)
                 {
                     Vector2 start = DspGraphCanvas.PortPosition(cards[from], true, zoom);
                     Vector2 end = DspGraphCanvas.PortPosition(cards[from + span], false, zoom);
                     router.Route(start, end, path);
                     AssertClear(path, start, end, cards);
+                    if (checkSpacing)
+                    {
+                        for (int point = 1, length = path.Count; point < length; ++point)
+                        {
+                            Vector2 a = path[point - 1];
+                            Vector2 b = path[point];
+                            if (a.y == b.y && 2f <= Mathf.Abs(b.x - a.x))
+                            {
+                                Rect stroke = new(Mathf.Min(a.x, b.x), a.y - 1f, Mathf.Abs(b.x - a.x), 2f);
+                                foreach (Rect earlier in lanes)
+                                {
+                                    Assert.That(stroke.Overlaps(earlier), Is.False, "Two wires share a horizontal lane.");
+                                }
+
+                                lanes.Add(stroke);
+                            }
+                        }
+                    }
+
                     if (span == 1 && from % 4 != 3)
                     {
                         Assert.That(path, Has.Count.EqualTo(2));
@@ -104,6 +116,111 @@ namespace WallstopStudios.DxAudio.Tests.Editor
                     }
                 }
             }
+        }
+
+        [TestCase(1)]
+        [TestCase(2)]
+        [TestCase(3)]
+        [TestCase(4)]
+        [TestCase(5)]
+        [TestCase(11)]
+        public void EachInputAndOutputSpreadsItsWiresEvenlyAcrossTheThemeColors(int count)
+        {
+            // Shuffle a complete set of connections. Choosing the least-used color one edge at
+            // a time can leave a port with a repeated color even when there are only four wires.
+            System.Random random = new(373);
+            DspGraphCanvas.Wire[] wires = new DspGraphCanvas.Wire[count * count + 2];
+            wires[0] = new DspGraphCanvas.Wire { FromNode = -1, ToNode = count };
+            wires[1] = new DspGraphCanvas.Wire { FromNode = 0, ToNode = -1 };
+            for (int index = 0; index < count * count; ++index)
+            {
+                int slot = 2 + random.Next(index + 1);
+                wires[index + 2] = wires[slot];
+                wires[slot] = new DspGraphCanvas.Wire { FromNode = index / count, ToNode = count + index % count };
+            }
+
+            DspGraphCanvas.AssignWireColors(wires, 2 * count);
+            int[,] uses = new int[2 * count, 4];
+            for (int index = 2, length = wires.Length; index < length; ++index)
+            {
+                DspGraphCanvas.Wire wire = wires[index];
+                ++uses[wire.FromNode, wire.ColorIndex];
+                ++uses[wire.ToNode, wire.ColorIndex];
+            }
+
+            foreach (int value in uses)
+            {
+                Assert.That(value, Is.InRange(count / 4, (count + 3) / 4));
+            }
+        }
+
+        [Test]
+        public void SpacingKeepsAlignedRowsAndLeavesWideGapsAlone()
+        {
+            Vector2[] original = { new(280f, 124f), new(0f, 0f), new(0f, 124f), new(280f, 0f), new(0f, 600f) };
+            float[] heights = { 68f, 68f, 68f, 116f, 68f };
+            Vector2[] spaced = DspGraphCanvas.SpacedPositions(original, heights);
+            Assert.That(spaced[0].y, Is.EqualTo(116f + DspGraphCanvas.VerticalSpacing));
+            Assert.That(spaced[2].y, Is.EqualTo(spaced[0].y));
+            Assert.That(spaced[4], Is.EqualTo(original[4]));
+            Assert.That(original[0].y, Is.EqualTo(124f));
+            Assert.That(DspGraphCanvas.SpacedPositions(spaced, heights), Is.EqualTo(spaced));
+        }
+
+        [Test]
+        public void TheCanvasSpacesTheCurrentRowsAndArrangesBySignalOrderAsSeparateUndoSteps()
+        {
+            using MadeObjects made = new();
+            DspGraphNode[] nodes = { Node("A", -20f), Node("B", -20f), Node("C", -20f, 76f), Node("D", 242f, 76f) };
+            DspGraphEdge[] edges = { new("A", "B"), new("A", "C"), new("B", "D"), new("C", "D") };
+            DspGraphAsset asset = made.Track(DspGraphAsset.Create(nodes, edges, "A", "D"));
+            DspGraphEdits edits = new(asset);
+            DspGraphCanvas canvas = new(asset, edits, new DspAuditionPanel(null, null), _ => { }, null, error => Assert.Fail(error), null);
+            edits.Changed += canvas.Refresh;
+            Assert.That(asset.Nodes[1].EditorPosition, Is.EqualTo(new Vector2(-20f, 0f)));
+
+            canvas.SpaceNodes();
+            Vector2 b = asset.Nodes[1].EditorPosition;
+            Vector2 c = asset.Nodes[2].EditorPosition;
+            Assert.That(b.x, Is.GreaterThan(150f));
+            Assert.That(b.y, Is.Zero);
+            Assert.That(c, Is.EqualTo(new Vector2(-20f, 68f + DspGraphCanvas.VerticalSpacing)));
+            Assert.That(asset.Nodes[3].EditorPosition, Is.EqualTo(new Vector2(242f, c.y)));
+
+            canvas.SpaceNodes();
+            canvas.Arrange();
+            Assert.That(asset.Nodes[0].EditorPosition.x, Is.LessThan(asset.Nodes[1].EditorPosition.x));
+            Assert.That(asset.Nodes[1].EditorPosition.x, Is.EqualTo(asset.Nodes[2].EditorPosition.x));
+            Assert.That(asset.Nodes[2].EditorPosition.x, Is.LessThan(asset.Nodes[3].EditorPosition.x));
+            Assert.That(asset.Nodes[2].EditorPosition.y, Is.EqualTo(c.y));
+            Undo.PerformUndo();
+            Assert.That(asset.Nodes[1].EditorPosition, Is.EqualTo(b));
+            Assert.That(asset.Nodes[2].EditorPosition, Is.EqualTo(c));
+            Undo.PerformUndo();
+            Assert.That(asset.Nodes[1].EditorPosition, Is.EqualTo(new Vector2(-20f, 0f)));
+            Assert.That(asset.Nodes[2].EditorPosition, Is.EqualTo(new Vector2(-20f, 76f)));
+        }
+
+        [TestCase(0.12f, TestName = "Manual graph at minimum zoom")]
+        [TestCase(0.25f, TestName = "Manual graph with hidden titles")]
+        [TestCase(0.58f, TestName = "Manual graph at the meter threshold")]
+        [TestCase(0.75f, TestName = "Manual graph at the module control threshold")]
+        [TestCase(1f, TestName = "Manual graph at actual size")]
+        [TestCase(1.15f, TestName = "Manual graph as captured")]
+        [TestCase(1.8f, TestName = "Manual graph at maximum zoom")]
+        public void AllWiresInTheManualClearTheCardsAndTheirControls(float zoom)
+        {
+            // Same layout and edge order as GraphCanvasCapture, including the eight taller modules.
+            Vector2[] positions = new Vector2[16];
+            float[] heights = new float[positions.Length];
+            for (int index = 0, count = positions.Length; index < count; ++index)
+            {
+                heights[index] = 1 <= index && index <= 8 ? 116f : 68f;
+                positions[index] = new Vector2(index % 4 * 262f, index / 4 * 124f);
+            }
+
+            AssertManualLayout(positions, heights, zoom, checkSpacing: false);
+            AssertManualLayout(DspGraphCanvas.SpacedPositions(positions, heights), heights, zoom, checkSpacing: zoom == 1.15f);
         }
 
         [Test]

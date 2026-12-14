@@ -9,7 +9,8 @@ namespace WallstopStudios.DxAudio.Editor
 
     internal sealed class DspGraphCanvas : VisualElement
     {
-        internal const float VerticalSpacing = 36f;
+        internal const float VerticalSpacing = 44f;
+        private const float ColumnPitch = 244f;
         private const float NodeWidth = 170f;
         private const float NodeHeight = 68f;
         private const float KnobRowHeight = 28f;
@@ -20,8 +21,7 @@ namespace WallstopStudios.DxAudio.Editor
         private const float MinimumZoom = 0.12f;
         private const float MaximumZoom = 1.8f;
         private static readonly CustomStyleProperty<Color> AccentColor = new("--dxa-theme-accent");
-        private static readonly CustomStyleProperty<Color> WireColor = new("--dxa-theme-wire");
-        private static readonly CustomStyleProperty<Color> TextColor = new("--dxa-theme-text");
+        private static readonly CustomStyleProperty<Color>[] WireColors = { new("--dxa-theme-wire"), new("--dxa-theme-target"), new("--dxa-theme-fit"), new("--dxa-theme-text") };
         private static readonly CustomStyleProperty<Color> RejectedColor = new("--dxa-theme-rejected");
         private static readonly CustomStyleProperty<float> MarqueeOpacity = new("--dxa-marquee-opacity");
         private readonly DspGraphAsset _asset;
@@ -39,7 +39,7 @@ namespace WallstopStudios.DxAudio.Editor
         private readonly Label _empty = new("Right-click or choose Add Node to start a signal path.") { pickingMode = PickingMode.Ignore };
         private readonly Label _connectionFeedback = new() { pickingMode = PickingMode.Ignore };
         private Color _accent;
-        private Color _wire;
+        private readonly Color[] _wireColors = new Color[WireColors.Length];
         private Color _rejected;
         private Color _marquee;
         private bool _colorsResolved;
@@ -169,6 +169,145 @@ namespace WallstopStudios.DxAudio.Editor
         internal static void WriteRect(MeshWriteData mesh, Rect rect, Color color, ushort first)
         {
             Quad(mesh, rect.min, new Vector2(rect.xMax, rect.yMin), rect.max, new Vector2(rect.xMin, rect.yMax), color, first);
+        }
+
+        // At each end, put wires of the same color into pairs. A wire can have one partner
+        // per end, so each chain is a path or an even cycle (inputs and outputs alternate).
+        // Split each pair between two colors. Two passes balance all four colors at both ends.
+        internal static void AssignWireColors(Wire[] wires, int nodes)
+        {
+            int count = wires.Length;
+            for (int index = 0; index < count; ++index)
+            {
+                wires[index].ColorIndex = 0;
+            }
+
+            if (count < 2)
+            {
+                return;
+            }
+
+            for (int colors = 1; colors < WireColors.Length; colors *= 2)
+            {
+                int[] inputs = Partners(wires, nodes, colors, output: false);
+                int[] outputs = Partners(wires, nodes, colors, output: true);
+                bool[] visited = new bool[count];
+                for (int index = 0; index < count; ++index)
+                {
+                    if (!visited[index])
+                    {
+                        visited[index] = true;
+                        Alternate(index, inputs, outputs);
+                        Alternate(index, outputs, inputs);
+                    }
+                }
+
+                void Alternate(int current, int[] first, int[] second)
+                {
+                    int next = first[current];
+                    bool change = true;
+                    while (0 <= next && !visited[next])
+                    {
+                        visited[next] = true;
+                        if (change)
+                        {
+                            wires[next].ColorIndex += colors;
+                        }
+
+                        next = change ? second[next] : first[next];
+                        change = !change;
+                    }
+                }
+            }
+        }
+
+        internal static Vector2[] SpacedPositions(Vector2[] saved, float[] heights)
+        {
+            Vector2[] positions = (Vector2[])saved.Clone();
+            int count = positions.Length;
+            int[] order = new int[count];
+            for (int index = 0; index < count; ++index)
+            {
+                order[index] = index;
+            }
+
+            // Give neighboring cards room for their ports, even if their tops don't quite line up.
+            Array.Sort(order, (a, b) => saved[a].x == saved[b].x ? a.CompareTo(b) : saved[a].x.CompareTo(saved[b].x));
+            for (int right = 1; right < count; ++right)
+            {
+                ref Vector2 card = ref positions[order[right]];
+                for (int left = 0; left < right; ++left)
+                {
+                    Vector2 other = positions[order[left]];
+                    if (Mathf.Abs(card.y - other.y) < NodeHeight * 0.5f)
+                    {
+                        card.x = Mathf.Max(card.x, other.x + ColumnPitch);
+                    }
+                }
+            }
+
+            // Keep each row aligned. Only cards in the same horizontal space need clearance.
+            Array.Sort(order, (a, b) => saved[a].y.CompareTo(saved[b].y));
+            int start = 0;
+            while (start < count)
+            {
+                float top = saved[order[start]].y;
+                float next = top;
+                int end = start;
+                while (end < count && saved[order[end]].y == top)
+                {
+                    float x = positions[order[end]].x;
+                    for (int earlier = 0; earlier < start; ++earlier)
+                    {
+                        int index = order[earlier];
+                        Vector2 above = positions[index];
+                        if (Mathf.Max(x, above.x) < Mathf.Min(x, above.x) + ColumnPitch)
+                        {
+                            next = Mathf.Max(next, above.y + heights[index] + VerticalSpacing);
+                        }
+                    }
+
+                    ++end;
+                }
+
+                for (; start < end; ++start)
+                {
+                    positions[order[start]].y = next;
+                }
+            }
+
+            return positions;
+        }
+
+        private static int[] Partners(Wire[] wires, int nodes, int colors, bool output)
+        {
+            int[] unpaired = new int[nodes * colors];
+            int[] partners = new int[wires.Length];
+            Array.Fill(unpaired, -1);
+            Array.Fill(partners, -1);
+            for (int index = 0, count = wires.Length; index < count; ++index)
+            {
+                ref Wire wire = ref wires[index];
+                if (wire.FromNode < 0 || wire.ToNode < 0)
+                {
+                    continue;
+                }
+
+                int port = output ? wire.FromNode : wire.ToNode;
+                ref int waiting = ref unpaired[port * colors + wire.ColorIndex];
+                if (waiting < 0)
+                {
+                    waiting = index;
+                }
+                else
+                {
+                    partners[index] = waiting;
+                    partners[waiting] = index;
+                    waiting = -1;
+                }
+            }
+
+            return partners;
         }
 
         private static Rect Box(Vector2 a, Vector2 b)
@@ -307,6 +446,7 @@ namespace WallstopStudios.DxAudio.Editor
                 }
             }
 
+            AssignWireColors(_wires, _asset.NodeCount);
             _nodeHeights = new float[_asset.NodeCount];
             _acceptsInput = new bool[_asset.NodeCount];
             for (int index = 0; index < _asset.NodeCount; ++index)
@@ -520,25 +660,12 @@ namespace WallstopStudios.DxAudio.Editor
 
         internal void Arrange()
         {
-            Vector2[] positions = AutomaticPositions();
-            Dictionary<int, Vector2> changes = new();
-            for (int index = 0; index < positions.Length; ++index)
-            {
-                if (_asset.Nodes[index] != null)
-                {
-                    changes.Add(index, positions[index]);
-                }
-            }
+            ApplyLayout(AutomaticPositions());
+        }
 
-            if (0 < changes.Count && !_edits.TryMove(changes, out string error))
-            {
-                _report(error);
-            }
-            else
-            {
-                SelectNode(-1);
-                FrameSelection();
-            }
+        internal void SpaceNodes()
+        {
+            ApplyLayout(SpacedPositions(_positions, _nodeHeights));
         }
 
         internal void AddNode()
@@ -569,6 +696,29 @@ namespace WallstopStudios.DxAudio.Editor
                     });
                 }
             });
+        }
+
+        private void ApplyLayout(Vector2[] positions)
+        {
+            Dictionary<int, Vector2> changes = new();
+            for (int index = 0; index < positions.Length; ++index)
+            {
+                DspGraphNode node = _asset.Nodes[index];
+                if (node != null && (!node.HasEditorPosition || !node.EditorPosition.Equals(positions[index])))
+                {
+                    changes.Add(index, positions[index]);
+                }
+            }
+
+            if (0 < changes.Count && !_edits.TryMove(changes, out string error))
+            {
+                _report(error);
+            }
+            else
+            {
+                SelectNode(-1);
+                FrameSelection();
+            }
         }
 
         private void FrameOnOpen(GeometryChangedEvent evt)
@@ -625,7 +775,7 @@ namespace WallstopStudios.DxAudio.Editor
             for (int index = 0; index < count; ++index)
             {
                 int column = depth[index];
-                positions[index] = new Vector2(column * 244f, nextY[column]);
+                positions[index] = new Vector2(column * ColumnPitch, nextY[column]);
                 nextY[column] += _nodeHeights[index] + VerticalSpacing;
             }
 
@@ -1493,12 +1643,23 @@ namespace WallstopStudios.DxAudio.Editor
             ICustomStyle style = evt.customStyle;
             bool hasOpacity = style.TryGetValue(MarqueeOpacity, out float opacity);
             _colorsResolved =
-                style.TryGetValue(AccentColor, out _accent) && style.TryGetValue(WireColor, out _wire) && style.TryGetValue(RejectedColor, out _rejected) && hasOpacity;
+                style.TryGetValue(AccentColor, out _accent)
+                && style.TryGetValue(WireColors[0], out _wireColors[0])
+                && style.TryGetValue(RejectedColor, out _rejected)
+                && hasOpacity;
             _marquee = _accent;
             _marquee.a = opacity;
             if (_colorsResolved)
             {
-                _minimap.SetColors(_accent, _wire, style.TryGetValue(TextColor, out Color outline) ? outline : _accent);
+                for (int index = 1; index < WireColors.Length; ++index)
+                {
+                    if (!style.TryGetValue(WireColors[index], out _wireColors[index]))
+                    {
+                        _wireColors[index] = _wireColors[0];
+                    }
+                }
+
+                _minimap.SetColors(_accent, _wireColors[0], _wireColors[3]);
             }
 
             _graphLayer.MarkDirtyRepaint();
@@ -1517,7 +1678,8 @@ namespace WallstopStudios.DxAudio.Editor
             {
                 if (index != _edge)
                 {
-                    DrawWire(context, _wires[index].Path, _wire, 2f * stroke);
+                    ref Wire wire = ref _wires[index];
+                    DrawWire(context, wire.Path, _wireColors[wire.ColorIndex], 2f * stroke);
                 }
             }
 
@@ -1536,7 +1698,7 @@ namespace WallstopStudios.DxAudio.Editor
             for (int index = 0; index < _positions.Length; ++index)
             {
                 float inputRadius = (index == _target ? 6f : 4f) * scale;
-                Color inputColor = index == _target ? (_validTarget ? _accent : _rejected) : _wire;
+                Color inputColor = index == _target ? (_validTarget ? _accent : _rejected) : _wireColors[0];
                 if (_acceptsInput[index])
                 {
                     DrawRect(context, new Rect(Port(index, output: false) - Vector2.one * inputRadius, Vector2.one * (2f * inputRadius)), inputColor);
@@ -1552,8 +1714,9 @@ namespace WallstopStudios.DxAudio.Editor
             }
         }
 
-        private struct Wire
+        internal struct Wire
         {
+            internal int ColorIndex;
             internal int FromNode;
             internal int ToNode;
             internal List<Vector2> Path;
