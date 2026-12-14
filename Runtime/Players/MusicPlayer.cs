@@ -215,14 +215,14 @@ namespace WallstopStudios.DxAudio
 #endif
 
         // A source waiting on the listener or a clip load can still have the right music queued.
-        private static bool WaitingForListener(AudioSource source)
+        private static bool WaitingForPlayback(AudioSource source)
         {
-            return !source.ignoreListenerPause && AudioListener.pause;
+            return (!source.ignoreListenerPause && AudioListener.pause) || (source.clip != null && source.clip.loadState == AudioDataLoadState.Loading);
         }
 
         private static bool Finished(AudioSource source)
         {
-            return !source.isPlaying && !WaitingForListener(source) && (source.clip == null || source.clip.loadState != AudioDataLoadState.Loading);
+            return !source.isPlaying && !WaitingForPlayback(source);
         }
 
         private static bool IsPlayable(MusicTrack track)
@@ -403,12 +403,13 @@ namespace WallstopStudios.DxAudio
         /// <summary>Moves fades, ducks, and player volume on by <paramref name="deltaSeconds"/>. Called each frame.</summary>
         internal void Tick(float deltaSeconds)
         {
-            // A listener pause can hide the end of a one-shot. Recheck a replay request once it lifts.
-            if (_checkOnResume && !_paused && !AudioListener.pause)
+            // A pause or background load can hide the end of a one-shot. Wait until both clear.
+            if (_checkOnResume && !_paused)
             {
-                _checkOnResume = false;
-                if (_current != null && MusicTrack.SameMusic(_current.track, Current) && VoiceClip.HoldsSound(_current.source) && Finished(_current.source))
+                _checkOnResume = _current != null && MusicTrack.SameMusic(_current.track, Current) && VoiceClip.HoldsSound(_current.source) && !_current.source.isPlaying;
+                if (_checkOnResume && !WaitingForPlayback(_current.source))
                 {
+                    _checkOnResume = false;
                     OnSelectionChanged(Current);
                 }
             }
@@ -439,7 +440,7 @@ namespace WallstopStudios.DxAudio
                     continue;
                 }
 
-                if (voice == _current && !_paused && voice.track != null && !voice.source.loop && Finished(voice.source))
+                if (voice == _current && !_paused && !_checkOnResume && voice.track != null && !voice.source.loop && Finished(voice.source))
                 {
                     /*
                         A one-shot track ended on its own. Clear it, so a listener hears the stop and the same context
@@ -590,7 +591,7 @@ namespace WallstopStudios.DxAudio
             // A factory may ask for the original track again while it is paused.
             bool sameAsSounding = voice == _current && CanContinue(voice, next);
             bool reclaim = voice.fadingOut && CanContinue(voice, next);
-            _checkOnResume = (sameAsSounding || reclaim) && PlaybackHidden(voice);
+            _checkOnResume = (sameAsSounding || reclaim) && !voice.source.isPlaying;
             switch (MusicHandOff.Decide(sameAsSounding, sameAsSounding || IsPlaying, reclaim))
             {
                 case MusicHandOffKind.KeepSounding:
@@ -640,7 +641,7 @@ namespace WallstopStudios.DxAudio
 
             if (CanContinue(_current, track))
             {
-                _checkOnResume = PlaybackHidden(_current);
+                _checkOnResume = !_current.source.isPlaying;
                 return;
             }
 
@@ -708,11 +709,6 @@ namespace WallstopStudios.DxAudio
         private bool CanContinue(Voice voice, MusicTrack track)
         {
             return voice != null && MusicTrack.SameMusic(voice.track, track) && HasPlayback(voice);
-        }
-
-        private bool PlaybackHidden(Voice voice)
-        {
-            return (_paused || WaitingForListener(voice.source)) && !voice.source.isPlaying;
         }
 
         private bool HasPlayback(Voice voice)

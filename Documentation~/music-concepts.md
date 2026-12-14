@@ -64,9 +64,9 @@ changes. Music level changes ramp over 10 ms of update time and multiply the tra
 Muting detaches output and keeps state, so loops and music resume in time. Pause holds each voice at its playhead
 and keeps loops, leases and mute state. A cue or track started during the pause waits at its start.
 See [voice selection](cue-concepts.md#how-a-voice-is-chosen) for how paused cues share the pool.
-The player pause settings work independently of `AudioListener.pause`. When the listener pauses a track,
-the player checks any replay request again on the first update after both pauses lift. An ended track restarts
-and a paused track keeps its place.
+The player pause settings work independently of `AudioListener.pause`. If you ask for the same music while
+it is paused or loading, the player checks again once both pauses lift and the clip finishes loading.
+An ended track restarts. A paused or queued track keeps its place.
 
 For a cue or music track whose clip you load or unload yourself, see [Clip lifetime](cue-concepts.md#clip-lifetime).
 

@@ -370,6 +370,8 @@ namespace WallstopStudios.DxAudio.Tests.Editor
         [TestCase(true, true, false)]
         [TestCase(false, false, true)]
         [TestCase(true, false, true)]
+        [TestCase(false, true, true)]
+        [TestCase(true, true, true)]
         public void AReplayDuringListenerPauseRestartsOnlyAFinishedTrack(bool ended, bool localPause, bool pauseAgain)
         {
             using MadeObjects made = new();
@@ -394,6 +396,8 @@ namespace WallstopStudios.DxAudio.Tests.Editor
                 player.Paused = localPause;
                 player.Tick(0.05f);
                 player.Play(intro);
+                player.Tick(0.05f);
+                player.Tick(0.05f);
                 Assert.That(changes, Is.EqualTo(1));
                 Assert.That(stops, Is.Zero);
                 Assert.That(player.TryObserveDeck(0, out MusicTrack held, out _), Is.True);
