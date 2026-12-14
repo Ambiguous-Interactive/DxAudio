@@ -274,6 +274,37 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             }
         }
 
+        [TestCase(false)]
+        [TestCase(true)]
+        public void ACustomDrawCannotClaimOrReplaceTheChosenVoice(bool rebuild)
+        {
+            using MadeObjects made = new();
+            SfxCue cue = Cue(made, loop: true);
+            const int Seed = 289;
+            SfxLibrary library = SfxLibrary.Create(new[] { cue }, voiceCount: 1, loopingVoiceLimit: 1, drawSeed: Seed);
+            SfxPlayer player = SfxPlayer(made, library);
+            DrawOnce draw = new();
+            player.RandomFactory = seed => seed == Seed ? draw : new DrawOnce();
+            draw.onDraw = () =>
+            {
+                if (rebuild)
+                {
+                    player.Library = library;
+                }
+                else
+                {
+                    Assert.That(player.TryPlayLooping(cue, out _), Is.False);
+                }
+            };
+
+            Assert.That(player.TryPlayLooping(cue, out SfxLoopHandle loop), Is.EqualTo(!rebuild));
+            Assert.That(player.DropCounts.noVoice, Is.EqualTo(1));
+            player.ReclaimLostHolds();
+            Assert.That(player.StopLoop(loop), Is.EqualTo(!rebuild));
+            Assert.That(player.TryPlayLooping(cue, out loop), Is.True);
+            Assert.That(player.StopLoop(loop), Is.True);
+        }
+
         [Test]
         public void MutingReachesEveryVoice()
         {
@@ -846,6 +877,19 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             player.Stop();
             Assert.That(stops, Is.EqualTo(1));
             Assert.That(player.Current == null);
+        }
+
+        private sealed class DrawOnce : ISfxRandom
+        {
+            internal System.Action onDraw;
+
+            public double NextDouble()
+            {
+                System.Action draw = onDraw;
+                onDraw = null;
+                draw?.Invoke();
+                return 0.5;
+            }
         }
     }
 }

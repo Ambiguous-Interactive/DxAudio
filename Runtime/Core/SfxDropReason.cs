@@ -14,7 +14,7 @@ namespace WallstopStudios.DxAudio
         /// <summary>The cue played inside its minimum interval. Expected during a burst; not a fault.</summary>
         Throttled = 2,
 
-        /// <summary>Every voice was busy with a cue of equal or higher priority, or held by a loop.</summary>
+        /// <summary>No voice was available, or a custom random draw tried to start a sound or rebuilt the pool.</summary>
         NoVoice = 3,
 
         /// <summary>A looping cue asked for a voice with the looping voice limit already reached.</summary>

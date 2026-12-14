@@ -94,6 +94,7 @@ namespace WallstopStudios.DxAudio
         /// <remarks>
         /// Return a fresh, independently seeded generator for each seed. Set this before assigning the library,
         /// or change it to restart both streams without clearing take history or interrupting voices.
+        /// A play on this player from inside a draw is refused with <see cref="SfxDropReason.NoVoice"/>.
         /// A null factory, a null result, or a shared instance uses the default seeded generators instead.
         /// </remarks>
         public Func<int, ISfxRandom> RandomFactory
@@ -280,6 +281,7 @@ namespace WallstopStudios.DxAudio
 #endif
         private int[] _heldVoices = Array.Empty<int>();
         private int _heldCount;
+        private bool _resolving;
         private int _roundRobin;
         private int _droppedNotPlayable;
         private int _droppedThrottled;
@@ -629,15 +631,19 @@ namespace WallstopStudios.DxAudio
 
         private bool TryStart(SfxCue cue, bool looping, Vector3? position, out SfxLoopHandle handle)
         {
+            handle = new();
+            if (_resolving)
+            {
+                return Drop(cue, SfxDropReason.NoVoice);
+            }
+
             if (cue == null || !cue.IsPlayable)
             {
-                handle = new();
                 return Drop(cue, SfxDropReason.NotPlayable);
             }
 
             if (cue.IsLooping != looping)
             {
-                handle = new();
                 return Drop(cue, SfxDropReason.WrongPlayMethod);
             }
 
@@ -646,7 +652,6 @@ namespace WallstopStudios.DxAudio
                 BuildVoices();
                 if (_voices.Length == 0)
                 {
-                    handle = new();
                     return Drop(cue, SfxDropReason.NoVoice);
                 }
             }
@@ -658,20 +663,17 @@ namespace WallstopStudios.DxAudio
             double now = Time.unscaledTimeAsDouble;
             if (!looping && !_throttle.IsReady(cue, now, cue.MinimumIntervalSeconds))
             {
-                handle = new();
                 return Drop(cue, SfxDropReason.Throttled);
             }
 
             if (looping && AtLoopLimit())
             {
-                handle = new();
                 return Drop(cue, SfxDropReason.LoopLimit);
             }
 
             ReadStates();
             if (!SfxVoiceArbiter.TryChoose(_states, cue.Priority, _roundRobin, out int index, out bool interrupts))
             {
-                handle = new();
                 return Drop(cue, SfxDropReason.NoVoice);
             }
 
@@ -679,16 +681,33 @@ namespace WallstopStudios.DxAudio
             {
                 if (!TryPosition(position.Value, cue.IsHeardCentred, out Vector3 location))
                 {
-                    handle = new();
                     return Drop(cue, SfxDropReason.NotPlayable);
                 }
 
                 position = location;
             }
 
-            if (!_playback.TryResolve(cue, out SfxPlayback play))
+            // A custom draw can call back into the player or replace its library.
+            AudioSource[] pool = _voices;
+            bool resolved;
+            SfxPlayback play;
+            _resolving = true;
+            try
             {
-                handle = new();
+                resolved = _playback.TryResolve(cue, out play);
+            }
+            finally
+            {
+                _resolving = false;
+            }
+
+            if (pool != _voices || pool[index] == null)
+            {
+                return Drop(cue, SfxDropReason.NoVoice);
+            }
+
+            if (!resolved)
+            {
                 return Drop(cue, SfxDropReason.NotPlayable);
             }
 
