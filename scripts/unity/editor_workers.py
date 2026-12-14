@@ -35,7 +35,7 @@ class EditorWorkers:
             raise OSError("Could not observe the Unity editor.")
         self.editor = ctypes.c_void_p(editor)
         self.workers: dict[int, ctypes.c_void_p] = {}
-        self.missing: set[int] = set()
+        self.first_seen: dict[int, int] = {}
 
     def sample(self) -> None:
         snapshot = self.kernel.CreateToolhelp32Snapshot(2, 0)  # TH32CS_SNAPPROCESS
@@ -43,6 +43,8 @@ class EditorWorkers:
             raise OSError("Could not enumerate Unity import workers.")
         handle = ctypes.c_void_p(snapshot)
         try:
+            now = wintypes.FILETIME()
+            self.kernel.GetSystemTimePreciseAsFileTime(ctypes.byref(now))
             row = ProcessEntry()
             row.size = ctypes.sizeof(row)
             found = self.kernel.Process32FirstW(handle, ctypes.byref(row))
@@ -54,13 +56,13 @@ class EditorWorkers:
                     and row.image.lower() == "unity.exe"
                     and row.pid not in self.workers
                 ):
-                    # Retry on the next sample. A worker can exit before it writes its first log.
+                    # A retry may open a later process with the same PID. Keep the first sighting.
+                    self.first_seen.setdefault(
+                        row.pid, (now.dwHighDateTime << 32) | now.dwLowDateTime
+                    )
                     child = self.kernel.OpenProcess(0x1000, False, row.pid)
                     if child:
                         self.workers[row.pid] = ctypes.c_void_p(child)
-                        self.missing.discard(row.pid)
-                    else:
-                        self.missing.add(row.pid)
                 found = self.kernel.Process32NextW(handle, ctypes.byref(row))
         finally:
             self.kernel.CloseHandle(handle)
@@ -76,12 +78,15 @@ class EditorWorkers:
         ) | end.dwLowDateTime
 
     def results(self) -> list[int]:
-        if self.missing:
-            raise OSError(f"Could not observe Unity worker exits for {sorted(self.missing)}.")
+        missing = self.first_seen.keys() - self.workers.keys()
+        if missing:
+            raise OSError(f"Could not observe Unity worker exits for {sorted(missing)}.")
         started, exited = self._lifetime(self.editor)
         codes: list[int] = []
-        for worker in self.workers.values():
+        for pid, worker in self.workers.items():
             born, ended = self._lifetime(worker)
+            if self.first_seen[pid] < born:
+                raise OSError(f"Unity worker PID {pid} was reused before observation.")
             if born < started:
                 continue  # An earlier process had the editor's PID.
             code = wintypes.DWORD()
