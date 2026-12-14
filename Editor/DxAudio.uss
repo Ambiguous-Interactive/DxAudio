@@ -42,6 +42,7 @@
     --dxa-editor-light-canvas: #c8c8c8;
     --dxa-editor-light-surface: #e5e5e5;
     --dxa-editor-light-text: #222222;
+    --dxa-editor-light-muted: #37414c;
     --dxa-editor-light-wire: #686868;
     --dxa-editor-light-grid: #aaaaaa;
     --dxa-editor-light-selection: #b9dfd7;
@@ -76,7 +77,7 @@
     --dxa-theme-canvas: #c8c8c8;
     --dxa-theme-surface: #e5e5e5;
     --dxa-theme-raised: #e5e5e5;
-    --dxa-theme-secondary: #4a5462;
+    --dxa-theme-secondary: #37414c;
     --dxa-theme-warning: #824500;
     --dxa-theme-info: #4a5462;
     --dxa-theme-highlight: #0d3b33;

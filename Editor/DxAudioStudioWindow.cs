@@ -550,13 +550,10 @@ namespace WallstopStudios.DxAudio.Editor
                 }
                 int before = _rows.Count;
                 string kind = library is MusicLibrary ? "track" : "cue";
-                if (members.Count != 1)
-                {
-                    kind += "s";
-                }
+                string suffix = members.Count == 1 ? string.Empty : "s";
                 Foldout group = new()
                 {
-                    text = $"{library.name}  ·  {members.Count} {kind}",
+                    text = $"{library.name}  ·  {members.Count} {kind}{suffix}",
                     value = true,
                     tooltip = library.GetType().Name,
                 };
