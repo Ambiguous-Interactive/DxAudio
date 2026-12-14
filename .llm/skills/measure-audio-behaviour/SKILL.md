@@ -104,9 +104,9 @@ float VoiceGainDb(AudioSource voice) {
 }
 ```
 
-- The voice term is `AudioSource.volume`. `SfxPlayer` writes the cue's volume once at play time and never rewrites it.
-  `MusicPlayer.Tick` rewrites it every frame as `trim * fade * duck`, so a music voice carries all three and an SFX voice
-  carries the cue volume only. `mute` reports silence as `-inf`, never as a gain.
+- Read `AudioSource.volume` on the live voice. For SFX it includes the resolved cue and take level, loop gain,
+  player volume and Editor audition. Music combines track trim, fade, duck, player volume and Editor audition.
+  Check `mute` separately. A muted voice reports silence as `-inf`.
 - The group term adds the selected (`TargetSnapshot`) snapshot's fader dB for the source's group and every ancestor. That
   is a stored value: it is not the Start Snapshot the mixer begins with when those differ, and it does not show a
   transition's intermediate state. Read the snapshot, not `AudioMixerGroupController.GetValueForVolume`, which read

@@ -59,23 +59,73 @@ playing a cue held by reference to move its shuffle and DSP setup out of the fir
 
 ## Loops
 
-A looping cue stands for a state. Whoever starts it stops it:
+Set **Loop** on the cue. Use `TryPlayLooping` to start it and keep the returned handle until you call
+`StopLoop`. A loop counts toward the library's **Looping Voice Limit** even at zero gain. A request beyond
+the limit returns `false` and reports `LoopLimit`.
 
-<!-- snippet: unity statements SfxPlayer _sfx, SfxCue _hum, SfxLoopHandle _humHandle -->
+### Follow a moving object
+
+Save this as `MotorHum.cs` and add it to the moving object. Assign **Player** and **Hum**. Give the cue a
+**Spatial blend** above zero. Move the object and change **Throttle** from 0 to 1 while it plays.
+Disable the component to stop the loop.
+
+<!-- snippet: unity file -->
 
 ```csharp
-if (_sfx.TryPlayLooping(_hum, out SfxLoopHandle hum))
-{
-    _humHandle = hum;
-}
+using UnityEngine;
+using WallstopStudios.DxAudio;
 
-_sfx.StopLoop(_humHandle); // a stale handle stops nothing
+public sealed class MotorHum : MonoBehaviour
+{
+    public SfxPlayer player;
+    public SfxCue hum;
+    [Range(0f, 1f)] public float throttle = 1f;
+
+    private SfxPlayer _owner;
+    private SfxLoopHandle _loop;
+
+    private void OnEnable()
+    {
+        _owner = player;
+        if (_owner != null && _owner.TryPlayLooping(hum, transform.position, out _loop))
+        {
+            _owner.TrySetLoopGain(_loop, throttle);
+        }
+    }
+
+    private void LateUpdate()
+    {
+        if (_owner != null && _owner.TrySetLoopGain(_loop, throttle))
+        {
+            _owner.TrySetLoopPosition(_loop, transform.position);
+        }
+    }
+
+    private void OnDisable()
+    {
+        if (_owner != null)
+        {
+            _owner.StopLoop(_loop);
+        }
+    }
+}
 ```
 
-The handle carries a lease number. A handle from a stopped loop, or from a voice that another cue reused, matches
-nothing, so stopping it does nothing. `StopAll` ends every voice, loops included, and clears rate limits.
+`TrySetLoopGain` scales the original level, including the chosen take's trim and variation. Zero keeps the
+playhead moving. One restores that level. The player still applies volume and mute. Finite values clamp
+to the 0 to 1 range. Updates during a pause take effect when playback resumes.
 
-The library's **Looping Voice Limit** caps how many loops run at once. A loop beyond the cap is dropped as `LoopLimit`.
+`TrySetLoopPosition` takes world coordinates. It uses the blend, distances and centering chosen when the
+loop started. You can place a spatial cue that started without a position. A 2D cue stays flat and the
+call returns `false`. Both methods reject NaN or infinity and leave the sound unchanged.
+
+`IsLoopHeld` checks ownership through silence and pauses. When the source or clip disappears, the player
+releases the hold. A stopped loop's handle cannot update or stop its replacement. `StopAll` ends every
+voice and clears rate limits.
+
+Keep the complete handle the player returns. The public `voice` and `lease` fields still determine
+equality. Rebuilding a handle from those two numbers loses protection against a reused lease after the
+32-bit counter wraps. The handle grew from 8 to 12 bytes. Rebuild any native layouts that embed one.
 
 ## How a voice is chosen
 

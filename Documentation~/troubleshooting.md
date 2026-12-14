@@ -30,8 +30,15 @@ make no sound. Subscribe to `CueDropped` to read the reason for a refusal.
 | `Throttled`       | The cue played inside its **Minimum Interval Seconds**               | Lower the interval. A burst inside the limit is expected.  |
 | `NoVoice`         | Every voice plays a cue of equal or higher priority, or holds a loop | Raise **Voice Count**, or give this cue a higher priority. |
 | `LoopLimit`       | The library's looping voice limit is reached                         | End another loop, or raise **Looping Voice Limit**.        |
-| `NotPlayable`     | Unknown key, no clip, or the clip was released before the play       | Check the key and the take. Load the clip before playing.  |
+| `NotPlayable`     | Missing key, no playable take or invalid 3D coordinates              | Check the key, clip or recipe, and world position.         |
 | `WrongPlayMethod` | A looping cue sent to `Play`, or a one-shot sent to `TryPlayLooping` | Use `TryPlayLooping` for a cue with **Loop** set.          |
+
+## A loop stays in one place or goes silent
+
+Use the player and handle from the successful start. Check `IsLoopHeld` after a pool rebuild or clip release.
+A 2D cue rejects `TrySetLoopPosition`. Set **Spatial blend** above zero before starting the loop.
+For a quiet loop, set its gain to one and check the take level, player volume, mute, audition and mixer route.
+See [Follow a moving object](cues.md#follow-a-moving-object).
 
 ## A loop does not stop
 
