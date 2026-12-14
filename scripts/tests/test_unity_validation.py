@@ -508,6 +508,7 @@ class PlayerBuildTests(unittest.TestCase):
                 ("The counter sees one allocation in a one-call window", False, ""),
                 ("The counter sees allocations in a many-call window", False, ""),
             ],
+            "MusicDuckStackTests": [("ReleasingAndClearingWarmedDucksDoesNotAllocate", False, "")],
             "DspWarmCacheTests": [("WarmCase", False, "")],
             "DspClockPatternLoopTests": [("ClockCase", False, "")],
             "DspLiveVoiceCoreTests": [("LiveCase", False, "")],
@@ -564,7 +565,7 @@ class PlayerBuildTests(unittest.TestCase):
             passed = validation.check_allocation_result(
                 validation.parse_nunit_result_from_text(self._il2cpp_result_xml(all_exact))
             )
-        assert passed == 8
+        assert passed == 9
         assert all_exact.strip() in output.getvalue()
 
         with_noise = (

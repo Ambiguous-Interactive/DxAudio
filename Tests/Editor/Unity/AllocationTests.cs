@@ -97,6 +97,65 @@ namespace WallstopStudios.DxAudio.Tests.Editor
         }
 
         [Test]
+        public void SweepingDestroyedDuckHoldersReusesStorageAndKeepsLiveHolds()
+        {
+            using MadeObjects made = new();
+            MusicDuck speech = made.Track(MusicDuck.Create(MusicDuckHolders.Many, 0.5f));
+            MusicDuck pause = made.Track(MusicDuck.Create(MusicDuckHolders.Many, 0.25f));
+            MusicDuck echo = made.Track(MusicDuck.Create(MusicDuckHolders.Many, 0.1f));
+            GameObject live = made.Track(new GameObject("listener"));
+
+            void Exercise(bool measure)
+            {
+                MusicDuckStack stack = new();
+                MusicDuckLease kept = stack.Take(speech, speech.Attenuation, live);
+                GameObject speaker = made.Track(new GameObject("speaker"));
+                _ = stack.Take(speech, speech.Attenuation, speaker);
+                MusicDuckLease previous = stack.Take(pause, pause.Attenuation, speaker);
+                _ = stack.Take(echo, echo.Attenuation, speaker);
+                made.DestroyNow(speaker);
+                int reclaimed = 0;
+                bool changed = false;
+                MusicAttenuation afterSweep = new();
+                MusicDuckLease replacement = new();
+                MusicDuckLease other = new();
+                void SweepAndRetake()
+                {
+                    changed = stack.SweepAbandoned(out reclaimed);
+                    afterSweep = stack.Current;
+                    replacement = stack.Take(pause, pause.Attenuation, live);
+                    other = stack.Take(echo, echo.Attenuation, live);
+                }
+
+                if (measure)
+                {
+                    AllocationCounter.AssertNoAllocations(SweepAndRetake, 1, "Sweep three abandoned holds and retake the two released reasons");
+                }
+                else
+                {
+                    SweepAndRetake();
+                }
+
+                Assert.That(changed, Is.True);
+                Assert.That(reclaimed, Is.EqualTo(3));
+                Assert.That(afterSweep, Is.EqualTo(speech.Attenuation));
+                Assert.That(stack.ActiveCount, Is.EqualTo(3));
+                Assert.That(stack.HolderCount(speech), Is.EqualTo(1));
+                Assert.That(stack.IsHeld(kept), Is.True);
+                Assert.That(stack.Release(previous), Is.False);
+                Assert.That(stack.IsHeld(replacement), Is.True);
+                Assert.That(stack.IsHeld(other), Is.True);
+                Assert.That(stack.Release(other), Is.True);
+                Assert.That(stack.Release(replacement), Is.True);
+                Assert.That(stack.Current, Is.EqualTo(speech.Attenuation));
+            }
+
+            // Warm the code on a separate stack so we measure the first cleanup of these holds.
+            Exercise(measure: false);
+            Exercise(measure: true);
+        }
+
+        [Test]
         public void PlayingByKeyDoesNotAllocate()
         {
             using MadeObjects made = new();
