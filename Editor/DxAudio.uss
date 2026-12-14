@@ -319,6 +319,7 @@
 
 .dxa-bar > .unity-button,
 .dxa-tabs > .unity-button,
+.dxa-reading #studio-next,
 .dxa-studio .dxa-edit-library,
 .dxa-studio-header .unity-button {
     height: 25px;
@@ -342,6 +343,11 @@
     background-color: var(--dxa-theme-canvas);
 }
 
+.dxa-filter .unity-base-text-field__input {
+    background-color: var(--dxa-theme-canvas);
+    color: var(--dxa-theme-text);
+}
+
 #studio-hint {
     position: absolute;
     left: 18px;
@@ -355,6 +361,7 @@
 }
 
 .dxa-tabs {
+    flex-shrink: 0;
     padding: 2px;
     background-color: var(--dxa-theme-canvas);
     border-radius: 4px;
@@ -377,6 +384,8 @@
 .dxa-bar > .unity-button:focus,
 .dxa-tabs > .unity-button:hover,
 .dxa-tabs > .unity-button:focus,
+.dxa-reading #studio-next:hover,
+.dxa-reading #studio-next:focus,
 .dxa-studio .dxa-edit-library:focus,
 .dxa-studio .dxa-edit-library:hover,
 .dxa-studio-header .unity-button:hover,
@@ -385,6 +394,7 @@
 .dxa-bar #studio-jump {
     padding-left: 22px;
     min-width: 108px;
+    color: var(--dxa-theme-text);
 }
 
 #studio-jump .dxa-status {
@@ -515,6 +525,7 @@
 }
 
 .dxa-studio #studio-title {
+    flex-shrink: 0;
     font-size: 20px;
     -unity-font-style: bold;
     margin-right: 10px;
@@ -566,9 +577,9 @@
 
 .dxa-studio .dxa-take {
     flex-grow: 1;
-    flex-basis: 152px;
+    flex-basis: 129px;
     max-width: 260px;
-    padding: 6px;
+    padding: 6px 4px;
     margin: 4px;
     height: 96px;
     border-radius: 4px;
@@ -695,15 +706,8 @@
 
 .dxa-reading #studio-next {
     color: var(--dxa-theme-accent);
-    background-color: var(--dxa-theme-surface);
-    background-image: none;
-    border-color: var(--dxa-theme-grid);
     height: 22px;
-    padding: 0 8px;
 }
-
-.dxa-reading #studio-next:hover,
-.dxa-reading #studio-next:focus { border-color: var(--dxa-theme-accent); }
 
 .dxa-audition #studio-play {
     flex-direction: row;

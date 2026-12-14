@@ -405,7 +405,15 @@ namespace WallstopStudios.DxAudio.Validation
                     Record(details?.contentViewport, "viewport");
                     Record(details?.contentContainer, "content");
                     Record(details?.horizontalScroller, "horizontal");
-                    Record(view.Q<ToolbarSearchField>(), "search");
+                    ToolbarSearchField search = view.Q<ToolbarSearchField>();
+                    Record(search, "search");
+                    foreach (Button button in search.parent.Query<Button>().ToList())
+                    {
+                        if (!string.IsNullOrEmpty(button.text) && button.name != "studio-jump")
+                        {
+                            Record(button, $"toolbar-{button.text}");
+                        }
+                    }
                     Record(view.Q(className: "dxa-tabs"), "tabs");
                     Record(view.Q(className: "dxa-settings"), "settings");
                     for (int index = 0; index < variants.Length; ++index)
