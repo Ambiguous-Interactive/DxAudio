@@ -20,7 +20,7 @@ namespace WallstopStudios.DxAudio.Editor
         private static void Open()
         {
             DxAudioStudioWindow window = GetWindow<DxAudioStudioWindow>();
-            window.titleContent = new GUIContent("DxAudio Studio");
+            window.titleContent = new GUIContent("DxAudio Studio", EditorGUIUtility.ObjectContent(null, typeof(SfxPlayer)).image);
             window.minSize = new Vector2(680f, 400f);
             window.Show();
         }
@@ -70,11 +70,16 @@ namespace WallstopStudios.DxAudio.Editor
         private IReadOnlyList<Object> _assets = Array.Empty<Object>();
         private readonly Dictionary<Object, List<Finding>> _findings = new();
         private readonly ToolbarSearchField _search = new() { tooltip = "Filter by key, clip, name or asset label" };
+        private readonly Label _hint = new("Filter by key, clip or label") { name = "studio-hint", pickingMode = PickingMode.Ignore };
+        private readonly Button _jump;
+        private readonly VisualElement _mark = new();
         private readonly ScrollView _tree = new();
         private readonly ScrollView _details = new();
         private readonly List<Button> _pages = new();
         private readonly List<Button> _rows = new();
         private bool _showInfo;
+        private bool _searching;
+        private bool _spaceDown;
 
         internal DxAudioStudio(StudioSelection selection)
         {
@@ -82,20 +87,47 @@ namespace WallstopStudios.DxAudio.Editor
             _selection.Page = Mathf.Clamp(_selection.Page, 0, Pages.Length - 1);
             DxAudioEditorTheme.Apply(this);
             AddToClassList("dxa-studio");
-            Toolbar toolbar = new();
-            toolbar.Add(new ToolbarButton(() => DxAudioAuthoringWindow.NewAssetMenu(Created)) { text = "Create" });
+            focusable = true;
+            RegisterCallback<KeyDownEvent>(KeyDown, TrickleDown.TrickleDown);
+            RegisterCallback<KeyUpEvent>(
+                evt =>
+                {
+                    if (evt.keyCode == KeyCode.Space)
+                    {
+                        _spaceDown = false;
+                    }
+                },
+                TrickleDown.TrickleDown
+            );
+            RegisterCallback<FocusOutEvent>(_ => _spaceDown = false);
+            VisualElement toolbar = DxAudioInspectorUi.Row();
+            toolbar.AddToClassList("dxa-bar");
+            toolbar.Add(new Button(() => DxAudioAuthoringWindow.NewAssetMenu(Created)) { text = "Create...", tooltip = "Create an audio asset" });
             _search.SetValueWithoutNotify(_selection.Filter);
             _search.RegisterValueChangedCallback(change => Search(change.newValue));
+            _search.Add(_hint);
+            _search.RegisterCallback<FocusInEvent>(_ => UpdateHint(true));
+            _search.RegisterCallback<FocusOutEvent>(_ => UpdateHint(false));
+            _search.AddToClassList("dxa-filter");
             toolbar.Add(_search);
+            VisualElement tabs = DxAudioInspectorUi.Row();
+            tabs.AddToClassList("dxa-tabs");
+            toolbar.Add(tabs);
             for (int index = 0; index < Pages.Length; ++index)
             {
                 int page = index;
-                ToolbarButton button = new(() => SetPage(page)) { text = Pages[index] };
+                Button button = new(() => SetPage(page)) { text = Pages[index] };
                 _pages.Add(button);
-                toolbar.Add(button);
+                tabs.Add(button);
             }
-            toolbar.Add(new ToolbarSpacer());
-            toolbar.Add(new ToolbarButton(Refresh) { text = "Refresh" });
+            VisualElement space = new();
+            space.style.flexGrow = 1;
+            toolbar.Add(space);
+            toolbar.Add(new Button(Refresh) { text = "Refresh", tooltip = "Scan the project for changes" });
+            _jump = new Button(ShowProblems) { name = "studio-jump", tooltip = "Jump to problems in the current library or asset" };
+            _mark.AddToClassList("dxa-status");
+            _jump.Add(_mark);
+            toolbar.Add(_jump);
             Add(toolbar);
 
             VisualElement body = new();
@@ -104,6 +136,7 @@ namespace WallstopStudios.DxAudio.Editor
             _tree.AddToClassList("dxa-studio-tree");
             body.Add(_tree);
             _details.AddToClassList("dxa-studio-details");
+            _details.contentContainer.AddToClassList("dxa-studio-content");
             body.Add(_details);
         }
 
@@ -209,7 +242,7 @@ namespace WallstopStudios.DxAudio.Editor
                 found = found || selected;
             }
 
-            _details.Clear();
+            ClearDetails();
             if (target == null)
             {
                 return;
@@ -224,7 +257,6 @@ namespace WallstopStudios.DxAudio.Editor
             header.Add(location);
             header.Add(new Button(() => EditorGUIUtility.PingObject(target)) { text = "Ping" });
             header.Add(new Button(() => DxAudioAuthoringWindow.Open(target)) { text = "Open in Authoring" });
-            _details.Add(header);
             if (target is SfxCue cue)
             {
                 VisualElement workspace = new();
@@ -232,6 +264,7 @@ namespace WallstopStudios.DxAudio.Editor
                 _details.Add(workspace);
                 VisualElement work = new();
                 work.AddToClassList("dxa-work");
+                work.Add(header);
                 StudioTakes takes = new(cue);
                 work.Add(takes);
                 work.Add(new StudioVariation(cue));
@@ -249,8 +282,10 @@ namespace WallstopStudios.DxAudio.Editor
                 sidebar.Add(new StudioAudition(cue, library as SfxLibrary, takes));
                 AddProblems(sidebar, target);
                 workspace.Add(sidebar);
+                return;
             }
-            else if (DxAudioAssetDetails.Supports(target))
+            _details.Add(header);
+            if (DxAudioAssetDetails.Supports(target))
             {
                 _details.Add(DxAudioAssetDetails.Build(target, DxAudioAuthoringWindow.Open));
             }
@@ -263,10 +298,22 @@ namespace WallstopStudios.DxAudio.Editor
                 DxAudioInspectorUi.AddChainRows(_details, chain);
             }
 
-            if (target is not SfxCue)
+            AddProblems(_details, target);
+        }
+
+        internal bool TryTogglePreview(VisualElement target)
+        {
+            if (target == null || (target != this && !target.ClassListContains("dxa-selected") && !target.ClassListContains("dxa-chosen")))
             {
-                AddProblems(_details, target);
+                return false;
             }
+            StudioAudition audition = _details.Q<StudioAudition>();
+            if (audition == null || !audition.Q<Button>("studio-play").enabledSelf)
+            {
+                return false;
+            }
+            audition.Toggle();
+            return true;
         }
 
         internal void RefreshProblems()
@@ -303,9 +350,48 @@ namespace WallstopStudios.DxAudio.Editor
             DrawProblems(panel);
         }
 
+        private void KeyDown(KeyDownEvent evt)
+        {
+            if (evt.keyCode != KeyCode.Space || evt.altKey || evt.ctrlKey || evt.shiftKey || evt.commandKey)
+            {
+                return;
+            }
+
+            if (_spaceDown || TryTogglePreview(evt.target as VisualElement))
+            {
+                _spaceDown = true;
+                evt.StopImmediatePropagation();
+            }
+        }
+
+        private void ShowProblems()
+        {
+            VisualElement panel = _details.Q("studio-problems");
+            if (panel != null)
+            {
+                panel.Focus();
+                _details.ScrollTo(panel.Q("studio-problem-count"));
+            }
+        }
+
+        private void UpdateHint(bool searching)
+        {
+            _searching = searching;
+            _hint.style.display = string.IsNullOrEmpty(_selection.Filter) && !searching ? DisplayStyle.Flex : DisplayStyle.None;
+        }
+
+        private void ClearDetails()
+        {
+            _details.Clear();
+            _details.scrollOffset = Vector2.zero;
+            _jump.SetEnabled(false);
+            _jump.text = "Problems";
+            _mark.style.display = DisplayStyle.None;
+        }
+
         private void AddProblems(VisualElement host, Object target)
         {
-            VisualElement problems = new() { name = "studio-problems" };
+            VisualElement problems = new() { name = "studio-problems", focusable = true };
             host.Add(problems);
             DrawProblems(problems);
             problems.TrackSerializedObjectValue(new SerializedObject(target), _ => RefreshProblems());
@@ -322,6 +408,7 @@ namespace WallstopStudios.DxAudio.Editor
             }
             int problems = 0;
             int info = 0;
+            bool error = false;
             List<Finding> shown = new();
             DxAudioProblemSettings settings = DxAudioProblemSettings.instance;
             foreach (Finding finding in Findings(library != null ? library : target))
@@ -338,6 +425,7 @@ namespace WallstopStudios.DxAudio.Editor
                     }
                     else
                     {
+                        error = error || settings.SeverityFor(finding.Rule) == Severity.Error;
                         ++problems;
                     }
                 }
@@ -347,6 +435,11 @@ namespace WallstopStudios.DxAudio.Editor
             Label count = DxAudioInspectorUi.AddText(heading, problems == 1 ? "1 problem" : $"{problems} problems");
             count.name = "studio-problem-count";
             count.AddToClassList("dxa-heading");
+            _jump.SetEnabled(true);
+            _jump.text = count.text;
+            _mark.style.display = problems == 0 ? DisplayStyle.None : DisplayStyle.Flex;
+            _mark.EnableInClassList("dxa-critical", error);
+            _mark.EnableInClassList("dxa-warning", !error);
             if (0 < info)
             {
                 heading.Add(
@@ -418,6 +511,7 @@ namespace WallstopStudios.DxAudio.Editor
 
         private void Filter()
         {
+            UpdateHint(_searching);
             for (int index = 0; index < _pages.Count; ++index)
             {
                 _pages[index].EnableInClassList("dxa-active", index == _selection.Page);
@@ -442,7 +536,17 @@ namespace WallstopStudios.DxAudio.Editor
                     showLibrary = true;
                 }
                 int before = _rows.Count;
-                Foldout group = new() { text = $"{library.name}  ·  {members.Count}", value = true };
+                string kind = library is MusicLibrary ? "track" : "cue";
+                if (members.Count != 1)
+                {
+                    kind += "s";
+                }
+                Foldout group = new()
+                {
+                    text = $"{library.name}  ·  {members.Count} {kind}",
+                    value = true,
+                    tooltip = library.GetType().Name,
+                };
                 foreach (DxAudioAssetDetails.Member member in members)
                 {
                     assigned.Add(member.Asset);
@@ -453,7 +557,9 @@ namespace WallstopStudios.DxAudio.Editor
                 }
                 if (match || before < _rows.Count)
                 {
-                    group.Add(new Button(() => Select(null, library)) { text = "Edit library" });
+                    Button edit = new(() => Select(null, library)) { text = "Edit library" };
+                    edit.AddToClassList("dxa-edit-library");
+                    group.Add(edit);
                     _tree.Add(group);
                 }
             }
@@ -500,7 +606,7 @@ namespace WallstopStudios.DxAudio.Editor
             }
             else
             {
-                _details.Clear();
+                ClearDetails();
                 // A filter can hide the saved selection. Wait for a click before changing the edit target.
                 string message =
                     query.Length == 0 ? "Create an asset or edit a library to get started."
@@ -551,11 +657,14 @@ namespace WallstopStudios.DxAudio.Editor
             row.Add(dot);
             Label title = new(Title(asset));
             title.AddToClassList("dxa-studio-meta");
+            title.tooltip = title.text;
             row.Add(title);
             if (asset is SfxCue cue)
             {
                 int count = cue.Variants.Count;
-                row.Add(new Label(count == 1 ? "1 take" : $"{count} takes"));
+                Label takes = new(count == 1 ? "1 take" : $"{count} takes");
+                takes.AddToClassList("dxa-count");
+                row.Add(takes);
             }
         }
 

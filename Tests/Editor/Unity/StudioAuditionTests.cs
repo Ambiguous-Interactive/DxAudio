@@ -9,6 +9,26 @@ namespace WallstopStudios.DxAudio.Tests.Editor
     public sealed class StudioAuditionTests
     {
         [Test]
+        public void TheScaleIsLinearInDecibelsAndOnlyFullScaleTriggersTheClipColor()
+        {
+            using MadeObjects made = new();
+            SfxCue cue = made.Track(SfxCue.Create(null));
+            StudioAudition audition = new(cue, null, new StudioTakes(cue));
+            VisualElement fill = audition.Q(className: "dxa-level");
+            audition.ShowLevel(AudioMath.DecibelsToLinear(-24f));
+            Assert.That(fill.style.width.value.value, Is.EqualTo(50f).Within(0.01f));
+            Assert.That(audition.Q<Label>("studio-db").text, Is.EqualTo("-24 dBFS"));
+            audition.ShowLevel(1f);
+            Assert.That(fill.ClassListContains("dxa-clip"), Is.True);
+            audition.ShowLevel(0.999f);
+            Assert.That(fill.ClassListContains("dxa-clip"), Is.False);
+            Assert.That(fill.ClassListContains("dxa-hot"), Is.True);
+            audition.Stop();
+            Assert.That(fill.style.width.value.value, Is.Zero);
+            Assert.That(fill.ClassListContains("dxa-hot"), Is.False);
+        }
+
+        [Test]
         public void NextSkipsHolesAndWrapsWithoutAnImmediateRepeat()
         {
             using MadeObjects made = new();

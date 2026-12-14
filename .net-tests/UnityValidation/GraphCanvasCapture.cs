@@ -373,6 +373,8 @@ namespace WallstopStudios.DxAudio.Validation
                 VisualElement browser = view.ElementAt(0);
                 Required(browser.GetType(), "Select", typeof(Object), typeof(Object)).Invoke(browser, new object[] { library, steps });
                 bool hasAudition = Type.GetType("WallstopStudios.DxAudio.Editor.StudioAudition, WallstopStudios.DxAudio.Editor", false) != null;
+                using StreamWriter layout = File.CreateText(Path.Combine(output, "studio-bounds.csv"));
+                layout.WriteLine("image,control,left,top,right,bottom");
 
                 void Capture(string name, int width, int height)
                 {
@@ -390,12 +392,40 @@ namespace WallstopStudios.DxAudio.Validation
                     {
                         throw new InvalidOperationException($"Studio did not show the footstep and its controls at {width} x {height}.");
                     }
+                    void Record(VisualElement item, string key)
+                    {
+                        if (item != null)
+                        {
+                            Rect bounds = item.worldBound;
+                            layout.WriteLine(FormattableString.Invariant($"{name},{key},{bounds.xMin},{bounds.yMin},{bounds.xMax},{bounds.yMax}"));
+                        }
+                    }
+
+                    ScrollView details = view.Q<ScrollView>(className: "dxa-studio-details");
+                    Record(details?.contentViewport, "viewport");
+                    Record(details?.contentContainer, "content");
+                    Record(details?.horizontalScroller, "horizontal");
+                    Record(view.Q<ToolbarSearchField>(), "search");
+                    Record(view.Q(className: "dxa-tabs"), "tabs");
+                    Record(view.Q(className: "dxa-settings"), "settings");
+                    for (int index = 0; index < variants.Length; ++index)
+                    {
+                        Record(view.Q($"take-{index}"), $"take-{index}");
+                    }
+                    foreach (string key in new[] { "studio-title", "studio-jump", "studio-play", "studio-next", "studio-problem-count", "studio-problems" })
+                    {
+                        Record(view.Q(key), key);
+                    }
                     WritePng(target, Path.Combine(output, name), frame, repaint, render, redraw, width, height);
                 }
 
                 Capture("cue-authoring.png", Width, Height);
                 Capture("studio.png", 1440, 940);
+                Capture("laptop.png", 1280, 720);
                 Capture("narrow.png", 760, 620);
+                Capture("minimum.png", 680, 400);
+                browser.ToggleInClassList("dxaudio--light");
+                Capture("studio-alternate.png", 1440, 940);
             }
             finally
             {

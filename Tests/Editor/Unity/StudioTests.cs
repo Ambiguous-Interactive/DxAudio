@@ -10,6 +10,55 @@ namespace WallstopStudios.DxAudio.Tests.Editor
     public sealed class StudioTests
     {
         [Test]
+        public void SpacePreviewsTheSelectionWithoutStealingInputFromOtherControls()
+        {
+            using MadeObjects made = new();
+            AudioClip clip = made.Track(AudioClip.Create("Plank", 8000, 1, 8000, false));
+            SfxCue cue = made.Track(SfxCue.Create(new[] { new SfxVariant(clip), new SfxVariant(clip) }, "Step"));
+            DxAudioStudio studio = new(new StudioSelection());
+            studio.Load(new Object[] { cue });
+            StudioAudition audition = studio.Q<StudioAudition>();
+            try
+            {
+                Assert.That(studio.TryTogglePreview(studio.Q<ToolbarSearchField>()), Is.False);
+                Assert.That(studio.TryTogglePreview(studio.Q<Button>("studio-next")), Is.False);
+                Assert.That(studio.TryTogglePreview(studio.Q<Button>("take-1")), Is.False);
+                Assert.That(audition.Source == null, Is.True);
+                Assert.That(studio.TryTogglePreview(studio.Q<Button>("take-0")), Is.True);
+                Assert.That(audition.Source != null, Is.True);
+                Assert.That(audition.Source.clip == clip, Is.True);
+                Assert.That(studio.TryTogglePreview(studio.Q<Button>(className: "dxa-selected")), Is.True);
+                Assert.That(audition.Source == null, Is.True);
+                studio.Search("nothing");
+                Assert.That(studio.TryTogglePreview(studio), Is.False);
+            }
+            finally
+            {
+                audition.Stop();
+            }
+        }
+
+        [Test]
+        public void FilteringAnAssetOutClearsTheToolbarCountAndRestoresTheSearchHint()
+        {
+            using MadeObjects made = new();
+            SfxCue cue = made.Track(SfxCue.Create(null, "Door"));
+            DxAudioStudio studio = new(new StudioSelection());
+            studio.Load(new Object[] { cue });
+            Button badge = studio.Q<Button>("studio-jump");
+            Label hint = studio.Q<Label>("studio-hint");
+            Assert.That(badge.enabledSelf, Is.True);
+            Assert.That(badge.text, Is.EqualTo(studio.Q<Label>("studio-problem-count").text));
+            Assert.That(hint.style.display.value, Is.EqualTo(DisplayStyle.Flex));
+            studio.Search("missing");
+            Assert.That(badge.enabledSelf, Is.False);
+            Assert.That(hint.style.display.value, Is.EqualTo(DisplayStyle.None));
+            studio.Search(string.Empty);
+            Assert.That(badge.enabledSelf, Is.True);
+            Assert.That(hint.style.display.value, Is.EqualTo(DisplayStyle.Flex));
+        }
+
+        [Test]
         public void AClipDroppedAfterASyntheticTakeDoesNotInheritItsRecipe()
         {
             using MadeObjects made = new();
