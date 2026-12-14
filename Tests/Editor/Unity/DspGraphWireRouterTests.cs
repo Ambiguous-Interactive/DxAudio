@@ -286,6 +286,24 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             Assert.That(path, Is.EqualTo(new[] { start, end }));
         }
 
+        [TestCase(0.12f)]
+        [TestCase(0.25f)]
+        [TestCase(1f)]
+        public void HighlightingTheWireClearsTheEdgeOfTheCard(float zoom)
+        {
+            Rect card = new(0f, 0f, 170f * zoom, 68f * zoom);
+            DspGraphWireRouter router = new(1, 1);
+            List<Vector2> path = new(router.PathCapacity);
+            router.Layout(new[] { card }, zoom);
+            float radius = router.SelectedWidth * 0.5f;
+            Vector2 start = new(-40f * zoom, -0.8f * radius);
+            Vector2 end = new(card.xMax + 40f * zoom, start.y);
+            router.Route(start, end, path);
+
+            Rect padded = Rect.MinMaxRect(-radius, -radius, card.xMax + radius, card.yMax + radius);
+            AssertClear(path, start, end, new[] { padded });
+        }
+
         [Test]
         public void APortInsideThePaddingStillRoutesAroundTheNextCard()
         {
@@ -387,6 +405,35 @@ namespace WallstopStudios.DxAudio.Tests.Editor
         }
 
         [Test]
+        public void TheCanvasDragsFromTheVisiblePositionsAndUndoesTheMoveTogether()
+        {
+            using MadeObjects made = new();
+            DspGraphNode[] nodes = { Node("In", 0f), Node("Left", 200f), Node("Right", 200f), Node("Out", 500f) };
+            DspGraphEdge[] edges = { new("In", "Left"), new("In", "Right"), new("Left", "Out"), new("Right", "Out") };
+            DspGraphAsset asset = made.Track(DspGraphAsset.Create(nodes, edges, "In", "Out"));
+            string original = EditorJsonUtility.ToJson(asset);
+            DspGraphEdits edits = new(asset);
+            DspGraphCanvas canvas = new(asset, edits, new DspAuditionPanel(null, null), _ => { }, null, error => Assert.Fail(error), null);
+            edits.Changed += canvas.Refresh;
+            VisualElement cards = canvas.Q<VisualElement>(className: "dxaudio-graph-card").parent;
+            float left = cards[1].style.left.value.value;
+            float right = cards[2].style.left.value.value;
+            Assert.That(left, Is.LessThan(right));
+
+            canvas.SelectNode(1);
+            canvas.MoveSelection(Vector2.right);
+            Assert.That(EditorJsonUtility.ToJson(asset), Is.EqualTo(original));
+            canvas.MoveSelection(Vector2.right * 4f);
+            Assert.That(asset.Nodes[1].EditorPosition.x, Is.EqualTo(left + 4f));
+            Assert.That(asset.Nodes[2].EditorPosition.x, Is.EqualTo(right + 4f));
+            Assert.That(cards[1].style.left.value.value, Is.EqualTo(left + 4f));
+            Assert.That(cards[2].style.left.value.value, Is.EqualTo(right + 4f));
+
+            Undo.PerformUndo();
+            Assert.That(EditorJsonUtility.ToJson(asset), Is.EqualTo(original));
+        }
+
+        [Test]
         public void TheCanvasCyclesThroughEveryWireAtBothEndsOfAStar()
         {
             using MadeObjects made = new();
@@ -432,8 +479,13 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             DspGraphWireRouter router = new(cards.Length, 2);
             List<Vector2> path = new(router.PathCapacity);
             Vector2 start = new(-80f, 34f);
+            Vector2[] positions = { new(0f, 0f), new(0f, 0f) };
+            int[] order = new int[2];
+            float[] heights = { 68f, 116f };
             void Move()
             {
+                positions[1] = Vector2.zero;
+                DspGraphCanvas.SpacePositions(positions, heights, order);
                 router.Layout(cards, 1f);
                 router.Route(start, new Vector2(250f, 34f), path);
                 router.Route(start, new Vector2(460f, 280f), path);
@@ -452,12 +504,12 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             DspGraphEdge[] edges = { new("A", "D"), new("B", "C") };
             DspGraphAsset asset = made.Track(DspGraphAsset.Create(nodes, edges, "A", "D"));
             DspGraphCanvas canvas = new(asset, new DspGraphEdits(asset), new DspAuditionPanel(null, null), null, _ => { }, null, null);
-            Vector2 crossing = new(216f, 86f);
+            Vector2 crossing = new(216f, 34f + (68f + DspGraphCanvas.VerticalSpacing) * 0.5f);
 
             Assert.That(canvas.EdgeAtGraphPoint(crossing), Is.EqualTo(1));
             canvas.SelectEdge(0);
             Assert.That(canvas.EdgeAtGraphPoint(crossing), Is.EqualTo(0));
-            Assert.That(canvas.EdgeAtGraphPoint(new Vector2(219f, 82f)), Is.EqualTo(1));
+            Assert.That(canvas.EdgeAtGraphPoint(crossing + new Vector2(3f, -4f)), Is.EqualTo(1));
             Assert.That(canvas.EdgeAtGraphPoint(Vector2.zero), Is.EqualTo(-1));
         }
 

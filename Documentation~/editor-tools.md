@@ -45,8 +45,9 @@ Open **Tools > Wallstop Studios > DxAudio > Authoring** to browse and edit audio
   full path. Click an input or output repeatedly to step through its wires. Use **Find Node** or select a
   validation finding to jump to the affected route.
 - **Graph layout.** The canvas makes room for ports and wires when you open a graph or drag a node.
-  Opening a graph leaves the saved positions intact. **Space Nodes** saves the positions you see and keeps
-  aligned rows together. **Arrange Nodes** places nodes in signal order. Both commands support Undo.
+  Opening a graph leaves the saved positions intact. Dragging saves the move and the spacing adjustments in one
+  Undo step. Choose **Space Nodes** to save the spacing you see without dragging. **Arrange Nodes** places
+  nodes in signal order. Both commands support Undo.
 - **DSP chains.** Reorder effects in signal order. Open **Chain Effects** on a graph node to tune its chain during audition. Effect edits apply to every chain that uses that effect.
 - **DSP audition.** Choose a clip or use the test tone. Press **Play**, then toggle **Dry** to compare at the same monitor
   level. Valid routing and effect edits take effect during playback. An invalid draft keeps the last playable version

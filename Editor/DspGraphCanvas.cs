@@ -708,6 +708,19 @@ namespace WallstopStudios.DxAudio.Editor
             ApplyLayout(_positions);
         }
 
+        internal void MoveSelection(Vector2 delta)
+        {
+            PreviewMove(delta);
+            for (int index = 0, count = _positions.Length; index < count; ++index)
+            {
+                if (!_dragPositions[index].Equals(_positions[index]))
+                {
+                    ApplyLayout(_dragPositions, drag: true);
+                    return;
+                }
+            }
+        }
+
         internal void AddNode()
         {
             ShowPicker(contentRect.center, -1, -1);
@@ -738,13 +751,20 @@ namespace WallstopStudios.DxAudio.Editor
             });
         }
 
-        private void ApplyLayout(Vector2[] positions)
+        private void ApplyLayout(Vector2[] positions, bool drag = false)
         {
             Dictionary<int, Vector2> changes = new();
             for (int index = 0; index < positions.Length; ++index)
             {
                 DspGraphNode node = _asset.Nodes[index];
-                if (node != null && (!node.HasEditorPosition || !node.EditorPosition.Equals(positions[index])))
+                if (node == null)
+                {
+                    continue;
+                }
+
+                // Leave automatic nodes automatic unless the move displaced them.
+                bool changed = drag ? !_requested[index].Equals(positions[index]) : !node.HasEditorPosition || !node.EditorPosition.Equals(positions[index]);
+                if (changed)
                 {
                     changes.Add(index, positions[index]);
                 }
@@ -754,7 +774,7 @@ namespace WallstopStudios.DxAudio.Editor
             {
                 _report(error);
             }
-            else
+            else if (!drag)
             {
                 SelectNode(-1);
                 FrameSelection();
@@ -945,20 +965,25 @@ namespace WallstopStudios.DxAudio.Editor
             evt.StopPropagation();
         }
 
+        private void PreviewMove(Vector2 delta)
+        {
+            // Every node starts where the user sees it, even if several were saved on the same spot.
+            Array.Copy(_positions, _dragPositions, _positions.Length);
+            if (9f < delta.sqrMagnitude)
+            {
+                foreach (int index in _selection)
+                {
+                    _dragPositions[index] += delta / _zoom;
+                }
+                SpacePositions(_dragPositions, _nodeHeights, _order);
+            }
+        }
+
         private void UpdateCards()
         {
             if (_draggingNodes)
             {
-                Array.Copy(_requested, _dragPositions, _requested.Length);
-                Vector2 delta = _pointer - _down;
-                if (9f < delta.sqrMagnitude)
-                {
-                    foreach (int index in _selection)
-                    {
-                        _dragPositions[index] = _positions[index] + delta / _zoom;
-                    }
-                }
-                SpacePositions(_dragPositions, _nodeHeights, _order);
+                PreviewMove(_pointer - _down);
             }
 
             bool layoutChanged = false;
@@ -1241,21 +1266,9 @@ namespace WallstopStudios.DxAudio.Editor
                     showPicker = true;
                 }
             }
-            else if (_draggingNodes && 9f < delta.sqrMagnitude)
+            else if (_draggingNodes)
             {
-                Dictionary<int, Vector2> changes = new();
-                foreach (int index in _selection)
-                {
-                    if (_asset.Nodes[index] != null)
-                    {
-                        changes.Add(index, _positions[index] + delta / _zoom);
-                    }
-                }
-
-                if (0 < changes.Count && !_edits.TryMove(changes, out string error))
-                {
-                    _report(error);
-                }
+                MoveSelection(delta);
             }
             else if (_boxing && 9f < delta.sqrMagnitude)
             {
