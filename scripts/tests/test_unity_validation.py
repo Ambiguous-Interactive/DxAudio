@@ -20,7 +20,7 @@ import unittest
 import zlib
 from pathlib import Path
 from typing import TYPE_CHECKING
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Sequence
@@ -31,6 +31,7 @@ sys.path.insert(0, str(REPO_ROOT / "scripts" / "unity"))
 sys.dont_write_bytecode = True
 
 import doc_examples  # noqa: E402 - the repository module is imported after its path is added.
+import editor_workers  # noqa: E402 - the repository module is imported after its path is added.
 import unity_validation as validation  # noqa: E402 - the repository module is imported after its path is added.
 
 
@@ -858,6 +859,38 @@ class WatchdogTests(unittest.TestCase):
 
 
 class MainTests(unittest.TestCase):
+    def test_worker_born_during_snapshot_needs_immediate_access_and_confirmation(self) -> None:
+        row = editor_workers.ProcessEntry(parent=1, pid=2, image="Unity.exe")
+        for access, again, born, accepted in (
+            (True, True, 101, True),
+            (True, False, 101, False),
+            (True, True, 103, False),
+            (False, True, 101, False),
+            (False, True, 99, True),
+        ):
+            kernel = Mock()
+            kernel.OpenProcess.side_effect = [1, 2] if access else [1, None, 2]
+            kernel.CreateToolhelp32Snapshot.return_value = 3
+            kernel.Process32NextW.return_value = False
+            workers = editor_workers.EditorWorkers(kernel, 1)
+            with (
+                patch.object(editor_workers, "ProcessEntry", return_value=row),
+                patch.object(workers, "_clock", side_effect=[100, 102, 200, 202]),
+                patch.object(workers, "_lifetime", side_effect=[(1, 300), (born, 250)]),
+            ):
+                workers.sample()
+                if again:
+                    workers.sample()
+                try:
+                    codes = workers.results()
+                except OSError as error:
+                    if "PID 2" not in str(error):
+                        raise
+                    codes = None
+                finally:
+                    workers.close()
+                assert codes == ([0] if accepted else None)
+
     def test_import_workers_must_exit_cleanly_before_the_editor(self) -> None:
         message = "Test run completed. Exiting with code 0. Import workers idle. Standby: 1."
         with tempfile.TemporaryDirectory() as directory, contextlib.redirect_stdout(io.StringIO()):

@@ -35,35 +35,45 @@ class EditorWorkers:
             raise OSError("Could not observe the Unity editor.")
         self.editor = ctypes.c_void_p(editor)
         self.workers: dict[int, ctypes.c_void_p] = {}
-        self.first_seen: dict[int, int] = {}
+        self.born_by: dict[int, int] = {}
+        self._confirm: dict[int, int] = {}
 
-    def sample(self) -> None:
+    def _clock(self) -> int:
         now = wintypes.FILETIME()
         self.kernel.GetSystemTimePreciseAsFileTime(ctypes.byref(now))
+        return (now.dwHighDateTime << 32) | now.dwLowDateTime
+
+    def sample(self) -> None:
+        before = self._clock()
         snapshot = self.kernel.CreateToolhelp32Snapshot(2, 0)  # TH32CS_SNAPPROCESS
         if snapshot == ctypes.c_void_p(-1).value:
             raise OSError("Could not enumerate Unity import workers.")
         handle = ctypes.c_void_p(snapshot)
         try:
+            after = self._clock()
+            fresh: dict[int, int] = {}
             row = ProcessEntry()
             row.size = ctypes.sizeof(row)
             found = self.kernel.Process32FirstW(handle, ctypes.byref(row))
             if not found:
                 raise OSError("Could not read the Unity process snapshot.")
             while found:
-                if (
-                    row.parent == self.parent
-                    and row.image.lower() == "unity.exe"
-                    and row.pid not in self.workers
-                ):
-                    # A retry may open a later process with the same PID. Keep the first sighting.
-                    self.first_seen.setdefault(
-                        row.pid, (now.dwHighDateTime << 32) | now.dwLowDateTime
-                    )
-                    child = self.kernel.OpenProcess(0x1000, False, row.pid)
-                    if child:
-                        self.workers[row.pid] = ctypes.c_void_p(child)
+                if row.parent == self.parent and row.image.lower() == "unity.exe":
+                    pid = row.pid
+                    if pid in self._confirm:
+                        # The retained process appeared again. It could have started during the first snapshot.
+                        self.born_by[pid] = self._confirm[pid]
+                    elif pid not in self.workers:
+                        first = pid not in self.born_by
+                        self.born_by.setdefault(pid, before)
+                        child = self.kernel.OpenProcess(0x1000, False, pid)
+                        if child:
+                            self.workers[pid] = ctypes.c_void_p(child)
+                            # A later open may refer to a reused PID. Keep the earlier bound on retries.
+                            if first:
+                                fresh[pid] = after
                 found = self.kernel.Process32NextW(handle, ctypes.byref(row))
+            self._confirm = fresh
         finally:
             self.kernel.CloseHandle(handle)
 
@@ -78,7 +88,7 @@ class EditorWorkers:
         ) | end.dwLowDateTime
 
     def results(self) -> list[int]:
-        missing = self.first_seen.keys() - self.workers.keys()
+        missing = self.born_by.keys() - self.workers.keys()
         if missing:
             raise OSError(f"Could not observe Unity worker exits for {sorted(missing)}.")
         started, exited = self._lifetime(self.editor)
@@ -87,7 +97,7 @@ class EditorWorkers:
             code = wintypes.DWORD()
             read = self.kernel.GetExitCodeProcess(worker, ctypes.byref(code))
             born, ended = self._lifetime(worker)
-            if self.first_seen[pid] < born:
+            if self.born_by[pid] < born:
                 raise OSError(f"Could not confirm Unity worker PID {pid} at the first snapshot.")
             if born < started:
                 continue  # An earlier process had the editor's PID.
