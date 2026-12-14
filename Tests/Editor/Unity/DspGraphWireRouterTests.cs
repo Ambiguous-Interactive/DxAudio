@@ -517,16 +517,18 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             DspGraphCanvas canvas = new(asset, new DspGraphEdits(asset), new DspAuditionPanel(null, null), _ => { }, index => selected = index, null, null);
             for (int step = 0; step <= 5; ++step)
             {
-                canvas.SelectNextWire(0, output: true);
+                Assert.That(canvas.SelectNextWire(0, output: true), Is.True);
                 Assert.That(selected, Is.EqualTo(step % 5 * 2));
             }
 
             canvas.SelectNode(-1);
             for (int step = 0; step <= 5; ++step)
             {
-                canvas.SelectNextWire(6, output: false);
+                Assert.That(canvas.SelectNextWire(6, output: false), Is.True);
                 Assert.That(selected, Is.EqualTo(step % 5 * 2 + 1));
             }
+
+            Assert.That(canvas.SelectNextWire(0, output: false), Is.False);
         }
 
         [Test]

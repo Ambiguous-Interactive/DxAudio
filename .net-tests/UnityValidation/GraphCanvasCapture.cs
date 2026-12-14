@@ -248,6 +248,15 @@ namespace WallstopStudios.DxAudio.Validation
 
             if (cycles)
             {
+                Vector2 empty = new(source.xMin - 6f, source.center.y);
+                Gesture(canvas, empty, empty);
+                bool cleared = (int)selected.GetValue(window) == -1;
+                Gesture(canvas, empty, source.max);
+                if (!cleared || (int)window.GetType().GetField("_selectedNode", InstanceMethods).GetValue(window) != 0)
+                {
+                    throw new InvalidOperationException("An empty input must clear the selected wire and allow a marquee around Input.");
+                }
+
                 Gesture(canvas, from, to);
                 if (graph.EdgeCount != 11)
                 {

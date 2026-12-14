@@ -647,7 +647,7 @@ namespace WallstopStudios.DxAudio.Editor
             return selected <= RadiusSquared && selected <= best + 0.001f ? _edge : result;
         }
 
-        internal void SelectNextWire(int node, bool output)
+        internal bool SelectNextWire(int node, bool output)
         {
             int index = _edge;
             for (int remaining = _wires.Length; 0 < remaining; --remaining)
@@ -657,9 +657,11 @@ namespace WallstopStudios.DxAudio.Editor
                 if (wire.Path != null && (output ? wire.FromNode : wire.ToNode) == node)
                 {
                     SelectEdge(index);
-                    return;
+                    return true;
                 }
             }
+
+            return false;
         }
 
         internal void SelectEdge(int index)
@@ -1162,11 +1164,7 @@ namespace WallstopStudios.DxAudio.Editor
                 if (_source < 0)
                 {
                     int input = node < 0 ? HitPort(point, output: false) : -1;
-                    if (0 <= input)
-                    {
-                        SelectNextWire(input, output: false);
-                    }
-                    else if (0 <= node)
+                    if (0 <= node)
                     {
                         if (!evt.shiftKey && !_selection.Contains(node))
                         {
@@ -1178,7 +1176,7 @@ namespace WallstopStudios.DxAudio.Editor
                         _draggingNodes = true;
                         _selectNode(node);
                     }
-                    else
+                    else if (input < 0 || !SelectNextWire(input, output: false))
                     {
                         _selection.Clear();
                         _edge = edge;
