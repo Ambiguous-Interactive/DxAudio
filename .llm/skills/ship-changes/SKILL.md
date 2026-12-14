@@ -40,11 +40,12 @@ Escalate on failure. Never relax a budget, skip a lane, or delete a test to get 
 
 ## CHANGELOG
 
-`CHANGELOG.md` is user-facing only: features, fixes, visible behavior, serialized-data changes. No tests, CI, tooling, or release mechanics. One or two sentences, at most 300
-rendered characters, verb-first, issue reference at the end. Never edit a released section. It describes the package
-since the last release: a `Changed`, `Fixed`, or `Security` entry must name behavior a release shipped, and a fix or
-change to an unreleased feature folds into that feature's `Added` entry. See
-[changelog](../../references/changelog.md).
+Keep `CHANGELOG.md` focused on features, fixes, visible behavior and serialized data changes. Leave out tests, CI,
+tooling and release mechanics. Follow the [copy rules](../../context.md#user-facing-copy) for each entry and put
+the issue reference at the end. Never edit a released section.
+
+Use `Changed`, `Fixed` or `Security` for behavior a release shipped. Fold changes to an unreleased feature into its
+`Added` entry. See the [changelog guide](../../references/changelog.md).
 
 ## Pull requests
 

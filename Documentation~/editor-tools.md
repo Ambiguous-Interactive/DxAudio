@@ -40,10 +40,12 @@ Open **Tools > Wallstop Studios > DxAudio > Authoring** to browse and edit audio
 ![A DSP graph with parallel routes between the input and output](images/dsp-graph.png)
 
 - **DSP graphs.** Drag from an output port to connect nodes, or drop on empty space to choose a new node. Open a wire's
-  context menu to insert a node. Wires bend around nodes as you move them. Click a wire to highlight its full path.
-  If cards overlap, drag them apart to expose the ports. Use **Find Node** or select a validation finding to
-  jump to the affected route.
-  **Arrange Nodes** saves node positions with the asset.
+  context menu to insert a node. Wires bend around nodes as you move them. Up to four wires at the same input or
+  output use distinct colors in both editor themes. Busier ports reuse the colors. Click a wire to highlight
+  its full path. Use **Find Node** or select a validation finding to jump to the affected route.
+- **Graph layout.** Choose **Space Nodes** to make room for wires and keep aligned rows together.
+  **Arrange Nodes** places nodes in signal order. Both commands save positions in the graph and support Undo.
+  You can still drag individual nodes apart to expose a covered port.
 - **DSP chains.** Reorder effects in signal order. Open **Chain Effects** on a graph node to tune its chain during audition. Effect edits apply to every chain that uses that effect.
 - **DSP audition.** Choose a clip or use the test tone. Press **Play**, then toggle **Dry** to compare at the same monitor
   level. Valid routing and effect edits take effect during playback. An invalid draft keeps the last playable version
