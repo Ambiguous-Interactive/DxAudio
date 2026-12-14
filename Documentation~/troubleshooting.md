@@ -37,7 +37,11 @@ A start inside a random factory, `NextDouble` or effect setup returns `NoVoice` 
 Replacing the library during a draw cancels the original start and resets take history. If a
 factory switches banks while the player is building voices, the player builds the replacement
 once. If that bank changes again, the next play builds the latest bank. A factory exception
-reaches the caller. Fix the cause and play again to rebuild a failed pool.
+reaches the caller. Fix the cause and play again to rebuild a failed pool. If recovery changes the
+bank, the pending play returns `NoVoice`. Look up the key again in the new bank.
+
+During a bus change, the player prepares every voice before switching any of them. If a factory
+replaces that bus, it prepares the replacement once. Further changes wait for the next play.
 
 ## A loop stays in one place or goes silent
 

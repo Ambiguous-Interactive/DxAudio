@@ -173,18 +173,21 @@ namespace WallstopStudios.DxAudio
         }
 
         /// <summary>The chain every voice runs after its cue's own. Setting it reaches the voices already built.</summary>
+        /// <remarks>
+        /// Every voice prepares a new bus before any switches. If a factory requests a different bus,
+        /// the player prepares that one instead. A further change waits for the next play.
+        /// </remarks>
         public DspChainAsset BusChain
         {
             get => _busChain;
             set
             {
                 _busChain = value;
-                foreach (AudioFilterHost host in _hosts)
+                _busPending = true;
+                if (!_preparing)
                 {
-                    if (host != null)
-                    {
-                        host.BusChain = value;
-                    }
+                    _preparing = true;
+                    _ = FinishSetup(_library);
                 }
             }
         }
@@ -299,6 +302,8 @@ namespace WallstopStudios.DxAudio
         private bool _reportingDrop;
         private bool _rebuildPending;
         private bool _seedPending;
+        private bool _busPending;
+        private bool _warming;
         private int _roundRobin;
         private int _droppedNotPlayable;
         private int _droppedThrottled;
@@ -411,6 +416,11 @@ namespace WallstopStudios.DxAudio
             }
 
             voice.Stop();
+            AudioFilterHost host = _hosts[index];
+            if (host != null)
+            {
+                host.RestartEffects();
+            }
             voice.time = active.offset;
             active.startedAt = (float)Time.unscaledTimeAsDouble;
 #if UNITY_EDITOR
@@ -518,22 +528,35 @@ namespace WallstopStudios.DxAudio
         /// <returns><see langword="false" /> when the player has no voices to prepare or a synthetic take fails to render.</returns>
         public bool Warm(SfxCue cue)
         {
-            if (cue == null || _voices.Length == 0)
+            if (cue == null || _voices.Length == 0 || _warming)
             {
                 return false;
             }
 
-            bool warmed = _playback.Warm(cue);
-            foreach (AudioFilterHost host in _hosts)
+            bool nested = _preparing;
+            SfxLibrary selected = _library;
+            _preparing = true;
+            _warming = true;
+            bool warmed;
+            bool rebuilt;
+            try
             {
-                if (host != null)
+                warmed = _playback.Warm(cue);
+                foreach (AudioFilterHost host in _hosts)
                 {
-                    host.Warm(cue.Chain);
-                    host.Warm(cue.Graph);
+                    if (host != null)
+                    {
+                        host.Warm(cue.Chain);
+                        host.Warm(cue.Graph);
+                    }
                 }
             }
-
-            return warmed;
+            finally
+            {
+                _warming = false;
+                rebuilt = !nested && FinishSetup(selected);
+            }
+            return warmed && !rebuilt;
         }
 
         /// <summary>Stops every voice, loops included, and forgets every rate limit and take.</summary>
@@ -709,10 +732,21 @@ namespace WallstopStudios.DxAudio
                 return Drop(cue, SfxDropReason.WrongPlayMethod);
             }
 
+            SfxLibrary selected = _library;
             if (_voices.Length == 0)
             {
                 BuildVoices();
-                if (_voices.Length == 0)
+                if (_voices.Length == 0 || !ReferenceEquals(selected, _library))
+                {
+                    handle = new();
+                    return Drop(cue, SfxDropReason.NoVoice);
+                }
+            }
+
+            if (_busPending)
+            {
+                _preparing = true;
+                if (FinishSetup(selected) || _busPending)
                 {
                     handle = new();
                     return Drop(cue, SfxDropReason.NoVoice);
@@ -755,7 +789,6 @@ namespace WallstopStudios.DxAudio
             }
 
             // Both a random draw and a cold DSP factory can try to claim this slot or replace the bank.
-            SfxLibrary selected = _library;
             AudioSource voice = _voices[index];
             SfxPlayback play = new();
             bool seeded;
@@ -781,11 +814,10 @@ namespace WallstopStudios.DxAudio
             }
             finally
             {
-                _pendingClip = null;
                 rebuilt = FinishSetup(selected);
             }
 
-            if (!seeded || rebuilt || voice == null)
+            if (!seeded || rebuilt || _busPending || voice == null)
             {
                 handle = new();
                 return Drop(cue, SfxDropReason.NoVoice);
@@ -1116,16 +1148,59 @@ namespace WallstopStudios.DxAudio
 
         private bool FinishSetup(SfxLibrary selected)
         {
-            _preparing = false;
-            if (!_rebuildPending)
+            bool rebuilt;
+            try
             {
-                return false;
+                if (_busPending && !_rebuildPending)
+                {
+                    ApplyBus();
+                }
             }
+            finally
+            {
+                _pendingClip = null;
+                _preparing = false;
+                rebuilt = _rebuildPending;
+                if (rebuilt)
+                {
+                    _rebuildPending = false;
+                    _playback.ClearHistory();
+                    BuildVoices(clearWarmClips: !ReferenceEquals(selected, _library));
+                }
+            }
+            return rebuilt;
+        }
 
-            _rebuildPending = false;
-            _playback.ClearHistory();
-            BuildVoices(clearWarmClips: !ReferenceEquals(selected, _library));
-            return true;
+        private void ApplyBus()
+        {
+            // An effect factory can replace this bus. Finish all callbacks before publishing it on any voice.
+            for (int pass = 0; pass < 2; ++pass)
+            {
+                DspChainAsset bus = _busChain;
+                foreach (AudioFilterHost host in _hosts)
+                {
+                    if (host != null)
+                    {
+                        host.WarmBus(bus);
+                    }
+                    if (!ReferenceEquals(bus, _busChain))
+                    {
+                        break;
+                    }
+                }
+                if (ReferenceEquals(bus, _busChain))
+                {
+                    foreach (AudioFilterHost host in _hosts)
+                    {
+                        if (host != null)
+                        {
+                            host.BusChain = bus;
+                        }
+                    }
+                    _busPending = false;
+                    return;
+                }
+            }
         }
 
         private void BuildVoices(bool clearWarmClips = false)
@@ -1218,53 +1293,22 @@ namespace WallstopStudios.DxAudio
 
                 // One host per voice, so a cue's chain shapes that source alone.
                 AudioFilterHost host = child.AddComponent<AudioFilterHost>();
-                host.BusChain = _busChain;
-                if (!ReferenceEquals(building, _library))
-                {
-                    return;
-                }
                 host.PrepareCueLowPass();
                 _hosts[index] = host;
             }
 
-            WarmChains();
-        }
-
-        /// <summary>Prepares the bus and every listed cue's chain and graph on every voice, so a play of them allocates nothing.</summary>
-        private void WarmChains()
-        {
-            IReadOnlyList<SfxCue> cues = _library != null ? _library.Cues : null;
-            if (cues != null)
+            IReadOnlyList<SfxCue> cues = building.Cues;
+            for (int index = 0; index < cues.Count; ++index)
             {
-                for (int index = 0; index < cues.Count; ++index)
+                _ = Warm(cues[index]);
+                if (!ReferenceEquals(building, _library))
                 {
-                    _playback.Warm(cues[index]);
+                    return;
                 }
             }
 
-            foreach (AudioFilterHost host in _hosts)
-            {
-                if (host == null)
-                {
-                    continue;
-                }
-
-                host.Warm(_busChain);
-                if (cues == null)
-                {
-                    continue;
-                }
-
-                for (int cueIndex = 0; cueIndex < cues.Count; ++cueIndex)
-                {
-                    SfxCue cue = cues[cueIndex];
-                    if (cue != null)
-                    {
-                        host.Warm(cue.Chain);
-                        host.Warm(cue.Graph);
-                    }
-                }
-            }
+            _busPending = true;
+            ApplyBus();
         }
 
         private enum PlaybackMode

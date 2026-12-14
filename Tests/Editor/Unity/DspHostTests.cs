@@ -209,6 +209,30 @@ namespace WallstopStudios.DxAudio.Tests.Editor
         }
 
         [Test]
+        public void RestartClearsThePreviousPassInTheVoiceGraphAndBus()
+        {
+            using MadeObjects made = new();
+            DspDelayAsset delay = made.Track(DspDelayAsset.Create(DspDelay.MinimumDelaySeconds, feedback: 0f, echoLevel: 0.5f));
+            DspChainAsset chain = Chain(made, delay);
+            SfxCue cue = made.Track(SfxCue.CreateWithGraph(new[] { new SfxVariant(Clip(made)) }, Graph(made, delay), loop: true, chain: chain));
+            SfxPlayer player = Player(made, SfxLibrary.Create(new[] { cue }, voiceCount: 1));
+            player.BusChain = chain;
+            AudioFilterHost host = SyntheticVoiceHost(player);
+            int frames = Math.Max(1, (int)Math.Round((double)DspDelay.MinimumDelaySeconds * OutputSampleRate(), MidpointRounding.AwayFromZero));
+            float[] block = new float[frames];
+            Assert.That(player.TryPlayDrivenLoop(cue, out SfxLoopHandle loop), Is.True);
+            block[0] = 1f;
+            host.ProcessBuffer(block, 1);
+            Assert.That(player.RestartLoop(loop), Is.True);
+            host.ProcessBuffer(block, 1);
+            Assert.That(block[0], Is.EqualTo(1f));
+            block[0] = 0f;
+            host.ProcessBuffer(block, 1);
+            Assert.That(block[0], Is.EqualTo(1.5f), "All three delays echo the current impulse.");
+            Assert.That(player.StopLoop(loop), Is.True);
+        }
+
+        [Test]
         public void ADelayAssetAddsEchoInAHostChainOrGraph()
         {
             using MadeObjects made = new();

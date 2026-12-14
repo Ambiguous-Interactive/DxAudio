@@ -303,6 +303,20 @@ namespace WallstopStudios.DxAudio
             }
         }
 
+        internal void WarmBus(DspChainAsset asset)
+        {
+            _ = InstanceFor(asset, bus: true);
+        }
+
+        // Keep the prepared effects and their settings. The audio thread clears history at the next block.
+        internal void RestartEffects()
+        {
+            MarkCleared(_running);
+            MarkCleared(_runningGraph);
+            MarkCleared(_bus);
+            SetCueLowPass(_cueLowPassHertz);
+        }
+
         internal void PrepareCueLowPass()
         {
             _layout.Refresh();

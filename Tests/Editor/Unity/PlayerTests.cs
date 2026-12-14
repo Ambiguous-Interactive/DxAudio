@@ -1081,6 +1081,66 @@ namespace WallstopStudios.DxAudio.Tests.Editor
         }
 
         [Test]
+        public void RetryingAKeyAfterFailedSetupCannotPlayTheOldBankOnTheNewVoices()
+        {
+            using MadeObjects made = new();
+            SfxCue before = Cue(made, loop: false, key: "step");
+            SfxCue after = Cue(made, loop: false, key: "step");
+            SfxPlayer player = made.Track(new GameObject("Key retry")).AddComponent<SfxPlayer>();
+            SfxLibrary first = made.Track(SfxLibrary.Create(new[] { before }, voiceCount: 1));
+            SfxLibrary second = made.Track(SfxLibrary.Create(new[] { after }, voiceCount: 1));
+            int attempt = 0;
+            player.RandomFactory = _ =>
+            {
+                if (++attempt == 1)
+                {
+                    throw new System.InvalidOperationException();
+                }
+                if (attempt == 2)
+                {
+                    player.Library = second;
+                }
+                return new DrawOnce();
+            };
+            Assert.Throws<System.InvalidOperationException>(() => player.Library = first);
+            Assert.That(player.Play("step"), Is.False);
+            Assert.That(player.DropCounts.noVoice, Is.EqualTo(1));
+            Assert.That(player.Play("step"), Is.True);
+            Assert.That(player.GetMonitorSource(0).clip == after.Variants[0].Clip, Is.True);
+        }
+
+        [TestCase(true)]
+        [TestCase(false)]
+        public void AReplacementBusReachesEveryVoice(bool building)
+        {
+            using MadeObjects made = new();
+            SfxCue cue = Cue(made, loop: true);
+            SfxLibrary bank = made.Track(SfxLibrary.Create(new[] { cue }, voiceCount: 3));
+            SfxPlayer player = made.Track(new GameObject("Bus replacement")).AddComponent<SfxPlayer>();
+            ReleaseRecording effect = made.Track(ScriptableObject.CreateInstance<ReleaseRecording>());
+            DspChainAsset next = made.Track(DspChainAsset.Create(new[] { made.Track(DspLimiterAsset.Create()) }));
+            effect.release = () =>
+            {
+                Assert.That(player.TryPlayDrivenLoop(cue, out _), Is.False);
+                player.BusChain = next;
+            };
+            if (!building)
+            {
+                player.Library = bank;
+            }
+            player.BusChain = made.Track(DspChainAsset.Create(new[] { effect }));
+            if (building)
+            {
+                player.Library = bank;
+            }
+            Assert.That(player.BusChain == next, Is.True);
+            foreach (AudioFilterHost host in player.GetComponentsInChildren<AudioFilterHost>())
+            {
+                Assert.That(host.BusChain == next, Is.True);
+            }
+        }
+
+        [Test]
         public void ACancelledStealReleasesTheStoppedOneShotDuringPause()
         {
             using MadeObjects made = new();

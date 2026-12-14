@@ -180,8 +180,9 @@ public sealed class StampSound : MonoBehaviour
 }
 ```
 
-The first signal plays the chosen take once. Keep the same player until you release it. The next signal restarts it at the same offset with the
-same pitch, level and placement. It can cut the first pass short. If the clip ends first, its voice
+The first signal plays the chosen take once. Keep the same player until you release it. The next signal
+clears the previous pass's effect history and restarts at the same offset with the same pitch, level
+and placement. It can cut the first pass short. If the clip ends first, its voice
 stays reserved and silent. You can move the loop, change its gain or release it during that gap.
 Use PCM when precise timing matters. Compressed clips can seek to nearby packet boundaries.
 
