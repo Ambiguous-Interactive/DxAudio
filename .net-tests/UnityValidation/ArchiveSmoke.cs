@@ -23,6 +23,8 @@ namespace WallstopStudios.DxAudio.Validation
 
         private static void Compile(bool expectIntegration)
         {
+            const string runtimeExamples = "WallstopStudios.DxAudio.Documentation.Validation";
+            const string editorExamples = "WallstopStudios.DxAudio.Documentation.Editor.Validation";
             UnityEditor.PackageManager.PackageInfo package = UnityEditor.PackageManager.PackageInfo.FindForAssembly(typeof(SfxPlayer).Assembly);
             if (package == null || package.source != PackageSource.LocalTarball || package.dependencies.Length != 0)
             {
@@ -31,6 +33,8 @@ namespace WallstopStudios.DxAudio.Validation
 
             AssertEditorSuppliedCompilerPolicy(FindAssembly("WallstopStudios.DxAudio").compilerOptions);
             AssertEditorSuppliedCompilerPolicy(FindAssembly("WallstopStudios.DxAudio.Editor").compilerOptions);
+            AssertEditorSuppliedCompilerPolicy(FindAssembly(runtimeExamples).compilerOptions);
+            AssertEditorSuppliedCompilerPolicy(FindAssembly(editorExamples).compilerOptions);
             if (expectIntegration)
             {
                 _ = FindAssembly("WallstopStudios.DxAudio.Integration.DxMessaging");
@@ -42,6 +46,17 @@ namespace WallstopStudios.DxAudio.Validation
             if (result.assemblies == null || !File.Exists(Path.Combine(output, "WallstopStudios.DxAudio.dll")))
             {
                 throw new InvalidOperationException("The archive did not compile a standalone player runtime assembly.");
+            }
+
+            FileInfo examples = new(Path.Combine(output, runtimeExamples + ".dll"));
+            if (!examples.Exists || examples.Length == 0)
+            {
+                throw new InvalidOperationException("The standalone player did not compile the runtime examples.");
+            }
+
+            if (File.Exists(Path.Combine(output, editorExamples + ".dll")) || File.Exists(Path.Combine(output, "WallstopStudios.DxAudio.Editor.dll")))
+            {
+                throw new InvalidOperationException("The standalone player included Editor code.");
             }
 
             bool compiledIntegration = File.Exists(Path.Combine(output, "WallstopStudios.DxAudio.Integration.DxMessaging.dll"));

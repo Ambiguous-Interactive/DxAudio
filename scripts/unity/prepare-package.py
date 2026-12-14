@@ -13,6 +13,8 @@ import uuid
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "scripts"))
+sys.path.insert(0, str(ROOT / "scripts" / "unity"))
+import doc_examples
 from sync_compiler_policy import POLICY_RESPONSE_CONTENT, POLICY_RESPONSE_FILE, POLICY_RULESET_FILE, assembly_directories
 
 ANALYZERS = ("WallstopStudios.UnityHelpers.Analyzers.dll", "nunit.analyzers.dll")
@@ -123,24 +125,7 @@ def stage_sample(root: Path, destination: Path) -> None:
 
 
 def stage_docs(root: Path, destination: Path, *, with_integration: bool) -> None:
-    if destination.resolve().is_relative_to(root.resolve()):
-        raise ValueError("The documentation fixtures must be staged outside the checkout.")
-    references = ["WallstopStudios.DxAudio"]
-    command = [
-        sys.executable, str(root / ".github" / "scripts" / "compile_docs_snippets.py"),
-        "--root", str(root), "--target", "unity", "--output", str(destination),
-    ]
-    if with_integration:
-        references.extend(["WallstopStudios.DxAudio.Integration.DxMessaging", "WallstopStudios.DxMessaging"])
-        command.append("--with-integration")
-    subprocess.run(command, check=True)
-    (destination / "DocSnippets.asmdef").write_text(
-        json.dumps({
-            "name": "WallstopStudios.DxAudio.Documentation.Validation",
-            "references": references,
-        }),
-        encoding="utf-8",
-    )
+    doc_examples.stage(root, destination, with_integration=with_integration)
     stage_policy(root, destination)
 
 

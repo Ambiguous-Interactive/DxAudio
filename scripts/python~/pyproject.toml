@@ -97,6 +97,7 @@ include = [
     "../tests/test_allocation_counters.py",
     "../tests/test_repo_walk.py",
     "../tests/test_webgl_drive.py",
+    "../unity/doc_examples.py",
     "../unity/unity_validation.py",
     "../unity/webgl_drive.py",
     "../tests/test_unity_validation.py",

@@ -30,6 +30,7 @@ REPO_ROOT = TESTS_DIR.parent.parent
 sys.path.insert(0, str(REPO_ROOT / "scripts" / "unity"))
 sys.dont_write_bytecode = True
 
+import doc_examples  # noqa: E402 - the repository module is imported after its path is added.
 import unity_validation as validation  # noqa: E402 - the repository module is imported after its path is added.
 
 
@@ -858,6 +859,15 @@ class WatchdogTests(unittest.TestCase):
 
 class MainTests(unittest.TestCase):
     def test_import_workers_on_the_affected_editor_and_crash_after_passing_tests(self) -> None:
+        def stage(command: Sequence[str], **_options: object) -> subprocess.CompletedProcess[str]:
+            docs = Path(command[command.index("--docs-destination") + 1])
+            for relative, definition in doc_examples.definitions(with_integration=False).items():
+                path = docs / relative
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.write_text(json.dumps(definition), encoding="utf-8")
+                (path.parent / "DocSnippet1.cs").write_text("class Example {}", encoding="utf-8")
+            return subprocess.CompletedProcess(command, 0)
+
         def crash(
             command: Sequence[str], _env: dict[str, str], log: Path, *_args: object
         ) -> validation.ProcessObservation:
@@ -873,7 +883,7 @@ class MainTests(unittest.TestCase):
                 self.subTest(version=version),
                 tempfile.TemporaryDirectory() as directory,
                 patch.dict(os.environ, {"RUNNER_TEMP": directory}, clear=True),
-                patch.object(subprocess, "run", return_value=subprocess.CompletedProcess([], 0)),
+                patch.object(subprocess, "run", side_effect=stage),
                 patch.object(validation, "invoke_unity", side_effect=crash) as editor,
                 contextlib.redirect_stdout(io.StringIO()),
                 contextlib.redirect_stderr(io.StringIO()) as errors,

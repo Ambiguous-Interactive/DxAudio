@@ -69,6 +69,7 @@ from typing import TYPE_CHECKING, cast
 if TYPE_CHECKING:
     from collections.abc import Callable, Sequence
 
+import doc_examples
 import webgl_drive
 
 TOOLING_ROOT = Path(__file__).resolve().parents[2]
@@ -879,11 +880,43 @@ def check_paired_probes(root: ET.Element, label: str) -> None:
     print(f"{label} passed {total} assigned allocation and mix bus cases.", flush=True)
 
 
+def _documentation_inputs(docs: Path, *, with_integration: bool) -> dict[str, str]:
+    definitions = doc_examples.definitions(with_integration=with_integration)
+    paths = {path.relative_to(docs).as_posix() for path in docs.rglob("*.asmdef")}
+    if paths != definitions.keys():
+        raise ValidationFailure("Unexpected documentation assembly definitions.")
+    for relative, expected in definitions.items():
+        path = docs / relative
+        if json.loads(path.read_text(encoding="utf-8")) != expected:
+            raise ValidationFailure(f"Unexpected documentation assembly settings in {relative}.")
+        if not any(path.parent.glob("DocSnippet[0-9]*.cs")):
+            raise ValidationFailure(f"No documentation examples for {relative}.")
+    if (docs / "DocSnippetDialogueMessages.cs").is_file() != with_integration:
+        raise ValidationFailure("Documentation examples disagree with the DxMessaging setting.")
+    paths.update(path.relative_to(docs).as_posix() for path in docs.rglob("DocSnippet*.cs"))
+    return _fingerprints(docs, sorted(paths))
+
+
+def _check_documentation(project: Path, inputs: dict[str, str], *, with_integration: bool) -> None:
+    docs = project / "Assets/DocSnippets"
+    if _documentation_inputs(docs, with_integration=with_integration) != inputs:
+        raise ValidationFailure("Documentation examples changed during Unity compilation.")
+    assemblies = project / "Library/ScriptAssemblies"
+    for relative, definition in doc_examples.definitions(with_integration=with_integration).items():
+        name = definition["name"]
+        binary = assemblies / f"{name}.dll"
+        if not binary.is_file() or binary.stat().st_size == 0:
+            raise ValidationFailure(f"Unity did not compile the documentation examples in {name}.")
+        count = len(list((docs / relative).parent.glob("DocSnippet[0-9]*.cs")))
+        print(f"Compiled {count} documentation examples in {name}.", flush=True)
+    print("Unity compiled the documentation examples.", flush=True)
+
+
 def _validate_results(
     results_path: Path,
     dxmessaging_version: str,
     with_unity_helpers: bool,
-    docs_path: Path,
+    docs_inputs: dict[str, str],
     project_path: Path,
     run_label: str,
     paired_label: str,
@@ -911,24 +944,7 @@ def _validate_results(
         print(f"Unity confirmed in-process asset refresh on {run_label}.", flush=True)
     check_integration_results(root, "DxMessaging", bool(dxmessaging_version))
     check_integration_results(root, "UnityHelpers", with_unity_helpers)
-    assembly_path = docs_path / "DocSnippets.asmdef"
-    try:
-        definition = json.loads(assembly_path.read_text(encoding="utf-8"))
-    except (OSError, json.JSONDecodeError) as error:
-        raise ValidationFailure(
-            f"Unity documentation assembly definition could not be read: {error}"
-        ) from error
-    definition_object: object = definition
-    if not isinstance(definition_object, dict):
-        raise ValidationFailure("Unity documentation assembly definition has no name.")
-    definition_map = cast("dict[str, object]", definition_object)
-    name = definition_map.get("name")
-    if not isinstance(name, str) or not name:
-        raise ValidationFailure("Unity documentation assembly definition has no name.")
-    docs_output = project_path / "Library" / "ScriptAssemblies" / f"{name}.dll"
-    if not docs_output.is_file():
-        raise ValidationFailure("Unity did not compile the documentation examples.")
-    print("Unity compiled the documentation examples.", flush=True)
+    _check_documentation(project_path, docs_inputs, with_integration=bool(dxmessaging_version))
     print(f"EditMode passed {passed} tests on {run_label}.", flush=True)
     write_nunit_timings(root, run_label)
 
@@ -974,6 +990,11 @@ def _run_smoke(
         dependencies["com.wallstop-studios.dxaudio"] = "file:dxaudio.tgz"
         editor_path = assets_path / "Editor"
         editor_path.mkdir(parents=True, exist_ok=True)
+        doc_examples.stage(
+            package_root,
+            assets_path / "DocSnippets",
+            with_integration=bool(options.dxmessaging_version),
+        )
         source = package_root / ".net-tests/UnityValidation/ArchiveSmoke.cs"
         (editor_path / source.name).write_bytes(source.read_bytes())
         if options.integration_player_smoke:
@@ -1757,6 +1778,11 @@ def run(options: argparse.Namespace) -> int:
         if not isinstance(dependencies, dict):
             raise ValidationFailure("The package manifest has no dependency table.")
         dependencies["com.wallstop-studios.dxmessaging"] = options.dxmessaging_version
+    docs_inputs = {}
+    if not (import_smoke or build or capture_mode):
+        docs_inputs = _documentation_inputs(
+            assets_path / "DocSnippets", with_integration=bool(options.dxmessaging_version)
+        )
     _write_json(packages_path / "manifest.json", manifest)
     (settings_path / "ProjectVersion.txt").write_text(
         f"m_EditorVersion: {unity_version}\n", encoding="utf-8"
@@ -1886,6 +1912,10 @@ def run(options: argparse.Namespace) -> int:
         raise ValidationFailure("Unity reported an analyzer load failure or exception.")
     if import_smoke or player_smoke:
         _check_receipt(log_path, receipt, import_smoke)
+        if player_smoke:
+            _check_documentation(
+                project_path, docs_inputs, with_integration=bool(options.dxmessaging_version)
+            )
         return 0
     if build:
         _check_receipt(log_path, receipt, import_smoke, f"{build.kind} build")
@@ -1920,7 +1950,7 @@ def run(options: argparse.Namespace) -> int:
             results_path,
             options.dxmessaging_version,
             options.with_unity_helpers,
-            assets_path / "DocSnippets",
+            docs_inputs,
             project_path,
             run_label,
             paired_label,
