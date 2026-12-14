@@ -121,11 +121,12 @@ namespace WallstopStudios.DxAudio.Tests.Editor
                             Vector2 b = path[point];
                             if (Mathf.Abs(a.y - b.y) < 0.001f && 2f <= Mathf.Abs(b.x - a.x))
                             {
-                                float width = (router.StrokeWidth + router.SelectedWidth) * 0.5f - 0.001f;
+                                // Include both half-widths and a positive gap outside the selected stroke.
+                                float width = (router.StrokeWidth + router.SelectedWidth) * 0.5f + 0.1f;
                                 Rect stroke = new(Mathf.Min(a.x, b.x), a.y - width * 0.5f, Mathf.Abs(b.x - a.x), width);
                                 foreach (Rect earlier in lanes)
                                 {
-                                    Assert.That(stroke.Overlaps(earlier), Is.False, "Two wires share a horizontal lane.");
+                                    Assert.That(stroke.Overlaps(earlier), Is.False, "A highlighted wire touches the next horizontal lane.");
                                 }
 
                                 lanes.Add(stroke);
@@ -234,6 +235,7 @@ namespace WallstopStudios.DxAudio.Tests.Editor
         [TestCase(0.122f, TestName = "Equal detours at fractional zoom")]
         [TestCase(0.16f, TestName = "Manual graph before the old lanes reach one pixel")]
         [TestCase(0.25f, TestName = "Manual graph with hidden titles")]
+        [TestCase(0.27f, TestName = "Manual graph when titles appear")]
         [TestCase(0.58f, TestName = "Manual graph at the meter threshold")]
         [TestCase(0.75f, TestName = "Manual graph at the module control threshold")]
         [TestCase(1f, TestName = "Manual graph at actual size")]

@@ -226,8 +226,8 @@ namespace WallstopStudios.DxAudio.Editor
             float second = end.x - Lead(incoming);
             float left = Mathf.Min(first, second);
             float right = Mathf.Max(first, second);
-            // Leave room to highlight either of two neighboring wires.
-            float minimum = Mathf.Max(2.5f * _zoom, (StrokeWidth + SelectedWidth) * 0.5f);
+            // Leave a gap even when the user highlights either wire.
+            float minimum = Mathf.Max(2.5f * _zoom, (StrokeWidth + SelectedWidth) * 0.5f + StrokeWidth * 0.125f);
             float spacing = Mathf.Max(6f * _zoom, minimum);
             float margin = 8f * _zoom;
             float best = float.PositiveInfinity;
@@ -241,6 +241,13 @@ namespace WallstopStudios.DxAudio.Editor
 
             void Consider(float y)
             {
+                // The two slopes together cannot be shorter than their vertical travel.
+                float travel = Mathf.Abs(start.y - y) + Mathf.Abs(end.y - y);
+                if (best <= travel || limit < travel)
+                {
+                    return;
+                }
+
                 Vector2 a = new(first, y);
                 Vector2 b = new(second, y);
                 float score = (a - start).magnitude + (b - end).magnitude;
@@ -276,10 +283,10 @@ namespace WallstopStudios.DxAudio.Editor
                 score += 3f * (margin - room);
                 foreach (Lane lane in _lanes)
                 {
-                    if (Neighbor(lane))
+                    float gap = Mathf.Abs(y - lane.Y);
+                    if (gap < spacing && Neighbor(lane))
                     {
-                        float gap = Mathf.Abs(y - lane.Y);
-                        score += 3f * Mathf.Max(0f, spacing - gap);
+                        score += 3f * (spacing - gap);
                         if (gap + Tolerance < minimum)
                         {
                             score += 6f * spacing;
