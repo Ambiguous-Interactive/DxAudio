@@ -70,7 +70,7 @@ namespace WallstopStudios.DxAudio.Editor
         private IReadOnlyList<Object> _assets = Array.Empty<Object>();
         private readonly Dictionary<Object, List<Finding>> _findings = new();
         private readonly ToolbarSearchField _search = new() { tooltip = "Filter by key, clip, name or asset label" };
-        private readonly Label _hint = new("Filter by key, clip or label") { name = "studio-hint", pickingMode = PickingMode.Ignore };
+        private readonly Label _hint = new("Key, clip or label") { name = "studio-hint", pickingMode = PickingMode.Ignore };
         private readonly Button _jump;
         private readonly Label _count = new() { pickingMode = PickingMode.Ignore };
         private readonly VisualElement _mark = new();
