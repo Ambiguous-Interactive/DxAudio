@@ -226,10 +226,11 @@ namespace WallstopStudios.DxAudio.Editor
             float second = end.x - Lead(incoming);
             float left = Mathf.Min(first, second);
             float right = Mathf.Max(first, second);
-            // Leave a gap even when the user highlights either wire.
-            float minimum = Mathf.Max(2.5f * _zoom, (StrokeWidth + SelectedWidth) * 0.5f + StrokeWidth * 0.125f);
+            // Reserve a full selected stroke per lane. Even two one-pixel wires
+            // of the same color need a blank row between them at every pan.
+            float minimum = SelectedWidth + Tolerance;
             float spacing = Mathf.Max(6f * _zoom, minimum);
-            float margin = 8f * _zoom;
+            float margin = Mathf.Max(8f * _zoom, minimum);
             float best = float.PositiveInfinity;
             float bestY = 0f;
             float limit = (end - start).magnitude * 1.3f + 150f * _zoom - (right - left);

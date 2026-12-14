@@ -9,7 +9,7 @@ namespace WallstopStudios.DxAudio.Editor
 
     internal sealed class DspGraphCanvas : VisualElement
     {
-        internal const float VerticalSpacing = 48f;
+        internal const float VerticalSpacing = 52f;
         private const float ColumnPitch = 244f;
         private const float NodeWidth = 170f;
         private const float NodeHeight = 68f;

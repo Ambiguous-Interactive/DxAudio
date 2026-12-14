@@ -121,12 +121,13 @@ namespace WallstopStudios.DxAudio.Tests.Editor
                             Vector2 b = path[point];
                             if (Mathf.Abs(a.y - b.y) < 0.001f && 2f <= Mathf.Abs(b.x - a.x))
                             {
-                                // Include both half-widths and a positive gap outside the selected stroke.
-                                float width = (router.StrokeWidth + router.SelectedWidth) * 0.5f + 0.1f;
+                                // Leave a pixel between normal strokes, even at a fractional pan.
+                                float highlighted = (router.StrokeWidth + router.SelectedWidth) * 0.5f;
+                                float width = Mathf.Max(router.StrokeWidth + 1f, highlighted + 0.1f);
                                 Rect stroke = new(Mathf.Min(a.x, b.x), a.y - width * 0.5f, Mathf.Abs(b.x - a.x), width);
                                 foreach (Rect earlier in lanes)
                                 {
-                                    Assert.That(stroke.Overlaps(earlier), Is.False, "A highlighted wire touches the next horizontal lane.");
+                                    Assert.That(stroke.Overlaps(earlier), Is.False, "Two horizontal wires leave no visible gap.");
                                 }
 
                                 lanes.Add(stroke);
