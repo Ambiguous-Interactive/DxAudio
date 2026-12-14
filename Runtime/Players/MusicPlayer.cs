@@ -217,12 +217,18 @@ namespace WallstopStudios.DxAudio
         // A source waiting on the listener or a clip load can still have the right music queued.
         private static bool WaitingForPlayback(AudioSource source)
         {
-            return (!source.ignoreListenerPause && AudioListener.pause) || (source.clip != null && source.clip.loadState == AudioDataLoadState.Loading);
+            AudioClip clip = source.clip;
+            return (!source.ignoreListenerPause && AudioListener.pause) || (clip != null && clip.loadState == AudioDataLoadState.Loading);
         }
 
         private static bool Finished(AudioSource source)
         {
-            return !source.isPlaying && !WaitingForPlayback(source);
+            if (source.isPlaying || WaitingForPlayback(source))
+            {
+                return false;
+            }
+            // The clip could have finished loading and started playback between those two reads.
+            return !source.isPlaying;
         }
 
         private static bool IsPlayable(MusicTrack track)
@@ -406,10 +412,10 @@ namespace WallstopStudios.DxAudio
             // A pause or background load can hide the end of a one-shot. Wait until both clear.
             if (_checkOnResume && !_paused)
             {
-                _checkOnResume = _current != null && MusicTrack.SameMusic(_current.track, Current) && VoiceClip.HoldsSound(_current.source) && !_current.source.isPlaying;
-                if (_checkOnResume && !WaitingForPlayback(_current.source))
+                bool silent = _current != null && MusicTrack.SameMusic(_current.track, Current) && _current.source != null && !_current.source.isPlaying;
+                _checkOnResume = silent && WaitingForPlayback(_current.source);
+                if (silent && !_checkOnResume && VoiceClip.HoldsSound(_current.source))
                 {
-                    _checkOnResume = false;
                     OnSelectionChanged(Current);
                 }
             }
