@@ -57,6 +57,17 @@ namespace WallstopStudios.DxAudio.Tests.Editor
                 ("WallstopStudios.DxAudio.Samples.Validation", "DrumGroove.cs"),
                 ("WallstopStudios.DxAudio.Samples.Validation", "SynthesisDemo.cs"),
             };
+            // A DLL alone could contain only the shared compiler policy. Check every example.
+            string examples = Path.Combine(Application.dataPath, "DocSnippets");
+            foreach (string script in Directory.GetFiles(examples, "DocSnippet*.cs"))
+            {
+                expected.Add(("WallstopStudios.DxAudio.Documentation.Validation", Path.GetFileName(script)));
+            }
+            foreach (string script in Directory.GetFiles(Path.Combine(examples, "Editor"), "DocSnippet*.cs"))
+            {
+                expected.Add(("WallstopStudios.DxAudio.Documentation.Editor.Validation", Path.GetFileName(script)));
+            }
+
             if (!string.IsNullOrEmpty(Environment.GetEnvironmentVariable("DXMESSAGING_VERSION")))
             {
                 expected.Add(("WallstopStudios.DxAudio.Integration.DxMessaging", "SfxPlayerMessagingCore.cs"));

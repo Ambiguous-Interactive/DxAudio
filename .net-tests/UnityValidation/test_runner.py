@@ -168,13 +168,30 @@ if "-runTests" in args and "-testPlatform" in args and value("-testPlatform") ==
             stream.write("DxAudio IL2CPP build took 12.5 s.\n")
             stream.write("DxAudio IL2CPP build validation passed.\n")
     raise SystemExit(0)
-if "-runTests" in args:
-    if "-quit" in args or "-executeMethod" in args:
-        raise SystemExit(2)
+docs = project / "Assets/DocSnippets"
+if docs.is_dir():
+    assemblies = project / "Library/ScriptAssemblies"
+    assemblies.mkdir(parents=True, exist_ok=True)
     if control != "missing-docs-assembly":
-        assemblies = project / "Library/ScriptAssemblies"
-        assemblies.mkdir(parents=True, exist_ok=True)
-        (assemblies / "WallstopStudios.DxAudio.Documentation.Validation.dll").touch()
+        (assemblies / "WallstopStudios.DxAudio.Documentation.Validation.dll").write_bytes(b"runtime")
+    if control != "missing-editor-docs":
+        editor_docs = assemblies / "WallstopStudios.DxAudio.Documentation.Editor.Validation.dll"
+        editor_docs.write_bytes(b"" if control == "empty-editor-docs" else b"editor")
+    if control == "missing-example":
+        next(docs.glob("DocSnippet[0-9]*.cs")).unlink()
+    if control == "wrong-docs-platform":
+        path = docs / "Editor/DocSnippets.Editor.asmdef"
+        data = json.loads(path.read_text(encoding="utf-8"))
+        data["includePlatforms"] = []
+        path.write_text(json.dumps(data), encoding="utf-8")
+drain = "-executeMethod" in args and value("-executeMethod") == "WallstopStudios.DxAudio.Validation.EditModeRun.Run"
+if "-runTests" in args or drain:
+    if "-quit" in args or ("-runTests" in args and "-executeMethod" in args):
+        raise SystemExit(2)
+    if drain:
+        run = project / "DxAudio/Tests/Editor/EditModeRun.cs"
+        if not run.is_file() or not run.with_suffix(".cs.meta").is_file() or value("-testPlatform") != "EditMode":
+            raise SystemExit("Missing EditMode drain fixture or wrong platform.")
     failed = 1 if control == "contradictory-result" else 0
     passed = 4 if os.environ.get("DXMESSAGING_VERSION") else 3
     probes = []
@@ -211,6 +228,20 @@ if "-runTests" in args:
         result = "Skipped" if skipped else "Passed"
         probes.extend([f'<test-case fullname="{scope}AssetRefreshStaysInProcessOnTheEditorAffectedByTheShutdownCrash" result="{result}" duration="0.010"/>'] * copies)
         passed += copies - skipped
+    if drain:
+        playback = "WallstopStudios.DxAudio.Tests.Editor.MixMonitorNativeAudioTests."
+        for name, method in (
+            ("transport", "TransportLoopsCapturedFramesAndCopiesTheirDataInPlayMode"),
+            ("meter", "MusicSpectrumRespondsToDucksAndSfxMeterFollowsPan"),
+        ):
+            if control == "missing-" + name:
+                continue
+            copies = 2 if control == "duplicate-" + name else 1
+            ignored = control == "skipped-" + name
+            result = "Skipped" if ignored else "Passed"
+            probes.extend([f'<test-case fullname="{playback}{method}" result="{result}" duration="0.500"/>'] * copies)
+            skipped += int(ignored)
+            passed += copies - int(ignored)
     parts = [
         f'<test-run result="Passed" passed="{passed}" total="{passed + skipped}" failed="{failed}" skipped="{skipped}" inconclusive="0">',
         f'<test-suite type="TestFixture" fullname="{os.environ.get("FAKE_FIXTURE", "AnalyzerFixtures")}" duration="{fixture_time}">',
@@ -274,15 +305,31 @@ if "-runTests" in args:
     if control == "broken-analyzer":
         with log.open("a", encoding="utf-8") as stream:
             stream.write("warning CS8032: invalid analyzer\n")
-    if control in ("completion-hang", "completion-failed"):
-        reported = 0 if control == "completion-hang" else 2
+    reported = 2 if control == "completion-failed" else 0
+    if drain and control != "missing-drain":
         with log.open("a", encoding="utf-8") as stream:
-            stream.write(f"Test run completed. Exiting with code {reported}. Run completed.\n")
-        time.sleep(20)
+            stream.write("EditMode started with idleWorkerCount=0, desiredWorkerCount=1.\n")
+            if control != "missing-ready":
+                stream.write("EditMode ready after 41.215 seconds. Standby: 0.\n")
+            stream.write("Testing\n" * 50)
+            if control == "busy-drain":
+                stream.write("EditMode cleanup failed: worker still importing.\n" + "Shutting down\n" * 50)
+                raise SystemExit(3)
+            stream.write("EditMode cleanup took 0.615 seconds. Standby: 0.\n")
+            receipt = f"Test run completed. Exiting with code {reported}. Import workers idle. Standby: 0.\n"
+            if control == "wrong-drain":
+                receipt = "Skipped " + receipt
+            stream.write(receipt * (2 if control == "duplicate-drain" else 1))
+    if control in ("completion-hang", "completion-failed"):
+        if not drain:
+            with log.open("a", encoding="utf-8") as stream:
+                stream.write(f"Test run completed. Exiting with code {reported}. Run completed.\n")
+        time.sleep(3 if drain else 20)
         raise SystemExit(0)
     if control == "completion-real-failure":
-        with log.open("a", encoding="utf-8") as stream:
-            stream.write("Test run completed. Exiting with code 0 (Ok). Run completed.\n")
+        if not drain:
+            with log.open("a", encoding="utf-8") as stream:
+                stream.write("Test run completed. Exiting with code 0 (Ok). Run completed.\n")
         time.sleep(0.65)
         raise SystemExit(9)
     if control == "activation-test-failure":
@@ -949,6 +996,31 @@ class UnityRunnerTests(unittest.TestCase):
         status, log = self.run_validation("--activated")
         self.assertEqual(0, status, log)
 
+    def assert_documentation_assemblies(self, project, *, analysis, integration):
+        docs = project / "Assets/DocSnippets"
+        runtime = json.loads((docs / "DocSnippets.asmdef").read_text(encoding="utf-8"))
+        self.assertEqual(runtime["name"], "WallstopStudios.DxAudio.Documentation.Validation")
+        references = ["WallstopStudios.DxAudio"]
+        if integration:
+            references.extend(["WallstopStudios.DxAudio.Integration.DxMessaging", "WallstopStudios.DxMessaging"])
+        self.assertCountEqual(runtime["references"], references)
+        self.assertFalse(runtime.get("includePlatforms"))
+        self.assertEqual((docs / "DocSnippetDialogueMessages.cs").exists(), integration)
+        editor = docs / "Editor"
+        self.assertEqual(
+            json.loads((editor / "DocSnippets.Editor.asmdef").read_text(encoding="utf-8")),
+            {
+                "name": "WallstopStudios.DxAudio.Documentation.Editor.Validation",
+                "references": ["WallstopStudios.DxAudio", "WallstopStudios.DxAudio.Editor"],
+                "includePlatforms": ["Editor"],
+            },
+        )
+        for folder, guide in ((docs, "quickstart.md"), (editor, "editor-tools.md")):
+            sources = [path.read_text(encoding="utf-8") for path in folder.glob("DocSnippet*.cs")]
+            self.assertTrue(any(guide in source for source in sources), guide)
+            for policy in ("csc.rsp", "WarningsAsErrors.ruleset"):
+                self.assertEqual((folder / policy).is_file(), analysis, folder / policy)
+
     def test_stage_applies_analyzers_only_to_disposable_package(self):
         status, log = self.run_validation()
         self.assertEqual(status, 0, log)
@@ -957,12 +1029,30 @@ class UnityRunnerTests(unittest.TestCase):
         self.assertEqual(len(list(staged.rglob("WarningsAsErrors.ruleset"))), 3)
         self.assertIn("RoslynAnalyzer", (staged / "Runtime/WallstopStudios.UnityHelpers.Analyzers.dll.meta").read_text())
         self.assertFalse(list(self.fixture.rglob("*.dll")))
-        docs = project / "Assets/DocSnippets"
-        definition = json.loads((docs / "DocSnippets.asmdef").read_text(encoding="utf-8"))
-        self.assertEqual(definition["references"], ["WallstopStudios.DxAudio"])
-        self.assertTrue(any("quickstart.md" in source.read_text(encoding="utf-8") for source in docs.glob("*.cs")))
-        self.assertFalse((docs / "DocSnippetDialogueMessages.cs").exists())
+        self.assert_documentation_assemblies(project, analysis=True, integration=False)
         self.assertIn("Unity compiled the documentation examples.", log)
+
+    def test_editor_snippets_leave_no_sources_in_the_core_project(self):
+        guide = self.fixture / "Documentation~/control.md"
+        guide.write_text(
+            "<!-- snippet: editor statements SfxCue cue -->\n\n"
+            "```cs\nDxAudioValidation.Validate(cue, BuildTarget.WebGL);\n```\n\n_Snippet compiled in CI._\n",
+            encoding="utf-8",
+        )
+        output = self.root / "Example output"
+        command = [sys.executable, str(self.fixture / ".github/scripts/compile_docs_snippets.py"), "--output", str(output)]
+        subprocess.run([*command, "--target", "unity", "--with-integration"], check=True)
+        scripts = [path.read_text(encoding="utf-8") for path in (output / "Editor").glob("*.cs")]
+        example = next(source for source in scripts if "control.md" in source)
+        self.assertIn('#line 4 "', example)
+        self.assertIn("using UnityEditor;", example)
+        self.assertIn("using WallstopStudios.DxAudio.Editor;", example)
+        self.assertNotIn("MonoBehaviour", example)
+        self.assertFalse(any("control.md" in path.read_text(encoding="utf-8") for path in output.glob("*.cs")))
+        subprocess.run([*command, "--target", "core"], check=True)
+        self.assertFalse(list((output / "Editor").glob("*.cs")))
+        self.assertFalse((output / "DocSnippetDialogueMessages.cs").exists())
+        self.assertTrue(list(output.glob("DocSnippet[0-9]*.cs")))
 
     def test_affected_editor_requires_a_single_passing_refresh_check(self):
         for integration in ("", "3.3.0"):
@@ -976,13 +1066,57 @@ class UnityRunnerTests(unittest.TestCase):
                         self.assertEqual(0, status, log)
                         self.assertIn("Unity confirmed in-process asset refresh", log)
 
+    def test_affected_editor_requires_one_finished_test_job_with_idle_workers(self):
+        for integration in ("", "3.3.0"):
+            for control in ("missing-ready", "missing-drain", "duplicate-drain", "wrong-drain"):
+                with self.subTest(integration=integration, control=control):
+                    status, log = self.run_validation("--unity-version", "6000.5.2f1", integration=integration, control=control)
+                    self.assertEqual(1, status, log)
+                    self.assertIn("import worker shutdown", log)
+
+        for control, expected, origin, code in (
+            ("completion-hang", "import worker shutdown", "completion-grace", 0),
+            ("completion-failed", "Unity failed with exit code 2", "completion-grace", 2),
+            ("completion-real-failure", "Unity failed with exit code 9", "process-exit", 9),
+            ("busy-drain", "EditMode cleanup failed: worker still importing.", "process-exit", 3),
+        ):
+            with self.subTest(control=control):
+                status, log = self.run_validation("--unity-version", "6000.5.2f1", "-CompletionGraceSeconds", "1", control=control)
+                self.assertEqual(1, status, log)
+                self.assertIn(expected, log)
+                observation = self.process_observation("6000.5.2f1")
+                self.assertEqual(origin, observation["Origin"])
+                self.assertEqual(code, observation["ExitCode"])
+                self.assertIn("EditMode started with idleWorkerCount=0, desiredWorkerCount=1.", log)
+
+    def test_affected_editor_keeps_both_filters_until_shutdown(self):
+        status, log, calls, _ = self.run_concurrent("--unity-version", "6000.5.2f1", control="rendezvous")
+        self.assertEqual(0, status, log)
+        self.assertCountEqual(
+            ["!DxAudioAllocationIntegration", "!DxAudioAllocationBase"],
+            [call["category"] for call in calls if call["project"]],
+        )
+        self.assertEqual(2, log.count("Unity confirmed import worker shutdown"), log)
+        self.assertEqual(2, log.count("EditMode started with idleWorkerCount=0, desiredWorkerCount=1."), log)
+        self.assertEqual(2, log.count("EditMode ready after 41.215 seconds. Standby: 0."), log)
+        self.assertEqual(2, log.count("EditMode cleanup took 0.615 seconds. Standby: 0."), log)
+        self.assert_editors_stopped(calls, log)
+
+    def test_affected_editor_requires_both_play_mode_transitions(self):
+        for name in ("transport", "meter"):
+            for action in ("missing", "duplicate", "skipped"):
+                with self.subTest(name=name, action=action):
+                    status, log = self.run_validation("--unity-version", "6000.5.2f1", control=f"{action}-{name}")
+                    if name == "meter" and action == "skipped":
+                        self.assertEqual(0, status, log)
+                    else:
+                        self.assertEqual(1, status, log)
+                        self.assertIn("MixMonitorNativeAudioTests", log)
+
     def test_lost_analyzer_or_integration_evidence_fails(self):
         status, log = self.run_validation(integration="3.3.0")
         self.assertEqual(0, status, log)
-        docs = self.root / f"dxaudio-unity-{VERSION}-control" / "Assets/DocSnippets"
-        definition = json.loads((docs / "DocSnippets.asmdef").read_text(encoding="utf-8"))
-        self.assertIn("WallstopStudios.DxAudio.Integration.DxMessaging", definition["references"])
-        self.assertTrue((docs / "DocSnippetDialogueMessages.cs").is_file())
+        self.assert_documentation_assemblies(self.root / f"dxaudio-unity-{VERSION}-control", analysis=True, integration=True)
         cases = (
             ("missing-activation", "", "AllExpectedAssembliesUseThePinnedAnalyzers control."),
             ("wrong-scope", "", "AllExpectedAssembliesUseThePinnedAnalyzers control."),
@@ -995,6 +1129,10 @@ class UnityRunnerTests(unittest.TestCase):
             ("external-entity", "", "DtdProcessing"),
             ("invalid-duration", "", "missing or invalid duration"),
             ("missing-docs-assembly", "", "Unity did not compile the documentation examples"),
+            ("missing-editor-docs", "3.3.0", "Unity did not compile the documentation examples in WallstopStudios.DxAudio.Documentation.Editor.Validation"),
+            ("empty-editor-docs", "", "Unity did not compile the documentation examples"),
+            ("missing-example", "3.3.0", "Documentation examples changed"),
+            ("wrong-docs-platform", "", "Unexpected documentation assembly settings"),
         )
         for control, integration, expected in cases:
             with self.subTest(control=control):
@@ -1264,6 +1402,7 @@ class UnityRunnerTests(unittest.TestCase):
         self.assertEqual(status, 0, log)
         project = self.root / f"dxaudio-unity-{VERSION}-control"
         self.assertFalse((project / "DxAudio").exists())
+        self.assert_documentation_assemblies(project, analysis=False, integration=False)
         manifest = json.loads((project / "Packages/manifest.json").read_text(encoding="utf-8-sig"))
         self.assertEqual(
             manifest,
@@ -1272,6 +1411,9 @@ class UnityRunnerTests(unittest.TestCase):
         status, log = self.run_validation("-ArchiveSmoke", archive=self.archive, control="missing-receipt")
         self.assertNotEqual(status, 0, log)
         self.assertIn("did not emit the expected player script validation receipt", log)
+        status, log = self.run_validation("-ArchiveSmoke", archive=self.archive, control="missing-editor-docs")
+        self.assertNotEqual(status, 0, log)
+        self.assertIn("Unity did not compile the documentation examples", log)
         status, log = self.run_validation("-ArchiveSmoke")
         self.assertNotEqual(status, 0, log)
         self.assertIn("pristine consumer tarball is missing", log)
@@ -1280,6 +1422,7 @@ class UnityRunnerTests(unittest.TestCase):
         status, log = self.run_validation("-IntegrationPlayerSmoke", archive=self.archive, integration="3.3.0")
         self.assertEqual(status, 0, log)
         project = self.root / f"dxaudio-unity-{VERSION}-control"
+        self.assert_documentation_assemblies(project, analysis=False, integration=True)
         manifest = json.loads((project / "Packages/manifest.json").read_text(encoding="utf-8-sig"))
         self.assertEqual(manifest["dependencies"]["com.wallstop-studios.dxmessaging"], "3.3.0")
         self.assertNotIn("com.unity.test-framework", manifest["dependencies"])
@@ -1343,8 +1486,8 @@ class UnityRunnerTests(unittest.TestCase):
         self.assertFalse(_fake_lifetime.is_alive(self.root / "late.lock"), "the timeout left the descendant running")
         self.assertFalse((self.root / "late-receipt").exists())
 
-    def process_observation(self):
-        return json.loads((self.root / f"dxaudio-results-{VERSION}-control" / "process-observation.json").read_text(encoding="utf-8"))
+    def process_observation(self, version=VERSION):
+        return json.loads((self.root / f"dxaudio-results-{version}-control" / "process-observation.json").read_text(encoding="utf-8"))
 
     def test_watchdog_completion_requires_a_passing_receipt_and_preserves_real_exit(self):
         for control, expected_status, origin, exit_code, expected in (

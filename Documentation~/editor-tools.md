@@ -35,6 +35,46 @@ Use **Music**, **Ducks** or **Effects** to inspect other assets.
 
 Studio keeps **Authoring** and **Validate Libraries** available. Use **Refresh** after changing an asset elsewhere.
 
+## Check a cue from code
+
+Save this file as `Assets/Editor/CueChecks.cs`. If you use an assembly definition, limit it to the Editor and reference
+`WallstopStudios.DxAudio` and `WallstopStudios.DxAudio.Editor`. Call `CueChecks.CheckWeb(cue)` with a saved
+cue or one you built in memory. It checks the cue for WebGL without changing the active build target.
+
+<!-- snippet: editor file -->
+
+```csharp
+using System.Collections.Generic;
+using UnityEditor;
+using UnityEngine;
+using WallstopStudios.DxAudio;
+using WallstopStudios.DxAudio.Editor;
+
+public static class CueChecks
+{
+    public static void CheckWeb(
+        SfxCue cue)
+    {
+        List<string> issues =
+            DxAudioValidation.Validate(
+                cue, BuildTarget.WebGL);
+
+        foreach (string issue in issues)
+        {
+            Debug.Log(issue, cue);
+        }
+    }
+}
+```
+
+The Console lists one message per finding.
+
+To check every library in batch mode, add this argument to your Unity command. An active error in a library fails the check.
+
+```text
+-executeMethod WallstopStudios.DxAudio.Editor.DxAudioValidation.ValidateProjectLibraries
+```
+
 ## Authoring
 
 Open **Tools > Wallstop Studios > DxAudio > Authoring** to browse and edit audio assets. Open a scene mix bus from its Inspector.

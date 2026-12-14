@@ -20,7 +20,7 @@ import unittest
 import zlib
 from pathlib import Path
 from typing import TYPE_CHECKING
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Sequence
@@ -30,6 +30,8 @@ REPO_ROOT = TESTS_DIR.parent.parent
 sys.path.insert(0, str(REPO_ROOT / "scripts" / "unity"))
 sys.dont_write_bytecode = True
 
+import doc_examples  # noqa: E402 - the repository module is imported after its path is added.
+import editor_workers  # noqa: E402 - the repository module is imported after its path is added.
 import unity_validation as validation  # noqa: E402 - the repository module is imported after its path is added.
 
 
@@ -857,7 +859,100 @@ class WatchdogTests(unittest.TestCase):
 
 
 class MainTests(unittest.TestCase):
+    def test_worker_born_during_snapshot_needs_immediate_access_and_confirmation(self) -> None:
+        row = editor_workers.ProcessEntry(parent=1, pid=2, image="Unity.exe")
+        other = editor_workers.ProcessEntry(parent=3, pid=4, image="Unity.exe")
+        for access, again, born, accepted in (
+            (True, True, 101, True),
+            (True, True, 102, True),
+            (True, False, 101, False),
+            (True, True, 103, False),
+            (False, True, 101, False),
+            (False, True, 99, True),
+        ):
+            kernel = Mock()
+            kernel.OpenProcess.side_effect = [1, 2] if access else [1, None, 2]
+            kernel.CreateToolhelp32Snapshot.return_value = 3
+            kernel.Process32NextW.return_value = False
+            workers = editor_workers.EditorWorkers(kernel, 1)
+            with (
+                patch.object(
+                    editor_workers, "ProcessEntry", side_effect=[row, row if again else other, row]
+                ),
+                patch.object(workers, "_clock", side_effect=[100, 102, 200, 202, 210, 212]),
+                patch.object(workers, "_lifetime", side_effect=[(1, 300), (born, 250)]),
+            ):
+                for _ in range(3):
+                    workers.sample()
+                try:
+                    codes = workers.results()
+                except OSError as error:
+                    if "PID 2" not in str(error):
+                        raise
+                    codes = None
+                finally:
+                    workers.close()
+                assert codes == ([0] if accepted else None)
+
+    def test_import_workers_must_exit_cleanly_before_the_editor(self) -> None:
+        ready = "EditMode ready after 2,700 seconds. Standby: 0.\n"
+        done = "Test run completed. Exiting with code 0. Import workers idle. Standby: 1."
+        message = ready + done
+        with tempfile.TemporaryDirectory() as directory, contextlib.redirect_stdout(io.StringIO()):
+            project = Path(directory)
+            logs = project / "Logs"
+            logs.mkdir()
+            observed = validation.ProcessObservation(origin="process-exit", worker_exit_codes=[])
+
+            def check() -> None:
+                validation.check_worker_exits(message, project, observed, "fixture")
+
+            _expect_validation_failure(check)
+            observed.worker_exit_codes = [0]
+            check()
+            for invalid in (
+                done,
+                ready + ready + done,
+                done + "\n" + ready,
+                ready.replace("Standby: 0", "Standby: 2") + done,
+                "EditMode ready after ?\n" + message,
+                "EditMode startup failed: error\n" + message,
+                message + "\nEditMode cleanup failed: error",
+                ready + done.replace("code 0", "code 2") + "\n" + done,
+            ):
+                message = invalid
+                _expect_validation_failure(check)
+            message = ready + done
+            observed.completion_exit_code = 2
+            _expect_validation_failure(check)
+            observed.completion_exit_code = 0
+            for index in range(2):
+                (logs / f"AssetImportWorker{index}.log").touch()
+            _expect_validation_failure(check)
+            for status in (1, 259, 3221225477):
+                observed.worker_exit_codes = [0, status]
+                _expect_validation_failure(check)
+            observed.worker_exit_codes = [0, 0]
+            check()
+            with patch.object(sys, "platform", "win32"):
+                observed.worker_exit_codes = None
+                _expect_validation_failure(check)
+            observed.worker_exit_codes = [0, 0]
+            message = message.replace("Standby: 1.", "Standby: 2.")
+            check()
+            message = message.replace("Standby: 2.", "Standby: 3.")
+            _expect_validation_failure(check)
+
     def test_import_workers_on_the_affected_editor_and_crash_after_passing_tests(self) -> None:
+        def stage(command: Sequence[str], **_options: object) -> subprocess.CompletedProcess[str]:
+            docs = Path(command[command.index("--docs-destination") + 1])
+            for relative, definition in doc_examples.definitions(with_integration=False).items():
+                path = docs / relative
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.write_text(json.dumps(definition), encoding="utf-8")
+                (path.parent / "DocSnippet1.cs").write_text("class Example {}", encoding="utf-8")
+            return subprocess.CompletedProcess(command, 0)
+
         def crash(
             command: Sequence[str], _env: dict[str, str], log: Path, *_args: object
         ) -> validation.ProcessObservation:
@@ -873,7 +968,7 @@ class MainTests(unittest.TestCase):
                 self.subTest(version=version),
                 tempfile.TemporaryDirectory() as directory,
                 patch.dict(os.environ, {"RUNNER_TEMP": directory}, clear=True),
-                patch.object(subprocess, "run", return_value=subprocess.CompletedProcess([], 0)),
+                patch.object(subprocess, "run", side_effect=stage),
                 patch.object(validation, "invoke_unity", side_effect=crash) as editor,
                 contextlib.redirect_stdout(io.StringIO()),
                 contextlib.redirect_stderr(io.StringIO()) as errors,
@@ -895,10 +990,23 @@ class MainTests(unittest.TestCase):
                 assert "Unity failed with exit code 3221225477" in errors.getvalue()
                 assert editor.call_args.args[1].get("UNITY_VERSION") == version
                 args = editor.call_args.args[0]
+                assert args[args.index("-testPlatform") + 1] == "EditMode"
+                assert "-quit" not in args
+                if version == "6000.5.2f1":
+                    assert "-runTests" not in args
+                    assert args.count("-desiredWorkerCount") == 1
+                    assert args[args.index("-desiredWorkerCount") + 1] == "1"
+                    assert args[args.index("-executeMethod") + 1] == (
+                        "WallstopStudios.DxAudio.Validation.EditModeRun.Run"
+                    )
+                else:
+                    assert "-runTests" in args
+                    assert "-executeMethod" not in args
+                    assert "-desiredWorkerCount" not in args
                 for flag, value in (
                     ("-refreshImportMode", "InProcess"),
-                    ("-standbyWorkerCount", "0"),
-                    ("-idleWorkerShutdownDelay", "0"),
+                    ("-standbyWorkerCount", "1"),
+                    ("-idleWorkerShutdownDelay", "100"),
                 ):
                     if version == "6000.5.2f1":
                         assert args.count(flag) == 1, flag

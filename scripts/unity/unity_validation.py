@@ -45,6 +45,7 @@ from __future__ import annotations
 
 import argparse
 import contextlib
+import ctypes
 import hashlib
 import html
 import io
@@ -69,6 +70,8 @@ from typing import TYPE_CHECKING, cast
 if TYPE_CHECKING:
     from collections.abc import Callable, Sequence
 
+import doc_examples
+import editor_workers
 import webgl_drive
 
 TOOLING_ROOT = Path(__file__).resolve().parents[2]
@@ -85,6 +88,13 @@ STOP_SECONDS = 10.0
 CREDENTIALS = ("UNITY_SERIAL", "UNITY_EMAIL", "UNITY_PASSWORD")
 COMPLETION_PATTERN = re.compile(
     r"^Test run completed\. Exiting with code (?P<code>[0-9]{1,3})(?:[ .(][^\r\n]*)?$"
+)
+EDIT_MODE_RUN = "WallstopStudios.DxAudio.Validation.EditModeRun.Run"
+WORKER_READY = re.compile(
+    r"EditMode ready after [0-9]+[.,][0-9]{3} seconds\. Standby: ([0-9]{1,9})\."
+)
+WORKER_RECEIPT = re.compile(
+    r"Test run completed\. Exiting with code 0\. Import workers idle\. Standby: ([0-9]{1,9})\."
 )
 ANALYZER_FAILURE_PATTERN = re.compile(r"\b(?:AD0001|AD0002|CS8032|CS8034|CS9057)\b")
 ACTIVATION_TRANSIENT_PATTERN = re.compile(
@@ -248,6 +258,7 @@ class ProcessObservation:
     raw_exit_code: int | None = None
     exit_code: int | None = None
     completion_exit_code: int | None = None
+    worker_exit_codes: list[int] | None = None
     started_utc: datetime = field(default_factory=lambda: datetime.now(UTC))
     ended_utc: datetime | None = None
 
@@ -260,6 +271,7 @@ class ProcessObservation:
             "RawExitCode": self.raw_exit_code,
             "ExitCode": self.exit_code,
             "CompletionExitCode": self.completion_exit_code,
+            "WorkerExitCodes": self.worker_exit_codes,
         }
 
 
@@ -567,6 +579,7 @@ def invoke_unity(
     """Run Unity with a wall, stall, and completion watchdog."""
     observation = ProcessObservation()
     process: subprocess.Popen[bytes] | None = None
+    workers: editor_workers.EditorWorkers | None = None
     started = time.monotonic()
     try:
         creation_flags = 0
@@ -582,12 +595,16 @@ def invoke_unity(
         )
         observation.process_id = process.pid
         observation.origin = "process-exit"
+        if sys.platform == "win32" and EDIT_MODE_RUN in command:
+            workers = editor_workers.EditorWorkers(ctypes.WinDLL("kernel32"), process.pid)
         last_output = 0.0
         completed_time = 0.0
         offset = 0
         observed_length = 0
         partial_line = ""
         while process.poll() is None:
+            if workers is not None:
+                workers.sample()
             elapsed = time.monotonic() - started
             if watch_test_completion and observation.completion_exit_code is None:
                 try:
@@ -649,8 +666,12 @@ def invoke_unity(
             observation.exit_code = observation.completion_exit_code
         else:
             observation.exit_code = observation.raw_exit_code
+            if workers is not None and observation.exit_code == 0:
+                observation.worker_exit_codes = workers.results()
         return observation
     finally:
+        if workers is not None:
+            workers.close()
         if process is not None:
             try:
                 if process.poll() is None:
@@ -663,6 +684,36 @@ def invoke_unity(
         observation_path.write_text(
             json.dumps(observation.as_json(), indent=2) + "\n", encoding="utf-8"
         )
+
+
+def check_worker_exits(
+    log_text: str, project: Path, observation: ProcessObservation, label: str
+) -> None:
+    markers = (
+        "EditMode ready",
+        "EditMode startup failed",
+        "EditMode cleanup failed",
+        "Test run completed",
+    )
+    messages = [line for line in log_text.splitlines() if line.startswith(markers)]
+    count = len(list((project / "Logs").glob("AssetImportWorker*.log")))
+    codes = observation.worker_exit_codes
+    print(f"EditMode import worker logs: {count}.", flush=True)
+    if (
+        observation.origin != "process-exit"
+        or observation.completion_exit_code not in (None, 0)
+        or len(messages) != 2
+        or not (start := WORKER_READY.fullmatch(messages[0]))
+        or not (finish := WORKER_RECEIPT.fullmatch(messages[1]))
+    ):
+        raise ValidationFailure(f"Unity did not confirm import worker shutdown on {label}.")
+    if codes is not None:
+        print(f"EditMode worker exits before editor exit: {codes}.", flush=True)
+        if len(codes) < max(count, int(start[1]), int(finish[1])) or any(codes):
+            raise ValidationFailure(f"Missing or failed import worker shutdown on {label}.")
+    elif sys.platform == "win32":
+        raise ValidationFailure(f"Missing import worker shutdown evidence on {label}.")
+    print(f"Unity confirmed import worker shutdown on {label}.", flush=True)
 
 
 def invoke_with_retry(
@@ -879,11 +930,43 @@ def check_paired_probes(root: ET.Element, label: str) -> None:
     print(f"{label} passed {total} assigned allocation and mix bus cases.", flush=True)
 
 
+def _documentation_inputs(docs: Path, *, with_integration: bool) -> dict[str, str]:
+    definitions = doc_examples.definitions(with_integration=with_integration)
+    paths = {path.relative_to(docs).as_posix() for path in docs.rglob("*.asmdef")}
+    if paths != definitions.keys():
+        raise ValidationFailure("Unexpected documentation assembly definitions.")
+    for relative, expected in definitions.items():
+        path = docs / relative
+        if json.loads(path.read_text(encoding="utf-8")) != expected:
+            raise ValidationFailure(f"Unexpected documentation assembly settings in {relative}.")
+        if not any(path.parent.glob("DocSnippet[0-9]*.cs")):
+            raise ValidationFailure(f"No documentation examples for {relative}.")
+    if (docs / "DocSnippetDialogueMessages.cs").is_file() != with_integration:
+        raise ValidationFailure("Documentation examples disagree with the DxMessaging setting.")
+    paths.update(path.relative_to(docs).as_posix() for path in docs.rglob("DocSnippet*.cs"))
+    return _fingerprints(docs, sorted(paths))
+
+
+def _check_documentation(project: Path, inputs: dict[str, str], *, with_integration: bool) -> None:
+    docs = project / "Assets/DocSnippets"
+    if _documentation_inputs(docs, with_integration=with_integration) != inputs:
+        raise ValidationFailure("Documentation examples changed during Unity compilation.")
+    assemblies = project / "Library/ScriptAssemblies"
+    for relative, definition in doc_examples.definitions(with_integration=with_integration).items():
+        name = definition["name"]
+        binary = assemblies / f"{name}.dll"
+        if not binary.is_file() or binary.stat().st_size == 0:
+            raise ValidationFailure(f"Unity did not compile the documentation examples in {name}.")
+        count = len(list((docs / relative).parent.glob("DocSnippet[0-9]*.cs")))
+        print(f"Compiled {count} documentation examples in {name}.", flush=True)
+    print("Unity compiled the documentation examples.", flush=True)
+
+
 def _validate_results(
     results_path: Path,
     dxmessaging_version: str,
     with_unity_helpers: bool,
-    docs_path: Path,
+    docs_inputs: dict[str, str],
     project_path: Path,
     run_label: str,
     paired_label: str,
@@ -893,42 +976,32 @@ def _validate_results(
     passed = assert_passing_nunit_result(root)
     if paired_label:
         check_paired_probes(root, paired_label)
-    scope = "WallstopStudios.DxAudio.Tests.Editor.AnalyzerActivation."
+    scope = "WallstopStudios.DxAudio.Tests.Editor."
     controls = [
-        "AllExpectedAssembliesUseThePinnedAnalyzers",
-        "AssemblyDefinitionsMatchTheCompilerReferenceGraph",
-        "EditorOnlyAssembliesContainNoConcreteMonoBehaviours",
+        "AnalyzerActivation.AllExpectedAssembliesUseThePinnedAnalyzers",
+        "AnalyzerActivation.AssemblyDefinitionsMatchTheCompilerReferenceGraph",
+        "AnalyzerActivation.EditorOnlyAssembliesContainNoConcreteMonoBehaviours",
     ]
     if in_process:
-        controls.append("AssetRefreshStaysInProcessOnTheEditorAffectedByTheShutdownCrash")
+        controls.extend(
+            (
+                "AnalyzerActivation.AssetRefreshStaysInProcessOnTheEditorAffectedByTheShutdownCrash",
+                "MixMonitorNativeAudioTests.TransportLoopsCapturedFramesAndCopiesTheirDataInPlayMode",
+            )
+        )
+        # The stereo probe enters Play Mode but can skip when offline rendering is unavailable.
+        spectrum = "MixMonitorNativeAudioTests.MusicSpectrumRespondsToDucksAndSfxMeterFollowsPan"
+        if len(root.findall(f".//test-case[@fullname='{scope}{spectrum}']")) != 1:
+            raise ValidationFailure(f"Unity did not report exactly one {spectrum} result.")
     for test in controls:
-        evidence = [
-            case for case in root.findall(".//test-case") if case.get("fullname") == scope + test
-        ]
+        evidence = root.findall(f".//test-case[@fullname='{scope}{test}']")
         if len(evidence) != 1 or evidence[0].get("result") != "Passed":
             raise ValidationFailure(f"Unity did not report a passing {test} control.")
     if in_process:
         print(f"Unity confirmed in-process asset refresh on {run_label}.", flush=True)
     check_integration_results(root, "DxMessaging", bool(dxmessaging_version))
     check_integration_results(root, "UnityHelpers", with_unity_helpers)
-    assembly_path = docs_path / "DocSnippets.asmdef"
-    try:
-        definition = json.loads(assembly_path.read_text(encoding="utf-8"))
-    except (OSError, json.JSONDecodeError) as error:
-        raise ValidationFailure(
-            f"Unity documentation assembly definition could not be read: {error}"
-        ) from error
-    definition_object: object = definition
-    if not isinstance(definition_object, dict):
-        raise ValidationFailure("Unity documentation assembly definition has no name.")
-    definition_map = cast("dict[str, object]", definition_object)
-    name = definition_map.get("name")
-    if not isinstance(name, str) or not name:
-        raise ValidationFailure("Unity documentation assembly definition has no name.")
-    docs_output = project_path / "Library" / "ScriptAssemblies" / f"{name}.dll"
-    if not docs_output.is_file():
-        raise ValidationFailure("Unity did not compile the documentation examples.")
-    print("Unity compiled the documentation examples.", flush=True)
+    _check_documentation(project_path, docs_inputs, with_integration=bool(dxmessaging_version))
     print(f"EditMode passed {passed} tests on {run_label}.", flush=True)
     write_nunit_timings(root, run_label)
 
@@ -974,6 +1047,11 @@ def _run_smoke(
         dependencies["com.wallstop-studios.dxaudio"] = "file:dxaudio.tgz"
         editor_path = assets_path / "Editor"
         editor_path.mkdir(parents=True, exist_ok=True)
+        doc_examples.stage(
+            package_root,
+            assets_path / "DocSnippets",
+            with_integration=bool(options.dxmessaging_version),
+        )
         source = package_root / ".net-tests/UnityValidation/ArchiveSmoke.cs"
         (editor_path / source.name).write_bytes(source.read_bytes())
         if options.integration_player_smoke:
@@ -1635,6 +1713,8 @@ def run(options: argparse.Namespace) -> int:
         )
     build = selected[0] if selected else None
     capture_mode = bool(options.graph_canvas_capture)
+    # UUM-135237 is fixed in 6000.5.8f1. This runner still has the affected patch.
+    in_process = unity_version == "6000.5.2f1"
     log_name = (
         "graph-canvas.log" if capture_mode else f"{build.prefix}.log" if build else "editmode.log"
     )
@@ -1654,6 +1734,7 @@ def run(options: argparse.Namespace) -> int:
     manifest = _manifest_dependencies(options.dxmessaging_version)
     player_smoke = options.archive_smoke or options.integration_player_smoke
     import_smoke = bool(options.unity_import_archive)
+    edit_mode = not (player_smoke or import_smoke or build or capture_mode)
     if capture_mode and (
         player_smoke
         or import_smoke
@@ -1711,6 +1792,8 @@ def run(options: argparse.Namespace) -> int:
         ]
         if options.dxmessaging_version:
             prepare_args.append("--with-integration")
+        if in_process and edit_mode:
+            prepare_args.append("--drain-import-workers")
         staged = subprocess.run(  # noqa: S603 - fixed interpreter and repository script.
             prepare_args,
             cwd=package_root,
@@ -1757,6 +1840,11 @@ def run(options: argparse.Namespace) -> int:
         if not isinstance(dependencies, dict):
             raise ValidationFailure("The package manifest has no dependency table.")
         dependencies["com.wallstop-studios.dxmessaging"] = options.dxmessaging_version
+    docs_inputs = {}
+    if not (import_smoke or build or capture_mode):
+        docs_inputs = _documentation_inputs(
+            assets_path / "DocSnippets", with_integration=bool(options.dxmessaging_version)
+        )
     _write_json(packages_path / "manifest.json", manifest)
     (settings_path / "ProjectVersion.txt").write_text(
         f"m_EditorVersion: {unity_version}\n", encoding="utf-8"
@@ -1773,17 +1861,16 @@ def run(options: argparse.Namespace) -> int:
         *([] if options.activated else credential_args()),
     ]
     # UUM-135237: killing an import worker during shutdown can corrupt the editor heap.
-    # Keep refresh in process and retire idle workers on the affected CI pin (fixed in 6000.5.8f1).
-    in_process = unity_version == "6000.5.2f1"
+    # UUM-150028: both the target and the standby count have a minimum of one.
     if in_process:
         unity_args.extend(
             [
                 "-refreshImportMode",
                 "InProcess",
                 "-standbyWorkerCount",
-                "0",
+                "1",
                 "-idleWorkerShutdownDelay",
-                "0",
+                "100",
             ]
         )
     paired_label = ""
@@ -1799,9 +1886,11 @@ def run(options: argparse.Namespace) -> int:
         unity_args.extend(build_args)
         editor_timeout = float(min(options.editor_timeout_seconds, build.seconds))
     else:
-        unity_args.extend(
-            ["-runTests", "-testPlatform", "EditMode", "-testResults", str(results_path)]
-        )
+        if in_process:
+            unity_args.extend(["-desiredWorkerCount", "1", "-executeMethod", EDIT_MODE_RUN])
+        else:
+            unity_args.append("-runTests")
+        unity_args.extend(["-testPlatform", "EditMode", "-testResults", str(results_path)])
         if os.environ.get("DXAUDIO_CONCURRENT_WORKER") == "1":
             paired_label = options.label
             if paired_label not in PAIRED_PROBES:
@@ -1849,7 +1938,7 @@ def run(options: argparse.Namespace) -> int:
             float(options.activation_retry_budget_seconds),
             options.editor_stall_seconds,
             options.completion_grace_seconds,
-            not (player_smoke or import_smoke or build or capture_mode),
+            edit_mode,
         )
     except Exception as error:
         write_redacted_tail(log_path)
@@ -1873,19 +1962,29 @@ def run(options: argparse.Namespace) -> int:
         )
     editor_seconds = time.monotonic() - launched
     exit_code = observation.exit_code or 0
+    has_log = log_path.is_file()
+    log_text = log_path.read_text(encoding="utf-8", errors="replace") if has_log else ""
+    if in_process and edit_mode:
+        prefixes = ("EditMode started", "EditMode ready", "EditMode startup", "EditMode cleanup")
+        for line in log_text.splitlines():
+            if line.startswith(prefixes):
+                print(safe_report(line), flush=True)
     if exit_code != 0:
         write_redacted_tail(log_path)
         if build:
             _print_build_errors(log_path, build)
         raise ValidationFailure(f"Unity failed with exit code {exit_code}. Log: {log_path}")
-    if not log_path.is_file():
+    if not has_log:
         raise ValidationFailure("Unity did not write a compiler log.")
-    log_text = log_path.read_text(encoding="utf-8", errors="replace")
     if ANALYZER_FAILURE_PATTERN.search(log_text) is not None:
         write_redacted_tail(log_path)
         raise ValidationFailure("Unity reported an analyzer load failure or exception.")
     if import_smoke or player_smoke:
         _check_receipt(log_path, receipt, import_smoke)
+        if player_smoke:
+            _check_documentation(
+                project_path, docs_inputs, with_integration=bool(options.dxmessaging_version)
+            )
         return 0
     if build:
         _check_receipt(log_path, receipt, import_smoke, f"{build.kind} build")
@@ -1915,12 +2014,14 @@ def run(options: argparse.Namespace) -> int:
     if not results_path.is_file():
         write_redacted_tail(log_path)
         raise ValidationFailure(f"Unity did not write an EditMode result file. Log: {log_path}")
+    if in_process:
+        check_worker_exits(log_text, project_path, observation, run_label)
     try:
         _validate_results(
             results_path,
             options.dxmessaging_version,
             options.with_unity_helpers,
-            assets_path / "DocSnippets",
+            docs_inputs,
             project_path,
             run_label,
             paired_label,
