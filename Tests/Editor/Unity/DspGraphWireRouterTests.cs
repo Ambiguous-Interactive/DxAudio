@@ -307,6 +307,30 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             AssertClear(path, start, end, new[] { padded });
         }
 
+        [TestCase(0.12f)]
+        [TestCase(0.25f)]
+        [TestCase(1.15f)]
+        [TestCase(1.8f)]
+        public void APassingWireCannotLookConnectedToAnotherPort(float zoom)
+        {
+            Rect card = new(0f, 0f, 170f * zoom, 68f * zoom);
+            DspGraphWireRouter router = new(1, 2);
+            List<Vector2> path = new(router.PathCapacity);
+            router.Layout(new[] { card }, zoom);
+            foreach (bool output in new[] { false, true })
+            {
+                Vector2 port = DspGraphCanvas.PortPosition(card, output, zoom);
+                Vector2 start = port - Vector2.up * (120f * zoom);
+                Vector2 end = port + Vector2.up * (120f * zoom);
+                router.Route(start, end, path);
+
+                float size = output ? DspGraphCanvas.PortRadius : DspGraphCanvas.TargetPortRadius;
+                float radius = size * DspGraphCanvas.PortScale(zoom) + router.SelectedWidth * 0.5f;
+                Rect socket = new(port - Vector2.one * radius, Vector2.one * (radius * 2f));
+                AssertClear(path, start, end, new[] { card, socket });
+            }
+        }
+
         [Test]
         public void APortInsideThePaddingStillRoutesAroundTheNextCard()
         {
@@ -341,9 +365,11 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             router.Layout(cards, 1f);
             router.Route(start, end, path);
             AssertClear(path, start, end, cards);
+            // Allow the highlighted stroke to skirt the hovered port without a long detour.
+            float outer = DspGraphCanvas.PortPosition(cards[Last], true, 1f).x + DspGraphCanvas.TargetPortRadius;
             foreach (Vector2 point in path)
             {
-                Assert.That(Mathf.Abs(point.x), Is.LessThan(90f));
+                Assert.That(Mathf.Abs(point.x), Is.LessThan(outer + router.SelectedWidth));
             }
         }
 

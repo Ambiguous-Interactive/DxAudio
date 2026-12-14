@@ -10,6 +10,8 @@ namespace WallstopStudios.DxAudio.Editor
     internal sealed class DspGraphCanvas : VisualElement
     {
         internal const float VerticalSpacing = 52f;
+        internal const float PortRadius = 4f;
+        internal const float TargetPortRadius = 6f;
         private const float ColumnPitch = 244f;
         private const float NodeWidth = 170f;
         private const float NodeHeight = 68f;
@@ -1770,14 +1772,14 @@ namespace WallstopStudios.DxAudio.Editor
 
             for (int index = 0; index < _positions.Length; ++index)
             {
-                float inputRadius = (index == _target ? 6f : 4f) * scale;
+                float inputRadius = (index == _target ? TargetPortRadius : PortRadius) * scale;
                 Color inputColor = index == _target ? (_validTarget ? _accent : _rejected) : _wireColors[0];
                 if (_acceptsInput[index])
                 {
                     DrawRect(context, new Rect(Port(index, output: false) - Vector2.one * inputRadius, Vector2.one * (2f * inputRadius)), inputColor);
                 }
 
-                float outputRadius = 4f * scale;
+                float outputRadius = PortRadius * scale;
                 DrawRect(context, new Rect(Port(index, output: true) - Vector2.one * outputRadius, Vector2.one * (2f * outputRadius)), _accent);
             }
 
