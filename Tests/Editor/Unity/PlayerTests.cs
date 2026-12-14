@@ -1092,6 +1092,7 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             int attempt = 0;
             player.RandomFactory = _ =>
             {
+                Assert.That(player.Warm(before), Is.False, "The hosts do not exist yet.");
                 if (++attempt == 1)
                 {
                     throw new System.InvalidOperationException();

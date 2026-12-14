@@ -53,6 +53,12 @@ namespace WallstopStudios.DxAudio
             Volatile.Write(ref _sequence, sequence + 2);
         }
 
+        // Audio thread only. A positive cutoff always has a nonzero request word.
+        internal void ForgetHistory()
+        {
+            Array.Clear(_applied, 0, _applied.Length);
+        }
+
         internal void Process(float[] buffer, int channels)
         {
             int cutoffBits = 0;

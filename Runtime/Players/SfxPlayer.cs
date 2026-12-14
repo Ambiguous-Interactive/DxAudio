@@ -525,10 +525,10 @@ namespace WallstopStudios.DxAudio
         /// The pool prepares every cue its library lists. Call this for cues held by reference to move their first-use
         /// preparation out of the play call.
         /// </remarks>
-        /// <returns><see langword="false" /> when the player has no voices to prepare or a synthetic take fails to render.</returns>
+        /// <returns><see langword="false" /> during voice construction, recursive warmup or a failed render or when the bank changes.</returns>
         public bool Warm(SfxCue cue)
         {
-            if (cue == null || _voices.Length == 0 || _warming)
+            if (cue == null || _hosts.Length == 0 || _hosts[0] == null || _warming)
             {
                 return false;
             }
@@ -930,6 +930,7 @@ namespace WallstopStudios.DxAudio
                 host.SetCueLowPass(play.LowPassHertz);
                 host.Chain = cue.Chain;
                 host.Graph = cue.Graph;
+                host.RestartEffects();
             }
         }
 

@@ -208,8 +208,9 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             Assert.That(host.LatencySamples, Is.EqualTo(expected));
         }
 
-        [Test]
-        public void RestartClearsThePreviousPassInTheVoiceGraphAndBus()
+        [TestCase(false)]
+        [TestCase(true)]
+        public void RestartClearsThePreviousPassInTheVoiceGraphAndBus(bool duringReset)
         {
             using MadeObjects made = new();
             DspDelayAsset delay = made.Track(DspDelayAsset.Create(DspDelay.MinimumDelaySeconds, feedback: 0f, echoLevel: 0.5f));
@@ -221,9 +222,18 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             int frames = Math.Max(1, (int)Math.Round((double)DspDelay.MinimumDelaySeconds * OutputSampleRate(), MidpointRounding.AwayFromZero));
             float[] block = new float[frames];
             Assert.That(player.TryPlayDrivenLoop(cue, out SfxLoopHandle loop), Is.True);
+            bool restarted = false;
+            if (duringReset)
+            {
+                host.LiveChain.Add(new SignalOnce { signal = () => restarted = player.RestartLoop(loop) });
+            }
             block[0] = 1f;
             host.ProcessBuffer(block, 1);
-            Assert.That(player.RestartLoop(loop), Is.True);
+            if (!duringReset)
+            {
+                restarted = player.RestartLoop(loop);
+            }
+            Assert.That(restarted, Is.True);
             host.ProcessBuffer(block, 1);
             Assert.That(block[0], Is.EqualTo(1f));
             block[0] = 0f;
@@ -903,6 +913,25 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             host.ProcessBuffer(mono, 1);
 
             Assert.That(Peak(mono), Is.EqualTo(0.1f).Within(0.001f), "a new play clears every width, not only the one its first block used");
+        }
+
+        // In this test the main thread drives ProcessBuffer, so it can send a real signal during the old block.
+        private sealed class SignalOnce : DspEffect
+        {
+            public override string DisplayName => "Signal";
+
+            public Action signal;
+
+            public override void Process(float[] buffer, int offset, int count, int channels) { }
+
+            public override void Reset()
+            {
+                Action once = signal;
+                signal = null;
+                once?.Invoke();
+            }
+
+            protected override void PrepareCore(int sampleRate, int maxBlockSize, int channels) { }
         }
     }
 }
