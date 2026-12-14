@@ -660,7 +660,7 @@ namespace WallstopStudios.DxAudio.Editor
                 AudioSource source = _music == null ? null : _music.GetMonitorSource(index);
                 SampleMusicSource(index, source, dspTime);
             }
-            _musicMeter.FinishSample(now);
+            _musicMeter.FinishSample(now, AudioSettings.outputSampleRate);
         }
 
         private void SampleMusicSource(int index, AudioSource source, double dspTime)
@@ -721,7 +721,7 @@ namespace WallstopStudios.DxAudio.Editor
                 }
             }
 
-            if (!EditorApplication.isPlaying)
+            if (!EditorApplication.isPlaying && !(Capture.Paused && 0 < Timeline.Count))
             {
                 EditorGUILayout.HelpBox("Enter Play Mode to capture audio activity.", MessageType.Info);
                 return;
@@ -971,7 +971,7 @@ namespace WallstopStudios.DxAudio.Editor
             EditorGUI.DrawRect(plot, _trackColor);
 
             ReadOnlySpan<float> spectrum = _musicMeter.Spectrum;
-            int sampleRate = AudioSettings.outputSampleRate;
+            int sampleRate = _musicMeter.SpectrumSampleRate;
             const int bands = 32;
             int binCount = spectrum.Length;
             float logMax = Mathf.Log(binCount - 1);
@@ -988,6 +988,11 @@ namespace WallstopStudios.DxAudio.Editor
 
                 float height = plot.height * Mathf.InverseLerp(AudioMath.SilentDecibels, 0f, AudioMath.LinearToDecibels(peak));
                 EditorGUI.DrawRect(new Rect(plot.x + width * band, plot.yMax - height, Mathf.Max(1f, width - 1f), height), _playingColor);
+            }
+
+            if (sampleRate <= 0)
+            {
+                return;
             }
 
             using (new EditorGUILayout.HorizontalScope())

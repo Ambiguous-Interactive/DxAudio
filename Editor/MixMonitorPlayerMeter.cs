@@ -10,6 +10,7 @@ namespace WallstopStudios.DxAudio.Editor
         internal MixMonitorPeakChannel Left => _left;
         internal MixMonitorPeakChannel Right => _right;
         internal ReadOnlySpan<float> Spectrum => _spectrum;
+        internal int SpectrumSampleRate { get; private set; }
 
         private readonly float[] _leftMix = new float[SampleCount];
         private readonly float[] _rightMix = new float[SampleCount];
@@ -68,7 +69,7 @@ namespace WallstopStudios.DxAudio.Editor
             }
         }
 
-        internal void FinishSample(double now)
+        internal void FinishSample(double now, int sampleRate = 0)
         {
             float left = Peak(_leftMix);
             float right = Peak(_rightMix);
@@ -78,6 +79,7 @@ namespace WallstopStudios.DxAudio.Editor
             int binCount = _spectrum.Length;
             if (0 < binCount)
             {
+                SpectrumSampleRate = sampleRate;
                 Array.Clear(_spectrum, 0, binCount);
                 if (0f < left || 0f < right)
                 {
@@ -97,6 +99,7 @@ namespace WallstopStudios.DxAudio.Editor
         {
             _left = new();
             _right = new();
+            SpectrumSampleRate = 0;
             Array.Clear(_spectrum, 0, _spectrum.Length);
             ClearMix();
         }

@@ -284,6 +284,123 @@ class GraphCanvasCaptureTests(unittest.TestCase):
         (path / "studio-bounds.csv").write_text(raw, encoding="utf-8-sig")
         return raw
 
+    @staticmethod
+    def reject_comparison(before: Path, after: Path, message: str) -> None:
+        with contextlib.redirect_stderr(io.StringIO()) as stderr:
+            assert (
+                validation.main(
+                    ["compare-graph-canvas", "--before", str(before), "--after", str(after)]
+                )
+                == 1
+            )
+        assert message in stderr.getvalue(), stderr.getvalue()
+
+    @staticmethod
+    def write_monitor(path: Path, *, record: bool = True) -> None:
+        for name, color in (
+            ("monitor", 1),
+            ("monitor-repeat", 1),
+            ("monitor-scrub", 2),
+            ("monitor-mix", 3),
+        ):
+            scanline = b"\0" + bytes([color]) * 4320
+            GraphCanvasCaptureTests.write_png(path / (name + ".png"), 1440, 1080, scanline * 1080)
+
+        frames: list[dict[str, object]] = []
+        drops = [{"reason": name, "count": 1} for name in ("NotPlayable", "Throttled", "LoopLimit")]
+        events = dict(zip((76, 90, 108), drops, strict=True))
+        holds = [{"row": 1, "reason": "Dialogue", "id": 1}, {"row": 2, "reason": "Pause", "id": 2}]
+        for index in range(201):
+            voices = validation.expected_monitor_voices(index)
+            decks: list[dict[str, object]] = []
+            if index < 184:
+                decks.append({"slot": 1, "track": "Cave", "fade": min(1, (184 - index) / 46)})
+            if index > 138:
+                decks.append({"slot": 2, "track": "Chase", "fade": min(1, (index - 138) / 46)})
+            count = 0 if index < 60 else 2 if 144 <= index < 178 else 1
+            frames.append(
+                {
+                    "seconds": index / 20,
+                    "startsSegment": index == 0,
+                    "drops": [events[index]] if index in events else [],
+                    "decks": decks,
+                    "voices": voices,
+                    "hasDuckGain": True,
+                    "duckGain": (1, 0.5, 0.35)[count],
+                    "duckHolds": holds[:count],
+                    "omittedDuckHolds": 0,
+                }
+            )
+        capture = {
+            "version": 1,
+            "cursor": 162,
+            "voiceSlots": 16,
+            "silencedReasons": ["Throttled"],
+            "dropTotals": drops,
+            "frames": frames,
+        }
+        (path / "monitor.json").write_text(json.dumps(capture), encoding="utf-8")
+        if record:
+            receipt = path / "report.json"
+            report = json.loads(receipt.read_text(encoding="utf-8"))
+            report["monitor"] = {
+                f.name: hashlib.sha256(f.read_bytes()).hexdigest() for f in path.glob("monitor*")
+            }
+            receipt.write_text(json.dumps(report), encoding="utf-8")
+
+    def test_comparison_requires_a_populated_repeatable_monitor(self) -> None:
+        with tempfile.TemporaryDirectory() as directory, contextlib.redirect_stdout(io.StringIO()):
+            before = Path(directory) / "baseline"
+            after = Path(directory) / "candidate"
+            args = argparse.Namespace(before=before, after=after)
+            self.write_capture(before, "a" * 40, 5.0)
+            self.write_capture(after, "b" * 40, 3.0)
+            self.write_studio(after)
+
+            def reject(message: str) -> None:
+                self.reject_comparison(before, after, message)
+
+            reject("monitor.json")
+            self.write_monitor(after)
+            assert validation.compare_graph_canvas(args) == 0
+            evidence = after / "monitor.json"
+            original = evidence.read_text(encoding="utf-8")
+            for old, new, message in (
+                ('"cursor": 162', '"cursor": 161', "cursor"),
+                ('"silencedReasons": ["Throttled"]', '"silencedReasons": []', "silenced"),
+                ('"seconds": 3.5', '"seconds": 3.4', "frame 70"),
+                ('"Land"', '"Hit"', "slot 6"),
+                ('"High"', '"Medium"', "slot 6"),
+                ('"Jump"', '"Strike"', "slot 11"),
+                ('"held": true', '"held": false', "slot 1"),
+                ('"paused": true', '"paused": false', "slot 4"),
+                ('"duckGain": 0.35', '"duckGain": 0.5', "active ducks"),
+                ('"duckGain": 0.35', '"duckGain": ' + "9" * 400, "Invalid Mix Monitor"),
+                ('"Cave"', '"Chase"', "crossfade"),
+            ):
+                assert old in original
+                evidence.write_text(original.replace(old, new), encoding="utf-8")
+                reject(message)
+            evidence.write_text("[" * 2000 + "]" * 2000, encoding="utf-8")
+            reject("Invalid Mix Monitor")
+            evidence.write_text(original, encoding="utf-8")
+            mix = after / "monitor-mix.png"
+            scrub = after / "monitor-scrub.png"
+            repeat = after / "monitor-repeat.png"
+            left, right = mix.read_bytes(), scrub.read_bytes()
+            mix.write_bytes(right)
+            scrub.write_bytes(left)
+            reject("differ from the Monitor capture")
+            scrub.write_bytes(right)
+            mix.unlink()
+            reject("monitor-mix.png")
+            self.write_png(mix, 1, 1, b"\0\x99\x88\x77")
+            reject("dimensions")
+            shutil.copyfile(scrub, mix)
+            reject("scrubbing")
+            shutil.copyfile(scrub, repeat)
+            reject("repainting")
+
     def test_comparison_requires_visible_controls_and_every_studio_image(self) -> None:
         with tempfile.TemporaryDirectory() as directory, contextlib.redirect_stdout(io.StringIO()):
             before = Path(directory) / "baseline"
@@ -295,20 +412,14 @@ class GraphCanvasCaptureTests(unittest.TestCase):
             # The last graph frame can persist when switching to Studio.
             (after / "cue-authoring.png").rename(after / "shared-port.png")
             shutil.copyfile(after / "shared-port.png", after / "saved-layout.png")
+            self.write_monitor(after)
             original = self.write_studio(after)
             assert validation.compare_graph_canvas(args) == 0
             (after / "saved-layout.png").unlink()
             bounds = after / "studio-bounds.csv"
 
             def reject(message: str) -> None:
-                with contextlib.redirect_stderr(io.StringIO()) as stderr:
-                    assert (
-                        validation.main(
-                            ["compare-graph-canvas", "--before", str(before), "--after", str(after)]
-                        )
-                        == 1
-                    )
-                assert message in stderr.getvalue(), stderr.getvalue()
+                self.reject_comparison(before, after, message)
 
             bounds.unlink()
             reject("studio-bounds.csv")
@@ -425,6 +536,7 @@ class GraphCanvasCaptureTests(unittest.TestCase):
             def candidate(maximum: float, graphics: str = "Direct3D11") -> None:
                 self.write_capture(after, "b" * 40, maximum, graphics)
                 self.write_studio(after)
+                self.write_monitor(after)
 
             candidate(4.0)
             with contextlib.redirect_stdout(io.StringIO()):
@@ -454,6 +566,7 @@ class GraphCanvasCaptureTests(unittest.TestCase):
             self.write_capture(before, "a" * 40, 4.0)
             self.write_capture(after, "b" * 40, 3.0)
             self.write_studio(after)
+            self.write_monitor(after)
             image = after / "module.png"
             image.write_bytes(image.read_bytes()[:24])
             _expect_validation_failure(
@@ -481,11 +594,18 @@ class GraphCanvasCaptureTests(unittest.TestCase):
             project = Path(command[command.index("-projectPath") + 1])
             assert (project / "Assets/Editor/GraphCanvasCapture.cs").is_file()
             assert (project / "Assets/DxAudioCaptureTheme.tss").is_file()
+            fixture = project / "DxAudio/Tests/Editor/MixMonitorFixture.cs"
+            assert (
+                fixture.read_bytes()
+                == (REPO_ROOT / ".net-tests/UnityValidation" / fixture.name).read_bytes()
+            )
+            assert fixture.with_suffix(".cs.meta").is_file()
             self.write_capture(
                 Path(environment["DXAUDIO_CANVAS_CAPTURE"]),
                 environment["DXAUDIO_CANVAS_REVISION"],
                 3.0,
             )
+            self.write_monitor(Path(environment["DXAUDIO_CANVAS_CAPTURE"]), record=False)
             log_path.write_text("DxAudio graph canvas capture passed.\n", encoding="utf-8")
             return validation.ProcessObservation(
                 origin="process-exit", raw_exit_code=0, exit_code=0

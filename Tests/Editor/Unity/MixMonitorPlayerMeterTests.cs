@@ -101,16 +101,19 @@ namespace WallstopStudios.DxAudio.Tests.Editor
                 samples[index] = -samples[index];
             }
             meter.AddChannel(samples, right: true);
-            meter.FinishSample(0d);
+            meter.FinishSample(0d, 48000);
 
+            Assert.That(meter.SpectrumSampleRate, Is.EqualTo(48000));
             Assert.That(meter.Spectrum[toneBin], Is.EqualTo(amplitude).Within(0.00001f));
             Assert.That(meter.Spectrum[toneBin / 2], Is.LessThan(0.00001f));
 
-            meter.FinishSample(0.05d);
+            meter.FinishSample(0.05d, 44100);
 
+            Assert.That(meter.SpectrumSampleRate, Is.EqualTo(44100));
             Assert.That(meter.Spectrum[toneBin], Is.Zero);
             Assert.That(meter.Left.Held, Is.EqualTo(amplitude));
             meter.Clear();
+            Assert.That(meter.SpectrumSampleRate, Is.Zero);
             Assert.That(meter.Left.Held, Is.Zero);
             Assert.That(meter.Right.Held, Is.Zero);
         }

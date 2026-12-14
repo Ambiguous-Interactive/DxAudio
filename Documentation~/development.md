@@ -33,6 +33,33 @@ The job renders a five-take cue in Studio and a graph in Authoring with the same
    Commit all three files together. If the layout starts using another source, add that file to `MANUAL_SOURCES`
    before the capture.
 
+## Check Mix Monitor with a known mix
+
+The same graphics job captures Mix Monitor in the temporary project. Open the candidate's `graph-canvas`
+folder and compare these 1440 × 1080 views.
+
+| File                 | What to look for                                                                                                    |
+| -------------------- | ------------------------------------------------------------------------------------------------------------------- |
+| `monitor.png`        | The Hit take selected on voice 6 at 8.1 seconds. Cave and Chase overlap while Dialogue and Pause hold music at 35%. |
+| `monitor-repeat.png` | The same paused selection. The two images must match exactly.                                                       |
+| `monitor-scrub.png`  | The cursor moved back to 3.5 seconds, during Growl's pause.                                                         |
+| `monitor-mix.png`    | The lower player and master meters and the music spectrum.                                                          |
+
+`monitor.json` is the window's history export. It covers ten seconds at 20 Hz, including both ends.
+The check follows every voice, the music fades, held ducks and drops. It checks that scrubbing and
+scrolling change the image. The `monitor` section of `report.json` records the five file hashes.
+To repeat the comparison locally, set `BEFORE` and `AFTER` to the downloaded `graph-canvas` folders.
+
+```bash
+uv run --no-project scripts/unity/unity_validation.py compare-graph-canvas --before "$BEFORE" --after "$AFTER"
+```
+
+The fixture supplies a timeline and feeds a 48 kHz stereo signal to the meters at the selected mix level.
+The master meter reads a separate tap so device audio cannot change the recording. The fixture runs in Edit Mode.
+Look for about −12 LUFS and a true peak near −6.5 dBTP. The spectrum runs from 47 Hz to 24 kHz.
+Scrubbing changes the history view while the live meters keep their readings. Use a running game to
+check scheduling, device output and the sound itself.
+
 ## Work on the package
 
 The package repo lives under a Unity project's `Packages/` folder. Open this folder in VS Code and choose **Reopen in

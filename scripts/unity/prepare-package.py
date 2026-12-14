@@ -160,8 +160,18 @@ def main() -> int:
     parser.add_argument("--docs-destination", type=Path)
     parser.add_argument("--with-integration", action="store_true")
     parser.add_argument("--drain-import-workers", action="store_true")
+    parser.add_argument("--capture-monitor", action="store_true")
     arguments = parser.parse_args()
     stage_package(arguments.source.resolve(), arguments.destination.resolve())
+    if arguments.capture_monitor:
+        # The fixture calls internal editor APIs. Pair it with its own revision.
+        fixture = arguments.source / ".net-tests/UnityValidation/MixMonitorFixture.cs"
+        if fixture.is_file() or arguments.source.resolve() == ROOT:
+            copy_script(
+                fixture,
+                arguments.destination / "Tests/Editor" / fixture.name,
+                arguments.destination,
+            )
     if arguments.drain_import_workers:
         runner = ROOT / ".net-tests/UnityValidation/EditModeRun.cs"
         copy_script(

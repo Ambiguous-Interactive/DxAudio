@@ -176,6 +176,7 @@ namespace WallstopStudios.DxAudio.Validation
                 File.WriteAllText(Path.Combine(output, "report.json"), JsonUtility.ToJson(result, true));
                 CaptureSharedPorts(output, window, target, repaint, render, redraw);
                 CaptureCue(output, document, target, repaint, render, redraw);
+                CaptureMonitor(output, target);
                 UnityEngine.Debug.Log("DxAudio graph canvas capture passed.");
             }
             finally
@@ -466,6 +467,36 @@ namespace WallstopStudios.DxAudio.Validation
             finally
             {
                 Object.DestroyImmediate(window);
+            }
+        }
+
+        private static void CaptureMonitor(string output, RenderTexture target)
+        {
+            // Earlier baselines have no Monitor fixture. The comparison requires it on the candidate.
+            Type fixture = Type.GetType("WallstopStudios.DxAudio.Tests.Editor.MixMonitorFixture, WallstopStudios.DxAudio.Tests.Editor");
+            if (fixture == null)
+            {
+                return;
+            }
+            MethodInfo run = fixture.GetMethod("Capture", BindingFlags.Public | BindingFlags.Static) ?? throw new MissingMethodException(fixture.FullName, "Capture");
+            run.Invoke(null, new object[] { output, (Action<VisualElement, string>)Save });
+
+            void Save(VisualElement view, string name)
+            {
+                IPanel panel = view.panel;
+                VisualElement root = panel.visualTree;
+                root.style.width = Width;
+                root.style.height = Height;
+                Event redraw = new() { type = EventType.Repaint, mousePosition = new Vector2(-100f, -100f) };
+                Action<Event> repaint = (Action<Event>)Required(panel.GetType(), "Repaint", typeof(Event)).CreateDelegate(typeof(Action<Event>), panel);
+                Action render = (Action)Required(panel.GetType(), "Render").CreateDelegate(typeof(Action), panel);
+                RenderTexture.active = target;
+                GL.Viewport(new Rect(0f, 0f, Width, Height));
+                for (int pass = 0; pass < 6; ++pass)
+                {
+                    Paint(view, repaint, render, redraw);
+                }
+                WritePng(target, Path.Combine(output, name + ".png"), view, repaint, render, redraw, 1440, Height);
             }
         }
 
