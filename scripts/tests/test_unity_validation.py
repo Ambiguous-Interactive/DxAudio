@@ -918,16 +918,13 @@ class MainTests(unittest.TestCase):
                     assert "-runTests" in args
                     assert "-executeMethod" not in args
                     assert "-desiredWorkerCount" not in args
-                for flag, value in (
-                    ("-refreshImportMode", "InProcess"),
-                    ("-standbyWorkerCount", "0"),
-                    ("-idleWorkerShutdownDelay", "100"),
-                ):
-                    if version == "6000.5.2f1":
-                        assert args.count(flag) == 1, flag
-                        assert args[args.index(flag) + 1] == value
-                    else:
-                        assert flag not in args
+                assert "-standbyWorkerCount" not in args
+                assert "-idleWorkerShutdownDelay" not in args
+                if version == "6000.5.2f1":
+                    assert args.count("-refreshImportMode") == 1
+                    assert args[args.index("-refreshImportMode") + 1] == "InProcess"
+                else:
+                    assert "-refreshImportMode" not in args
 
     def test_tail_prints_a_redacted_result_and_failure(self) -> None:
         with tempfile.TemporaryDirectory(prefix="dxaudio-tail-") as directory:

@@ -61,7 +61,11 @@ namespace WallstopStudios.DxAudio.Validation
 
             int category = Array.IndexOf(args, "-testCategory");
             Filter filter = new() { testMode = TestMode.EditMode, categoryNames = category < 0 ? null : new[] { args[category + 1] } };
-            // The startup setting can be clamped. Set the live target before tests start importing assets.
+            // Apply the idle policy in this disposable project. A zero target alone can leave
+            // two standby workers in the pool, even after ForceToDesiredWorkerCount.
+            EditorUserSettings.standbyImportWorkerCount = 0;
+            EditorUserSettings.idleImportWorkerShutdownDelayMilliseconds = 100;
+            AssetDatabase.RefreshSettings();
             AssetDatabase.DesiredWorkerCount = 0;
             Debug.Log($"EditMode started with {WorkerCounts()}.");
             SessionState.SetString(Results, args[results + 1]);
@@ -80,7 +84,8 @@ namespace WallstopStudios.DxAudio.Validation
         private static string WorkerCounts()
         {
             object workers = Workers.Invoke(null, null);
-            return string.Join(", ", Array.ConvertAll(workers.GetType().GetFields(), field => $"{field.Name}={field.GetValue(workers)}"));
+            string counts = string.Join(", ", Array.ConvertAll(workers.GetType().GetFields(), field => $"{field.Name}={field.GetValue(workers)}"));
+            return $"{counts}, standby={EditorUserSettings.standbyImportWorkerCount}, idleDelayMs={EditorUserSettings.idleImportWorkerShutdownDelayMilliseconds}";
         }
 
         // Unity restores the test job across Play Mode reloads. Reattach only the listener.
@@ -175,11 +180,11 @@ namespace WallstopStudios.DxAudio.Validation
                         _requestedShutdown = true;
                         AssetDatabase.DesiredWorkerCount = 0;
                         int target = AssetDatabase.DesiredWorkerCount;
-                        Debug.Log($"EditMode requested zero import workers. Active target: {target}.");
                         if (target == 0)
                         {
                             AssetDatabase.ForceToDesiredWorkerCount();
                         }
+                        Debug.Log($"EditMode requested zero import workers. Active target: {target}. {WorkerCounts()}.");
                     }
 
                     return name;

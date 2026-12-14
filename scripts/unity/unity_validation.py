@@ -1810,18 +1810,11 @@ def run(options: argparse.Namespace) -> int:
         # After `activate`, the editor uses the license that is already active on this runner.
         *([] if options.activated else credential_args()),
     ]
-    # Refresh in-process and give idle workers a short retirement timer.
+    # EditMode sets the idle policy in the disposable project. CLI overrides would mask it.
     if in_process:
-        unity_args.extend(
-            [
-                "-refreshImportMode",
-                "InProcess",
-                "-standbyWorkerCount",
-                "0",
-                "-idleWorkerShutdownDelay",
-                "100",
-            ]
-        )
+        unity_args.extend(["-refreshImportMode", "InProcess"])
+        if not edit_mode:
+            unity_args.extend(["-standbyWorkerCount", "0", "-idleWorkerShutdownDelay", "100"])
     paired_label = ""
     if import_smoke or player_smoke:
         unity_args.extend(smoke_args)
@@ -1836,7 +1829,7 @@ def run(options: argparse.Namespace) -> int:
         editor_timeout = float(min(options.editor_timeout_seconds, build.seconds))
     else:
         if in_process:
-            # Asking after the last test is too late on 6000.5.2f1. Start with no workers.
+            # Request the lowest target even during the initial import.
             unity_args.extend(["-desiredWorkerCount", "0"])
             unity_args.extend(
                 ["-executeMethod", "WallstopStudios.DxAudio.Validation.EditModeRun.Run"]
