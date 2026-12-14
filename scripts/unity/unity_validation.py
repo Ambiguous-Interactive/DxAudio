@@ -45,10 +45,12 @@ from __future__ import annotations
 
 import argparse
 import contextlib
+import csv
 import ctypes
 import hashlib
 import html
 import io
+import itertools
 import json
 import math
 import os
@@ -65,10 +67,10 @@ import zlib
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import TYPE_CHECKING, cast
+from typing import TYPE_CHECKING, NamedTuple, cast
 
 if TYPE_CHECKING:
-    from collections.abc import Callable, Sequence
+    from collections.abc import Callable, Iterable, Sequence
 
 import doc_examples
 import editor_workers
@@ -1467,7 +1469,7 @@ def _run_allocation_player(build_path: Path, artifacts_path: Path) -> None:
         )
 
 
-def _validate_capture_png(path: Path, dimensions: tuple[object, object]) -> None:
+def _validate_capture_png(path: Path, dimensions: tuple[object, object]) -> bytes:
     data = path.read_bytes()
     if len(data) < 33 or data[:8] != b"\x89PNG\r\n\x1a\n" or data[8:16] != b"\x00\x00\x00\x0dIHDR":
         raise ValueError(f"{path.name} is missing a complete PNG header")
@@ -1510,6 +1512,7 @@ def _validate_capture_png(path: Path, dimensions: tuple[object, object]) -> None
         or any(value > 4 for value in scanlines[::stride])
     ):
         raise ValueError(f"{path.name} has invalid PNG image data")
+    return data
 
 
 # Hash checkout contents. Modification times change on checkout and commit dates on a squash.
@@ -1681,6 +1684,211 @@ def _graph_capture_report(directory: Path) -> dict[str, object]:
     return report
 
 
+# Unity writes physical pixels for the script's fixed fixture at 1x. Controls inside
+# content stay in scroll coordinates in narrow views. The toolbar never scrolls.
+STUDIO_VIEWS = {
+    "cue-authoring.png": MANUAL_DIMENSIONS,
+    "studio.png": (1440, 940),
+    "studio-alternate.png": (1440, 940),
+    "cue-focus.png": (1440, 940),
+    "take-focus.png": (1440, 940),
+    "filtered.png": (1440, 940),
+    "laptop.png": (1280, 720),
+    "narrow.png": (760, 620),
+    "problems.png": (760, 620),
+    "minimum.png": (680, 400),
+}
+
+
+class _StudioBounds(NamedTuple):
+    left: float
+    top: float
+    right: float
+    bottom: float
+
+    def contains(self, box: _StudioBounds) -> bool:
+        return (
+            self.left - 0.5 <= box.left
+            and box.right <= self.right + 0.5
+            and self.top - 0.5 <= box.top
+            and box.bottom <= self.bottom + 0.5
+        )
+
+    def overlaps(self, box: _StudioBounds) -> bool:
+        return max(self.left, box.left) + 0.5 < min(self.right, box.right) and max(
+            self.top, box.top
+        ) + 0.5 < min(self.bottom, box.bottom)
+
+    def check_position(self, key: str, saved: _StudioBounds, scroll: float = 0) -> None:
+        expected = _StudioBounds(saved.left, saved.top - scroll, saved.right, saved.bottom - scroll)
+        if any(abs(a - b) > 1 for a, b in zip(expected, self, strict=True)):
+            raise ValueError(f"{key} moved to {self}, expected {expected}")
+
+
+def _validate_studio_view(name: str, images: dict[str, dict[str, _StudioBounds]]) -> None:
+    boxes = images[name]
+    wide = images["cue-authoring.png"]
+    width, height = STUDIO_VIEWS[name]
+    # Use the short fixture labels at 1x. Allow four pixels of font variation on
+    # auto-sized buttons. The search box alone may contract on narrow screens.
+    header = {
+        "toolbar-Create...": (64, 25),
+        "search": (84, 26),
+        "tabs": (202, 26),
+        "toolbar-Refresh": (60, 25),
+        "studio-jump": (108, 25),
+    }
+    tabs = {
+        "toolbar-SFX": (40, 22),
+        "toolbar-Music": (50, 22),
+        "toolbar-Ducks": (52, 22),
+        "toolbar-Effects": (56, 22),
+    }
+    takes = {f"take-{number}": (129, 96) for number in range(5)}
+    # Variation and falloff each need 316 px plus margins. Keep the
+    # shortest measured 1x heights so the last falloff line stays visible.
+    side_by_side = width >= 1280
+    controls = {
+        "studio-title": (150, 20),
+        **takes,
+        "settings": (652, 347) if side_by_side else (326, 670),
+        "studio-play": (250, 44),
+        "studio-next": (68, 22),
+        "studio-problems": (250, 120),
+    }
+    minimum = {
+        **header,
+        **tabs,
+        **controls,
+        "viewport": (1, 1),
+        "content": (1, 1),
+        "horizontal": (0, 0),
+        "studio-problem-count": (84, 18),
+    }
+    if minimum.keys() != boxes.keys():
+        raise ValueError(f"unexpected or missing controls {sorted(minimum.keys() ^ boxes.keys())}")
+    for key, rect in boxes.items():
+        w, h = minimum[key]
+        if (
+            not all(math.isfinite(f) for f in rect)
+            or rect.right < rect.left
+            or rect.bottom < rect.top
+        ):
+            raise ValueError(f"invalid {key} bounds {rect}")
+        if rect.right - rect.left < w - 0.5 or rect.bottom - rect.top < h - 0.5:
+            raise ValueError(f"clipped {key} {rect} below {w} x {h}")
+        if key == "horizontal" and (rect.right != rect.left or rect.bottom != rect.top):
+            raise ValueError(f"unexpected horizontal scrollbar {rect}")
+
+    for key in (
+        *tabs,
+        "tabs",
+        "toolbar-Create...",
+        "toolbar-Refresh",
+        "studio-jump",
+        "studio-next",
+    ):
+        ref, actual = wide[key], boxes[key]
+        if (
+            actual.right - actual.left < ref.right - ref.left - 1
+            or actual.bottom - actual.top < ref.bottom - ref.top - 1
+        ):
+            raise ValueError(f"compressed {key} {actual} from {ref}")
+
+    def inside(container: _StudioBounds, keys: Iterable[str]) -> None:
+        for key in keys:
+            if not container.contains(boxes[key]):
+                raise ValueError(f"{key} bounds {boxes[key]} leave {container}")
+
+    for group in (header, tabs, controls):
+        for first, second in itertools.combinations(group, 2):
+            if boxes[first].overlaps(boxes[second]):
+                raise ValueError(f"{first} overlaps {second}")
+    viewport = boxes["viewport"]
+    content = boxes["content"]
+    inside(_StudioBounds(0, 0, width, height), ("viewport",))
+    inside(_StudioBounds(0, 0, width, viewport.top), header)
+    inside(boxes["tabs"], tabs)
+    inside(_StudioBounds(viewport.left, content.top, viewport.right, content.bottom), ("content",))
+    if content.top > viewport.top + 0.5 or (
+        name != "problems.png" and content.top < viewport.top - 0.5
+    ):
+        raise ValueError(f"unexpected scroll position {content} in {viewport}")
+    inside(content, controls)
+    inside(boxes["studio-problems"], ("studio-problem-count",))
+    # This fixture shows one finding with Fix and Silence, using 96 to
+    # 108 px below the count. A visible count alone can hide both actions.
+    if boxes["studio-problems"].bottom - boxes["studio-problem-count"].bottom < 88:
+        raise ValueError("clipped finding or actions below studio-problem-count")
+    if side_by_side:
+        inside(viewport, controls)
+        if max(boxes[key].top for key in takes) - min(boxes[key].top for key in takes) > 0.5:
+            raise ValueError("take cards do not fit in one row")
+        # Focus, search and palette can change the drawing without moving the controls.
+        if name != "studio.png" and STUDIO_VIEWS[name] == STUDIO_VIEWS["studio.png"]:
+            for key, rect in boxes.items():
+                rect.check_position(key, images["studio.png"][key])
+    elif name == "problems.png":
+        inside(viewport, ("studio-problems", "studio-play", "studio-next"))
+        # Jump scrolls the same 760 x 620 window. The toolbar stays still.
+        initial = images["narrow.png"]
+        distance = initial["content"].top - content.top
+        if distance <= 0.5 or content.bottom < viewport.bottom - 0.5:
+            raise ValueError(f"invalid jump scroll {content} in {viewport}")
+        for key, rect in boxes.items():
+            dy = distance if key in controls or key in ("content", "studio-problem-count") else 0
+            rect.check_position(key, initial[key], dy)
+    else:
+        inside(viewport, ("studio-title", "take-0"))
+
+
+def _validate_studio(directory: Path) -> None:
+    # The candidate capture must demonstrate every layout. A historical
+    # baseline may predate Studio and can still supply matched graph timings.
+    images: dict[str, dict[str, _StudioBounds]] = {name: {} for name in STUDIO_VIEWS}
+    try:
+        with (directory / "studio-bounds.csv").open(encoding="utf-8-sig", newline="") as stream:
+            reader = csv.reader(stream, strict=True)
+            if next(reader, None) != ["image", "control", "left", "top", "right", "bottom"]:
+                raise ValueError("missing Studio layout header")
+            for row in reader:
+                if len(row) != 6:
+                    raise ValueError(f"expected six columns on line {reader.line_num}")
+                image, key, left, top, right, bottom = row
+                if image not in images or key in images[image]:
+                    raise ValueError(f"unexpected or duplicate control {image} {key}")
+                try:
+                    images[image][key] = _StudioBounds(
+                        float(left), float(top), float(right), float(bottom)
+                    )
+                except ValueError as error:
+                    raise ValueError(f"{image} {key} at line {reader.line_num}: {error}") from error
+        for image in images:
+            try:
+                _validate_studio_view(image, images)
+            except ValueError as error:
+                raise ValueError(f"{image} {error}") from error
+        seen: dict[str, str] = {}
+        sizes: set[int] = set()
+        for image, dimensions in STUDIO_VIEWS.items():
+            # Each state has a visible change, even between two keyboard focus targets.
+            data = _validate_capture_png(directory / image, dimensions)
+            sizes.add(len(data))
+            digest = hashlib.sha256(data).hexdigest()
+            if digest in seen:
+                raise ValueError(f"{image} repeats {seen[digest]}")
+            seen[digest] = image
+        # The render target starts with graph views. Those may repeat each
+        # other but must never replace a Studio frame. Only read possible matches.
+        for path in directory.glob("*.png"):
+            if path.name not in STUDIO_VIEWS and path.stat().st_size in sizes:
+                repeated = seen.get(_sha256(path))
+                if repeated is not None:
+                    raise ValueError(f"{repeated} repeats {path.name}")
+    except (ValueError, OSError, csv.Error, zlib.error) as error:
+        raise ValidationFailure(f"Invalid Studio capture at {directory}: {error}") from error
+
+
 def compare_graph_canvas(options: argparse.Namespace) -> int:
     before = _graph_capture_report(Path(options.before))
     after = _graph_capture_report(Path(options.after))
@@ -1702,6 +1910,7 @@ def compare_graph_canvas(options: argparse.Namespace) -> int:
         for mode in ("stationary", "moving")
     ):
         raise ValidationFailure("The graph canvas exceeded the 4 ms repaint budget.")
+    _validate_studio(Path(options.after))
     return 0
 
 
@@ -2434,7 +2643,7 @@ def build_parser() -> argparse.ArgumentParser:
     drive_parser.add_argument("--timeout-seconds", type=int, default=120)
     drive_parser.set_defaults(handler=drive)
     compare_parser = subparsers.add_parser(
-        "compare-graph-canvas", help="validate a matched repaint comparison"
+        "compare-graph-canvas", help="validate Studio layouts and compare graph repaint times"
     )
     compare_parser.add_argument("--before", required=True)
     compare_parser.add_argument("--after", required=True)
