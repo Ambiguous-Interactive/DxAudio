@@ -134,14 +134,18 @@ namespace WallstopStudios.DxAudio
                     if (!value)
                     {
                         voice.source.UnPause();
-                        if (replay && voice.source.isPlaying)
+                        if (voice.source.isPlaying)
                         {
-                            _checkOnResume = false;
+                            voice.waitingToPlay = false;
+                            if (replay)
+                            {
+                                _checkOnResume = false;
+                            }
                         }
                     }
                     else if (
                         voice.track != null
-                        && (VoiceClip.HasLostSound(voice.source) || (!replay && Finished(voice.source) && voice.source.clip.loadState == AudioDataLoadState.Loaded))
+                        && (VoiceClip.HasLostSound(voice.source) || (!replay && Finished(voice, out _) && voice.source.clip.loadState == AudioDataLoadState.Loaded))
                     )
                     {
                         if (voice == _current)
@@ -155,6 +159,7 @@ namespace WallstopStudios.DxAudio
                     }
                     else
                     {
+                        voice.waitingToPlay = voice.waitingToPlay || voice.source.isPlaying;
                         voice.source.Pause();
                     }
                 }
@@ -221,10 +226,17 @@ namespace WallstopStudios.DxAudio
             return (!source.ignoreListenerPause && AudioListener.pause) || (clip != null && clip.loadState == AudioDataLoadState.Loading);
         }
 
-        private static bool Finished(AudioSource source)
+        private static bool Finished(Voice voice, out bool checkOnResume, bool paused = false)
         {
-            if (source.isPlaying || WaitingForPlayback(source))
+            checkOnResume = false;
+            AudioSource source = voice.source;
+            if (source.isPlaying)
             {
+                return false;
+            }
+            if (paused || WaitingForPlayback(source))
+            {
+                checkOnResume = !voice.waitingToPlay;
                 return false;
             }
             // The clip could have finished loading and started playback between those two reads.
@@ -446,7 +458,11 @@ namespace WallstopStudios.DxAudio
                     continue;
                 }
 
-                if (voice == _current && !_paused && !_checkOnResume && voice.track != null && !voice.source.loop && Finished(voice.source))
+                if (voice.waitingToPlay && !_paused && !WaitingForPlayback(voice.source))
+                {
+                    voice.waitingToPlay = false;
+                }
+                if (voice == _current && !_paused && !_checkOnResume && voice.track != null && !voice.source.loop && Finished(voice, out _))
                 {
                     /*
                         A one-shot track ended on its own. Clear it, so a listener hears the stop and the same context
@@ -554,7 +570,7 @@ namespace WallstopStudios.DxAudio
                 The outgoing source can stop just before a new request. The Stopped listener may change
                 the request or claim that same voice. Finish the callback before choosing a voice to warm.
             */
-            if (!_paused && _current != null && _current.source != null && Finished(_current.source))
+            if (!_paused && _current != null && _current.source != null && Finished(_current, out _))
             {
                 Silence(_current);
             }
@@ -569,7 +585,7 @@ namespace WallstopStudios.DxAudio
                 return null;
             }
             // Keep the same voice through preparation and playback. A fade can end inside a factory.
-            Voice voice = CanContinue(_current, requested) ? _current : FindFadingOut(requested) ?? FreeVoice();
+            Voice voice = CanContinue(_current, requested, out _) ? _current : FindFadingOut(requested) ?? FreeVoice();
             if (voice.host != null)
             {
                 int configuration = voice.host.ConfigurationVersion;
@@ -587,8 +603,9 @@ namespace WallstopStudios.DxAudio
         private void StartSelection(MusicTrack next, Voice voice)
         {
             // A factory may ask for the original track again while it is paused.
-            bool sameAsSounding = voice == _current && CanContinue(voice, next);
-            bool reclaim = voice != null && voice.fadingOut && CanContinue(voice, next);
+            bool reuse = CanContinue(voice, next, out _checkOnResume);
+            bool sameAsSounding = reuse && voice == _current;
+            bool reclaim = reuse && voice.fadingOut;
             if (next == null || !VoiceClip.CanStart(next.Clip))
             {
                 if (_current != null)
@@ -603,7 +620,6 @@ namespace WallstopStudios.DxAudio
 
             float fadeIn = _library != null ? _library.FadeInSeconds : 0f;
             MusicEase fadeInEase = _library != null ? _library.FadeInEase : MusicEase.Linear;
-            _checkOnResume = (sameAsSounding || reclaim) && !voice.source.isPlaying;
             switch (MusicHandOff.Decide(sameAsSounding, sameAsSounding || IsPlaying, reclaim))
             {
                 case MusicHandOffKind.KeepSounding:
@@ -648,13 +664,10 @@ namespace WallstopStudios.DxAudio
                 return;
             }
 
-            if (CanContinue(_current, track))
+            if (!CanContinue(_current, track, out _checkOnResume))
             {
-                _checkOnResume = !_current.source.isPlaying;
-                return;
+                OnSelectionChanged(track);
             }
-
-            OnSelectionChanged(track);
         }
 
         private void StartVoice(Voice voice, MusicTrack track, float fadeIn, MusicEase fadeInEase)
@@ -680,6 +693,7 @@ namespace WallstopStudios.DxAudio
             voice.fade = new MusicRamp(0f, 1f, fadeIn, fadeInEase);
             Apply(voice, voice.fade.Value, _volumeRamp.Value);
             source.Play();
+            voice.waitingToPlay = _paused || WaitingForPlayback(source);
             if (_paused)
             {
                 source.Pause();
@@ -705,6 +719,7 @@ namespace WallstopStudios.DxAudio
         {
             voice.source.Stop();
             voice.track = null;
+            voice.waitingToPlay = false;
             voice.fadingOut = false;
             voice.fade = MusicRamp.At(0f);
             if (voice == _current)
@@ -715,21 +730,23 @@ namespace WallstopStudios.DxAudio
         }
 
         // The source might finish or lose its clip just before a request, before Tick can retire it.
-        private bool CanContinue(Voice voice, MusicTrack track)
+        private bool CanContinue(Voice voice, MusicTrack track, out bool checkOnResume)
         {
-            return voice != null && MusicTrack.SameMusic(voice.track, track) && HasPlayback(voice);
+            checkOnResume = false;
+            return voice != null && MusicTrack.SameMusic(voice.track, track) && HasPlayback(voice, out checkOnResume);
         }
 
-        private bool HasPlayback(Voice voice)
+        private bool HasPlayback(Voice voice, out bool checkOnResume)
         {
-            return VoiceClip.HoldsSound(voice.source) && (_paused || !Finished(voice.source));
+            checkOnResume = false;
+            return VoiceClip.HoldsSound(voice.source) && !Finished(voice, out checkOnResume, _paused);
         }
 
         private Voice FindFadingOut(MusicTrack track)
         {
             foreach (Voice voice in _voices)
             {
-                if (voice != null && voice.fadingOut && CanContinue(voice, track))
+                if (voice != null && voice.fadingOut && CanContinue(voice, track, out _))
                 {
                     return voice;
                 }
@@ -749,7 +766,7 @@ namespace WallstopStudios.DxAudio
                     continue;
                 }
 
-                if (voice.track == null || !HasPlayback(voice))
+                if (voice.track == null || !HasPlayback(voice, out _))
                 {
                     return voice;
                 }
@@ -859,6 +876,9 @@ namespace WallstopStudios.DxAudio
             public MusicTrack track;
             public MusicRamp fade = MusicRamp.At(0f);
             public bool fadingOut;
+
+            // The player paused a live voice or started it while playback was deferred.
+            public bool waitingToPlay;
 
             public Voice(AudioSource source, AudioLowPassFilter lowPass, AudioHighPassFilter highPass, AudioFilterHost host)
             {
