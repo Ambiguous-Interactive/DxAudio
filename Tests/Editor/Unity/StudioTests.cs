@@ -10,55 +10,6 @@ namespace WallstopStudios.DxAudio.Tests.Editor
     public sealed class StudioTests
     {
         [Test]
-        public void SpacePreviewsTheSelectionWithoutStealingInputFromOtherControls()
-        {
-            using MadeObjects made = new();
-            AudioClip clip = made.Track(AudioClip.Create("Plank", 8000, 1, 8000, false));
-            SfxCue cue = made.Track(SfxCue.Create(new[] { new SfxVariant(clip), new SfxVariant(clip) }, "Step"));
-            DxAudioStudio studio = new(new StudioSelection());
-            studio.Load(new Object[] { cue });
-            StudioAudition audition = studio.Q<StudioAudition>();
-            try
-            {
-                Assert.That(studio.TryTogglePreview(studio.Q<ToolbarSearchField>()), Is.False);
-                Assert.That(studio.TryTogglePreview(studio.Q<Button>("studio-next")), Is.False);
-                Assert.That(studio.TryTogglePreview(studio.Q<Button>("take-1")), Is.False);
-                Assert.That(audition.Source == null, Is.True);
-                Assert.That(studio.TryTogglePreview(studio.Q<Button>("take-0")), Is.True);
-                Assert.That(audition.Source != null, Is.True);
-                Assert.That(audition.Source.clip == clip, Is.True);
-                Assert.That(studio.TryTogglePreview(studio.Q<Button>(className: "dxa-selected")), Is.True);
-                Assert.That(audition.Source == null, Is.True);
-                studio.Search("nothing");
-                Assert.That(studio.TryTogglePreview(studio), Is.False);
-            }
-            finally
-            {
-                audition.Stop();
-            }
-        }
-
-        [Test]
-        public void FilteringAnAssetOutClearsTheToolbarCountAndRestoresTheSearchHint()
-        {
-            using MadeObjects made = new();
-            SfxCue cue = made.Track(SfxCue.Create(null, "Door"));
-            DxAudioStudio studio = new(new StudioSelection());
-            studio.Load(new Object[] { cue });
-            Button badge = studio.Q<Button>("studio-jump");
-            Label hint = studio.Q<Label>("studio-hint");
-            Assert.That(badge.enabledSelf, Is.True);
-            Assert.That(badge.Q<Label>().text, Is.EqualTo(studio.Q<Label>("studio-problem-count").text));
-            Assert.That(hint.style.display.value, Is.EqualTo(DisplayStyle.Flex));
-            studio.Search("missing");
-            Assert.That(badge.enabledSelf, Is.False);
-            Assert.That(hint.style.display.value, Is.EqualTo(DisplayStyle.None));
-            studio.Search(string.Empty);
-            Assert.That(badge.enabledSelf, Is.True);
-            Assert.That(hint.style.display.value, Is.EqualTo(DisplayStyle.Flex));
-        }
-
-        [Test]
         public void AClipDroppedAfterASyntheticTakeDoesNotInheritItsRecipe()
         {
             using MadeObjects made = new();
@@ -170,6 +121,11 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             StudioSelection selection = new() { Library = second, Target = cue };
             DxAudioStudio studio = new(selection);
             studio.Load(new Object[] { first, second, cue, other });
+            Button badge = studio.Q<Button>("studio-jump");
+            Label hint = studio.Q<Label>("studio-hint");
+            Assert.That(badge.enabledSelf, Is.True);
+            Assert.That(badge.Q<Label>().text, Is.EqualTo(studio.Q<Label>("studio-problem-count").text));
+            Assert.That(hint.style.display.value, Is.EqualTo(DisplayStyle.Flex));
 
             foreach (string query in new[] { " plank ", "FOOT", "timber" })
             {
@@ -180,10 +136,16 @@ namespace WallstopStudios.DxAudio.Tests.Editor
                 Assert.That(selection.Library == second, Is.True);
             }
 
+            Button selected = studio.Q<Button>(className: "dxa-selected");
             studio.Search("missing");
+            Assert.That(studio.TryTogglePreview(selected), Is.False);
+            Assert.That(badge.enabledSelf, Is.False);
+            Assert.That(hint.style.display.value, Is.EqualTo(DisplayStyle.None));
             Assert.That(studio.Q<Label>("studio-title") == null, Is.True);
             Assert.That(studio.Q<Label>("studio-empty").text, Does.Contain("No matches"));
             studio.Search(string.Empty);
+            Assert.That(badge.enabledSelf, Is.True);
+            Assert.That(hint.style.display.value, Is.EqualTo(DisplayStyle.Flex));
             Assert.That(studio.Q<Label>("studio-title").text, Is.EqualTo("Footstep"));
             Assert.That(selection.Library == second, Is.True);
 

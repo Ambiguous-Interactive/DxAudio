@@ -2,6 +2,7 @@ namespace WallstopStudios.DxAudio.Tests.Editor
 {
     using NUnit.Framework;
     using UnityEditor;
+    using UnityEditor.UIElements;
     using UnityEngine;
     using UnityEngine.UIElements;
     using WallstopStudios.DxAudio.Editor;
@@ -35,11 +36,21 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             AudioClip first = made.Track(AudioClip.Create("First", 8000, 1, 8000, false));
             AudioClip second = made.Track(AudioClip.Create("Second", 8000, 1, 8000, false));
             SfxCue cue = made.Track(SfxCue.Create(new[] { null, new SfxVariant(first, 0.25f), new SfxVariant(null), new SfxVariant(second) }, volume: 0.5f));
-            StudioTakes takes = new(cue);
-            StudioAudition audition = new(cue, null, takes);
+            DxAudioStudio studio = new(new StudioSelection());
+            studio.Load(new Object[] { cue });
+            StudioTakes takes = studio.Q<StudioTakes>();
+            StudioAudition audition = studio.Q<StudioAudition>();
             try
             {
                 Assert.That(takes.SelectedIndex, Is.EqualTo(1));
+                Assert.That(studio.TryTogglePreview(studio.Q<ToolbarSearchField>()), Is.False);
+                Assert.That(studio.TryTogglePreview(studio.Q<Button>("studio-next")), Is.False);
+                Assert.That(studio.TryTogglePreview(studio.Q<Button>("take-3")), Is.False);
+                Assert.That(audition.Source == null, Is.True);
+                Assert.That(studio.TryTogglePreview(studio.Q<Button>("take-1")), Is.True);
+                Assert.That(audition.Source.clip == first, Is.True);
+                Assert.That(studio.TryTogglePreview(studio.Q<Button>(className: "dxa-selected")), Is.True);
+                Assert.That(audition.Source == null, Is.True);
                 Assert.That(audition.NextIndex, Is.EqualTo(3));
                 AudioSource preview = audition.Play();
                 Assert.That(preview != null, Is.True);
