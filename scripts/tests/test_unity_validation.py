@@ -522,7 +522,14 @@ class PlayerBuildTests(unittest.TestCase):
                 ),
                 ("NonBitExactTierTwoFixturesAreReported", report_failed, output_node),
             ],
-            "AllocationTests": [("TheProfilerSeesASingleTransientAllocation", False, "")],
+            "AllocationTests": [
+                ("TheProfilerSeesASingleTransientAllocation", False, ""),
+                (
+                    "UpdatingAHeldLoopReusesTheVoiceWithoutAllocating",
+                    False,
+                    "<output>Held loop timing for updates on test CPU</output>",
+                ),
+            ],
         }
         suites: list[str] = []
         total_passed = 0
@@ -532,16 +539,17 @@ class PlayerBuildTests(unittest.TestCase):
             passed = 0
             failed = 0
             for name, is_failed, extra in cases:
+                full_name = f"WallstopStudios.DxAudio.Tests.Editor.{fixture}.{name}"
                 if is_failed:
                     failed += 1
                     parts.append(
-                        f'<test-case name="{name}" fullname="Tests.{fixture}.{name}" result="Failed">'
+                        f'<test-case name="{name}" fullname="{full_name}" result="Failed">'
                         f"{extra}<failure><message>Fixture exceeded Tier 2 bound.</message></failure></test-case>"
                     )
                 else:
                     passed += 1
                     parts.append(
-                        f'<test-case name="{name}" fullname="Tests.{fixture}.{name}" result="Passed">{extra}</test-case>'
+                        f'<test-case name="{name}" fullname="{full_name}" result="Passed">{extra}</test-case>'
                     )
             total_passed += passed
             total_failed += failed
@@ -567,8 +575,10 @@ class PlayerBuildTests(unittest.TestCase):
             passed = validation.check_allocation_result(
                 validation.parse_nunit_result_from_text(self._il2cpp_result_xml(all_exact))
             )
-        assert passed == 9
+        assert passed == 10
         assert all_exact.strip() in output.getvalue()
+        assert "IL2CPP Held loop timings" in output.getvalue()
+        assert "Held loop timing for updates on test CPU" in output.getvalue()
 
         with_noise = (
             "unrelated prefix\n"
@@ -767,13 +777,16 @@ class TimingTests(unittest.TestCase):
 
     def test_reports_scoped_measurements_but_keeps_samples_out_of_the_summary(self) -> None:
         document = (
-            '<test-run result="Passed" passed="1" total="1" failed="0" skipped="0" '
+            '<test-run result="Passed" passed="3" total="3" failed="0" skipped="0" '
             'inconclusive="0">'
             '<test-case fullname="WallstopStudios.DxAudio.Tests.Editor.DspHostTests.RecordDspRenderWallTime(8)" '
             'result="Passed" duration="0.200"><output>DxAudio DSP render: Noise Gate, '
             "added p95 534.00 us</output></test-case>"
             '<test-case fullname="WallstopStudios.DxAudio.Tests.Editor.DspDistortionTimingTests.RecordDistortionStageCosts" '
             'result="Passed" duration="0.400"><output>DxAudio Distortion samples: 0,1/2/3</output></test-case>'
+            '<test-case fullname="WallstopStudios.DxAudio.Tests.Editor.MixMonitorNativeAudioTests.'
+            'MusicSpectrumRespondsToDucksAndSfxMeterFollowsPan" result="Passed" duration="0.330">'
+            "<output>Held loop output peak ratio 0.500000 at half gain.</output></test-case>"
             "</test-run>"
         )
         output = io.StringIO()
@@ -785,6 +798,8 @@ class TimingTests(unittest.TestCase):
         text = output.getvalue()
         assert "DxAudio DSP render: Noise Gate, added p95 534.00 us" in text
         assert "DxAudio Distortion samples: 0,1/2/3" in text
+        assert "Unity EditMode Rendered loop output" in text
+        assert "Held loop output peak ratio 0.500000 at half gain." in text
 
 
 class ActivationTests(unittest.TestCase):
