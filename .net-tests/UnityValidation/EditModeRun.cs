@@ -181,6 +181,7 @@ namespace WallstopStudios.DxAudio.Validation
                 string busy = Busy(out int idle);
                 if (_finished + TimeoutSeconds <= now)
                 {
+                    busy ??= "waiting for a stable idle count";
                     throw new TimeoutException(
                         $"EditMode cleanup did not settle within {TimeoutSeconds} seconds. Last activity: {busy}. Worker target: {AssetDatabase.DesiredWorkerCount}. {WorkerCounts()}."
                     );
