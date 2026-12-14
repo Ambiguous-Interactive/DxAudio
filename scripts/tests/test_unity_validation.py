@@ -913,7 +913,8 @@ class MainTests(unittest.TestCase):
                         "WallstopStudios.DxAudio.Validation.EditModeRun.Run"
                     )
                 else:
-                    assert "-runTests" in args and "-executeMethod" not in args
+                    assert "-runTests" in args
+                    assert "-executeMethod" not in args
                 for flag, value in (
                     ("-refreshImportMode", "InProcess"),
                     ("-desiredWorkerCount", "1"),

@@ -234,6 +234,20 @@ if "-runTests" in args or drain:
         result = "Skipped" if skipped else "Passed"
         probes.extend([f'<test-case fullname="{scope}AssetRefreshStaysInProcessOnTheEditorAffectedByTheShutdownCrash" result="{result}" duration="0.010"/>'] * copies)
         passed += copies - skipped
+    if drain:
+        playback = "WallstopStudios.DxAudio.Tests.Editor.MixMonitorNativeAudioTests."
+        for name, method in (
+            ("transport", "TransportLoopsCapturedFramesAndCopiesTheirDataInPlayMode"),
+            ("meter", "MusicSpectrumRespondsToDucksAndSfxMeterFollowsPan"),
+        ):
+            if control == "missing-" + name:
+                continue
+            copies = 2 if control == "duplicate-" + name else 1
+            ignored = control == "skipped-" + name
+            result = "Skipped" if ignored else "Passed"
+            probes.extend([f'<test-case fullname="{playback}{method}" result="{result}" duration="0.500"/>'] * copies)
+            skipped += int(ignored)
+            passed += copies - int(ignored)
     parts = [
         f'<test-run result="Passed" passed="{passed}" total="{passed + skipped}" failed="{failed}" skipped="{skipped}" inconclusive="0">',
         f'<test-suite type="TestFixture" fullname="{os.environ.get("FAKE_FIXTURE", "AnalyzerFixtures")}" duration="{fixture_time}">',
@@ -1063,6 +1077,17 @@ class UnityRunnerTests(unittest.TestCase):
         )
         self.assertEqual(2, log.count("Unity confirmed import worker shutdown"), log)
         self.assert_editors_stopped(calls, log)
+
+    def test_affected_editor_requires_both_play_mode_transitions(self):
+        for name in ("transport", "meter"):
+            for action in ("missing", "duplicate", "skipped"):
+                with self.subTest(name=name, action=action):
+                    status, log = self.run_validation("--unity-version", "6000.5.2f1", control=f"{action}-{name}")
+                    if name == "meter" and action == "skipped":
+                        self.assertEqual(0, status, log)
+                    else:
+                        self.assertEqual(1, status, log)
+                        self.assertIn("MixMonitorNativeAudioTests", log)
 
     def test_lost_analyzer_or_integration_evidence_fails(self):
         status, log = self.run_validation(integration="3.3.0")

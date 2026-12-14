@@ -16,6 +16,15 @@ namespace WallstopStudios.DxAudio.Validation
         private const BindingFlags StaticMethods = BindingFlags.Static | BindingFlags.Public | BindingFlags.NonPublic;
         private const double QuietSeconds = 0.5;
         private const double TimeoutSeconds = 30;
+        private const string Results = "DxAudio.EditMode.Results";
+        private const string Outcome = "DxAudio.EditMode.Outcome";
+        private const string Finished = "DxAudio.EditMode.Finished";
+
+        private static int ExitCode
+        {
+            get => SessionState.GetInt(Outcome, 0);
+            set => SessionState.SetInt(Outcome, value);
+        }
 
         // Neither live count is part of the public API. Only the affected CI pin stages this file.
         private static readonly MethodInfo Running = typeof(TestRunnerApi).GetMethod("IsRunActive", StaticMethods, null, Type.EmptyTypes, null);
@@ -30,10 +39,8 @@ namespace WallstopStudios.DxAudio.Validation
             "suspendedWorkerCount",
         };
 
-        private readonly TestRunnerApi _api = ScriptableObject.CreateInstance<TestRunnerApi>();
         private readonly string _results;
-        private int _exitCode;
-        private double _finished = -1;
+        private double _finished = SessionState.GetFloat(Finished, -1f);
         private double _quietSince = -1;
 
         private EditModeRun(string results)
@@ -52,9 +59,36 @@ namespace WallstopStudios.DxAudio.Validation
 
             int category = Array.IndexOf(args, "-testCategory");
             Filter filter = new() { testMode = TestMode.EditMode, categoryNames = category < 0 ? null : new[] { args[category + 1] } };
-            EditModeRun run = new(args[results + 1]);
-            run._api.RegisterCallbacks(run);
-            _ = run._api.Execute(new ExecutionSettings(filter));
+            SessionState.SetString(Results, args[results + 1]);
+            AttachToRun();
+            TestRunnerApi api = ScriptableObject.CreateInstance<TestRunnerApi>();
+            try
+            {
+                _ = api.Execute(new ExecutionSettings(filter));
+            }
+            finally
+            {
+                UnityEngine.Object.DestroyImmediate(api);
+            }
+        }
+
+        // EnterPlayMode and ExitPlayMode reload the domain during the native meter tests.
+        // The framework restores the job. Restore our listener without scheduling it again.
+        [InitializeOnLoadMethod]
+        private static void AttachToRun()
+        {
+            string path = SessionState.GetString(Results, string.Empty);
+            if (string.IsNullOrEmpty(path))
+            {
+                return;
+            }
+
+            EditModeRun run = new(path);
+            TestRunnerApi.RegisterTestCallback(run);
+            if (0 <= run._finished)
+            {
+                EditorApplication.update += run.CheckShutdown;
+            }
         }
 
         private static string Busy()
@@ -90,7 +124,7 @@ namespace WallstopStudios.DxAudio.Validation
         {
             if (!result.Test.IsSuite && result.TestStatus is TestStatus.Failed or TestStatus.Inconclusive)
             {
-                _exitCode = 2;
+                ExitCode = 2;
             }
         }
 
@@ -101,7 +135,7 @@ namespace WallstopStudios.DxAudio.Validation
                 TestRunnerApi.SaveResultToFile(result, _results);
                 if (result.PassCount == 0 || result.FailCount != 0 || result.TestStatus != TestStatus.Passed)
                 {
-                    _exitCode = 2;
+                    ExitCode = 2;
                 }
                 AwaitShutdown();
             }
@@ -114,7 +148,7 @@ namespace WallstopStudios.DxAudio.Validation
         public void OnError(string message)
         {
             Debug.LogError(message);
-            _exitCode = 3;
+            ExitCode = 3;
             AwaitShutdown();
         }
 
@@ -123,6 +157,7 @@ namespace WallstopStudios.DxAudio.Validation
             if (_finished < 0)
             {
                 _finished = EditorApplication.timeSinceStartup;
+                SessionState.SetFloat(Finished, (float)_finished);
                 EditorApplication.update += CheckShutdown;
             }
         }
@@ -161,13 +196,16 @@ namespace WallstopStudios.DxAudio.Validation
             catch (Exception error)
             {
                 Debug.LogException(error);
-                _exitCode = 3;
+                ExitCode = 3;
             }
 
             EditorApplication.update -= CheckShutdown;
-            _api.UnregisterCallbacks(this);
-            UnityEngine.Object.DestroyImmediate(_api);
-            EditorApplication.Exit(_exitCode);
+            TestRunnerApi.UnregisterTestCallback(this);
+            int code = ExitCode;
+            SessionState.EraseString(Results);
+            SessionState.EraseInt(Outcome);
+            SessionState.EraseFloat(Finished);
+            EditorApplication.Exit(code);
         }
     }
 }

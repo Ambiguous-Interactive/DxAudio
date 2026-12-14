@@ -926,18 +926,25 @@ def _validate_results(
     passed = assert_passing_nunit_result(root)
     if paired_label:
         check_paired_probes(root, paired_label)
-    scope = "WallstopStudios.DxAudio.Tests.Editor.AnalyzerActivation."
+    scope = "WallstopStudios.DxAudio.Tests.Editor."
     controls = [
-        "AllExpectedAssembliesUseThePinnedAnalyzers",
-        "AssemblyDefinitionsMatchTheCompilerReferenceGraph",
-        "EditorOnlyAssembliesContainNoConcreteMonoBehaviours",
+        "AnalyzerActivation.AllExpectedAssembliesUseThePinnedAnalyzers",
+        "AnalyzerActivation.AssemblyDefinitionsMatchTheCompilerReferenceGraph",
+        "AnalyzerActivation.EditorOnlyAssembliesContainNoConcreteMonoBehaviours",
     ]
     if in_process:
-        controls.append("AssetRefreshStaysInProcessOnTheEditorAffectedByTheShutdownCrash")
+        controls.extend(
+            (
+                "AnalyzerActivation.AssetRefreshStaysInProcessOnTheEditorAffectedByTheShutdownCrash",
+                "MixMonitorNativeAudioTests.TransportLoopsCapturedFramesAndCopiesTheirDataInPlayMode",
+            )
+        )
+        # The stereo probe enters Play Mode but can skip when offline rendering is unavailable.
+        spectrum = "MixMonitorNativeAudioTests.MusicSpectrumRespondsToDucksAndSfxMeterFollowsPan"
+        if len(root.findall(f".//test-case[@fullname='{scope}{spectrum}']")) != 1:
+            raise ValidationFailure(f"Unity did not report exactly one {spectrum} result.")
     for test in controls:
-        evidence = [
-            case for case in root.findall(".//test-case") if case.get("fullname") == scope + test
-        ]
+        evidence = root.findall(f".//test-case[@fullname='{scope}{test}']")
         if len(evidence) != 1 or evidence[0].get("result") != "Passed":
             raise ValidationFailure(f"Unity did not report a passing {test} control.")
     if in_process:
