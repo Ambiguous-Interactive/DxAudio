@@ -38,13 +38,13 @@ class EditorWorkers:
         self.first_seen: dict[int, int] = {}
 
     def sample(self) -> None:
+        now = wintypes.FILETIME()
+        self.kernel.GetSystemTimePreciseAsFileTime(ctypes.byref(now))
         snapshot = self.kernel.CreateToolhelp32Snapshot(2, 0)  # TH32CS_SNAPPROCESS
         if snapshot == ctypes.c_void_p(-1).value:
             raise OSError("Could not enumerate Unity import workers.")
         handle = ctypes.c_void_p(snapshot)
         try:
-            now = wintypes.FILETIME()
-            self.kernel.GetSystemTimePreciseAsFileTime(ctypes.byref(now))
             row = ProcessEntry()
             row.size = ctypes.sizeof(row)
             found = self.kernel.Process32FirstW(handle, ctypes.byref(row))
@@ -84,13 +84,14 @@ class EditorWorkers:
         started, exited = self._lifetime(self.editor)
         codes: list[int] = []
         for pid, worker in self.workers.items():
+            code = wintypes.DWORD()
+            read = self.kernel.GetExitCodeProcess(worker, ctypes.byref(code))
             born, ended = self._lifetime(worker)
             if self.first_seen[pid] < born:
-                raise OSError(f"Unity worker PID {pid} was reused before observation.")
+                raise OSError(f"Could not confirm Unity worker PID {pid} at the first snapshot.")
             if born < started:
                 continue  # An earlier process had the editor's PID.
-            code = wintypes.DWORD()
-            if not self.kernel.GetExitCodeProcess(worker, ctypes.byref(code)):
+            if not read:
                 raise OSError("Could not read a Unity import worker exit code.")
             if not ended or exited <= ended:
                 raise OSError(
