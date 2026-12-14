@@ -277,6 +277,7 @@ namespace WallstopStudios.DxAudio
         private int[] _heldVoices = Array.Empty<int>();
         private int _heldCount;
         private bool _preparing;
+        private AudioClip _pendingClip;
         private bool _reportingDrop;
         private bool _rebuildPending;
         private int _roundRobin;
@@ -699,7 +700,7 @@ namespace WallstopStudios.DxAudio
             _preparing = true;
             try
             {
-                resolved = _playback.TryResolve(cue, out play);
+                resolved = _playback.TryResolve(cue, ref _pendingClip, out play) && play.Clip != null;
                 if (resolved && !_rebuildPending && voice != null)
                 {
                     voice.Stop();
@@ -708,6 +709,7 @@ namespace WallstopStudios.DxAudio
             }
             finally
             {
+                _pendingClip = null;
                 _preparing = false;
                 rebuilt = _rebuildPending;
                 if (rebuilt)
@@ -724,7 +726,7 @@ namespace WallstopStudios.DxAudio
                 return Drop(cue, SfxDropReason.NoVoice);
             }
 
-            if (!resolved)
+            if (!resolved || play.Clip == null)
             {
                 handle = new();
                 return Drop(cue, SfxDropReason.NotPlayable);
@@ -996,6 +998,10 @@ namespace WallstopStudios.DxAudio
             if (clip == null)
             {
                 return false;
+            }
+            if (ReferenceEquals(clip, _pendingClip))
+            {
+                return true;
             }
 
             for (int index = 0; index < _voices.Length; ++index)

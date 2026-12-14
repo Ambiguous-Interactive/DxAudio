@@ -351,6 +351,55 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             Assert.That(player.GetComponentsInChildren<AudioSource>().Length, Is.EqualTo(3));
         }
 
+        [TestCase(false, false)]
+        [TestCase(false, true)]
+        [TestCase(true, false)]
+        [TestCase(true, true)]
+        public void ADrawMayEvictTheSelectedRecipeOrReleaseARecording(bool duringPitch, bool synthetic)
+        {
+            using MadeObjects made = new();
+            AudioClip clip = Clip(made);
+            DspNoiseAsset noise = made.Track(DspNoiseAsset.Create());
+            DspGraphAsset graph = made.Track(DspGraphAsset.CreateSourceGraph(new[] { DspGraphNode.ForSource("noise", noise) }, null, "noise"));
+            SfxRenderRecipe first = new(graph, seed: 1UL, lengthSeconds: 0.1f);
+            SfxRenderRecipe other = new(graph, seed: 2UL, lengthSeconds: 0.1f);
+            SfxVariant take = synthetic ? SfxVariant.FromRecipe(first) : new SfxVariant(clip);
+            SfxCue loop = made.Track(SfxCue.Create(new[] { take }, loop: true));
+            SfxCue replacement = made.Track(SfxCue.Create(new[] { SfxVariant.FromRecipe(other) }));
+            const int Seed = 37;
+            SfxPlayer player = SfxPlayer(made, SfxLibrary.Create(new[] { loop }, voiceCount: 1, drawSeed: Seed));
+            player.WarmClipCacheBudgetBytes = first.EstimatedPcmBytes;
+            DrawOnce pitch = new();
+            DrawOnce level = new();
+            player.RandomFactory = seed => seed == Seed ? pitch : level;
+            void Release()
+            {
+                if (synthetic)
+                {
+                    Assert.That(player.Warm(replacement), Is.True);
+                }
+                else
+                {
+                    made.DestroyNow(clip);
+                }
+            }
+
+            if (duringPitch)
+            {
+                pitch.onDraw = () => pitch.onDraw = Release;
+            }
+            else
+            {
+                level.onDraw = Release;
+            }
+            Assert.That(player.TryPlayLooping(loop, out SfxLoopHandle held), Is.EqualTo(synthetic));
+            Assert.That(player.WarmClipCacheRetiredCount, Is.EqualTo(synthetic ? 1 : 0));
+            player.ReclaimLostHolds();
+            Assert.That(player.IsLoopHeld(held), Is.EqualTo(synthetic));
+            Assert.That(player.StopLoop(held), Is.EqualTo(synthetic));
+            Assert.That(player.WarmClipCacheRetiredCount, Is.Zero);
+        }
+
         [Test]
         public void PlayerVolumeHalvesLiveVoicesWithoutRestarting()
         {
