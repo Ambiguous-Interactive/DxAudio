@@ -525,10 +525,10 @@ namespace WallstopStudios.DxAudio
         /// The pool prepares every cue its library lists. Call this for cues held by reference to move their first-use
         /// preparation out of the play call.
         /// </remarks>
-        /// <returns><see langword="false" /> during voice construction, recursive warmup or a failed render or when the bank changes.</returns>
+        /// <returns><see langword="false" /> if no hosts are ready, warmup reenters, rendering fails or the bank changes.</returns>
         public bool Warm(SfxCue cue)
         {
-            if (cue == null || _hosts.Length == 0 || _hosts[0] == null || _warming)
+            if (cue == null || _hosts.Length == 0 || _warming)
             {
                 return false;
             }
@@ -537,15 +537,20 @@ namespace WallstopStudios.DxAudio
             SfxLibrary selected = _library;
             _preparing = true;
             _warming = true;
-            bool warmed;
+            bool warmed = false;
+            bool found = false;
             bool rebuilt;
             try
             {
-                warmed = _playback.Warm(cue);
                 foreach (AudioFilterHost host in _hosts)
                 {
                     if (host != null)
                     {
+                        if (!found)
+                        {
+                            found = true;
+                            warmed = _playback.Warm(cue);
+                        }
                         host.Warm(cue.Chain);
                         host.Warm(cue.Graph);
                     }
@@ -554,7 +559,7 @@ namespace WallstopStudios.DxAudio
             finally
             {
                 _warming = false;
-                rebuilt = !nested && FinishSetup(selected);
+                rebuilt = nested ? _rebuildPending : FinishSetup(selected);
             }
             return warmed && !rebuilt;
         }

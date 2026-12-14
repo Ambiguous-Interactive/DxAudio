@@ -456,6 +456,7 @@ namespace WallstopStudios.DxAudio.Tests.Editor
                 {
                     draw = new DrawOnce();
                     player.Library = library;
+                    Assert.That(player.Warm(cue), Is.False, "The current hosts will be replaced.");
                 }
                 else
                 {

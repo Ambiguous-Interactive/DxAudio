@@ -746,17 +746,23 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             Assert.That(host.LiveBusChain.Count, Is.EqualTo(1), "the music bus reaches the voice");
         }
 
-        [Test]
-        public void AGameCanWarmAReferenceCueBeforePlayingIt()
+        [TestCase(false)]
+        [TestCase(true)]
+        public void AGameCanWarmAReferenceCueBeforePlayingIt(bool loseFirstVoice)
         {
             using MadeObjects made = new();
             DspChainAsset chain = Chain(made, made.Track(DspDistortionAsset.Create(drive: 4f)));
             SfxCue cue = made.Track(SfxCue.Create(new[] { new SfxVariant(Clip(made)) }, chain: chain));
             SfxPlayer player = Player(made, SfxLibrary.Create(new SfxCue[0], voiceCount: 2));
+            if (loseFirstVoice)
+            {
+                made.DestroyNow(made.Track(player.GetMonitorSource(0).gameObject));
+            }
 
             Assert.That(player.Warm(cue), Is.True, "the pool warms what the library lists; a reference cue needs this call");
 
             IReadOnlyList<AudioFilterHost> hosts = player.GetComponentsInChildren<AudioFilterHost>();
+            Assert.That(hosts.Count, Is.EqualTo(loseFirstVoice ? 1 : 2));
             for (int index = 0; index < hosts.Count; ++index)
             {
                 Assert.That(hosts[index].IsPrepared(chain), Is.True, "every voice is ready before the first play");
