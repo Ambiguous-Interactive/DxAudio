@@ -6,6 +6,7 @@ All notable changes to this package are documented here. The format follows [Kee
 
 ### Added
 
+- Play the same take on each animation or dialogue signal with `TryPlayDrivenLoop` and `RestartLoop` ([#382](https://github.com/Ambiguous-Interactive/DxAudio/issues/382)).
 - Move or fade a held loop with `TrySetLoopPosition` and `TrySetLoopGain`, and check ownership with `IsLoopHeld` ([#381](https://github.com/Ambiguous-Interactive/DxAudio/issues/381)).
 - Switch between Tight and Open in the **Drum synthesis** sample to compare the decay of two seeded drum loops ([#335](https://github.com/Ambiguous-Interactive/DxAudio/issues/335)).
 - Use DxAudio Studio to search libraries, compare takes with Space and a peak meter, edit variation and 3D falloff, and jump to problems to fix or silence them ([#131](https://github.com/Ambiguous-Interactive/DxAudio/issues/131)).
@@ -19,6 +20,8 @@ All notable changes to this package are documented here. The format follows [Kee
 
 ### Fixed
 
+- Keep playing through the current SFX bus when a replacement factory throws ([#398](https://github.com/Ambiguous-Interactive/DxAudio/pull/398)).
+- Keep the requested library and its random streams when a custom factory changes the bank during voice setup ([#393](https://github.com/Ambiguous-Interactive/DxAudio/issues/393)).
 - Count failed fallback plays without calling the same player's `CueDropped` handlers recursively ([#394](https://github.com/Ambiguous-Interactive/DxAudio/pull/394)).
 - Keep the complete 12-byte `SfxLoopHandle` to reject stale and foreign handles after a lease wraps, and rebuild any native layouts that used the old 8-byte handle ([#386](https://github.com/Ambiguous-Interactive/DxAudio/issues/386)).
 - Release a lost loop when diagnostics read the voice and stop SFX and music that lost their data just before a pause ([#388](https://github.com/Ambiguous-Interactive/DxAudio/issues/388)).

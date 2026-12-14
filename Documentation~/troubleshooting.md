@@ -25,17 +25,23 @@ make no sound. Subscribe to `CueDropped` to read the reason for a refusal.
 
 ## A cue is dropped
 
-| Reason            | Cause                                                                | Fix                                                        |
-| ----------------- | -------------------------------------------------------------------- | ---------------------------------------------------------- |
-| `Throttled`       | The cue played inside its **Minimum Interval Seconds**               | Lower the interval. A burst inside the limit is expected.  |
-| `NoVoice`         | Every voice plays a cue of equal or higher priority, or holds a loop | Raise **Voice Count**, or give this cue a higher priority. |
-| `LoopLimit`       | The library's looping voice limit is reached                         | End another loop, or raise **Looping Voice Limit**.        |
-| `NotPlayable`     | Missing key, no playable take or invalid 3D coordinates              | Check the key, clip or recipe, and world position.         |
-| `WrongPlayMethod` | A looping cue sent to `Play`, or a one-shot sent to `TryPlayLooping` | Use `TryPlayLooping` for a cue with **Loop** set.          |
+| Reason            | Cause                                                                | Fix                                                                      |
+| ----------------- | -------------------------------------------------------------------- | ------------------------------------------------------------------------ |
+| `Throttled`       | The cue played inside its **Minimum Interval Seconds**               | Lower the interval. A burst inside the limit is expected.                |
+| `NoVoice`         | Every voice plays a cue of equal or higher priority, or holds a loop | Raise **Voice Count**, or give this cue a higher priority.               |
+| `LoopLimit`       | The library's looping voice limit is reached                         | End another loop, or raise **Looping Voice Limit**.                      |
+| `NotPlayable`     | Missing key, no playable take or invalid 3D coordinates              | Check the key, clip or recipe, and world position.                       |
+| `WrongPlayMethod` | A looping cue sent to `Play`, or a one-shot sent to a loop method    | Use `TryPlayLooping` or `TryPlayDrivenLoop` for a cue with **Loop** set. |
 
-Keep playback and library changes outside `NextDouble` and custom effect setup. A nested start on
-the same player returns `NoVoice`. Replacing the library during setup cancels the original start
-and resets take history before the player builds the new voices.
+A start inside a random factory, `NextDouble` or effect setup returns `NoVoice` on that player.
+Replacing the library during a draw cancels the original start and resets take history. If a
+factory switches banks while the player is building voices, the player builds the replacement
+once. If that bank changes again, the next play builds the latest bank. A factory exception
+reaches the caller. Fix the cause and play again to rebuild a failed pool. If recovery changes the
+bank, the pending play returns `NoVoice`. Look up the key again in the new bank.
+
+During a bus change, the player prepares every voice before switching any of them. If a factory
+replaces that bus, it prepares the replacement once. Further changes wait for the next play.
 
 ## A loop stays in one place or goes silent
 
@@ -44,9 +50,12 @@ A 2D cue rejects `TrySetLoopPosition`. Set **Spatial blend** above zero before s
 For a quiet loop, set its gain to one and check the take level, player volume, mute, audition and mixer route.
 See [Follow a moving object](cues.md#follow-a-moving-object).
 
+A [loop driven by an animation](cues.md#follow-an-animation) can wait in silence for its next signal.
+Use `RestartLoop` after the pause ends. For a continuous engine loop, take offsets have no effect.
+
 ## A loop does not stop
 
-`StopLoop` takes the handle `TryPlayLooping` returned. A handle from an earlier loop, or from a voice another cue
+`StopLoop` takes the handle from `TryPlayLooping` or `TryPlayDrivenLoop`. A handle from an earlier loop, or from a voice another cue
 reused, matches nothing, so it stops nothing and returns `false`. Store the handle from the call that started the loop
 and clear it after a stop. `StopAll` ends everything, loops included.
 

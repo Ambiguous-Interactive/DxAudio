@@ -62,8 +62,9 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             Assert.That(variation.LowPassHertz(0.5f), Is.Zero);
         }
 
-        [Test]
-        public void LowPassResetsEachChannelShapeWhenAVoiceStartsAgain()
+        [TestCase(false)]
+        [TestCase(true)]
+        public void LowPassResetsEachChannelShapeWhenAVoiceStartsAgain(bool restart)
         {
             SfxLowPass stage = new(48_000, 64, 2);
             stage.Begin(2_000f);
@@ -74,7 +75,14 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             Assert.That(mono[0], Is.InRange(0.01f, 0.02f));
             Assert.That(stereo[1], Is.EqualTo(mono[0]));
 
-            stage.Begin(2_000f);
+            if (restart)
+            {
+                stage.ForgetHistory();
+            }
+            else
+            {
+                stage.Begin(2_000f);
+            }
             float[] silence = new float[4];
             stage.Process(silence, 1);
             Assert.That(silence, Is.All.Zero);

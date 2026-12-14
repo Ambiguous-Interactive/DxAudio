@@ -59,11 +59,16 @@ unity-helpers generator, implement `ISfxRandom.NextDouble()` by forwarding to th
 Low-pass uses its own internal stream. The player prepares shuffle storage for cues in the library. Call `Warm(cue)` before
 playing a cue held by reference to move its shuffle and DSP setup out of the first play.
 
+Set the factory outside playback when possible. If a callback changes it, the current draw finishes on
+the original streams. The next play prepares the new streams. If that factory replaces itself again,
+the play returns `false` with `NoVoice`. Existing voices keep playing.
+
 ## Loops
 
-Set **Loop** on the cue. Use `TryPlayLooping` to start it and keep the returned handle until you call
-`StopLoop`. A loop counts toward the library's **Looping Voice Limit** even at zero gain. A request beyond
-the limit returns `false` and reports `LoopLimit`.
+Set **Loop** on the cue. Use `TryPlayLooping` for continuous playback from sample zero. Use
+`TryPlayDrivenLoop` when each pass starts on a signal. Keep the handle until you call `StopLoop`.
+Both count toward the library's **Looping Voice Limit** even when silent. A request beyond the limit
+returns `false` and reports `LoopLimit`.
 
 ### Follow a moving object
 
@@ -128,6 +133,62 @@ voice and clears rate limits.
 Keep the complete handle the player returns. The public `voice` and `lease` fields still determine
 equality. Rebuilding a handle from those two numbers loses protection against a reused lease after the
 32-bit counter wraps. The handle grew from 8 to 12 bytes. Rebuild any native layouts that embed one.
+
+### Follow an animation
+
+Turn on **Loop** and give each take its start offset. Save this as `StampSound.cs`. Assign the player
+and cue. Add an animation event that calls `Strike` once per cycle. Call `Release` when the machine stops.
+
+<!-- snippet: unity file -->
+
+```csharp
+using UnityEngine;
+using WallstopStudios.DxAudio;
+
+public sealed class StampSound : MonoBehaviour
+{
+    public SfxPlayer player;
+    public SfxCue strike;
+
+    private SfxPlayer _owner;
+    private SfxLoopHandle _loop;
+
+    public void Strike()
+    {
+        if (_owner != null && (_owner.RestartLoop(_loop) || _owner.IsLoopHeld(_loop)))
+        {
+            return;
+        }
+
+        _owner = player;
+        if (_owner != null && !_owner.Paused && strike != null && (!AudioListener.pause || strike.IgnoresListenerPause))
+        {
+            _owner.TryPlayDrivenLoop(strike, out _loop);
+        }
+    }
+
+    public void Release()
+    {
+        if (_owner != null)
+        {
+            _owner.StopLoop(_loop);
+            _owner = null;
+        }
+    }
+
+    private void OnDisable() => Release();
+}
+```
+
+The first signal plays the chosen take once. Keep the same player until you release it. The next signal
+clears the previous pass's effect history and restarts at the same offset with the same pitch, level
+and placement. It can cut the first pass short. If the clip ends first, its voice
+stays reserved and silent. You can move the loop, change its gain or release it during that gap.
+Use PCM when precise timing matters. Compressed clips can seek to nearby packet boundaries.
+
+`RestartLoop` returns `false` for a stale handle, a continuous loop or a paused player. It also skips
+a signal during listener pause unless the cue ignores listener pause. Skipped signals stay skipped
+after playback resumes. For a sound that repeats continuously from sample zero, use `TryPlayLooping`.
 
 ## How a voice is chosen
 

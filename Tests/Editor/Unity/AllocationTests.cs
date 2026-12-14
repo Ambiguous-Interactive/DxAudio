@@ -65,48 +65,92 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             Assert.That(started, Is.EqualTo(MeasuredCalls), "Every measured play must reach the DSP host.");
         }
 
-        [Test]
-        public void UpdatingAHeldLoopReusesTheVoiceWithoutAllocating()
+        [TestCase(false)]
+        [TestCase(true)]
+        public void UpdatingAHeldLoopReusesTheVoiceWithoutAllocating(bool signal)
         {
             using MadeObjects made = new();
             SfxCue cue = made.Track(SfxCue.Create(new[] { new SfxVariant(Clip(made)) }, loop: true, spatialBlend: 1f));
             SfxPlayer player = SfxPlayer(made, SfxLibrary.Create(new[] { cue }, voiceCount: 1, loopingVoiceLimit: 1));
             Assert.That(player.TryPlayLooping(cue, Vector3.zero, out SfxLoopHandle previous), Is.True);
             Assert.That(player.StopLoop(previous), Is.True);
-            Assert.That(player.TryPlayLooping(cue, Vector3.zero, out SfxLoopHandle loop), Is.True);
+            bool started = signal ? player.TryPlayDrivenLoop(cue, Vector3.zero, out SfxLoopHandle loop) : player.TryPlayLooping(cue, Vector3.zero, out loop);
+            Assert.That(started, Is.True);
             try
             {
                 const int Batches = 100;
                 const int Calls = MeasuredCalls / Batches;
                 long[] ticks = new long[Batches];
+                long[] fresh = new long[Batches];
                 int batch = 0;
                 int updated = 0;
-                void MeasureBatch()
+                int replaced = 0;
+                void Replace()
                 {
                     long start = Stopwatch.GetTimestamp();
                     for (int call = 0; call < Calls; ++call)
                     {
+                        if (player.StopLoop(loop) && player.TryPlayDrivenLoop(cue, Vector3.zero, out loop))
+                        {
+                            ++replaced;
+                        }
+                    }
+                    fresh[batch] = Stopwatch.GetTimestamp() - start;
+                }
+
+                void MeasureBatch()
+                {
+                    // Alternate which operation goes first on the same player.
+                    bool first = batch % 2 == 0;
+                    if (signal && first)
+                    {
+                        Replace();
+                    }
+
+                    long start = Stopwatch.GetTimestamp();
+                    for (int call = 0; call < Calls; ++call)
+                    {
                         float x = call / (float)Calls;
-                        if (player.IsLoopHeld(loop) && player.TrySetLoopGain(loop, x) && player.TrySetLoopPosition(loop, new Vector3(x, 0f, 1f)) && !player.StopLoop(previous))
+                        bool ok = signal
+                            ? player.RestartLoop(loop)
+                            : player.IsLoopHeld(loop) && player.TrySetLoopGain(loop, x) && player.TrySetLoopPosition(loop, new Vector3(x, 0f, 1f)) && !player.StopLoop(previous);
+                        if (ok)
                         {
                             ++updated;
                         }
                     }
-                    ticks[batch++] = Stopwatch.GetTimestamp() - start;
+                    ticks[batch] = Stopwatch.GetTimestamp() - start;
+                    if (signal && !first)
+                    {
+                        Replace();
+                    }
+                    ++batch;
+                }
+
+                void Report(string operation, long[] durations)
+                {
+                    Array.Sort(durations);
+                    double perCall = 1_000_000d / Stopwatch.Frequency / Calls;
+                    double median = (durations[49] + durations[50]) * 0.5d * perCall;
+                    TestContext.Out.WriteLine(
+                        $"Held loop timing for {operation} on {SystemInfo.processorType}, {Batches} batches of {Calls}. Median {median:F3} us, p95 {durations[94] * perCall:F3} us per update."
+                    );
                 }
 
                 MeasureBatch();
                 Assert.That(updated, Is.EqualTo(Calls));
+                Assert.That(replaced, Is.EqualTo(signal ? Calls : 0));
                 batch = 0;
                 updated = 0;
+                replaced = 0;
                 AllocationCounter.AssertNoAllocations(MeasureBatch, Batches, "A batch of held loop updates");
                 Assert.That(updated, Is.EqualTo(MeasuredCalls));
-                Array.Sort(ticks);
-                double perCall = 1_000_000d / Stopwatch.Frequency / Calls;
-                double median = (ticks[49] + ticks[50]) * 0.5d * perCall;
-                TestContext.Out.WriteLine(
-                    $"Held loop timing for updates on {SystemInfo.processorType}, {Batches} batches of {Calls}. Median {median:F3} us, p95 {ticks[94] * perCall:F3} us per update."
-                );
+                Assert.That(replaced, Is.EqualTo(signal ? MeasuredCalls : 0));
+                Report(signal ? "restarts" : "updates", ticks);
+                if (signal)
+                {
+                    Report("release and play", fresh);
+                }
             }
             finally
             {

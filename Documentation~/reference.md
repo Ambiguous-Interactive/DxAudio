@@ -16,25 +16,25 @@ doc_type: reference
 
 ## Cue fields
 
-| Field                        | Does                                                                                                |
-| ---------------------------- | --------------------------------------------------------------------------------------------------- |
-| **Key**                      | The name `Play(string)` looks up in the library. Optional for cues played by reference.             |
-| **Takes**                    | The recordings. Each has its own start offset and level reduction from -24 to 0 dB.                 |
-| **Shuffle Takes**            | Plays each available take once per cycle. With this off, a draw excludes only the last take.        |
-| **Volume**                   | Gain for this cue, applied on the voice.                                                            |
-| **Pitch Jitter**             | Legacy random pitch around the recording's original pitch.                                          |
-| **Pitch Range**              | Optional minimum and maximum detune, in cents. Playback rate also changes the duration.             |
-| **Level Range**              | Random attenuation, in dB. The cue volume sets the maximum level.                                   |
-| **Vary Low-Pass Cutoff**     | Draws a cutoff between 500 and 20,000 Hz. Lower values soften bright sounds before the cue effects. |
-| **Minimum Interval Seconds** | Rate limit. A play inside the interval is dropped as `Throttled`.                                   |
-| **Priority**                 | `Low`, `Medium`, `High`. Decides which voice an incoming cue may take.                              |
-| **Loop**                     | Marks the cue as a held state. Start it with `TryPlayLooping`.                                      |
-| **Ignores Listener Pause**   | Keeps playing while `AudioListener.pause` is set, for menus over a paused game.                     |
-| **Mixer Group Override**     | Routes this cue to a mixer group instead of the library's.                                          |
-| **Spatial Blend**            | 0 plays flat. Above 0 plays at a position with falloff.                                             |
-| **Falloff Start/End Units**  | Full volume within the start distance, silent past the end distance, linear in between.             |
-| **Heard Centred**            | Fades with distance but never pans left or right.                                                   |
-| **Follows Take Of**          | Plays the same take number as another cue, so two halves of one performance match.                  |
+| Field                        | Does                                                                                                              |
+| ---------------------------- | ----------------------------------------------------------------------------------------------------------------- |
+| **Key**                      | The name `Play(string)` looks up in the library. Optional for cues played by reference.                           |
+| **Takes**                    | The recordings. Each has its own start offset and level reduction from -24 to 0 dB.                               |
+| **Shuffle Takes**            | Plays each available take once per cycle. With this off, a draw excludes only the last take.                      |
+| **Volume**                   | Gain for this cue, applied on the voice.                                                                          |
+| **Pitch Jitter**             | Legacy random pitch around the recording's original pitch.                                                        |
+| **Pitch Range**              | Optional minimum and maximum detune, in cents. Playback rate also changes the duration.                           |
+| **Level Range**              | Random attenuation, in dB. The cue volume sets the maximum level.                                                 |
+| **Vary Low-Pass Cutoff**     | Draws a cutoff between 500 and 20,000 Hz. Lower values soften bright sounds before the cue effects.               |
+| **Minimum Interval Seconds** | Rate limit. A play inside the interval is dropped as `Throttled`.                                                 |
+| **Priority**                 | `Low`, `Medium`, `High`. Decides which voice an incoming cue may take.                                            |
+| **Loop**                     | Hold a voice with `TryPlayLooping` or [repeat on a signal](cues.md#follow-an-animation) with `TryPlayDrivenLoop`. |
+| **Ignores Listener Pause**   | Keeps playing while `AudioListener.pause` is set, for menus over a paused game.                                   |
+| **Mixer Group Override**     | Routes this cue to a mixer group instead of the library's.                                                        |
+| **Spatial Blend**            | 0 plays flat. Above 0 plays at a position with falloff.                                                           |
+| **Falloff Start/End Units**  | Full volume within the start distance, silent past the end distance, linear in between.                           |
+| **Heard Centred**            | Fades with distance but never pans left or right.                                                                 |
+| **Follows Take Of**          | Plays the same take number as another cue, so two halves of one performance match.                                |
 
 The playback call controls looping. An `AudioClip` has no loop flag.
 

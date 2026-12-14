@@ -5,11 +5,11 @@
     "dsp-graph": [1920, 1080]
   },
   "provenance": {
-    "revision": "7b40946b9b4ec3a7188b488d1897a91f634f0cdb",
+    "revision": "7e73e0a07712758e66f9af3d6efb2ec7f3255e24",
     "unity": "6000.5.2f1",
     "skin": "dark",
     "graphicsApi": "Direct3D12",
-    "capturedAt": "2026-12-14T08:16:59Z"
+    "capturedAt": "2026-12-14T18:22:36Z"
   },
   "sources": {
     ".net-tests/UnityValidation/GraphCanvasCapture.cs": "3cba4440c674d8a1314064bdc63ef99759c4717c43e3c707295af0a3ddc8b6bb",
@@ -22,7 +22,7 @@
     "Editor/MixMonitorWaveforms.cs": "22712fc2968387b00aea525cde856f1042e82f1a8c91d9cda7b445d13f217cd5",
     "Editor/DxAudioInspectorUi.cs": "b7047ffc24fe51ac1782313a1c73123269263a718050a00bf9738dd88d2b909a",
     "Editor/DxAudioAssetDetails.cs": "b8c5e18af171eebe1edc29538e5f0adaa808bc4114f24fe7af8039395a134992",
-    "Editor/DxAudioValidation.cs": "345942a2085642f83a7ae91d462f98f70c9a278503d95bb73317e668e1bd0694",
+    "Editor/DxAudioValidation.cs": "94b64ccbfb4ae30498881cb111602a66d474233b56c53dd57e028b2f178eb037",
     "Editor/DxAudioProblemSettings.cs": "b0a454388f259e807712b225670a83fda0d8d7f2c37d03b7972503c3504ede32",
     "Editor/SfxCueEditor.cs": "701c96796214bb1a0115d6e7f306894b57bf958f89bdd1aa71259642cb8c8766",
     "Editor/DxAudioAuthoringWindow.cs": "ec47fb5e952cfb5ba745bf6c745851c9e0516d4090dccbb980c801eb7f42f4c5",

@@ -185,6 +185,8 @@ namespace WallstopStudios.DxAudio
         private volatile Instance _bus;
         private volatile GraphInstance _runningGraph;
         private volatile SfxLowPass _cueLowPass;
+        private volatile int _restart;
+        private int _lastRestart;
         private float _cueLowPassHertz;
         private AudioSource _source;
         private int _liveChannels;
@@ -232,6 +234,8 @@ namespace WallstopStudios.DxAudio
         /// </remarks>
         public void ProcessBuffer(float[] buffer, int channels)
         {
+            // Take one decision for every stage. A signal during Reset belongs to the following block.
+            int requested = _restart;
             if (buffer == null)
             {
                 return;
@@ -240,7 +244,14 @@ namespace WallstopStudios.DxAudio
 #if UNITY_EDITOR
             using MixMonitorPerformanceCapture.DspScope measurement = MixMonitorPerformanceCapture.MeasureDsp();
 #endif
-            _cueLowPass?.Process(buffer, channels);
+            SfxLowPass lowPass = _cueLowPass;
+            bool restart = requested != _lastRestart;
+            if (restart)
+            {
+                _lastRestart = requested;
+                lowPass?.ForgetHistory();
+            }
+            lowPass?.Process(buffer, channels);
 
             Instance runningInstance = _running;
             Instance busInstance = _bus;
@@ -264,25 +275,31 @@ namespace WallstopStudios.DxAudio
                     ++_skippedBlocks;
                 }
 
-                return;
+                if (!restart)
+                {
+                    return;
+                }
+            }
+            else
+            {
+                _liveChannels = channels;
             }
 
-            _liveChannels = channels;
             /*
                 A new play can arrive at any block shape, so every shape this asset prepared is cleared, not only the one
                 this block happens to use. Otherwise a later block of another width would run the last play's delay line.
             */
-            if (runningInstance != null && runningInstance.ClearBeforeNextBlock())
+            if (runningInstance != null && (runningInstance.ClearBeforeNextBlock() || restart))
             {
                 runningInstance.Reset();
             }
 
-            if (graphInstance != null && graphInstance.ClearBeforeNextBlock())
+            if (graphInstance != null && (graphInstance.ClearBeforeNextBlock() || restart))
             {
                 graphInstance.Reset();
             }
 
-            if (busInstance != null && busInstance.ClearBeforeNextBlock())
+            if (busInstance != null && (busInstance.ClearBeforeNextBlock() || restart))
             {
                 busInstance.Reset();
             }
@@ -301,6 +318,17 @@ namespace WallstopStudios.DxAudio
             {
                 bus.Process(buffer, 0, buffer.Length, channels);
             }
+        }
+
+        internal void WarmBus(DspChainAsset asset)
+        {
+            _ = InstanceFor(asset, bus: true);
+        }
+
+        // Keep the prepared effects and their settings. The audio thread clears history at the next block.
+        internal void RestartEffects()
+        {
+            _restart = unchecked(_restart + 1);
         }
 
         internal void PrepareCueLowPass()

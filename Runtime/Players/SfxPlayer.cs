@@ -4,7 +4,7 @@ namespace WallstopStudios.DxAudio
     using System.Collections.Generic;
     using UnityEngine;
 
-    /// <summary>A claim on one held voice, returned by <see cref="SfxPlayer.TryPlayLooping(SfxCue, out SfxLoopHandle)"/>.</summary>
+    /// <summary>A claim on one voice held for a continuous or caller-driven loop.</summary>
     /// <remarks>
     /// Keep the handle the player returns. It identifies the original loop even if another player uses the
     /// same voice index or the lease counter wraps. Equality compares the two public fields for compatibility.
@@ -74,7 +74,11 @@ namespace WallstopStudios.DxAudio
         private static long _nextLease;
 
         /// <summary>The bank cues are looked up in, and the source of the voice count. Setting it rebuilds the voices.</summary>
-        /// <remarks>A change during a custom draw or effect setup cancels the pending play and rebuilds after setup.</remarks>
+        /// <remarks>
+        /// A change during a draw or effect setup cancels the pending play. A change while building the
+        /// voices discards the partial pool and builds the replacement. If that bank changes again, the next
+        /// play prepares it. A factory exception reaches the caller and leaves no partial voices.
+        /// </remarks>
         public SfxLibrary Library
         {
             get => _library;
@@ -96,7 +100,9 @@ namespace WallstopStudios.DxAudio
         /// <remarks>
         /// Return a fresh, independently seeded generator for each seed. Set this before assigning the library,
         /// or change it to restart both streams without clearing take history or interrupting voices.
-        /// A play on this player from inside a draw is refused with <see cref="SfxDropReason.NoVoice"/>.
+        /// Starting a sound on this player from inside a factory or draw reports <see cref="SfxDropReason.NoVoice"/>.
+        /// Setting a new factory during setup leaves the current streams intact. The next play prepares the new
+        /// streams before drawing a take. If that factory replaces itself again, the play reports NoVoice.
         /// A null factory, a null result, or a shared instance uses the default seeded generators instead.
         /// </remarks>
         public Func<int, ISfxRandom> RandomFactory
@@ -104,12 +110,24 @@ namespace WallstopStudios.DxAudio
             get => _randomFactory;
             set
             {
-                if (0 < _voices.Length)
+                if (_preparing || _voices.Length == 0)
                 {
-                    _playback.SetSeed(PlaybackSeed(), value);
+                    // A draw must finish on the streams it started with. Never call a factory recursively.
+                    _randomFactory = value;
+                    _seedPending = _preparing;
+                    return;
                 }
 
-                _randomFactory = value;
+                SfxLibrary selected = _library;
+                _preparing = true;
+                try
+                {
+                    SeedStreams(value);
+                }
+                finally
+                {
+                    _ = FinishSetup(selected);
+                }
             }
         }
 
@@ -155,18 +173,23 @@ namespace WallstopStudios.DxAudio
         }
 
         /// <summary>The chain every voice runs after its cue's own. Setting it reaches the voices already built.</summary>
+        /// <remarks>
+        /// Every voice prepares a new bus before any switches. If a factory requests a different bus,
+        /// the player prepares that one instead. A further change waits for the next play.
+        /// A factory exception reaches the caller. Voices keep their current bus. The next play tries
+        /// a replacement requested by the factory, but retrying the failed bus takes a new assignment.
+        /// </remarks>
         public DspChainAsset BusChain
         {
             get => _busChain;
             set
             {
                 _busChain = value;
-                foreach (AudioFilterHost host in _hosts)
+                _busPending = true;
+                if (!_preparing)
                 {
-                    if (host != null)
-                    {
-                        host.BusChain = value;
-                    }
+                    _preparing = true;
+                    _ = FinishSetup(_library);
                 }
             }
         }
@@ -280,6 +303,9 @@ namespace WallstopStudios.DxAudio
         private AudioClip _pendingClip;
         private bool _reportingDrop;
         private bool _rebuildPending;
+        private bool _seedPending;
+        private bool _busPending;
+        private bool _warming;
         private int _roundRobin;
         private int _droppedNotPlayable;
         private int _droppedThrottled;
@@ -334,7 +360,7 @@ namespace WallstopStudios.DxAudio
 #if UNITY_EDITOR
             using MixMonitorPerformanceCapture.PlayScope measurement = MixMonitorPerformanceCapture.MeasurePlay(this);
 #endif
-            return TryStart(cue, looping: false, position: null, out _);
+            return TryStart(cue, PlaybackMode.OneShot, position: null, out _);
         }
 
         /// <summary>Plays a one-shot cue at <paramref name="position"/>. A cue with no spatial blend still plays flat.</summary>
@@ -343,19 +369,67 @@ namespace WallstopStudios.DxAudio
 #if UNITY_EDITOR
             using MixMonitorPerformanceCapture.PlayScope measurement = MixMonitorPerformanceCapture.MeasurePlay(this);
 #endif
-            return TryStart(cue, looping: false, position, out _);
+            return TryStart(cue, PlaybackMode.OneShot, position, out _);
         }
 
         /// <summary>Starts a looping cue that holds its voice until <see cref="StopLoop"/> is given the handle.</summary>
         public bool TryPlayLooping(SfxCue cue, out SfxLoopHandle handle)
         {
-            return TryStart(cue, looping: true, position: null, out handle);
+            return TryStart(cue, PlaybackMode.Continuous, position: null, out handle);
         }
 
         /// <summary>Starts a held loop at a world position. A 2D cue ignores the position.</summary>
         public bool TryPlayLooping(SfxCue cue, Vector3 position, out SfxLoopHandle handle)
         {
-            return TryStart(cue, looping: true, position, out handle);
+            return TryStart(cue, PlaybackMode.Continuous, position, out handle);
+        }
+
+        /// <summary>Starts one pass of a looping cue at the take's offset. Keeps its voice for the next signal.</summary>
+        /// <remarks>
+        /// Call <see cref="RestartLoop"/> at each animation or dialogue boundary, even if the previous pass is
+        /// still sounding. Call <see cref="StopLoop"/> to release the voice. A gap still counts towards the loop limit.
+        /// </remarks>
+        public bool TryPlayDrivenLoop(SfxCue cue, out SfxLoopHandle handle)
+        {
+            return TryStart(cue, PlaybackMode.Driven, null, out handle);
+        }
+
+        /// <summary>Starts a driven loop at a world position. A 2D cue ignores the position.</summary>
+        public bool TryPlayDrivenLoop(SfxCue cue, Vector3 position, out SfxLoopHandle handle)
+        {
+            return TryStart(cue, PlaybackMode.Driven, position, out handle);
+        }
+
+        /// <summary>Restarts the same take at its stored offset without drawing new variation or taking another voice.</summary>
+        /// <returns>False for a missing or continuous loop or while local or listener pause applies. Skipped signals are discarded.</returns>
+        public bool RestartLoop(in SfxLoopHandle handle)
+        {
+            if (_paused || !IsLoopHeld(handle))
+            {
+                return false;
+            }
+
+            int index = handle.voice;
+            ref VoicePlayback active = ref _plays[index];
+            AudioSource voice = _voices[index];
+            if (!active.driven || (AudioListener.pause && !voice.ignoreListenerPause))
+            {
+                return false;
+            }
+
+            voice.Stop();
+            AudioFilterHost host = _hosts[index];
+            if (host != null)
+            {
+                host.RestartEffects();
+            }
+            voice.time = active.offset;
+            active.startedAt = (float)Time.unscaledTimeAsDouble;
+#if UNITY_EDITOR
+            _observedPlays[index].current = unchecked((int)NextLease());
+#endif
+            voice.Play();
+            return true;
         }
 
         /// <summary>Whether this player still holds the loop, including during silence or a pause.</summary>
@@ -453,25 +527,30 @@ namespace WallstopStudios.DxAudio
         /// The pool prepares every cue its library lists. Call this for cues held by reference to move their first-use
         /// preparation out of the play call.
         /// </remarks>
-        /// <returns><see langword="false" /> when the player has no voices to prepare or a synthetic take fails to render.</returns>
+        /// <returns><see langword="false" /> if no hosts are ready, warmup reenters, rendering fails or the bank changes.</returns>
         public bool Warm(SfxCue cue)
         {
-            if (cue == null || _voices.Length == 0)
+            if (cue == null || _hosts.Length == 0 || _warming)
             {
                 return false;
             }
 
-            bool warmed = _playback.Warm(cue);
-            foreach (AudioFilterHost host in _hosts)
+            bool nested = _preparing;
+            SfxLibrary selected = _library;
+            _preparing = true;
+            _warming = true;
+            bool warmed;
+            bool rebuilt;
+            try
             {
-                if (host != null)
-                {
-                    host.Warm(cue.Chain);
-                    host.Warm(cue.Graph);
-                }
+                warmed = WarmCue(cue);
             }
-
-            return warmed;
+            finally
+            {
+                _warming = false;
+                rebuilt = nested ? _rebuildPending : FinishSetup(selected);
+            }
+            return warmed && !rebuilt;
         }
 
         /// <summary>Stops every voice, loops included, and forgets every rate limit and take.</summary>
@@ -626,8 +705,9 @@ namespace WallstopStudios.DxAudio
             return Drop(null, SfxDropReason.NotPlayable);
         }
 
-        private bool TryStart(SfxCue cue, bool looping, Vector3? position, out SfxLoopHandle handle)
+        private bool TryStart(SfxCue cue, PlaybackMode mode, Vector3? position, out SfxLoopHandle handle)
         {
+            bool looping = mode != PlaybackMode.OneShot;
             if (_preparing)
             {
                 handle = new();
@@ -646,10 +726,21 @@ namespace WallstopStudios.DxAudio
                 return Drop(cue, SfxDropReason.WrongPlayMethod);
             }
 
+            SfxLibrary selected = _library;
             if (_voices.Length == 0)
             {
                 BuildVoices();
-                if (_voices.Length == 0)
+                if (_voices.Length == 0 || !ReferenceEquals(selected, _library))
+                {
+                    handle = new();
+                    return Drop(cue, SfxDropReason.NoVoice);
+                }
+            }
+
+            if (_busPending)
+            {
+                _preparing = true;
+                if (FinishSetup(selected) || _busPending)
                 {
                     handle = new();
                     return Drop(cue, SfxDropReason.NoVoice);
@@ -692,15 +783,21 @@ namespace WallstopStudios.DxAudio
             }
 
             // Both a random draw and a cold DSP factory can try to claim this slot or replace the bank.
-            SfxLibrary selected = _library;
             AudioSource voice = _voices[index];
-            SfxPlayback play;
+            SfxPlayback play = new();
+            bool seeded;
             bool resolved;
             bool rebuilt;
             _preparing = true;
             try
             {
-                resolved = _playback.TryResolve(cue, ref _pendingClip, out play) && VoiceClip.CanStart(play.Clip);
+                if (_seedPending)
+                {
+                    SeedStreams(_randomFactory);
+                }
+
+                seeded = !_seedPending && !_rebuildPending;
+                resolved = seeded && _playback.TryResolve(cue, ref _pendingClip, out play) && VoiceClip.CanStart(play.Clip);
                 if (resolved && !_rebuildPending && voice != null)
                 {
                     // A stopped one-shot cannot resume, even if a cold effect cancels its replacement.
@@ -711,18 +808,10 @@ namespace WallstopStudios.DxAudio
             }
             finally
             {
-                _pendingClip = null;
-                _preparing = false;
-                rebuilt = _rebuildPending;
-                if (rebuilt)
-                {
-                    _rebuildPending = false;
-                    _playback.ClearHistory();
-                    BuildVoices(clearWarmClips: !ReferenceEquals(selected, _library));
-                }
+                rebuilt = FinishSetup(selected);
             }
 
-            if (rebuilt || voice == null)
+            if (!seeded || rebuilt || _busPending || voice == null)
             {
                 handle = new();
                 return Drop(cue, SfxDropReason.NoVoice);
@@ -741,7 +830,7 @@ namespace WallstopStudios.DxAudio
 
             _roundRobin = index + 1;
             // Publish the new loop and seek position only after callbacks that can stop or replace a voice.
-            Configure(index, cue, play, position);
+            Configure(index, cue, play, position, mode);
             ref VoicePlayback active = ref _plays[index];
             active.priority = cue.Priority;
             active.startedAt = (float)now;
@@ -774,18 +863,20 @@ namespace WallstopStudios.DxAudio
             return true;
         }
 
-        private void Configure(int index, SfxCue cue, SfxPlayback play, Vector3? position)
+        private void Configure(int index, SfxCue cue, SfxPlayback play, Vector3? position, PlaybackMode mode)
         {
             AudioSource voice = _voices[index];
             voice.clip = play.Clip;
-            voice.time = play.StartSeconds;
-            float gain = AudioMath.Clamp01(play.Volume);
             ref VoicePlayback active = ref _plays[index];
+            active.driven = mode == PlaybackMode.Driven;
+            active.offset = active.driven ? AudioClipStart.Clamped(play.Clip, play.Variant.StartTimeSeconds) : play.StartSeconds;
+            voice.time = active.offset;
+            float gain = AudioMath.Clamp01(play.Volume);
             active.gain = gain;
             active.scale = 1f;
             voice.volume = gain * EffectiveVolume;
             voice.pitch = play.Pitch;
-            voice.loop = cue.IsLooping;
+            voice.loop = mode == PlaybackMode.Continuous;
             voice.mute = _muted;
             voice.ignoreListenerPause = cue.IgnoresListenerPause;
             voice.outputAudioMixerGroup =
@@ -821,6 +912,27 @@ namespace WallstopStudios.DxAudio
             }
         }
 
+        private bool WarmCue(SfxCue cue)
+        {
+            bool warmed = false;
+            bool found = false;
+            foreach (AudioFilterHost host in _hosts)
+            {
+                if (host == null)
+                {
+                    continue;
+                }
+                if (!found)
+                {
+                    found = true;
+                    warmed = _playback.Warm(cue);
+                }
+                host.Warm(cue.Chain);
+                host.Warm(cue.Graph);
+            }
+            return warmed;
+        }
+
         private void PrepareEffects(int index, SfxCue cue, SfxPlayback play)
         {
             AudioFilterHost host = _hosts[index];
@@ -833,6 +945,7 @@ namespace WallstopStudios.DxAudio
                 host.SetCueLowPass(play.LowPassHertz);
                 host.Chain = cue.Chain;
                 host.Graph = cue.Graph;
+                host.RestartEffects();
             }
         }
 
@@ -1026,16 +1139,124 @@ namespace WallstopStudios.DxAudio
             }
         }
 
+        private void SeedStreams(Func<int, ISfxRandom> factory)
+        {
+            bool pending = _seedPending;
+            _seedPending = false;
+            try
+            {
+                _playback.SetSeed(PlaybackSeed(), factory);
+            }
+            catch
+            {
+                _seedPending = _seedPending || pending;
+                throw;
+            }
+
+            if (!_seedPending)
+            {
+                _randomFactory = factory;
+            }
+
+            // A replacement requested by this factory takes effect before the next draw.
+            _seedPending = !ReferenceEquals(factory, _randomFactory);
+        }
+
+        private bool FinishSetup(SfxLibrary selected)
+        {
+            bool rebuilt;
+            try
+            {
+                if (_busPending && !_rebuildPending)
+                {
+                    ApplyBus();
+                }
+            }
+            finally
+            {
+                _pendingClip = null;
+                _preparing = false;
+                rebuilt = _rebuildPending;
+                if (rebuilt)
+                {
+                    _rebuildPending = false;
+                    _playback.ClearHistory();
+                    BuildVoices(clearWarmClips: !ReferenceEquals(selected, _library));
+                }
+            }
+            return rebuilt;
+        }
+
+        private void ApplyBus()
+        {
+            // An effect factory can replace this bus. Finish all callbacks before publishing it on any voice.
+            for (int pass = 0; pass < 2; ++pass)
+            {
+                DspChainAsset bus = _busChain;
+                foreach (AudioFilterHost host in _hosts)
+                {
+                    if (host != null)
+                    {
+                        try
+                        {
+                            host.WarmBus(bus);
+                        }
+                        catch
+                        {
+                            if (ReferenceEquals(bus, _busChain))
+                            {
+                                _busChain = host.BusChain;
+                                _busPending = false;
+                            }
+                            throw;
+                        }
+                    }
+                    if (!ReferenceEquals(bus, _busChain))
+                    {
+                        break;
+                    }
+                }
+                if (ReferenceEquals(bus, _busChain))
+                {
+                    foreach (AudioFilterHost host in _hosts)
+                    {
+                        if (host != null)
+                        {
+                            host.BusChain = bus;
+                        }
+                    }
+                    _busPending = false;
+                    return;
+                }
+            }
+        }
+
         private void BuildVoices(bool clearWarmClips = false)
         {
             EnsureLibraryUnloadSubscription();
+            SfxLibrary selected = _library;
+            try
+            {
+                PreparePool(selected, clearWarmClips);
+            }
+            finally
+            {
+                // Apply a replacement even on a factory error. A further change waits for the next play.
+                if (!ReferenceEquals(selected, _library))
+                {
+                    PreparePool(_library, clearWarmClips: true);
+                }
+            }
+        }
+
+        private void ResetPool(int count, bool clearWarmClips)
+        {
             DestroyVoices();
             if (clearWarmClips)
             {
                 _playback.ClearShuffleBags();
                 _playback.ClearWarmClips();
             }
-            int count = _library != null ? _library.VoiceCount : 0;
             _voices = new AudioSource[count];
             _plays = new VoicePlayback[count];
             _hosts = new AudioFilterHost[count];
@@ -1046,9 +1267,42 @@ namespace WallstopStudios.DxAudio
             _heldVoices = new int[count];
             _heldCount = 0;
             _roundRobin = 0;
-            if (0 < count)
+        }
+
+        private void PreparePool(SfxLibrary building, bool clearWarmClips)
+        {
+            _preparing = true;
+            // Hierarchy callbacks can run during removal and after each child joins the pool.
+            _warming = true;
+            bool ready = false;
+            try
             {
-                _playback.SetSeed(PlaybackSeed(), _randomFactory);
+                int count = building != null ? building.VoiceCount : 0;
+                ResetPool(count, clearWarmClips);
+                if (0 < count && ReferenceEquals(building, _library))
+                {
+                    CreateVoices(building, count);
+                }
+                ready = ReferenceEquals(building, _library);
+            }
+            finally
+            {
+                if (!ready)
+                {
+                    ResetPool(0, clearWarmClips: true);
+                }
+                _warming = false;
+                _preparing = false;
+                _rebuildPending = false;
+            }
+        }
+
+        private void CreateVoices(SfxLibrary building, int count)
+        {
+            SeedStreams(_randomFactory);
+            if (!ReferenceEquals(building, _library))
+            {
+                return;
             }
 
             for (int index = 0; index < count; ++index)
@@ -1070,49 +1324,35 @@ namespace WallstopStudios.DxAudio
 
                 // One host per voice, so a cue's chain shapes that source alone.
                 AudioFilterHost host = child.AddComponent<AudioFilterHost>();
-                host.BusChain = _busChain;
                 host.PrepareCueLowPass();
                 _hosts[index] = host;
             }
 
-            WarmChains();
+            IReadOnlyList<SfxCue> cues = building.Cues;
+            for (int index = 0; index < cues.Count; ++index)
+            {
+                SfxCue cue = cues[index];
+                if (cue != null)
+                {
+                    _ = WarmCue(cue);
+                }
+                if (!ReferenceEquals(building, _library))
+                {
+                    return;
+                }
+            }
+
+            _busPending = true;
+            ApplyBus();
         }
 
-        /// <summary>Prepares the bus and every listed cue's chain and graph on every voice, so a play of them allocates nothing.</summary>
-        private void WarmChains()
+        private enum PlaybackMode
         {
-            IReadOnlyList<SfxCue> cues = _library != null ? _library.Cues : null;
-            if (cues != null)
-            {
-                for (int index = 0; index < cues.Count; ++index)
-                {
-                    _playback.Warm(cues[index]);
-                }
-            }
-
-            foreach (AudioFilterHost host in _hosts)
-            {
-                if (host == null)
-                {
-                    continue;
-                }
-
-                host.Warm(_busChain);
-                if (cues == null)
-                {
-                    continue;
-                }
-
-                for (int cueIndex = 0; cueIndex < cues.Count; ++cueIndex)
-                {
-                    SfxCue cue = cues[cueIndex];
-                    if (cue != null)
-                    {
-                        host.Warm(cue.Chain);
-                        host.Warm(cue.Graph);
-                    }
-                }
-            }
+            [Obsolete("Choose how to play the cue.", true)]
+            Unknown = 0,
+            OneShot = 1,
+            Continuous = 2,
+            Driven = 3,
         }
 
         private struct VoicePlayback
@@ -1130,6 +1370,8 @@ namespace WallstopStudios.DxAudio
             public bool paused;
             public bool centred;
             public bool placed;
+            public bool driven;
+            public float offset;
         }
     }
 }

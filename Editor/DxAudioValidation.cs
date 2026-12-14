@@ -279,7 +279,7 @@ namespace WallstopStudios.DxAudio.Editor
                 Rule.EmptyLibrarySlot => "Empty library slot",
                 Rule.SelfFollow => "Cue follows its own take",
                 Rule.ClipLoadType => "Track load type differs from the clip import",
-                Rule.LoopOffset => "Loop ignores take start offsets",
+                Rule.LoopOffset => "Continuous loops start at zero",
                 Rule.MissingChainEffect => "Chain slot is missing its effect",
                 Rule.InvalidGraph => "Graph has a signal path or preparation problem",
                 Rule.InvalidRenderRecipe => "Take render recipe is missing its graph or cannot render",
@@ -350,7 +350,7 @@ namespace WallstopStudios.DxAudio.Editor
 
             if (cue.IsLooping && HasAuthoredStartOffset(cue))
             {
-                findings.Add(new Finding(Rule.LoopOffset, cue, $"{name} loops, so its take start offsets are ignored; a loop restarts at zero."));
+                findings.Add(new Finding(Rule.LoopOffset, cue, $"{name} starts at zero with TryPlayLooping. Use TryPlayDrivenLoop to repeat from each take's offset on a signal."));
             }
 
             if (!DxAudioAudioCapabilities.SupportsPerBlockDspForPlatform(targetIsWebGl) && (cue.Chain != null || cue.Graph != null))
