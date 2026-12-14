@@ -267,8 +267,8 @@ namespace WallstopStudios.DxAudio
         /// <summary>Plays <paramref name="track"/> over the context's music until the lease is released or disposed.</summary>
         public MusicOverrideLease Override(MusicTrack track)
         {
-            MusicOverrideLease lease = Selection.Take(track);
-            if (lease.IsValid)
+            MusicOverrideLease lease = Selection.Take(track, out bool changed);
+            if (lease.IsValid && (!changed || _selectionPending))
             {
                 try
                 {
@@ -586,9 +586,10 @@ namespace WallstopStudios.DxAudio
 
         private void StartSelection(MusicTrack next, Voice voice)
         {
-            float fadeIn = _library != null ? _library.FadeInSeconds : 0f;
-            MusicEase fadeInEase = _library != null ? _library.FadeInEase : MusicEase.Linear;
-            if (next == null)
+            // A factory may ask for the original track again while it is paused.
+            bool sameAsSounding = voice == _current && CanContinue(voice, next);
+            bool reclaim = voice != null && voice.fadingOut && CanContinue(voice, next);
+            if (next == null || !VoiceClip.CanStart(next.Clip))
             {
                 if (_current != null)
                 {
@@ -600,9 +601,8 @@ namespace WallstopStudios.DxAudio
                 return;
             }
 
-            // A factory may ask for the original track again while it is paused.
-            bool sameAsSounding = voice == _current && CanContinue(voice, next);
-            bool reclaim = voice.fadingOut && CanContinue(voice, next);
+            float fadeIn = _library != null ? _library.FadeInSeconds : 0f;
+            MusicEase fadeInEase = _library != null ? _library.FadeInEase : MusicEase.Linear;
             _checkOnResume = (sameAsSounding || reclaim) && !voice.source.isPlaying;
             switch (MusicHandOff.Decide(sameAsSounding, sameAsSounding || IsPlaying, reclaim))
             {
@@ -640,10 +640,7 @@ namespace WallstopStudios.DxAudio
             if (_selectionPending)
             {
                 PrepareVoices();
-                if (_selectionPending)
-                {
-                    return;
-                }
+                return;
             }
             MusicTrack track = Selection.Current;
             if (track == null || !track.IsPlayable)

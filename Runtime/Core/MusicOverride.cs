@@ -65,8 +65,14 @@ namespace WallstopStudios.DxAudio
         /// <returns>The lease, or an invalid one when <paramref name="track"/> is null, destroyed or not playable.</returns>
         public MusicOverrideLease Take(TTrack track)
         {
+            return Take(track, out _);
+        }
+
+        internal MusicOverrideLease Take(TTrack track, out bool changed)
+        {
             if (UnityObjects.IsGone(track) || (_isPlayable != null && !_isPlayable(track)))
             {
+                changed = false;
                 return MusicOverrideLease.None;
             }
 
@@ -76,7 +82,7 @@ namespace WallstopStudios.DxAudio
             MusicOverrideLease lease = new(_activeId, this);
             try
             {
-                _ = Publish();
+                changed = Publish();
                 return lease;
             }
             catch

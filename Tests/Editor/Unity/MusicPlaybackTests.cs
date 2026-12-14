@@ -384,6 +384,30 @@ namespace WallstopStudios.DxAudio.Tests.Editor
         }
 
         [Test]
+        public void AnOverrideThatEndsDuringItsCallbackWaitsForAnotherRequest()
+        {
+            using MadeObjects made = new();
+            MusicTrack sting = Track(made, "sting", loop: false);
+            MusicPlayer player = Player(made, sting);
+            int changes = 0;
+            player.TrackChanged += _ =>
+            {
+                if (++changes == 1)
+                {
+                    player.GetMonitorSource(0).Stop();
+                }
+            };
+            using MusicOverrideLease first = player.Override(sting);
+            player.Tick(0.01f);
+            Assert.That(changes, Is.EqualTo(1));
+            Assert.That(player.IsPlaying, Is.False);
+
+            using MusicOverrideLease second = player.Override(sting);
+            Assert.That(changes, Is.EqualTo(2));
+            Assert.That(player.IsPlaying, Is.True);
+        }
+
+        [Test]
         public void AnOverrideCannotStickIfRestartingItsTrackThrows()
         {
             using MadeObjects made = new();
