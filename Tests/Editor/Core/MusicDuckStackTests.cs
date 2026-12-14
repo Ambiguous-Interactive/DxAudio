@@ -93,6 +93,70 @@ namespace WallstopStudios.DxAudio.Tests.Editor
         }
 
         [Test]
+        public void ReusedHoldsStayInOrderAndReleaseTheOldestMatchingHolder()
+        {
+            MusicDuckStack stack = new();
+            Reason dialogue = new("dialogue", MusicDuckHolders.Many);
+            object speaker = new();
+            MusicDuckLease first = stack.Take(dialogue, Half, speaker);
+            MusicDuckLease middle = stack.Take(dialogue, Half, new object());
+            MusicDuckLease last = stack.Take(dialogue, Half, speaker);
+            Assert.That(stack.Release(middle), Is.False);
+            Assert.That(stack.IsHeld(middle), Is.False);
+            MusicDuckLease next = stack.Take(dialogue, Half, speaker);
+            Assert.That(stack.Release(dialogue, speaker), Is.False);
+            Assert.That(stack.IsHeld(first), Is.False);
+
+            long[] ids = new long[2];
+            Assert.That(stack.CopyHolds(new IMusicDuckReason[2], new object[2], ids), Is.EqualTo(2));
+            Assert.That(ids[0], Is.EqualTo(last.Id));
+            Assert.That(ids[1], Is.EqualTo(next.Id));
+            Assert.That(stack.Release(next), Is.False);
+            MusicDuckLease tail = stack.Take(dialogue, Half, speaker);
+            Assert.That(stack.Release(last), Is.False);
+            Assert.That(stack.Release(tail), Is.True);
+        }
+
+        [Test]
+        public void ChangingReleaseOrderAtTheSamePeakDoesNotAllocate()
+        {
+            MusicDuckStack stack = new();
+            Reason dialogue = new("dialogue", MusicDuckHolders.Many);
+            Reason menu = new("menu", MusicDuckHolders.One);
+            object[] speakers = { new(), new(), new(), new(), new() };
+
+            void Cycle(bool menuFirst)
+            {
+                foreach (object speaker in speakers)
+                {
+                    _ = stack.Take(dialogue, Quiet, speaker);
+                }
+                _ = stack.Take(menu, Half);
+                if (menuFirst)
+                {
+                    _ = stack.Release(menu);
+                }
+                foreach (object speaker in speakers)
+                {
+                    _ = stack.Release(dialogue, speaker);
+                }
+                if (!menuFirst)
+                {
+                    _ = stack.Release(menu);
+                }
+            }
+
+            System.Action repeat = () => Cycle(menuFirst: true);
+            for (int index = 0; index < 8; ++index)
+            {
+                repeat();
+            }
+            Cycle(menuFirst: false);
+            AllocationCounter.AssertNoAllocations(repeat, 1_000, "Retake five speakers after closing the menu last");
+            Assert.That(stack.ActiveCount, Is.Zero);
+        }
+
+        [Test]
         public void ReleasingAndClearingWarmedDucksDoesNotAllocate()
         {
             MusicDuckStack stack = new();

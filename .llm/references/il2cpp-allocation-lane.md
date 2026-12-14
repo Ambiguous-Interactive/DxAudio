@@ -21,8 +21,9 @@ The Android ARMv7 IL2CPP build is described in [android-player-lane](./android-p
   editor-only test/unbranched `#if UNITY_EDITOR` block. `.net-tests/UnityValidation/test_runner.py` checks all three.
   Put an editor-only case in `EditorAllocationTests`.
 
-The music duck tests measure release by reason, holder and lease, and clearing two simultaneous reasons. A separate
-case destroys a holder and checks that the first sweep leaves the other holders active without allocating.
+The music duck tests measure release by reason, holder and lease. They also change the release order at the same
+peak and clear two simultaneous reasons. A separate case destroys a holder and checks that the first sweep and
+retakes leave the other holders active without allocating.
 
 ## Paired EditMode runs
 

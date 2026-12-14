@@ -116,29 +116,38 @@ namespace WallstopStudios.DxAudio.Tests.Editor
                 made.DestroyNow(speaker);
                 int reclaimed = 0;
                 bool changed = false;
-                void Sweep()
+                MusicAttenuation afterSweep = new();
+                MusicDuckLease replacement = new();
+                MusicDuckLease other = new();
+                void SweepAndRetake()
                 {
                     changed = stack.SweepAbandoned(out reclaimed);
+                    afterSweep = stack.Current;
+                    replacement = stack.Take(pause, pause.Attenuation, live);
+                    other = stack.Take(echo, echo.Attenuation, live);
                 }
 
                 if (measure)
                 {
-                    AllocationCounter.AssertNoAllocations(Sweep, 1, "Sweep three abandoned holds");
+                    AllocationCounter.AssertNoAllocations(SweepAndRetake, 1, "Sweep three abandoned holds and retake the two released reasons");
                 }
                 else
                 {
-                    Sweep();
+                    SweepAndRetake();
                 }
 
                 Assert.That(changed, Is.True);
                 Assert.That(reclaimed, Is.EqualTo(3));
-                Assert.That(stack.ActiveCount, Is.EqualTo(1));
+                Assert.That(afterSweep, Is.EqualTo(speech.Attenuation));
+                Assert.That(stack.ActiveCount, Is.EqualTo(3));
+                Assert.That(stack.HolderCount(speech), Is.EqualTo(1));
                 Assert.That(stack.IsHeld(kept), Is.True);
-                Assert.That(stack.Current, Is.EqualTo(speech.Attenuation));
-                MusicDuckLease replacement = stack.Take(pause, pause.Attenuation, live);
                 Assert.That(stack.Release(previous), Is.False);
                 Assert.That(stack.IsHeld(replacement), Is.True);
+                Assert.That(stack.IsHeld(other), Is.True);
+                Assert.That(stack.Release(other), Is.True);
                 Assert.That(stack.Release(replacement), Is.True);
+                Assert.That(stack.Current, Is.EqualTo(speech.Attenuation));
             }
 
             // Warm the code on a separate stack so we measure the first cleanup of these holds.
