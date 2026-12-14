@@ -8,13 +8,13 @@ namespace WallstopStudios.DxAudio
         [Obsolete("Use a specific SfxDropReason value instead of Unknown.", true)]
         Unknown = 0,
 
-        /// <summary>No cue, a key the library does not list, or a cue with no clip.</summary>
+        /// <summary>No matching cue, no playable take or a nonfinite placement for a positional cue.</summary>
         NotPlayable = 1,
 
         /// <summary>The cue played inside its minimum interval. Expected during a burst; not a fault.</summary>
         Throttled = 2,
 
-        /// <summary>Every voice was busy with a cue of equal or higher priority, or held by a loop.</summary>
+        /// <summary>No voice was available, or a callback tried a nested start or rebuilt the pool during playback setup.</summary>
         NoVoice = 3,
 
         /// <summary>A looping cue asked for a voice with the looping voice limit already reached.</summary>

@@ -62,7 +62,7 @@ namespace WallstopStudios.DxAudio
         /// <summary>The graph this cue's voices run after <see cref="Chain" />, or null to run none.</summary>
         public DspGraphAsset Graph => _graph;
 
-        /// <summary>How many variants hold a clip. Selection draws from this, so an empty slot is never picked.</summary>
+        /// <summary>How many variants have a clip or renderable recipe. Selection skips empty slots.</summary>
         public int PlayableVariantCount
         {
             get
@@ -80,7 +80,8 @@ namespace WallstopStudios.DxAudio
             }
         }
 
-        public bool IsPlayable => 0 < PlayableVariantCount;
+        /// <summary>Whether any take has a clip or renderable recipe. Stops at the first match.</summary>
+        public bool IsPlayable => TryGetPlayableVariant(0, out _);
 
         internal int TakeRevision { get; private set; }
 
@@ -300,7 +301,7 @@ namespace WallstopStudios.DxAudio
             return _variation.Pitch(_pitchJitter, unitRandom);
         }
 
-        /// <summary>The <paramref name="playableIndex"/>-th variant that holds a clip, counting only those.</summary>
+        /// <summary>The <paramref name="playableIndex"/>-th playable take, counting only clips and renderable recipes.</summary>
         public bool TryGetPlayableVariant(int playableIndex, out SfxVariant variant)
         {
             if (0 <= playableIndex)

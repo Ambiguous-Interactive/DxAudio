@@ -368,6 +368,30 @@ namespace WallstopStudios.DxAudio.Tests.Editor
         }
 
         [Test]
+        public void EligibilityTracksMissingTakesAndTheFirstRemainingPlayableTake()
+        {
+            using MadeObjects made = new();
+            AudioClip clip = made.Track(AudioClip.Create("First take", 800, 1, 8_000, stream: false));
+            DspGraphAsset graph = CreateImpactGraph(made);
+            SfxVariant recorded = new(clip);
+            SfxVariant synthetic = SfxVariant.FromRecipe(new SfxRenderRecipe(graph, seed: 4UL, lengthSeconds: 0.2f));
+            SfxCue cue = made.Track(SfxCue.Create(new[] { null, new SfxVariant(), recorded, null, synthetic }));
+            Assert.That(cue.IsPlayable, Is.True);
+            Assert.That(cue.PlayableVariantCount, Is.EqualTo(2));
+            Assert.That(cue.TryGetPlayableVariant(0, out SfxVariant first) && first == recorded, Is.True);
+            Assert.That(cue.TryGetPlayableVariant(1, out SfxVariant second) && second == synthetic, Is.True);
+            UnityObjectLifetime.SmartDestroy(clip);
+            Assert.That(cue.IsPlayable, Is.True);
+            Assert.That(cue.PlayableVariantCount, Is.EqualTo(1));
+            Assert.That(cue.TryGetPlayableVariant(0, out first) && first == synthetic, Is.True);
+            Assert.That(cue.TryGetPlayableVariant(1, out _), Is.False);
+            UnityObjectLifetime.SmartDestroy(graph);
+            Assert.That(cue.IsPlayable, Is.False);
+            Assert.That(cue.PlayableVariantCount, Is.Zero);
+            Assert.That(cue.TryGetPlayableVariant(0, out _), Is.False);
+        }
+
+        [Test]
         public void DisablingARecipeDisablesSynthesisEvenWhenAGraphIsAssigned()
         {
             using MadeObjects made = new();
@@ -376,12 +400,14 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             SfxCue cue = made.Track(SfxCue.Create(new[] { variant }));
             Assert.That(variant.HasRecipe, Is.True);
             Assert.That(variant.IsPlayable, Is.True);
+            Assert.That(cue.IsPlayable, Is.True);
 
             SerializedObject serialized = new(cue);
             serialized.FindProperty("_variants").GetArrayElementAtIndex(0).FindPropertyRelative("_recipe").FindPropertyRelative("_enabled").boolValue = false;
             serialized.ApplyModifiedPropertiesWithoutUndo();
 
             Assert.That(variant.HasRecipe, Is.False);
+            Assert.That(cue.IsPlayable, Is.False);
             Assert.That(variant.Recipe.CanRender, Is.False);
             Assert.That(variant.IsPlayable, Is.False);
             Assert.That(DspClipSink.TryValidate(variant.Recipe, out string error), Is.False);

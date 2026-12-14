@@ -145,6 +145,18 @@ MEASUREMENTS: tuple[tuple[str, str, str, bool], ...] = (
         True,
     ),
     (
+        "AllocationTests.UpdatingAHeldLoopReusesTheVoiceWithoutAllocating",
+        "Held loop timing for ",
+        "Held loop timings",
+        False,
+    ),
+    (
+        "MixMonitorNativeAudioTests.MusicSpectrumRespondsToDucksAndSfxMeterFollowsPan",
+        "Held loop output ",
+        "Rendered loop output",
+        False,
+    ),
+    (
         "EditorAllocationTests.MixMonitor",
         "Mix Monitor ",
         "Mix Monitor timings",
@@ -418,6 +430,30 @@ def _duration(node: ET.Element, label: str) -> float | None:
     return seconds
 
 
+def _measurements(root: ET.Element, target: str) -> list[str]:
+    lines: list[str] = []
+    for test_suffix, prefix, label, log_only in MEASUREMENTS:
+        test_prefix = f"WallstopStudios.DxAudio.Tests.Editor.{test_suffix}"
+        measurement_lines: list[str] = []
+        for case in root.findall(".//test-case"):
+            if not case.get("fullname", "").startswith(test_prefix):
+                continue
+            for output in case.findall("output"):
+                text = safe_report("".join(output.itertext()))
+                measurement_lines.extend(
+                    f"  | {line}" for line in text.splitlines() if line.startswith(prefix)
+                )
+        if not measurement_lines:
+            continue
+        if log_only:
+            for line in measurement_lines:
+                print(line, flush=True)
+        else:
+            lines.append(f"{target} {label}")
+            lines.extend(measurement_lines)
+    return lines
+
+
 def write_nunit_timings(root: ET.Element, run_label: str = "") -> None:
     """Print the slowest fixtures and cases, scoped measurements, and a summary."""
     if root.tag != "test-run":
@@ -447,26 +483,7 @@ def write_nunit_timings(root: ET.Element, run_label: str = "") -> None:
             safe_name = WHITESPACE_PATTERN.sub(" ", safe_report(name))
             lines.append(f"  | {seconds:.3f}s  {safe_name}")
 
-    for test_suffix, prefix, label, log_only in MEASUREMENTS:
-        test_prefix = f"WallstopStudios.DxAudio.Tests.Editor.{test_suffix}"
-        measurement_lines: list[str] = []
-        for case in root.findall(".//test-case"):
-            if not case.get("fullname", "").startswith(test_prefix):
-                continue
-            for output in case.findall("output"):
-                text = safe_report("".join(output.itertext()))
-                measurement_lines.extend(
-                    f"  | {line}" for line in text.splitlines() if line.startswith(prefix)
-                )
-        if not measurement_lines:
-            continue
-        if log_only:
-            for line in measurement_lines:
-                print(line, flush=True)
-        else:
-            lines.append(f"Unity EditMode {label}")
-            lines.extend(measurement_lines)
-
+    lines.extend(_measurements(root, "Unity EditMode"))
     for line in lines:
         print(line, flush=True)
     for warning in warnings:
@@ -1395,6 +1412,8 @@ def check_allocation_result(root: ET.Element) -> int:
         raise ValidationFailure(
             "The IL2CPP allocation player did not report its CrossPlatformTier2 non-bit-exact summary."
         )
+    for line in _measurements(root, "IL2CPP"):
+        print(line, flush=True)
     print(
         f"IL2CPP allocation suite: {passed} case(s) passed in {len(ALLOCATION_FIXTURES)} "
         f"fixture(s), with {len(POSITIVE_CONTROLS)} positive control(s).",

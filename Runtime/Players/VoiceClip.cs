@@ -11,44 +11,38 @@ namespace WallstopStudios.DxAudio
     /// </remarks>
     internal static class VoiceClip
     {
+        /// <summary>Playback can request missing data or wait for a pending load.</summary>
+        internal static bool CanStart(AudioClip clip)
+        {
+            return clip != null && clip.loadState != AudioDataLoadState.Failed;
+        }
+
         /// <summary>Whether <paramref name="source"/> holds a clip whose audio data can play.</summary>
         internal static bool HoldsSound(AudioSource source)
         {
-            return source != null && source.clip != null && !IsDeadData(source.clip);
+            return !HasLostSound(source, requireData: true);
         }
 
-        /// <summary>Whether <paramref name="source"/> is playing sound rather than reporting playback over a dead clip.</summary>
         internal static bool IsSounding(AudioSource source)
         {
             return HoldsSound(source) && source.isPlaying;
         }
 
-        /// <summary>Whether <paramref name="source"/> has lost the sound it should be playing.</summary>
+        /// <summary>Whether the clip disappeared, failed to load or was unloaded during playback.</summary>
         /// <remarks>
-        /// A destroyed clip clears the source's clip at once, which is a loss whether or not the source reports
-        /// playback. Unloaded data only strands a source that was already playing it: a source starting a clip loads the
-        /// data as it starts, so no data on a source that is not playing yet is not a loss. That keeps a clip which
-        /// loads on play, such as a streaming one, from being mistaken for a released one as it starts.
+        /// A paused or starting voice can wait for data. A failed load cannot recover on its own.
+        /// Pass <paramref name="requireData"/> when the caller already knows the source is playing.
         /// </remarks>
-        internal static bool HasLostSound(AudioSource source)
+        internal static bool HasLostSound(AudioSource source, bool requireData = false)
         {
-            if (source == null || source.clip == null)
+            AudioClip clip = source != null ? source.clip : null;
+            if (clip == null)
             {
                 return true;
             }
 
-            return source.isPlaying && IsDeadData(source.clip);
-        }
-
-        /// <summary>Whether a clip's data cannot make sound: it was unloaded, or its load already failed.</summary>
-        private static bool IsDeadData(AudioClip clip)
-        {
-            /*
-                Loading and partial data play, so they are fine. A failed load never completes, and is as gone as data
-                that was unloaded on purpose.
-            */
             AudioDataLoadState state = clip.loadState;
-            return state == AudioDataLoadState.Unloaded || state == AudioDataLoadState.Failed;
+            return state == AudioDataLoadState.Failed || (state == AudioDataLoadState.Unloaded && (requireData || source.isPlaying));
         }
     }
 }

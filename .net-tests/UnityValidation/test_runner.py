@@ -719,8 +719,8 @@ class UnityRunnerTests(unittest.TestCase):
         )
         return output.returncode, output.stdout + output.stderr
 
-    def start_concurrent(self, *args, control="", extra=None):
-        env = {
+    def concurrent_environment(self, control, extra=None):
+        return {
             **os.environ,
             "RUNNER_TEMP": str(self.root),
             "GITHUB_WORKSPACE": str(self.fixture),
@@ -735,10 +735,12 @@ class UnityRunnerTests(unittest.TestCase):
             "GITHUB_OUTPUT": str(self.root / "github-output"),
             **(extra or {}),
         }
+
+    def start_concurrent(self, *args, control="", extra=None):
         script = str(ROOT / "scripts" / "unity" / "unity_validation.py")
         return subprocess.Popen(
             [sys.executable, script, "concurrent", "--dxmessaging-version", "3.3.0", *args],
-            env=env,
+            env=self.concurrent_environment(control, extra),
             stdout=subprocess.PIPE,
             stderr=subprocess.STDOUT,
             encoding="utf-8",
@@ -754,6 +756,53 @@ class UnityRunnerTests(unittest.TestCase):
         process = self.start_concurrent(*args, control=control, extra=extra)
         log, _ = process.communicate(timeout=90)
         return process.returncode, log, self.editor_calls(), time.monotonic() - started
+
+    def run_to_deadline(self, *args, control):
+        # Expire the controller clock with real editors alive. On busy Windows runners the
+        # Python workers can take longer to launch than the simulated deadline itself.
+        started = time.monotonic()
+        log = io.StringIO()
+        workers = []
+        launch = unity_validation._start
+
+        def start(worker, environment):
+            launch(worker, environment)
+            workers.append(worker)
+
+        def tick(_seconds):
+            if time.monotonic() - started >= 20:
+                self.fail(f"Did not reach the expected editor states. {self.editor_calls()}\n{log.getvalue()}")
+            projects = [call for call in self.editor_calls() if call["project"]]
+            if len(projects) == len(workers) and all(
+                worker.exit_code is not None for worker in workers if options.webgl_build and worker.label != "webgl"
+            ):
+                # Require a poll just before the deadline and termination exactly at it.
+                now = clock.monotonic.return_value
+                self.assertLess(now, deadline, "The controller waited past its deadline.")
+                clock.monotonic.return_value = deadline - 0.001 if now == started else deadline
+            else:
+                time.sleep(0.05)
+
+        with (
+            mock.patch.dict(os.environ, self.concurrent_environment(control)),
+            mock.patch.object(sys, "stdout", log),
+            mock.patch.object(sys, "stderr", log),
+        ):
+            options = unity_validation.build_parser().parse_args(
+                ["concurrent", "--dxmessaging-version", "3.3.0", *args]
+            )
+            deadline = started + options.timeout_seconds
+            unity_validation.activate(options)
+            with (
+                mock.patch.object(unity_validation, "activate"),
+                mock.patch.object(unity_validation, "_start", side_effect=start),
+                mock.patch.object(unity_validation, "time", wraps=time) as clock,
+            ):
+                clock.monotonic.return_value = started
+                clock.sleep.side_effect = tick
+                status = unity_validation.concurrent(options)
+                self.assertEqual(deadline, clock.monotonic.return_value, log.getvalue())
+        return status, log.getvalue(), self.editor_calls(), time.monotonic() - started
 
     def assert_editors_stopped(self, calls, log, timeout=10):
         deadline = time.monotonic() + timeout
@@ -947,7 +996,7 @@ class UnityRunnerTests(unittest.TestCase):
         self.assertFalse(list(self.root.glob("dxaudio-unity-*")))
 
     def test_concurrent_runs_stop_their_editors_at_the_time_limit(self):
-        status, log, calls, seconds = self.run_concurrent("--timeout-seconds", "3", control="stall")
+        status, log, calls, seconds = self.run_to_deadline("--timeout-seconds", "3", control="stall")
         self.assertEqual(1, status, log)
         self.assertLess(seconds, 20, log)
         self.assertIn("::error::The Unity runs did not end within 3.0 s", log)
@@ -978,7 +1027,7 @@ class UnityRunnerTests(unittest.TestCase):
             self.assert_editors_stopped(calls, "missing evidence")
 
     def test_a_late_webgl_build_fails_only_its_lane(self):
-        status, log, calls, _ = self.run_concurrent("--webgl-build", "--timeout-seconds", "5", control="webgl-stall")
+        status, log, calls, _ = self.run_to_deadline("--webgl-build", "--timeout-seconds", "5", control="webgl-stall")
         self.assertEqual(0, status, log)
         self.assertIn("::warning::The Unity runs did not end within 5.0 s", log)
         self.assertIn("::warning::The webgl WebGL build run did not end.", log)

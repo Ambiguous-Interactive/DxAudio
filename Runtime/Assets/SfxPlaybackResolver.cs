@@ -106,16 +106,37 @@ namespace WallstopStudios.DxAudio
 
         internal bool TryResolve(SfxCue cue, out SfxPlayback play)
         {
+            AudioClip pending = null;
+            return TryResolve(cue, ref pending, out play);
+        }
+
+        internal bool TryResolve(SfxCue cue, ref AudioClip pending, out SfxPlayback play)
+        {
             if (cue == null)
             {
                 play = new();
                 return false;
             }
 
-            return TryResolve(cue, cue.TakeRevision, cue.Variation, cue.PitchJitter, cue.Volume, null, out play);
+            return TryResolve(cue, cue.TakeRevision, cue.Variation, cue.PitchJitter, cue.Volume, null, ref pending, out play);
         }
 
         internal bool TryResolve(SfxCue cue, int takeRevision, SfxVariation variation, float legacyJitter, float cueVolume, float[] takeGains, out SfxPlayback play)
+        {
+            AudioClip pending = null;
+            return TryResolve(cue, takeRevision, variation, legacyJitter, cueVolume, takeGains, ref pending, out play);
+        }
+
+        private bool TryResolve(
+            SfxCue cue,
+            int takeRevision,
+            SfxVariation variation,
+            float legacyJitter,
+            float cueVolume,
+            float[] takeGains,
+            ref AudioClip pending,
+            out SfxPlayback play
+        )
         {
             int count = cue == null ? 0 : cue.PlayableVariantCount;
             if (count == 0)
@@ -159,6 +180,9 @@ namespace WallstopStudios.DxAudio
                     play = new();
                     return false;
                 }
+
+                // A custom pitch or level draw can evict this take before its voice owns it.
+                pending = clip;
             }
 
             float startSeconds = cue.IsLooping ? 0f : AudioClipStart.Clamped(clip, variant.StartTimeSeconds);

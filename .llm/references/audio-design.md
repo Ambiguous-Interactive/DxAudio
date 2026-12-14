@@ -19,10 +19,10 @@ convenience.
 ```text
 Play(cue)
   -> resolve cue (reference or key)
-  -> throttle check (per-cue window)          -> dropped: Throttled
-  -> choose voice (idle, else lower priority)  -> dropped: NoVoice
-  -> loop limit check                          -> dropped: LoopLimit
-  -> take variant (round-robin, no repeat)
+  -> throttle check for one-shots             -> dropped: Throttled
+  -> loop limit check for loops               -> dropped: LoopLimit
+  -> choose a free or replaceable voice       -> dropped: NoVoice
+  -> check placement and resolve the take     -> dropped: NotPlayable
   -> start the voice, record start time
      -> looping: return a handle; the voice is held
      -> one-shot: free the voice on completion
@@ -30,12 +30,14 @@ Play(cue)
 
 Rules:
 
-1. A held (looping) voice is never stolen. Stopping uses the handle's voice generation; a stale handle stops nothing.
-2. Equal or higher priority drops the incoming cue. Strictly lower priority may be stolen, least important first, then
-   oldest.
+1. Keep the complete loop handle. Issued handles include the high bits of a sequence shared by the players.
+   Zero is reserved for a free voice. A reconstructed voice and lease pair loses the high bits.
+2. Never steal a held loop. A one-shot can replace a paused one-shot of equal priority. Among eligible
+   voices, steal the least important first, then the oldest.
 3. Round-robin start spreads consecutive cues across the pool.
 4. A take is never repeated twice in a row while any other take exists.
-5. `Play` must not allocate.
+5. Keep warmed play and loop updates allocation-free. Scale the original take level before player and audition
+   volume. Keep the source and playhead when adjusting gain or placement.
 
 ## Music state machine
 
@@ -77,21 +79,15 @@ Stop() -> fade out
 - A dead clip still leaves its source reporting playback with no sound. Never trust `isPlaying` alone: a voice is busy
   only while it holds a clip whose data can play and it reports playback. `VoiceClip` is the one place both players ask,
   so the loop and music paths agree.
-- Gone means `AudioDataLoadState.Unloaded` or `Failed`: unloaded data was released on purpose, and a failed load never
-  completes. `Loading` and `Partially` play, so they are fine, and a streaming clip reports them while it is healthy.
-- The loss is read from a source that reports playback, not from the asset. A fresh import reports `Unloaded` until
-  something loads it, and a source that starts a clip loads its data as it starts, so requiring `isPlaying` keeps a clip
-  that loads on play from being mistaken for a released one in the frame it starts. A destroyed clip clears the source's
-  clip outright and is reclaimed whether or not the source reports playback. Data unloaded while the listener is paused
-  is detected when playback resumes.
-- A held loop whose clip or source is gone is freed by `SfxPlayer`'s frame sweep, and every voice whose clip is gone is
-  stopped when the pool is next read. A music voice whose clip or data is gone is stopped in `MusicPlayer.Tick`, so its
-  context can play again.
-- Define the outcome, not the timing: a released clip frees a held loop within a frame while the player component is
-  enabled, and the stale loop handle stops nothing after it. A one-shot voice is not stopped by that sweep; it makes no
-  sound and is not busy, and the next `Play` stops it while it reads the pool.
-- Asset-level checks (`SfxVariant.IsPlayable`, `MusicTrack.IsPlayable`) stay null-only. They answer whether an asset is
-  authored; data that Unity unloaded under a live asset is a playback question, not an authoring one.
+- Release a missing clip or source and a failed load even during a pause. An unloaded clip is lost when the
+  source reports playback. A paused or starting source can still be waiting for its data.
+- Free a lost loop and clear its lease in the same step. `TryGetVoiceState` repairs the slot. The monitor
+  observes it without changing playback. Check ownership on every loop command. Sweep the held slots each
+  frame and at the loop limit. Check active voices before pausing either player. The pause can hide the
+  loss. `MusicPlayer.Tick` also stops a lost music voice so its context can request it again.
+- Check eligibility up to the first playable take. Resolve counts and indices from the current clips and recipes
+  when drawing. A missing asset can change the indices. An unloaded recording can still load on play.
+
 - Measured on 6000.6.7f1, host Editor, against a committed imported clip: `UnloadAudioData` returns true and leaves
   `loadState` at `Unloaded` while the source keeps `isPlaying` true. `Play` on a clip whose data is unloaded reloads it
   (`loadState` reads `Loaded` right after), so a source that starts again recovers by itself, and only a source already

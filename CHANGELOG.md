@@ -6,17 +6,22 @@ All notable changes to this package are documented here. The format follows [Kee
 
 ### Added
 
+- Move or fade a held loop with `TrySetLoopPosition` and `TrySetLoopGain`, and check ownership with `IsLoopHeld` ([#381](https://github.com/Ambiguous-Interactive/DxAudio/issues/381)).
 - Switch between Tight and Open in the **Drum synthesis** sample to compare the decay of two seeded drum loops ([#335](https://github.com/Ambiguous-Interactive/DxAudio/issues/335)).
 - Use DxAudio Studio to search libraries, compare takes with Space and a peak meter, edit variation and 3D falloff, and jump to problems to fix or silence them ([#131](https://github.com/Ambiguous-Interactive/DxAudio/issues/131)).
 - Show the DxAudio mark on the six player components in both Unity editor themes ([#326](https://github.com/Ambiguous-Interactive/DxAudio/issues/326)).
 
 ### Changed
 
+- Stop checking a cue for eligibility at its first playable take ([#389](https://github.com/Ambiguous-Interactive/DxAudio/issues/389)).
 - Recommend streaming in Auto mode at exactly 30 seconds while preserving explicit preferences and existing imports ([#46](https://github.com/Ambiguous-Interactive/DxAudio/issues/46)).
 - Move per-sample recursive DSP state in the filter, distortion, dynamics, sample-and-hold, and live ring sink to double precision, improving Unity editor speed and matching IL2CPP output bits with slight changes in rendered output ([#311](https://github.com/Ambiguous-Interactive/DxAudio/issues/311)).
 
 ### Fixed
 
+- Count failed fallback plays without calling the same player's `CueDropped` handlers recursively ([#394](https://github.com/Ambiguous-Interactive/DxAudio/pull/394)).
+- Keep the complete 12-byte `SfxLoopHandle` to reject stale and foreign handles after a lease wraps, and rebuild any native layouts that used the old 8-byte handle ([#386](https://github.com/Ambiguous-Interactive/DxAudio/issues/386)).
+- Release a lost loop when diagnostics read the voice and stop SFX and music that lost their data just before a pause ([#388](https://github.com/Ambiguous-Interactive/DxAudio/issues/388)).
 - Balance new cue takes over complete audio frames so swapping channels preserves the level ([#384](https://github.com/Ambiguous-Interactive/DxAudio/issues/384)).
 - Reuse music duck storage so releasing and retaking warmed holds avoids managed allocations ([#380](https://github.com/Ambiguous-Interactive/DxAudio/issues/380)).
 - Keep DSP graph ports visible in crowded layouts, separate wires at minimum zoom and click a port to follow each connection ([#377](https://github.com/Ambiguous-Interactive/DxAudio/issues/377)).
