@@ -815,6 +815,30 @@ namespace WallstopStudios.DxAudio.Tests.Editor
         }
 
         [Test]
+        public void ACancelledStealReleasesTheStoppedOneShotDuringPause()
+        {
+            using MadeObjects made = new();
+            SfxCue high = Cue(made, loop: false, priority: SfxPriority.High);
+            SfxCue low = Cue(made, loop: false, priority: SfxPriority.Low);
+            SfxPlayer player = SfxPlayer(made, SfxLibrary.Create(new[] { high, low }, voiceCount: 1));
+            AudioClip clip = Clip(made);
+            ReleaseRecording effect = made.Track(ScriptableObject.CreateInstance<ReleaseRecording>());
+            effect.release = () => made.DestroyNow(clip);
+            DspChainAsset chain = made.Track(DspChainAsset.Create(new[] { effect }));
+            SfxCue cold = made.Track(SfxCue.Create(new[] { new SfxVariant(clip) }, loop: true, priority: SfxPriority.High, chain: chain));
+
+            Assert.That(player.Play(high), Is.True);
+            player.Paused = true;
+            Assert.That(player.TryPlayLooping(cold, out SfxLoopHandle handle), Is.False);
+            AssertRejected(player, handle);
+            Assert.That(player.TryGetVoiceState(0, out SfxVoiceState state, out _), Is.True);
+            Assert.That(state.IsFree, Is.True);
+            Assert.That(player.Play(low), Is.True);
+            player.Paused = false;
+            Assert.That(PlayingSource(player) != null, Is.True);
+        }
+
+        [Test]
         public void ALowerPriorityCueDoesNotReplaceAPausedOneShot()
         {
             using MadeObjects made = new();
@@ -957,6 +981,20 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             player.Stop();
             Assert.That(stops, Is.EqualTo(1));
             Assert.That(player.Current == null);
+        }
+
+        private sealed class ReleaseRecording : DspEffectAsset
+        {
+            internal System.Action release;
+
+            public override string Describe() => "Release a recording during setup";
+
+            public override DspEffect CreateEffect()
+            {
+                release?.Invoke();
+                release = null;
+                return new DspLimiter();
+            }
         }
 
         private sealed class DrawOnce : ISfxRandom

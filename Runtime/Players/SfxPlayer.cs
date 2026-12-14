@@ -700,9 +700,11 @@ namespace WallstopStudios.DxAudio
             _preparing = true;
             try
             {
-                resolved = _playback.TryResolve(cue, ref _pendingClip, out play) && play.Clip != null;
+                resolved = _playback.TryResolve(cue, ref _pendingClip, out play) && VoiceClip.CanStart(play.Clip);
                 if (resolved && !_rebuildPending && voice != null)
                 {
+                    // A stopped one-shot cannot resume, even if a cold effect cancels its replacement.
+                    _plays[index].paused = false;
                     voice.Stop();
                     PrepareEffects(index, cue, play);
                 }
@@ -726,7 +728,7 @@ namespace WallstopStudios.DxAudio
                 return Drop(cue, SfxDropReason.NoVoice);
             }
 
-            if (!resolved || play.Clip == null)
+            if (!resolved || !VoiceClip.CanStart(play.Clip))
             {
                 handle = new();
                 return Drop(cue, SfxDropReason.NotPlayable);

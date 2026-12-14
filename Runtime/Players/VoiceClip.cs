@@ -11,6 +11,12 @@ namespace WallstopStudios.DxAudio
     /// </remarks>
     internal static class VoiceClip
     {
+        /// <summary>Playback can request missing data or wait for a pending load.</summary>
+        internal static bool CanStart(AudioClip clip)
+        {
+            return clip != null && clip.loadState != AudioDataLoadState.Failed;
+        }
+
         /// <summary>Whether <paramref name="source"/> holds a clip whose audio data can play.</summary>
         internal static bool HoldsSound(AudioSource source)
         {
