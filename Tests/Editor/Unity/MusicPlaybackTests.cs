@@ -294,11 +294,13 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             player.Tick(2f);
         }
 
-        [TestCase(false, false)]
-        [TestCase(true, false)]
-        [TestCase(false, true)]
-        [TestCase(true, true)]
-        public void AReleasedOverrideFadesEvenWhenTheContextEffectThrows(bool paused, bool replaceWithContext)
+        [TestCase(false, false, false)]
+        [TestCase(true, false, false)]
+        [TestCase(false, true, false)]
+        [TestCase(true, true, false)]
+        [TestCase(false, false, true)]
+        [TestCase(true, true, true)]
+        public void AReleasedOverrideFadesEvenWhenTheContextEffectThrows(bool paused, bool replaceWithContext, bool requestAgain)
         {
             using MadeObjects made = new();
             MusicTrack bridge = Track(made, "bridge");
@@ -311,7 +313,17 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             MusicOverrideLease active = player.Override(Track(made, "battle"));
             player.Tick(2f);
             player.Paused = paused;
-            ((Stage)chain.Effects[0]).create = () => throw new InvalidOperationException();
+            Stage stage = (Stage)chain.Effects[0];
+            void Fail()
+            {
+                if (requestAgain)
+                {
+                    stage.create = Fail;
+                    player.Play(town);
+                }
+                throw new InvalidOperationException();
+            }
+            stage.create = Fail;
             if (replaceWithContext)
             {
                 Assert.Throws<InvalidOperationException>(() => player.Override(town));
@@ -322,6 +334,7 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             }
             Assert.That(player.IsOverridden, Is.False);
             Assert.That(player.Current, Is.SameAs(town));
+            stage.create = null;
             player.Tick(2f);
             player.Paused = false;
             foreach (AudioSource voice in player.GetComponentsInChildren<AudioSource>())

@@ -533,15 +533,9 @@ namespace WallstopStudios.DxAudio
                 _selectionPending = false;
                 StartSelection(Current, prepared);
             }
-            else if (
-                firstError != null
-                && !_selectionPending
-                && _current != null
-                && MusicTrack.SameMusic(Current, Selection.ContextTrack)
-                && !MusicTrack.SameMusic(_current.track, Current)
-            )
+            else if (_current != null && !MusicTrack.SameMusic(_current.track, Current) && !MusicTrack.SameMusic(_current.track, Selection.ContextTrack))
             {
-                // Releasing a failed claim on the context itself will not publish another change.
+                // A failed or deferred request can keep its context, but a superseded override must fade.
                 StartSelection(null, null);
             }
             firstError?.Throw();

@@ -15,8 +15,9 @@ voice before cutting the quietest outgoing track short. A completed one-shot sta
 You can start a new track from `Stopped`. A later `Stop` reaches that track.
 
 A track's effect factory can request another track. The player waits for the factory to return before handling the
-change. If factories keep making new requests, the player limits the work in one call. Call `Play` again after
-the factories settle to finish the pending change.
+change. If factories keep making new requests, the player limits the work in one call. The context can keep
+playing while a change waits. An override that no longer belongs to the selection or context fades out.
+Call `Play` again after the factories settle to finish the pending change.
 
 ## Clip load type
 
