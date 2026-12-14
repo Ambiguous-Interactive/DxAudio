@@ -65,15 +65,7 @@ namespace WallstopStudios.DxAudio
         /// <returns>The lease, or an invalid one when <paramref name="track"/> is null, destroyed or not playable.</returns>
         public MusicOverrideLease Take(TTrack track)
         {
-            if (UnityObjects.IsGone(track) || (_isPlayable != null && !_isPlayable(track)))
-            {
-                return MusicOverrideLease.None;
-            }
-
-            _activeId = _nextId++;
-            _overrideTrack = track;
-            _ = Publish();
-            return new MusicOverrideLease(_activeId, this);
+            return Take(track, out _);
         }
 
         /// <summary>Ends the override <paramref name="lease"/> names, if it is still the active one.</summary>
@@ -88,6 +80,31 @@ namespace WallstopStudios.DxAudio
             _activeId = MusicOverrideLease.NoneId;
             _overrideTrack = null;
             return Publish();
+        }
+
+        internal MusicOverrideLease Take(TTrack track, out bool changed)
+        {
+            if (UnityObjects.IsGone(track) || (_isPlayable != null && !_isPlayable(track)))
+            {
+                changed = false;
+                return MusicOverrideLease.None;
+            }
+
+            // A callback can take another override. Each caller must receive its own lease.
+            _activeId = _nextId++;
+            _overrideTrack = track;
+            MusicOverrideLease lease = new(_activeId, this);
+            try
+            {
+                changed = Publish();
+                return lease;
+            }
+            catch
+            {
+                // The caller cannot dispose a lease it never received. The previous owner may already have left.
+                lease.Dispose();
+                throw;
+            }
         }
 
         /// <summary>Announces <see cref="Current"/> when it is other music than was last announced.</summary>

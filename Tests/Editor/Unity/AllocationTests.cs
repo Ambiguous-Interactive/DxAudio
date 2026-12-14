@@ -65,6 +65,63 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             Assert.That(started, Is.EqualTo(MeasuredCalls), "Every measured play must reach the DSP host.");
         }
 
+        [Test]
+        public void ReplacingAnOverrideAndItsBusReusesEveryMusicVoice()
+        {
+            using MadeObjects made = new();
+            MusicTrack town = made.Track(MusicTrack.Create(Clip(made)));
+            MusicTrack bridge = made.Track(MusicTrack.Create(Clip(made)));
+            MusicTrack chorus = made.Track(MusicTrack.Create(Clip(made)));
+            DspChainAsset filter = made.Track(DspChainAsset.Create(new[] { made.Track(DspDistortionAsset.Create()) }));
+            MusicPlayer player = made.Track(new GameObject("music")).AddComponent<MusicPlayer>();
+            player.Library = made.Track(MusicLibrary.Create(new[] { town, bridge, chorus }, fadeInSeconds: 0f, fadeOutSeconds: 0.2f));
+            MusicOverrideLease current = new();
+            player.TrackChanged += track =>
+            {
+                if (track == bridge)
+                {
+                    current = player.Override(chorus);
+                }
+            };
+
+            int returned = 0;
+            void ChangeMusic()
+            {
+                player.BusChain = filter;
+                MusicOverrideLease previous = player.Override(bridge);
+                bool kept = previous.IsValid && !player.ReleaseOverride(previous) && player.Current == chorus;
+                bool released = player.ReleaseOverride(current);
+                player.BusChain = null;
+                player.Tick(0.25f);
+                if (kept && released && player.Current == town && player.IsPlaying)
+                {
+                    ++returned;
+                }
+            }
+
+            player.Play(town);
+            Measure("override and release", ChangeMusic);
+            Assert.That(returned, Is.EqualTo(WarmupCalls + MeasuredCalls));
+            Measure("Tick", () => player.Tick(1f / 60f));
+            Assert.That(player.IsPlaying, Is.True);
+            player.Stop();
+            player.Tick(0.25f);
+
+            static void Measure(string operation, Action update)
+            {
+                for (int index = 0; index < WarmupCalls; ++index)
+                {
+                    update();
+                }
+
+                long start = Stopwatch.GetTimestamp();
+                long counted = AllocationCounter.Count(update, MeasuredCalls, out long compiled);
+                double mean = (Stopwatch.GetTimestamp() - start) * 1_000_000d / Stopwatch.Frequency / MeasuredCalls;
+                AllocationCounter.AssertNoAllocations(counted, compiled, operation);
+                TestContext.Out.WriteLine($"Music timing for {operation} on {SystemInfo.processorType}, {MeasuredCalls} calls. Mean {mean:F3} us per call.");
+            }
+        }
+
         [TestCase(false)]
         [TestCase(true)]
         public void UpdatingAHeldLoopReusesTheVoiceWithoutAllocating(bool signal)

@@ -6,6 +6,62 @@ namespace WallstopStudios.DxAudio.Tests.Editor
 
     public sealed class MusicOverrideTests
     {
+        [TestCase(false)]
+        [TestCase(true)]
+        public void ANewerOverrideKeepsItsOwnLeaseWhenTheFirstAnnouncementReturns(bool fail)
+        {
+            MusicOverrideLease winner = new();
+            MusicOverride<string> music = null;
+            music = new MusicOverride<string>(selected =>
+            {
+                if (string.Equals(selected, "bridge", StringComparison.Ordinal))
+                {
+                    winner = music.Take("chorus");
+                    if (fail)
+                    {
+                        throw new InvalidOperationException();
+                    }
+                }
+            });
+            _ = music.SetContextTrack("intro");
+            if (fail)
+            {
+                Assert.Throws<InvalidOperationException>(() => music.Take("bridge"));
+            }
+            else
+            {
+                MusicOverrideLease previous = music.Take("bridge");
+                Assert.That(previous.IsValid, Is.True);
+                Assert.That(previous.Equals(winner), Is.False);
+                Assert.That(music.Release(previous), Is.False);
+                previous.Dispose();
+            }
+
+            Assert.That(music.Current, Is.EqualTo("chorus"));
+            Assert.That(music.Release(winner), Is.True);
+            Assert.That(music.Current, Is.EqualTo("intro"));
+        }
+
+        [Test]
+        public void AFailedAnnouncementCannotStrandAnOverrideOrReviveAnOlderLease()
+        {
+            MusicOverrideLease previous = new();
+            MusicOverride<string> music = new(selected =>
+            {
+                if (string.Equals(selected, "chorus", StringComparison.Ordinal))
+                {
+                    previous.Dispose();
+                    throw new InvalidOperationException();
+                }
+            });
+            _ = music.SetContextTrack("intro");
+            previous = music.Take("bridge");
+            Assert.Throws<InvalidOperationException>(() => music.Take("chorus"));
+            Assert.That(music.IsOverridden, Is.False);
+            Assert.That(music.Current, Is.EqualTo("intro"));
+            Assert.That(music.Release(previous), Is.False);
+        }
+
         [Test]
         public void AnOverridePlaysOverTheContextAndHandsBack()
         {

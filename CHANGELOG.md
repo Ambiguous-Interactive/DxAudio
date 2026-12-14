@@ -21,6 +21,9 @@ All notable changes to this package are documented here. The format follows [Kee
 
 ### Fixed
 
+- Keep a newer music override when an older lease is released ([#397](https://github.com/Ambiguous-Interactive/DxAudio/issues/397)).
+- Keep control of tracks started from `Stopped` and preserve paused playheads when a voice is free ([#399](https://github.com/Ambiguous-Interactive/DxAudio/issues/399)).
+- Stop fading music on the last fade step even after hours of playback ([#402](https://github.com/Ambiguous-Interactive/DxAudio/issues/402)).
 - Keep playing through the current SFX bus when a replacement factory throws ([#398](https://github.com/Ambiguous-Interactive/DxAudio/pull/398)).
 - Keep the requested library and its random streams when a custom factory changes the bank during voice setup ([#393](https://github.com/Ambiguous-Interactive/DxAudio/issues/393)).
 - Count failed fallback plays without calling the same player's `CueDropped` handlers recursively ([#394](https://github.com/Ambiguous-Interactive/DxAudio/pull/394)).

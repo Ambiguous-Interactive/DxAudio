@@ -148,6 +148,8 @@ namespace WallstopStudios.DxAudio
             }
         }
 
+        internal int ConfigurationVersion { get; private set; }
+
         private AudioSource Source
         {
             get
@@ -402,6 +404,7 @@ namespace WallstopStudios.DxAudio
         /// </remarks>
         internal void OnAudioConfigurationChanged(bool deviceChanged)
         {
+            ConfigurationVersion = unchecked(ConfigurationVersion + 1);
             _layout.Invalidate();
             _liveChannels = 0;
             _instances.Clear();
