@@ -317,7 +317,8 @@
     border-bottom-color: var(--dxa-theme-canvas);
 }
 
-.dxa-bar .unity-button,
+.dxa-bar > .unity-button,
+.dxa-tabs > .unity-button,
 .dxa-studio .dxa-edit-library,
 .dxa-studio-header .unity-button {
     height: 25px;
@@ -372,13 +373,14 @@
     background-color: var(--dxa-theme-accent);
 }
 
-.dxa-bar .unity-button:hover,
-.dxa-bar .unity-button:focus,
+.dxa-bar > .unity-button:hover,
+.dxa-bar > .unity-button:focus,
+.dxa-tabs > .unity-button:hover,
+.dxa-tabs > .unity-button:focus,
+.dxa-studio .dxa-edit-library:focus,
 .dxa-studio .dxa-edit-library:hover,
 .dxa-studio-header .unity-button:hover,
-.dxa-studio-header .unity-button:focus {
-    border-color: var(--dxa-theme-accent);
-}
+.dxa-studio-header .unity-button:focus { border-color: var(--dxa-theme-accent); }
 
 .dxa-bar #studio-jump {
     padding-left: 22px;
@@ -456,9 +458,7 @@
     color: var(--dxa-theme-secondary);
 }
 
-.dxa-studio-item.dxa-selected .dxa-count {
-    color: var(--dxa-theme-highlight);
-}
+.dxa-studio-item.dxa-selected .dxa-count { color: var(--dxa-theme-highlight); }
 
 .dxa-studio .dxa-studio-item:hover,
 .dxa-studio .dxa-studio-item:focus {
@@ -611,9 +611,7 @@
 }
 
 .dxa-chosen .unity-label,
-.dxa-chosen .dxa-take-wave {
-    color: var(--dxa-theme-highlight);
-}
+.dxa-chosen .dxa-take-wave { color: var(--dxa-theme-highlight); }
 
 .dxa-settings {
     flex-direction: row;
@@ -684,9 +682,7 @@
 
 .dxa-reading .unity-label,
 .dxa-scale .unity-label,
-.dxa-audition .dxa-note {
-    color: var(--dxa-theme-secondary);
-}
+.dxa-audition .dxa-note { color: var(--dxa-theme-secondary); }
 
 .dxa-reading .dxa-readout {
     color: var(--dxa-theme-text);
@@ -707,9 +703,7 @@
 }
 
 .dxa-reading #studio-next:hover,
-.dxa-reading #studio-next:focus {
-    border-color: var(--dxa-theme-accent);
-}
+.dxa-reading #studio-next:focus { border-color: var(--dxa-theme-accent); }
 
 .dxa-audition #studio-play {
     flex-direction: row;
@@ -726,9 +720,7 @@
     background-image: none;
 }
 
-.dxa-audition #studio-play.dxa-playing {
-    background-color: var(--dxa-theme-highlight);
-}
+.dxa-audition #studio-play.dxa-playing { background-color: var(--dxa-theme-highlight); }
 
 .dxa-audition #studio-play .unity-label {
     color: var(--dxa-theme-canvas);

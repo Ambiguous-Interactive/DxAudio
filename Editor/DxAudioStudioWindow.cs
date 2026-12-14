@@ -89,12 +89,23 @@ namespace WallstopStudios.DxAudio.Editor
             AddToClassList("dxa-studio");
             focusable = true;
             RegisterCallback<KeyDownEvent>(KeyDown, TrickleDown.TrickleDown);
+            RegisterCallback<NavigationSubmitEvent>(
+                evt =>
+                {
+                    if (_spaceDown)
+                    {
+                        evt.StopImmediatePropagation();
+                    }
+                },
+                TrickleDown.TrickleDown
+            );
             RegisterCallback<KeyUpEvent>(
                 evt =>
                 {
-                    if (evt.keyCode == KeyCode.Space)
+                    if (_spaceDown && evt.keyCode == KeyCode.Space)
                     {
                         _spaceDown = false;
+                        evt.StopImmediatePropagation();
                     }
                 },
                 TrickleDown.TrickleDown
@@ -352,7 +363,7 @@ namespace WallstopStudios.DxAudio.Editor
 
         private void KeyDown(KeyDownEvent evt)
         {
-            if (evt.keyCode != KeyCode.Space || evt.altKey || evt.ctrlKey || evt.shiftKey || evt.commandKey)
+            if ((evt.keyCode != KeyCode.Space && evt.character != ' ') || evt.altKey || evt.ctrlKey || evt.shiftKey || evt.commandKey)
             {
                 return;
             }
@@ -360,6 +371,8 @@ namespace WallstopStudios.DxAudio.Editor
             if (_spaceDown || TryTogglePreview(evt.target as VisualElement))
             {
                 _spaceDown = true;
+                // Unity can also send a character event and translate Space into a button click.
+                evt.imguiEvent?.Use();
                 evt.StopImmediatePropagation();
             }
         }
@@ -370,6 +383,7 @@ namespace WallstopStudios.DxAudio.Editor
             if (panel != null)
             {
                 panel.Focus();
+                _details.ScrollTo(panel);
                 _details.ScrollTo(panel.Q("studio-problem-count"));
             }
         }

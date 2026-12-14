@@ -423,7 +423,30 @@ namespace WallstopStudios.DxAudio.Validation
                 Capture("studio.png", 1440, 940);
                 Capture("laptop.png", 1280, 720);
                 Capture("narrow.png", 760, 620);
+                Button jump = view.Q<Button>("studio-jump");
+                if (jump != null)
+                {
+                    Gesture(view, jump.worldBound.center, jump.worldBound.center);
+                    Capture("problems.png", 760, 620);
+                    VisualElement take = view.Q("take-0");
+                    take.Focus();
+                    using KeyDownEvent down = KeyDownEvent.GetPooled(new Event { type = EventType.KeyDown, keyCode = KeyCode.Space });
+                    using KeyDownEvent character = KeyDownEvent.GetPooled(new Event { type = EventType.KeyDown, character = ' ' });
+                    using KeyUpEvent up = KeyUpEvent.GetPooled(new Event { type = EventType.KeyUp, keyCode = KeyCode.Space });
+                    take.SendEvent(down);
+                    take.SendEvent(character);
+                    take.SendEvent(up);
+                    if (!view.Q("studio-play").ClassListContains("dxa-playing"))
+                    {
+                        throw new InvalidOperationException("Space did not leave the selected take playing.");
+                    }
+                    Required(browser.GetType(), "Select", typeof(Object), typeof(Object)).Invoke(browser, new object[] { library, steps });
+                }
                 Capture("minimum.png", 680, 400);
+                ToolbarSearchField filter = view.Q<ToolbarSearchField>();
+                filter.value = "wood";
+                Capture("filtered.png", 1440, 940);
+                filter.value = string.Empty;
                 browser.ToggleInClassList("dxaudio--light");
                 Capture("studio-alternate.png", 1440, 940);
             }
