@@ -205,8 +205,14 @@ if "-runTests" in args:
         passed += 3
     fixture_time = "120.100" if control == "slow-fixture" else "4.100"
     scope = "WallstopStudios.DxAudio.Tests.Editor.AnalyzerActivation."
+    skipped = int(control == "skipped-refresh")
+    if "-refreshImportMode" in args and control != "missing-refresh":
+        copies = 2 if control == "duplicate-refresh" else 1
+        result = "Skipped" if skipped else "Passed"
+        probes.extend([f'<test-case fullname="{scope}AssetRefreshStaysInProcessOnTheEditorAffectedByTheShutdownCrash" result="{result}" duration="0.010"/>'] * copies)
+        passed += copies - skipped
     parts = [
-        f'<test-run result="Passed" passed="{passed}" total="{passed}" failed="{failed}" skipped="0" inconclusive="0">',
+        f'<test-run result="Passed" passed="{passed}" total="{passed + skipped}" failed="{failed}" skipped="{skipped}" inconclusive="0">',
         f'<test-suite type="TestFixture" fullname="{os.environ.get("FAKE_FIXTURE", "AnalyzerFixtures")}" duration="{fixture_time}">',
     ]
     if control != "missing-activation":
@@ -956,6 +962,18 @@ class UnityRunnerTests(unittest.TestCase):
         self.assertTrue(any("quickstart.md" in source.read_text(encoding="utf-8") for source in docs.glob("*.cs")))
         self.assertFalse((docs / "DocSnippetDialogueMessages.cs").exists())
         self.assertIn("Unity compiled the documentation examples.", log)
+
+    def test_affected_editor_requires_a_single_passing_refresh_check(self):
+        for integration in ("", "3.3.0"):
+            for control in ("", "missing-refresh", "skipped-refresh", "duplicate-refresh"):
+                with self.subTest(integration=integration, control=control):
+                    status, log = self.run_validation("--unity-version", "6000.5.2f1", integration=integration, control=control)
+                    if control:
+                        self.assertEqual(1, status, log)
+                        self.assertIn("AssetRefreshStaysInProcessOnTheEditorAffectedByTheShutdownCrash control.", log)
+                    else:
+                        self.assertEqual(0, status, log)
+                        self.assertIn("Unity confirmed in-process asset refresh", log)
 
     def test_lost_analyzer_or_integration_evidence_fails(self):
         status, log = self.run_validation(integration="3.3.0")

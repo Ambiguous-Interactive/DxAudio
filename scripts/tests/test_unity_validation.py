@@ -871,7 +871,8 @@ class MainTests(unittest.TestCase):
             with (
                 self.subTest(version=version),
                 tempfile.TemporaryDirectory() as directory,
-                patch.dict(os.environ, {"RUNNER_TEMP": directory}),
+                patch.dict(os.environ, {"RUNNER_TEMP": directory}, clear=True),
+                patch.object(subprocess, "run", return_value=subprocess.CompletedProcess([], 0)),
                 patch.object(validation, "invoke_unity", side_effect=crash) as editor,
                 contextlib.redirect_stdout(io.StringIO()),
                 contextlib.redirect_stderr(io.StringIO()) as errors,

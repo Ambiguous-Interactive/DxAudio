@@ -886,22 +886,28 @@ def _validate_results(
     project_path: Path,
     run_label: str,
     paired_label: str,
+    in_process: bool,
 ) -> None:
     root = parse_nunit_result(results_path)
     passed = assert_passing_nunit_result(root)
     if paired_label:
         check_paired_probes(root, paired_label)
     scope = "WallstopStudios.DxAudio.Tests.Editor.AnalyzerActivation."
-    for test in (
+    controls = [
         "AllExpectedAssembliesUseThePinnedAnalyzers",
         "AssemblyDefinitionsMatchTheCompilerReferenceGraph",
         "EditorOnlyAssembliesContainNoConcreteMonoBehaviours",
-    ):
+    ]
+    if in_process:
+        controls.append("AssetRefreshStaysInProcessOnTheEditorAffectedByTheShutdownCrash")
+    for test in controls:
         evidence = [
             case for case in root.findall(".//test-case") if case.get("fullname") == scope + test
         ]
         if len(evidence) != 1 or evidence[0].get("result") != "Passed":
             raise ValidationFailure(f"Unity did not report a passing {test} control.")
+    if in_process:
+        print(f"Unity confirmed in-process asset refresh on {run_label}.", flush=True)
     check_integration_results(root, "DxMessaging", bool(dxmessaging_version))
     check_integration_results(root, "UnityHelpers", with_unity_helpers)
     assembly_path = docs_path / "DocSnippets.asmdef"
@@ -1767,7 +1773,8 @@ def run(options: argparse.Namespace) -> int:
     ]
     # UUM-135237: killing an import worker during shutdown can corrupt the editor heap.
     # Keep refresh in process and retire idle workers on the affected CI pin (fixed in 6000.5.8f1).
-    if unity_version == "6000.5.2f1":
+    in_process = unity_version == "6000.5.2f1"
+    if in_process:
         unity_args.extend(
             [
                 "-refreshImportMode",
@@ -1915,6 +1922,7 @@ def run(options: argparse.Namespace) -> int:
             project_path,
             run_label,
             paired_label,
+            in_process,
         )
     except ValidationFailure as error:
         raise ValidationFailure(safe_report(str(error))) from error
