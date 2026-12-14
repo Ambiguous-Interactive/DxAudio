@@ -9,7 +9,9 @@ namespace WallstopStudios.DxAudio.Editor
 
     internal sealed class DspGraphCanvas : VisualElement
     {
-        internal const float VerticalSpacing = 44f;
+        internal const float VerticalSpacing = 52f;
+        internal const float PortRadius = 4f;
+        internal const float TargetPortRadius = 6f;
         private const float ColumnPitch = 244f;
         private const float NodeWidth = 170f;
         private const float NodeHeight = 68f;
@@ -18,6 +20,7 @@ namespace WallstopStudios.DxAudio.Editor
         private const string KnobsClass = "dxaudio-graph-knobs";
         private const string KnobRowClass = "dxaudio-graph-knob-row";
         private const string ProblemBadgeName = "DxAudioGraphProblemBadge";
+        private const float CompactZoom = 0.27f;
         private const float MinimumZoom = 0.12f;
         private const float MaximumZoom = 1.8f;
         private static readonly CustomStyleProperty<Color> AccentColor = new("--dxa-theme-accent");
@@ -45,6 +48,9 @@ namespace WallstopStudios.DxAudio.Editor
         private bool _colorsResolved;
         private readonly string _viewKey;
         private Vector2[] _positions = Array.Empty<Vector2>();
+        private Vector2[] _requested = Array.Empty<Vector2>();
+        private Vector2[] _dragPositions = Array.Empty<Vector2>();
+        private int[] _order = Array.Empty<int>();
         private float[] _nodeHeights = Array.Empty<float>();
         private bool[] _acceptsInput = Array.Empty<bool>();
         private DspGraphWireRouter _router;
@@ -91,7 +97,8 @@ namespace WallstopStudios.DxAudio.Editor
             AddToClassList("dxaudio-graph");
             RegisterCallback<CustomStyleResolvedEvent>(ResolveColors);
             focusable = true;
-            tooltip = "Middle-drag to pan. Scroll to zoom. Drag a graph here to add a module. Right-click for commands.";
+            tooltip =
+                "Click a port to cycle through its wires. Drag from an output to connect. Middle-drag to pan. Scroll to zoom. Drop a graph to add a module. Right-click for commands.";
             if (AssetDatabase.TryGetGUIDAndLocalFileIdentifier(asset, out string guid, out long localId))
             {
                 _viewKey = AssetDatabase.IsMainAsset(asset) ? $"DxAudio.GraphView.{guid}" : $"DxAudio.GraphView.{guid}.{localId}";
@@ -152,6 +159,12 @@ namespace WallstopStudios.DxAudio.Editor
             }
 
             return NodeHeight + (0 < rows ? ModuleControlsPadding + KnobRowHeight * rows : 0f);
+        }
+
+        // Compact cards have no text or controls. Return the empty rows to the wires.
+        internal static float DisplayHeight(float height, float zoom)
+        {
+            return zoom < CompactZoom ? NodeHeight : height;
         }
 
         internal static Vector2 PortPosition(Rect rect, bool output, float zoom)
@@ -223,18 +236,12 @@ namespace WallstopStudios.DxAudio.Editor
             }
         }
 
-        internal static Vector2[] SpacedPositions(Vector2[] saved, float[] heights)
+        internal static void SpacePositions(Vector2[] positions, float[] heights, int[] order)
         {
-            Vector2[] positions = (Vector2[])saved.Clone();
             int count = positions.Length;
-            int[] order = new int[count];
-            for (int index = 0; index < count; ++index)
-            {
-                order[index] = index;
-            }
 
             // Give neighboring cards room for their ports, even if their tops don't quite line up.
-            Array.Sort(order, (a, b) => saved[a].x == saved[b].x ? a.CompareTo(b) : saved[a].x.CompareTo(saved[b].x));
+            SortPositions(positions, order, 0);
             for (int right = 1; right < count; ++right)
             {
                 ref Vector2 card = ref positions[order[right]];
@@ -249,14 +256,14 @@ namespace WallstopStudios.DxAudio.Editor
             }
 
             // Keep each row aligned. Only cards in the same horizontal space need clearance.
-            Array.Sort(order, (a, b) => saved[a].y.CompareTo(saved[b].y));
+            SortPositions(positions, order, 1);
             int start = 0;
             while (start < count)
             {
-                float top = saved[order[start]].y;
+                float top = positions[order[start]].y;
                 float next = top;
                 int end = start;
-                while (end < count && saved[order[end]].y == top)
+                while (end < count && positions[order[end]].y == top)
                 {
                     float x = positions[order[end]].x;
                     for (int earlier = 0; earlier < start; ++earlier)
@@ -277,8 +284,21 @@ namespace WallstopStudios.DxAudio.Editor
                     positions[order[start]].y = next;
                 }
             }
+        }
 
-            return positions;
+        // Preserve node order on ties and reuse the same scratch space throughout a drag.
+        private static void SortPositions(Vector2[] positions, int[] order, int axis)
+        {
+            for (int index = 0, count = positions.Length; index < count; ++index)
+            {
+                int slot = index;
+                while (0 < slot && positions[index][axis] < positions[order[slot - 1]][axis])
+                {
+                    order[slot] = order[slot - 1];
+                    --slot;
+                }
+                order[slot] = index;
+            }
         }
 
         private static int[] Partners(Wire[] wires, int nodes, int colors, bool output)
@@ -459,8 +479,8 @@ namespace WallstopStudios.DxAudio.Editor
                 _acceptsInput[index] = module == null || !string.IsNullOrWhiteSpace(module.InputNode);
             }
 
-            _positions = AutomaticPositions();
-            _nodeMeters = new DspGraphNodeMeter[_positions.Length];
+            _requested = AutomaticPositions();
+            _nodeMeters = new DspGraphNodeMeter[_requested.Length];
             _cards.Clear();
             _empty.style.display = _asset.NodeCount == 0 ? DisplayStyle.Flex : DisplayStyle.None;
             _input = _edits.Resolve(_asset.InputNode);
@@ -477,7 +497,7 @@ namespace WallstopStudios.DxAudio.Editor
                     && !float.IsInfinity(node.EditorPosition.y)
                 )
                 {
-                    _positions[index] = node.EditorPosition;
+                    _requested[index] = node.EditorPosition;
                 }
 
                 string title = string.IsNullOrWhiteSpace(node?.Name) ? $"Unnamed node {index + 1}" : node.Name;
@@ -505,6 +525,11 @@ namespace WallstopStudios.DxAudio.Editor
                 _cards.Add(card);
             }
 
+            // Open a passage for every port without writing to the asset.
+            _order = new int[_requested.Length];
+            _dragPositions = new Vector2[_requested.Length];
+            _positions = (Vector2[])_requested.Clone();
+            SpacePositions(_positions, _nodeHeights, _order);
             UpdateCards();
             if (focusedRow?.userData is string focusedName)
             {
@@ -622,6 +647,23 @@ namespace WallstopStudios.DxAudio.Editor
             return selected <= RadiusSquared && selected <= best + 0.001f ? _edge : result;
         }
 
+        internal bool SelectNextWire(int node, bool output)
+        {
+            int index = _edge;
+            for (int remaining = _wires.Length; 0 < remaining; --remaining)
+            {
+                index = (index + 1) % _wires.Length;
+                ref Wire wire = ref _wires[index];
+                if (wire.Path != null && (output ? wire.FromNode : wire.ToNode) == node)
+                {
+                    SelectEdge(index);
+                    return true;
+                }
+            }
+
+            return false;
+        }
+
         internal void SelectEdge(int index)
         {
             _selection.Clear();
@@ -667,7 +709,20 @@ namespace WallstopStudios.DxAudio.Editor
 
         internal void SpaceNodes()
         {
-            ApplyLayout(SpacedPositions(_positions, _nodeHeights));
+            ApplyLayout(_positions);
+        }
+
+        internal void MoveSelection(Vector2 delta)
+        {
+            PreviewMove(delta);
+            for (int index = 0, count = _positions.Length; index < count; ++index)
+            {
+                if (!_dragPositions[index].Equals(_positions[index]))
+                {
+                    ApplyLayout(_dragPositions, drag: true);
+                    return;
+                }
+            }
         }
 
         internal void AddNode()
@@ -700,13 +755,20 @@ namespace WallstopStudios.DxAudio.Editor
             });
         }
 
-        private void ApplyLayout(Vector2[] positions)
+        private void ApplyLayout(Vector2[] positions, bool drag = false)
         {
             Dictionary<int, Vector2> changes = new();
             for (int index = 0; index < positions.Length; ++index)
             {
                 DspGraphNode node = _asset.Nodes[index];
-                if (node != null && (!node.HasEditorPosition || !node.EditorPosition.Equals(positions[index])))
+                if (node == null)
+                {
+                    continue;
+                }
+
+                // Leave automatic nodes automatic unless the move displaced them.
+                bool changed = drag ? !_requested[index].Equals(positions[index]) : !node.HasEditorPosition || !node.EditorPosition.Equals(positions[index]);
+                if (changed)
                 {
                     changes.Add(index, positions[index]);
                 }
@@ -716,7 +778,7 @@ namespace WallstopStudios.DxAudio.Editor
             {
                 _report(error);
             }
-            else
+            else if (!drag)
             {
                 SelectNode(-1);
                 FrameSelection();
@@ -907,10 +969,29 @@ namespace WallstopStudios.DxAudio.Editor
             evt.StopPropagation();
         }
 
+        private void PreviewMove(Vector2 delta)
+        {
+            // Every node starts where the user sees it, even if several were saved on the same spot.
+            Array.Copy(_positions, _dragPositions, _positions.Length);
+            if (9f < delta.sqrMagnitude)
+            {
+                foreach (int index in _selection)
+                {
+                    _dragPositions[index] += delta / _zoom;
+                }
+                SpacePositions(_dragPositions, _nodeHeights, _order);
+            }
+        }
+
         private void UpdateCards()
         {
+            if (_draggingNodes)
+            {
+                PreviewMove(_pointer - _down);
+            }
+
             bool layoutChanged = false;
-            bool compact = _zoom < 0.27f;
+            bool compact = _zoom < CompactZoom;
             for (int index = 0; index < _positions.Length && index < _cards.childCount; ++index)
             {
                 Rect rect = CardRect(index);
@@ -1004,17 +1085,14 @@ namespace WallstopStudios.DxAudio.Editor
 
         private Rect CardRect(int index)
         {
-            return new Rect(_positions[index] * _zoom + DragDelta(index), new Vector2(NodeWidth, _nodeHeights[index]) * _zoom);
+            Rect card = GraphCardRect(index);
+            return new Rect(card.position * _zoom, card.size * _zoom);
         }
 
         private Rect GraphCardRect(int index)
         {
-            return new Rect(_positions[index] + DragDelta(index) / _zoom, new Vector2(NodeWidth, _nodeHeights[index]));
-        }
-
-        private Vector2 DragDelta(int index)
-        {
-            return _draggingNodes && _selection.Contains(index) ? _pointer - _down : Vector2.zero;
+            Vector2 position = _draggingNodes ? _dragPositions[index] : _positions[index];
+            return new Rect(position, new Vector2(NodeWidth, DisplayHeight(_nodeHeights[index], _zoom)));
         }
 
         private Vector2 Port(int index, bool output)
@@ -1085,6 +1163,7 @@ namespace WallstopStudios.DxAudio.Editor
                 _source = HitPort(point, output: true);
                 if (_source < 0)
                 {
+                    int input = node < 0 ? HitPort(point, output: false) : -1;
                     if (0 <= node)
                     {
                         if (!evt.shiftKey && !_selection.Contains(node))
@@ -1097,7 +1176,7 @@ namespace WallstopStudios.DxAudio.Editor
                         _draggingNodes = true;
                         _selectNode(node);
                     }
-                    else
+                    else if (input < 0 || !SelectNextWire(input, output: false))
                     {
                         _selection.Clear();
                         _edge = edge;
@@ -1168,6 +1247,10 @@ namespace WallstopStudios.DxAudio.Editor
             {
                 SaveView();
             }
+            else if (0 <= source && delta.sqrMagnitude <= 9f && HitPort(point, output: true) == source)
+            {
+                SelectNextWire(source, output: true);
+            }
             else if (0 <= source)
             {
                 int to = HitPort(point, output: false);
@@ -1183,21 +1266,9 @@ namespace WallstopStudios.DxAudio.Editor
                     showPicker = true;
                 }
             }
-            else if (_draggingNodes && 9f < delta.sqrMagnitude)
+            else if (_draggingNodes)
             {
-                Dictionary<int, Vector2> changes = new();
-                foreach (int index in _selection)
-                {
-                    if (_asset.Nodes[index] != null)
-                    {
-                        changes.Add(index, _positions[index] + delta / _zoom);
-                    }
-                }
-
-                if (0 < changes.Count && !_edits.TryMove(changes, out string error))
-                {
-                    _report(error);
-                }
+                MoveSelection(delta);
             }
             else if (_boxing && 9f < delta.sqrMagnitude)
             {
@@ -1675,38 +1746,38 @@ namespace WallstopStudios.DxAudio.Editor
             }
 
             float scale = PortScale(_zoom);
-            float stroke = Mathf.Max(0.5f, scale);
+            float stroke = _router.StrokeWidth;
             for (int index = 0; index < _wires.Length; ++index)
             {
                 if (index != _edge)
                 {
                     ref Wire wire = ref _wires[index];
-                    DrawWire(context, wire.Path, _wireColors[wire.ColorIndex], 2f * stroke);
+                    DrawWire(context, wire.Path, _wireColors[wire.ColorIndex], stroke);
                 }
             }
 
             // Keep the whole selection visible through crossings and shared passages.
             if (0 <= _edge && _edge < _wires.Length)
             {
-                DrawWire(context, _wires[_edge].Path, _accent, 4f * stroke);
+                DrawWire(context, _wires[_edge].Path, _accent, _router.SelectedWidth);
             }
 
             if (0 <= _source)
             {
                 Color candidate = 0 <= _target && !_validTarget ? _rejected : _accent;
-                DrawWire(context, _preview, candidate, 3f * stroke);
+                DrawWire(context, _preview, candidate, 1.5f * stroke);
             }
 
             for (int index = 0; index < _positions.Length; ++index)
             {
-                float inputRadius = (index == _target ? 6f : 4f) * scale;
+                float inputRadius = (index == _target ? TargetPortRadius : PortRadius) * scale;
                 Color inputColor = index == _target ? (_validTarget ? _accent : _rejected) : _wireColors[0];
                 if (_acceptsInput[index])
                 {
                     DrawRect(context, new Rect(Port(index, output: false) - Vector2.one * inputRadius, Vector2.one * (2f * inputRadius)), inputColor);
                 }
 
-                float outputRadius = 4f * scale;
+                float outputRadius = PortRadius * scale;
                 DrawRect(context, new Rect(Port(index, output: true) - Vector2.one * outputRadius, Vector2.one * (2f * outputRadius)), _accent);
             }
 

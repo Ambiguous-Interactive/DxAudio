@@ -36,6 +36,16 @@ namespace WallstopStudios.DxAudio.Tests.Editor
         }
 
         [Test]
+        public void AssetRefreshStaysInProcessOnTheEditorAffectedByTheShutdownCrash()
+        {
+            Assert.That(Application.unityVersion, Is.EqualTo(Environment.GetEnvironmentVariable("UNITY_VERSION")));
+            if (string.Equals(Application.unityVersion, "6000.5.2f1", StringComparison.Ordinal))
+            {
+                Assert.That(AssetDatabase.ActiveRefreshImportMode, Is.EqualTo(AssetDatabase.RefreshImportMode.InProcess));
+            }
+        }
+
+        [Test]
         public void AllExpectedAssembliesUseThePinnedAnalyzers()
         {
             List<(string Name, string Source)> expected = new()

@@ -174,6 +174,7 @@ namespace WallstopStudios.DxAudio.Validation
                     moving = moving,
                 };
                 File.WriteAllText(Path.Combine(output, "report.json"), JsonUtility.ToJson(result, true));
+                CaptureSharedPorts(output, window, target, repaint, render, redraw);
                 CaptureCue(output, document, target, repaint, render, redraw);
                 UnityEngine.Debug.Log("DxAudio graph canvas capture passed.");
             }
@@ -186,6 +187,124 @@ namespace WallstopStudios.DxAudio.Validation
                 target.Release();
                 Object.DestroyImmediate(target);
             }
+        }
+
+        private static void CaptureSharedPorts(string output, EditorWindow window, RenderTexture target, Action<Event> repaint, Action render, Event redraw)
+        {
+            DspGraphNode[] nodes = { new("Input", null), new("Drums", null), new("Bass", null), new("Voice", null), new("Keys", null), new("Strings", null), new("Output", null) };
+            DspGraphEdge[] edges = new DspGraphEdge[10];
+            for (int index = 0; index < 5; ++index)
+            {
+                string name = nodes[index + 1].Name;
+                edges[index * 2] = new DspGraphEdge("Input", name);
+                edges[index * 2 + 1] = new DspGraphEdge(name, "Output");
+            }
+
+            DspGraphAsset graph = DspGraphAsset.Create(nodes, edges, "Input", "Output");
+            AssetDatabase.CreateAsset(graph, "Assets/Shared Ports.asset");
+            // The first four cards enclose the output of Input. Keys covers Bass.
+            SetPositions(graph, new Vector2[] { new(0f, 90f), new(100f, 32f), new(222f, 90f), new(100f, 148f), new(222f, 90f), new(222f, 260f), new(540f, 90f) });
+            string original = EditorJsonUtility.ToJson(graph);
+            Required(window.GetType(), "SetTarget", typeof(Object)).Invoke(window, new object[] { graph });
+            VisualElement canvas = GetCanvas(window.rootVisualElement);
+            for (int index = 0; index < 3; ++index)
+            {
+                Paint(canvas, repaint, render, redraw);
+            }
+            Required(canvas.GetType(), "FrameSelection").Invoke(canvas, null);
+            WritePng(target, Path.Combine(output, "enclosed.png"), canvas, repaint, render, redraw);
+
+            VisualElement cards = canvas.Q<VisualElement>(className: "dxaudio-graph-card").parent;
+            Rect source = cards[0].worldBound;
+            Rect sink = cards[6].worldBound;
+            Vector2 from = new(source.xMax + 6f, source.center.y);
+            Vector2 to = new(sink.xMin - 6f, sink.center.y);
+            FieldInfo selected = window.GetType().GetField("_selectedEdge", InstanceMethods);
+            bool cycles = canvas.GetType().GetMethod("SelectNextWire", InstanceMethods) != null;
+            for (int port = 0; port < 2; ++port)
+            {
+                Vector2 point = port == 0 ? from : to;
+                Required(canvas.GetType(), "SelectNode", typeof(int)).Invoke(canvas, new object[] { -1 });
+                for (int step = 0; step <= 5; ++step)
+                {
+                    Gesture(canvas, point, point);
+                    int expected = step % 5 * 2 + port;
+                    if (cycles && (int)selected.GetValue(window) != expected)
+                    {
+                        throw new InvalidOperationException($"Click {step + 1} at port {port} did not select edge {expected}.");
+                    }
+
+                    if (port == 0 && step == 4)
+                    {
+                        WritePng(target, Path.Combine(output, "shared-port.png"), canvas, repaint, render, redraw);
+                    }
+                }
+            }
+
+            if (EditorJsonUtility.ToJson(graph) != original)
+            {
+                throw new InvalidOperationException("Opening the graph or clicking a port edited the asset.");
+            }
+
+            if (cycles)
+            {
+                Vector2 empty = new(source.xMin - 6f, source.center.y);
+                Gesture(canvas, empty, empty);
+                bool cleared = (int)selected.GetValue(window) == -1;
+                Gesture(canvas, empty, source.max);
+                if (!cleared || (int)window.GetType().GetField("_selectedNode", InstanceMethods).GetValue(window) != 0)
+                {
+                    throw new InvalidOperationException("An empty input must clear the selected wire and allow a marquee around Input.");
+                }
+
+                Gesture(canvas, from, to);
+                if (graph.EdgeCount != 11)
+                {
+                    throw new InvalidOperationException("Dragging from an output to an input did not connect them.");
+                }
+                Undo.PerformUndo();
+                Required(window.GetType(), "RefreshGraph").Invoke(window, null);
+                Paint(canvas, repaint, render, redraw);
+                Gesture(canvas, sink.center, source.center);
+                using SerializedObject moved = new(graph);
+                if (moved.FindProperty("_nodes").GetArrayElementAtIndex(6).FindPropertyRelative("_editorPosition").vector2Value == new Vector2(540f, 90f))
+                {
+                    throw new InvalidOperationException("Dragging the last node did not move it.");
+                }
+                Undo.PerformUndo();
+                if (EditorJsonUtility.ToJson(graph) != original)
+                {
+                    throw new InvalidOperationException("Undo did not restore the connections and saved layout.");
+                }
+            }
+        }
+
+        private static void Gesture(VisualElement canvas, Vector2 start, Vector2 end)
+        {
+            VisualElement root = canvas.panel.visualTree;
+            Event mouse = new()
+            {
+                type = EventType.MouseDown,
+                button = 0,
+                clickCount = 1,
+                mousePosition = start,
+            };
+            using (PointerDownEvent down = PointerDownEvent.GetPooled(mouse))
+            {
+                root.SendEvent(down);
+            }
+
+            if (start != end)
+            {
+                mouse.mousePosition = end;
+                mouse.type = EventType.MouseDrag;
+                using PointerMoveEvent move = PointerMoveEvent.GetPooled(mouse);
+                root.SendEvent(move);
+            }
+
+            mouse.type = EventType.MouseUp;
+            using PointerUpEvent up = PointerUpEvent.GetPooled(mouse);
+            root.SendEvent(up);
         }
 
         private static void CaptureCue(string output, UIDocument document, RenderTexture target, Action<Event> repaint, Action render, Event redraw)
@@ -446,19 +565,30 @@ namespace WallstopStudios.DxAudio.Validation
             AssetDatabase.AddObjectToAsset(filterModule, graph);
             AssetDatabase.AddObjectToAsset(chain, graph);
             AssetDatabase.AddObjectToAsset(filter, graph);
+            Vector2[] layout = new Vector2[Nodes];
+            for (int index = 0; index < Nodes; ++index)
+            {
+                layout[index] = new Vector2(index % 4 * 262f, index / 4 * 124f);
+            }
+
+            SetPositions(graph, layout);
+            module = filterModule;
+            return graph;
+        }
+
+        private static void SetPositions(DspGraphAsset graph, Vector2[] layout)
+        {
             using SerializedObject serialized = new(graph);
             SerializedProperty positions = serialized.FindProperty("_nodes");
-            for (int index = 0; index < Nodes; ++index)
+            for (int index = 0, count = layout.Length; index < count; ++index)
             {
                 SerializedProperty node = positions.GetArrayElementAtIndex(index);
                 node.FindPropertyRelative("_hasEditorPosition").boolValue = true;
-                node.FindPropertyRelative("_editorPosition").vector2Value = new Vector2(index % 4 * 262f, index / 4 * 124f);
+                node.FindPropertyRelative("_editorPosition").vector2Value = layout[index];
             }
 
             serialized.ApplyModifiedPropertiesWithoutUndo();
             AssetDatabase.SaveAssets();
-            module = filterModule;
-            return graph;
         }
 
         [Serializable]
