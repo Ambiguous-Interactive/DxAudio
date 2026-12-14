@@ -308,6 +308,8 @@ if "-runTests" in args or drain:
     reported = 2 if control == "completion-failed" else 0
     if drain and control != "missing-drain":
         with log.open("a", encoding="utf-8") as stream:
+            stream.write("EditMode requested zero import workers. Active target: 0.\n")
+            stream.write("EditMode cleanup took 0.615 seconds.\n")
             receipt = f"Test run completed. Exiting with code {reported}. No import workers.\n"
             if control == "wrong-drain":
                 receipt = "Skipped " + receipt
@@ -1087,6 +1089,8 @@ class UnityRunnerTests(unittest.TestCase):
             [call["category"] for call in calls if call["project"]],
         )
         self.assertEqual(2, log.count("Unity confirmed import worker shutdown"), log)
+        self.assertEqual(2, log.count("EditMode requested zero import workers. Active target: 0."), log)
+        self.assertEqual(2, log.count("EditMode cleanup took 0.615 seconds."), log)
         self.assert_editors_stopped(calls, log)
 
     def test_affected_editor_requires_both_play_mode_transitions(self):

@@ -19,6 +19,7 @@ namespace WallstopStudios.DxAudio.Validation
         private const string Results = "DxAudio.EditMode.Results";
         private const string Outcome = "DxAudio.EditMode.Outcome";
         private const string Finished = "DxAudio.EditMode.Finished";
+        private const string IdleWorkers = "idleWorkerCount";
 
         private static int ExitCode
         {
@@ -34,14 +35,15 @@ namespace WallstopStudios.DxAudio.Validation
             "connectingWorkerCount",
             "resettingWorkerCount",
             "importingWorkerCount",
-            "idleWorkerCount",
-            "operationalWorkerCount",
             "suspendedWorkerCount",
+            IdleWorkers,
+            "operationalWorkerCount",
         };
 
         private readonly string _results;
         private double _finished = SessionState.GetFloat(Finished, -1f);
         private double _quietSince = -1;
+        private bool _requestedShutdown;
 
         private EditModeRun(string results)
         {
@@ -90,31 +92,6 @@ namespace WallstopStudios.DxAudio.Validation
             }
         }
 
-        private static string Busy()
-        {
-            if ((bool)Running.Invoke(null, null))
-            {
-                return "test job";
-            }
-
-            if (EditorApplication.isUpdating || EditorApplication.isCompiling)
-            {
-                return "asset refresh or compilation";
-            }
-
-            object workers = Workers.Invoke(null, null);
-            foreach (string name in Counts)
-            {
-                FieldInfo count = workers.GetType().GetField(name) ?? throw new MissingFieldException(workers.GetType().FullName, name);
-                if ((int)count.GetValue(workers) != 0)
-                {
-                    return name;
-                }
-            }
-
-            return null;
-        }
-
         public void RunStarted(ITestAdaptor testsToRun) { }
 
         public void TestStarted(ITestAdaptor test) { }
@@ -161,6 +138,49 @@ namespace WallstopStudios.DxAudio.Validation
             }
         }
 
+        private string Busy()
+        {
+            if ((bool)Running.Invoke(null, null))
+            {
+                return "test job";
+            }
+
+            if (EditorApplication.isUpdating || EditorApplication.isCompiling)
+            {
+                return "asset refresh or compilation";
+            }
+
+            object workers = Workers.Invoke(null, null);
+            foreach (string name in Counts)
+            {
+                FieldInfo count = workers.GetType().GetField(name) ?? throw new MissingFieldException(workers.GetType().FullName, name);
+                if ((int)count.GetValue(workers) != 0)
+                {
+                    if (!_requestedShutdown && string.Equals(name, IdleWorkers, StringComparison.Ordinal))
+                    {
+                        /*
+                            Batch mode can retain idle workers after the test run. Request retirement once
+                            and verify the live counts on later updates. If the target stays positive,
+                            forcing it would start workers. Leave those workers to the idle timer.
+                        */
+                        _requestedShutdown = true;
+                        AssetDatabase.DesiredWorkerCount = 0;
+                        int target = AssetDatabase.DesiredWorkerCount;
+                        Debug.Log($"EditMode requested zero import workers. Active target: {target}.");
+                        if (target == 0)
+                        {
+                            AssetDatabase.ForceToDesiredWorkerCount();
+                        }
+                    }
+
+                    return name;
+                }
+            }
+
+            _requestedShutdown = false;
+            return null;
+        }
+
         private void CheckShutdown()
         {
             try
@@ -169,7 +189,9 @@ namespace WallstopStudios.DxAudio.Validation
                 string busy = Busy();
                 if (_finished + TimeoutSeconds <= now)
                 {
-                    throw new TimeoutException($"EditMode cleanup did not settle within {TimeoutSeconds} seconds. Last activity: {busy}.");
+                    throw new TimeoutException(
+                        $"EditMode cleanup did not settle within {TimeoutSeconds} seconds. Last activity: {busy}. Worker target: {AssetDatabase.DesiredWorkerCount}."
+                    );
                 }
 
                 if (busy != null)

@@ -909,6 +909,7 @@ class MainTests(unittest.TestCase):
                 assert "-quit" not in args
                 if version == "6000.5.2f1":
                     assert "-runTests" not in args
+                    assert "-desiredWorkerCount" not in args
                     assert args[args.index("-executeMethod") + 1] == (
                         "WallstopStudios.DxAudio.Validation.EditModeRun.Run"
                     )
@@ -917,9 +918,8 @@ class MainTests(unittest.TestCase):
                     assert "-executeMethod" not in args
                 for flag, value in (
                     ("-refreshImportMode", "InProcess"),
-                    ("-desiredWorkerCount", "1"),
                     ("-standbyWorkerCount", "0"),
-                    ("-idleWorkerShutdownDelay", "0"),
+                    ("-idleWorkerShutdownDelay", "100"),
                 ):
                     if version == "6000.5.2f1":
                         assert args.count(flag) == 1, flag

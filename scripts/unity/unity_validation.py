@@ -1809,18 +1809,16 @@ def run(options: argparse.Namespace) -> int:
         # After `activate`, the editor uses the license that is already active on this runner.
         *([] if options.activated else credential_args()),
     ]
-    # Limit concurrent imports and let unused workers retire between editor updates.
+    # Leave the target adjustable for shutdown and give idle workers a short retirement timer.
     if in_process:
         unity_args.extend(
             [
                 "-refreshImportMode",
                 "InProcess",
-                "-desiredWorkerCount",
-                "1",
                 "-standbyWorkerCount",
                 "0",
                 "-idleWorkerShutdownDelay",
-                "0",
+                "100",
             ]
         )
     paired_label = ""
@@ -1962,8 +1960,14 @@ def run(options: argparse.Namespace) -> int:
         raise ValidationFailure(f"Unity did not write an EditMode result file. Log: {log_path}")
     if in_process:
         marker = "Test run completed. Exiting with code 0. No import workers."
-        if observation.origin != "process-exit" or log_text.splitlines().count(marker) != 1:
+        lines = log_text.splitlines()
+        if observation.origin != "process-exit" or lines.count(marker) != 1:
             raise ValidationFailure(f"Unity did not confirm import worker shutdown on {run_label}.")
+        for line in lines:
+            if line.startswith(
+                ("EditMode requested zero import workers.", "EditMode cleanup took ")
+            ):
+                print(safe_report(line), flush=True)
         print(f"Unity confirmed import worker shutdown on {run_label}.", flush=True)
     try:
         _validate_results(
