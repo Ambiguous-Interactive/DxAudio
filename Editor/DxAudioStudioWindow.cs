@@ -87,7 +87,6 @@ namespace WallstopStudios.DxAudio.Editor
             _selection.Page = Mathf.Clamp(_selection.Page, 0, Pages.Length - 1);
             DxAudioEditorTheme.Apply(this);
             AddToClassList("dxa-studio");
-            focusable = true;
             RegisterCallback<KeyDownEvent>(KeyDown, TrickleDown.TrickleDown);
             RegisterCallback<NavigationSubmitEvent>(
                 evt =>
@@ -314,7 +313,7 @@ namespace WallstopStudios.DxAudio.Editor
 
         internal bool TryTogglePreview(VisualElement target)
         {
-            if (target == null || (target != this && !target.ClassListContains("dxa-selected") && !target.ClassListContains("dxa-chosen")))
+            if (target is not Button || (!target.ClassListContains("dxa-selected") && !target.ClassListContains("dxa-chosen")))
             {
                 return false;
             }
@@ -405,7 +404,12 @@ namespace WallstopStudios.DxAudio.Editor
 
         private void AddProblems(VisualElement host, Object target)
         {
-            VisualElement problems = new() { name = "studio-problems", focusable = true };
+            VisualElement problems = new()
+            {
+                name = "studio-problems",
+                focusable = true,
+                tabIndex = -1,
+            };
             host.Add(problems);
             DrawProblems(problems);
             problems.TrackSerializedObjectValue(new SerializedObject(target), _ => RefreshProblems());
@@ -671,7 +675,6 @@ namespace WallstopStudios.DxAudio.Editor
             row.Add(dot);
             Label title = new(Title(asset));
             title.AddToClassList("dxa-studio-meta");
-            title.tooltip = title.text;
             row.Add(title);
             if (asset is SfxCue cue)
             {

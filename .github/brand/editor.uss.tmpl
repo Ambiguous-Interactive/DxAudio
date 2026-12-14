@@ -223,6 +223,7 @@
     border-bottom-color: var(--dxa-theme-canvas);
 }
 
+.dxa-panel #DxAudioTakeDrop,
 .dxa-bar > .unity-button,
 .dxa-tabs > .unity-button,
 .dxa-reading #studio-next,
@@ -289,7 +290,6 @@
 .dxa-bar > .unity-button:hover,
 .dxa-bar > .unity-button:focus,
 .dxa-tabs > .unity-button:hover,
-.dxa-tabs > .unity-button:focus,
 .dxa-reading #studio-next:hover,
 .dxa-reading #studio-next:focus,
 .dxa-studio .dxa-edit-library:focus,
@@ -371,7 +371,7 @@
 
 .dxa-studio-item .dxa-count {
     font-size: 11px;
-    color: var(--dxa-theme-secondary);
+    color: var(--dxa-theme-text);
 }
 
 .dxa-studio-item.dxa-selected .dxa-count { color: var(--dxa-theme-highlight); }
@@ -472,12 +472,7 @@
 }
 
 .dxa-panel #DxAudioTakeDrop {
-    color: var(--dxa-theme-text);
-    background-color: var(--dxa-theme-surface);
-    border-width: 1px;
-    border-color: var(--dxa-theme-grid);
-    border-radius: 4px;
-    padding: 3px 9px;
+    -unity-text-align: middle-center;
     margin: 0 0 7px 6px;
 }
 
@@ -508,6 +503,15 @@
     border-color: var(--dxa-theme-accent);
     background-color: var(--dxa-theme-selection);
 }
+
+.dxa-tabs > .unity-button:focus,
+.dxa-studio .dxa-studio-item:focus,
+.dxa-studio .dxa-take.dxa-chosen:focus {
+    border-width: 1px;
+    border-color: var(--dxa-theme-text);
+}
+
+#studio-problems:focus #studio-problem-count { color: var(--dxa-theme-accent); }
 
 .dxa-take .unity-label {
     font-size: 11px;

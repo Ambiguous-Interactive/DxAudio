@@ -429,6 +429,11 @@ namespace WallstopStudios.DxAudio.Validation
 
                 Capture("cue-authoring.png", Width, Height);
                 Capture("studio.png", 1440, 940);
+                view.Q<Button>(className: "dxa-selected")?.Focus();
+                Capture("cue-focus.png", 1440, 940);
+                view.Q("take-0")?.Focus();
+                Capture("take-focus.png", 1440, 940);
+                view.Q("take-0")?.Blur();
                 Capture("laptop.png", 1280, 720);
                 Capture("narrow.png", 760, 620);
                 Button jump = view.Q<Button>("studio-jump");

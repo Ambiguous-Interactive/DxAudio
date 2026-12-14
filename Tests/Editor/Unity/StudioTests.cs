@@ -217,6 +217,7 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             Button row = studio.Q<Button>(className: "dxa-selected");
             Assert.That(row.Q(className: "dxa-error") != null, Is.True);
             Assert.That(row.tooltip, Does.Contain("DXA"));
+            Assert.That(string.IsNullOrEmpty(row.Q<Label>(className: "dxa-studio-meta").tooltip), Is.True);
             Assert.That(studio.Q<Label>("studio-title").text, Is.EqualTo("Slam"));
         }
 
