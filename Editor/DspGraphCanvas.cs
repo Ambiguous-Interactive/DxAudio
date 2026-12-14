@@ -171,9 +171,11 @@ namespace WallstopStudios.DxAudio.Editor
             Quad(mesh, rect.min, new Vector2(rect.xMax, rect.yMin), rect.max, new Vector2(rect.xMin, rect.yMax), color, first);
         }
 
-        // At each end, put wires of the same color into pairs. A wire can have one partner
-        // per end, so each chain is a path or an even cycle (inputs and outputs alternate).
-        // Split each pair between two colors. Two passes balance all four colors at both ends.
+        /*
+         * Pair wires of the same color at each port. A wire can have one partner per end.
+         * The pairs form paths or even cycles because inputs and outputs alternate.
+         * Split each pair between two colors. Two passes balance all four colors at both ends.
+         */
         internal static void AssignWireColors(Wire[] wires, int nodes)
         {
             int count = wires.Length;

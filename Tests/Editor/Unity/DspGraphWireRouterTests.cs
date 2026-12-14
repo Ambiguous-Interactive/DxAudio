@@ -126,8 +126,7 @@ namespace WallstopStudios.DxAudio.Tests.Editor
         [TestCase(11)]
         public void EachInputAndOutputSpreadsItsWiresEvenlyAcrossTheThemeColors(int count)
         {
-            // Shuffle a complete set of connections. Choosing the least-used color one edge at
-            // a time can leave a port with a repeated color even when there are only four wires.
+            // Shuffle the connections to catch greedy choices that leave a port with a repeated color.
             System.Random random = new(373);
             DspGraphCanvas.Wire[] wires = new DspGraphCanvas.Wire[count * count + 2];
             wires[0] = new DspGraphCanvas.Wire { FromNode = -1, ToNode = count };

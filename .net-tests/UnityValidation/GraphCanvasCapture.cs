@@ -94,8 +94,7 @@ namespace WallstopStudios.DxAudio.Validation
                 Sample stationary = Measure(canvas, repaint, render, redraw, null);
                 Sample moving = Measure(canvas, repaint, render, redraw, center);
                 frame();
-                // Measure the same saved coordinates on both revisions, then exercise the editor
-                // command when available. Older baselines keep the original row spacing.
+                // Measure both revisions on the saved layout before trying Space Nodes on versions that support it.
                 WritePng(target, Path.Combine(output, "saved-layout.png"), canvas, repaint, render, redraw);
                 MethodInfo space = canvas.GetType().GetMethod("SpaceNodes", InstanceMethods, null, Type.EmptyTypes, null);
                 if (space != null)
