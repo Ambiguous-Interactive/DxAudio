@@ -1961,7 +1961,7 @@ def run(options: argparse.Namespace) -> int:
         write_redacted_tail(log_path)
         raise ValidationFailure(f"Unity did not write an EditMode result file. Log: {log_path}")
     if in_process:
-        marker = "DxAudio EditMode test job finished with no import workers."
+        marker = "Test run completed. Exiting with code 0. No import workers."
         if observation.origin != "process-exit" or log_text.splitlines().count(marker) != 1:
             raise ValidationFailure(f"Unity did not confirm import worker shutdown on {run_label}.")
         print(f"Unity confirmed import worker shutdown on {run_label}.", flush=True)

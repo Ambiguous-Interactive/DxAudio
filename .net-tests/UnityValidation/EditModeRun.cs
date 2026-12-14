@@ -72,8 +72,7 @@ namespace WallstopStudios.DxAudio.Validation
             }
         }
 
-        // EnterPlayMode and ExitPlayMode reload the domain during the native meter tests.
-        // The framework restores the job. Restore our listener without scheduling it again.
+        // Unity restores the test job across Play Mode reloads. Reattach only the listener.
         [InitializeOnLoadMethod]
         private static void AttachToRun()
         {
@@ -191,7 +190,8 @@ namespace WallstopStudios.DxAudio.Validation
                 }
 
                 Debug.Log($"EditMode cleanup took {now - _finished:F3} seconds.");
-                Debug.Log("DxAudio EditMode test job finished with no import workers.");
+                // Keep the test framework prefix so the launcher starts its shutdown timer.
+                Debug.Log($"Test run completed. Exiting with code {ExitCode}. No import workers.");
             }
             catch (Exception error)
             {

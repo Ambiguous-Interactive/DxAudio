@@ -192,12 +192,6 @@ if "-runTests" in args or drain:
         run = project / "DxAudio/Tests/Editor/EditModeRun.cs"
         if not run.is_file() or not run.with_suffix(".cs.meta").is_file() or value("-testPlatform") != "EditMode":
             raise SystemExit("Missing EditMode drain fixture or wrong platform.")
-        if control != "missing-drain":
-            with log.open("a", encoding="utf-8") as stream:
-                receipt = "DxAudio EditMode test job finished with no import workers.\n"
-                if control == "wrong-drain":
-                    receipt = "Skipped " + receipt
-                stream.write(receipt * (2 if control == "duplicate-drain" else 1))
     failed = 1 if control == "contradictory-result" else 0
     passed = 4 if os.environ.get("DXMESSAGING_VERSION") else 3
     probes = []
@@ -311,15 +305,23 @@ if "-runTests" in args or drain:
     if control == "broken-analyzer":
         with log.open("a", encoding="utf-8") as stream:
             stream.write("warning CS8032: invalid analyzer\n")
-    if control in ("completion-hang", "completion-failed"):
-        reported = 0 if control == "completion-hang" else 2
+    reported = 2 if control == "completion-failed" else 0
+    if drain and control != "missing-drain":
         with log.open("a", encoding="utf-8") as stream:
-            stream.write(f"Test run completed. Exiting with code {reported}. Run completed.\n")
-        time.sleep(20)
+            receipt = f"Test run completed. Exiting with code {reported}. No import workers.\n"
+            if control == "wrong-drain":
+                receipt = "Skipped " + receipt
+            stream.write(receipt * (2 if control == "duplicate-drain" else 1))
+    if control in ("completion-hang", "completion-failed"):
+        if not drain:
+            with log.open("a", encoding="utf-8") as stream:
+                stream.write(f"Test run completed. Exiting with code {reported}. Run completed.\n")
+        time.sleep(3 if drain else 20)
         raise SystemExit(0)
     if control == "completion-real-failure":
-        with log.open("a", encoding="utf-8") as stream:
-            stream.write("Test run completed. Exiting with code 0 (Ok). Run completed.\n")
+        if not drain:
+            with log.open("a", encoding="utf-8") as stream:
+                stream.write("Test run completed. Exiting with code 0 (Ok). Run completed.\n")
         time.sleep(0.65)
         raise SystemExit(9)
     if control == "activation-test-failure":
@@ -1064,9 +1066,18 @@ class UnityRunnerTests(unittest.TestCase):
                     self.assertEqual(1, status, log)
                     self.assertIn("import worker shutdown", log)
 
-        status, log = self.run_validation("--unity-version", "6000.5.2f1", "-CompletionGraceSeconds", "1", control="completion-hang")
-        self.assertEqual(1, status, log)
-        self.assertIn("import worker shutdown", log)
+        for control, expected, origin, code in (
+            ("completion-hang", "import worker shutdown", "completion-grace", 0),
+            ("completion-failed", "Unity failed with exit code 2", "completion-grace", 2),
+            ("completion-real-failure", "Unity failed with exit code 9", "process-exit", 9),
+        ):
+            with self.subTest(control=control):
+                status, log = self.run_validation("--unity-version", "6000.5.2f1", "-CompletionGraceSeconds", "1", control=control)
+                self.assertEqual(1, status, log)
+                self.assertIn(expected, log)
+                observation = self.process_observation("6000.5.2f1")
+                self.assertEqual(origin, observation["Origin"])
+                self.assertEqual(code, observation["ExitCode"])
 
     def test_affected_editor_keeps_both_filters_until_shutdown(self):
         status, log, calls, _ = self.run_concurrent("--unity-version", "6000.5.2f1", control="rendezvous")
@@ -1462,8 +1473,8 @@ class UnityRunnerTests(unittest.TestCase):
         self.assertFalse(_fake_lifetime.is_alive(self.root / "late.lock"), "the timeout left the descendant running")
         self.assertFalse((self.root / "late-receipt").exists())
 
-    def process_observation(self):
-        return json.loads((self.root / f"dxaudio-results-{VERSION}-control" / "process-observation.json").read_text(encoding="utf-8"))
+    def process_observation(self, version=VERSION):
+        return json.loads((self.root / f"dxaudio-results-{version}-control" / "process-observation.json").read_text(encoding="utf-8"))
 
     def test_watchdog_completion_requires_a_passing_receipt_and_preserves_real_exit(self):
         for control, expected_status, origin, exit_code, expected in (
