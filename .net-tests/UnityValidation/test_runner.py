@@ -310,8 +310,10 @@ if "-runTests" in args or drain:
         with log.open("a", encoding="utf-8") as stream:
             stream.write("EditMode started with idleWorkerCount=0, desiredWorkerCount=1.\n")
             stream.write("Testing\n" * 50)
-            stream.write("EditMode requested one import worker.\n")
-            stream.write("EditMode cleanup took 0.615 seconds.\n")
+            if control == "busy-drain":
+                stream.write("EditMode cleanup failed: worker still importing.\n" + "Shutting down\n" * 50)
+                raise SystemExit(3)
+            stream.write("EditMode cleanup took 0.615 seconds. Standby: 0.\n")
             receipt = f"Test run completed. Exiting with code {reported}. Import workers idle. Standby: 0.\n"
             if control == "wrong-drain":
                 receipt = "Skipped " + receipt
@@ -1074,6 +1076,7 @@ class UnityRunnerTests(unittest.TestCase):
             ("completion-hang", "import worker shutdown", "completion-grace", 0),
             ("completion-failed", "Unity failed with exit code 2", "completion-grace", 2),
             ("completion-real-failure", "Unity failed with exit code 9", "process-exit", 9),
+            ("busy-drain", "EditMode cleanup failed: worker still importing.", "process-exit", 3),
         ):
             with self.subTest(control=control):
                 status, log = self.run_validation("--unity-version", "6000.5.2f1", "-CompletionGraceSeconds", "1", control=control)
@@ -1093,8 +1096,7 @@ class UnityRunnerTests(unittest.TestCase):
         )
         self.assertEqual(2, log.count("Unity confirmed import worker shutdown"), log)
         self.assertEqual(2, log.count("EditMode started with idleWorkerCount=0, desiredWorkerCount=1."), log)
-        self.assertEqual(2, log.count("EditMode requested one import worker."), log)
-        self.assertEqual(2, log.count("EditMode cleanup took 0.615 seconds."), log)
+        self.assertEqual(2, log.count("EditMode cleanup took 0.615 seconds. Standby: 0."), log)
         self.assert_editors_stopped(calls, log)
 
     def test_affected_editor_requires_both_play_mode_transitions(self):

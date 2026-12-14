@@ -921,6 +921,8 @@ class MainTests(unittest.TestCase):
                 _expect_validation_failure(check)
             observed.worker_exit_codes = [0, 0]
             message = message.replace("Standby: 1.", "Standby: 2.")
+            check()
+            message = message.replace("Standby: 2.", "Standby: 3.")
             _expect_validation_failure(check)
 
     def test_import_workers_on_the_affected_editor_and_crash_after_passing_tests(self) -> None:

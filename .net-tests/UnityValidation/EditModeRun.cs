@@ -35,7 +35,6 @@ namespace WallstopStudios.DxAudio.Validation
         private double _finished = SessionState.GetFloat(Finished, -1f);
         private double _quietSince = -1;
         private int _standby = -1;
-        private bool _requestedShutdown;
 
         private EditModeRun(string results)
         {
@@ -165,24 +164,13 @@ namespace WallstopStudios.DxAudio.Validation
                 }
             }
 
+            // The startup target does not cap the live pool. Wait for every worker to be idle
+            // and stable, then let the launcher verify their actual exits before the editor's.
             idle = Count(workers, "idleWorkerCount");
             if (idle < 0 || idle != Count(workers, "operationalWorkerCount"))
             {
                 return "worker transition";
             }
-            if (1 < idle)
-            {
-                // Retire only excess idle workers. The launcher checks the standby process at editor exit.
-                if (!_requestedShutdown && AssetDatabase.DesiredWorkerCount == 1)
-                {
-                    _requestedShutdown = true;
-                    AssetDatabase.ForceToDesiredWorkerCount();
-                    Debug.Log($"EditMode requested one import worker. {WorkerCounts()}.");
-                }
-                return "idleWorkerCount";
-            }
-
-            _requestedShutdown = false;
             return null;
         }
 
@@ -217,13 +205,13 @@ namespace WallstopStudios.DxAudio.Validation
                     return;
                 }
 
-                Debug.Log($"EditMode cleanup took {now - _finished:F3} seconds.");
+                Debug.Log($"EditMode cleanup took {now - _finished:F3} seconds. Standby: {idle}.");
                 // Keep the test framework prefix so the launcher starts its shutdown timer.
                 Debug.Log($"Test run completed. Exiting with code {ExitCode}. Import workers idle. Standby: {idle}.");
             }
             catch (Exception error)
             {
-                Debug.LogException(error);
+                Debug.LogError($"EditMode cleanup failed: {error}");
                 ExitCode = 3;
             }
 

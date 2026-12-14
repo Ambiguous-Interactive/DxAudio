@@ -91,7 +91,7 @@ COMPLETION_PATTERN = re.compile(
 )
 EDIT_MODE_RUN = "WallstopStudios.DxAudio.Validation.EditModeRun.Run"
 WORKER_RECEIPT = re.compile(
-    r"Test run completed\. Exiting with code 0\. Import workers idle\. Standby: ([01])\."
+    r"Test run completed\. Exiting with code 0\. Import workers idle\. Standby: ([0-9]{1,9})\."
 )
 ANALYZER_FAILURE_PATTERN = re.compile(r"\b(?:AD0001|AD0002|CS8032|CS8034|CS9057)\b")
 ACTIVATION_TRANSIENT_PATTERN = re.compile(
@@ -1952,13 +1952,8 @@ def run(options: argparse.Namespace) -> int:
     has_log = log_path.is_file()
     log_text = log_path.read_text(encoding="utf-8", errors="replace") if has_log else ""
     if in_process and edit_mode:
-        prefixes = (
-            "EditMode started with ",
-            "EditMode requested one import worker.",
-            "EditMode cleanup took ",
-        )
         for line in log_text.splitlines():
-            if line.startswith(prefixes):
+            if line.startswith(("EditMode started with ", "EditMode cleanup ")):
                 print(safe_report(line), flush=True)
     if exit_code != 0:
         write_redacted_tail(log_path)
