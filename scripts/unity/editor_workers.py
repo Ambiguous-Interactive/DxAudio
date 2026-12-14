@@ -88,7 +88,9 @@ class EditorWorkers:
             if not self.kernel.GetExitCodeProcess(worker, ctypes.byref(code)):
                 raise OSError("Could not read a Unity import worker exit code.")
             if not ended or exited <= ended:
-                raise OSError(f"Could not confirm worker exit before editor exit (status {code.value}).")
+                raise OSError(
+                    f"Could not confirm worker exit before editor exit (status {code.value})."
+                )
             codes.append(code.value)
         return codes
 
