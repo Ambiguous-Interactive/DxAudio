@@ -892,6 +892,7 @@ class MainTests(unittest.TestCase):
                 editor.assert_called_once()
                 assert status == 1
                 assert "Unity failed with exit code 3221225477" in errors.getvalue()
+                assert editor.call_args.args[1].get("UNITY_VERSION") == version
                 args = editor.call_args.args[0]
                 for flag, value in (
                     ("-refreshImportMode", "InProcess"),

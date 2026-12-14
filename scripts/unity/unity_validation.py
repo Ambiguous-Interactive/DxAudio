@@ -1810,6 +1810,7 @@ def run(options: argparse.Namespace) -> int:
 
     command = editor_command(Path(options.unity_editor_path), unity_args)
     environment = dict(os.environ)
+    environment["UNITY_VERSION"] = unity_version
     environment["DXMESSAGING_VERSION"] = options.dxmessaging_version
     environment["DXAUDIO_WITH_UNITY_HELPERS"] = "1" if options.with_unity_helpers else ""
     if options.unity_import_archive:
