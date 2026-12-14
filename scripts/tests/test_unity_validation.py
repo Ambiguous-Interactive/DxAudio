@@ -910,12 +910,13 @@ class MainTests(unittest.TestCase):
             _expect_validation_failure(check)
             observed.worker_exit_codes = [0]
             check()
-            for message in (
+            for invalid in (
                 done,
                 ready + ready + done,
                 done + "\n" + ready,
                 ready.replace("Standby: 0", "Standby: 2") + done,
             ):
+                message = invalid
                 _expect_validation_failure(check)
             message = ready + done
             for index in range(2):
