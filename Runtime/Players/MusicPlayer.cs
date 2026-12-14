@@ -134,14 +134,6 @@ namespace WallstopStudios.DxAudio
                     if (!value)
                     {
                         voice.source.UnPause();
-                        if (voice.source.isPlaying)
-                        {
-                            voice.waitingToPlay = false;
-                            if (replay)
-                            {
-                                _checkOnResume = false;
-                            }
-                        }
                     }
                     else if (
                         voice.track != null
@@ -156,10 +148,20 @@ namespace WallstopStudios.DxAudio
                         {
                             Silence(voice);
                         }
+                        continue;
                     }
-                    else
+
+                    // A running voice before Pause or after UnPause has already answered the request.
+                    if (voice.source.isPlaying)
                     {
-                        voice.waitingToPlay = voice.waitingToPlay || voice.source.isPlaying;
+                        voice.waitingToPlay = value;
+                        if (replay)
+                        {
+                            _checkOnResume = false;
+                        }
+                    }
+                    if (value)
+                    {
                         voice.source.Pause();
                     }
                 }
@@ -228,19 +230,18 @@ namespace WallstopStudios.DxAudio
 
         private static bool Finished(Voice voice, out bool checkOnResume, bool paused = false)
         {
-            checkOnResume = false;
             AudioSource source = voice.source;
-            if (source.isPlaying)
-            {
-                return false;
-            }
-            if (paused || WaitingForPlayback(source))
+            bool playing = source.isPlaying;
+            if (!playing && (paused || WaitingForPlayback(source)))
             {
                 checkOnResume = !voice.waitingToPlay;
                 return false;
             }
+
             // The clip could have finished loading and started playback between those two reads.
-            return !source.isPlaying;
+            voice.waitingToPlay = false;
+            checkOnResume = false;
+            return !playing && !source.isPlaying;
         }
 
         private static bool IsPlayable(MusicTrack track)
