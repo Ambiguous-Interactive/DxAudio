@@ -233,22 +233,166 @@ class GraphCanvasCaptureTests(unittest.TestCase):
                     lambda: validation.record_manual_captures(root, canvas, report, sources)
                 )
 
+    @staticmethod
+    def write_studio(path: Path) -> str:
+        rows = ["image,control,left,top,right,bottom"]
+        # A compact layout wraps after three cards. The problem view scrolls
+        # past the heading. Adjacent cards share an edge without overlapping.
+        for index, (image, (width, height)) in enumerate(validation.STUDIO_VIEWS.items()):
+            pixels = bytes((0, index)) + bytes(height * (1 + 3 * width) - 2)
+            GraphCanvasCaptureTests.write_png(path / image, width, height, pixels)
+            columns = 5 if width >= 1280 else 3
+            top = -100 if image == "problems.png" else 42
+            fields = top + (155 if columns == 5 else 251)
+            bottom = fields + (380 if columns == 5 else 480)
+            boxes = {
+                "viewport": (224, 42, width - 13, height),
+                "horizontal": (224, 42, 224, 42),
+                "content": (224, top, width - 13, bottom),
+                "search": (91, 8, 261, 34),
+                "toolbar-Create...": (11, 8, 79, 33),
+                "tabs": (270, 8, 488, 34),
+                "toolbar-SFX": (272, 10, 316, 32),
+                "toolbar-Music": (316, 10, 370, 32),
+                "toolbar-Ducks": (370, 10, 426, 32),
+                "toolbar-Effects": (426, 10, 486, 32),
+                "toolbar-Refresh": (491, 8, 555, 33),
+                "studio-jump": (561, 8, 669, 33),
+                "studio-title": (242, top + 12, 392, top + 45),
+                "settings": (241, fields, 650, fields + 150),
+                "studio-play": (241, fields + 165, 510, fields + 209),
+                "studio-next": (526, fields + 220, 598, fields + 242),
+                "studio-problem-count": (241, fields + 260, 510, fields + 283),
+                "studio-problems": (240, fields + 250, 620, fields + 378),
+            }
+            for index in range(5):
+                left = 241 + 129 * (index % columns)
+                y = top + 53 + 96 * (index // columns)
+                boxes[f"take-{index}"] = (left, y, left + 129, y + 96)
+            rows.extend(
+                f"{image},{key},{lft},{y0},{right},{y1}"
+                for key, (lft, y0, right, y1) in boxes.items()
+            )
+        raw = "\n".join(rows) + "\n"
+        (path / "studio-bounds.csv").write_text(raw, encoding="utf-8-sig")
+        return raw
+
+    def test_comparison_requires_visible_controls_and_every_studio_image(self) -> None:
+        with tempfile.TemporaryDirectory() as directory, contextlib.redirect_stdout(io.StringIO()):
+            before = Path(directory) / "baseline"
+            after = Path(directory) / "candidate"
+            args = argparse.Namespace(before=before, after=after)
+            self.write_capture(before, "a" * 40, 5.0)
+            self.write_capture(after, "b" * 40, 3.0)
+            original = self.write_studio(after)
+            assert validation.compare_graph_canvas(args) == 0
+            bounds = after / "studio-bounds.csv"
+
+            def reject(message: str) -> None:
+                with contextlib.redirect_stderr(io.StringIO()) as stderr:
+                    assert (
+                        validation.main(
+                            ["compare-graph-canvas", "--before", str(before), "--after", str(after)]
+                        )
+                        == 1
+                    )
+                assert message in stderr.getvalue(), stderr.getvalue()
+
+            bounds.unlink()
+            reject("studio-bounds.csv")
+            for old, new, message in (
+                ("image,control", "image,kind", "header"),
+                ("minimum.png", "unlisted.png", "unexpected"),
+                ("narrow.png,settings", "narrow.png,take-0", "duplicate"),
+                ("studio.png,studio-title,242,54,392,87\n", "", "studio-title"),
+                ("filtered.png,search,91", "filtered.png,search,NaN", "search"),
+                ("studio.png,search,91", "studio.png,search,?", "studio.png search"),
+                ("take-focus.png,content", "take-focus.png,content,invalid", "six columns"),
+                (
+                    "cue-focus.png,horizontal,224,42,224,42",
+                    "cue-focus.png,horizontal,224,42,1440,55",
+                    "horizontal",
+                ),
+                ("laptop.png,search,91,8,261,34", "laptop.png,search,91,8,271,34", "overlaps"),
+                ("narrow.png,content,224,42,747", "narrow.png,content,224,42,748", "content"),
+                (
+                    "minimum.png,studio-title,242,54,392",
+                    "minimum.png,studio-title,242,54,391",
+                    "studio-title",
+                ),
+                ("minimum.png,take-4,370,191,499", "minimum.png,take-4,368,191,499", "overlaps"),
+                ("studio.png,take-4,757,95,886,191", "studio.png,take-4,757,96,886,192", "one row"),
+                (
+                    "cue-focus.png,studio-title,242,54,392,87",
+                    "cue-focus.png,studio-title,245,54,395,87",
+                    "studio-title moved",
+                ),
+                (
+                    "problems.png,studio-title,242,-88,392,-55",
+                    "problems.png,studio-title,242,-85,392,-52",
+                    "studio-title moved",
+                ),
+                (
+                    "problems.png,studio-jump,561,8,669,33",
+                    "problems.png,studio-jump,565,8,673,33",
+                    "studio-jump moved",
+                ),
+                (
+                    "problems.png,content,224,-100,747,631",
+                    "problems.png,content,224,-100,747,619",
+                    "jump scroll",
+                ),
+                (
+                    "problems.png,studio-problems,240,401,620,529",
+                    "problems.png,studio-problems,240,401,760,529",
+                    "studio-problems",
+                ),
+                (",studio-play,241,458,510,502", ",studio-play,241,458,510,461", "studio-play"),
+                ("toolbar-Ducks,370,10,426", "toolbar-Ducks,370,10,371", "toolbar-Ducks"),
+                (
+                    "minimum.png,toolbar-Music,316,10,370",
+                    "minimum.png,toolbar-Music,316,10,368",
+                    "compressed",
+                ),
+                (
+                    "studio-alternate.png,studio-next,526",
+                    "studio-alternate.png,studio-next,600",
+                    "studio-next",
+                ),
+            ):
+                assert old in original, old
+                bounds.write_text(original.replace(old, new), encoding="utf-8")
+                reject(message)
+            bounds.write_text(original, encoding="utf-8")
+            shutil.copyfile(after / "studio.png", after / "cue-focus.png")
+            reject("cue-focus.png repeats studio.png")
+            self.write_studio(after)
+            (after / "minimum.png").unlink()
+            reject("minimum.png")
+            shutil.copyfile(after / "narrow.png", after / "minimum.png")
+            reject("minimum.png")
+
     def test_requires_two_matched_captures_and_enforces_the_candidate_budget(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
             before = Path(directory) / "baseline"
             after = Path(directory) / "candidate"
             args = argparse.Namespace(before=before, after=after)
             self.write_capture(before, "a" * 40, 5.0)
-            self.write_capture(after, "b" * 40, 4.0)
+
+            def candidate(maximum: float, graphics: str = "Direct3D11") -> None:
+                self.write_capture(after, "b" * 40, maximum, graphics)
+                self.write_studio(after)
+
+            candidate(4.0)
             with contextlib.redirect_stdout(io.StringIO()):
                 assert validation.compare_graph_canvas(args) == 0
-                self.write_capture(after, "b" * 40, 4.01)
+                candidate(4.01)
                 _expect_validation_failure(lambda: validation.compare_graph_canvas(args))
-                self.write_capture(after, "b" * 40, 3.0, graphics="Null")
+                candidate(3.0, graphics="Null")
                 _expect_validation_failure(lambda: validation.compare_graph_canvas(args))
-                self.write_capture(after, "b" * 40, 3.0, graphics="Metal")
+                candidate(3.0, graphics="Metal")
                 _expect_validation_failure(lambda: validation.compare_graph_canvas(args))
-                self.write_capture(after, "b" * 40, 3.0)
+                candidate(3.0)
                 (after / "module.png").unlink()
                 _expect_validation_failure(lambda: validation.compare_graph_canvas(args))
 
@@ -348,6 +492,13 @@ class GraphCanvasCaptureTests(unittest.TestCase):
         }
         (path / "report.json").write_text(json.dumps(report), encoding="utf-8")
 
+        scanlines = b"\0\xff\0\0\0\xff\0" + b"\0\0\0\xff\xff\xff\xff"
+        for name in ("overview.png", "module.png", "cue-authoring.png"):
+            pixels = bytes(len(scanlines)) if name == "cue-authoring.png" else scanlines
+            GraphCanvasCaptureTests.write_png(path / name, 2, 2, pixels)
+
+    @staticmethod
+    def write_png(path: Path, width: int, height: int, pixels: bytes) -> None:
         def chunk(name: bytes, payload: bytes) -> bytes:
             return (
                 struct.pack(">I", len(payload))
@@ -356,16 +507,13 @@ class GraphCanvasCaptureTests(unittest.TestCase):
                 + struct.pack(">I", zlib.crc32(name + payload))
             )
 
-        header = struct.pack(">IIBBBBB", 2, 2, 8, 2, 0, 0, 0)
-        scanlines = b"\0\xff\0\0\0\xff\0" + b"\0\0\0\xff\xff\xff\xff"
-        for name in ("overview.png", "module.png", "cue-authoring.png"):
-            pixels = bytes(len(scanlines)) if name == "cue-authoring.png" else scanlines
-            (path / name).write_bytes(
-                b"\x89PNG\r\n\x1a\n"
-                + chunk(b"IHDR", header)
-                + chunk(b"IDAT", zlib.compress(pixels))
-                + chunk(b"IEND", b"")
-            )
+        header = struct.pack(">IIBBBBB", width, height, 8, 2, 0, 0, 0)
+        path.write_bytes(
+            b"\x89PNG\r\n\x1a\n"
+            + chunk(b"IHDR", header)
+            + chunk(b"IDAT", zlib.compress(pixels))
+            + chunk(b"IEND", b"")
+        )
 
 
 class PlayerBuildTests(unittest.TestCase):
