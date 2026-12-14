@@ -164,8 +164,7 @@ namespace WallstopStudios.DxAudio.Validation
                 }
             }
 
-            // The startup target does not cap the live pool. Wait for every worker to be idle
-            // and stable, then let the launcher verify their actual exits before the editor's.
+            // Unity can keep extra idle workers. The launcher verifies their exits before the editor exits.
             idle = Count(workers, "idleWorkerCount");
             if (idle < 0 || idle != Count(workers, "operationalWorkerCount"))
             {
