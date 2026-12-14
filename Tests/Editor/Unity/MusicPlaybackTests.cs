@@ -375,7 +375,7 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             player.Play(next);
             player.Paused = false;
             player.Tick(2f);
-            Assert.That(player.Current, Is.Null);
+            Assert.That(player.Current == null);
             Assert.That(player.IsPlaying, Is.False);
             foreach (AudioSource source in player.GetComponentsInChildren<AudioSource>())
             {
