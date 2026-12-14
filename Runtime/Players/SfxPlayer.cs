@@ -1265,7 +1265,7 @@ namespace WallstopStudios.DxAudio
             {
                 int count = building != null ? building.VoiceCount : 0;
                 ResetPool(count, clearWarmClips);
-                if (0 < count)
+                if (0 < count && ReferenceEquals(building, _library))
                 {
                     CreateVoices(building, count);
                 }
