@@ -915,10 +915,17 @@ class MainTests(unittest.TestCase):
                 ready + ready + done,
                 done + "\n" + ready,
                 ready.replace("Standby: 0", "Standby: 2") + done,
+                "EditMode ready after ?\n" + message,
+                "EditMode startup failed: error\n" + message,
+                message + "\nEditMode cleanup failed: error",
+                ready + done.replace("code 0", "code 2") + "\n" + done,
             ):
                 message = invalid
                 _expect_validation_failure(check)
             message = ready + done
+            observed.completion_exit_code = 2
+            _expect_validation_failure(check)
+            observed.completion_exit_code = 0
             for index in range(2):
                 (logs / f"AssetImportWorker{index}.log").touch()
             _expect_validation_failure(check)

@@ -90,9 +90,11 @@ COMPLETION_PATTERN = re.compile(
     r"^Test run completed\. Exiting with code (?P<code>[0-9]{1,3})(?:[ .(][^\r\n]*)?$"
 )
 EDIT_MODE_RUN = "WallstopStudios.DxAudio.Validation.EditModeRun.Run"
+WORKER_READY = re.compile(
+    r"EditMode ready after [0-9]+[.,][0-9]{3} seconds\. Standby: ([0-9]{1,9})\."
+)
 WORKER_RECEIPT = re.compile(
-    r"(EditMode ready after [0-9]+[.,][0-9]{3} seconds|"
-    r"Test run completed\. Exiting with code 0\. Import workers idle)\. Standby: ([0-9]{1,9})\."
+    r"Test run completed\. Exiting with code 0\. Import workers idle\. Standby: ([0-9]{1,9})\."
 )
 ANALYZER_FAILURE_PATTERN = re.compile(r"\b(?:AD0001|AD0002|CS8032|CS8034|CS9057)\b")
 ACTIVATION_TRANSIENT_PATTERN = re.compile(
@@ -687,22 +689,27 @@ def invoke_unity(
 def check_worker_exits(
     log_text: str, project: Path, observation: ProcessObservation, label: str
 ) -> None:
-    messages = [
-        match for line in log_text.splitlines() if (match := WORKER_RECEIPT.fullmatch(line))
-    ]
+    markers = (
+        "EditMode ready",
+        "EditMode startup failed",
+        "EditMode cleanup failed",
+        "Test run completed",
+    )
+    messages = [line for line in log_text.splitlines() if line.startswith(markers)]
     count = len(list((project / "Logs").glob("AssetImportWorker*.log")))
     codes = observation.worker_exit_codes
     print(f"EditMode import worker logs: {count}.", flush=True)
     if (
         observation.origin != "process-exit"
+        or observation.completion_exit_code not in (None, 0)
         or len(messages) != 2
-        or not messages[0][1].startswith("EditMode")
-        or not messages[1][1].startswith("Test run")
+        or not (start := WORKER_READY.fullmatch(messages[0]))
+        or not (finish := WORKER_RECEIPT.fullmatch(messages[1]))
     ):
         raise ValidationFailure(f"Unity did not confirm import worker shutdown on {label}.")
     if codes is not None:
         print(f"EditMode worker exits before editor exit: {codes}.", flush=True)
-        if len(codes) < max(count, int(messages[0][2]), int(messages[1][2])) or any(codes):
+        if len(codes) < max(count, int(start[1]), int(finish[1])) or any(codes):
             raise ValidationFailure(f"Missing or failed import worker shutdown on {label}.")
     elif sys.platform == "win32":
         raise ValidationFailure(f"Missing import worker shutdown evidence on {label}.")
@@ -1958,12 +1965,7 @@ def run(options: argparse.Namespace) -> int:
     has_log = log_path.is_file()
     log_text = log_path.read_text(encoding="utf-8", errors="replace") if has_log else ""
     if in_process and edit_mode:
-        prefixes = (
-            "EditMode started with ",
-            "EditMode ready ",
-            "EditMode startup ",
-            "EditMode cleanup ",
-        )
+        prefixes = ("EditMode started", "EditMode ready", "EditMode startup", "EditMode cleanup")
         for line in log_text.splitlines():
             if line.startswith(prefixes):
                 print(safe_report(line), flush=True)
