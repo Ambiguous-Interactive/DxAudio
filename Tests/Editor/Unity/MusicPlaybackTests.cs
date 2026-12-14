@@ -348,6 +348,41 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             player.Tick(2f);
         }
 
+        [TestCase(false)]
+        [TestCase(true)]
+        public void ADeviceChangeDuringGraphSetupCannotLoseAStop(bool paused)
+        {
+            using MadeObjects made = new();
+            MusicTrack town = Track(made, "town");
+            MusicPlayer player = Player(made, town);
+            player.Play(town);
+            player.Paused = paused;
+            Stage effect = made.Track(ScriptableObject.CreateInstance<Stage>());
+            DspChainAsset chain = made.Track(DspChainAsset.Create(new[] { effect }));
+            DspChainAsset reset = Chain(made, 1f, () =>
+            {
+                foreach (AudioFilterHost host in player.GetComponentsInChildren<AudioFilterHost>())
+                {
+                    host.OnAudioConfigurationChanged(true);
+                }
+                effect.create = player.Stop;
+            });
+            DspGraphAsset graph = made.Track(
+                DspGraphAsset.Create(new[] { new DspGraphNode("in", reset), new DspGraphNode("out", null) }, new[] { new DspGraphEdge("in", "out") }, "in", "out")
+            );
+            MusicTrack next = made.Track(MusicTrack.CreateWithGraph(town.Clip, graph, chain: chain));
+
+            player.Play(next);
+            player.Paused = false;
+            player.Tick(2f);
+            Assert.That(player.Current, Is.Null);
+            Assert.That(player.IsPlaying, Is.False);
+            foreach (AudioSource source in player.GetComponentsInChildren<AudioSource>())
+            {
+                Assert.That(source.isPlaying, Is.False);
+            }
+        }
+
         [Test]
         public void AnOverrideCannotStickIfRestartingItsTrackThrows()
         {

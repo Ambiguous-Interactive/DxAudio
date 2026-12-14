@@ -572,8 +572,14 @@ namespace WallstopStudios.DxAudio
             Voice voice = CanContinue(_current, requested) ? _current : FindFadingOut(requested) ?? FreeVoice();
             if (voice.host != null)
             {
+                int configuration = voice.host.ConfigurationVersion;
                 voice.host.Warm(requested.Chain);
                 voice.host.Warm(requested.Graph);
+                // A graph factory can reset the device and discard the chain we just prepared.
+                if (configuration != voice.host.ConfigurationVersion)
+                {
+                    return null;
+                }
             }
             return ReferenceEquals(requested, Current) ? voice : null;
         }
