@@ -245,12 +245,13 @@ class GraphCanvasCaptureTests(unittest.TestCase):
             GraphCanvasCaptureTests.write_png(path / image, width, height, pixels)
             wide = width >= 1280
             columns = 5 if wide else 3
-            top = -590 if image == "problems.png" else 42
+            top = -620 if image == "problems.png" else 42
             fields = top + (155 if wide else 251)
-            bottom = fields + (380 if wide else 970)
+            settings_bottom = fields + (347 if wide else 670)
+            bottom = settings_bottom + (33 if wide else 330)
             # Settings stack on small screens. The transport and findings
             # drop below both panels, keeping room for the finding actions.
-            x, y = (910, top + 53) if wide else (241, fields + 655)
+            x, y = (910, top + 53) if wide else (241, settings_bottom + 15)
             boxes = {
                 "viewport": (224, 42, width - 13, height),
                 "horizontal": (224, 42, 224, 42),
@@ -265,7 +266,7 @@ class GraphCanvasCaptureTests(unittest.TestCase):
                 "toolbar-Refresh": (491, 8, 555, 33),
                 "studio-jump": (561, 8, 669, 33),
                 "studio-title": (242, top + 12, 392, top + 45),
-                "settings": (241, fields, 893 if wide else 650, fields + (340 if wide else 640)),
+                "settings": (241, fields, 893 if wide else 650, settings_bottom),
                 "studio-play": (x, y, x + 269, y + 44),
                 "studio-next": (x + 185, y + 55, x + 257, y + 77),
                 "studio-problem-count": (x, y + 95, x + 269, y + 118),
@@ -311,6 +312,8 @@ class GraphCanvasCaptureTests(unittest.TestCase):
 
             bounds.unlink()
             reject("studio-bounds.csv")
+            bounds.write_bytes(original.encode("utf-8") + b"\xff")
+            reject("Invalid Studio capture")
             for old, new, message in (
                 ("image,control", "image,kind", "header"),
                 ("minimum.png", "unlisted.png", "unexpected"),
@@ -339,8 +342,8 @@ class GraphCanvasCaptureTests(unittest.TestCase):
                     "studio-title moved",
                 ),
                 (
-                    "problems.png,studio-title,242,-578,392,-545",
-                    "problems.png,studio-title,242,-575,392,-542",
+                    "problems.png,studio-title,242,-608,392,-575",
+                    "problems.png,studio-title,242,-605,392,-572",
                     "studio-title moved",
                 ),
                 (
@@ -349,8 +352,8 @@ class GraphCanvasCaptureTests(unittest.TestCase):
                     "studio-jump moved",
                 ),
                 (
-                    "problems.png,content,224,-590,747,631",
-                    "problems.png,content,224,-590,747,619",
+                    "problems.png,content,224,-620,747,631",
+                    "problems.png,content,224,-620,747,619",
                     "jump scroll",
                 ),
                 (
@@ -359,8 +362,13 @@ class GraphCanvasCaptureTests(unittest.TestCase):
                     "studio-problems",
                 ),
                 (
-                    "minimum.png,settings,241,293,650,933",
-                    "minimum.png,settings,241,293,650,655",
+                    "minimum.png,settings,241,293,650,963",
+                    "minimum.png,settings,241,293,650,962",
+                    "clipped settings",
+                ),
+                (
+                    "laptop.png,settings,241,197,893,544",
+                    "laptop.png,settings,241,197,893,543",
                     "clipped settings",
                 ),
                 (
@@ -378,7 +386,7 @@ class GraphCanvasCaptureTests(unittest.TestCase):
                     ",studio-problem-count,241,466,510,489",
                     "actions",
                 ),
-                (",studio-play,241,948,510,992", ",studio-play,241,948,510,951", "studio-play"),
+                (",studio-play,241,978,510,1022", ",studio-play,241,978,510,981", "studio-play"),
                 ("toolbar-Ducks,370,10,426", "toolbar-Ducks,370,10,371", "toolbar-Ducks"),
                 (
                     "minimum.png,toolbar-Music,316,10,370",

@@ -1745,13 +1745,13 @@ def _validate_studio_view(name: str, images: dict[str, dict[str, _StudioBounds]]
         "toolbar-Effects": (56, 22),
     }
     takes = {f"take-{number}": (129, 96) for number in range(5)}
-    # Variation and falloff each need 316 px plus margins. At 1x a row
-    # measures at least 347 px high and both stacked panels measure 670 px.
+    # Variation and falloff each need 316 px plus margins. Keep the
+    # shortest measured 1x heights so the last falloff line stays visible.
     side_by_side = width >= 1280
     controls = {
         "studio-title": (150, 20),
         **takes,
-        "settings": (652, 320) if side_by_side else (326, 620),
+        "settings": (652, 347) if side_by_side else (326, 670),
         "studio-play": (250, 44),
         "studio-next": (68, 22),
         "studio-problems": (250, 120),
