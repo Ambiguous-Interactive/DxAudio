@@ -61,6 +61,9 @@ namespace WallstopStudios.DxAudio.Validation
 
             int category = Array.IndexOf(args, "-testCategory");
             Filter filter = new() { testMode = TestMode.EditMode, categoryNames = category < 0 ? null : new[] { args[category + 1] } };
+            // The startup setting can be clamped. Set the live target before tests start importing assets.
+            AssetDatabase.DesiredWorkerCount = 0;
+            Debug.Log($"EditMode started with {WorkerCounts()}.");
             SessionState.SetString(Results, args[results + 1]);
             AttachToRun();
             TestRunnerApi api = ScriptableObject.CreateInstance<TestRunnerApi>();
@@ -72,6 +75,12 @@ namespace WallstopStudios.DxAudio.Validation
             {
                 UnityEngine.Object.DestroyImmediate(api);
             }
+        }
+
+        private static string WorkerCounts()
+        {
+            object workers = Workers.Invoke(null, null);
+            return string.Join(", ", Array.ConvertAll(workers.GetType().GetFields(), field => $"{field.Name}={field.GetValue(workers)}"));
         }
 
         // Unity restores the test job across Play Mode reloads. Reattach only the listener.
@@ -190,7 +199,7 @@ namespace WallstopStudios.DxAudio.Validation
                 if (_finished + TimeoutSeconds <= now)
                 {
                     throw new TimeoutException(
-                        $"EditMode cleanup did not settle within {TimeoutSeconds} seconds. Last activity: {busy}. Worker target: {AssetDatabase.DesiredWorkerCount}."
+                        $"EditMode cleanup did not settle within {TimeoutSeconds} seconds. Last activity: {busy}. Worker target: {AssetDatabase.DesiredWorkerCount}. {WorkerCounts()}."
                     );
                 }
 

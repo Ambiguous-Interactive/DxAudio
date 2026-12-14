@@ -308,6 +308,8 @@ if "-runTests" in args or drain:
     reported = 2 if control == "completion-failed" else 0
     if drain and control != "missing-drain":
         with log.open("a", encoding="utf-8") as stream:
+            stream.write("EditMode started with idleWorkerCount=0, desiredWorkerCount=0.\n")
+            stream.write("Testing\n" * 50)
             stream.write("EditMode requested zero import workers. Active target: 0.\n")
             stream.write("EditMode cleanup took 0.615 seconds.\n")
             receipt = f"Test run completed. Exiting with code {reported}. No import workers.\n"
@@ -1080,6 +1082,7 @@ class UnityRunnerTests(unittest.TestCase):
                 observation = self.process_observation("6000.5.2f1")
                 self.assertEqual(origin, observation["Origin"])
                 self.assertEqual(code, observation["ExitCode"])
+                self.assertIn("EditMode started with idleWorkerCount=0, desiredWorkerCount=0.", log)
 
     def test_affected_editor_keeps_both_filters_until_shutdown(self):
         status, log, calls, _ = self.run_concurrent("--unity-version", "6000.5.2f1", control="rendezvous")
@@ -1089,6 +1092,7 @@ class UnityRunnerTests(unittest.TestCase):
             [call["category"] for call in calls if call["project"]],
         )
         self.assertEqual(2, log.count("Unity confirmed import worker shutdown"), log)
+        self.assertEqual(2, log.count("EditMode started with idleWorkerCount=0, desiredWorkerCount=0."), log)
         self.assertEqual(2, log.count("EditMode requested zero import workers. Active target: 0."), log)
         self.assertEqual(2, log.count("EditMode cleanup took 0.615 seconds."), log)
         self.assert_editors_stopped(calls, log)

@@ -1684,6 +1684,7 @@ def run(options: argparse.Namespace) -> int:
     manifest = _manifest_dependencies(options.dxmessaging_version)
     player_smoke = options.archive_smoke or options.integration_player_smoke
     import_smoke = bool(options.unity_import_archive)
+    edit_mode = not (player_smoke or import_smoke or build or capture_mode)
     if capture_mode and (
         player_smoke
         or import_smoke
@@ -1741,7 +1742,7 @@ def run(options: argparse.Namespace) -> int:
         ]
         if options.dxmessaging_version:
             prepare_args.append("--with-integration")
-        if in_process and not capture_mode:
+        if in_process and edit_mode:
             prepare_args.append("--drain-import-workers")
         staged = subprocess.run(  # noqa: S603 - fixed interpreter and repository script.
             prepare_args,
@@ -1809,7 +1810,7 @@ def run(options: argparse.Namespace) -> int:
         # After `activate`, the editor uses the license that is already active on this runner.
         *([] if options.activated else credential_args()),
     ]
-    # Leave the target adjustable for shutdown and give idle workers a short retirement timer.
+    # Refresh in-process and give idle workers a short retirement timer.
     if in_process:
         unity_args.extend(
             [
@@ -1835,6 +1836,8 @@ def run(options: argparse.Namespace) -> int:
         editor_timeout = float(min(options.editor_timeout_seconds, build.seconds))
     else:
         if in_process:
+            # Asking after the last test is too late on 6000.5.2f1. Start with no workers.
+            unity_args.extend(["-desiredWorkerCount", "0"])
             unity_args.extend(
                 ["-executeMethod", "WallstopStudios.DxAudio.Validation.EditModeRun.Run"]
             )
@@ -1888,7 +1891,7 @@ def run(options: argparse.Namespace) -> int:
             float(options.activation_retry_budget_seconds),
             options.editor_stall_seconds,
             options.completion_grace_seconds,
-            not (player_smoke or import_smoke or build or capture_mode),
+            edit_mode,
         )
     except Exception as error:
         write_redacted_tail(log_path)
@@ -1912,14 +1915,26 @@ def run(options: argparse.Namespace) -> int:
         )
     editor_seconds = time.monotonic() - launched
     exit_code = observation.exit_code or 0
+    has_log = log_path.is_file()
+    log_text = log_path.read_text(encoding="utf-8", errors="replace") if has_log else ""
+    if in_process and edit_mode:
+        prefixes = (
+            "EditMode started with ",
+            "EditMode requested zero import workers.",
+            "EditMode cleanup took ",
+        )
+        for line in log_text.splitlines():
+            if line.startswith(prefixes):
+                print(safe_report(line), flush=True)
+        workers = list((project_path / "Logs").glob("AssetImportWorker*.log"))
+        print(f"EditMode import worker logs: {len(workers)}.", flush=True)
     if exit_code != 0:
         write_redacted_tail(log_path)
         if build:
             _print_build_errors(log_path, build)
         raise ValidationFailure(f"Unity failed with exit code {exit_code}. Log: {log_path}")
-    if not log_path.is_file():
+    if not has_log:
         raise ValidationFailure("Unity did not write a compiler log.")
-    log_text = log_path.read_text(encoding="utf-8", errors="replace")
     if ANALYZER_FAILURE_PATTERN.search(log_text) is not None:
         write_redacted_tail(log_path)
         raise ValidationFailure("Unity reported an analyzer load failure or exception.")
@@ -1960,14 +1975,8 @@ def run(options: argparse.Namespace) -> int:
         raise ValidationFailure(f"Unity did not write an EditMode result file. Log: {log_path}")
     if in_process:
         marker = "Test run completed. Exiting with code 0. No import workers."
-        lines = log_text.splitlines()
-        if observation.origin != "process-exit" or lines.count(marker) != 1:
+        if observation.origin != "process-exit" or log_text.splitlines().count(marker) != 1:
             raise ValidationFailure(f"Unity did not confirm import worker shutdown on {run_label}.")
-        for line in lines:
-            if line.startswith(
-                ("EditMode requested zero import workers.", "EditMode cleanup took ")
-            ):
-                print(safe_report(line), flush=True)
         print(f"Unity confirmed import worker shutdown on {run_label}.", flush=True)
     try:
         _validate_results(
