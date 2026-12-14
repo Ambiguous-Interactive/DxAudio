@@ -70,10 +70,21 @@ namespace WallstopStudios.DxAudio
                 return MusicOverrideLease.None;
             }
 
+            // A callback can take another override. Each caller must receive its own lease.
             _activeId = _nextId++;
             _overrideTrack = track;
-            _ = Publish();
-            return new MusicOverrideLease(_activeId, this);
+            MusicOverrideLease lease = new(_activeId, this);
+            try
+            {
+                _ = Publish();
+                return lease;
+            }
+            catch
+            {
+                // The caller cannot dispose a lease it never received. The previous owner may already have left.
+                lease.Dispose();
+                throw;
+            }
         }
 
         /// <summary>Ends the override <paramref name="lease"/> names, if it is still the active one.</summary>

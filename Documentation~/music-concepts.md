@@ -10,6 +10,14 @@ Asking for the music that already plays does nothing, so a door trigger or a rel
 tracks with the same clip, loop flag, trim, start offset, chain and graph count as the same music, so switching between
 their contexts keeps the playhead. A different chain or graph changes the signal path and restarts the track.
 
+Returning to a track during its fade brings the same voice back up, even during a pause. The player uses a free
+voice before cutting the quietest outgoing track short. A completed one-shot starts again on the next request.
+You can start a new track from `Stopped`. A later `Stop` reaches that track.
+
+A track's effect factory can request another track. The player waits for the factory to return before handling the
+change. If factories keep making new requests, the player limits the work in one call. Call `Play` again after
+the factories settle to finish the pending change.
+
 ## Clip load type
 
 Unity stores the load type on the clip. Every cue and track that uses the clip shares that setting.
@@ -38,6 +46,9 @@ The player fades with its own ramp on the voice's `AudioSource.volume`. It write
 `AudioLowPassFilter` and `AudioHighPassFilter` components on the voice. A duck's filter settings take effect through
 those components. A duck that changes only volume leaves the filters as they are.
 
+Fades use unscaled time and continue while paused. A voice stops on the update that finishes its fade,
+even after hours of playback.
+
 ## Mixer groups
 
 A music library, an SFX library, and a cue can each name an `AudioMixerGroup`. A game keeps its own Master, Music and
@@ -52,7 +63,9 @@ changes. Music level changes ramp over 10 ms of update time and multiply the tra
 Muting detaches output and keeps state, so loops and music resume in time. Pause holds each voice at its playhead
 and keeps loops, leases and mute state. A cue or track started during the pause waits at its start.
 See [voice selection](cue-concepts.md#how-a-voice-is-chosen) for how paused cues share the pool.
-The player pause settings work independently of `AudioListener.pause`.
+The player pause settings work independently of `AudioListener.pause`. When the listener pauses a track,
+the player checks any replay request again on the first update after both pauses lift. An ended track restarts
+and a paused track keeps its place.
 
 For a cue or music track whose clip you load or unload yourself, see [Clip lifetime](cue-concepts.md#clip-lifetime).
 

@@ -45,6 +45,8 @@ using (_music.Override(bossTrack))
 ```
 
 `IsOverridden` reports whether an override is live. `ReleaseOverride` releases a lease that outlives the `using` scope.
+The newest override wins, even if you take it inside `TrackChanged`. Each successful call returns its own lease.
+Releasing an older lease leaves the new track playing. A failed call gives up its claim.
 
 ## Events and state
 

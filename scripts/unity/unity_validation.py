@@ -147,6 +147,12 @@ MEASUREMENTS: tuple[tuple[str, str | tuple[str, ...], str, bool], ...] = (
         True,
     ),
     (
+        "AllocationTests.ReplacingAnOverrideAndItsBusReusesEveryMusicVoice",
+        "Music timing for ",
+        "Music timings",
+        False,
+    ),
+    (
         "AllocationTests.UpdatingAHeldLoopReusesTheVoiceWithoutAllocating",
         "Held loop timing for ",
         "Held loop timings",
