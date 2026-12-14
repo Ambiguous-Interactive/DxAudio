@@ -1136,9 +1136,49 @@ namespace WallstopStudios.DxAudio.Tests.Editor
                 player.Library = bank;
             }
             Assert.That(player.BusChain == next, Is.True);
-            foreach (AudioFilterHost host in player.GetComponentsInChildren<AudioFilterHost>())
+            AudioFilterHost[] hosts = player.GetComponentsInChildren<AudioFilterHost>();
+            Assert.That(hosts, Has.Length.EqualTo(3));
+            foreach (AudioFilterHost host in hosts)
             {
                 Assert.That(host.BusChain == next, Is.True);
+            }
+        }
+
+        [TestCase(false)]
+        [TestCase(true)]
+        public void ARejectedBusLeavesVoicesPlayingAndAllowsNewStarts(bool replace)
+        {
+            using MadeObjects made = new();
+            SfxCue cue = Cue(made, loop: true);
+            SfxPlayer player = SfxPlayer(made, SfxLibrary.Create(new[] { cue }, voiceCount: 3, loopingVoiceLimit: 3));
+            DspChainAsset original = made.Track(DspChainAsset.Create(new[] { made.Track(DspLimiterAsset.Create()) }));
+            player.BusChain = original;
+            Assert.That(player.TryPlayLooping(cue, out SfxLoopHandle held), Is.True);
+            ReleaseRecording effect = made.Track(ScriptableObject.CreateInstance<ReleaseRecording>());
+            DspChainAsset rejected = made.Track(DspChainAsset.Create(new[] { effect }));
+            effect.release = () =>
+            {
+                if (replace)
+                {
+                    player.BusChain = null;
+                }
+                throw new System.InvalidOperationException();
+            };
+
+            Assert.Throws<System.InvalidOperationException>(() => player.BusChain = rejected);
+            AudioFilterHost[] hosts = player.GetComponentsInChildren<AudioFilterHost>();
+            Assert.That(hosts, Has.Length.EqualTo(3));
+            foreach (AudioFilterHost host in hosts)
+            {
+                Assert.That(host.BusChain == original, Is.True);
+            }
+            Assert.That(player.TryPlayDrivenLoop(cue, out _), Is.True);
+            Assert.That(player.IsLoopHeld(held), Is.True);
+            DspChainAsset expected = replace ? null : original;
+            Assert.That(player.BusChain == expected, Is.True);
+            foreach (AudioFilterHost host in hosts)
+            {
+                Assert.That(host.BusChain == expected, Is.True);
             }
         }
 

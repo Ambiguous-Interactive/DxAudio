@@ -176,6 +176,8 @@ namespace WallstopStudios.DxAudio
         /// <remarks>
         /// Every voice prepares a new bus before any switches. If a factory requests a different bus,
         /// the player prepares that one instead. A further change waits for the next play.
+        /// A factory exception reaches the caller. Voices keep their current bus. The next play tries
+        /// a replacement requested by the factory, but retrying the failed bus takes a new assignment.
         /// </remarks>
         public DspChainAsset BusChain
         {
@@ -1195,7 +1197,19 @@ namespace WallstopStudios.DxAudio
                 {
                     if (host != null)
                     {
-                        host.WarmBus(bus);
+                        try
+                        {
+                            host.WarmBus(bus);
+                        }
+                        catch
+                        {
+                            if (ReferenceEquals(bus, _busChain))
+                            {
+                                _busChain = host.BusChain;
+                                _busPending = false;
+                            }
+                            throw;
+                        }
                     }
                     if (!ReferenceEquals(bus, _busChain))
                     {
