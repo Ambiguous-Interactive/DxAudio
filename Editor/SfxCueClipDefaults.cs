@@ -10,19 +10,22 @@ namespace WallstopStudios.DxAudio.Editor
     {
         private const int MaximumDurationSeconds = 10;
         private const int MaximumSamples = 2_000_000;
+        private const int BlockSamples = 65_536;
         private const int WindowsPerSecond = 20;
         private const double SilenceRms = 0.001;
         private const float MaximumBalanceCutDecibels = -6f;
+
+        private static readonly ArrayPool<float> SampleBuffers = ArrayPool<float>.Create(BlockSamples, maxArraysPerBucket: 1);
+        private static readonly ArrayPool<double> PowerBuffers = ArrayPool<double>.Create(BlockSamples, maxArraysPerBucket: 1);
 
         internal static float[] AttenuationsFor(IReadOnlyList<AudioClip> clips)
         {
             float[] attenuation = new float[clips.Count];
             float[] levels = new float[clips.Count];
-            ArrayPool<float> buffers = ArrayPool<float>.Create(MaximumSamples, maxArraysPerBucket: 1);
             float targetLevel = float.PositiveInfinity;
             for (int index = 0; index < clips.Count; ++index)
             {
-                if (TryMeasure(clips[index], buffers, out float level, out float peak))
+                if (TryMeasure(clips[index], out float level, out float peak))
                 {
                     levels[index] = level;
                     attenuation[index] = Math.Min(0f, AudioLoudness.DefaultPeakCeilingDbfs - peak);
@@ -46,7 +49,7 @@ namespace WallstopStudios.DxAudio.Editor
             return attenuation;
         }
 
-        private static bool TryMeasure(AudioClip clip, ArrayPool<float> buffers, out float level, out float peak)
+        private static bool TryMeasure(AudioClip clip, out float level, out float peak)
         {
             if (clip == null || clip.loadType != AudioClipLoadType.DecompressOnLoad || clip.loadState != AudioDataLoadState.Loaded)
             {
@@ -57,57 +60,73 @@ namespace WallstopStudios.DxAudio.Editor
 
             int frequency = clip.frequency;
             int channels = clip.channels;
-            long count = (long)clip.samples * channels;
-            if (count <= 0 || MaximumSamples < count || (long)frequency * MaximumDurationSeconds < clip.samples)
+            int frames = clip.samples;
+            long count = (long)frames * channels;
+            if (frequency <= 0 || channels <= 0 || frames <= 0 || MaximumSamples < count || (long)frequency * MaximumDurationSeconds < frames)
             {
                 level = 0f;
                 peak = 0f;
                 return false;
             }
 
-            int sampleCount = (int)count;
-            float[] samples = buffers.Rent(sampleCount);
+            int windowFrames = Math.Min(frames, Math.Max(1, frequency / WindowsPerSecond));
+            double loudest = 0d;
+            double peakPower = 0d;
+            float[] samples = SampleBuffers.Rent(Math.Min((int)count, Math.Max(BlockSamples, channels)));
+            double[] history = null;
             try
             {
-                if (!clip.GetData(samples, 0))
-                {
-                    level = 0f;
-                    peak = 0f;
-                    return false;
-                }
+                history = PowerBuffers.Rent(windowFrames);
+                Array.Clear(history, 0, windowFrames);
+                int next = 0;
+                double energy = 0d;
 
-                // GetData wraps if the buffer is longer than the clip. Measure only the original samples.
-                int window = Math.Min(Math.Max(1, frequency / WindowsPerSecond) * channels, sampleCount);
-                return TryMeasureSamples(samples, sampleCount, window, out level, out peak);
+                // GetData offsets count frames. Ignore any partial frame and any data wrapped past the end.
+                int blockFrames = samples.Length / channels;
+                for (int start = 0; start < frames; start += blockFrames)
+                {
+                    if (!clip.GetData(samples, start))
+                    {
+                        level = 0f;
+                        peak = 0f;
+                        return false;
+                    }
+
+                    int readFrames = Math.Min(blockFrames, frames - start);
+                    int offset = 0;
+                    for (int frame = 0; frame < readFrames; ++frame)
+                    {
+                        double framePower = 0d;
+                        for (int channel = 0; channel < channels; ++channel)
+                        {
+                            double sample = samples[offset++];
+                            double power = sample * sample;
+                            peakPower = Math.Max(peakPower, power);
+                            framePower += power;
+                        }
+
+                        // Slide the 50 ms window once per complete frame, carrying its energy across reads.
+                        energy += framePower - history[next];
+                        history[next] = framePower;
+                        if (++next == windowFrames)
+                        {
+                            next = 0;
+                        }
+                        loudest = Math.Max(loudest, energy);
+                    }
+                }
             }
             finally
             {
-                buffers.Return(samples);
-            }
-        }
-
-        private static bool TryMeasureSamples(float[] samples, int count, int window, out float level, out float peak)
-        {
-            // The loudest 50 ms of energy measures the strike without letting the tail or lead-in set its level.
-            double energy = 0d;
-            double loudest = 0d;
-            float highest = 0f;
-            for (int index = 0; index < count; ++index)
-            {
-                float sample = samples[index];
-                highest = Math.Max(highest, Math.Abs(sample));
-                energy += (double)sample * sample;
-                if (window <= index)
+                SampleBuffers.Return(samples);
+                if (history != null)
                 {
-                    float removed = samples[index - window];
-                    energy -= (double)removed * removed;
+                    PowerBuffers.Return(history);
                 }
-
-                loudest = Math.Max(loudest, energy);
             }
 
-            double rms = Math.Sqrt(loudest / window);
-            if (!(SilenceRms <= rms) || !AudioMath.IsFinite(highest))
+            double rms = Math.Sqrt(loudest / (windowFrames * channels));
+            if (!(SilenceRms <= rms) || !AudioMath.IsFinite(peakPower))
             {
                 level = 0f;
                 peak = 0f;
@@ -115,7 +134,7 @@ namespace WallstopStudios.DxAudio.Editor
             }
 
             level = AudioMath.LinearToDecibels((float)rms);
-            peak = AudioMath.LinearToDecibels(highest);
+            peak = AudioMath.LinearToDecibels((float)Math.Sqrt(peakPower));
             return true;
         }
     }

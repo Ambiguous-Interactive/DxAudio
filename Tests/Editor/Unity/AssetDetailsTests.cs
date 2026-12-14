@@ -387,6 +387,57 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             Assert.That(levels, Is.EqualTo(new[] { -6f, 0f, 0f, 0f }).Within(0.001f));
         }
 
+        [TestCase(8_000, 2, 0)]
+        [TestCase(44_100, 3, 20_000)]
+        [TestCase(48_000, 6, 10_000)]
+        [TestCase(48_000, 1, 65_000)]
+        public void CueCreationBalancesWholeFramesAcrossChannelsAndReads(int rate, int channels, int lead)
+        {
+            using MadeObjects made = new();
+            int last = lead + rate / 20;
+            int frames = last + 1;
+            int firstChannel = lead * channels;
+            int lastChannel = (lead + 1) * channels - 1;
+            AudioClip single = Take("A", firstChannel, firstChannel);
+            AudioClip pair = Take("B", lastChannel, last * channels);
+            AudioClip swapped = Take("C", firstChannel, frames * channels - 1);
+            AudioClip closer = Take("D", lastChannel, (last - 1) * channels);
+
+            // Exactly 50 ms apart, only one impulse fits. One frame closer, the window has twice the power.
+            SfxCue cue = made.Track(SfxCueCreation.Build(new[] { pair, single, closer, swapped }));
+            Assert.That(cue.Variants[0].AttenuationDecibels, Is.Zero.Within(0.0001f));
+            Assert.That(cue.Variants[1].AttenuationDecibels, Is.Zero.Within(0.0001f));
+            Assert.That(cue.Variants[2].AttenuationDecibels, Is.Zero.Within(0.0001f));
+            Assert.That(cue.Variants[3].AttenuationDecibels, Is.EqualTo(-3.0103f).Within(0.0001f));
+
+            AudioClip Take(string name, int first, int second)
+            {
+                AudioClip clip = made.Track(AudioClip.Create(name, frames, channels, rate, false));
+                float[] samples = new float[frames * channels];
+                samples[first] = 0.5f;
+                samples[second] = 0.5f;
+                Assert.That(clip.SetData(samples, 0), Is.True);
+                return clip;
+            }
+        }
+
+        [Test]
+        public void ClipDefaultsIgnoreWrappedSamplesOnTakesShorterThanOneWindow()
+        {
+            using MadeObjects made = new();
+            AudioClip first = made.Track(AudioClip.Create("First frame", 7, 2, 8_000, false));
+            AudioClip last = made.Track(AudioClip.Create("Last frame", 7, 2, 8_000, false));
+            AudioClip both = made.Track(AudioClip.Create("Both frames", 7, 2, 8_000, false));
+            float[] pulse = { 0.5f, 0f };
+            Assert.That(first.SetData(pulse, 0), Is.True);
+            Assert.That(last.SetData(pulse, 6), Is.True);
+            Assert.That(both.SetData(pulse, 0), Is.True);
+            Assert.That(both.SetData(pulse, 6), Is.True);
+
+            float[] levels = SfxCueClipDefaults.AttenuationsFor(new[] { first, last, both });
+            Assert.That(levels, Is.EqualTo(new[] { 0f, 0f, -3.0103f }).Within(0.0001f));
+        }
+
         [Test]
         public void ClipDefaultsLeaveHeadroomWithoutRequiringEveryClipToBeReadable()
         {
