@@ -247,8 +247,7 @@ namespace WallstopStudios.DxAudio.Integration
 
             foreach (KeyValuePair<long, SfxLoopHandle> held in _loops)
             {
-                bool live = _player.TryGetVoiceState(held.Value.voice, out _, out int lease) && lease == held.Value.lease;
-                if (!live)
+                if (!_player.IsLoopHeld(held.Value))
                 {
                     _endedLoops.Add(held.Key);
                 }

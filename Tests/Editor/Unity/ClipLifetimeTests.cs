@@ -137,6 +137,35 @@ namespace WallstopStudios.DxAudio.Tests.Editor
         }
 
         [Test]
+        public void AStopListenerCanResumeAndReplaceMusicWhenPauseFindsALostClip()
+        {
+            using MadeObjects made = new();
+            AudioClip released = Clip(made);
+            MusicTrack town = made.Track(MusicTrack.Create(released, context: "town"));
+            MusicTrack intro = made.Track(MusicTrack.Create(Clip(made), context: "intro"));
+            MusicTrack cave = made.Track(MusicTrack.Create(Clip(made), context: "cave"));
+            MusicPlayer player = MusicPlayer(made, MusicLibrary.Create(new[] { town, intro, cave }, fadeInSeconds: 0f, fadeOutSeconds: 1f));
+            Assert.That(player.PlayContext("town"), Is.True);
+            int stops = 0;
+            player.Stopped += () =>
+            {
+                ++stops;
+                Assert.That(stops, Is.EqualTo(1));
+                player.Paused = false;
+                Assert.That(player.PlayContext("intro"), Is.True);
+                Assert.That(player.PlayContext("cave"), Is.True);
+            };
+
+            made.DestroyNow(released);
+            player.Paused = true;
+
+            Assert.That(stops, Is.EqualTo(1));
+            Assert.That(player.Paused, Is.False);
+            Assert.That(player.Current, Is.SameAs(cave));
+            Assert.That(player.IsPlaying, Is.True, "The original pause must finish before the listener starts a crossfade.");
+        }
+
+        [Test]
         public void AContextAsksForItsMusicAgainOnceAClipIsBack()
         {
             using MadeObjects made = new();
@@ -183,8 +212,10 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             Assert.That(voice == null, Is.True, "an edit-mode GameObject is destroyed at once");
         }
 
-        [Test]
-        public void ALoopWhoseClipDataWasUnloadedFreesItsVoice()
+        [TestCase(false, false)]
+        [TestCase(true, false)]
+        [TestCase(false, true)]
+        public void ALoopWhoseClipDataWasUnloadedFreesItsVoice(bool readFirst, bool pauseFirst)
         {
             using MadeObjects made = new();
             AudioClip unloaded = ImportedClip();
@@ -199,6 +230,21 @@ namespace WallstopStudios.DxAudio.Tests.Editor
                 Assert.That(unloaded.UnloadAudioData(), Is.True, "an imported clip unloads its audio data");
                 Assert.That(unloaded.loadState, Is.EqualTo(AudioDataLoadState.Unloaded));
 
+                Assert.That(player.TryObserveVoiceState(held.voice, out SfxVoiceState observed, out _, out _, out _, out _), Is.True);
+                Assert.That(observed.isPlaying, Is.False);
+                Assert.That(observed.isHeld, Is.True);
+                Assert.That(player.HeldVoiceCount, Is.EqualTo(1), "A monitor read must leave cleanup to the player.");
+                if (pauseFirst)
+                {
+                    player.Paused = true;
+                    Assert.That(player.HeldVoiceCount, Is.Zero);
+                }
+                if (readFirst)
+                {
+                    Assert.That(player.TryGetVoiceState(held.voice, out SfxVoiceState repaired, out int previous), Is.True);
+                    Assert.That(repaired.IsFree, Is.True);
+                    Assert.That(previous, Is.Zero);
+                }
                 player.ReclaimLostHolds();
                 int heldAfterUnload = player.HeldVoiceCount;
                 bool staleStops = player.StopLoop(held);
@@ -221,8 +267,9 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             }
         }
 
-        [Test]
-        public void MusicWhoseClipDataWasUnloadedStopsTheVoice()
+        [TestCase(false)]
+        [TestCase(true)]
+        public void MusicWhoseClipDataWasUnloadedStopsTheVoice(bool pauseFirst)
         {
             using MadeObjects made = new();
             AudioClip unloaded = ImportedClip();
@@ -237,7 +284,12 @@ namespace WallstopStudios.DxAudio.Tests.Editor
                 Assert.That(unloaded.UnloadAudioData(), Is.True, "an imported clip unloads its audio data");
 
                 Assert.That(player.IsPlaying, Is.False, "music over a clip with no data makes no sound");
+                int stops = 0;
+                player.Stopped += () => ++stops;
+                player.Paused = pauseFirst;
                 player.Tick(0.016f);
+                Assert.That(stops, Is.EqualTo(1));
+                player.Paused = false;
 
                 int stranded = 0;
                 for (int index = 0; index < player.transform.childCount; ++index)

@@ -5,6 +5,7 @@ namespace WallstopStudios.DxAudio.Tests.Editor
     using NUnit.Framework;
     using UnityEngine;
     using UnityEngine.TestTools;
+    using Stopwatch = System.Diagnostics.Stopwatch;
 
     /// <summary>Checks managed allocations during warmed play and render calls.</summary>
     /// <remarks>The IL2CPP allocation lane runs this file in a player (#272), so it must not use the editor assembly; <c>EditorAllocationTests</c> holds the editor cases.</remarks>
@@ -62,6 +63,55 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             AllocationCounter.AssertNoAllocations(PlayAndRelease, MeasuredCalls, "A pooled Play and release");
 
             Assert.That(started, Is.EqualTo(MeasuredCalls), "Every measured play must reach the DSP host.");
+        }
+
+        [Test]
+        public void UpdatingAHeldLoopReusesTheVoiceWithoutAllocating()
+        {
+            using MadeObjects made = new();
+            SfxCue cue = made.Track(SfxCue.Create(new[] { new SfxVariant(Clip(made)) }, loop: true, spatialBlend: 1f));
+            SfxPlayer player = SfxPlayer(made, SfxLibrary.Create(new[] { cue }, voiceCount: 1, loopingVoiceLimit: 1));
+            Assert.That(player.TryPlayLooping(cue, Vector3.zero, out SfxLoopHandle previous), Is.True);
+            Assert.That(player.StopLoop(previous), Is.True);
+            Assert.That(player.TryPlayLooping(cue, Vector3.zero, out SfxLoopHandle loop), Is.True);
+            try
+            {
+                const int Batches = 100;
+                const int Calls = MeasuredCalls / Batches;
+                long[] ticks = new long[Batches];
+                int batch = 0;
+                int updated = 0;
+                void MeasureBatch()
+                {
+                    long start = Stopwatch.GetTimestamp();
+                    for (int call = 0; call < Calls; ++call)
+                    {
+                        float x = call / (float)Calls;
+                        if (player.IsLoopHeld(loop) && player.TrySetLoopGain(loop, x) && player.TrySetLoopPosition(loop, new Vector3(x, 0f, 1f)) && !player.StopLoop(previous))
+                        {
+                            ++updated;
+                        }
+                    }
+                    ticks[batch++] = Stopwatch.GetTimestamp() - start;
+                }
+
+                MeasureBatch();
+                Assert.That(updated, Is.EqualTo(Calls));
+                batch = 0;
+                updated = 0;
+                AllocationCounter.AssertNoAllocations(MeasureBatch, Batches, "A batch of held loop updates");
+                Assert.That(updated, Is.EqualTo(MeasuredCalls));
+                Array.Sort(ticks);
+                double perCall = 1_000_000d / Stopwatch.Frequency / Calls;
+                double median = (ticks[49] + ticks[50]) * 0.5d * perCall;
+                TestContext.Out.WriteLine(
+                    $"Held loop timing for updates on {SystemInfo.processorType}, {Batches} batches of {Calls}. Median {median:F3} us, p95 {ticks[94] * perCall:F3} us per update."
+                );
+            }
+            finally
+            {
+                _ = player.StopLoop(loop);
+            }
         }
 
         [TestCase(false)]

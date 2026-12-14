@@ -8,7 +8,7 @@ namespace WallstopStudios.DxAudio
         [Obsolete("Use a specific SfxDropReason value instead of Unknown.", true)]
         Unknown = 0,
 
-        /// <summary>No cue, a key the library does not list, or a cue with no clip.</summary>
+        /// <summary>No matching cue, no playable take or a nonfinite placement for a positional cue.</summary>
         NotPlayable = 1,
 
         /// <summary>The cue played inside its minimum interval. Expected during a burst; not a fault.</summary>

@@ -120,6 +120,7 @@ namespace WallstopStudios.DxAudio
                 }
 
                 _paused = value;
+                Voice lost = null;
                 foreach (Voice voice in _voices)
                 {
                     if (voice == null || voice.source == null)
@@ -127,14 +128,31 @@ namespace WallstopStudios.DxAudio
                         continue;
                     }
 
-                    if (value)
-                    {
-                        voice.source.Pause();
-                    }
-                    else
+                    if (!value)
                     {
                         voice.source.UnPause();
                     }
+                    else if (voice.track != null && VoiceClip.HasLostSound(voice.source))
+                    {
+                        if (voice == _current)
+                        {
+                            lost = voice;
+                        }
+                        else
+                        {
+                            Silence(voice);
+                        }
+                    }
+                    else
+                    {
+                        voice.source.Pause();
+                    }
+                }
+
+                // The Stopped callback can resume or replace the music. Finish pausing its neighbors first.
+                if (lost != null)
+                {
+                    Silence(lost);
                 }
             }
         }

@@ -14,6 +14,7 @@ namespace WallstopStudios.DxAudio.Tests.Editor
     {
         private const int LowBin = 8;
         private const int HighBin = 128;
+        private const int OutputPeak = 2;
 
         private static IEnumerator CheckDuckResponse(MadeObjects made)
         {
@@ -31,7 +32,7 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             Type windowType = typeof(DxAudioMixMonitorWindow);
             MethodInfo poll = windowType.GetMethod("SamplePlayerMeters", flags);
             MixMonitorPlayerMeter meter = (MixMonitorPlayerMeter)windowType.GetField("_musicMeter", flags).GetValue(window);
-            float[] peaks = new float[2];
+            float[] peaks = new float[3];
             AudioLayout layout = new();
             layout.Refresh();
             music.Play(track);
@@ -91,16 +92,22 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             MixMonitorPlayerMeter meter = (MixMonitorPlayerMeter)windowType.GetField("_sfxMeter", flags).GetValue(window);
             Assert.That(sfx.TryPlayLooping(cue, out SfxLoopHandle loop), Is.True);
             AudioSource source = sfx.GetMonitorSource(0);
-            float[] unusedSpectrum = new float[2];
+            float[] peaks = new float[3];
 
             try
             {
                 source.panStereo = -1f;
-                yield return RenderAndSample(window, poll, meter, unusedSpectrum, layout.Channels);
+                yield return RenderAndSample(window, poll, meter, peaks, layout.Channels);
                 Assert.That(meter.Left.Level, Is.GreaterThan(0.1f), "Hard-left mono signal.");
                 Assert.That(meter.Right.Level, Is.Zero, "Hard-left mono must not register on the right.");
+                float full = peaks[OutputPeak];
+                Assert.That(sfx.TrySetLoopGain(loop, 0.5f), Is.True);
+                yield return RenderAndSample(window, poll, meter, peaks, layout.Channels);
+                float ratio = peaks[OutputPeak] / full;
+                Assert.That(ratio, Is.EqualTo(0.5f).Within(0.05f));
+                TestContext.Out.WriteLine($"Held loop output peak ratio {ratio:F6} at half gain.");
                 source.panStereo = 1f;
-                yield return RenderAndSample(window, poll, meter, unusedSpectrum, layout.Channels);
+                yield return RenderAndSample(window, poll, meter, peaks, layout.Channels);
                 Assert.That(meter.Left.Level, Is.Zero, "Hard-right mono must not register on the left.");
                 Assert.That(meter.Right.Level, Is.GreaterThan(0.1f), "Hard-right mono signal.");
             }
@@ -128,9 +135,7 @@ namespace WallstopStudios.DxAudio.Tests.Editor
 
         private static IEnumerator RenderAndSample(DxAudioMixMonitorWindow window, MethodInfo poll, MixMonitorPlayerMeter meter, float[] peaks, int channels)
         {
-            peaks[0] = 0f;
-            peaks[1] = 0f;
-            bool renderedSignal = false;
+            Array.Clear(peaks, 0, peaks.Length);
             for (int frame = 0; frame < 45; ++frame)
             {
                 yield return null;
@@ -149,7 +154,7 @@ namespace WallstopStudios.DxAudio.Tests.Editor
 
                 foreach (float sample in output)
                 {
-                    renderedSignal = renderedSignal || 0.01f < Math.Abs(sample);
+                    peaks[OutputPeak] = Math.Max(peaks[OutputPeak], Math.Abs(sample));
                 }
                 if (0 < meter.Spectrum.Length)
                 {
@@ -158,7 +163,7 @@ namespace WallstopStudios.DxAudio.Tests.Editor
                 }
             }
 
-            Assert.That(renderedSignal, Is.True, "Offline render must contain the fixture signal.");
+            Assert.That(peaks[OutputPeak], Is.GreaterThan(0.01f), "Offline render must contain the fixture signal.");
         }
 
         [UnityTest]
