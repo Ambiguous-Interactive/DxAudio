@@ -68,6 +68,20 @@ namespace WallstopStudios.DxAudio
             return Take(track, out _);
         }
 
+        /// <summary>Ends the override <paramref name="lease"/> names, if it is still the active one.</summary>
+        /// <returns>Whether the wanted music changed.</returns>
+        public bool Release(in MusicOverrideLease lease)
+        {
+            if (!lease.IsValid || !lease.IssuedBy(this) || lease.Id != _activeId)
+            {
+                return false;
+            }
+
+            _activeId = MusicOverrideLease.NoneId;
+            _overrideTrack = null;
+            return Publish();
+        }
+
         internal MusicOverrideLease Take(TTrack track, out bool changed)
         {
             if (UnityObjects.IsGone(track) || (_isPlayable != null && !_isPlayable(track)))
@@ -91,20 +105,6 @@ namespace WallstopStudios.DxAudio
                 lease.Dispose();
                 throw;
             }
-        }
-
-        /// <summary>Ends the override <paramref name="lease"/> names, if it is still the active one.</summary>
-        /// <returns>Whether the wanted music changed.</returns>
-        public bool Release(in MusicOverrideLease lease)
-        {
-            if (!lease.IsValid || !lease.IssuedBy(this) || lease.Id != _activeId)
-            {
-                return false;
-            }
-
-            _activeId = MusicOverrideLease.NoneId;
-            _overrideTrack = null;
-            return Publish();
         }
 
         /// <summary>Announces <see cref="Current"/> when it is other music than was last announced.</summary>
