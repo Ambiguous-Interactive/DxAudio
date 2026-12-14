@@ -31,13 +31,13 @@ namespace WallstopStudios.DxAudio.Validation
                 throw new InvalidOperationException("Expected an installed, dependency-free DxAudio tarball.");
             }
 
-            AssertEditorSuppliedCompilerPolicy(FindAssembly("WallstopStudios.DxAudio").compilerOptions);
-            AssertEditorSuppliedCompilerPolicy(FindAssembly("WallstopStudios.DxAudio.Editor").compilerOptions);
-            AssertEditorSuppliedCompilerPolicy(FindAssembly(runtimeExamples).compilerOptions);
-            AssertEditorSuppliedCompilerPolicy(FindAssembly(editorExamples).compilerOptions);
+            AssertConsumerCompilerPolicy("WallstopStudios.DxAudio");
+            AssertConsumerCompilerPolicy("WallstopStudios.DxAudio.Editor");
+            AssertConsumerCompilerPolicy(runtimeExamples, expectIntegration);
+            AssertConsumerCompilerPolicy(editorExamples);
             if (expectIntegration)
             {
-                _ = FindAssembly("WallstopStudios.DxAudio.Integration.DxMessaging");
+                AssertConsumerCompilerPolicy("WallstopStudios.DxAudio.Integration.DxMessaging", true);
             }
 
             string output = Path.Combine("Temp", "DxAudioPlayerScripts");
@@ -66,23 +66,27 @@ namespace WallstopStudios.DxAudio.Validation
             }
         }
 
-        private static void AssertEditorSuppliedCompilerPolicy(ScriptCompilerOptions options)
+        private static void AssertConsumerCompilerPolicy(string name, bool referencesMessaging = false)
         {
+            ScriptCompilerOptions options = FindAssembly(name).compilerOptions;
             if (!string.IsNullOrEmpty(options.RoslynAnalyzerRulesetPath))
             {
-                throw new InvalidOperationException($"DxAudio loaded a ruleset from {options.RoslynAnalyzerRulesetPath}.");
+                throw new InvalidOperationException($"{name} loaded a ruleset from {options.RoslynAnalyzerRulesetPath}.");
             }
 
-            /*
-                Unity supplies its own analyzers and source generators even to a
-                pristine project. Package analyzers resolve outside the installation.
-            */
+            // Unity adds the referenced package's tools alongside its own compiler tools.
+            const string messaging = "Packages/com.wallstop-studios.dxmessaging/Runtime/Analyzers/WallstopStudios.DxMessaging.";
             string editorContents = Path.GetFullPath(EditorApplication.applicationContentsPath) + Path.DirectorySeparatorChar;
             foreach (string analyzerPath in options.RoslynAnalyzerDllPaths)
             {
+                if (referencesMessaging && analyzerPath.Replace('\\', '/') is messaging + "Analyzer.dll" or messaging + "SourceGenerators.dll")
+                {
+                    continue;
+                }
+
                 if (!Path.GetFullPath(analyzerPath).StartsWith(editorContents, StringComparison.OrdinalIgnoreCase))
                 {
-                    throw new InvalidOperationException($"DxAudio loaded an analyzer from {analyzerPath}.");
+                    throw new InvalidOperationException($"{name} loaded an analyzer from {analyzerPath}.");
                 }
             }
         }
