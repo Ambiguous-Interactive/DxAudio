@@ -373,6 +373,8 @@ namespace WallstopStudios.DxAudio.Validation
                 VisualElement browser = view.ElementAt(0);
                 Required(browser.GetType(), "Select", typeof(Object), typeof(Object)).Invoke(browser, new object[] { library, steps });
                 bool hasAudition = Type.GetType("WallstopStudios.DxAudio.Editor.StudioAudition, WallstopStudios.DxAudio.Editor", false) != null;
+                using StreamWriter layout = File.CreateText(Path.Combine(output, "studio-bounds.csv"));
+                layout.WriteLine("image,control,left,top,right,bottom");
 
                 void Capture(string name, int width, int height)
                 {
@@ -390,12 +392,76 @@ namespace WallstopStudios.DxAudio.Validation
                     {
                         throw new InvalidOperationException($"Studio did not show the footstep and its controls at {width} x {height}.");
                     }
+                    void Record(VisualElement item, string key)
+                    {
+                        if (item != null)
+                        {
+                            Rect bounds = item.worldBound;
+                            layout.WriteLine(FormattableString.Invariant($"{name},{key},{bounds.xMin},{bounds.yMin},{bounds.xMax},{bounds.yMax}"));
+                        }
+                    }
+
+                    ScrollView details = view.Q<ScrollView>(className: "dxa-studio-details");
+                    Record(details?.contentViewport, "viewport");
+                    Record(details?.contentContainer, "content");
+                    Record(details?.horizontalScroller, "horizontal");
+                    ToolbarSearchField search = view.Q<ToolbarSearchField>();
+                    Record(search, "search");
+                    foreach (Button button in search.parent.Query<Button>().ToList())
+                    {
+                        if (!string.IsNullOrEmpty(button.text) && button.name != "studio-jump")
+                        {
+                            Record(button, $"toolbar-{button.text}");
+                        }
+                    }
+                    Record(view.Q(className: "dxa-tabs"), "tabs");
+                    Record(view.Q(className: "dxa-settings"), "settings");
+                    for (int index = 0; index < variants.Length; ++index)
+                    {
+                        Record(view.Q($"take-{index}"), $"take-{index}");
+                    }
+                    foreach (string key in new[] { "studio-title", "studio-jump", "studio-play", "studio-next", "studio-problem-count", "studio-problems" })
+                    {
+                        Record(view.Q(key), key);
+                    }
                     WritePng(target, Path.Combine(output, name), frame, repaint, render, redraw, width, height);
                 }
 
                 Capture("cue-authoring.png", Width, Height);
                 Capture("studio.png", 1440, 940);
+                view.Q<Button>(className: "dxa-selected")?.Focus();
+                Capture("cue-focus.png", 1440, 940);
+                view.Q("take-0")?.Focus();
+                Capture("take-focus.png", 1440, 940);
+                view.Q("take-0")?.Blur();
+                Capture("laptop.png", 1280, 720);
                 Capture("narrow.png", 760, 620);
+                Button jump = view.Q<Button>("studio-jump");
+                if (jump != null)
+                {
+                    Gesture(view, jump.worldBound.center, jump.worldBound.center);
+                    Capture("problems.png", 760, 620);
+                    VisualElement take = view.Q("take-0");
+                    take.Focus();
+                    using KeyDownEvent down = KeyDownEvent.GetPooled(new Event { type = EventType.KeyDown, keyCode = KeyCode.Space });
+                    using KeyDownEvent character = KeyDownEvent.GetPooled(new Event { type = EventType.KeyDown, character = ' ' });
+                    using KeyUpEvent up = KeyUpEvent.GetPooled(new Event { type = EventType.KeyUp, keyCode = KeyCode.Space });
+                    take.SendEvent(down);
+                    take.SendEvent(character);
+                    take.SendEvent(up);
+                    if (!view.Q("studio-play").ClassListContains("dxa-playing"))
+                    {
+                        throw new InvalidOperationException("Space did not leave the selected take playing.");
+                    }
+                    Required(browser.GetType(), "Select", typeof(Object), typeof(Object)).Invoke(browser, new object[] { library, steps });
+                }
+                Capture("minimum.png", 680, 400);
+                ToolbarSearchField filter = view.Q<ToolbarSearchField>();
+                filter.value = "wood";
+                Capture("filtered.png", 1440, 940);
+                filter.value = string.Empty;
+                browser.ToggleInClassList("dxaudio--light");
+                Capture("studio-alternate.png", 1440, 940);
             }
             finally
             {

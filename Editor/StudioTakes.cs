@@ -25,11 +25,16 @@ namespace WallstopStudios.DxAudio.Editor
             _cue = cue;
             AddToClassList("dxa-panel");
             _heading.AddToClassList("dxa-heading");
-            Add(_heading);
+            VisualElement row = DxAudioInspectorUi.Row();
+            _heading.style.flexGrow = 1;
+            row.Add(_heading);
+            Label drop = new("+ Drop clips") { name = "DxAudioTakeDrop", tooltip = "Drop AudioClips anywhere on the takes panel to add them" };
+            row.Add(drop);
+            Add(row);
             _grid.AddToClassList("dxa-take-grid");
             Add(_grid);
             SerializedObject asset = new(cue);
-            Add(SfxCueEditor.BuildClipDrop(asset));
+            SfxCueEditor.RegisterClipDrop(this, asset);
             _grid.TrackPropertyValue(asset.FindProperty("_variants"), _ => Refresh());
             _heading.TrackPropertyValue(asset.FindProperty("_variation.UseShuffle"), _ => UpdateHeading());
             this.TrackPropertyValue(asset.FindProperty("_followsTakeOf"), _ => Refresh());
@@ -164,6 +169,10 @@ namespace WallstopStudios.DxAudio.Editor
 
             int count = _cue.Variants.Count;
             UpdateHeading();
+            if (count == 0)
+            {
+                _grid.Add(new Label("Drop audio clips here or add a synthesis recipe in Cue settings.") { name = "studio-empty-takes" });
+            }
             int next = -1;
             for (int index = 0; index < count; ++index)
             {

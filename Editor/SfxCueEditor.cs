@@ -80,6 +80,12 @@ namespace WallstopStudios.DxAudio.Editor
         internal static VisualElement BuildClipDrop(SerializedObject asset)
         {
             HelpBox drop = new("Drop AudioClips here to add takes.", HelpBoxMessageType.None) { name = "DxAudioTakeDrop" };
+            RegisterClipDrop(drop, asset);
+            return drop;
+        }
+
+        internal static void RegisterClipDrop(VisualElement drop, SerializedObject asset)
+        {
             drop.RegisterCallback<DragUpdatedEvent>(evt =>
             {
                 foreach (Object item in DragAndDrop.objectReferences)
@@ -100,7 +106,6 @@ namespace WallstopStudios.DxAudio.Editor
                     evt.StopPropagation();
                 }
             });
-            return drop;
         }
 
         internal static void FixFinding(DxAudioValidation.Finding finding, VisualElement fields)

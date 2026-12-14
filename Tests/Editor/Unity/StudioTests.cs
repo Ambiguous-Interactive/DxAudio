@@ -121,6 +121,11 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             StudioSelection selection = new() { Library = second, Target = cue };
             DxAudioStudio studio = new(selection);
             studio.Load(new Object[] { first, second, cue, other });
+            Button badge = studio.Q<Button>("studio-jump");
+            Label hint = studio.Q<Label>("studio-hint");
+            Assert.That(badge.enabledSelf, Is.True);
+            Assert.That(badge.Q<Label>().text, Is.EqualTo(studio.Q<Label>("studio-problem-count").text));
+            Assert.That(hint.style.display.value, Is.EqualTo(DisplayStyle.Flex));
 
             foreach (string query in new[] { " plank ", "FOOT", "timber" })
             {
@@ -131,10 +136,16 @@ namespace WallstopStudios.DxAudio.Tests.Editor
                 Assert.That(selection.Library == second, Is.True);
             }
 
+            Button selected = studio.Q<Button>(className: "dxa-selected");
             studio.Search("missing");
+            Assert.That(studio.TryTogglePreview(selected, KeyCode.Space), Is.False);
+            Assert.That(badge.enabledSelf, Is.False);
+            Assert.That(hint.style.display.value, Is.EqualTo(DisplayStyle.None));
             Assert.That(studio.Q<Label>("studio-title") == null, Is.True);
             Assert.That(studio.Q<Label>("studio-empty").text, Does.Contain("No matches"));
             studio.Search(string.Empty);
+            Assert.That(badge.enabledSelf, Is.True);
+            Assert.That(hint.style.display.value, Is.EqualTo(DisplayStyle.Flex));
             Assert.That(studio.Q<Label>("studio-title").text, Is.EqualTo("Footstep"));
             Assert.That(selection.Library == second, Is.True);
 
@@ -168,6 +179,8 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             Button row = studio.Q<Button>(className: "dxa-selected");
             Assert.That(row.Q(className: "dxa-error") != null, Is.True);
             Assert.That(row.tooltip, Does.Contain("DXA"));
+            Assert.That(row.Q<Label>(className: "dxa-studio-meta").displayTooltipWhenElided, Is.False);
+            Assert.That(row.tooltip, Does.Contain("Slam"));
             Assert.That(studio.Q<Label>("studio-title").text, Is.EqualTo("Slam"));
         }
 

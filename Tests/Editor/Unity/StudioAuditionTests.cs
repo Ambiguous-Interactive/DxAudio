@@ -2,6 +2,7 @@ namespace WallstopStudios.DxAudio.Tests.Editor
 {
     using NUnit.Framework;
     using UnityEditor;
+    using UnityEditor.UIElements;
     using UnityEngine;
     using UnityEngine.UIElements;
     using WallstopStudios.DxAudio.Editor;
@@ -9,17 +10,51 @@ namespace WallstopStudios.DxAudio.Tests.Editor
     public sealed class StudioAuditionTests
     {
         [Test]
+        public void TheScaleIsLinearInDecibelsAndOnlyFullScaleTriggersTheClipColor()
+        {
+            using MadeObjects made = new();
+            SfxCue cue = made.Track(SfxCue.Create(null));
+            StudioAudition audition = new(cue, null, new StudioTakes(cue));
+            VisualElement fill = audition.Q(className: "dxa-level");
+            audition.ShowLevel(AudioMath.DecibelsToLinear(-24f));
+            Assert.That(fill.style.width.value.value, Is.EqualTo(50f).Within(0.01f));
+            Assert.That(audition.Q<Label>("studio-db").text, Is.EqualTo("-24 dBFS"));
+            audition.ShowLevel(1f);
+            Assert.That(fill.ClassListContains("dxa-clip"), Is.True);
+            audition.ShowLevel(0.999f);
+            Assert.That(fill.ClassListContains("dxa-clip"), Is.False);
+            Assert.That(fill.ClassListContains("dxa-hot"), Is.True);
+            audition.Stop();
+            Assert.That(fill.style.width.value.value, Is.Zero);
+            Assert.That(fill.ClassListContains("dxa-hot"), Is.False);
+        }
+
+        [Test]
         public void NextSkipsHolesAndWrapsWithoutAnImmediateRepeat()
         {
             using MadeObjects made = new();
             AudioClip first = made.Track(AudioClip.Create("First", 8000, 1, 8000, false));
             AudioClip second = made.Track(AudioClip.Create("Second", 8000, 1, 8000, false));
             SfxCue cue = made.Track(SfxCue.Create(new[] { null, new SfxVariant(first, 0.25f), new SfxVariant(null), new SfxVariant(second) }, volume: 0.5f));
-            StudioTakes takes = new(cue);
-            StudioAudition audition = new(cue, null, takes);
+            DxAudioStudio studio = new(new StudioSelection());
+            studio.Load(new Object[] { cue });
+            StudioTakes takes = studio.Q<StudioTakes>();
+            StudioAudition audition = studio.Q<StudioAudition>();
             try
             {
                 Assert.That(takes.SelectedIndex, Is.EqualTo(1));
+                Assert.That(studio.TryTogglePreview(studio.Q<ToolbarSearchField>(), KeyCode.Space), Is.False);
+                Assert.That(studio.TryTogglePreview(studio.Q<Button>("studio-next"), KeyCode.Space), Is.False);
+                Button other = studio.Q<Button>("take-3");
+                Assert.That(studio.TryTogglePreview(other, KeyCode.Space), Is.False);
+                takes.Select(3);
+                Assert.That(studio.TryTogglePreview(other, KeyCode.None), Is.False, "A trailing space character must not play the newly selected take.");
+                Assert.That(audition.Source == null, Is.True);
+                Assert.That(studio.TryTogglePreview(other, KeyCode.Space), Is.True);
+                Assert.That(audition.Source.clip == second, Is.True);
+                Assert.That(studio.TryTogglePreview(studio.Q<Button>(className: "dxa-selected"), KeyCode.Space), Is.True);
+                Assert.That(audition.Source == null, Is.True);
+                takes.Select(1);
                 Assert.That(audition.NextIndex, Is.EqualTo(3));
                 AudioSource preview = audition.Play();
                 Assert.That(preview != null, Is.True);
