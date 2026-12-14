@@ -79,7 +79,7 @@ namespace WallstopStudios.DxAudio.Validation
             string editorContents = Path.GetFullPath(EditorApplication.applicationContentsPath) + Path.DirectorySeparatorChar;
             foreach (string analyzerPath in options.RoslynAnalyzerDllPaths)
             {
-                if (referencesMessaging && analyzerPath.Replace('\\', '/') is messaging + "Analyzer.dll" or messaging + "SourceGenerators.dll")
+                if (referencesMessaging && analyzerPath is messaging + "Analyzer.dll" or messaging + "SourceGenerators.dll")
                 {
                     continue;
                 }
