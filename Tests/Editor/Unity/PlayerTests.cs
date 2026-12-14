@@ -1172,7 +1172,7 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             {
                 Assert.That(host.BusChain == original, Is.True);
             }
-            Assert.That(player.TryPlayDrivenLoop(cue, out _), Is.True);
+            Assert.That(player.TryPlayDrivenLoop(cue, out SfxLoopHandle started), Is.True);
             Assert.That(player.IsLoopHeld(held), Is.True);
             DspChainAsset expected = replace ? null : original;
             Assert.That(player.BusChain == expected, Is.True);
@@ -1180,6 +1180,8 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             {
                 Assert.That(host.BusChain == expected, Is.True);
             }
+            Assert.That(player.StopLoop(started), Is.True);
+            Assert.That(player.StopLoop(held), Is.True);
         }
 
         [Test]
