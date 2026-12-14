@@ -294,9 +294,11 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             player.Tick(2f);
         }
 
-        [TestCase(false)]
-        [TestCase(true)]
-        public void AReleasedOverrideFadesEvenWhenTheContextEffectThrows(bool paused)
+        [TestCase(false, false)]
+        [TestCase(true, false)]
+        [TestCase(false, true)]
+        [TestCase(true, true)]
+        public void AReleasedOverrideFadesEvenWhenTheContextEffectThrows(bool paused, bool replaceWithContext)
         {
             using MadeObjects made = new();
             MusicTrack bridge = Track(made, "bridge");
@@ -310,7 +312,14 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             player.Tick(2f);
             player.Paused = paused;
             ((Stage)chain.Effects[0]).create = () => throw new InvalidOperationException();
-            Assert.Throws<InvalidOperationException>(() => active.Dispose());
+            if (replaceWithContext)
+            {
+                Assert.Throws<InvalidOperationException>(() => player.Override(town));
+            }
+            else
+            {
+                Assert.Throws<InvalidOperationException>(() => active.Dispose());
+            }
             Assert.That(player.IsOverridden, Is.False);
             Assert.That(player.Current, Is.SameAs(town));
             player.Tick(2f);
