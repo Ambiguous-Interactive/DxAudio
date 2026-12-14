@@ -980,6 +980,33 @@ class TimingTests(unittest.TestCase):
         assert text.index("2.850s  Case.Slow") < text.index("0.100s  Case.Fast")
         assert "::warning::Fixture SlowFixture took 120.100s" in text
 
+    def test_keeps_callback_and_loudness_timings_together_for_each_listener(self) -> None:
+        cases = ""
+        for channels in (2, 8):
+            cases += (
+                '<test-case fullname="WallstopStudios.DxAudio.Tests.Editor.AudioMixBusTests.'
+                f'AListenerPeakTapUsesLessThanOnePercentOfABlockDeadline({channels},False)" '
+                'result="Passed" duration="0.1">'
+                f"<output>Listener meter tap, {channels} channels\n"
+                f"Added loudness drain per 16 blocks at {channels} channels</output></test-case>"
+            )
+        cases += (
+            '<test-case fullname="Other" result="Passed" duration="0.1">'
+            "<output>Listener meter tap, unrelated</output></test-case>"
+        )
+        with (
+            patch.dict(os.environ, {"GITHUB_STEP_SUMMARY": ""}),
+            contextlib.redirect_stdout(io.StringIO()) as output,
+        ):
+            validation.write_nunit_timings(
+                validation.parse_nunit_result_from_text(_nunit(cases=cases))
+            )
+        lines = output.getvalue()
+        assert lines.index("Listener meter tap, 2") < lines.index("16 blocks at 2")
+        assert lines.index("16 blocks at 2") < lines.index("Listener meter tap, 8")
+        assert lines.index("Listener meter tap, 8") < lines.index("16 blocks at 8")
+        assert "unrelated" not in lines
+
     def test_reports_scoped_measurements_but_keeps_samples_out_of_the_summary(self) -> None:
         document = (
             '<test-run result="Passed" passed="3" total="3" failed="0" skipped="0" '
