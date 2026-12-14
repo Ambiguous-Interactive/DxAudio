@@ -76,15 +76,18 @@ namespace WallstopStudios.DxAudio.Validation
 
             // Unity adds the referenced package's tools alongside its own compiler tools.
             const string messaging = "Packages/com.wallstop-studios.dxmessaging/Runtime/Analyzers/WallstopStudios.DxMessaging.";
+            string analyzer = Path.GetFullPath(messaging + "Analyzer.dll");
+            string generator = Path.GetFullPath(messaging + "SourceGenerators.dll");
             string editorContents = Path.GetFullPath(EditorApplication.applicationContentsPath) + Path.DirectorySeparatorChar;
             foreach (string analyzerPath in options.RoslynAnalyzerDllPaths)
             {
-                if (referencesMessaging && analyzerPath is messaging + "Analyzer.dll" or messaging + "SourceGenerators.dll")
+                string path = Path.GetFullPath(analyzerPath);
+                if (referencesMessaging && (string.Equals(path, analyzer, StringComparison.Ordinal) || string.Equals(path, generator, StringComparison.Ordinal)))
                 {
                     continue;
                 }
 
-                if (!Path.GetFullPath(analyzerPath).StartsWith(editorContents, StringComparison.OrdinalIgnoreCase))
+                if (!path.StartsWith(editorContents, StringComparison.OrdinalIgnoreCase))
                 {
                     throw new InvalidOperationException($"{name} loaded an analyzer from {analyzerPath}.");
                 }
