@@ -72,6 +72,7 @@ namespace WallstopStudios.DxAudio.Editor
         private readonly ToolbarSearchField _search = new() { tooltip = "Filter by key, clip, name or asset label" };
         private readonly Label _hint = new("Filter by key, clip or label") { name = "studio-hint", pickingMode = PickingMode.Ignore };
         private readonly Button _jump;
+        private readonly Label _count = new() { pickingMode = PickingMode.Ignore };
         private readonly VisualElement _mark = new();
         private readonly ScrollView _tree = new();
         private readonly ScrollView _details = new();
@@ -137,6 +138,7 @@ namespace WallstopStudios.DxAudio.Editor
             _jump = new Button(ShowProblems) { name = "studio-jump", tooltip = "Jump to problems in the current library or asset" };
             _mark.AddToClassList("dxa-status");
             _jump.Add(_mark);
+            _jump.Add(_count);
             toolbar.Add(_jump);
             Add(toolbar);
 
@@ -398,7 +400,7 @@ namespace WallstopStudios.DxAudio.Editor
             _details.Clear();
             _details.scrollOffset = Vector2.zero;
             _jump.SetEnabled(false);
-            _jump.text = "Problems";
+            _count.text = "Problems";
             _mark.style.display = DisplayStyle.None;
         }
 
@@ -454,7 +456,7 @@ namespace WallstopStudios.DxAudio.Editor
             count.name = "studio-problem-count";
             count.AddToClassList("dxa-heading");
             _jump.SetEnabled(true);
-            _jump.text = count.text;
+            _count.text = count.text;
             _mark.style.display = problems == 0 ? DisplayStyle.None : DisplayStyle.Flex;
             _mark.EnableInClassList("dxa-critical", error);
             _mark.EnableInClassList("dxa-warning", !error);

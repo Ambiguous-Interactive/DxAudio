@@ -48,7 +48,7 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             Button badge = studio.Q<Button>("studio-jump");
             Label hint = studio.Q<Label>("studio-hint");
             Assert.That(badge.enabledSelf, Is.True);
-            Assert.That(badge.text, Is.EqualTo(studio.Q<Label>("studio-problem-count").text));
+            Assert.That(badge.Q<Label>().text, Is.EqualTo(studio.Q<Label>("studio-problem-count").text));
             Assert.That(hint.style.display.value, Is.EqualTo(DisplayStyle.Flex));
             studio.Search("missing");
             Assert.That(badge.enabledSelf, Is.False);

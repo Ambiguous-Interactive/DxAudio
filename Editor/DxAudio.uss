@@ -394,7 +394,6 @@
 .dxa-bar #studio-jump {
     padding-left: 22px;
     min-width: 108px;
-    color: var(--dxa-theme-text);
 }
 
 #studio-jump .dxa-status {
@@ -463,6 +462,7 @@
     color: var(--dxa-theme-text);
 }
 
+#studio-jump .unity-label,
 .dxa-studio-item .dxa-count {
     font-size: 11px;
     color: var(--dxa-theme-text);
@@ -526,6 +526,7 @@
 
 .dxa-studio #studio-title {
     flex-shrink: 0;
+    min-width: 150px;
     font-size: 20px;
     -unity-font-style: bold;
     margin-right: 10px;
