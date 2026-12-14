@@ -136,8 +136,12 @@ def main() -> int:
     parser.add_argument("--sample-destination", type=Path)
     parser.add_argument("--docs-destination", type=Path)
     parser.add_argument("--with-integration", action="store_true")
+    parser.add_argument("--drain-import-workers", action="store_true")
     arguments = parser.parse_args()
     stage_package(arguments.source.resolve(), arguments.destination.resolve())
+    if arguments.drain_import_workers:
+        runner = ROOT / ".net-tests/UnityValidation/EditModeRun.cs"
+        copy_script(runner, arguments.destination / "Tests/Editor" / runner.name, arguments.destination)
     if arguments.sample_destination:
         stage_sample(arguments.source.resolve(), arguments.sample_destination.resolve())
     if arguments.docs_destination:

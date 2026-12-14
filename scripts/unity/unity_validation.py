@@ -1656,6 +1656,8 @@ def run(options: argparse.Namespace) -> int:
         )
     build = selected[0] if selected else None
     capture_mode = bool(options.graph_canvas_capture)
+    # UUM-135237 is fixed in 6000.5.8f1. This runner still has the affected patch.
+    in_process = unity_version == "6000.5.2f1"
     log_name = (
         "graph-canvas.log" if capture_mode else f"{build.prefix}.log" if build else "editmode.log"
     )
@@ -1732,6 +1734,8 @@ def run(options: argparse.Namespace) -> int:
         ]
         if options.dxmessaging_version:
             prepare_args.append("--with-integration")
+        if in_process and not capture_mode:
+            prepare_args.append("--drain-import-workers")
         staged = subprocess.run(  # noqa: S603 - fixed interpreter and repository script.
             prepare_args,
             cwd=package_root,
@@ -1798,14 +1802,14 @@ def run(options: argparse.Namespace) -> int:
         # After `activate`, the editor uses the license that is already active on this runner.
         *([] if options.activated else credential_args()),
     ]
-    # UUM-135237: killing an import worker during shutdown can corrupt the editor heap.
-    # Keep refresh in process and retire idle workers on the affected CI pin (fixed in 6000.5.8f1).
-    in_process = unity_version == "6000.5.2f1"
+    # Limit concurrent imports and let unused workers retire between editor updates.
     if in_process:
         unity_args.extend(
             [
                 "-refreshImportMode",
                 "InProcess",
+                "-desiredWorkerCount",
+                "1",
                 "-standbyWorkerCount",
                 "0",
                 "-idleWorkerShutdownDelay",
@@ -1825,9 +1829,13 @@ def run(options: argparse.Namespace) -> int:
         unity_args.extend(build_args)
         editor_timeout = float(min(options.editor_timeout_seconds, build.seconds))
     else:
-        unity_args.extend(
-            ["-runTests", "-testPlatform", "EditMode", "-testResults", str(results_path)]
-        )
+        if in_process:
+            unity_args.extend(
+                ["-executeMethod", "WallstopStudios.DxAudio.Validation.EditModeRun.Run"]
+            )
+        else:
+            unity_args.append("-runTests")
+        unity_args.extend(["-testPlatform", "EditMode", "-testResults", str(results_path)])
         if os.environ.get("DXAUDIO_CONCURRENT_WORKER") == "1":
             paired_label = options.label
             if paired_label not in PAIRED_PROBES:
@@ -1945,6 +1953,11 @@ def run(options: argparse.Namespace) -> int:
     if not results_path.is_file():
         write_redacted_tail(log_path)
         raise ValidationFailure(f"Unity did not write an EditMode result file. Log: {log_path}")
+    if in_process:
+        marker = "DxAudio EditMode test job finished with no import workers."
+        if observation.origin != "process-exit" or log_text.splitlines().count(marker) != 1:
+            raise ValidationFailure(f"Unity did not confirm import worker shutdown on {run_label}.")
+        print(f"Unity confirmed import worker shutdown on {run_label}.", flush=True)
     try:
         _validate_results(
             results_path,

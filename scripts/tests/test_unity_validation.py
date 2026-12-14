@@ -905,8 +905,18 @@ class MainTests(unittest.TestCase):
                 assert "Unity failed with exit code 3221225477" in errors.getvalue()
                 assert editor.call_args.args[1].get("UNITY_VERSION") == version
                 args = editor.call_args.args[0]
+                assert args[args.index("-testPlatform") + 1] == "EditMode"
+                assert "-quit" not in args
+                if version == "6000.5.2f1":
+                    assert "-runTests" not in args
+                    assert args[args.index("-executeMethod") + 1] == (
+                        "WallstopStudios.DxAudio.Validation.EditModeRun.Run"
+                    )
+                else:
+                    assert "-runTests" in args and "-executeMethod" not in args
                 for flag, value in (
                     ("-refreshImportMode", "InProcess"),
+                    ("-desiredWorkerCount", "1"),
                     ("-standbyWorkerCount", "0"),
                     ("-idleWorkerShutdownDelay", "0"),
                 ):

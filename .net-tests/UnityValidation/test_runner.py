@@ -184,9 +184,20 @@ if docs.is_dir():
         data = json.loads(path.read_text(encoding="utf-8"))
         data["includePlatforms"] = []
         path.write_text(json.dumps(data), encoding="utf-8")
-if "-runTests" in args:
-    if "-quit" in args or "-executeMethod" in args:
+drain = "-executeMethod" in args and value("-executeMethod") == "WallstopStudios.DxAudio.Validation.EditModeRun.Run"
+if "-runTests" in args or drain:
+    if "-quit" in args or ("-runTests" in args and "-executeMethod" in args):
         raise SystemExit(2)
+    if drain:
+        run = project / "DxAudio/Tests/Editor/EditModeRun.cs"
+        if not run.is_file() or not run.with_suffix(".cs.meta").is_file() or value("-testPlatform") != "EditMode":
+            raise SystemExit("Missing EditMode drain fixture or wrong platform.")
+        if control != "missing-drain":
+            with log.open("a", encoding="utf-8") as stream:
+                receipt = "DxAudio EditMode test job finished with no import workers.\n"
+                if control == "wrong-drain":
+                    receipt = "Skipped " + receipt
+                stream.write(receipt * (2 if control == "duplicate-drain" else 1))
     failed = 1 if control == "contradictory-result" else 0
     passed = 4 if os.environ.get("DXMESSAGING_VERSION") else 3
     probes = []
@@ -1030,6 +1041,28 @@ class UnityRunnerTests(unittest.TestCase):
                     else:
                         self.assertEqual(0, status, log)
                         self.assertIn("Unity confirmed in-process asset refresh", log)
+
+    def test_affected_editor_requires_one_finished_test_job_with_no_workers(self):
+        for integration in ("", "3.3.0"):
+            for control in ("missing-drain", "duplicate-drain", "wrong-drain"):
+                with self.subTest(integration=integration, control=control):
+                    status, log = self.run_validation("--unity-version", "6000.5.2f1", integration=integration, control=control)
+                    self.assertEqual(1, status, log)
+                    self.assertIn("import worker shutdown", log)
+
+        status, log = self.run_validation("--unity-version", "6000.5.2f1", "-CompletionGraceSeconds", "1", control="completion-hang")
+        self.assertEqual(1, status, log)
+        self.assertIn("import worker shutdown", log)
+
+    def test_affected_editor_keeps_both_filters_until_shutdown(self):
+        status, log, calls, _ = self.run_concurrent("--unity-version", "6000.5.2f1", control="rendezvous")
+        self.assertEqual(0, status, log)
+        self.assertCountEqual(
+            ["!DxAudioAllocationIntegration", "!DxAudioAllocationBase"],
+            [call["category"] for call in calls if call["project"]],
+        )
+        self.assertEqual(2, log.count("Unity confirmed import worker shutdown"), log)
+        self.assert_editors_stopped(calls, log)
 
     def test_lost_analyzer_or_integration_evidence_fails(self):
         status, log = self.run_validation(integration="3.3.0")
