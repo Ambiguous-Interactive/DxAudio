@@ -1644,7 +1644,7 @@ def check_manual_captures(options: argparse.Namespace) -> int:
     return 0
 
 
-def _graph_capture_report(directory: Path) -> dict[str, object]:
+def _graph_capture_report(directory: Path) -> tuple[dict[str, object], dict[str, str]]:
     try:
         parsed: object = json.loads((directory / "report.json").read_text(encoding="utf-8"))
         if not isinstance(parsed, dict):
@@ -1657,8 +1657,11 @@ def _graph_capture_report(directory: Path) -> dict[str, object]:
                 raise ValueError(f"missing {key}")
         if (report.get("nodes"), report.get("edges"), report.get("modules")) != (16, 32, 8):
             raise ValueError("the fixture needs 16 nodes, 32 edges, and eight modules")
-        for name in ("overview.png", "module.png"):
-            _validate_capture_png(directory / name, (report.get("width"), report.get("height")))
+        dimensions = (report.get("width"), report.get("height"))
+        images = {
+            _validate_capture_png(directory / name, dimensions): name
+            for name in ("overview.png", "module.png")
+        }
         for mode in ("stationary", "moving"):
             raw_sample = report.get(mode)
             if not isinstance(raw_sample, dict):
@@ -1681,13 +1684,13 @@ def _graph_capture_report(directory: Path) -> dict[str, object]:
                 raise ValueError(f"inconsistent {mode} repaint statistics")
     except (OSError, OverflowError, ValueError, zlib.error) as error:
         raise ValidationFailure(f"Invalid graph canvas capture at {directory}: {error}") from error
-    return report
+    return report, images
 
 
 # Unity writes physical pixels for the script's fixed fixture at 1x. Controls inside
 # content stay in scroll coordinates in narrow views. The toolbar never scrolls.
 STUDIO_VIEWS = {
-    "cue-authoring.png": (1920, 1080),
+    "cue-authoring.png": MANUAL_DIMENSIONS,
     "studio.png": (1440, 940),
     "studio-alternate.png": (1440, 940),
     "cue-focus.png": (1440, 940),
@@ -1745,13 +1748,16 @@ def _validate_studio_view(name: str, images: dict[str, dict[str, _StudioBounds]]
         "toolbar-Effects": (56, 22),
     }
     takes = {f"take-{number}": (129, 96) for number in range(5)}
+    # Variation and falloff each need 316 px plus margins. At 1x a row
+    # measures at least 347 px high and both stacked panels measure 670 px.
+    side_by_side = width >= 1280
     controls = {
         "studio-title": (150, 20),
         **takes,
-        "settings": (258, 144),
-        "studio-play": (150, 44),
+        "settings": (652, 320) if side_by_side else (326, 620),
+        "studio-play": (250, 44),
         "studio-next": (68, 22),
-        "studio-problems": (150, 72),
+        "studio-problems": (250, 120),
     }
     minimum = {
         **header,
@@ -1813,7 +1819,11 @@ def _validate_studio_view(name: str, images: dict[str, dict[str, _StudioBounds]]
         raise ValueError(f"unexpected scroll position {content} in {viewport}")
     inside(content, controls)
     inside(boxes["studio-problems"], ("studio-problem-count",))
-    if width >= 1280:
+    # This fixture shows one finding with Fix and Silence, using 96 to
+    # 108 px below the count. A visible count alone can hide both actions.
+    if boxes["studio-problems"].bottom - boxes["studio-problem-count"].bottom < 88:
+        raise ValueError("clipped finding or actions below studio-problem-count")
+    if side_by_side:
         inside(viewport, controls)
         if max(boxes[key].top for key in takes) - min(boxes[key].top for key in takes) > 0.5:
             raise ValueError("take cards do not fit in one row")
@@ -1835,7 +1845,7 @@ def _validate_studio_view(name: str, images: dict[str, dict[str, _StudioBounds]]
         inside(viewport, ("studio-title", "take-0"))
 
 
-def _validate_studio(directory: Path) -> None:
+def _validate_studio(directory: Path, graph_images: dict[str, str]) -> None:
     # The candidate capture must demonstrate every layout. A historical
     # baseline may predate Studio and can still supply matched graph timings.
     images: dict[str, dict[str, _StudioBounds]] = {name: {} for name in STUDIO_VIEWS}
@@ -1861,7 +1871,7 @@ def _validate_studio(directory: Path) -> None:
                 _validate_studio_view(image, images)
             except ValueError as error:
                 raise ValueError(f"{image} {error}") from error
-        seen: dict[str, str] = {}
+        seen = graph_images.copy()
         for image, dimensions in STUDIO_VIEWS.items():
             # Each state has a visible change, even between two keyboard focus targets.
             digest = _validate_capture_png(directory / image, dimensions)
@@ -1873,8 +1883,8 @@ def _validate_studio(directory: Path) -> None:
 
 
 def compare_graph_canvas(options: argparse.Namespace) -> int:
-    before = _graph_capture_report(Path(options.before))
-    after = _graph_capture_report(Path(options.after))
+    before, _ = _graph_capture_report(Path(options.before))
+    after, graph_images = _graph_capture_report(Path(options.after))
     for key in ("unity", "graphicsApi", "graphicsDevice", "processor", "skin", "width", "height"):
         if before[key] != after[key]:
             raise ValidationFailure(f"Graph canvas captures differ in {key}.")
@@ -1893,7 +1903,7 @@ def compare_graph_canvas(options: argparse.Namespace) -> int:
         for mode in ("stationary", "moving")
     ):
         raise ValidationFailure("The graph canvas exceeded the 4 ms repaint budget.")
-    _validate_studio(Path(options.after))
+    _validate_studio(Path(options.after), graph_images)
     return 0
 
 
@@ -2209,7 +2219,7 @@ def run(options: argparse.Namespace) -> int:
         return 0
     if capture_mode:
         _check_receipt(log_path, receipt, False, "graph canvas capture")
-        report = _graph_capture_report(artifacts_path / "graph-canvas")
+        report, _ = _graph_capture_report(artifacts_path / "graph-canvas")
         if (
             report["unity"] != unity_version
             or report["revision"] != environment["DXAUDIO_CANVAS_REVISION"]

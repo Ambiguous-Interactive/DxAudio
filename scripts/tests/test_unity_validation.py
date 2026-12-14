@@ -35,12 +35,14 @@ import editor_workers  # noqa: E402 - the repository module is imported after it
 import unity_validation as validation  # noqa: E402 - the repository module is imported after its path is added.
 
 
-def _expect_validation_failure(body: Callable[[], object]) -> None:
+def _expect_validation_failure(body: Callable[[], object], message: str = "") -> None:
     try:
         body()
-    except validation.ValidationFailure:
-        return
-    raise AssertionError("expected ValidationFailure")
+    except validation.ValidationFailure as error:
+        detail = str(error)
+    else:
+        raise AssertionError("expected ValidationFailure")
+    assert message in detail, detail
 
 
 def _nunit(
@@ -241,10 +243,14 @@ class GraphCanvasCaptureTests(unittest.TestCase):
         for index, (image, (width, height)) in enumerate(validation.STUDIO_VIEWS.items()):
             pixels = bytes((0, index)) + bytes(height * (1 + 3 * width) - 2)
             GraphCanvasCaptureTests.write_png(path / image, width, height, pixels)
-            columns = 5 if width >= 1280 else 3
-            top = -100 if image == "problems.png" else 42
-            fields = top + (155 if columns == 5 else 251)
-            bottom = fields + (380 if columns == 5 else 480)
+            wide = width >= 1280
+            columns = 5 if wide else 3
+            top = -590 if image == "problems.png" else 42
+            fields = top + (155 if wide else 251)
+            bottom = fields + (380 if wide else 970)
+            # Settings stack on small screens. The transport and findings
+            # drop below both panels, keeping room for the finding actions.
+            x, y = (910, top + 53) if wide else (241, fields + 655)
             boxes = {
                 "viewport": (224, 42, width - 13, height),
                 "horizontal": (224, 42, 224, 42),
@@ -259,11 +265,11 @@ class GraphCanvasCaptureTests(unittest.TestCase):
                 "toolbar-Refresh": (491, 8, 555, 33),
                 "studio-jump": (561, 8, 669, 33),
                 "studio-title": (242, top + 12, 392, top + 45),
-                "settings": (241, fields, 650, fields + 150),
-                "studio-play": (241, fields + 165, 510, fields + 209),
-                "studio-next": (526, fields + 220, 598, fields + 242),
-                "studio-problem-count": (241, fields + 260, 510, fields + 283),
-                "studio-problems": (240, fields + 250, 620, fields + 378),
+                "settings": (241, fields, 893 if wide else 650, fields + (340 if wide else 640)),
+                "studio-play": (x, y, x + 269, y + 44),
+                "studio-next": (x + 185, y + 55, x + 257, y + 77),
+                "studio-problem-count": (x, y + 95, x + 269, y + 118),
+                "studio-problems": (x, y + 85, x + 269, y + 213),
             }
             for index in range(5):
                 left = 241 + 129 * (index % columns)
@@ -282,8 +288,9 @@ class GraphCanvasCaptureTests(unittest.TestCase):
             before = Path(directory) / "baseline"
             after = Path(directory) / "candidate"
             args = argparse.Namespace(before=before, after=after)
-            self.write_capture(before, "a" * 40, 5.0)
-            self.write_capture(after, "b" * 40, 3.0)
+            size = validation.STUDIO_VIEWS["cue-authoring.png"]
+            self.write_capture(before, "a" * 40, 5.0, size=size)
+            self.write_capture(after, "b" * 40, 3.0, size=size)
             original = self.write_studio(after)
             assert validation.compare_graph_canvas(args) == 0
             bounds = after / "studio-bounds.csv"
@@ -328,8 +335,8 @@ class GraphCanvasCaptureTests(unittest.TestCase):
                     "studio-title moved",
                 ),
                 (
-                    "problems.png,studio-title,242,-88,392,-55",
-                    "problems.png,studio-title,242,-85,392,-52",
+                    "problems.png,studio-title,242,-578,392,-545",
+                    "problems.png,studio-title,242,-575,392,-542",
                     "studio-title moved",
                 ),
                 (
@@ -338,16 +345,36 @@ class GraphCanvasCaptureTests(unittest.TestCase):
                     "studio-jump moved",
                 ),
                 (
-                    "problems.png,content,224,-100,747,631",
-                    "problems.png,content,224,-100,747,619",
+                    "problems.png,content,224,-590,747,631",
+                    "problems.png,content,224,-590,747,619",
                     "jump scroll",
                 ),
                 (
-                    "problems.png,studio-problems,240,401,620,529",
-                    "problems.png,studio-problems,240,401,760,529",
+                    "problems.png,studio-problems,241,401,510,529",
+                    "problems.png,studio-problems,241,401,760,529",
                     "studio-problems",
                 ),
-                (",studio-play,241,458,510,502", ",studio-play,241,458,510,461", "studio-play"),
+                (
+                    "minimum.png,settings,241,293,650,933",
+                    "minimum.png,settings,241,293,650,655",
+                    "clipped settings",
+                ),
+                (
+                    "laptop.png,settings,241,197,893",
+                    "laptop.png,settings,241,197,567",
+                    "clipped settings",
+                ),
+                (
+                    ",studio-problems,241,401,510,529",
+                    ",studio-problems,241,401,510,473",
+                    "clipped studio-problems",
+                ),
+                (
+                    ",studio-problem-count,241,411,510,434",
+                    ",studio-problem-count,241,466,510,489",
+                    "actions",
+                ),
+                (",studio-play,241,948,510,992", ",studio-play,241,948,510,951", "studio-play"),
                 ("toolbar-Ducks,370,10,426", "toolbar-Ducks,370,10,371", "toolbar-Ducks"),
                 (
                     "minimum.png,toolbar-Music,316,10,370",
@@ -355,8 +382,8 @@ class GraphCanvasCaptureTests(unittest.TestCase):
                     "compressed",
                 ),
                 (
-                    "studio-alternate.png,studio-next,526",
-                    "studio-alternate.png,studio-next,600",
+                    "studio-alternate.png,studio-next,1095",
+                    "studio-alternate.png,studio-next,1130",
                     "studio-next",
                 ),
             ):
@@ -366,6 +393,10 @@ class GraphCanvasCaptureTests(unittest.TestCase):
             bounds.write_text(original, encoding="utf-8")
             shutil.copyfile(after / "studio.png", after / "cue-focus.png")
             reject("cue-focus.png repeats studio.png")
+            self.write_studio(after)
+            for name in ("overview.png", "module.png"):
+                shutil.copyfile(after / name, after / "cue-authoring.png")
+                reject(f"cue-authoring.png repeats {name}")
             self.write_studio(after)
             (after / "minimum.png").unlink()
             reject("minimum.png")
@@ -387,14 +418,22 @@ class GraphCanvasCaptureTests(unittest.TestCase):
             with contextlib.redirect_stdout(io.StringIO()):
                 assert validation.compare_graph_canvas(args) == 0
                 candidate(4.01)
-                _expect_validation_failure(lambda: validation.compare_graph_canvas(args))
+                _expect_validation_failure(
+                    lambda: validation.compare_graph_canvas(args), "4 ms repaint"
+                )
                 candidate(3.0, graphics="Null")
-                _expect_validation_failure(lambda: validation.compare_graph_canvas(args))
+                _expect_validation_failure(
+                    lambda: validation.compare_graph_canvas(args), "without graphics"
+                )
                 candidate(3.0, graphics="Metal")
-                _expect_validation_failure(lambda: validation.compare_graph_canvas(args))
+                _expect_validation_failure(
+                    lambda: validation.compare_graph_canvas(args), "differ in graphicsApi"
+                )
                 candidate(3.0)
                 (after / "module.png").unlink()
-                _expect_validation_failure(lambda: validation.compare_graph_canvas(args))
+                _expect_validation_failure(
+                    lambda: validation.compare_graph_canvas(args), "module.png"
+                )
 
     def test_rejects_a_png_with_only_a_header(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
@@ -402,12 +441,14 @@ class GraphCanvasCaptureTests(unittest.TestCase):
             after = Path(directory) / "candidate"
             self.write_capture(before, "a" * 40, 4.0)
             self.write_capture(after, "b" * 40, 3.0)
+            self.write_studio(after)
             image = after / "module.png"
             image.write_bytes(image.read_bytes()[:24])
             _expect_validation_failure(
                 lambda: validation.compare_graph_canvas(
                     argparse.Namespace(before=before, after=after)
-                )
+                ),
+                "module.png is missing a complete PNG header",
             )
 
     def test_omits_the_nographics_flag_for_capture(self) -> None:
@@ -471,7 +512,12 @@ class GraphCanvasCaptureTests(unittest.TestCase):
 
     @staticmethod
     def write_capture(
-        path: Path, revision: str, maximum: float, graphics: str = "Direct3D11"
+        path: Path,
+        revision: str,
+        maximum: float,
+        graphics: str = "Direct3D11",
+        *,
+        size: tuple[int, int] = (2, 2),
     ) -> None:
         path.mkdir(exist_ok=True)
         sample = {"frames": 300, "medianMs": 1.0, "p95Ms": 2.0, "maximumMs": maximum}
@@ -482,8 +528,8 @@ class GraphCanvasCaptureTests(unittest.TestCase):
             "graphicsDevice": "Fixture GPU",
             "processor": "Fixture CPU",
             "skin": "dark",
-            "width": 2,
-            "height": 2,
+            "width": size[0],
+            "height": size[1],
             "nodes": 16,
             "edges": 32,
             "modules": 8,
@@ -492,10 +538,9 @@ class GraphCanvasCaptureTests(unittest.TestCase):
         }
         (path / "report.json").write_text(json.dumps(report), encoding="utf-8")
 
-        scanlines = b"\0\xff\0\0\0\xff\0" + b"\0\0\0\xff\xff\xff\xff"
-        for name in ("overview.png", "module.png", "cue-authoring.png"):
-            pixels = bytes(len(scanlines)) if name == "cue-authoring.png" else scanlines
-            GraphCanvasCaptureTests.write_png(path / name, 2, 2, pixels)
+        for shade, name in enumerate(("overview.png", "module.png", "cue-authoring.png"), 1):
+            pixels = (b"\0" + bytes([shade]) * (3 * size[0])) * size[1]
+            GraphCanvasCaptureTests.write_png(path / name, *size, pixels)
 
     @staticmethod
     def write_png(path: Path, width: int, height: int, pixels: bytes) -> None:
