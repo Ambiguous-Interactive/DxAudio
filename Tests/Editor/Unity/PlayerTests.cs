@@ -987,7 +987,10 @@ namespace WallstopStudios.DxAudio.Tests.Editor
         {
             internal System.Action release;
 
-            public override string Describe() => "Release a recording during setup";
+            public override string Describe()
+            {
+                return "Release a recording during setup";
+            }
 
             public override DspEffect CreateEffect()
             {
