@@ -5,11 +5,44 @@ namespace WallstopStudios.DxAudio.Tests
     using AllocationCounter = WallstopStudios.DxAudio.Tests.Editor.AllocationCounter;
 
     /// <summary>
-    /// Verifies that the single-pass level and attack measurements allocate nothing on the managed heap
-    /// for mono and stereo buffers.
+    /// Checks allocation budgets for level, attack and integrated loudness measurements.
     /// </summary>
     public sealed class AudioMeasureAllocationTests
     {
+        [Test]
+        public void SixHoursOfIntegratedLoudnessStayBelowSixtyFourKiBPerUpdate()
+        {
+            const int Hops = 6 * 60 * 60 * 10;
+            const double Step = 1d / 524_288;
+            const double Expected = (Hops + (Hops - 1) * 0.5d) * Step;
+            LoudnessGate gate = null;
+            double? mean = null;
+            int next = 0;
+            Action create = () => gate = new LoudnessGate(1e-7d);
+            Action append = () =>
+            {
+                // Every 100 ms hop has a distinct, exactly representable energy above both gates.
+                gate.Add((Hops + next++) * Step);
+                mean = gate.Mean();
+            };
+
+            create();
+            append();
+            next = 0;
+            long largest = AllocationCounter.Count(create, 1);
+            for (int hop = 0; hop < Hops; ++hop)
+            {
+                largest = Math.Max(largest, AllocationCounter.Count(append, 1));
+            }
+
+            Assert.That(mean, Is.EqualTo(Expected));
+            Assert.That(largest, Is.LessThan(64L * 1_024));
+            gate.Clear();
+            next = 0;
+            AllocationCounter.AssertNoAllocations(append, Hops, "Reuse six hours of integrated loudness");
+            Assert.That(mean, Is.EqualTo(Expected));
+        }
+
         [Test]
         public void MeasureLevelAndAttackAllocateNothingOnMonoStereoAndWideBuffers()
         {

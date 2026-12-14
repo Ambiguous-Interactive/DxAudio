@@ -139,7 +139,16 @@ The list stays live when you pause the timeline.
 To meter the live master, select the Audio Mix Bus on the active Audio Listener. The L/R bars show sample peaks in dBFS.
 **True peak** shows the highest estimated peak across all listener channels in dBTP, including peaks between samples.
 Each meter holds its peak for one second and stays live when you pause the timeline.
-**Audio gap** appears if the editor falls behind and misses audio for the true-peak estimate.
+**Audio gap** appears when the editor misses part of the listener audio.
+
+The loudness meters use loudness units relative to full scale (LUFS). **Short-term** covers the last three seconds.
+**Integrated** measures the whole uninterrupted capture, even when you pause the timeline. It checks a 400 ms
+block every 100 ms and counts only blocks above both loudness gates. A gap, a change in sample rate or channel
+count, or choosing a different listener bus starts a new measurement.
+
+The timeline can discard old samples while the integrated reading still includes them. The editor stores each
+distinct block energy above the absolute gate once and counts repeats. It adds storage in small batches and
+reuses it after a reset. The audio callback writes into a fixed buffer.
 
 Add an **Audio Diagnostics** component (**Add Component > Wallstop Studios > DxAudio > Audio Diagnostics**) and assign the players. Tick
 **Enabled** in Play mode, or set `diagnostics.Enabled = true`. The overlay lists every busy voice with its priority and
