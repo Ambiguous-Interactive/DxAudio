@@ -226,8 +226,7 @@ namespace WallstopStudios.DxAudio.Editor
             float second = end.x - Lead(incoming);
             float left = Mathf.Min(first, second);
             float right = Mathf.Max(first, second);
-            // Reserve a full selected stroke per lane. Even two one-pixel wires
-            // of the same color need a blank row between them at every pan.
+            // Reserve a blank pixel between one-pixel wires even at a fractional pan.
             float minimum = SelectedWidth + Tolerance;
             float spacing = Mathf.Max(6f * _zoom, minimum);
             float margin = Mathf.Max(8f * _zoom, minimum);
