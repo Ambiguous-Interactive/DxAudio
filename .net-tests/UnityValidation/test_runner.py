@@ -776,7 +776,10 @@ class UnityRunnerTests(unittest.TestCase):
             if len(projects) == len(workers) and all(
                 worker.exit_code is not None for worker in workers if options.webgl_build and worker.label != "webgl"
             ):
-                clock.monotonic.return_value = options.timeout_seconds
+                # Require a poll just before the deadline and termination exactly at it.
+                now = clock.monotonic.return_value
+                self.assertLess(now, deadline, "The controller waited past its deadline.")
+                clock.monotonic.return_value = deadline - 0.001 if now == started else deadline
             else:
                 time.sleep(0.05)
 
@@ -788,15 +791,17 @@ class UnityRunnerTests(unittest.TestCase):
             options = unity_validation.build_parser().parse_args(
                 ["concurrent", "--dxmessaging-version", "3.3.0", *args]
             )
+            deadline = started + options.timeout_seconds
             unity_validation.activate(options)
             with (
                 mock.patch.object(unity_validation, "activate"),
                 mock.patch.object(unity_validation, "_start", side_effect=start),
                 mock.patch.object(unity_validation, "time", wraps=time) as clock,
             ):
-                clock.monotonic.return_value = 0.0
+                clock.monotonic.return_value = started
                 clock.sleep.side_effect = tick
                 status = unity_validation.concurrent(options)
+                self.assertEqual(deadline, clock.monotonic.return_value, log.getvalue())
         return status, log.getvalue(), self.editor_calls(), time.monotonic() - started
 
     def assert_editors_stopped(self, calls, log, timeout=10):
