@@ -61,8 +61,7 @@ namespace WallstopStudios.DxAudio.Validation
 
             int category = Array.IndexOf(args, "-testCategory");
             Filter filter = new() { testMode = TestMode.EditMode, categoryNames = category < 0 ? null : new[] { args[category + 1] } };
-            // Apply the idle policy in this disposable project. A zero target alone can leave
-            // two standby workers in the pool, even after ForceToDesiredWorkerCount.
+            // A zero target alone left two idle workers. Apply the standby policy in this disposable project.
             EditorUserSettings.standbyImportWorkerCount = 0;
             EditorUserSettings.idleImportWorkerShutdownDelayMilliseconds = 100;
             AssetDatabase.RefreshSettings();
