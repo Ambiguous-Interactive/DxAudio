@@ -631,19 +631,21 @@ namespace WallstopStudios.DxAudio
 
         private bool TryStart(SfxCue cue, bool looping, Vector3? position, out SfxLoopHandle handle)
         {
-            handle = new();
             if (_resolving)
             {
+                handle = new();
                 return Drop(cue, SfxDropReason.NoVoice);
             }
 
             if (cue == null || !cue.IsPlayable)
             {
+                handle = new();
                 return Drop(cue, SfxDropReason.NotPlayable);
             }
 
             if (cue.IsLooping != looping)
             {
+                handle = new();
                 return Drop(cue, SfxDropReason.WrongPlayMethod);
             }
 
@@ -652,6 +654,7 @@ namespace WallstopStudios.DxAudio
                 BuildVoices();
                 if (_voices.Length == 0)
                 {
+                    handle = new();
                     return Drop(cue, SfxDropReason.NoVoice);
                 }
             }
@@ -663,17 +666,20 @@ namespace WallstopStudios.DxAudio
             double now = Time.unscaledTimeAsDouble;
             if (!looping && !_throttle.IsReady(cue, now, cue.MinimumIntervalSeconds))
             {
+                handle = new();
                 return Drop(cue, SfxDropReason.Throttled);
             }
 
             if (looping && AtLoopLimit())
             {
+                handle = new();
                 return Drop(cue, SfxDropReason.LoopLimit);
             }
 
             ReadStates();
             if (!SfxVoiceArbiter.TryChoose(_states, cue.Priority, _roundRobin, out int index, out bool interrupts))
             {
+                handle = new();
                 return Drop(cue, SfxDropReason.NoVoice);
             }
 
@@ -681,6 +687,7 @@ namespace WallstopStudios.DxAudio
             {
                 if (!TryPosition(position.Value, cue.IsHeardCentred, out Vector3 location))
                 {
+                    handle = new();
                     return Drop(cue, SfxDropReason.NotPlayable);
                 }
 
@@ -703,11 +710,13 @@ namespace WallstopStudios.DxAudio
 
             if (pool != _voices || pool[index] == null)
             {
+                handle = new();
                 return Drop(cue, SfxDropReason.NoVoice);
             }
 
             if (!resolved)
             {
+                handle = new();
                 return Drop(cue, SfxDropReason.NotPlayable);
             }
 
