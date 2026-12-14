@@ -33,9 +33,11 @@ make no sound. Subscribe to `CueDropped` to read the reason for a refusal.
 | `NotPlayable`     | Missing key, no playable take or invalid 3D coordinates              | Check the key, clip or recipe, and world position.         |
 | `WrongPlayMethod` | A looping cue sent to `Play`, or a one-shot sent to `TryPlayLooping` | Use `TryPlayLooping` for a cue with **Loop** set.          |
 
-Keep playback and library changes outside `NextDouble` and custom effect setup. A nested start on
-the same player returns `NoVoice`. Replacing the library during setup cancels the original start
-and resets take history before the player builds the new voices.
+A start inside a random factory, `NextDouble` or effect setup returns `NoVoice` on that player.
+Replacing the library during a draw cancels the original start and resets take history. If a
+factory switches banks while the player is building voices, the player builds the replacement
+once. If that bank changes again, the next play builds the latest bank. A factory exception
+reaches the caller. Fix the cause and play again to rebuild a failed pool.
 
 ## A loop stays in one place or goes silent
 

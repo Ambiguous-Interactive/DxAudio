@@ -59,6 +59,10 @@ unity-helpers generator, implement `ISfxRandom.NextDouble()` by forwarding to th
 Low-pass uses its own internal stream. The player prepares shuffle storage for cues in the library. Call `Warm(cue)` before
 playing a cue held by reference to move its shuffle and DSP setup out of the first play.
 
+Set the factory outside playback when possible. If a callback changes it, the current draw finishes on
+the original streams. The next play prepares the new streams. If that factory replaces itself again,
+the play returns `false` with `NoVoice`. Existing voices keep playing.
+
 ## Loops
 
 Set **Loop** on the cue. Use `TryPlayLooping` to start it and keep the returned handle until you call

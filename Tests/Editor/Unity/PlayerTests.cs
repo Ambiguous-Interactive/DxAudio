@@ -274,6 +274,170 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             }
         }
 
+        [TestCase(0, false)]
+        [TestCase(1, false)]
+        [TestCase(4, false)]
+        [TestCase(0, true)]
+        [TestCase(1, true)]
+        [TestCase(4, true)]
+        public void AFactoryCanReplaceTheBankEvenWhileVoicesAreBeingBuilt(int count, bool changeFactory)
+        {
+            using MadeObjects made = new();
+            const int Seed = 257;
+            SfxCue cue = made.Track(SfxCue.Create(new[] { new SfxVariant(Clip(made)) }, loop: true, pitchJitter: 0.1f));
+            SfxLibrary first = SfxLibrary.Create(new[] { cue }, voiceCount: 2, loopingVoiceLimit: 2, drawSeed: 128);
+            SfxLibrary next = count == 0 ? null : made.Track(SfxLibrary.Create(new[] { cue }, voiceCount: count, loopingVoiceLimit: count, drawSeed: Seed));
+            SfxPlayer player = SfxPlayer(made, first);
+            Assert.That(player.TryPlayLooping(cue, out SfxLoopHandle previous), Is.True);
+            bool replace = changeFactory;
+            player.RandomFactory = seed =>
+            {
+                if (replace)
+                {
+                    replace = false;
+                    player.Library = next;
+                }
+
+                return new DrawOnce { value = seed == Seed ? 0.95 : 0.05 };
+            };
+            if (!changeFactory)
+            {
+                replace = true;
+                player.Library = first;
+            }
+
+            Assert.That(player.Library == next, Is.True);
+            Assert.That(player.VoiceCount, Is.EqualTo(count));
+            Assert.That(player.GetComponentsInChildren<AudioSource>().Length, Is.EqualTo(count));
+            Assert.That(player.StopLoop(previous), Is.False);
+            try
+            {
+                for (int index = 0; index < count; ++index)
+                {
+                    Assert.That(player.TryPlayLooping(cue, out SfxLoopHandle loop), Is.True);
+                    Assert.That(player.GetMonitorSource(loop.voice).pitch, Is.GreaterThan(1f), "The replacement must use its own seeded streams.");
+                }
+            }
+            finally
+            {
+                player.StopAll();
+            }
+        }
+
+        [TestCase(false)]
+        [TestCase(true)]
+        public void ANewFactoryAppliesBeforeTheNextDrawAndLeavesOtherVoicesPlaying(bool duringSeed)
+        {
+            using MadeObjects made = new();
+            const int Seed = 53;
+            SfxCue cue = made.Track(SfxCue.Create(new[] { new SfxVariant(Clip(made)) }, loop: true, pitchJitter: 0.1f));
+            SfxPlayer player = SfxPlayer(made, SfxLibrary.Create(new[] { cue }, voiceCount: 3, loopingVoiceLimit: 3, drawSeed: Seed));
+            Assert.That(player.TryPlayLooping(cue, out SfxLoopHandle other), Is.True);
+            int replacements = 0;
+            System.Func<int, ISfxRandom> next = _ =>
+            {
+                ++replacements;
+                return new DrawOnce { value = 0.95 };
+            };
+            DrawOnce original = new() { value = 0.05 };
+            player.RandomFactory = seed =>
+            {
+                if (seed != Seed)
+                {
+                    return new DrawOnce();
+                }
+                if (duringSeed)
+                {
+                    player.RandomFactory = next;
+                }
+                else
+                {
+                    original.onDraw = () => player.RandomFactory = next;
+                }
+
+                return original;
+            };
+
+            if (!duringSeed)
+            {
+                Assert.That(player.TryPlayLooping(cue, out SfxLoopHandle first), Is.True);
+                Assert.That(player.GetMonitorSource(first.voice).pitch, Is.LessThan(1f));
+                Assert.That(original.count, Is.EqualTo(2));
+            }
+
+            Assert.That(player.RandomFactory, Is.SameAs(next));
+            Assert.That(replacements, Is.Zero, "Prepare the replacements outside the original callback.");
+            Assert.That(player.TryPlayLooping(cue, out SfxLoopHandle second), Is.True);
+            Assert.That(player.GetMonitorSource(second.voice).pitch, Is.GreaterThan(1f));
+            Assert.That(replacements, Is.EqualTo(2));
+            Assert.That(player.IsLoopHeld(other), Is.True);
+            player.StopAll();
+        }
+
+        [Test]
+        public void RepeatedFactoryChangesCancelOnePlayWithoutRecursiveSetup()
+        {
+            using MadeObjects made = new();
+            const int Seed = 17;
+            SfxCue cue = Cue(made, loop: true);
+            SfxPlayer player = SfxPlayer(made, SfxLibrary.Create(new[] { cue }, voiceCount: 1, drawSeed: Seed));
+            int changes = 0;
+            bool replacing = true;
+            ISfxRandom First(int seed)
+            {
+                if (replacing && seed == Seed)
+                {
+                    Assert.That(++changes, Is.EqualTo(1));
+                    player.RandomFactory = Second;
+                }
+                return new DrawOnce();
+            }
+            ISfxRandom Second(int seed)
+            {
+                if (replacing && seed == Seed)
+                {
+                    Assert.That(++changes, Is.EqualTo(2));
+                    player.RandomFactory = First;
+                }
+                return new DrawOnce();
+            }
+
+            player.RandomFactory = First;
+            Assert.That(changes, Is.EqualTo(1));
+            Assert.That(player.TryPlayLooping(cue, out SfxLoopHandle stale), Is.False);
+            AssertRejected(player, stale);
+            Assert.That(changes, Is.EqualTo(2));
+            Assert.That(player.DropCounts.noVoice, Is.EqualTo(1));
+            replacing = false;
+            Assert.That(player.TryPlayLooping(cue, out SfxLoopHandle loop), Is.True);
+            Assert.That(player.StopLoop(loop), Is.True);
+        }
+
+        [Test]
+        public void AFailedVoiceBuildCanRecoverOnTheNextPlay()
+        {
+            using MadeObjects made = new();
+            SfxCue cue = Cue(made, loop: true);
+            SfxLibrary first = SfxLibrary.Create(new[] { cue }, voiceCount: 1, loopingVoiceLimit: 1);
+            SfxPlayer player = SfxPlayer(made, first);
+            bool fail = false;
+            player.RandomFactory = seed =>
+            {
+                if (fail)
+                {
+                    fail = false;
+                    throw new System.InvalidOperationException("Factory unavailable");
+                }
+                return new DrawOnce();
+            };
+
+            fail = true;
+            Assert.Throws<System.InvalidOperationException>(() => player.Library = first);
+            Assert.That(player.VoiceCount, Is.Zero);
+            Assert.That(player.TryPlayLooping(cue, out SfxLoopHandle loop), Is.True);
+            Assert.That(player.StopLoop(loop), Is.True);
+        }
+
         [TestCase(false)]
         [TestCase(true)]
         public void ACustomDrawCannotClaimOrReplaceTheChosenVoice(bool rebuild)
@@ -1004,6 +1168,7 @@ namespace WallstopStudios.DxAudio.Tests.Editor
         {
             internal System.Action onDraw;
             internal int count;
+            internal double value = 0.5;
 
             public double NextDouble()
             {
@@ -1011,7 +1176,7 @@ namespace WallstopStudios.DxAudio.Tests.Editor
                 System.Action draw = onDraw;
                 onDraw = null;
                 draw?.Invoke();
-                return 0.5;
+                return value;
             }
         }
     }
