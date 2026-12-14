@@ -1469,7 +1469,7 @@ def _run_allocation_player(build_path: Path, artifacts_path: Path) -> None:
         )
 
 
-def _validate_capture_png(path: Path, dimensions: tuple[object, object]) -> str:
+def _validate_capture_png(path: Path, dimensions: tuple[object, object]) -> bytes:
     data = path.read_bytes()
     if len(data) < 33 or data[:8] != b"\x89PNG\r\n\x1a\n" or data[8:16] != b"\x00\x00\x00\x0dIHDR":
         raise ValueError(f"{path.name} is missing a complete PNG header")
@@ -1512,7 +1512,7 @@ def _validate_capture_png(path: Path, dimensions: tuple[object, object]) -> str:
         or any(value > 4 for value in scanlines[::stride])
     ):
         raise ValueError(f"{path.name} has invalid PNG image data")
-    return hashlib.sha256(data).hexdigest()
+    return data
 
 
 # Hash checkout contents. Modification times change on checkout and commit dates on a squash.
@@ -1644,7 +1644,7 @@ def check_manual_captures(options: argparse.Namespace) -> int:
     return 0
 
 
-def _graph_capture_report(directory: Path) -> tuple[dict[str, object], dict[str, str]]:
+def _graph_capture_report(directory: Path) -> dict[str, object]:
     try:
         parsed: object = json.loads((directory / "report.json").read_text(encoding="utf-8"))
         if not isinstance(parsed, dict):
@@ -1657,11 +1657,8 @@ def _graph_capture_report(directory: Path) -> tuple[dict[str, object], dict[str,
                 raise ValueError(f"missing {key}")
         if (report.get("nodes"), report.get("edges"), report.get("modules")) != (16, 32, 8):
             raise ValueError("the fixture needs 16 nodes, 32 edges, and eight modules")
-        dimensions = (report.get("width"), report.get("height"))
-        images = {
-            _validate_capture_png(directory / name, dimensions): name
-            for name in ("overview.png", "module.png")
-        }
+        for name in ("overview.png", "module.png"):
+            _validate_capture_png(directory / name, (report.get("width"), report.get("height")))
         for mode in ("stationary", "moving"):
             raw_sample = report.get(mode)
             if not isinstance(raw_sample, dict):
@@ -1684,7 +1681,7 @@ def _graph_capture_report(directory: Path) -> tuple[dict[str, object], dict[str,
                 raise ValueError(f"inconsistent {mode} repaint statistics")
     except (OSError, OverflowError, ValueError, zlib.error) as error:
         raise ValidationFailure(f"Invalid graph canvas capture at {directory}: {error}") from error
-    return report, images
+    return report
 
 
 # Unity writes physical pixels for the script's fixed fixture at 1x. Controls inside
@@ -1845,7 +1842,7 @@ def _validate_studio_view(name: str, images: dict[str, dict[str, _StudioBounds]]
         inside(viewport, ("studio-title", "take-0"))
 
 
-def _validate_studio(directory: Path, graph_images: dict[str, str]) -> None:
+def _validate_studio(directory: Path) -> None:
     # The candidate capture must demonstrate every layout. A historical
     # baseline may predate Studio and can still supply matched graph timings.
     images: dict[str, dict[str, _StudioBounds]] = {name: {} for name in STUDIO_VIEWS}
@@ -1871,20 +1868,30 @@ def _validate_studio(directory: Path, graph_images: dict[str, str]) -> None:
                 _validate_studio_view(image, images)
             except ValueError as error:
                 raise ValueError(f"{image} {error}") from error
-        seen = graph_images.copy()
+        seen: dict[str, str] = {}
+        sizes: set[int] = set()
         for image, dimensions in STUDIO_VIEWS.items():
             # Each state has a visible change, even between two keyboard focus targets.
-            digest = _validate_capture_png(directory / image, dimensions)
+            data = _validate_capture_png(directory / image, dimensions)
+            sizes.add(len(data))
+            digest = hashlib.sha256(data).hexdigest()
             if digest in seen:
                 raise ValueError(f"{image} repeats {seen[digest]}")
             seen[digest] = image
+        # The render target starts with graph views. Those may repeat each
+        # other but must never replace a Studio frame. Only read possible matches.
+        for path in directory.glob("*.png"):
+            if path.name not in STUDIO_VIEWS and path.stat().st_size in sizes:
+                repeated = seen.get(_sha256(path))
+                if repeated is not None:
+                    raise ValueError(f"{repeated} repeats {path.name}")
     except (ValueError, OSError, csv.Error, zlib.error) as error:
         raise ValidationFailure(f"Invalid Studio capture at {directory}: {error}") from error
 
 
 def compare_graph_canvas(options: argparse.Namespace) -> int:
-    before, _ = _graph_capture_report(Path(options.before))
-    after, graph_images = _graph_capture_report(Path(options.after))
+    before = _graph_capture_report(Path(options.before))
+    after = _graph_capture_report(Path(options.after))
     for key in ("unity", "graphicsApi", "graphicsDevice", "processor", "skin", "width", "height"):
         if before[key] != after[key]:
             raise ValidationFailure(f"Graph canvas captures differ in {key}.")
@@ -1903,7 +1910,7 @@ def compare_graph_canvas(options: argparse.Namespace) -> int:
         for mode in ("stationary", "moving")
     ):
         raise ValidationFailure("The graph canvas exceeded the 4 ms repaint budget.")
-    _validate_studio(Path(options.after), graph_images)
+    _validate_studio(Path(options.after))
     return 0
 
 
@@ -2219,7 +2226,7 @@ def run(options: argparse.Namespace) -> int:
         return 0
     if capture_mode:
         _check_receipt(log_path, receipt, False, "graph canvas capture")
-        report, _ = _graph_capture_report(artifacts_path / "graph-canvas")
+        report = _graph_capture_report(artifacts_path / "graph-canvas")
         if (
             report["unity"] != unity_version
             or report["revision"] != environment["DXAUDIO_CANVAS_REVISION"]

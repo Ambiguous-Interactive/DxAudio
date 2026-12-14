@@ -291,8 +291,12 @@ class GraphCanvasCaptureTests(unittest.TestCase):
             size = validation.STUDIO_VIEWS["cue-authoring.png"]
             self.write_capture(before, "a" * 40, 5.0, size=size)
             self.write_capture(after, "b" * 40, 3.0, size=size)
+            # The last graph frame can persist when switching to Studio.
+            (after / "cue-authoring.png").rename(after / "shared-port.png")
+            shutil.copyfile(after / "shared-port.png", after / "saved-layout.png")
             original = self.write_studio(after)
             assert validation.compare_graph_canvas(args) == 0
+            (after / "saved-layout.png").unlink()
             bounds = after / "studio-bounds.csv"
 
             def reject(message: str) -> None:
@@ -394,7 +398,7 @@ class GraphCanvasCaptureTests(unittest.TestCase):
             shutil.copyfile(after / "studio.png", after / "cue-focus.png")
             reject("cue-focus.png repeats studio.png")
             self.write_studio(after)
-            for name in ("overview.png", "module.png"):
+            for name in ("overview.png", "module.png", "shared-port.png"):
                 shutil.copyfile(after / name, after / "cue-authoring.png")
                 reject(f"cue-authoring.png repeats {name}")
             self.write_studio(after)
