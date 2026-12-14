@@ -861,8 +861,10 @@ class WatchdogTests(unittest.TestCase):
 class MainTests(unittest.TestCase):
     def test_worker_born_during_snapshot_needs_immediate_access_and_confirmation(self) -> None:
         row = editor_workers.ProcessEntry(parent=1, pid=2, image="Unity.exe")
+        other = editor_workers.ProcessEntry(parent=3, pid=4, image="Unity.exe")
         for access, again, born, accepted in (
             (True, True, 101, True),
+            (True, True, 102, True),
             (True, False, 101, False),
             (True, True, 103, False),
             (False, True, 101, False),
@@ -874,12 +876,13 @@ class MainTests(unittest.TestCase):
             kernel.Process32NextW.return_value = False
             workers = editor_workers.EditorWorkers(kernel, 1)
             with (
-                patch.object(editor_workers, "ProcessEntry", return_value=row),
-                patch.object(workers, "_clock", side_effect=[100, 102, 200, 202]),
+                patch.object(
+                    editor_workers, "ProcessEntry", side_effect=[row, row if again else other, row]
+                ),
+                patch.object(workers, "_clock", side_effect=[100, 102, 200, 202, 210, 212]),
                 patch.object(workers, "_lifetime", side_effect=[(1, 300), (born, 250)]),
             ):
-                workers.sample()
-                if again:
+                for _ in range(3):
                     workers.sample()
                 try:
                     codes = workers.results()
