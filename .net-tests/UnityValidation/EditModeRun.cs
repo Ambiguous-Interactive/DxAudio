@@ -16,6 +16,7 @@ namespace WallstopStudios.DxAudio.Validation
         private const BindingFlags StaticMethods = BindingFlags.Static | BindingFlags.Public | BindingFlags.NonPublic;
         private const double QuietSeconds = 0.5;
         private const double TimeoutSeconds = 30;
+        private const string Preparing = "DxAudio.EditMode.Preparing";
         private const string Results = "DxAudio.EditMode.Results";
         private const string Outcome = "DxAudio.EditMode.Outcome";
         private const string Finished = "DxAudio.EditMode.Finished";
@@ -50,11 +51,41 @@ namespace WallstopStudios.DxAudio.Validation
                 throw new InvalidOperationException("EditMode needs a batch result path and the test and import worker status APIs.");
             }
 
-            int category = Array.IndexOf(args, "-testCategory");
-            Filter filter = new() { testMode = TestMode.EditMode, categoryNames = category < 0 ? null : new[] { args[category + 1] } };
             Debug.Log($"EditMode started with {WorkerCounts()}.");
             SessionState.SetString(Results, args[results + 1]);
+            SessionState.SetFloat(Preparing, (float)EditorApplication.timeSinceStartup);
             AttachToRun();
+        }
+
+        // The first worker can still be resetting when -executeMethod runs, even for the entire shorter suite.
+        private static void StartWhenReady()
+        {
+            try
+            {
+                if (Busy(out int idle) != null)
+                {
+                    return;
+                }
+
+                double elapsed = Math.Max(0d, EditorApplication.timeSinceStartup - SessionState.GetFloat(Preparing, -1f));
+                EditorApplication.update -= StartWhenReady;
+                SessionState.EraseFloat(Preparing);
+                AttachToRun();
+                Debug.Log($"EditMode ready after {elapsed:F3} seconds. Standby: {idle}.");
+                ExecuteTests();
+            }
+            catch (Exception error)
+            {
+                Debug.LogError($"EditMode startup failed: {error}");
+                EditorApplication.Exit(3);
+            }
+        }
+
+        private static void ExecuteTests()
+        {
+            string[] args = Environment.GetCommandLineArgs();
+            int category = Array.IndexOf(args, "-testCategory");
+            Filter filter = new() { testMode = TestMode.EditMode, categoryNames = category < 0 ? null : new[] { args[category + 1] } };
             TestRunnerApi api = ScriptableObject.CreateInstance<TestRunnerApi>();
             try
             {
@@ -78,7 +109,7 @@ namespace WallstopStudios.DxAudio.Validation
             return (int)count.GetValue(workers);
         }
 
-        // Unity restores the test job across Play Mode reloads. Reattach only the listener.
+        // Resume startup after an import. Once Unity owns the job, restore only its listener across Play Mode reloads.
         [InitializeOnLoadMethod]
         private static void AttachToRun()
         {
@@ -88,12 +119,49 @@ namespace WallstopStudios.DxAudio.Validation
                 return;
             }
 
+            if (0 <= SessionState.GetFloat(Preparing, -1f))
+            {
+                EditorApplication.update += StartWhenReady;
+                return;
+            }
+
             EditModeRun run = new(path);
             TestRunnerApi.RegisterTestCallback(run);
             if (0 <= run._finished)
             {
                 EditorApplication.update += run.CheckShutdown;
             }
+        }
+
+        private static string Busy(out int idle)
+        {
+            idle = 0;
+            if ((bool)Running.Invoke(null, null))
+            {
+                return "test job";
+            }
+
+            if (EditorApplication.isUpdating || EditorApplication.isCompiling)
+            {
+                return "asset refresh or compilation";
+            }
+
+            object workers = Workers.Invoke(null, null);
+            foreach (string name in BusyCounts)
+            {
+                if (Count(workers, name) != 0)
+                {
+                    return name;
+                }
+            }
+
+            // Unity can keep extra idle workers. The launcher verifies their exits before the editor exits.
+            idle = Count(workers, "idleWorkerCount");
+            if (idle < 0 || idle != Count(workers, "operationalWorkerCount"))
+            {
+                return "worker transition";
+            }
+            return null;
         }
 
         public void RunStarted(ITestAdaptor testsToRun) { }
@@ -140,37 +208,6 @@ namespace WallstopStudios.DxAudio.Validation
                 SessionState.SetFloat(Finished, (float)_finished);
                 EditorApplication.update += CheckShutdown;
             }
-        }
-
-        private string Busy(out int idle)
-        {
-            idle = 0;
-            if ((bool)Running.Invoke(null, null))
-            {
-                return "test job";
-            }
-
-            if (EditorApplication.isUpdating || EditorApplication.isCompiling)
-            {
-                return "asset refresh or compilation";
-            }
-
-            object workers = Workers.Invoke(null, null);
-            foreach (string name in BusyCounts)
-            {
-                if (Count(workers, name) != 0)
-                {
-                    return name;
-                }
-            }
-
-            // Unity can keep extra idle workers. The launcher verifies their exits before the editor exits.
-            idle = Count(workers, "idleWorkerCount");
-            if (idle < 0 || idle != Count(workers, "operationalWorkerCount"))
-            {
-                return "worker transition";
-            }
-            return null;
         }
 
         private void CheckShutdown()

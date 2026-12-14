@@ -91,7 +91,8 @@ COMPLETION_PATTERN = re.compile(
 )
 EDIT_MODE_RUN = "WallstopStudios.DxAudio.Validation.EditModeRun.Run"
 WORKER_RECEIPT = re.compile(
-    r"Test run completed\. Exiting with code 0\. Import workers idle\. Standby: ([0-9]{1,9})\."
+    r"(EditMode ready after [0-9]+[.,][0-9]{3} seconds|"
+    r"Test run completed\. Exiting with code 0\. Import workers idle)\. Standby: ([0-9]{1,9})\."
 )
 ANALYZER_FAILURE_PATTERN = re.compile(r"\b(?:AD0001|AD0002|CS8032|CS8034|CS9057)\b")
 ACTIVATION_TRANSIENT_PATTERN = re.compile(
@@ -687,16 +688,21 @@ def check_worker_exits(
     log_text: str, project: Path, observation: ProcessObservation, label: str
 ) -> None:
     messages = [
-        match[1] for line in log_text.splitlines() if (match := WORKER_RECEIPT.fullmatch(line))
+        match for line in log_text.splitlines() if (match := WORKER_RECEIPT.fullmatch(line))
     ]
     count = len(list((project / "Logs").glob("AssetImportWorker*.log")))
     codes = observation.worker_exit_codes
     print(f"EditMode import worker logs: {count}.", flush=True)
-    if observation.origin != "process-exit" or len(messages) != 1:
+    if (
+        observation.origin != "process-exit"
+        or len(messages) != 2
+        or not messages[0][1].startswith("EditMode")
+        or not messages[1][1].startswith("Test run")
+    ):
         raise ValidationFailure(f"Unity did not confirm import worker shutdown on {label}.")
     if codes is not None:
         print(f"EditMode worker exits before editor exit: {codes}.", flush=True)
-        if len(codes) < max(count, int(messages[0])) or any(codes):
+        if len(codes) < max(count, int(messages[0][2]), int(messages[1][2])) or any(codes):
             raise ValidationFailure(f"Missing or failed import worker shutdown on {label}.")
     elif sys.platform == "win32":
         raise ValidationFailure(f"Missing import worker shutdown evidence on {label}.")
@@ -1952,8 +1958,14 @@ def run(options: argparse.Namespace) -> int:
     has_log = log_path.is_file()
     log_text = log_path.read_text(encoding="utf-8", errors="replace") if has_log else ""
     if in_process and edit_mode:
+        prefixes = (
+            "EditMode started with ",
+            "EditMode ready ",
+            "EditMode startup ",
+            "EditMode cleanup ",
+        )
         for line in log_text.splitlines():
-            if line.startswith(("EditMode started with ", "EditMode cleanup ")):
+            if line.startswith(prefixes):
                 print(safe_report(line), flush=True)
     if exit_code != 0:
         write_redacted_tail(log_path)

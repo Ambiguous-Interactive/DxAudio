@@ -309,6 +309,8 @@ if "-runTests" in args or drain:
     if drain and control != "missing-drain":
         with log.open("a", encoding="utf-8") as stream:
             stream.write("EditMode started with idleWorkerCount=0, desiredWorkerCount=1.\n")
+            if control != "missing-ready":
+                stream.write("EditMode ready after 41.215 seconds. Standby: 0.\n")
             stream.write("Testing\n" * 50)
             if control == "busy-drain":
                 stream.write("EditMode cleanup failed: worker still importing.\n" + "Shutting down\n" * 50)
@@ -1066,7 +1068,7 @@ class UnityRunnerTests(unittest.TestCase):
 
     def test_affected_editor_requires_one_finished_test_job_with_idle_workers(self):
         for integration in ("", "3.3.0"):
-            for control in ("missing-drain", "duplicate-drain", "wrong-drain"):
+            for control in ("missing-ready", "missing-drain", "duplicate-drain", "wrong-drain"):
                 with self.subTest(integration=integration, control=control):
                     status, log = self.run_validation("--unity-version", "6000.5.2f1", integration=integration, control=control)
                     self.assertEqual(1, status, log)
@@ -1096,6 +1098,7 @@ class UnityRunnerTests(unittest.TestCase):
         )
         self.assertEqual(2, log.count("Unity confirmed import worker shutdown"), log)
         self.assertEqual(2, log.count("EditMode started with idleWorkerCount=0, desiredWorkerCount=1."), log)
+        self.assertEqual(2, log.count("EditMode ready after 41.215 seconds. Standby: 0."), log)
         self.assertEqual(2, log.count("EditMode cleanup took 0.615 seconds. Standby: 0."), log)
         self.assert_editors_stopped(calls, log)
 

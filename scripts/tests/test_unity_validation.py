@@ -895,7 +895,9 @@ class MainTests(unittest.TestCase):
                 assert codes == ([0] if accepted else None)
 
     def test_import_workers_must_exit_cleanly_before_the_editor(self) -> None:
-        message = "Test run completed. Exiting with code 0. Import workers idle. Standby: 1."
+        ready = "EditMode ready after 2,700 seconds. Standby: 0.\n"
+        done = "Test run completed. Exiting with code 0. Import workers idle. Standby: 1."
+        message = ready + done
         with tempfile.TemporaryDirectory() as directory, contextlib.redirect_stdout(io.StringIO()):
             project = Path(directory)
             logs = project / "Logs"
@@ -908,6 +910,14 @@ class MainTests(unittest.TestCase):
             _expect_validation_failure(check)
             observed.worker_exit_codes = [0]
             check()
+            for message in (
+                done,
+                ready + ready + done,
+                done + "\n" + ready,
+                ready.replace("Standby: 0", "Standby: 2") + done,
+            ):
+                _expect_validation_failure(check)
+            message = ready + done
             for index in range(2):
                 (logs / f"AssetImportWorker{index}.log").touch()
             _expect_validation_failure(check)
