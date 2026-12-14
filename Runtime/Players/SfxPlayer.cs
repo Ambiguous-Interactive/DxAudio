@@ -537,24 +537,11 @@ namespace WallstopStudios.DxAudio
             SfxLibrary selected = _library;
             _preparing = true;
             _warming = true;
-            bool warmed = false;
-            bool found = false;
+            bool warmed;
             bool rebuilt;
             try
             {
-                foreach (AudioFilterHost host in _hosts)
-                {
-                    if (host != null)
-                    {
-                        if (!found)
-                        {
-                            found = true;
-                            warmed = _playback.Warm(cue);
-                        }
-                        host.Warm(cue.Chain);
-                        host.Warm(cue.Graph);
-                    }
-                }
+                warmed = WarmCue(cue);
             }
             finally
             {
@@ -923,6 +910,27 @@ namespace WallstopStudios.DxAudio
             }
         }
 
+        private bool WarmCue(SfxCue cue)
+        {
+            bool warmed = false;
+            bool found = false;
+            foreach (AudioFilterHost host in _hosts)
+            {
+                if (host == null)
+                {
+                    continue;
+                }
+                if (!found)
+                {
+                    found = true;
+                    warmed = _playback.Warm(cue);
+                }
+                host.Warm(cue.Chain);
+                host.Warm(cue.Graph);
+            }
+            return warmed;
+        }
+
         private void PrepareEffects(int index, SfxCue cue, SfxPlayback play)
         {
             AudioFilterHost host = _hosts[index];
@@ -1250,6 +1258,8 @@ namespace WallstopStudios.DxAudio
         private void PreparePool(SfxLibrary building, bool clearWarmClips)
         {
             _preparing = true;
+            // Hierarchy callbacks can run during removal and after each child joins the pool.
+            _warming = true;
             bool ready = false;
             try
             {
@@ -1267,6 +1277,7 @@ namespace WallstopStudios.DxAudio
                 {
                     ResetPool(0, clearWarmClips: true);
                 }
+                _warming = false;
                 _preparing = false;
                 _rebuildPending = false;
             }
@@ -1306,7 +1317,11 @@ namespace WallstopStudios.DxAudio
             IReadOnlyList<SfxCue> cues = building.Cues;
             for (int index = 0; index < cues.Count; ++index)
             {
-                _ = Warm(cues[index]);
+                SfxCue cue = cues[index];
+                if (cue != null)
+                {
+                    _ = WarmCue(cue);
+                }
                 if (!ReferenceEquals(building, _library))
                 {
                     return;
