@@ -162,7 +162,7 @@ namespace WallstopStudios.DxAudio.Editor
             float scale = DspGraphCanvas.PortScale(_zoom);
             float normal = DspGraphCanvas.PortRadius * scale + SelectedWidth * 0.5f + 1f;
             float target = DspGraphCanvas.TargetPortRadius * scale + padding;
-            _portClearance = padding > 0f ? Mathf.Max(normal, target) + Tolerance : 0f;
+            _portClearance = 0f < padding ? Mathf.Max(normal, target) + Tolerance : 0f;
             for (int index = 0; index < _cards.Length; ++index)
             {
                 ref Obstacle box = ref _boxes[index];
