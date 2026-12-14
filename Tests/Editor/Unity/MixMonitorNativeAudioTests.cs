@@ -115,6 +115,70 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             {
                 sfx.StopLoop(loop);
             }
+
+            yield return CheckDrivenLoop(made, sfx, layout.Channels);
+        }
+
+        private static IEnumerator CheckDrivenLoop(MadeObjects made, SfxPlayer sfx, int channels)
+        {
+            float peak = 0f;
+            IEnumerator Render(int frames)
+            {
+                peak = 0f;
+                int samples = 0;
+                for (int frame = 0; frame < frames; ++frame)
+                {
+                    yield return null;
+                    float level = RenderPeak(channels, out int count);
+                    if (frames * 2 / 3 <= frame)
+                    {
+                        samples += count;
+                        peak = Math.Max(peak, level);
+                    }
+                }
+
+                Assert.That(samples, Is.Positive);
+            }
+
+            // A second of silence followed by a second of tone. A missed seek or missed early restart will land in silence.
+            int rate = AudioSettings.outputSampleRate;
+            int length = rate * 2;
+            float[] pcm = new float[length];
+            for (int index = rate; index < length; ++index)
+            {
+                pcm[index] = 0.5f * (float)Math.Sin(2d * Math.PI * 440d * (index - rate) / rate);
+            }
+            AudioClip clip = made.Track(AudioClip.Create("Cycle", length, 1, rate, stream: false));
+            Assert.That(clip.SetData(pcm, 0), Is.True);
+            SfxCue cue = made.Track(SfxCue.Create(new[] { new SfxVariant(clip, 1f) }, loop: true));
+            Assert.That(sfx.TryPlayDrivenLoop(cue, out SfxLoopHandle loop), Is.True);
+            try
+            {
+                // At 30 frames per second each pass sounds for 30 frames. Restart before the first pass ends.
+                yield return Render(23);
+                Assert.That(peak, Is.GreaterThan(0.1f));
+                float initial = peak;
+                Assert.That(sfx.RestartLoop(loop), Is.True);
+                yield return Render(23);
+                Assert.That(peak, Is.GreaterThan(0.1f));
+                float early = peak;
+                yield return Render(45);
+                Assert.That(peak, Is.LessThan(0.001f));
+                float gap = peak;
+                Assert.That(sfx.TryGetVoiceState(loop.voice, out SfxVoiceState state, out int lease), Is.True);
+                Assert.That(state.isPlaying, Is.False);
+                Assert.That(state.isHeld, Is.True);
+                Assert.That(lease, Is.EqualTo(loop.lease));
+                Assert.That(sfx.Play(made.Track(SfxCue.Create(new[] { new SfxVariant(clip) }))), Is.False);
+                Assert.That(sfx.RestartLoop(loop), Is.True);
+                yield return Render(23);
+                Assert.That(peak, Is.GreaterThan(0.1f));
+                TestContext.Out.WriteLine($"Held loop output peaks {initial:F6} at start, {early:F6} early, {gap:F6} in the gap and {peak:F6} late.");
+            }
+            finally
+            {
+                _ = sfx.StopLoop(loop);
+            }
         }
 
         private static AudioClip CreateStereoTone(MadeObjects made)
@@ -133,29 +197,38 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             return clip;
         }
 
+        private static float RenderPeak(int channels, out int renderedSamples)
+        {
+            int count = AudioRenderer.GetSampleCountForCaptureFrame();
+            using NativeArray<float> output = new(count * channels, Allocator.Temp);
+            bool rendered = AudioRenderer.Render(output);
+            if (0 < count)
+            {
+                Assert.That(rendered, Is.True);
+            }
+            float peak = 0f;
+            foreach (float sample in output)
+            {
+                peak = Math.Max(peak, Math.Abs(sample));
+            }
+            renderedSamples = count;
+            return peak;
+        }
+
         private static IEnumerator RenderAndSample(DxAudioMixMonitorWindow window, MethodInfo poll, MixMonitorPlayerMeter meter, float[] peaks, int channels)
         {
             Array.Clear(peaks, 0, peaks.Length);
             for (int frame = 0; frame < 45; ++frame)
             {
                 yield return null;
-                int count = AudioRenderer.GetSampleCountForCaptureFrame();
-                using NativeArray<float> output = new(count * channels, Allocator.Temp);
-                bool rendered = AudioRenderer.Render(output);
-                if (0 < count)
-                {
-                    Assert.That(rendered, Is.True);
-                }
+                float peak = RenderPeak(channels, out _);
                 poll.Invoke(window, new object[] { Time.realtimeSinceStartupAsDouble });
                 if (frame < 30)
                 {
                     continue;
                 }
 
-                foreach (float sample in output)
-                {
-                    peaks[OutputPeak] = Math.Max(peaks[OutputPeak], Math.Abs(sample));
-                }
+                peaks[OutputPeak] = Math.Max(peaks[OutputPeak], peak);
                 if (0 < meter.Spectrum.Length)
                 {
                     peaks[0] = Math.Max(peaks[0], meter.Spectrum[LowBin]);

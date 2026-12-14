@@ -118,7 +118,7 @@ namespace WallstopStudios.DxAudio
         private SfxPriority _priority = SfxPriority.Medium;
 
         [SerializeField]
-        [Tooltip("Held until whoever started it stops it, instead of played once. Only for a sound that stands for a " + "state, because something has to end it.")]
+        [Tooltip("Hold this voice until StopLoop. TryPlayLooping repeats from zero. TryPlayDrivenLoop plays once from the take offset. RestartLoop repeats it.")]
         private bool _loop;
 
         [SerializeField]
@@ -328,10 +328,11 @@ namespace WallstopStudios.DxAudio
             return false;
         }
 
-        /// <summary>Where playback of <paramref name="variant"/> begins under this cue, in seconds.</summary>
+        /// <summary>Where a one-shot or continuous loop of <paramref name="variant"/> begins, in seconds.</summary>
         /// <remarks>
         /// <c>AudioSource.loop</c> restarts at sample zero, so an engine-looped cue starts there too: trimming
         /// its first pass only would put a hitch at every loop point after it.
+        /// For a caller-driven loop, read <see cref="SfxVariant.PlaybackStartSeconds"/> instead.
         /// </remarks>
         public float PlaybackStartSecondsFor(SfxVariant variant)
         {

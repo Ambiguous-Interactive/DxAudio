@@ -500,6 +500,108 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             Assert.That(events, Is.EqualTo(2));
         }
 
+        [TestCase(false)]
+        [TestCase(true)]
+        public void SignalsReplayTheHeldTakeWithoutChangingTheMixOrTheLease(bool ignoreListenerPause)
+        {
+            using MadeObjects made = new();
+            AudioClip first = Clip(made);
+            AudioClip second = Clip(made);
+            SfxVariant[] takes = { new(first, 0.125f, -3f), new(second, 0.25f, -6f) };
+            SfxCue cue = made.Track(SfxCue.Create(takes, loop: true, volume: 0.8f, pitchJitter: 0.2f, spatialBlend: 0.75f, ignoresListenerPause: ignoreListenerPause));
+            SfxCue oneShot = Cue(made, loop: false);
+            SfxPlayer player = SfxPlayer(made, SfxLibrary.Create(new[] { cue }, voiceCount: 1, loopingVoiceLimit: 1));
+            SfxPlayer peer = SfxPlayer(made, SfxLibrary.Create(new[] { cue }, voiceCount: 1, loopingVoiceLimit: 1));
+            Assert.That(player.TryPlayDrivenLoop(oneShot, out _), Is.False);
+            Assert.That(player.DropCounts.wrongPlayMethod, Is.EqualTo(1));
+            bool pause = AudioListener.pause;
+            Vector3 location = new(1f, 2f, 4f);
+            try
+            {
+                AudioListener.pause = false;
+                Assert.That(player.TryPlayDrivenLoop(cue, location, out SfxLoopHandle loop), Is.True);
+                AudioSource voice = player.GetMonitorSource(loop.voice);
+                AudioClip chosen = voice.clip;
+                int offset = chosen == first ? 1_000 : 2_000;
+                float pitch = voice.pitch;
+                float gain = voice.volume;
+                Assert.That(voice.loop, Is.False);
+                Assert.That(voice.timeSamples, Is.EqualTo(offset).Within(64));
+                Assert.That(voice.transform.position, Is.EqualTo(location));
+                Assert.That(voice.spatialBlend, Is.EqualTo(0.75f));
+                Assert.That(player.TrySetLoopGain(loop, 0.5f), Is.True);
+                player.Volume = 0.5f;
+                player.Muted = true;
+                Assert.That(player.TryObserveVoiceState(loop.voice, out _, out _, out _, out int previous, out _), Is.True);
+                Assert.That(peer.TryPlayDrivenLoop(cue, out SfxLoopHandle other), Is.True);
+                Assert.That(peer.GetMonitorSource(other.voice).loop, Is.False);
+                Assert.That(player.RestartLoop(other), Is.False);
+                Assert.That(peer.StopLoop(other), Is.True);
+
+                voice.timeSamples = 3_000;
+                player.Paused = true;
+                Assert.That(player.RestartLoop(loop), Is.False);
+                Assert.That(voice.isPlaying, Is.False);
+                Assert.That(voice.timeSamples, Is.EqualTo(3_000).Within(64));
+                player.Paused = false;
+                AudioListener.pause = true;
+                Assert.That(player.RestartLoop(loop), Is.EqualTo(ignoreListenerPause));
+                AudioListener.pause = false;
+                Assert.That(voice.timeSamples, Is.EqualTo(ignoreListenerPause ? offset : 3_000).Within(64));
+                for (int cycle = 0; cycle < 6; ++cycle)
+                {
+                    // Simulate a gap on alternate cycles. The offline render also checks a natural end.
+                    if (cycle % 2 == 1)
+                    {
+                        voice.Stop();
+                        player.ReclaimLostHolds();
+                        Assert.That(player.Play(oneShot), Is.False);
+                        Assert.That(player.TryPlayLooping(cue, out _), Is.False);
+                        Assert.That(player.TryPlayDrivenLoop(cue, out _), Is.False);
+                    }
+                    else
+                    {
+                        voice.timeSamples = 3_000;
+                    }
+
+                    Assert.That(player.RestartLoop(loop), Is.True);
+                    Assert.That(player.TryObserveVoiceState(loop.voice, out _, out _, out _, out int current, out _), Is.True);
+                    Assert.That(current, Is.Not.EqualTo(previous), "The monitor must distinguish a new pass from a continuous loop wrapping.");
+                    previous = current;
+                    Assert.That(player.TryGetVoiceState(loop.voice, out SfxVoiceState state, out int lease), Is.True);
+                    Assert.That(lease, Is.EqualTo(loop.lease));
+                    Assert.That(state.isHeld, Is.True);
+                    Assert.That(state.isPlaying, Is.True);
+                    Assert.That(player.HeldVoiceCount, Is.EqualTo(1));
+                    Assert.That(voice.clip, Is.SameAs(chosen));
+                    Assert.That(voice.timeSamples, Is.EqualTo(offset).Within(64));
+                    Assert.That(voice.transform.position, Is.EqualTo(location));
+                    Assert.That(voice.volume, Is.EqualTo(gain * 0.25f).Within(0.0001f));
+                    Assert.That(voice.pitch, Is.EqualTo(pitch));
+                    Assert.That(voice.mute, Is.True);
+                }
+
+                Assert.That(player.DropCounts.loopLimit, Is.EqualTo(6));
+                Assert.That(player.DropCounts.noVoice, Is.EqualTo(3));
+                voice.Stop();
+                Assert.That(player.StopLoop(loop), Is.True);
+                Assert.That(player.TryPlayLooping(cue, out SfxLoopHandle continuous), Is.True);
+                Assert.That(voice.loop, Is.True);
+                Assert.That(voice.timeSamples, Is.Zero.Within(64));
+                voice.timeSamples = 3_000;
+                Assert.That(player.RestartLoop(loop), Is.False);
+                Assert.That(player.RestartLoop(continuous), Is.False);
+                Assert.That(voice.timeSamples, Is.EqualTo(3_000).Within(64));
+                Assert.That(player.StopLoop(continuous), Is.True);
+            }
+            finally
+            {
+                player.StopAll();
+                peer.StopAll();
+                AudioListener.pause = pause;
+            }
+        }
+
         [Test]
         public void MutingReachesEveryVoice()
         {

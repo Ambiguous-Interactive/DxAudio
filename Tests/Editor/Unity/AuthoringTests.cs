@@ -325,7 +325,7 @@ namespace WallstopStudios.DxAudio.Tests.Editor
         }
 
         [Test]
-        public void ACueCheckWarnsThatALoopIgnoresItsStartOffsets()
+        public void ACueCheckExplainsWhichLoopUsesTheTakeOffset()
         {
             using MadeObjects made = new();
             SfxVariant variant = new(Clip(made), startTimeSeconds: 0.2f);
@@ -333,7 +333,9 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             SfxCue oneShot = made.Track(SfxCue.Create(new[] { variant }));
 
             AssertRules(DxAudioValidation.Find(loop), Rule.LoopOffset);
-            Assert.That(Joined(DxAudioValidation.Validate(loop)), Does.Contain("start offsets are ignored"));
+            string message = Joined(DxAudioValidation.Validate(loop));
+            Assert.That(message, Does.Contain(nameof(SfxPlayer.TryPlayLooping)));
+            Assert.That(message, Does.Contain(nameof(SfxPlayer.TryPlayDrivenLoop)));
             Assert.That(DxAudioValidation.Validate(oneShot), Is.Empty);
         }
 

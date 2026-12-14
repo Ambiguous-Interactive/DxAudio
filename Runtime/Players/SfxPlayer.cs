@@ -4,7 +4,7 @@ namespace WallstopStudios.DxAudio
     using System.Collections.Generic;
     using UnityEngine;
 
-    /// <summary>A claim on one held voice, returned by <see cref="SfxPlayer.TryPlayLooping(SfxCue, out SfxLoopHandle)"/>.</summary>
+    /// <summary>A claim on one voice held for a continuous or caller-driven loop.</summary>
     /// <remarks>
     /// Keep the handle the player returns. It identifies the original loop even if another player uses the
     /// same voice index or the lease counter wraps. Equality compares the two public fields for compatibility.
@@ -353,7 +353,7 @@ namespace WallstopStudios.DxAudio
 #if UNITY_EDITOR
             using MixMonitorPerformanceCapture.PlayScope measurement = MixMonitorPerformanceCapture.MeasurePlay(this);
 #endif
-            return TryStart(cue, looping: false, position: null, out _);
+            return TryStart(cue, PlaybackMode.OneShot, position: null, out _);
         }
 
         /// <summary>Plays a one-shot cue at <paramref name="position"/>. A cue with no spatial blend still plays flat.</summary>
@@ -362,19 +362,62 @@ namespace WallstopStudios.DxAudio
 #if UNITY_EDITOR
             using MixMonitorPerformanceCapture.PlayScope measurement = MixMonitorPerformanceCapture.MeasurePlay(this);
 #endif
-            return TryStart(cue, looping: false, position, out _);
+            return TryStart(cue, PlaybackMode.OneShot, position, out _);
         }
 
         /// <summary>Starts a looping cue that holds its voice until <see cref="StopLoop"/> is given the handle.</summary>
         public bool TryPlayLooping(SfxCue cue, out SfxLoopHandle handle)
         {
-            return TryStart(cue, looping: true, position: null, out handle);
+            return TryStart(cue, PlaybackMode.Continuous, position: null, out handle);
         }
 
         /// <summary>Starts a held loop at a world position. A 2D cue ignores the position.</summary>
         public bool TryPlayLooping(SfxCue cue, Vector3 position, out SfxLoopHandle handle)
         {
-            return TryStart(cue, looping: true, position, out handle);
+            return TryStart(cue, PlaybackMode.Continuous, position, out handle);
+        }
+
+        /// <summary>Starts one pass of a looping cue at the take's offset. Keeps its voice for the next signal.</summary>
+        /// <remarks>
+        /// Call <see cref="RestartLoop"/> at each animation or dialogue boundary, even if the previous pass is
+        /// still sounding. Call <see cref="StopLoop"/> to release the voice. A gap still counts towards the loop limit.
+        /// </remarks>
+        public bool TryPlayDrivenLoop(SfxCue cue, out SfxLoopHandle handle)
+        {
+            return TryStart(cue, PlaybackMode.Driven, null, out handle);
+        }
+
+        /// <summary>Starts a driven loop at a world position. A 2D cue ignores the position.</summary>
+        public bool TryPlayDrivenLoop(SfxCue cue, Vector3 position, out SfxLoopHandle handle)
+        {
+            return TryStart(cue, PlaybackMode.Driven, position, out handle);
+        }
+
+        /// <summary>Restarts the same take at its stored offset without drawing new variation or taking another voice.</summary>
+        /// <returns>False for a missing or continuous loop or while local or listener pause applies. Skipped signals are discarded.</returns>
+        public bool RestartLoop(in SfxLoopHandle handle)
+        {
+            if (_paused || !IsLoopHeld(handle))
+            {
+                return false;
+            }
+
+            int index = handle.voice;
+            ref VoicePlayback active = ref _plays[index];
+            AudioSource voice = _voices[index];
+            if (!active.driven || (AudioListener.pause && !voice.ignoreListenerPause))
+            {
+                return false;
+            }
+
+            voice.Stop();
+            voice.time = active.offset;
+            active.startedAt = (float)Time.unscaledTimeAsDouble;
+#if UNITY_EDITOR
+            _observedPlays[index].current = unchecked((int)NextLease());
+#endif
+            voice.Play();
+            return true;
         }
 
         /// <summary>Whether this player still holds the loop, including during silence or a pause.</summary>
@@ -645,8 +688,9 @@ namespace WallstopStudios.DxAudio
             return Drop(null, SfxDropReason.NotPlayable);
         }
 
-        private bool TryStart(SfxCue cue, bool looping, Vector3? position, out SfxLoopHandle handle)
+        private bool TryStart(SfxCue cue, PlaybackMode mode, Vector3? position, out SfxLoopHandle handle)
         {
+            bool looping = mode != PlaybackMode.OneShot;
             if (_preparing)
             {
                 handle = new();
@@ -760,7 +804,7 @@ namespace WallstopStudios.DxAudio
 
             _roundRobin = index + 1;
             // Publish the new loop and seek position only after callbacks that can stop or replace a voice.
-            Configure(index, cue, play, position);
+            Configure(index, cue, play, position, mode);
             ref VoicePlayback active = ref _plays[index];
             active.priority = cue.Priority;
             active.startedAt = (float)now;
@@ -793,18 +837,20 @@ namespace WallstopStudios.DxAudio
             return true;
         }
 
-        private void Configure(int index, SfxCue cue, SfxPlayback play, Vector3? position)
+        private void Configure(int index, SfxCue cue, SfxPlayback play, Vector3? position, PlaybackMode mode)
         {
             AudioSource voice = _voices[index];
             voice.clip = play.Clip;
-            voice.time = play.StartSeconds;
-            float gain = AudioMath.Clamp01(play.Volume);
             ref VoicePlayback active = ref _plays[index];
+            active.driven = mode == PlaybackMode.Driven;
+            active.offset = active.driven ? AudioClipStart.Clamped(play.Clip, play.Variant.StartTimeSeconds) : play.StartSeconds;
+            voice.time = active.offset;
+            float gain = AudioMath.Clamp01(play.Volume);
             active.gain = gain;
             active.scale = 1f;
             voice.volume = gain * EffectiveVolume;
             voice.pitch = play.Pitch;
-            voice.loop = cue.IsLooping;
+            voice.loop = mode == PlaybackMode.Continuous;
             voice.mute = _muted;
             voice.ignoreListenerPause = cue.IgnoresListenerPause;
             voice.outputAudioMixerGroup =
@@ -1221,6 +1267,15 @@ namespace WallstopStudios.DxAudio
             }
         }
 
+        private enum PlaybackMode
+        {
+            [Obsolete("Choose how to play the cue.", true)]
+            Unknown = 0,
+            OneShot = 1,
+            Continuous = 2,
+            Driven = 3,
+        }
+
         private struct VoicePlayback
         {
             public bool Held => loop != 0;
@@ -1236,6 +1291,8 @@ namespace WallstopStudios.DxAudio
             public bool paused;
             public bool centred;
             public bool placed;
+            public bool driven;
+            public float offset;
         }
     }
 }
