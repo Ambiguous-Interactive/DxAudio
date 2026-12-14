@@ -331,6 +331,43 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             }
         }
 
+        [TestCase(0, 1, 280f, 390f, TestName = "Drag past Voice to just above Strings")]
+        [TestCase(1, 0, 170.25f, 173.25f, TestName = "Drag back towards the side of Input")]
+        public void ADragNearANodeStillAvoidsOtherPorts(int source, int obstacle, float x, float y)
+        {
+            Rect[] cards = { new(0f, 152f, 170f, 68f), new(100f, 272f, 170f, 68f), new(222f, 392f, 170f, 68f), new(244f, 152f, 170f, 68f) };
+            DspGraphWireRouter router = new(cards.Length, 1);
+            List<Vector2> path = new(router.PathCapacity);
+            router.Layout(cards, 1f);
+            Vector2 start = DspGraphCanvas.PortPosition(cards[source], true, 1f);
+            Vector2 end = new(x, y);
+            router.Route(start, end, path, preview: true);
+
+            AssertClear(path, start, end, cards);
+            Vector2 other = DspGraphCanvas.PortPosition(cards[obstacle], true, 1f);
+            Vector2 margin = Vector2.one * (DspGraphCanvas.PortRadius + router.StrokeWidth);
+            AssertClear(path, start, end, new[] { new Rect(other - margin, 2f * margin) });
+        }
+
+        [Test]
+        public void ADragInsideACompactCardCanMissTheInputByAFractionOfAPixel()
+        {
+            const float Zoom = 0.12f;
+            Rect card = new(0f, 0f, 170f * Zoom, 68f * Zoom);
+            DspGraphWireRouter router = new(1, 1);
+            List<Vector2> path = new(router.PathCapacity);
+            router.Layout(new[] { card }, Zoom);
+            Vector2 start = new(10f, 20f);
+            Vector2 end = new(0.75f, 2.4f);
+            router.Route(start, end, path, preview: true);
+
+            Vector2 port = DspGraphCanvas.PortPosition(card, false, Zoom);
+            float scale = DspGraphCanvas.PortScale(Zoom);
+            Assert.That((end - port).magnitude, Is.GreaterThan(11f * scale));
+            Vector2 margin = Vector2.one * (DspGraphCanvas.PortRadius * scale + router.StrokeWidth);
+            AssertClear(path, start, end, new[] { new Rect(port - margin, 2f * margin) });
+        }
+
         [Test]
         public void APortInsideThePaddingStillRoutesAroundTheNextCard()
         {

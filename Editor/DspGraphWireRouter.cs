@@ -12,7 +12,7 @@ namespace WallstopStudios.DxAudio.Editor
         private const int BendSteps = 5;
         internal float StrokeWidth { get; private set; }
 
-        internal int PathCapacity => 2 + Math.Max(2 * (BendSteps + 1), Math.Min(_corners.Length, DspGraph.MaximumNodes * 4));
+        internal int PathCapacity => 2 + Math.Max(2 * (BendSteps + 1), 2 + Math.Min(_corners.Length, DspGraph.MaximumNodes * 4));
 
         internal float SelectedWidth => StrokeWidth * 2f;
 
@@ -28,8 +28,8 @@ namespace WallstopStudios.DxAudio.Editor
         private readonly float[] _estimate;
         private readonly int[] _parent;
         private readonly int[] _pending;
-        private Rect[] _cards;
         private float _zoom;
+        private float _portWithStroke;
         private float _portClearance;
 
         internal DspGraphWireRouter(int nodes, int edges)
@@ -86,21 +86,6 @@ namespace WallstopStudios.DxAudio.Editor
             return best;
         }
 
-        private static void Expose(Vector2 point, float top, float bottom, ref float left, ref float right)
-        {
-            if (left < point.x && point.x < right && top < point.y && point.y < bottom)
-            {
-                if (point.x - left < right - point.x)
-                {
-                    left = point.x;
-                }
-                else
-                {
-                    right = point.x;
-                }
-            }
-        }
-
         // At a top-left or bottom-right corner, a turn can only use the top-right and bottom-left quadrants.
         private static bool Tangent(int index, float slope)
         {
@@ -109,11 +94,28 @@ namespace WallstopStudios.DxAudio.Editor
 
         internal void Layout(Rect[] cards, float zoom)
         {
-            _cards = cards;
             _zoom = zoom;
             _lanes.Clear();
             StrokeWidth = Mathf.Clamp(4f * zoom, 1f, 2f);
-            SetBounds(Padding, new(), new());
+            // Keep a visible gap beside normal ports and allow the input to grow when targeted.
+            float padding = Padding;
+            float scale = DspGraphCanvas.PortScale(zoom);
+            _portWithStroke = DspGraphCanvas.PortRadius * scale + SelectedWidth * 0.5f;
+            float target = DspGraphCanvas.TargetPortRadius * scale + padding;
+            _portClearance = Mathf.Max(_portWithStroke + 1f, target) + Tolerance;
+
+            for (int index = 0, count = cards.Length; index < count; ++index)
+            {
+                ref Obstacle box = ref _boxes[index];
+                box = new Obstacle(cards[index], zoom, padding, _portClearance);
+                int offset = index * 4;
+                _corners[offset] = new Vector2(box.OuterLeft, box.Top);
+                _corners[offset + 1] = new Vector2(box.OuterRight, box.Top);
+                _corners[offset + 2] = new Vector2(box.OuterRight, box.Bottom);
+                _corners[offset + 3] = new Vector2(box.OuterLeft, box.Bottom);
+            }
+
+            Array.Fill(_neighborCount, -1);
         }
 
         internal void Route(Vector2 start, Vector2 end, List<Vector2> path, bool preview = false)
@@ -126,27 +128,25 @@ namespace WallstopStudios.DxAudio.Editor
                     return;
                 }
 
-                int last = FindPath(start, end);
-                bool tight = last < 0;
-                if (tight)
+                Vector2 from = Approach(start);
+                Vector2 to = Approach(end);
+                bool movedStart = !from.Equals(start);
+                bool movedEnd = !to.Equals(end);
+                if (movedEnd)
                 {
-                    // The padding can cover a port or close a narrow gap. Try the actual card bounds.
-                    SetBounds(0f, start, end);
-                    if (!Clear(start, end))
-                    {
-                        last = FindPath(start, end);
-                    }
+                    path.Add(to);
                 }
 
+                int last = (movedStart || movedEnd) && Clear(from, to) ? -1 : FindPath(from, to);
                 while (0 <= last)
                 {
                     path.Add(_corners[last]);
                     last = _parent[last];
                 }
 
-                if (tight)
+                if (movedStart)
                 {
-                    SetBounds(Padding, new(), new());
+                    path.Add(from);
                 }
             }
 
@@ -156,25 +156,31 @@ namespace WallstopStudios.DxAudio.Editor
             path.Add(end);
         }
 
-        private void SetBounds(float padding, Vector2 start, Vector2 end)
+        // Bring a drag up to the padded rim. Only the last segment needs to reach inside.
+        private Vector2 Approach(Vector2 point)
         {
-            // Keep a visible gap beside normal ports and allow the input to grow when targeted.
-            float scale = DspGraphCanvas.PortScale(_zoom);
-            float normal = DspGraphCanvas.PortRadius * scale + SelectedWidth * 0.5f + 1f;
-            float target = DspGraphCanvas.TargetPortRadius * scale + padding;
-            _portClearance = 0f < padding ? Mathf.Max(normal, target) + Tolerance : 0f;
-            for (int index = 0; index < _cards.Length; ++index)
+            foreach (ref readonly Obstacle box in _boxes.AsSpan())
             {
-                ref Obstacle box = ref _boxes[index];
-                box = new Obstacle(_cards[index], _zoom, padding, _portClearance, start, end);
-                int offset = index * 4;
-                _corners[offset] = new Vector2(box.OuterLeft, box.Top);
-                _corners[offset + 1] = new Vector2(box.OuterRight, box.Top);
-                _corners[offset + 2] = new Vector2(box.OuterRight, box.Bottom);
-                _corners[offset + 3] = new Vector2(box.OuterLeft, box.Bottom);
+                if (point.x <= box.OuterLeft || box.OuterRight <= point.x || point.y <= box.Top || box.Bottom <= point.y || box.HasPort(point))
+                {
+                    continue;
+                }
+
+                // Approach from the side only if a vertical segment would clip the port.
+                if (point.x <= box.Input.x + _portWithStroke)
+                {
+                    return new Vector2(box.OuterLeft, point.y);
+                }
+                if (box.Output.x - _portWithStroke <= point.x)
+                {
+                    return new Vector2(box.OuterRight, point.y);
+                }
+
+                float y = point.y - box.Top < box.Bottom - point.y ? box.Top : box.Bottom;
+                return new Vector2(point.x, y);
             }
 
-            Array.Fill(_neighborCount, -1);
+            return point;
         }
 
         // Adjacent rows can share a channel at any pitch. Use the corner search to cross other rows.
@@ -501,7 +507,7 @@ namespace WallstopStudios.DxAudio.Editor
             Vector2 delta = end - start;
             foreach (ref readonly Obstacle box in _boxes.AsSpan())
             {
-                if (bottom <= box.Top || box.Bottom <= top || right <= box.OuterLeft || box.OuterRight <= left || box.Left == box.Right)
+                if (bottom <= box.Top || box.Bottom <= top || right <= box.OuterLeft || box.OuterRight <= left)
                 {
                     continue;
                 }
@@ -549,7 +555,7 @@ namespace WallstopStudios.DxAudio.Editor
             internal readonly float OuterLeft;
             internal readonly float OuterRight;
 
-            internal Obstacle(Rect card, float zoom, float padding, float clearance, Vector2 start, Vector2 end)
+            internal Obstacle(Rect card, float zoom, float padding, float clearance)
             {
                 Top = card.yMin - padding;
                 Bottom = card.yMax + padding;
@@ -557,19 +563,8 @@ namespace WallstopStudios.DxAudio.Editor
                 Right = card.xMax + padding;
                 Input = DspGraphCanvas.PortPosition(card, false, zoom);
                 Output = DspGraphCanvas.PortPosition(card, true, zoom);
-                if (padding == 0f)
-                {
-                    // A covered port or a drag inside a card can still reach its nearer side.
-                    Expose(start, Top, Bottom, ref Left, ref Right);
-                    Expose(end, Top, Bottom, ref Left, ref Right);
-                    OuterLeft = Left;
-                    OuterRight = Right;
-                }
-                else
-                {
-                    OuterLeft = Input.x - clearance;
-                    OuterRight = Output.x + clearance;
-                }
+                OuterLeft = Input.x - clearance;
+                OuterRight = Output.x + clearance;
             }
 
             internal bool HasPort(Vector2 point)
