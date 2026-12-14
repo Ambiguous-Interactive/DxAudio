@@ -43,14 +43,18 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             try
             {
                 Assert.That(takes.SelectedIndex, Is.EqualTo(1));
-                Assert.That(studio.TryTogglePreview(studio.Q<ToolbarSearchField>()), Is.False);
-                Assert.That(studio.TryTogglePreview(studio.Q<Button>("studio-next")), Is.False);
-                Assert.That(studio.TryTogglePreview(studio.Q<Button>("take-3")), Is.False);
+                Assert.That(studio.TryTogglePreview(studio.Q<ToolbarSearchField>(), KeyCode.Space), Is.False);
+                Assert.That(studio.TryTogglePreview(studio.Q<Button>("studio-next"), KeyCode.Space), Is.False);
+                Button other = studio.Q<Button>("take-3");
+                Assert.That(studio.TryTogglePreview(other, KeyCode.Space), Is.False);
+                takes.Select(3);
+                Assert.That(studio.TryTogglePreview(other, KeyCode.None), Is.False, "A trailing space character must not play the newly selected take.");
                 Assert.That(audition.Source == null, Is.True);
-                Assert.That(studio.TryTogglePreview(studio.Q<Button>("take-1")), Is.True);
-                Assert.That(audition.Source.clip == first, Is.True);
-                Assert.That(studio.TryTogglePreview(studio.Q<Button>(className: "dxa-selected")), Is.True);
+                Assert.That(studio.TryTogglePreview(other, KeyCode.Space), Is.True);
+                Assert.That(audition.Source.clip == second, Is.True);
+                Assert.That(studio.TryTogglePreview(studio.Q<Button>(className: "dxa-selected"), KeyCode.Space), Is.True);
                 Assert.That(audition.Source == null, Is.True);
+                takes.Select(1);
                 Assert.That(audition.NextIndex, Is.EqualTo(3));
                 AudioSource preview = audition.Play();
                 Assert.That(preview != null, Is.True);

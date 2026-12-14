@@ -138,7 +138,7 @@ namespace WallstopStudios.DxAudio.Tests.Editor
 
             Button selected = studio.Q<Button>(className: "dxa-selected");
             studio.Search("missing");
-            Assert.That(studio.TryTogglePreview(selected), Is.False);
+            Assert.That(studio.TryTogglePreview(selected, KeyCode.Space), Is.False);
             Assert.That(badge.enabledSelf, Is.False);
             Assert.That(hint.style.display.value, Is.EqualTo(DisplayStyle.None));
             Assert.That(studio.Q<Label>("studio-title") == null, Is.True);
@@ -179,7 +179,8 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             Button row = studio.Q<Button>(className: "dxa-selected");
             Assert.That(row.Q(className: "dxa-error") != null, Is.True);
             Assert.That(row.tooltip, Does.Contain("DXA"));
-            Assert.That(string.IsNullOrEmpty(row.Q<Label>(className: "dxa-studio-meta").tooltip), Is.True);
+            Assert.That(row.Q<Label>(className: "dxa-studio-meta").displayTooltipWhenElided, Is.False);
+            Assert.That(row.tooltip, Does.Contain("Slam"));
             Assert.That(studio.Q<Label>("studio-title").text, Is.EqualTo("Slam"));
         }
 

@@ -89,27 +89,8 @@ namespace WallstopStudios.DxAudio.Editor
             DxAudioEditorTheme.Apply(this);
             AddToClassList("dxa-studio");
             RegisterCallback<KeyDownEvent>(KeyDown, TrickleDown.TrickleDown);
-            RegisterCallback<NavigationSubmitEvent>(
-                evt =>
-                {
-                    if (_spaceDown)
-                    {
-                        evt.StopImmediatePropagation();
-                    }
-                },
-                TrickleDown.TrickleDown
-            );
-            RegisterCallback<KeyUpEvent>(
-                evt =>
-                {
-                    if (_spaceDown && evt.keyCode == KeyCode.Space)
-                    {
-                        _spaceDown = false;
-                        evt.StopImmediatePropagation();
-                    }
-                },
-                TrickleDown.TrickleDown
-            );
+            RegisterCallback<NavigationSubmitEvent>(FinishShortcut, TrickleDown.TrickleDown);
+            RegisterCallback<KeyUpEvent>(FinishShortcut, TrickleDown.TrickleDown);
             RegisterCallback<FocusOutEvent>(_ => _spaceDown = false);
             VisualElement toolbar = DxAudioInspectorUi.Row();
             toolbar.AddToClassList("dxa-bar");
@@ -313,9 +294,9 @@ namespace WallstopStudios.DxAudio.Editor
             AddProblems(_details, target);
         }
 
-        internal bool TryTogglePreview(VisualElement target)
+        internal bool TryTogglePreview(VisualElement target, KeyCode key)
         {
-            if (target is not Button || (!target.ClassListContains("dxa-selected") && !target.ClassListContains("dxa-chosen")))
+            if (key != KeyCode.Space || target is not Button || (!target.ClassListContains("dxa-selected") && !target.ClassListContains("dxa-chosen")))
             {
                 return false;
             }
@@ -369,13 +350,23 @@ namespace WallstopStudios.DxAudio.Editor
                 return;
             }
 
-            if (_spaceDown || TryTogglePreview(evt.target as VisualElement))
+            if (_spaceDown || TryTogglePreview(evt.target as VisualElement, evt.keyCode))
             {
                 _spaceDown = true;
                 // Unity can also send a character event and translate Space into a button click.
                 evt.imguiEvent?.Use();
                 evt.StopImmediatePropagation();
             }
+        }
+
+        private void FinishShortcut(EventBase evt)
+        {
+            if (!_spaceDown || (evt is KeyUpEvent up && up.keyCode != KeyCode.Space))
+            {
+                return;
+            }
+            evt.StopImmediatePropagation();
+            _spaceDown = evt is NavigationSubmitEvent;
         }
 
         private void ShowProblems()
@@ -675,7 +666,8 @@ namespace WallstopStudios.DxAudio.Editor
             dot.EnableInClassList("dxa-warn", highest == Severity.Warn);
             dot.EnableInClassList("dxa-info", highest == Severity.Info);
             row.Add(dot);
-            Label title = new(Title(asset));
+            Label title = new(Title(asset)) { displayTooltipWhenElided = false };
+            row.tooltip = string.IsNullOrEmpty(row.tooltip) ? title.text : $"{title.text}\n{row.tooltip}";
             title.AddToClassList("dxa-studio-meta");
             row.Add(title);
             if (asset is SfxCue cue)
