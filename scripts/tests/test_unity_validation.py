@@ -395,7 +395,9 @@ class GraphCanvasCaptureTests(unittest.TestCase):
             # Only the metadata differs, even before the receipt records any hashes.
             chunk = self.png_chunk(b"tEXt", b"Label\0Mix")
             mix.write_bytes(right[:-12] + chunk + right[-12:])
-            _expect_validation_failure(lambda: validation.monitor_capture_hashes(after), "scrubbing")
+            _expect_validation_failure(
+                lambda: validation.monitor_capture_hashes(after), "scrubbing"
+            )
             mix.unlink()
             reject("monitor-mix.png")
             self.write_png(mix, 1, 1, b"\0\x99\x88\x77")
