@@ -408,7 +408,9 @@ namespace WallstopStudios.DxAudio
                         {
                             ++applied;
                         }
-                        else if (retryLevel)
+
+                        // An earlier stage can accept the level before a later one becomes hidden.
+                        if (retryLevel)
                         {
                             Restore(slot, bits);
                             NoteWrite(slot);

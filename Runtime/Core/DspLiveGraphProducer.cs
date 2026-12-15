@@ -129,7 +129,7 @@ namespace WallstopStudios.DxAudio
         /// The producer refuses graph preparation and nested drains while it is applying this batch.
         /// Edit chains between batches. A setter that changes the stages throws <see cref="InvalidOperationException"/>.
         /// </remarks>
-        /// <returns>The number of parameter updates successfully applied.</returns>
+        /// <returns>The number of updates accepted by at least one stage, including changes interrupted by a clear.</returns>
         public int DrainParameters(DspLiveParameterChannel channel)
         {
             if (channel == null || !IsPrepared || UpdatingParameters)

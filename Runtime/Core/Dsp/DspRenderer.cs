@@ -902,7 +902,16 @@ namespace WallstopStudios.DxAudio
                 if (channel == null)
                 {
                     // Direct and scheduled writes visit every setter, including hidden levels.
-                    _ = HasBaseline(null, stage, key);
+                    bool resolving = ResolvingParameter;
+                    ResolvingParameter = true;
+                    try
+                    {
+                        _ = HasBaseline(null, stage, key);
+                    }
+                    finally
+                    {
+                        ResolvingParameter = resolving;
+                    }
                 }
                 else if (stage.TryGetParameter(key, out float current))
                 {
@@ -915,7 +924,7 @@ namespace WallstopStudios.DxAudio
                 }
                 else if (!hit)
                 {
-                    return false;
+                    return applied;
                 }
                 else if (stage.TryGetParameterDescriptor(key, out DspParameterDescriptor descriptor) && !descriptor.IsWriteOnly)
                 {
@@ -924,7 +933,7 @@ namespace WallstopStudios.DxAudio
 
                 if (!IsPrepared || (channel != null && channel.Cancelled))
                 {
-                    return false;
+                    return applied;
                 }
 
                 // A getter may throw before the first trigger. Only the setter can have fired it.

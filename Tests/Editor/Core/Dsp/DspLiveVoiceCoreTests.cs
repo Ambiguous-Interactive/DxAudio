@@ -654,6 +654,9 @@ namespace WallstopStudios.DxAudio.Tests
             chain.Add(visible);
             DspLiveGraphProducer producer = PrepareHit(out _, chain);
             Assert.That(producer.WarmParameter("rack", "gain"), Is.True);
+            DspGraph next = new();
+            Assert.That(next.TryAddSource(new HitSource(), "next", out _), Is.True);
+            hidden.OnRead = () => Assert.That(producer.TryPrepare(next, 44_100, 256, 1, 7UL), Is.False);
             if (scheduled)
             {
                 Assert.That(producer.TryScheduleParameter(0, "rack", "gain", 0f), Is.True);
@@ -664,6 +667,7 @@ namespace WallstopStudios.DxAudio.Tests
                 Assert.That(producer.TryApplyParameter("rack", "gain", 0f), Is.True);
             }
 
+            hidden.OnRead = null;
             hidden.Bypassed = false;
             Assert.That(hidden.TryGetParameter("gain", out float first), Is.True);
             Assert.That(visible.TryGetParameter("gain", out float second), Is.True);
@@ -740,6 +744,63 @@ namespace WallstopStudios.DxAudio.Tests
             {
                 Assert.That(source.GainAtHit, Is.EqualTo(0.25f));
             }
+        }
+
+        [TestCase(false)]
+        [TestCase(true)]
+        public void ClearingASharedUpdateCountsTheStageThatAcceptedIt(bool hit)
+        {
+            DspChain chain = new();
+            HitEffect first = new();
+            HitEffect second = new();
+            if (hit)
+            {
+                first.MakeGainWriteOnly();
+                second.MakeGainWriteOnly();
+            }
+
+            chain.Add(first);
+            chain.Add(second);
+            DspLiveGraphProducer producer = PrepareHit(out _, chain);
+            DspLiveParameterChannel channel = new(1);
+            int writes = 0;
+            first.OnWrite = () =>
+            {
+                ++writes;
+                Thread worker = new(channel.ClearPending);
+                worker.Start();
+                Assert.That(worker.Join(TimeSpan.FromSeconds(5)), Is.True);
+            };
+            second.OnWrite = () => Assert.Fail("A cleared value reached the second stage.");
+            Assert.That(channel.TryWrite("rack", "gain", 0f), Is.True);
+            Assert.That(producer.DrainParameters(channel), Is.EqualTo(1));
+            Assert.That(channel.PendingCount, Is.Zero);
+            Assert.That(producer.DrainParameters(channel), Is.Zero);
+            Assert.That(writes, Is.EqualTo(1));
+        }
+
+        [Test]
+        public void APartlyAppliedMuteStaysPendingUntilTheOtherStageIsReady()
+        {
+            DspChain chain = new();
+            HitEffect first = new();
+            HitEffect second = new();
+            chain.Add(first);
+            chain.Add(second);
+            DspLiveGraphProducer producer = PrepareHit(out _, chain);
+            DspLiveParameterChannel channel = new(2);
+            first.OnWrite = () => second.Bypassed = true;
+            Assert.That(channel.TryWrite("rack", "accent", 1f), Is.True);
+            Assert.That(channel.TryWrite("rack", "gain", 0f), Is.True);
+            Assert.That(producer.DrainParameters(channel), Is.EqualTo(1));
+            Assert.That(channel.PendingCount, Is.EqualTo(2));
+            Assert.That(first.Hits, Is.Zero);
+            first.OnWrite = null;
+            second.Bypassed = false;
+            Assert.That(producer.DrainParameters(channel), Is.EqualTo(2));
+            Assert.That(first.GainAtHit, Is.Zero);
+            Assert.That(second.GainAtHit, Is.Zero);
+            Assert.That(second.Hits, Is.EqualTo(1));
         }
 
         [Test]
