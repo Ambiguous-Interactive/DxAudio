@@ -720,7 +720,15 @@ namespace WallstopStudios.DxAudio
                     else if (_graph.TryGetChain(node, out chain))
                     {
                         ++chain.ParameterDepth;
-                        if (TryParseChainKey(parameterKey, chain.Count, out effect, out key))
+                        // A change in readability leaves the indexed key intact.
+                        bool reuse = 0 <= existingCacheIndex && _resolvedTargets[existingCacheIndex].ChainVersion == chain.StructureVersion;
+                        if (reuse)
+                        {
+                            effect = _resolvedTargets[existingCacheIndex].EffectIndex;
+                            key = _resolvedTargets[existingCacheIndex].ResolvedKey;
+                        }
+
+                        if (reuse || TryParseChainKey(parameterKey, chain.Count, out effect, out key))
                         {
                             bool supported = 0 <= effect ? chain.SupportsParameter(effect, key) : chain.SupportsParameter(key);
                             valid = supported && TryCaptureChainBaselines(chain, effect, key);

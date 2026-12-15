@@ -627,18 +627,36 @@ namespace WallstopStudios.DxAudio.Tests
             chain.Add(effect);
             DspLiveGraphProducer producer = PrepareHit(out HitSource source, chain);
             Assert.That(producer.WarmParameter("rack", key), Is.True);
-            effect.Bypassed = false;
             DspLiveParameterChannel channel = new(3);
             Assert.That(channel.TryWrite("rack", "accent", 1f), Is.True);
-            Assert.That(channel.TryWrite("rack", key, 0f), Is.True);
             Assert.That(channel.TryWrite("note", "gain", 1f), Is.True);
-            source.BeforeGain = value => Assert.That(channel.TryWrite("note", "gain", value), Is.True);
+            Assert.That(channel.TryWrite("rack", key, 0f), Is.True);
+            source.BeforeGain = value =>
+            {
+                effect.Bypassed = false;
+                Assert.That(channel.TryWrite("note", "gain", value), Is.True);
+            };
             Assert.That(producer.DrainParameters(channel), Is.EqualTo(5));
             Assert.That(source.Changes, Is.EqualTo(3));
             Assert.That(effect.Hits, Is.EqualTo(1));
             Assert.That(effect.GainAtHit, Is.Zero);
             Assert.That(producer.DrainParameters(channel), Is.EqualTo(3));
             Assert.That(effect.Hits, Is.EqualTo(1));
+        }
+
+        [Test]
+        public void ALevelThatBecomesAHitIsNeverRetried()
+        {
+            DspChain chain = new();
+            HitEffect effect = new(trigger: true) { OnWrite = () => throw new InvalidOperationException("Already fired.") };
+            chain.Add(effect);
+            DspLiveGraphProducer producer = PrepareHit(out HitSource source, chain);
+            DspLiveParameterChannel channel = new(2);
+            Assert.That(channel.TryWrite("note", "gain", 1f), Is.True);
+            Assert.That(channel.TryWrite("rack", "0.gain", 1f), Is.True);
+            source.BeforeGain = _ => effect.Bypassed = true;
+            Assert.Throws<InvalidOperationException>(() => producer.DrainParameters(channel));
+            Assert.That(channel.PendingCount, Is.Zero);
         }
 
         [TestCase("0.accent")]

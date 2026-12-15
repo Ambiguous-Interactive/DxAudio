@@ -285,8 +285,8 @@ namespace WallstopStudios.DxAudio
         private int DrainPass(DspRenderer renderer, Span<(int slot, int bits)> hits, Span<int> levels)
         {
             int applied = 0;
-            Span<bool> classified = stackalloc bool[MaximumCapacity];
-            classified.Clear();
+            Span<bool> wasLevel = stackalloc bool[MaximumCapacity];
+            wasLevel.Clear();
             int nextHit = 0;
             int hitCount = 0;
             int limit = BoundCount;
@@ -306,8 +306,9 @@ namespace WallstopStudios.DxAudio
                         continue;
                     }
 
-                    classified[slot] = true;
-                    if (!renderer.ResolveLiveTarget(slot, _nodePaths[slot], _parameterKeys[slot]).readable)
+                    // Use the warmed key as a hint and check access after preceding setters.
+                    wasLevel[slot] = renderer.ResolveLiveTarget(slot, _nodePaths[slot], _parameterKeys[slot], checkAccess: false).readable;
+                    if (!wasLevel[slot])
                     {
                         if (!renderer.IsPrepared || _cleared)
                         {
@@ -315,6 +316,7 @@ namespace WallstopStudios.DxAudio
                         }
 
                         int bits = Consume(slot);
+                        _feedback[slot] = false;
                         if (bits != Empty)
                         {
                             hits[hitCount++] = (slot, bits);
@@ -336,7 +338,7 @@ namespace WallstopStudios.DxAudio
                 for (int index = 0; index < count; ++index)
                 {
                     int slot = levels[index];
-                    (int node, int effect, string key, bool readable) = renderer.ResolveLiveTarget(slot, _nodePaths[slot], _parameterKeys[slot], !classified[slot]);
+                    (int node, int effect, string key, bool readable) = renderer.ResolveLiveTarget(slot, _nodePaths[slot], _parameterKeys[slot]);
                     if (!renderer.IsPrepared || _cleared)
                     {
                         return applied;
@@ -344,10 +346,17 @@ namespace WallstopStudios.DxAudio
 
                     if (!readable)
                     {
+                        if (wasLevel[slot] && key != null)
+                        {
+                            NoteWrite(slot);
+                        }
+
                         continue;
                     }
 
                     int bits = Consume(slot);
+                    // A later write from a worker is independent of the change we just took.
+                    _feedback[slot] = false;
                     try
                     {
                         if (bits != Empty && renderer.TryApplyResolved(node, effect, key, BitConverter.Int32BitsToSingle(bits)))
@@ -362,10 +371,33 @@ namespace WallstopStudios.DxAudio
                     }
                 }
 
+                // A level can expose another level on the rack. Find it before firing any hit.
+                for (int index = 0; index < hitCount; ++index)
+                {
+                    (int slot, int bits) = hits[index];
+                    if (renderer.ResolveLiveTarget(slot, _nodePaths[slot], _parameterKeys[slot]).readable)
+                    {
+                        hits[index].bits = Empty;
+                        Restore(slot, bits);
+                        NoteWrite(slot);
+                    }
+
+                    if (!renderer.IsPrepared || _cleared)
+                    {
+                        return applied;
+                    }
+                }
+
                 while (nextHit < hitCount)
                 {
                     (int slot, int bits) = hits[nextHit];
-                    (int node, int effect, string key, _) = renderer.ResolveLiveTarget(slot, _nodePaths[slot], _parameterKeys[slot], checkAccess: false);
+                    if (bits == Empty)
+                    {
+                        ++nextHit;
+                        continue;
+                    }
+
+                    (int node, int effect, string key, bool readable) = renderer.ResolveLiveTarget(slot, _nodePaths[slot], _parameterKeys[slot], checkAccess: 0 < nextHit);
                     if (!renderer.IsPrepared || _cleared)
                     {
                         return applied;
@@ -373,9 +405,10 @@ namespace WallstopStudios.DxAudio
 
                     // Advance before firing. A trigger that throws may already have sounded.
                     ++nextHit;
-                    if (_followUp && WaitingForChanges(_nodePaths[slot]))
+                    if (readable || (_followUp && WaitingForChanges(_nodePaths[slot])))
                     {
                         Restore(slot, bits);
+                        NoteWrite(slot);
                         continue;
                     }
 
@@ -399,7 +432,7 @@ namespace WallstopStudios.DxAudio
 
         private void Restore(int slot, int bits)
         {
-            if (!_cleared && Interlocked.CompareExchange(ref _pending[slot], bits, Empty) != Empty)
+            if (bits != Empty && !_cleared && Interlocked.CompareExchange(ref _pending[slot], bits, Empty) != Empty)
             {
                 Interlocked.Increment(ref _coalescedCount);
             }
