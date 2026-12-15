@@ -88,6 +88,17 @@ namespace WallstopStudios.DxAudio
         private double _currentPan;
         private long _totalPushedFrames;
 
+        internal static bool CanOpenVoice(int sampleRate, int channels, double targetLead, int chunkFrames)
+        {
+            double frames = Math.Ceiling(targetLead * sampleRate) - 1d + chunkFrames;
+            return CanOpen(sampleRate, channels, frames);
+        }
+
+        private static bool CanOpen(int sampleRate, int channels, double requestedFrames)
+        {
+            return 0 < sampleRate && 1 <= channels && channels <= 2 && AudioMath.IsFinite(requestedFrames) && 1d <= requestedFrames && requestedFrames <= MaximumCapacityFrames;
+        }
+
         private static int NextPowerOfTwo(int value)
         {
             int result = MinimumCapacityFrames;
@@ -127,7 +138,7 @@ namespace WallstopStudios.DxAudio
         /// <summary>Opens the ring sink for <paramref name="sampleRate"/> and <paramref name="channels"/>, pre-allocating its segment pool.</summary>
         public bool TryOpen(int sampleRate, int channels, double capacitySeconds = DefaultCapacitySeconds)
         {
-            return Open(sampleRate, channels, Math.Ceiling(sampleRate * capacitySeconds));
+            return Open(sampleRate, channels, Math.Ceiling(sampleRate * capacitySeconds), preserveOutput: false);
         }
 
         /// <summary>Pushes one interleaved PCM block of <paramref name="frameCount"/> frames into the active ring segment.</summary>
@@ -417,22 +428,34 @@ namespace WallstopStudios.DxAudio
             return writtenFrames;
         }
 
-        internal bool TryOpenVoice(int sampleRate, int channels, double targetLead, int chunkFrames)
+        internal bool TryOpenVoice(int sampleRate, int channels, double targetLead, int chunkFrames, bool preserveOutput = false)
         {
             // The pump can push a whole chunk as soon as the lead falls short by even one frame.
             double frames = Math.Ceiling(targetLead * sampleRate) - 1d + chunkFrames;
-            return Open(sampleRate, channels, frames);
+            return Open(sampleRate, channels, frames, preserveOutput);
         }
 
-        private bool Open(int sampleRate, int channels, double requestedFrames)
+        internal void ResetOutput()
+        {
+            Volatile.Write(ref _targetVolume, 1f);
+            Volatile.Write(ref _targetPan, 0f);
+        }
+
+        internal void SuspendPlayback()
+        {
+            // Invalidates a callback that checked playback before a busy stop or device change.
+            _ = Interlocked.Increment(ref _playbackVersion);
+        }
+
+        private bool Open(int sampleRate, int channels, double requestedFrames, bool preserveOutput)
         {
             Close();
-            if (sampleRate <= 0 || channels < 1 || 2 < channels || !AudioMath.IsFinite(requestedFrames) || requestedFrames < 1d || MaximumCapacityFrames < requestedFrames)
+            if (!CanOpen(sampleRate, channels, requestedFrames))
             {
                 return false;
             }
 
-            int capacityFrames = NextPowerOfTwo((int)requestedFrames);
+            int capacityFrames = NextPowerOfTwo(AudioMath.TruncateToInt(requestedFrames, 1, MaximumCapacityFrames));
             double smoothingAlpha = AudioMath.OnePoleCoefficientDouble(OutputSmoothingSeconds, sampleRate);
             int generation = unchecked(_openGeneration + 1);
             _openGeneration = generation;
@@ -450,8 +473,12 @@ namespace WallstopStudios.DxAudio
             SampleRate = sampleRate;
             Channels = channels;
             CapacityFrames = capacityFrames;
-            Volatile.Write(ref _targetVolume, 1f);
-            Volatile.Write(ref _targetPan, 0f);
+            // The consumer reads these targets on the first frame of a new generation.
+            if (!preserveOutput)
+            {
+                ResetOutput();
+            }
+
             _totalPushedFrames = 0L;
             Volatile.Write(ref _isOpen, 1);
             return true;

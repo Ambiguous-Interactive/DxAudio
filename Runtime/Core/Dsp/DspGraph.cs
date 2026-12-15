@@ -73,6 +73,9 @@ namespace WallstopStudios.DxAudio
         /// <summary>Prepared output node index, or -1 until prepared.</summary>
         public int OutputNode => IsPrepared ? _output : -1;
 
+        // A layout failure clears IsPrepared. Reuse the input unless an edit connected another signal.
+        internal int ReusableInput => 0 <= _input && _input < NodeCount && _sources[_input] == null && !HasIncomingAudioEdge(_input) ? _input : -1;
+
         /// <summary>Monotonic revision incremented whenever topology or prepared layout changes.</summary>
         internal int StructureVersion { get; private set; }
         internal bool IsBusy => 0 < _activeCalls;
@@ -107,7 +110,7 @@ namespace WallstopStudios.DxAudio
         private int _controlSubBlockOffset;
         private int _channels;
         private int _blockFrames;
-        private int _input;
+        private int _input = -1;
         private int _output;
         private float[][] _buffers;
         private float[][] _edgeLines;
@@ -1194,6 +1197,24 @@ namespace WallstopStudios.DxAudio
             }
 
             return sample;
+        }
+
+        internal bool TryPrepareForRender(int sampleRate, int blockFrames, int channels, int inputNode, int outputNode, out string error)
+        {
+            bool matches = IsPrepared && SampleRate == sampleRate && Channels == channels && blockFrames <= MaxBlockSize && InputNode == inputNode && OutputNode == outputNode;
+            if (!matches && !TryPrepare(sampleRate, blockFrames, channels, inputNode, outputNode, out error))
+            {
+                return false;
+            }
+
+            if (!TryRestoreModulation())
+            {
+                error = "A modulation target refused its original value.";
+                return false;
+            }
+
+            error = string.Empty;
+            return true;
         }
 
         internal bool TryRestoreModulation()

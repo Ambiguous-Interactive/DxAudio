@@ -385,7 +385,7 @@ namespace WallstopStudios.DxAudio.Tests
         public void LiveRingFitsAFullChunkJustBelowItsLead(int rate, double seconds, int chunk, int capacity)
         {
             NativeLiveAudioRingSink sink = new();
-            Assert.That(sink.TryOpenVoice(rate, 2, seconds, chunk), Is.EqualTo(0 < capacity));
+            Assert.That(sink.TryOpenVoice(rate, 2, seconds, chunk, preserveOutput: false), Is.EqualTo(0 < capacity));
             Assert.That(sink.CapacityFrames, Is.EqualTo(capacity));
             if (0 < capacity)
             {
@@ -399,6 +399,33 @@ namespace WallstopStudios.DxAudio.Tests
 
             Assert.That(sink.TryOpen(192_000, 2), Is.False, "The direct sink still requires its full half second.");
             Assert.That(sink.IsOpen, Is.False);
+        }
+
+        [Test]
+        public void OnlyDeviceReloadsRetainMuteAndPan()
+        {
+            NativeLiveAudioRingSink sink = new();
+            Assert.That(sink.TryOpen(48_000, 2), Is.True);
+            Assert.That(sink.TrySetVolume(0f), Is.True);
+            float[] input = { 1f, 1f };
+            float[] output = new float[2];
+            CheckFirstFrame(0f, 0f);
+            Assert.That(sink.TrySetVolume(0.5f), Is.True);
+            Assert.That(sink.TrySetPan(-1f), Is.True);
+            CheckFirstFrame(0.5f, 0f);
+            Assert.That(sink.TryOpen(48_000, 2), Is.True);
+            Assert.That(sink.TryPush(input, 1, out _), Is.True);
+            Assert.That(sink.ReadBlock(output, 1, 2), Is.EqualTo(1));
+            Assert.That(output, Is.EqualTo(input));
+
+            void CheckFirstFrame(float left, float right)
+            {
+                Assert.That(sink.TryOpenVoice(192_000, 2, 0.1d, 512, preserveOutput: true), Is.True);
+                Assert.That(sink.TryPush(input, 1, out _), Is.True);
+                Assert.That(sink.ReadBlock(output, 1, 2), Is.EqualTo(1));
+                Assert.That(output[0], Is.EqualTo(left));
+                Assert.That(output[1], Is.EqualTo(right));
+            }
         }
 
         [TestCase(true, 0, TestName = "A hit bound first hears the queued mute")]
@@ -1985,6 +2012,22 @@ namespace WallstopStudios.DxAudio.Tests
             Assert.That(sink.ReadBlock(sample, 1, 1), Is.EqualTo(1));
             Assert.That(sample[0], Is.EqualTo(0.75f));
             Assert.That(sink.UnderrunCount, Is.Zero);
+        }
+
+        [Test]
+        public void SuspendingPlaybackSilencesAnEarlierCallbackVersion()
+        {
+            NativeLiveAudioRingSink sink = new();
+            Assert.That(sink.TryOpen(48_000, 1), Is.True);
+            float[] sample = { 0.5f };
+            Assert.That(sink.TryPush(sample, 1, out _), Is.True);
+            int previous = sink.PlaybackVersion;
+            sink.SuspendPlayback();
+            Assert.That(sink.ReadBlock(sample, 1, 1, previous), Is.Zero);
+            Assert.That(sample[0], Is.Zero);
+            Assert.That(sink.UnderrunCount, Is.Zero);
+            Assert.That(sink.ReadBlock(sample, 1, 1), Is.EqualTo(1));
+            Assert.That(sample[0], Is.EqualTo(0.5f));
         }
 
         [Test]

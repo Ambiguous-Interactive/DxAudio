@@ -1,6 +1,7 @@
 namespace WallstopStudios.DxAudio
 {
     using System;
+    using System.Runtime.CompilerServices;
 
     /// <summary>
     /// Deterministic, resumable offline renderer for a <see cref="DspGraph"/>: prepares once, derives per-node source
@@ -33,7 +34,16 @@ namespace WallstopStudios.DxAudio
         /// Whether <see cref="TryPrepare(DspGraph, int, int, int, ulong, long)"/> accepted a graph and that graph still
         /// holds the same prepared structure and layout.
         /// </summary>
-        public bool IsPrepared => _prepared && _graph != null && _graph.IsPrepared && _graph.StructureVersion == _graphVersion;
+        public bool IsPrepared
+        {
+            [MethodImpl(MethodImplOptions.AggressiveInlining)]
+            get
+            {
+                // A live voice may switch graphs while another thread posts a parameter.
+                DspGraph graph = _graph;
+                return _prepared && graph != null && graph.IsPrepared && graph.StructureVersion == _graphVersion;
+            }
+        }
 
         /// <summary>Prepared sample rate in hertz; zero until prepared.</summary>
         public int SampleRate { get; private set; }
@@ -352,22 +362,8 @@ namespace WallstopStudios.DxAudio
             }
 
             using ParameterScope parameters = new(this);
-            bool graphMatches =
-                graph.IsPrepared
-                && graph.SampleRate == sampleRate
-                && graph.Channels == channels
-                && blockFrames <= graph.MaxBlockSize
-                && graph.InputNode == inputNode
-                && graph.OutputNode == outputNode;
-
-            if (!graphMatches && !graph.TryPrepare(sampleRate, blockFrames, channels, inputNode, outputNode, out error))
+            if (!graph.TryPrepareForRender(sampleRate, blockFrames, channels, inputNode, outputNode, out error))
             {
-                return false;
-            }
-
-            if (!graph.TryRestoreModulation())
-            {
-                error = "A modulation target refused its original value.";
                 return false;
             }
 
