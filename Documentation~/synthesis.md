@@ -184,6 +184,12 @@ A change posted by a stage waits until the broadcast returns. Use keys such as `
 address stages independently. Avoid sending both `gain` and `0.gain` for the same level in
 one pump. They occupy separate slots.
 
+Edit a `DspGraph` between calls on its owning thread. While it is preparing, running,
+resetting, or reading a modulation socket, a callback cannot add a node or wire, change
+a node path or prepare the graph again. These operations return false. A nested reset
+or process call has no effect. A nested render on the busy graph returns zero frames.
+Retry after the original call returns. These checks do not synchronize threads.
+
 Finish pending updates before replacing an effect. Add, remove or clear stages between pumps,
 then warm the changed keys again. Editing a chain from its parameter getter or during a live
 batch throws `InvalidOperationException`. If you replace a stage before a retry, send its levels

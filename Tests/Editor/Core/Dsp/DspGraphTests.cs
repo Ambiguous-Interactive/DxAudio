@@ -748,6 +748,159 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             Assert.That(graph.LatencySamples, Is.Zero);
         }
 
+        [TestCase("prepare")]
+        [TestCase("render")]
+        [TestCase("reset")]
+        [TestCase("read")]
+        public void ACallbackCannotInvalidateGraphBuffers(string phase)
+        {
+            DspGraph graph = new();
+            CallbackSource source = new();
+            Assert.That(graph.TryAddSource(source, out int output), Is.True);
+            Assert.That(graph.TryAddSource(new DspLfo(), out int lfo), Is.True);
+            Assert.That(graph.TryAddModulationEdge(lfo, output, "gain", 0f, 0.25f), Is.True);
+            int calls = 0;
+            float[] samples = new float[32];
+            void CheckEdit()
+            {
+                source.OnRead = null;
+                ++calls;
+                Assert.That(graph.TryGetModulationSocket(output, "gain", out _), Is.True);
+                Assert.That(graph.TryAddNode(new DspChain(), out int node), Is.False);
+                Assert.That(node, Is.EqualTo(-1));
+                Assert.That(graph.TryAddSource(new DspLfo(), out _), Is.False);
+                Assert.That(graph.TrySetNodePath(output, "other"), Is.False);
+                Assert.That(graph.TryPrepare(44_100, 16, 2, output, out string error), Is.False);
+                Assert.That(error, Is.Not.Empty);
+            }
+
+            if (string.Equals(phase, "prepare", StringComparison.Ordinal))
+            {
+                source.OnRead = CheckEdit;
+            }
+
+            Assert.That(graph.TryPrepare(SampleRate, 32, 1, output), Is.True);
+            if (string.Equals(phase, "render", StringComparison.Ordinal))
+            {
+                source.OnRead = CheckEdit;
+            }
+
+            graph.Process(samples, 0, samples.Length, 1);
+            Assert.That(samples, Is.All.EqualTo(0.25f));
+            if (string.Equals(phase, "reset", StringComparison.Ordinal) || string.Equals(phase, "read", StringComparison.Ordinal))
+            {
+                source.OnRead = CheckEdit;
+            }
+
+            if (string.Equals(phase, "read", StringComparison.Ordinal))
+            {
+                Assert.That(graph.TryGetModulationSocket(output, "gain", out _), Is.True);
+            }
+
+            graph.Reset();
+            Assert.That(calls, Is.EqualTo(1));
+            Assert.That(source.Gain, Is.EqualTo(0.75f));
+            Assert.That(graph.IsPrepared, Is.True);
+            Assert.That(graph.SampleRate, Is.EqualTo(SampleRate));
+            Assert.That(graph.TryAddNode(new DspChain(), out _), Is.True);
+        }
+
+        [Test]
+        public void AnEditThatCannotRestoreAGainLeavesTheGraphIntact()
+        {
+            DspGraph graph = new();
+            CallbackSource source = new();
+            Assert.That(graph.TryAddSource(source, out int output), Is.True);
+            Assert.That(graph.TryAddSource(new DspLfo(), out int lfo), Is.True);
+            Assert.That(graph.TryAddModulationEdge(lfo, output, "gain", 0f, 0.25f), Is.True);
+            Assert.That(graph.TryPrepare(SampleRate, 32, 1, output), Is.True);
+            graph.Process(new float[32], 0, 32, 1);
+            source.OnRead = () => throw new InvalidOperationException();
+            Assert.Throws<InvalidOperationException>(() => graph.TryAddNode(new DspChain(), out _));
+            Assert.That(graph.NodeCount, Is.EqualTo(2));
+            Assert.That(graph.IsPrepared, Is.True);
+            source.OnRead = null;
+            Assert.That(graph.TryAddNode(new DspChain(), out int added), Is.True);
+            Assert.That(added, Is.EqualTo(2));
+            Assert.That(source.Gain, Is.EqualTo(0.75f));
+            Assert.That(graph.IsPrepared, Is.False);
+        }
+
+        [TestCase(false, false)]
+        [TestCase(false, true)]
+        [TestCase(true, false)]
+        [TestCase(true, true)]
+        public void NestedSetupAndRenderingLeaveTheCurrentBlockIntact(bool input, bool explicitNodes)
+        {
+            DspGraph graph = new();
+            CallbackSource source = new();
+            Assert.That(graph.TryAddSource(source, out int output), Is.True);
+            DspRenderer renderer = new();
+            Assert.That(renderer.TryPrepare(graph, SampleRate, 32, 1, 7UL, 96), Is.True);
+            DspLiveGraphProducer live = new();
+            DspGraph other = new();
+            Assert.That(other.TryAddSource(new CallbackSource(), out _), Is.True);
+            Assert.That(live.TryPrepare(other, 44_100, 32, 2, 3UL), Is.True);
+
+            float[] block = new float[32];
+            float[] nested = new float[32];
+            Assert.That(renderer.Render(32, block, 0), Is.EqualTo(32));
+            ulong seed = source.Seed;
+            int calls = 0;
+            source.OnRender = () =>
+            {
+                source.OnRender = null;
+                ++calls;
+                bool changed = explicitNodes ? live.TryPrepare(graph, -1, output, SampleRate, 32, 1, 11UL, 96, out _) : live.TryPrepare(graph, SampleRate, 32, 1, 11UL);
+                Assert.That(changed, Is.False);
+                Assert.That(renderer.TryPrepare(other, SampleRate, 32, 1, 11UL, 96), Is.False);
+                renderer.Reset();
+                int count = input ? renderer.Render(32, block, 0, nested, 0) : renderer.Render(32, nested, 0);
+                Assert.That(count, Is.Zero);
+                Assert.That(renderer.RenderedFrames, Is.EqualTo(32));
+            };
+
+            Assert.That(renderer.Render(32, block, 0), Is.EqualTo(32));
+            Assert.That(calls, Is.EqualTo(1));
+            Assert.That(block, Is.All.EqualTo(0.75f));
+            Assert.That(source.Seed, Is.EqualTo(seed));
+            Assert.That(renderer.RenderedFrames, Is.EqualTo(64));
+            Assert.That(live.IsPrepared, Is.True);
+            Assert.That(live.SampleRate, Is.EqualTo(44_100));
+            Assert.That(live.Channels, Is.EqualTo(2));
+            Assert.That(live.TryPrepare(graph, SampleRate, 32, 1, 11UL), Is.True);
+        }
+
+        private sealed class CallbackSource : DspSource
+        {
+            public override string DisplayName => "Callback";
+            public float Gain { get; private set; } = 0.75f;
+            public Action OnRead;
+            public Action OnRender;
+
+            public CallbackSource()
+            {
+                RegisterParameter("gain", Read, value => Gain = value);
+            }
+
+            public override void Process(float[] buffer, int offset, int count, int channels)
+            {
+                OnRender?.Invoke();
+                for (int i = 0; i < count; ++i)
+                {
+                    buffer[offset + i] = Gain;
+                }
+            }
+
+            protected override void PrepareCore(int sampleRate, int maxBlockSize, int channels) { }
+
+            private float Read()
+            {
+                OnRead?.Invoke();
+                return Gain;
+            }
+        }
+
         /// <summary>Emits a single impulse delayed by <see cref="LatencySamples"/> when triggered.</summary>
         private sealed class ImpulseSource : DspSource
         {

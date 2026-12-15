@@ -24,8 +24,6 @@ namespace WallstopStudios.DxAudio
         /// <summary>Maximum byte size of the renderer's internal interleaved block buffer.</summary>
         public const int MaximumBlockBytes = DspGraph.MaximumPreparedBytes;
 
-        internal const string BusyWithParameters = "Wait for the current parameter update to finish before preparing a graph.";
-
         private const int InitialEventCapacity = 16;
         private const int InitialBaselineCapacity = 16;
 
@@ -72,6 +70,7 @@ namespace WallstopStudios.DxAudio
         public int LatencySamples => IsPrepared ? _graph.LatencySamples : 0;
 
         internal bool TrackLiveParameters { get; set; }
+        internal bool IsBusy => ResolvingParameter || _graph?.IsBusy == true;
         internal bool ResolvingParameter { get; private set; }
 
         private readonly ulong[] _derivedSourceSeeds = new ulong[DspGraph.MaximumNodes];
@@ -182,9 +181,9 @@ namespace WallstopStudios.DxAudio
         /// <summary>Prepares the renderer for <paramref name="graph"/> and names any refusal reason in <paramref name="error"/>.</summary>
         public bool TryPrepare(DspGraph graph, int sampleRate, int blockFrames, int channels, ulong seed, long totalFrames, out string error)
         {
-            if (ResolvingParameter)
+            if (IsBusy || graph?.IsBusy == true)
             {
-                error = BusyWithParameters;
+                error = DspGraph.BusyMessage;
                 return false;
             }
 
@@ -221,9 +220,9 @@ namespace WallstopStudios.DxAudio
         /// <remarks>Pass a negative <paramref name="inputNode"/> for a source-rooted graph without an external input.</remarks>
         public bool TryPrepare(DspGraph graph, int inputNode, int outputNode, int sampleRate, int blockFrames, int channels, ulong seed, long totalFrames, out string error)
         {
-            if (ResolvingParameter)
+            if (IsBusy || graph?.IsBusy == true)
             {
-                error = BusyWithParameters;
+                error = DspGraph.BusyMessage;
                 return false;
             }
 
@@ -443,7 +442,7 @@ namespace WallstopStudios.DxAudio
         /// </summary>
         public void Reset()
         {
-            if (!IsPrepared)
+            if (!IsPrepared || IsBusy)
             {
                 return;
             }
@@ -492,7 +491,7 @@ namespace WallstopStudios.DxAudio
         /// </summary>
         public int Render(int maxFrames, float[] destination, int offset)
         {
-            if (!IsPrepared || destination == null || maxFrames <= 0 || offset < 0)
+            if (!IsPrepared || IsBusy || destination == null || maxFrames <= 0 || offset < 0)
             {
                 return 0;
             }
@@ -544,7 +543,7 @@ namespace WallstopStudios.DxAudio
         /// </summary>
         public int Render(int maxFrames, float[] source, int sourceOffset, float[] destination, int destinationOffset)
         {
-            if (!IsPrepared || source == null || destination == null || maxFrames <= 0 || sourceOffset < 0 || destinationOffset < 0)
+            if (!IsPrepared || IsBusy || source == null || destination == null || maxFrames <= 0 || sourceOffset < 0 || destinationOffset < 0)
             {
                 return 0;
             }

@@ -127,7 +127,7 @@ namespace WallstopStudios.DxAudio
         {
             if (_busy || _producer.UpdatingParameters)
             {
-                error = DspRenderer.BusyWithParameters;
+                error = DspGraph.BusyMessage;
                 return false;
             }
 
@@ -160,9 +160,9 @@ namespace WallstopStudios.DxAudio
         /// </summary>
         public bool TryPrepare(DspGraph graph, int sampleRate, int channels, ulong seed, long totalFrames, out string error)
         {
-            if (_busy || _producer.UpdatingParameters)
+            if (_busy || _producer.UpdatingParameters || graph?.IsBusy == true)
             {
-                error = DspRenderer.BusyWithParameters;
+                error = DspGraph.BusyMessage;
                 return false;
             }
 
