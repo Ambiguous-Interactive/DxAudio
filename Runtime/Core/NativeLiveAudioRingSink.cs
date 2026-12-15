@@ -88,6 +88,17 @@ namespace WallstopStudios.DxAudio
         private double _currentPan;
         private long _totalPushedFrames;
 
+        internal static bool CanOpenVoice(int sampleRate, int channels, double targetLead, int chunkFrames)
+        {
+            double frames = Math.Ceiling(targetLead * sampleRate) - 1d + chunkFrames;
+            return CanOpen(sampleRate, channels, frames);
+        }
+
+        private static bool CanOpen(int sampleRate, int channels, double requestedFrames)
+        {
+            return 0 < sampleRate && 1 <= channels && channels <= 2 && AudioMath.IsFinite(requestedFrames) && 1d <= requestedFrames && requestedFrames <= MaximumCapacityFrames;
+        }
+
         private static int NextPowerOfTwo(int value)
         {
             int result = MinimumCapacityFrames;
@@ -439,12 +450,12 @@ namespace WallstopStudios.DxAudio
         private bool Open(int sampleRate, int channels, double requestedFrames, bool preserveOutput)
         {
             Close();
-            if (sampleRate <= 0 || channels < 1 || 2 < channels || !AudioMath.IsFinite(requestedFrames) || requestedFrames < 1d || MaximumCapacityFrames < requestedFrames)
+            if (!CanOpen(sampleRate, channels, requestedFrames))
             {
                 return false;
             }
 
-            int capacityFrames = NextPowerOfTwo((int)requestedFrames);
+            int capacityFrames = NextPowerOfTwo(AudioMath.TruncateToInt(requestedFrames, 1, MaximumCapacityFrames));
             double smoothingAlpha = AudioMath.OnePoleCoefficientDouble(OutputSmoothingSeconds, sampleRate);
             int generation = unchecked(_openGeneration + 1);
             _openGeneration = generation;

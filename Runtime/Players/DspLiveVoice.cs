@@ -223,14 +223,14 @@ namespace WallstopStudios.DxAudio
         public bool TrySetParameter(string nodePath, string parameterKey, float value)
         {
             DspLiveParameterChannel channel = PostingChannel;
-            return channel != null && channel.TryWrite(nodePath, parameterKey, value);
+            return channel != null && channel.TryWrite(nodePath, parameterKey, value) && ReferenceEquals(Volatile.Read(ref _channel), channel);
         }
 
         /// <summary>Enqueues a latest-wins parameter target into a pre-bound slot with O(1) cost and zero allocations.</summary>
         public bool TrySetParameter(int parameterSlot, float value)
         {
             DspLiveParameterChannel channel = PostingChannel;
-            return channel != null && channel.TryWrite(parameterSlot, value);
+            return channel != null && channel.TryWrite(parameterSlot, value) && ReferenceEquals(Volatile.Read(ref _channel), channel);
         }
 
         /// <summary>Schedules a sample-accurate parameter event on the underlying renderer timeline.</summary>
@@ -242,17 +242,20 @@ namespace WallstopStudios.DxAudio
             }
 
             bool completed = false;
+            bool scheduled = false;
+            int revision = _deviceRevision;
             _busy = true;
             try
             {
-                bool scheduled = _producer.TryScheduleParameter(frame, nodePath, parameterKey, value);
+                scheduled = _producer.TryScheduleParameter(frame, nodePath, parameterKey, value) && !_producer.Renderer.StopPending;
                 completed = true;
-                return scheduled;
             }
             finally
             {
                 FinishUpdate(completed);
             }
+
+            return scheduled && revision == _deviceRevision;
         }
 
         /// <summary>Sets the live output gain in [0, 1], smoothed on the audio thread.</summary>
@@ -354,6 +357,10 @@ namespace WallstopStudios.DxAudio
             }
 
             _ = _sink.ReadBlock(data, length / channels, channels, version);
+            if (_sink.PlaybackVersion != version)
+            {
+                Array.Clear(data, 0, length);
+            }
         }
 
         /// <summary>Unity audio-thread callback; delegates directly to <see cref="ProcessBuffer"/>.</summary>
@@ -865,6 +872,12 @@ namespace WallstopStudios.DxAudio
             if (!AudioMath.IsFinite(frameBudget) || frameBudget <= 0d)
             {
                 frameBudget = LiveAudioPump.DefaultFrameBudgetMilliseconds;
+            }
+
+            if (!NativeLiveAudioRingSink.CanOpenVoice(sampleRate, channels, targetLead, chunkFrames))
+            {
+                error = "The lead time and render chunk exceed the live audio buffer. Choose a shorter lead or smaller chunk.";
+                return false;
             }
 
             // Validate a replacement before the renderer discards the old graph's rewind state.

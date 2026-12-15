@@ -687,7 +687,10 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             CallbackSource source = new();
             DspGraph graph = new();
             Assert.That(graph.TryAddSource(source, "osc", out _), Is.True);
-            Assert.That(voice.TryPrepare(graph, 48_000, 2, 7UL, frames, out string error), Is.True, error);
+            AudioLayout layout = new();
+            layout.Refresh();
+            int originalRate = layout.SampleRate == 48_000 ? 44_100 : 48_000;
+            Assert.That(voice.TryPrepare(graph, originalRate, 2, 7UL, frames, out string error), Is.True, error);
             Assert.That(voice.TryBindParameter("osc", "trigger", out int hit), Is.True);
             Assert.That(voice.TrySetParameter("osc", "gain", 0.25f), Is.True);
             Assert.That(voice.StartLive(), Is.True);
@@ -705,14 +708,14 @@ namespace WallstopStudios.DxAudio.Tests.Editor
                     Assert.That(voice.TrySetParameter(hit, 1f), Is.False);
                     throw new InvalidOperationException("Still restoring.");
                 };
-                Assert.Throws<InvalidOperationException>(() => voice.TryPrepare(graph, 48_000, 2, 7UL, frames, out _));
+                Assert.Throws<InvalidOperationException>(() => voice.TryPrepare(graph, originalRate, 2, 7UL, frames, out _));
                 Assert.Throws<InvalidOperationException>(() => voice.StartLive());
             }
             else
             {
                 source.RefuseReset = true;
                 voice.StopLive();
-                Assert.That(voice.TryPrepare(graph, 48_000, 2, 7UL, frames, out _), Is.False);
+                Assert.That(voice.TryPrepare(graph, originalRate, 2, 7UL, frames, out _), Is.False);
                 voice.OnAudioConfigurationChanged(true);
                 Assert.That(voice.StartLive(), Is.False);
                 source.RefuseReset = false;
@@ -732,7 +735,6 @@ namespace WallstopStudios.DxAudio.Tests.Editor
 
             Assert.That(voice.StartLive(), Is.True);
             source.DuringGain = null;
-            AudioLayout layout = new();
             layout.Refresh();
             Assert.That(voice.SampleRate, Is.EqualTo(layout.SampleRate));
             float[] first = new float[voice.Channels];
@@ -921,6 +923,51 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             Assert.That(voice.IsPrepared, Is.True);
             Assert.That(voice.StartLive(), Is.True);
             Assert.That(voice.SampleRate, Is.EqualTo(device.SampleRate));
+            voice.StopLive();
+        }
+
+        [Test]
+        public void AnOversizedReplacementRingPreservesThePreviousVoiceAndSlots()
+        {
+            using MadeObjects made = new();
+            DspLiveVoice voice = CreateVoice(made);
+            CallbackSource first = new();
+            DspGraph original = new();
+            Assert.That(original.TryAddSource(first, "osc", out _), Is.True);
+            Assert.That(voice.TryPrepare(original, 48_000, 2, 7UL, long.MaxValue, out string error), Is.True, error);
+            Assert.That(voice.TryBindParameter("osc", "gain", out int slot), Is.True);
+
+            DspGraph oversized = new();
+            Assert.That(oversized.TryAddSource(new CallbackSource(), "next", out _), Is.True);
+            // Default lead (60 ms) at 1,200,000 Hz exceeds MaximumCapacityFrames (65,536).
+            Assert.That(voice.TryPrepare(oversized, 1_200_000, 2, 9UL, long.MaxValue, out string refusal), Is.False);
+            Assert.That(refusal, Does.Contain("buffer"));
+            Assert.That(voice.IsPrepared, Is.True);
+            Assert.That(voice.SampleRate, Is.EqualTo(48_000));
+            Assert.That(voice.TrySetParameter(slot, 0.375f), Is.True);
+            Assert.That(voice.StartLive(), Is.True);
+            float[] block = new float[8];
+            voice.ProcessBuffer(block, 2);
+            Assert.That(block, Is.All.EqualTo(0.375f));
+            voice.StopLive();
+        }
+
+        [Test]
+        public void SchedulingReturnsFalseWhenAGetterTriggersADeviceReload()
+        {
+            using MadeObjects made = new();
+            DspLiveVoice voice = CreateVoice(made);
+            CallbackSource source = new();
+            DspGraph graph = new();
+            Assert.That(graph.TryAddSource(source, "osc", out _), Is.True);
+            Assert.That(voice.TryPrepare(graph, 48_000, 1, 7UL, long.MaxValue, out string error), Is.True, error);
+            Assert.That(voice.StartLive(), Is.True);
+            source.DuringRead = () =>
+            {
+                source.DuringRead = null;
+                voice.OnAudioConfigurationChanged(true);
+            };
+            Assert.That(voice.TryScheduleParameter(0, "osc", "gain", 0.25f), Is.False);
             voice.StopLive();
         }
 
