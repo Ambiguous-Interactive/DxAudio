@@ -234,6 +234,7 @@ A setter retrying the reset cannot post another hit through `TrySetParameter`.
 Until reset succeeds, both `DspRenderer.Render` overloads return zero frames. The live
 producer leaves triggers in the channel. Preparing any graph retries the old reset first.
 If the device changes during this wait, the next start retries the new layout.
+A successful explicit prepare starts a fresh queue. Post new commands after it returns.
 
 Each pass checks which controls you can read, even on a warmed effect. The pump takes up to
 three passes and leaves unfinished work for the next pump. `DrainParameters` counts each

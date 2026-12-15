@@ -1217,10 +1217,11 @@ namespace WallstopStudios.DxAudio
                 if (TryFindSlot(node, edge, out int slot))
                 {
                     bool readable = TryReadControl(node, edge, out float value);
-                    if (TryResolveTargetParameter(node, slot, _edgeTargetKey[edge], out DspParameterDescriptor descriptor) && !descriptor.IsWriteOnly)
+                    bool known = TryResolveTargetParameter(node, slot, _edgeTargetKey[edge], out DspParameterDescriptor descriptor);
+                    if (!known || !descriptor.IsWriteOnly)
                     {
                         // Leave a knob edited after playback alone. Keep a refused reset for the next attempt.
-                        if (!readable || (IsModulated(edge, value) && !TryRestoreControl(node, edge)))
+                        if (!known || !readable || (IsModulated(edge, value) && !TryRestoreControl(node, edge)))
                         {
                             restored = false;
                             continue;

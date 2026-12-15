@@ -168,10 +168,9 @@ namespace WallstopStudios.DxAudio
         /// </summary>
         public bool TryPrepare(DspGraph graph, int sampleRate, int channels, ulong seed, long totalFrames, out string error)
         {
-            bool busy = IsBusy || graph?.IsBusy == true;
-            if (busy || !TryFinishRewind())
+            if (IsBusy || graph?.IsBusy == true || !TryFinishRewind())
             {
-                error = busy ? DspGraph.BusyMessage : DspRenderer.ResetMessage;
+                error = IsBusy || graph?.IsBusy == true ? DspGraph.BusyMessage : DspRenderer.ResetMessage;
                 return false;
             }
 
@@ -213,7 +212,7 @@ namespace WallstopStudios.DxAudio
         /// </summary>
         public bool TryBindParameter(string nodePath, string parameterKey, out int parameterSlot)
         {
-            if (!IsPrepared || IsBusy || !TryFinishRewind() || _channel == null)
+            if (!TryResume() || _channel == null)
             {
                 parameterSlot = -1;
                 return false;
@@ -262,7 +261,7 @@ namespace WallstopStudios.DxAudio
         /// <summary>Schedules a sample-accurate parameter event on the underlying renderer timeline.</summary>
         public bool TryScheduleParameter(long frame, string nodePath, string parameterKey, float value)
         {
-            if (!IsPrepared || IsBusy || !TryFinishRewind())
+            if (!TryResume())
             {
                 return false;
             }
@@ -293,7 +292,7 @@ namespace WallstopStudios.DxAudio
         /// <summary>Primes the render-ahead ring buffer to target lead and begins live playback.</summary>
         public bool StartLive()
         {
-            if (IsBusy || !TryFinishRewind() || (_reloadPending && !TryPrepareDevice()) || !IsPrepared)
+            if (!TryResume())
             {
                 return false;
             }
@@ -329,7 +328,7 @@ namespace WallstopStudios.DxAudio
         /// </summary>
         public int Pump()
         {
-            if (!IsPrepared || IsBusy || !TryFinishRewind() || _reloadPending)
+            if (!TryResume())
             {
                 return 0;
             }
@@ -423,14 +422,25 @@ namespace WallstopStudios.DxAudio
         private bool TryPrepareDevice()
         {
             _layout.Refresh();
-
-            if (_graph != null)
-            {
-                return TryPrepare(_graph, _seed, _preparedTotalFrames, out _);
-            }
-
             int channels = _layout.Channels < 2 ? 1 : 2;
-            return _preparedGraph != null && TryPrepare(_preparedGraph, _layout.SampleRate, channels, _seed, _preparedTotalFrames, out _);
+            _retryThread = _reloadPending ? Environment.CurrentManagedThreadId : 0;
+            try
+            {
+                bool prepared =
+                    _graph != null
+                        ? TryPrepare(_graph, _seed, _preparedTotalFrames, out _)
+                        : _preparedGraph != null && TryPrepare(_preparedGraph, _layout.SampleRate, channels, _seed, _preparedTotalFrames, out _);
+                return prepared && !_rewindPending;
+            }
+            finally
+            {
+                _retryThread = 0;
+            }
+        }
+
+        private bool TryResume()
+        {
+            return !IsBusy && TryFinishRewind() && (!_reloadPending || TryPrepareDevice()) && IsPrepared;
         }
 
         private bool TryFinishRewind()
@@ -621,10 +631,11 @@ namespace WallstopStudios.DxAudio
             }
             else
             {
-                if (!_reloadPending)
+                if (_retryThread == 0)
                 {
                     _channel.ClearPending();
                 }
+
                 int boundCount = _channel.BoundCount;
                 for (int slot = 0; slot < boundCount; ++slot)
                 {
@@ -635,7 +646,6 @@ namespace WallstopStudios.DxAudio
                 }
             }
 
-            _rewindPending = false;
             _reloadPending = false;
             _preparedGraph = graph;
             _preparedTotalFrames = totalFrames;

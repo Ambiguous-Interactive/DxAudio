@@ -1567,7 +1567,7 @@ namespace WallstopStudios.DxAudio.Tests
             chain.Add(middle);
             chain.Add(end);
             DspLiveGraphProducer producer = PrepareHit(out _, chain);
-            levels.OnWrite = () => middle.MakeAccentReadable();
+            levels.OnWrite = middle.MakeAccentReadable;
             Assert.That(channel.TryWrite("rack", "first", 0.25f), Is.True);
             Assert.That(channel.TryWrite("rack", "accent", 0.5f), Is.True);
             Assert.That(channel.TryWrite("rack", "gain", 0.75f), Is.True);
@@ -2268,9 +2268,9 @@ namespace WallstopStudios.DxAudio.Tests
                 RegisterParameter(key, () => _gain, write);
             }
 
-            public void MakeAccentReadable(Action<float> setter = null)
+            public void MakeAccentReadable()
             {
-                RegisterParameter("accent", () => GainAtHit, setter ?? (value => GainAtHit = value));
+                RegisterParameter("accent", () => GainAtHit, value => GainAtHit = value);
             }
 
             public void MakeGainWriteOnly()
@@ -2306,14 +2306,11 @@ namespace WallstopStudios.DxAudio.Tests
             public bool Hidden { get; set; }
             public Action<float> BeforeGain { get; set; }
             public Action<float> OnTick { get; set; }
-            public Action OnTriggerLookup { get; set; }
             public Action AfterHit { get; set; }
             public int Changes { get; private set; }
             public int Hits { get; private set; }
             public int Ticks { get; private set; }
             public float GainAtHit { get; private set; }
-
-            public Action OnRead { get; set; }
 
             public bool RejectGain { get; set; }
 
@@ -2328,11 +2325,7 @@ namespace WallstopStudios.DxAudio.Tests
                 });
                 RegisterParameter(
                     "gain",
-                    () =>
-                    {
-                        OnRead?.Invoke();
-                        return _gain;
-                    },
+                    () => _gain,
                     value =>
                     {
                         BeforeGain?.Invoke(value);
@@ -2340,11 +2333,6 @@ namespace WallstopStudios.DxAudio.Tests
                         ++Changes;
                     }
                 );
-            }
-
-            public void AddControl(string key)
-            {
-                RegisterWriteOnlyParameter(key, _ => { });
             }
 
             public override bool TrySetParameter(string parameterKey, float value)
@@ -2360,17 +2348,17 @@ namespace WallstopStudios.DxAudio.Tests
 
             public override bool SupportsParameter(string parameterKey)
             {
-                if (string.Equals(parameterKey, "trigger", StringComparison.Ordinal))
-                {
-                    OnTriggerLookup?.Invoke();
-                }
-
                 return (!Hidden || !string.Equals(parameterKey, "gain", StringComparison.Ordinal)) && base.SupportsParameter(parameterKey);
             }
 
             public override bool TryGetParameter(string parameterKey, out float value)
             {
                 return base.TryGetParameter(parameterKey, out value) && !Hidden;
+            }
+
+            public override bool TryGetParameterDescriptor(string parameterKey, out DspParameterDescriptor descriptor)
+            {
+                return base.TryGetParameterDescriptor(parameterKey, out descriptor) && !(Hidden && RejectGain);
             }
 
             public override void Trigger(int sampleOffset)
