@@ -630,23 +630,39 @@ class GraphCanvasCaptureTests(unittest.TestCase):
             ),
             patch.object(validation, "invoke_unity", side_effect=editor),
         ):
-            assert (
-                validation.main(
-                    [
-                        "run",
-                        "--unity-version",
-                        "6000.5.2f1",
-                        "--unity-editor-path",
-                        "GraphicsFixture",
-                        "--package-root",
-                        str(REPO_ROOT),
-                        "--label",
-                        "graph-test",
-                        "--graph-canvas-capture",
-                    ]
-                )
-                == 0
+            args = [
+                "run",
+                "--unity-version",
+                "6000.5.2f1",
+                "--unity-editor-path",
+                "GraphicsFixture",
+                "--package-root",
+                str(REPO_ROOT),
+                "--label",
+                "graph-test",
+                "--graph-canvas-capture",
+            ]
+            canvas = Path(directory) / "dxaudio-results-6000.5.2f1-graph-test/graph-canvas"
+            tools = Path(directory) / "tooling"
+            shutil.copytree(
+                REPO_ROOT / "scripts",
+                tools / "scripts",
+                ignore=shutil.ignore_patterns(".venv", "__pycache__"),
             )
+            renderer = tools / validation.CAPTURE_RENDERER
+            renderer.parent.mkdir(parents=True)
+            shutil.copyfile(REPO_ROOT / validation.CAPTURE_RENDERER, renderer)
+            for checkout in (REPO_ROOT, tools):
+                with (
+                    self.subTest(checkout=checkout),
+                    patch.object(validation, "TOOLING_ROOT", checkout),
+                ):
+                    assert validation.main(args) == 0
+                    report = json.loads((canvas / "report.json").read_text(encoding="utf-8"))
+                    assert report.get("monitor") == validation.monitor_capture_hashes(canvas)
+                    assert (canvas / "manual/capture-manifest.json").is_file() == (
+                        checkout == REPO_ROOT
+                    )
 
     @staticmethod
     def write_capture(

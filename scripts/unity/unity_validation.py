@@ -2158,7 +2158,7 @@ def run(options: argparse.Namespace) -> int:
             f"The {build.kind} build runs on its own, without the archive, import, or DxMessaging "
             "modes."
         )
-    # Both runs use today's renderer. Only the candidate can tie every input to one checkout.
+    # Only the tooling checkout can tie every manual screenshot input to one revision.
     manual_sources = (
         _fingerprints(package_root, MANUAL_SOURCES)
         if capture_mode and package_root == TOOLING_ROOT
@@ -2226,6 +2226,10 @@ def run(options: argparse.Namespace) -> int:
                 dependencies[package] = version
         dependencies["com.unity.test-framework"] = "1.4.6"
         manifest["testables"] = ["com.wallstop-studios.dxaudio"]
+    # Other worktrees can supply their own fixture. Older baselines have none.
+    monitor_staged = (
+        capture_mode and (staged_package / "Tests/Editor/MixMonitorFixture.cs").is_file()
+    )
     if capture_mode:
         editor = assets_path / "Editor"
         editor.mkdir()
@@ -2408,7 +2412,8 @@ def run(options: argparse.Namespace) -> int:
         return 0
     if capture_mode:
         _check_receipt(log_path, receipt, False, "graph canvas capture")
-        report = _graph_capture_report(artifacts_path / "graph-canvas")
+        canvas = artifacts_path / "graph-canvas"
+        report = _graph_capture_report(canvas)
         if (
             report["unity"] != unity_version
             or report["revision"] != environment["DXAUDIO_CANVAS_REVISION"]
@@ -2416,13 +2421,11 @@ def run(options: argparse.Namespace) -> int:
             raise ValidationFailure(
                 "Graph capture evidence does not match the requested editor and revision."
             )
-        if manual_sources is not None:
-            canvas = artifacts_path / "graph-canvas"
+        if monitor_staged:
             report["monitor"] = monitor_capture_hashes(canvas)
             _write_json(canvas / "report.json", report)
-            record_manual_captures(
-                package_root, artifacts_path / "graph-canvas", report, manual_sources
-            )
+        if manual_sources is not None:
+            record_manual_captures(package_root, canvas, report, manual_sources)
         return 0
     if not results_path.is_file():
         write_redacted_tail(log_path)
