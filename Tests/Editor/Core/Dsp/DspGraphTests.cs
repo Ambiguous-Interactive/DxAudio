@@ -975,10 +975,29 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             Assert.That(samples, Is.All.EqualTo(source.Gain));
         }
 
+        [Test]
+        public void AFailedInitialResetPublishesNoLayout()
+        {
+            DspGraph graph = new();
+            CallbackSource source = new() { Latency = 7, OnReset = () => throw new InvalidOperationException() };
+            Assert.That(graph.TryAddSource(source, out int node), Is.True);
+            Assert.Throws<InvalidOperationException>(() => graph.TryPrepare(SampleRate, 32, 1, node));
+            Assert.That(graph.IsPrepared, Is.False);
+            Assert.That(graph.SampleRate, Is.Zero);
+            Assert.That(graph.LatencySamples, Is.Zero);
+            Assert.That(graph.PreparedBytes, Is.Zero);
+            source.OnReset = null;
+            Assert.That(graph.TryPrepare(SampleRate, 32, 1, node), Is.True);
+            Assert.That(graph.LatencySamples, Is.EqualTo(7));
+        }
+
         private sealed class CallbackSource : DspSource
         {
             public override string DisplayName => "Callback";
+            public override int LatencySamples => Latency;
             public float Gain { get; private set; } = 0.75f;
+            public int Latency;
+            public Action OnReset;
             public Action OnPrepare;
             public Action OnSeed;
             public Action<float[]> OnOutput;
@@ -999,6 +1018,11 @@ namespace WallstopStudios.DxAudio.Tests.Editor
                 }
 
                 OnOutput?.Invoke(buffer);
+            }
+
+            public override void Reset()
+            {
+                OnReset?.Invoke();
             }
 
             protected override void PrepareCore(int sampleRate, int maxBlockSize, int channels)

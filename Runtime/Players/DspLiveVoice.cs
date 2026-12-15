@@ -521,7 +521,8 @@ namespace WallstopStudios.DxAudio
                 _pendingFlush = false;
                 _sink.Stop();
                 _pump.Reset();
-                _rewindPending = _producer.IsBusy;
+                // A second stop can follow a graph edit that invalidated the old buffers.
+                _rewindPending = _rewindPending || _producer.IsBusy;
                 if (!_rewindPending)
                 {
                     _producer.Reset();

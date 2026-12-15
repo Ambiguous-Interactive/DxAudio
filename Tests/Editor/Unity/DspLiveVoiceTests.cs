@@ -281,6 +281,8 @@ namespace WallstopStudios.DxAudio.Tests.Editor
         [TestCase("post")]
         [TestCase("prepare")]
         [TestCase("rename")]
+        [TestCase("stopTwice")]
+        [TestCase("disable")]
         public void AStopFromASocketReadRewindsBeforeTheNextVoiceUpdate(string operation)
         {
             using MadeObjects made = new();
@@ -317,9 +319,17 @@ namespace WallstopStudios.DxAudio.Tests.Editor
                     Assert.That(voice.TrySetParameter("osc", "gain", expected), Is.True);
                     break;
                 default:
-                    if (operation == "rename")
+                    if (!string.Equals(operation, "prepare", StringComparison.Ordinal))
                     {
                         Assert.That(graph.TrySetNodePath(node, "new"), Is.True);
+                        if (string.Equals(operation, "stopTwice", StringComparison.Ordinal))
+                        {
+                            voice.StopLive();
+                        }
+                        else if (string.Equals(operation, "disable", StringComparison.Ordinal))
+                        {
+                            voice.OnDisable();
+                        }
                     }
 
                     Assert.That(voice.TryPrepare(graph, 48_000, 1, 1UL, 32L, out _), Is.True);

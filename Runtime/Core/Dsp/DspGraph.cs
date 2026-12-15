@@ -800,6 +800,7 @@ namespace WallstopStudios.DxAudio
                 }
             }
 
+            ResetCore();
             SampleRate = sampleRate;
             _channels = channels;
             _blockFrames = maxBlockSize;
@@ -807,7 +808,6 @@ namespace WallstopStudios.DxAudio
             _output = outputNode;
             LatencySamples = _age[outputNode];
             PreparedBytes = (int)samples * sizeof(float);
-            ResetCore();
             ++StructureVersion;
             IsPrepared = true;
             error = string.Empty;
@@ -915,6 +915,7 @@ namespace WallstopStudios.DxAudio
                 return;
             }
 
+            // Keep cleanup inline so a tier change cannot compile Dispose in a warmed block.
             ++_activeCalls;
             try
             {
@@ -1793,7 +1794,6 @@ namespace WallstopStudios.DxAudio
         }
 
         // Socket reads may nest. An inner query must not allow edits while an outer call still uses the buffers.
-        // Process uses an explicit finally so a tier change cannot compile Dispose in a warmed block.
         private readonly struct CallScope : IDisposable
         {
             private readonly DspGraph _graph;
