@@ -2389,13 +2389,19 @@ namespace WallstopStudios.DxAudio.Tests
             Assert.That(note.Changes, Is.Zero);
         }
 
-        [TestCase("gain")]
-        [TestCase("0.gain")]
-        public void OfflineResetKeepsTheSampleReadDuringSupportLookup(string key)
+        [TestCase("gain", false)]
+        [TestCase("0.gain", false)]
+        [TestCase("gain", true)]
+        public void OfflineResetKeepsTheSampleReadDuringSupportLookup(string key, bool decline)
         {
-            CustomGain gain = new() { Enabled = true };
+            CustomGain gain = new() { Enabled = true, Decline = decline };
             DspChain chain = new();
             chain.Add(gain);
+            if (decline)
+            {
+                chain.Add(new HitEffect());
+            }
+
             DspGraph graph = new();
             Assert.That(graph.TryAddNode(chain, "rack", out int rack), Is.True);
             DspRenderer renderer = new();
@@ -2486,11 +2492,13 @@ namespace WallstopStudios.DxAudio.Tests
             Assert.That(second.Level, Is.EqualTo(1f));
         }
 
-        [TestCase(false, false)]
-        [TestCase(false, true)]
-        [TestCase(true, false)]
-        [TestCase(true, true)]
-        public void ReplacingARefusingEffectInTheSameRackRequiresCancellation(bool alone, bool replace)
+        [TestCase("gain", false, false)]
+        [TestCase("gain", false, true)]
+        [TestCase("gain", true, false)]
+        [TestCase("gain", true, true)]
+        [TestCase("0.gain", false, true)]
+        [TestCase("0.gain", true, false)]
+        public void ReplacingARefusingEffectInTheSameRackRequiresCancellation(string key, bool alone, bool replace)
         {
             DspChain rack = new();
             HitEffect level = new() { RejectGain = true };
@@ -2504,31 +2512,61 @@ namespace WallstopStudios.DxAudio.Tests
             }
 
             DspLiveGraphProducer producer = PrepareHit(out _, rack);
-            DspLiveParameterChannel channel = new(1);
-            Assert.That(channel.TryWrite("rack", "gain", 0.5f), Is.True);
+            bool indexed = key[0] == '0';
+            DspLiveParameterChannel channel = new(2);
+            if (indexed)
+            {
+                Assert.That(channel.TryWrite("rack", "accent", 1f), Is.True);
+            }
+
+            Assert.That(channel.TryWrite("rack", key, 0.5f), Is.True);
             producer.DrainParameters(channel);
             rack.Clear();
             HitEffect replacement = new();
             rack.Add(replacement);
             rack.Add(hit);
-            Assert.That(producer.WarmParameter("rack", "gain"), Is.True);
+            Assert.That(producer.WarmParameter("rack", key), Is.True);
             if (replace)
             {
-                Assert.That(channel.TryWrite("rack", "gain", 0.25f), Is.True);
+                Assert.That(channel.TryWrite("rack", key, 0.25f), Is.True);
             }
 
             producer.DrainParameters(channel);
-            Assert.That(channel.PendingCount, Is.EqualTo(1));
+            Assert.That(channel.PendingCount, Is.EqualTo(indexed ? 2 : 1));
             Assert.That(hits, Is.Zero);
+            Assert.That(replacement.Hits, Is.Zero);
             Assert.That(replacement.TryGetParameter("gain", out float current), Is.True);
             Assert.That(current, Is.EqualTo(1f));
             channel.ClearPending();
-            Assert.That(channel.TryWrite("rack", "gain", 0.25f), Is.True);
+            Assert.That(channel.TryWrite("rack", key, 0.25f), Is.True);
             producer.DrainParameters(channel);
             Assert.That(replacement.TryGetParameter("gain", out current), Is.True);
             Assert.That(current, Is.EqualTo(0.25f));
             Assert.That(channel.PendingCount, Is.Zero);
-            Assert.That(hits, Is.EqualTo(1));
+            Assert.That(hits, Is.EqualTo(indexed ? 0 : 1));
+        }
+
+        [Test]
+        public void AFullPathCacheCannotClaimAnotherLevelOnFailedWarmup()
+        {
+            DspChain rack = new();
+            HitEffect level = new();
+            level.MakeAccentReadable();
+            for (int index = 0; index < DspRenderer.MaximumParameterBaselines; ++index)
+            {
+                rack.Add(level);
+            }
+
+            DspLiveGraphProducer producer = PrepareHit(out _, rack);
+            for (int index = 0; index < rack.Count; ++index)
+            {
+                Assert.That(producer.WarmParameter("rack", $"{index}.gain"), Is.True);
+            }
+
+            Assert.That(producer.WarmParameter("rack", "0.accent"), Is.False);
+            Assert.That(level.TrySetParameter("accent", 0.75f), Is.True);
+            producer.Reset();
+            Assert.That(level.GainAtHit, Is.EqualTo(0.75f));
         }
 
         private sealed class CustomGain : DspEffect
@@ -2537,9 +2575,15 @@ namespace WallstopStudios.DxAudio.Tests
             public bool Enabled { get; set; }
             public bool Reject { get; set; }
             public bool HideSecondRead { get; set; }
+            public bool Decline { get; set; }
             public float Level { get; private set; } = 1f;
 
             private int _reads;
+
+            public override bool SupportsParameter(string parameterKey)
+            {
+                return base.SupportsParameter(parameterKey) && !Decline;
+            }
 
             public override bool TryGetParameter(string parameterKey, out float value)
             {

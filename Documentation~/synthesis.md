@@ -140,7 +140,8 @@ For offline rendering, use `DspRenderer.TryWarmParameter`. In both cases a broad
 reserves one saved value per distinct effect in the rack. This includes
 effects that might start accepting the key later. An indexed key such as `0.gain` reserves
 one value. Even a trigger can become readable on a custom stage. Warmup fails if the
-renderer cannot save those values within its limit of 1,024. If a queued level cannot fit,
+renderer cannot save those values within its limit of 1,024. It also caches up to 1,024
+paths and keys, including aliases for the same effect. If a queued level cannot fit,
 it and hits on that node stay pending. Prepare the graph again and warm fewer controls.
 
 Register triggers as write-only when building a custom module. If a level's descriptor says
@@ -153,9 +154,7 @@ If a level setter returns false, the level and hits on that node stay pending. O
 can still play. If a level setter throws, the pump stops and leaves the level pending. A newer
 write replaces the value in either case. A replacement still waits for each control
 that refused an earlier value, even if another stage also refuses the replacement.
-If you reorder a rack, the retry follows the effects that refused the value. Keep
-those levels ahead of the trigger. When a reload creates new effects, keep the
-same order.
+When a reload creates new effects, keep the same order.
 
 A broadcast visits each matching stage in order, even if two stages use the same effect
 instance. When several stages declare the same level, the level and hits on that rack wait
@@ -207,7 +206,8 @@ Retry after the original call returns. These checks do not synchronize threads.
 Finish pending updates before replacing an effect. Add, remove or clear stages between pumps,
 then warm the changed keys again. Editing a chain from its parameter getter or during a live
 batch throws `InvalidOperationException`. A refused level follows its effect through
-a reorder. If you replace that effect in the same rack, cancel the pending batch
+a reorder for a shared key. An indexed retry waits for the same effect in the
+same slot. To replace the effect or change that slot, cancel the pending batch
 and post the new levels before sending hits. Preparing another rack can reconnect
 a recreated control at the same position. After an edit to the graph itself,
 prepare it again before draining pending hits.

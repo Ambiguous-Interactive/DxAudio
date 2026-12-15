@@ -319,16 +319,18 @@ namespace WallstopStudios.DxAudio
                 return index;
             }
 
-            if (0 <= hint && hint < Count && _distinct[hint] == index)
-            {
-                return hint;
-            }
-
-            return Array.IndexOf(_distinct, index);
+            return 0 <= hint && hint < Count && _distinct[hint] == index ? hint : Array.IndexOf(_distinct, index);
         }
 
-        internal void IndexControls()
+        internal void IndexControls(int slot)
         {
+            ControlIdentity ??= new object();
+            if (0 <= slot)
+            {
+                _ = _effects[slot].ControlIdentity;
+                return;
+            }
+
             if (ControlOrder != null)
             {
                 return;
@@ -367,7 +369,6 @@ namespace WallstopStudios.DxAudio
                 order[RefusalIndex(i)] = _effects[i].ControlIdentity;
             }
 
-            ControlIdentity ??= new object();
             ControlOrder = order;
         }
 

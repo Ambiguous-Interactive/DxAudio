@@ -32,7 +32,7 @@ namespace WallstopStudios.DxAudio
         private const int Cleared = Empty | 1;
         private const int Partial = Empty | 2;
         private const int Repeated = Empty | 3;
-        private const int WordsPerSlot = (DspRenderer.MaximumParameterBaselines + 31) / 32;
+        internal const int WordsPerSlot = (DspRenderer.MaximumParameterBaselines + 31) / 32;
 
         /// <summary>Fixed upper bound on distinct parameters tracked simultaneously.</summary>
         public int Capacity { get; }
@@ -668,7 +668,7 @@ namespace WallstopStudios.DxAudio
                     Bits = bits,
                     RequiredStage = previous.RequiredStage,
                     RefusedRack = previous.RefusedRack,
-                    RefusedOrder = previous.RefusedOrder,
+                    RefusedControls = previous.RefusedControls,
                 };
             if (bits != Empty)
             {

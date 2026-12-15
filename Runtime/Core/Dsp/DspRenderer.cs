@@ -121,36 +121,32 @@ namespace WallstopStudios.DxAudio
             refused[bit / 32] |= 1u << (bit % 32);
             update.RequiredStage = Math.Max(update.RequiredStage, update.Next + 1);
             update.RefusedRack = chain.ControlIdentity;
-            update.RefusedOrder = chain.ControlOrder;
+            update.RefusedControls = chain.ControlOrder;
         }
 
         private static bool TryMoveRefusals(DspChain rack, ref Broadcast update, Span<uint> refused, bool commit)
         {
-            if (update.RefusedOrder == null || ReferenceEquals(update.RefusedOrder, rack.ControlOrder))
+            if (update.RefusedControls is not object[] order || ReferenceEquals(order, rack.ControlOrder))
             {
                 return true;
             }
 
             // Only commit a remapped mask once every refused effect has a destination.
-            Span<uint> moved = stackalloc uint[refused.Length];
+            Span<uint> moved = stackalloc uint[DspLiveParameterChannel.WordsPerSlot];
             moved.Clear();
             int required = 0;
-            for (int bit = 0; bit < update.RefusedOrder.Length; ++bit)
+            for (int bit = 0; bit < order.Length; ++bit)
             {
                 if (0 < update.RequiredStage && (refused[bit / 32] & (1u << (bit % 32))) == 0)
                 {
                     continue;
                 }
 
-                int index = Array.IndexOf(rack.ControlOrder, update.RefusedOrder[bit]);
+                int index = Array.IndexOf(rack.ControlOrder, order[bit]);
                 if (index < 0)
                 {
                     // A reload may recreate this control, but another surviving stage cannot take its place.
-                    if (
-                        ReferenceEquals(update.RefusedRack, rack.ControlIdentity)
-                        || rack.ControlOrder.Length <= bit
-                        || 0 <= Array.IndexOf(update.RefusedOrder, rack.ControlOrder[bit])
-                    )
+                    if (ReferenceEquals(update.RefusedRack, rack.ControlIdentity) || rack.ControlOrder.Length <= bit || 0 <= Array.IndexOf(order, rack.ControlOrder[bit]))
                     {
                         return false;
                     }
@@ -169,7 +165,7 @@ namespace WallstopStudios.DxAudio
             }
 
             update.RefusedRack = rack.ControlIdentity;
-            update.RefusedOrder = rack.ControlOrder;
+            update.RefusedControls = rack.ControlOrder;
             update.RequiredStage = required;
             return true;
         }
@@ -842,23 +838,21 @@ namespace WallstopStudios.DxAudio
                 return false;
             }
 
-            DspChain rack = effect < 0 && _graph.TryGetChain(node, out DspChain chain) ? chain : null;
-            int count = rack?.Count ?? 1;
-            if (rack != null)
+            _graph.TryGetChain(node, out DspChain chain);
+            bool broadcast = effect < 0 && chain != null;
+            if (broadcast ? !TryMoveRefusals(chain, ref update, refused, commit: false) : 1 < update.RequiredStage)
             {
-                if (!TryMoveRefusals(rack, ref update, refused, commit: false))
-                {
-                    return false;
-                }
+                return false;
             }
-            else if (1 < update.RequiredStage)
+
+            if (0 <= effect && ReferenceEquals(update.RefusedRack, chain.ControlIdentity) && !ReferenceEquals(update.RefusedControls, chain[effect].ControlIdentity))
             {
                 return false;
             }
 
             update.Next = 0;
             update.Node = node;
-            update.RequiredStage = 1 < count ? Math.Max(update.RequiredStage, 1) : -1;
+            update.RequiredStage = broadcast && 1 < chain.Count ? Math.Max(update.RequiredStage, 1) : -1;
             return true;
         }
 
@@ -893,8 +887,8 @@ namespace WallstopStudios.DxAudio
             {
                 bool hit = phase == LiveParameterKind.Hit;
                 update.RequiredStage = -1;
-                update.RefusedRack = effect < 0 ? chain?.ControlIdentity : null;
-                update.RefusedOrder = effect < 0 ? chain?.ControlOrder : null;
+                update.RefusedRack = chain?.ControlIdentity;
+                update.RefusedControls = effect < 0 ? chain?.ControlOrder : chain[effect].ControlIdentity;
                 retry = !hit;
                 bool changed = TryApplyResolved(node, effect, key, value, false);
                 retry = !hit && !changed;
@@ -1046,7 +1040,8 @@ namespace WallstopStudios.DxAudio
                 }
             }
 
-            if (!_resolvingParameter && _graph.TryFindNode(nodePath, out int node))
+            bool fits = 0 <= existingCacheIndex || _resolvedTargetCount < MaximumParameterBaselines;
+            if (!_resolvingParameter && (!requireCacheEntry || fits) && _graph.TryFindNode(nodePath, out int node))
             {
                 DspChain chain = null;
                 _resolvingParameter = true;
@@ -1075,7 +1070,11 @@ namespace WallstopStudios.DxAudio
 
                         if (reuse || TryParseChainKey(parameterKey, chain.Count, out effect, out key))
                         {
-                            valid = TryCaptureChainBaselines(node, chain, effect, key, out supported);
+                            (valid, supported) = CaptureChainBaselines(node, chain, effect, key);
+                            if (valid && TrackLiveParameters)
+                            {
+                                chain.IndexControls(effect);
+                            }
                         }
                     }
 
@@ -1561,18 +1560,18 @@ namespace WallstopStudios.DxAudio
             return true;
         }
 
-        private bool TryCaptureChainBaselines(int node, DspChain chain, int effectIndex, string key, out bool supported)
+        private (bool valid, bool supported) CaptureChainBaselines(int node, DspChain chain, int effectIndex, string key)
         {
             if (0 <= effectIndex)
             {
                 DspEffect effect = chain[effectIndex];
-                supported = TryFindControl(null, effect, key, out float? sample);
-                return supported && TryCaptureBaseline(null, effect, key, sample, node, effectIndex);
+                bool accepts = TryFindControl(null, effect, key, out float? sample);
+                return (accepts && TryCaptureBaseline(null, effect, key, sample, node, effectIndex), accepts);
             }
 
             int start = _baselineCount;
             bool complete = false;
-            supported = false;
+            bool supported = false;
             try
             {
                 // Keep the first read even if only a later stage accepts the key.
@@ -1596,7 +1595,7 @@ namespace WallstopStudios.DxAudio
 
                 if (!supported || !fits)
                 {
-                    return false;
+                    return (false, supported);
                 }
 
                 DspEffect match = chain[first];
@@ -1605,17 +1604,12 @@ namespace WallstopStudios.DxAudio
                     DspEffect stage = chain[slot];
                     if (!TryCaptureBaseline(null, stage, key, ReferenceEquals(stage, match) ? sample : null, node, slot))
                     {
-                        return false;
+                        return (false, true);
                     }
                 }
 
-                if (TrackLiveParameters)
-                {
-                    chain.IndexControls();
-                }
-
                 complete = true;
-                return true;
+                return (true, true);
             }
             finally
             {
@@ -1803,7 +1797,9 @@ namespace WallstopStudios.DxAudio
             // Last refused stage, one-based. A single target uses -1. Zero means none.
             public int RequiredStage;
             public object RefusedRack;
-            public object[] RefusedOrder;
+
+            // A single indexed effect's identity, or the ordered identities of a broadcast.
+            public object RefusedControls;
             public int Slot;
 
             // Several passes can apply parts of the same update in a single drain.
