@@ -392,6 +392,10 @@ class GraphCanvasCaptureTests(unittest.TestCase):
             scrub.write_bytes(left)
             reject("differ from the Monitor capture")
             scrub.write_bytes(right)
+            # Only the metadata differs, even before the receipt records any hashes.
+            chunk = self.png_chunk(b"tEXt", b"Label\0Mix")
+            mix.write_bytes(right[:-12] + chunk + right[-12:])
+            _expect_validation_failure(lambda: validation.monitor_capture_hashes(after), "scrubbing")
             mix.unlink()
             reject("monitor-mix.png")
             self.write_png(mix, 1, 1, b"\0\x99\x88\x77")
@@ -675,15 +679,17 @@ class GraphCanvasCaptureTests(unittest.TestCase):
             GraphCanvasCaptureTests.write_png(path / name, *size, pixels)
 
     @staticmethod
-    def write_png(path: Path, width: int, height: int, pixels: bytes) -> None:
-        def chunk(name: bytes, payload: bytes) -> bytes:
-            return (
-                struct.pack(">I", len(payload))
-                + name
-                + payload
-                + struct.pack(">I", zlib.crc32(name + payload))
-            )
+    def png_chunk(name: bytes, payload: bytes) -> bytes:
+        return (
+            struct.pack(">I", len(payload))
+            + name
+            + payload
+            + struct.pack(">I", zlib.crc32(name + payload))
+        )
 
+    @staticmethod
+    def write_png(path: Path, width: int, height: int, pixels: bytes) -> None:
+        chunk = GraphCanvasCaptureTests.png_chunk
         header = struct.pack(">IIBBBBB", width, height, 8, 2, 0, 0, 0)
         path.write_bytes(
             b"\x89PNG\r\n\x1a\n"

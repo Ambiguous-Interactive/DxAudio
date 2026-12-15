@@ -21,7 +21,7 @@ All notable changes to this package are documented here. The format follows [Kee
 
 ### Fixed
 
-- Label the Mix Monitor spectrum with the rate of its recorded samples when the output device changes ([#121](https://github.com/Ambiguous-Interactive/DxAudio/issues/121)).
+- Keep the frequency scale Mix Monitor used when it computed each spectrum ([#121](https://github.com/Ambiguous-Interactive/DxAudio/issues/121)).
 - Keep a newer music override when an older lease is released ([#397](https://github.com/Ambiguous-Interactive/DxAudio/issues/397)).
 - Keep control of tracks started from `Stopped` and preserve paused playheads when a voice is free ([#399](https://github.com/Ambiguous-Interactive/DxAudio/issues/399)).
 - Stop fading music on the last fade step even after hours of playback ([#402](https://github.com/Ambiguous-Interactive/DxAudio/issues/402)).

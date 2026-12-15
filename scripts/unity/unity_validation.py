@@ -1481,7 +1481,7 @@ def _run_allocation_player(build_path: Path, artifacts_path: Path) -> None:
         )
 
 
-def _validate_capture_png(path: Path, dimensions: tuple[object, object]) -> bytes:
+def _validate_capture_png(path: Path, dimensions: tuple[object, object]) -> tuple[bytes, bytes]:
     data = path.read_bytes()
     if len(data) < 33 or data[:8] != b"\x89PNG\r\n\x1a\n" or data[8:16] != b"\x00\x00\x00\x0dIHDR":
         raise ValueError(f"{path.name} is missing a complete PNG header")
@@ -1524,7 +1524,7 @@ def _validate_capture_png(path: Path, dimensions: tuple[object, object]) -> byte
         or any(value > 4 for value in scanlines[::stride])
     ):
         raise ValueError(f"{path.name} has invalid PNG image data")
-    return data
+    return data, scanlines
 
 
 # Hash checkout contents. Modification times change on checkout and commit dates on a squash.
@@ -1884,7 +1884,7 @@ def _validate_studio(directory: Path) -> None:
         sizes: set[int] = set()
         for image, dimensions in STUDIO_VIEWS.items():
             # Each state has a visible change, even between two keyboard focus targets.
-            data = _validate_capture_png(directory / image, dimensions)
+            data, _ = _validate_capture_png(directory / image, dimensions)
             sizes.add(len(data))
             digest = hashlib.sha256(data).hexdigest()
             if digest in seen:
@@ -2051,12 +2051,16 @@ def monitor_capture_hashes(directory: Path) -> dict[str, str]:
         timeline = (directory / "monitor.json").read_bytes()
         _check_monitor_timeline(json.loads(timeline.decode("utf-8-sig")))
         images: dict[str, str] = {}
+        views: set[bytes] = set()
         for name in ("monitor", "monitor-repeat", "monitor-scrub", "monitor-mix"):
             png = directory / (name + ".png")
-            images[png.name] = hashlib.sha256(_validate_capture_png(png, (1440, 1080))).hexdigest()
+            data, scanlines = _validate_capture_png(png, (1440, 1080))
+            images[png.name] = hashlib.sha256(data).hexdigest()
+            # Unity compares raw RGB. Ignore metadata and compression when rechecking the archive.
+            views.add(hashlib.sha256(scanlines).digest())
         if images["monitor.png"] != images["monitor-repeat.png"]:
             raise ValueError("repainting the paused selection changed its image")
-        if len(set(images.values())) != 3:
+        if len(views) != 3:
             raise ValueError("expected different images after scrubbing and scrolling to the mixer")
         return {**images, "monitor.json": hashlib.sha256(timeline).hexdigest()}
     except (OSError, OverflowError, RecursionError, ValueError, zlib.error) as error:

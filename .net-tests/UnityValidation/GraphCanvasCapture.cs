@@ -1,6 +1,7 @@
 namespace WallstopStudios.DxAudio.Validation
 {
     using System;
+    using System.Collections.Generic;
     using System.Diagnostics;
     using System.IO;
     using System.Reflection;
@@ -479,6 +480,7 @@ namespace WallstopStudios.DxAudio.Validation
                 return;
             }
             MethodInfo run = fixture.GetMethod("Capture", BindingFlags.Public | BindingFlags.Static) ?? throw new MissingMethodException(fixture.FullName, "Capture");
+            List<Color32[]> views = new(3);
             run.Invoke(null, new object[] { output, (Action<VisualElement, string>)Save });
 
             void Save(VisualElement view, string name)
@@ -496,8 +498,40 @@ namespace WallstopStudios.DxAudio.Validation
                 {
                     Paint(view, repaint, render, redraw);
                 }
-                WritePng(target, Path.Combine(output, name + ".png"), view, repaint, render, redraw, 1440, Height);
+                Color32[] pixels = WritePng(target, Path.Combine(output, name + ".png"), view, repaint, render, redraw, 1440, Height);
+                if (string.Equals(name, "monitor-repeat", StringComparison.Ordinal))
+                {
+                    if (!SamePixels(views[0], pixels))
+                    {
+                        throw new InvalidOperationException("The paused Monitor changed on repaint.");
+                    }
+                    return;
+                }
+                foreach (Color32[] earlier in views)
+                {
+                    if (SamePixels(earlier, pixels))
+                    {
+                        throw new InvalidOperationException($"The {name} view repeats an earlier Monitor image.");
+                    }
+                }
+                views.Add(pixels);
             }
+        }
+
+        private static bool SamePixels(Color32[] left, Color32[] right)
+        {
+            if (left.Length != right.Length)
+            {
+                return false;
+            }
+            for (int i = 0, count = left.Length; i < count; ++i)
+            {
+                if (left[i].r != right[i].r || left[i].g != right[i].g || left[i].b != right[i].b)
+                {
+                    return false;
+                }
+            }
+            return true;
         }
 
         private static MethodInfo Required(Type type, string name, params Type[] arguments)
@@ -571,7 +605,7 @@ namespace WallstopStudios.DxAudio.Validation
             }
         }
 
-        private static void WritePng(
+        private static Color32[] WritePng(
             RenderTexture target,
             string path,
             VisualElement canvas,
@@ -610,6 +644,7 @@ namespace WallstopStudios.DxAudio.Validation
                 }
 
                 File.WriteAllBytes(path, ImageConversion.EncodeToPNG(readback));
+                return pixels;
             }
             finally
             {
