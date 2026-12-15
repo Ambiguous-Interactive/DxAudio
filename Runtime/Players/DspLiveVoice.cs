@@ -32,7 +32,7 @@ namespace WallstopStudios.DxAudio
             get => _producer.IsPrepared && _pump.IsPrepared && _sink.IsOpen;
         }
 
-        /// <summary>Whether the voice is actively supplying rendered audio in <see cref="ProcessBuffer"/>.</summary>
+        /// <summary>Whether playback is active. A pending device change outputs silence until the new layout is ready.</summary>
         public bool IsPlaying => Volatile.Read(ref _isPlaying) != 0;
 
         /// <summary>Whether any source node in the prepared graph still reports active output.</summary>
@@ -73,6 +73,9 @@ namespace WallstopStudios.DxAudio
 
         /// <summary>Graph asset prepared when the voice starts automatically or reloads on audio configuration changes.</summary>
         public DspGraphAsset GraphAsset => _graph;
+
+        private const int Playing = 1;
+        private const int WaitingForDevice = 2;
 
         private bool IsBusy => _busy || _producer.IsBusy;
 
@@ -343,7 +346,7 @@ namespace WallstopStudios.DxAudio
 
             // A stop or reopen after the playing check must leave the next note for its own callback.
             int version = _sink.PlaybackVersion;
-            if (Volatile.Read(ref _isPlaying) == 0)
+            if (Volatile.Read(ref _isPlaying) != Playing)
             {
                 Array.Clear(data, 0, length);
                 return;
@@ -361,6 +364,8 @@ namespace WallstopStudios.DxAudio
         /// <summary>Re-prepares the voice when the host audio device rate or speaker mode changes.</summary>
         internal void OnAudioConfigurationChanged(bool deviceChanged)
         {
+            // Stop the callback reading old audio even while a getter or setter holds the graph.
+            _ = Interlocked.CompareExchange(ref _isPlaying, WaitingForDevice, Playing);
             _layout.Invalidate();
             _deviceRevision = unchecked(_deviceRevision + 1);
             _deviceChanged = true;
@@ -380,7 +385,7 @@ namespace WallstopStudios.DxAudio
                 {
                     _resume = play;
                     OnAudioConfigurationChanged(deviceChanged: true);
-                    play = _resume;
+                    return;
                 }
 
                 if (play && IsPrepared)
@@ -524,7 +529,7 @@ namespace WallstopStudios.DxAudio
         private void BeginPlayback()
         {
             _resume = false;
-            Volatile.Write(ref _isPlaying, 1);
+            Volatile.Write(ref _isPlaying, Playing);
             if (_audioSource == null)
             {
                 _audioSource = GetComponent<AudioSource>();
@@ -581,7 +586,7 @@ namespace WallstopStudios.DxAudio
 
             if (_deviceChanged)
             {
-                if (reload)
+                if (reload && !IsBusy)
                 {
                     _ = Reload();
                 }

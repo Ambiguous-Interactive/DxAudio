@@ -369,8 +369,9 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             voice.StopLive();
         }
 
-        [Test]
-        public void AChangeToTheSameLayoutDuringASetterKeepsTheMute()
+        [TestCase(true)]
+        [TestCase(false)]
+        public void ADeferredChangeToTheSameLayoutKeepsTheMute(bool setter)
         {
             using MadeObjects made = new();
             DspLiveVoice voice = CreateVoice(made);
@@ -385,14 +386,30 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             float[] audio = new float[8];
             voice.ProcessBuffer(audio, channels);
             Assert.That(audio, Is.All.EqualTo(1f));
-            source.DuringGain = () =>
+            void Notify()
             {
-                source.DuringGain = null;
+                source.DuringGain = source.DuringRead = null;
                 Assert.That(voice.TrySetVolume(0f), Is.True);
                 voice.OnAudioConfigurationChanged(deviceChanged: true);
-            };
-            Assert.That(voice.TrySetParameter("osc", "gain", 0.5f), Is.True);
-            voice.Pump();
+                voice.ProcessBuffer(audio, channels);
+                Assert.That(audio, Is.All.Zero);
+            }
+
+            if (setter)
+            {
+                source.DuringGain = Notify;
+                Assert.That(voice.TrySetParameter("osc", "gain", 0.5f), Is.True);
+                voice.Pump();
+            }
+            else
+            {
+                source.DuringRead = Notify;
+                Assert.That(graph.TryGetModulationSocket(0, "gain", out _), Is.True);
+                voice.ProcessBuffer(audio, channels);
+                Assert.That(audio, Is.All.Zero);
+                voice.Update();
+            }
+
             Assert.That(voice.IsPlaying, Is.True);
             voice.ProcessBuffer(audio, channels);
             Assert.That(audio, Is.All.Zero);
