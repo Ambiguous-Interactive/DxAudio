@@ -665,22 +665,6 @@ namespace WallstopStudios.DxAudio
                 return false;
             }
 
-            try
-            {
-                return TryPrepareLayout(sampleRate, maxBlockSize, channels, inputNode, outputNode, out error);
-            }
-            finally
-            {
-                // A failed layout can still own effect buffers from a branch the editor will remove.
-                if (!IsPrepared)
-                {
-                    ReleaseBuffers();
-                }
-            }
-        }
-
-        private bool TryPrepareLayout(int sampleRate, int maxBlockSize, int channels, int inputNode, int outputNode, out string error)
-        {
             if (sampleRate <= 0 || maxBlockSize <= 0 || channels <= 0)
             {
                 error = "Layout dimensions must be positive.";
@@ -1949,6 +1933,11 @@ namespace WallstopStudios.DxAudio
             public void Dispose()
             {
                 --_graph._activeCalls;
+                // Failed setup may leave a partial map. Solo only compacts an unprepared graph.
+                if (!_graph.IsPrepared && _graph._activeCalls == 0)
+                {
+                    _graph.ReleaseBuffers();
+                }
             }
         }
     }

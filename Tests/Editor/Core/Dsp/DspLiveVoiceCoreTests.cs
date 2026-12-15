@@ -16,6 +16,32 @@ namespace WallstopStudios.DxAudio.Tests
             yield return new TestCaseData(1024).SetName("Callback1024FramesMatchesOfflineBitForBit");
         }
 
+#if !UNITY_5_3_OR_NEWER
+        // Unity's conservative collector can keep old stack references alive.
+        [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]
+        private static WeakReference DropUnpreparedEffect(DspGraph graph, bool failRead)
+        {
+            HitEffect level = new();
+            DspChain chain = new();
+            chain.Add(level);
+            Assert.That(graph.TryAddNode(chain, out int rack), Is.True);
+            Assert.That(graph.TryAddSource(new DspLfo(), out int lfo), Is.True);
+            Assert.That(graph.TryAddModulationEdge(lfo, rack, "gain", 0f, 0.25f), Is.True);
+            if (failRead)
+            {
+                level.OnRead = () => throw new InvalidOperationException();
+                Assert.Throws<InvalidOperationException>(() => graph.TryPrepare(48_000, 256, 1, rack, rack));
+            }
+            else
+            {
+                Assert.That(graph.TryPrepare(48_000, int.MaxValue, 1, rack, rack), Is.False);
+            }
+
+            chain.Clear();
+            return new WeakReference(level);
+        }
+#endif
+
         private static DspGraph BuildOscFilterGraph()
         {
             DspGraph graph = new();
@@ -2032,6 +2058,19 @@ namespace WallstopStudios.DxAudio.Tests
             Assert.That(producer.HasActiveSources, Is.False);
         }
 
+#if !UNITY_5_3_OR_NEWER
+        [TestCase(true)]
+        [TestCase(false)]
+        public void FailedPreparationReleasesRetiredModulationTargets(bool failRead)
+        {
+            DspGraph graph = new();
+            WeakReference retired = DropUnpreparedEffect(graph, failRead);
+            GC.Collect();
+            Assert.That(retired.IsAlive, Is.False);
+            GC.KeepAlive(graph);
+        }
+#endif
+
         private sealed class CustomGain : DspEffect
         {
             public override string DisplayName => "Custom gain";
@@ -2068,43 +2107,6 @@ namespace WallstopStudios.DxAudio.Tests
 
             protected override void PrepareCore(int sampleRate, int maxBlockSize, int channels) { }
         }
-
-#if !UNITY_5_3_OR_NEWER
-        // Unity's conservative collector can keep old stack references alive.
-        [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]
-        private static WeakReference DropUnpreparedEffect(DspGraph graph, bool failRead)
-        {
-            HitEffect level = new();
-            DspChain chain = new();
-            chain.Add(level);
-            Assert.That(graph.TryAddNode(chain, out int rack), Is.True);
-            Assert.That(graph.TryAddSource(new DspLfo(), out int lfo), Is.True);
-            Assert.That(graph.TryAddModulationEdge(lfo, rack, "gain", 0f, 0.25f), Is.True);
-            if (failRead)
-            {
-                level.OnRead = () => throw new InvalidOperationException();
-                Assert.Throws<InvalidOperationException>(() => graph.TryPrepare(48_000, 256, 1, rack, rack));
-            }
-            else
-            {
-                Assert.That(graph.TryPrepare(48_000, int.MaxValue, 1, rack, rack), Is.False);
-            }
-
-            chain.Clear();
-            return new WeakReference(level);
-        }
-
-        [TestCase(true)]
-        [TestCase(false)]
-        public void FailedPreparationReleasesRetiredModulationTargets(bool failRead)
-        {
-            DspGraph graph = new();
-            WeakReference retired = DropUnpreparedEffect(graph, failRead);
-            GC.Collect();
-            Assert.That(retired.IsAlive, Is.False);
-            GC.KeepAlive(graph);
-        }
-#endif
 
         private sealed class HitEffect : DspEffect
         {
