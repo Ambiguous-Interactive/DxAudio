@@ -344,6 +344,64 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             voice.StopLive();
         }
 
+        [TestCase(false, 1L)]
+        [TestCase(true, 1L)]
+        [TestCase(false, long.MaxValue)]
+        [TestCase(true, long.MaxValue)]
+        public void RestartRetriesAFailedResetBeforeTheFirstSample(bool throws, long frames)
+        {
+            using MadeObjects made = new();
+            DspLiveVoice voice = CreateVoice(made);
+            CallbackSource source = new();
+            DspGraph graph = new();
+            Assert.That(graph.TryAddSource(source, "osc", out _), Is.True);
+            Assert.That(voice.TryPrepare(graph, 48_000, 2, 7UL, frames, out string error), Is.True, error);
+            Assert.That(voice.TryBindParameter("osc", "trigger", out int hit), Is.True);
+            Assert.That(voice.TrySetParameter("osc", "gain", 0.25f), Is.True);
+            Assert.That(voice.StartLive(), Is.True);
+            if (throws)
+            {
+                source.DuringGain = () => throw new InvalidOperationException("Restoring gain failed.");
+                Assert.Throws<InvalidOperationException>(voice.StopLive);
+                source.DuringGain = () =>
+                {
+                    Assert.That(voice.TrySetParameter(hit, 1f), Is.False);
+                    throw new InvalidOperationException("Still restoring.");
+                };
+                Assert.Throws<InvalidOperationException>(() => voice.TryPrepare(graph, 48_000, 2, 7UL, frames, out _));
+                Assert.Throws<InvalidOperationException>(() => voice.StartLive());
+            }
+            else
+            {
+                source.RefuseReset = true;
+                voice.StopLive();
+                Assert.That(voice.TryPrepare(graph, 48_000, 2, 7UL, frames, out _), Is.False);
+                voice.OnAudioConfigurationChanged(true);
+                Assert.That(voice.StartLive(), Is.False);
+                source.RefuseReset = false;
+            }
+
+            Assert.That(voice.IsPlaying, Is.False);
+            Assert.That(voice.BufferedSeconds, Is.Zero);
+            Assert.That(voice.TrySetParameter(hit, 1f), Is.True);
+            source.DuringGain = () => Assert.That(voice.TrySetParameter("osc", "trigger", 0f), Is.False);
+            if (!throws)
+            {
+                Assert.That(voice.TryScheduleParameter(0, "osc", "trigger", 1f), Is.True);
+            }
+
+            Assert.That(voice.StartLive(), Is.True);
+            source.DuringGain = null;
+            AudioLayout layout = new();
+            layout.Refresh();
+            Assert.That(voice.SampleRate, Is.EqualTo(throws ? 48_000 : layout.SampleRate));
+            float[] first = new float[voice.Channels];
+            voice.ProcessBuffer(first, voice.Channels);
+            Assert.That(first, Is.All.EqualTo(1f));
+            Assert.That(source.Hits, Is.EqualTo(throws ? 1 : 2));
+            voice.StopLive();
+        }
+
         [TestCase(false, TestName = "A scheduled setter cannot replace the voice")]
         [TestCase(true, TestName = "Restoring gain on stop cannot replace the voice")]
         public void AVoiceCanSwitchGraphsAfterItsSetterReturns(bool stop)
@@ -353,14 +411,20 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             CallbackSource source = new();
             DspGraph graph = new();
             DspGraph next = new();
+            AudioLayout device = new();
+            device.Refresh();
+            int originalRate = device.SampleRate == 48_000 ? 44_100 : 48_000;
             Assert.That(graph.TryAddSource(source, "osc", out _), Is.True);
             Assert.That(next.TryAddSource(new DspPolyBlepOscillator(), "next", out _), Is.True);
-            Assert.That(voice.TryPrepare(graph, 48_000, 2, 7UL, long.MaxValue, out string error), Is.True, error);
+            Assert.That(voice.TryPrepare(graph, originalRate, 2, 7UL, long.MaxValue, out string error), Is.True, error);
             Assert.That(voice.TryBindParameter("osc", "gain", out _), Is.True);
             int attempts = 0;
             source.DuringGain = () =>
             {
                 ++attempts;
+                voice.OnAudioConfigurationChanged(true);
+                Assert.That(voice.SampleRate, Is.EqualTo(originalRate));
+                Assert.That(voice.Channels, Is.EqualTo(2));
                 Assert.That(voice.TryPrepare(next, 44_100, 1, 1UL, long.MaxValue, out string refusal), Is.False);
                 Assert.That(refusal, Does.Contain("parameter"));
                 throw new InvalidOperationException("Gain update failed.");
@@ -378,8 +442,9 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             source.DuringGain = null;
             Assert.That(attempts, Is.EqualTo(1));
             Assert.That(voice.IsPrepared, Is.True);
-            Assert.That(voice.SampleRate, Is.EqualTo(48_000));
-            Assert.That(voice.Channels, Is.EqualTo(2));
+            Assert.That(voice.StartLive(), Is.True);
+            Assert.That(voice.SampleRate, Is.EqualTo(device.SampleRate));
+            voice.StopLive();
             Assert.That(voice.TryPrepare(next, 44_100, 1, 1UL, long.MaxValue, out error), Is.True, error);
             Assert.That(voice.SampleRate, Is.EqualTo(44_100));
             Assert.That(voice.Channels, Is.EqualTo(1));
@@ -423,6 +488,7 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             public Action DuringGain { get; set; }
             public Action DuringRender { get; set; }
             public int Hits { get; private set; }
+            public bool RefuseReset { get; set; }
 
             private float _gain = 1f;
 
@@ -441,6 +507,11 @@ namespace WallstopStudios.DxAudio.Tests.Editor
                         _gain = value;
                     }
                 );
+            }
+
+            public override bool TrySetParameter(string parameterKey, float value)
+            {
+                return !(RefuseReset && string.Equals(parameterKey, "gain", StringComparison.Ordinal)) && base.TrySetParameter(parameterKey, value);
             }
 
             public override void Trigger(int sampleOffset)

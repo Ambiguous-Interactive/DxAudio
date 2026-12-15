@@ -617,7 +617,18 @@ namespace WallstopStudios.DxAudio
             ref DspRenderer.Broadcast update = ref _partials[slot];
             if (pending == Partial || update.RequiredStage != 0)
             {
-                if (renderer.CanResume(update))
+                bool resume = renderer.CanResume(update);
+                if (!resume && update.RequiredStage != 0)
+                {
+                    // Restart after a reset or reload without turning a refused level into a hit.
+                    update.Next = 0;
+                    if (!renderer.TryRebind(ref update, _nodePaths[slot], key))
+                    {
+                        return (-1, -1, null, LiveParameterKind.Waiting, -1);
+                    }
+                }
+
+                if (resume || update.RequiredStage != 0)
                 {
                     if (update.RequiredStage < 0)
                     {
@@ -651,7 +662,14 @@ namespace WallstopStudios.DxAudio
         private DspRenderer.Broadcast ReadUpdate(int slot, int bits)
         {
             ref DspRenderer.Broadcast previous = ref _partials[slot];
-            DspRenderer.Broadcast update = bits is Partial or Repeated ? previous : new DspRenderer.Broadcast { Bits = bits, RequiredStage = previous.RequiredStage };
+            DspRenderer.Broadcast update = bits is Partial or Repeated
+                ? previous
+                : new DspRenderer.Broadcast
+                {
+                    Bits = bits,
+                    RequiredStage = previous.RequiredStage,
+                    RequiredEffect = previous.RequiredEffect,
+                };
             if (bits != Empty)
             {
                 previous = new();

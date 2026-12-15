@@ -58,6 +58,7 @@ namespace WallstopStudios.DxAudio
         internal int ParameterDepth { get; set; }
 
         private readonly List<DspEffect> _effects;
+        private int[] _distinct;
         private int _sampleRate;
         private int _maxBlockSize;
         private int _channels;
@@ -100,6 +101,7 @@ namespace WallstopStudios.DxAudio
                 return false;
             }
 
+            _distinct = null;
             ++StructureVersion;
             return true;
         }
@@ -108,6 +110,7 @@ namespace WallstopStudios.DxAudio
         {
             RequireEditable();
             _effects.Clear();
+            _distinct = null;
             ++StructureVersion;
         }
 
@@ -177,6 +180,7 @@ namespace WallstopStudios.DxAudio
                 return false;
             }
 
+            using ParameterScope parameters = new(this);
             foreach (DspEffect effect in _effects)
             {
                 if (effect.SupportsParameter(parameterKey))
@@ -196,6 +200,7 @@ namespace WallstopStudios.DxAudio
                 return false;
             }
 
+            using ParameterScope parameters = new(this);
             return _effects[effectIndex].SupportsParameter(parameterKey);
         }
 
@@ -207,6 +212,7 @@ namespace WallstopStudios.DxAudio
                 return false;
             }
 
+            using ParameterScope parameters = new(this);
             bool updated = false;
             foreach (DspEffect effect in _effects)
             {
@@ -227,6 +233,7 @@ namespace WallstopStudios.DxAudio
                 return false;
             }
 
+            using ParameterScope parameters = new(this);
             return _effects[effectIndex].TrySetParameter(parameterKey, value);
         }
 
@@ -235,6 +242,7 @@ namespace WallstopStudios.DxAudio
         {
             if (!string.IsNullOrWhiteSpace(parameterKey))
             {
+                using ParameterScope parameters = new(this);
                 foreach (DspEffect effect in _effects)
                 {
                     if (effect.TryGetParameter(parameterKey, out float found))
@@ -254,6 +262,7 @@ namespace WallstopStudios.DxAudio
         {
             if (0 <= effectIndex && effectIndex < _effects.Count && !string.IsNullOrWhiteSpace(parameterKey))
             {
+                using ParameterScope parameters = new(this);
                 return _effects[effectIndex].TryGetParameter(parameterKey, out value);
             }
 
@@ -266,6 +275,7 @@ namespace WallstopStudios.DxAudio
         {
             if (!string.IsNullOrWhiteSpace(parameterKey))
             {
+                using ParameterScope parameters = new(this);
                 foreach (DspEffect effect in _effects)
                 {
                     if (effect.TryGetParameterDescriptor(parameterKey, out descriptor))
@@ -284,6 +294,7 @@ namespace WallstopStudios.DxAudio
         {
             if (0 <= effectIndex && effectIndex < _effects.Count && !string.IsNullOrWhiteSpace(parameterKey))
             {
+                using ParameterScope parameters = new(this);
                 return _effects[effectIndex].TryGetParameterDescriptor(parameterKey, out descriptor);
             }
 
@@ -291,11 +302,75 @@ namespace WallstopStudios.DxAudio
             return false;
         }
 
+        internal int RefusalIndex(int stage)
+        {
+            return _distinct[stage];
+        }
+
+        internal void IndexControls()
+        {
+            if (_distinct?.Length == Count)
+            {
+                return;
+            }
+
+            // One bit per distinct effect. Warm order can change across devices.
+            int[] indices = new int[Count];
+            int count = 0;
+            for (int i = 0; i < Count; ++i)
+            {
+                int first = FindSlot(_effects[i], -1);
+                indices[i] = first == i ? count++ : indices[first];
+            }
+
+            _distinct = indices;
+        }
+
+        internal int FindSlot(DspEffect effect, int hint)
+        {
+            if (0 <= hint && hint < Count && ReferenceEquals(_effects[hint], effect))
+            {
+                return hint;
+            }
+
+            for (int index = 0; index < Count; ++index)
+            {
+                if (ReferenceEquals(_effects[index], effect))
+                {
+                    return index;
+                }
+            }
+
+            return -1;
+        }
+
         private void RequireEditable()
         {
             if (0 < ParameterDepth)
             {
                 throw new InvalidOperationException("Wait for the parameter update to finish before editing the chain.");
+            }
+        }
+
+        internal readonly struct ParameterScope : IDisposable
+        {
+            private readonly DspChain _chain;
+
+            public ParameterScope(DspChain chain)
+            {
+                _chain = chain;
+                if (chain != null)
+                {
+                    ++chain.ParameterDepth;
+                }
+            }
+
+            public void Dispose()
+            {
+                if (_chain != null)
+                {
+                    --_chain.ParameterDepth;
+                }
             }
         }
     }

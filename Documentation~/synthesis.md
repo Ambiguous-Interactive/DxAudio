@@ -197,6 +197,18 @@ then warm the changed keys again. Editing a chain from its parameter getter or d
 batch throws `InvalidOperationException`. If you replace a stage before a retry, send its levels
 again. After an edit to the graph itself, prepare it again before draining pending hits.
 
+To switch graphs in response to a parameter change, save the request and call `TryPrepare`
+after the outer call returns. The renderer, producer and voice refuse a new graph during
+a parameter callback, including a scheduled change, modulation or reset. Reset follows
+a moved effect and skips removed effects. If a saved level becomes a trigger, reset skips
+it. If a declared level becomes unreadable, reset waits for it to reappear.
+
+A prepared modulation wire follows its effect within the chain. Removing it leaves
+the wire inactive, even if another effect has the same key. To inspect the connection
+after an edit, pass the current stage index to `TryGetModulationSocket`. To connect a
+replacement or switch between a level and a trigger, call `DspGraph.TryPrepare`, then
+prepare the producer or renderer again. A producer can reuse a matching graph layout.
+
 A setter can post another change. Pending changes from a setter hold back hits on that node.
 Hits on other nodes can still play. When a hit posts its own key again, the next pass checks
 the key before sending other hits. A new level takes effect first. A repeat hit waits its turn
@@ -213,6 +225,27 @@ once. The next start, pump, bind, schedule or prepare rewinds the graph first. Y
 post new targets after the stop. The voice ignores posts from the setter restoring
 the old value during this rewind. If you edit the graph first, the next prepare restores
 the captured levels on the original objects before it takes a new snapshot.
+
+If a setter throws while restoring a level, the exception reaches the caller. The renderer
+still rewinds and clears its buffered audio. A voice retries an unfinished reset before
+rendering again. While a level refuses its original value or stays hidden, `StartLive`
+returns false and the voice stays silent. A new worker post waits for recovery.
+A reset callback cannot schedule another hit. A retry also ignores `TrySetParameter` from that callback.
+Until reset succeeds, both `DspRenderer.Render` overloads return zero frames. The live
+producer leaves triggers in the channel. Preparing any graph retries the old reset first.
+
+A failed reset has no timeout. A late retry must never play a note at a stale gain.
+Check the error from `TryPrepare`. Make the old level readable and let it accept
+its original value. If you retired the effect, remove it from every chain that
+uses it. Reset skips removed effects and levels that now declare a write-only
+trigger. For a permanently unavailable source, use a new renderer, producer or
+voice with a fresh graph.
+
+If the device changes during this wait, the next start or pump uses the latest
+layout. A refused write still holds back hits on its node. If you remove the
+target, cancel the pending batch with `DspLiveParameterChannel.ClearPending` or
+`DspLiveVoice.StopLive`. Clearing the queue keeps the reset requirement. Post
+new commands after the cancellation or a successful explicit prepare.
 
 Each pass checks which controls you can read, even on a warmed effect. The pump takes up to
 three passes and leaves unfinished work for the next pump. `DrainParameters` counts each

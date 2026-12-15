@@ -24,6 +24,8 @@ namespace WallstopStudios.DxAudio
         /// <summary>Maximum byte size of the renderer's internal interleaved block buffer.</summary>
         public const int MaximumBlockBytes = DspGraph.MaximumPreparedBytes;
 
+        internal const string ResetMessage = "Reset could not restore a level. Check that it is readable and accepts its original value.";
+
         private const int InitialEventCapacity = 16;
         private const int InitialBaselineCapacity = 16;
 
@@ -70,8 +72,11 @@ namespace WallstopStudios.DxAudio
         public int LatencySamples => IsPrepared ? _graph.LatencySamples : 0;
 
         internal bool TrackLiveParameters { get; set; }
-        internal bool IsBusy => ResolvingParameter || _graph?.IsBusy == true;
-        internal bool ResolvingParameter { get; private set; }
+        internal bool NeedsReset { get; private set; }
+        internal bool IsBusy => _resolvingParameter || 0 < _parameterDepth || _graph?.IsBusy == true;
+
+        private bool _resolvingParameter;
+        private int _parameterDepth;
 
         private readonly ulong[] _derivedSourceSeeds = new ulong[DspGraph.MaximumNodes];
         private bool _prepared;
@@ -95,10 +100,29 @@ namespace WallstopStudios.DxAudio
         private int _resolvedTargetCount;
         private int _lastTarget;
 
-        private static bool DeclaresLevel(DspSource source, DspEffect stage, string key)
+        private static LiveParameterKind DeclaredKind(DspSource source, DspEffect stage, string key)
         {
             bool known = source != null ? source.TryGetParameterDescriptor(key, out DspParameterDescriptor descriptor) : stage.TryGetParameterDescriptor(key, out descriptor);
-            return known && !descriptor.IsWriteOnly;
+            return !known ? default
+                : descriptor.IsWriteOnly ? LiveParameterKind.Hit
+                : LiveParameterKind.Level;
+        }
+
+        private static void RefuseLevel(DspChain chain, DspLiveParameterChannel channel, ref Broadcast update)
+        {
+            Span<uint> refused = channel.RefusedLevels(update.Slot);
+            if (update.RequiredStage <= 0)
+            {
+                refused.Clear();
+            }
+
+            int bit = chain.RefusalIndex(update.Next);
+            refused[bit / 32] |= 1u << (bit % 32);
+            if (update.RequiredStage <= update.Next + 1)
+            {
+                update.RequiredStage = update.Next + 1;
+                update.RequiredEffect = chain[update.Next];
+            }
         }
 
         private static bool MustWaitForLevel(LiveParameterKind access, int slot, int requiredStage)
@@ -181,9 +205,9 @@ namespace WallstopStudios.DxAudio
         /// <summary>Prepares the renderer for <paramref name="graph"/> and names any refusal reason in <paramref name="error"/>.</summary>
         public bool TryPrepare(DspGraph graph, int sampleRate, int blockFrames, int channels, ulong seed, long totalFrames, out string error)
         {
-            if (IsBusy || graph?.IsBusy == true)
+            if (PrepareError(graph) is string refusal)
             {
-                error = DspGraph.BusyMessage;
+                error = refusal;
                 return false;
             }
 
@@ -220,9 +244,9 @@ namespace WallstopStudios.DxAudio
         /// <remarks>Pass a negative <paramref name="inputNode"/> for a source-rooted graph without an external input.</remarks>
         public bool TryPrepare(DspGraph graph, int inputNode, int outputNode, int sampleRate, int blockFrames, int channels, ulong seed, long totalFrames, out string error)
         {
-            if (IsBusy || graph?.IsBusy == true)
+            if (PrepareError(graph) is string refusal)
             {
-                error = DspGraph.BusyMessage;
+                error = refusal;
                 return false;
             }
 
@@ -271,6 +295,7 @@ namespace WallstopStudios.DxAudio
                 return false;
             }
 
+            using ParameterScope parameters = new(this);
             bool graphMatches =
                 graph.IsPrepared
                 && graph.SampleRate == sampleRate
@@ -279,26 +304,22 @@ namespace WallstopStudios.DxAudio
                 && graph.InputNode == inputNode
                 && graph.OutputNode == outputNode;
 
-            // Callbacks can try to prepare this renderer with a different graph.
-            _graph = graph;
-            try
+            if (!graphMatches && !graph.TryPrepare(sampleRate, blockFrames, channels, inputNode, outputNode, out error))
             {
-                if (!graphMatches && !graph.TryPrepare(sampleRate, blockFrames, channels, inputNode, outputNode, out error))
-                {
-                    return false;
-                }
+                return false;
+            }
 
-                DeriveAndCacheSourceSeeds(graph, seed);
-                graph.Reset(_derivedSourceSeeds);
-                _prepared = true;
-            }
-            finally
+            if (!graph.TryRestoreModulation())
             {
-                if (!_prepared)
-                {
-                    _graph = null;
-                }
+                error = "A modulation target refused its original value.";
+                return false;
             }
+
+            DeriveAndCacheSourceSeeds(graph, seed);
+            graph.Reset(_derivedSourceSeeds);
+
+            _graph = graph;
+            _prepared = true;
 
             int requiredSamples = (int)blockSamples;
             if (_blockBuffer.Length != requiredSamples)
@@ -374,11 +395,17 @@ namespace WallstopStudios.DxAudio
                 return false;
             }
 
+            if (!CanResumePlayback())
+            {
+                return false;
+            }
+
             if (!TryResolveAndCaptureTarget(nodePath, parameterKey, requireCacheEntry: false, out int nodeIndex, out int effectIndex, out string resolvedKey, out int target))
             {
                 return false;
             }
 
+            using ParameterScope parameters = new(this);
             return TryApplyResolved(nodeIndex, effectIndex, resolvedKey, value, CheckAtWrite(target));
         }
 
@@ -392,6 +419,7 @@ namespace WallstopStudios.DxAudio
         {
             if (
                 !IsPrepared
+                || (NeedsReset && IsBusy)
                 || frame < _graphCursorFrame
                 || frame < 0L
                 || MaximumScheduledEvents <= _eventCount
@@ -453,7 +481,7 @@ namespace WallstopStudios.DxAudio
         /// </summary>
         public void Reset()
         {
-            if (!IsPrepared || IsBusy)
+            if (!_prepared || IsBusy)
             {
                 return;
             }
@@ -463,20 +491,35 @@ namespace WallstopStudios.DxAudio
                 ++_livePass;
             }
 
-            RestoreBaselines();
-            _graph.Reset(_derivedSourceSeeds);
-            int bufferLength = _blockBuffer.Length;
-            if (0 < bufferLength)
+            using ParameterScope parameters = new(this);
+            NeedsReset = true;
+            bool restored;
+            try
             {
-                Array.Clear(_blockBuffer, 0, bufferLength);
+                restored = RestoreBaselines();
+            }
+            finally
+            {
+                // A failed level must not leave a buffered note or a completed timeline behind.
+                int bufferLength = _blockBuffer.Length;
+                if (0 < bufferLength)
+                {
+                    Array.Clear(_blockBuffer, 0, bufferLength);
+                }
+
+                _bufferedOffset = 0;
+                _bufferedCount = 0;
+                _graphCursorFrame = 0L;
+                RenderedFrames = 0L;
+                _eventIndex = 0;
+                AppliedEventCount = 0;
+                if (IsPrepared)
+                {
+                    _graph.Reset(_derivedSourceSeeds);
+                }
             }
 
-            _bufferedOffset = 0;
-            _bufferedCount = 0;
-            _graphCursorFrame = 0L;
-            RenderedFrames = 0L;
-            _eventIndex = 0;
-            AppliedEventCount = 0;
+            NeedsReset = !restored;
         }
 
         /// <summary>
@@ -504,6 +547,12 @@ namespace WallstopStudios.DxAudio
                 return 0;
             }
 
+            if (!CanResumePlayback())
+            {
+                return 0;
+            }
+
+            using ParameterScope parameters = new(this);
             int writtenFrames = 0;
             while (writtenFrames < framesToWrite)
             {
@@ -566,6 +615,12 @@ namespace WallstopStudios.DxAudio
                 return 0;
             }
 
+            if (!CanResumePlayback())
+            {
+                return 0;
+            }
+
+            using ParameterScope parameters = new(this);
             int writtenFrames = 0;
             if (0 < _bufferedCount)
             {
@@ -598,25 +653,88 @@ namespace WallstopStudios.DxAudio
             return writtenFrames;
         }
 
-        internal void RestoreBaselines()
+        internal string PrepareError(DspGraph graph)
         {
+            if (IsBusy || graph?.IsBusy == true)
+            {
+                return DspGraph.BusyMessage;
+            }
+
+            return NeedsReset && !TryFinishReset() ? ResetMessage : null;
+        }
+
+        internal bool CanResumePlayback()
+        {
+            // A setter restoring a level can invalidate a previously prepared graph.
+            return !NeedsReset || (TryFinishReset() && IsPrepared);
+        }
+
+        internal bool TryFinishReset()
+        {
+            if (IsBusy)
+            {
+                return false;
+            }
+
+            if (IsPrepared)
+            {
+                Reset();
+            }
+            else
+            {
+                // An edit invalidated the buffers. Restore the original objects before preparing new ones.
+                NeedsReset = !RestoreBaselines();
+            }
+
+            return !NeedsReset;
+        }
+
+        internal bool RestoreBaselines()
+        {
+            using ParameterScope parameters = new(this);
+            // Undo the last modulation before the earlier level. Both may have set the same value.
+            if (_graph != null && !_graph.TryRestoreModulation())
+            {
+                return false;
+            }
+
+            bool restored = true;
             for (int index = 0; index < _baselineCount; ++index)
             {
-                ParameterBaseline baseline = _baselines[index];
+                ref ParameterBaseline baseline = ref _baselines[index];
+                DspChain chain = null;
+                if (baseline.Effect != null && !FindStage(ref baseline, out chain))
+                {
+                    continue;
+                }
+
+                using DspChain.ParameterScope stage = new(chain);
+                // A custom module can turn a level into a trigger without editing the graph.
                 if (!baseline.InitialValue.HasValue)
                 {
                     continue;
                 }
 
-                if (baseline.Source != null)
+                string key = baseline.ParameterKey;
+                bool retry = baseline.RestorePending;
+                baseline.RestorePending = true;
+                bool readable = baseline.TryRead(out float current);
+                LiveParameterKind kind = DeclaredKind(baseline.Source, baseline.Effect, key);
+                if (!readable || kind == LiveParameterKind.Hit)
                 {
-                    _ = baseline.Source.TrySetParameter(baseline.ParameterKey, baseline.InitialValue.Value);
+                    _baselines[index].RestorePending = kind != LiveParameterKind.Hit && (retry || baseline.Declared || kind == LiveParameterKind.Level);
                 }
-                else if (baseline.Effect != null)
+                else
                 {
-                    _ = baseline.Effect.TrySetParameter(baseline.ParameterKey, baseline.InitialValue.Value);
+                    float initial = baseline.InitialValue.Value;
+                    bool accepted = baseline.Source != null ? baseline.Source.TrySetParameter(key, initial) : baseline.Effect.TrySetParameter(key, initial);
+                    _baselines[index].RestorePending = !accepted && current != initial;
                 }
+
+                restored = restored && !_baselines[index].RestorePending;
             }
+
+            return restored;
         }
 
         internal (int node, int effect, string key, LiveParameterKind kind, int index) ResolveLiveTarget(int slot, string nodePath, string parameterKey, bool checkAccess = true)
@@ -658,6 +776,29 @@ namespace WallstopStudios.DxAudio
                 && update.Pass == _livePass
                 && IsPrepared
                 && (!_graph.TryGetChain(update.Node, out DspChain chain) || chain.StructureVersion == update.Version);
+        }
+
+        internal bool TryRebind(ref Broadcast update, string path, string key)
+        {
+            if (!TryResolveAndCaptureTarget(path, key, requireCacheEntry: false, out int node, out int effect, out _, out _))
+            {
+                return false;
+            }
+
+            DspChain rack = effect < 0 && _graph.TryGetChain(node, out DspChain chain) ? chain : null;
+            int count = rack?.Count ?? 1;
+            int moved = update.RequiredEffect == null || rack == null ? -1 : rack.FindSlot(update.RequiredEffect, update.RequiredStage - 1);
+            int required = 0 <= moved ? moved + 1 : update.RequiredStage;
+            if (count < required)
+            {
+                return false;
+            }
+
+            // A lookup can still leave the value pending. Only a write owns this new node.
+            update.Owner = null;
+            update.Node = node;
+            update.RequiredStage = 1 < count ? Math.Max(required, 1) : -1;
+            return true;
         }
 
         internal LiveParameterKind RemainingStages(in Broadcast update, string key, bool restart)
@@ -829,10 +970,10 @@ namespace WallstopStudios.DxAudio
                 }
             }
 
-            if (!ResolvingParameter && _graph.TryFindNode(nodePath, out int node))
+            if (!_resolvingParameter && _graph.TryFindNode(nodePath, out int node))
             {
                 DspChain chain = null;
-                ResolvingParameter = true;
+                _resolvingParameter = true;
                 try
                 {
                     int effect = -1;
@@ -871,8 +1012,8 @@ namespace WallstopStudios.DxAudio
                         supported
                         && (
                             source != null
-                                ? TryCaptureBaseline(source, null, key, requireCacheEntry, sample)
-                                : TryCaptureChainBaselines(chain, effect, key, requireCacheEntry, first, sample)
+                                ? TryCaptureBaseline(source, null, key, requireCacheEntry, sample, node)
+                                : TryCaptureChainBaselines(node, chain, effect, key, requireCacheEntry, first, sample)
                         );
                     if (supported && !valid)
                     {
@@ -904,7 +1045,7 @@ namespace WallstopStudios.DxAudio
                         --chain.ParameterDepth;
                     }
 
-                    ResolvingParameter = false;
+                    _resolvingParameter = false;
                 }
             }
 
@@ -969,17 +1110,8 @@ namespace WallstopStudios.DxAudio
 
         private bool CaptureBeforeWrite(DspSource source, DspEffect stage, string key)
         {
-            bool resolving = ResolvingParameter;
-            ResolvingParameter = true;
-            try
-            {
-                _ = HasBaseline(source, stage, key);
-                return IsPrepared;
-            }
-            finally
-            {
-                ResolvingParameter = resolving;
-            }
+            _ = HasBaseline(source, stage, key);
+            return IsPrepared;
         }
 
         private bool TrySetNodeParameter(int nodeIndex, int effectIndex, string parameterKey, float value, bool checkAtWrite)
@@ -1044,7 +1176,7 @@ namespace WallstopStudios.DxAudio
 
                     if (access != LiveParameterKind.Level && update.Next < update.RequiredStage)
                     {
-                        int bit = RefusalIndex(chain, key, update.Next);
+                        int bit = chain.RefusalIndex(update.Next);
                         if ((channel.RefusedLevels(update.Slot)[bit / 32] & (1u << (bit % 32))) != 0)
                         {
                             return applied;
@@ -1066,7 +1198,7 @@ namespace WallstopStudios.DxAudio
                     {
                         if (access == LiveParameterKind.Hidden)
                         {
-                            RefuseLevel(chain, key, channel, ref update);
+                            RefuseLevel(chain, channel, ref update);
                         }
 
                         return applied;
@@ -1097,7 +1229,7 @@ namespace WallstopStudios.DxAudio
                 {
                     if (level && retry && !accepted)
                     {
-                        RefuseLevel(chain, key, channel, ref update);
+                        RefuseLevel(chain, channel, ref update);
                     }
                 }
 
@@ -1106,7 +1238,7 @@ namespace WallstopStudios.DxAudio
                     applied = true;
                     if (update.Next < update.RequiredStage)
                     {
-                        int bit = RefusalIndex(chain, key, update.Next);
+                        int bit = chain.RefusalIndex(update.Next);
                         channel.RefusedLevels(update.Slot)[bit / 32] &= ~(1u << (bit % 32));
                         if (update.Next + 1 == update.RequiredStage)
                         {
@@ -1122,36 +1254,6 @@ namespace WallstopStudios.DxAudio
 
             retry = false;
             return applied;
-        }
-
-        private void RefuseLevel(DspChain chain, string key, DspLiveParameterChannel channel, ref Broadcast update)
-        {
-            Span<uint> refused = channel.RefusedLevels(update.Slot);
-            if (update.RequiredStage == 0)
-            {
-                refused.Clear();
-            }
-
-            int bit = RefusalIndex(chain, key, update.Next);
-            refused[bit / 32] |= 1u << (bit % 32);
-            update.RequiredStage = Math.Max(update.RequiredStage, update.Next + 1);
-        }
-
-        private int RefusalIndex(DspChain chain, string key, int stage)
-        {
-            if (chain.Count <= MaximumParameterBaselines)
-            {
-                return stage;
-            }
-
-            // Long chains can share an effect. Warmup reserves one baseline per distinct level.
-            int index = FindBaseline(null, chain[stage], key);
-            if (0 <= index)
-            {
-                return index;
-            }
-
-            throw new InvalidOperationException("A broadcast requires a saved level for each effect.");
         }
 
         private bool ReadLevel(DspSource source, DspEffect stage, string key, bool capture = true)
@@ -1178,7 +1280,7 @@ namespace WallstopStudios.DxAudio
             }
 
             // Bypass can hide both the getter and support for a declared level.
-            if (DeclaresLevel(null, stage, key))
+            if (DeclaredKind(null, stage, key) == LiveParameterKind.Level)
             {
                 return LiveParameterKind.Hidden;
             }
@@ -1206,7 +1308,7 @@ namespace WallstopStudios.DxAudio
                     return (LiveParameterKind.Level, 0);
                 }
 
-                return (DeclaresLevel(source, null, key) ? LiveParameterKind.Hidden : LiveParameterKind.Hit, 0);
+                return (DeclaredKind(source, null, key) == LiveParameterKind.Level ? LiveParameterKind.Hidden : LiveParameterKind.Hit, 0);
             }
 
             bool readable = false;
@@ -1261,13 +1363,16 @@ namespace WallstopStudios.DxAudio
             }
 
             ref ParameterBaseline existing = ref _baselines[index];
-            if (sample.HasValue)
+            if (!existing.InitialValue.HasValue)
             {
-                _baselines[index].InitialValue ??= sample;
-            }
-            else if (!existing.InitialValue.HasValue && (source != null ? source.TryGetParameter(parameterKey, out float value) : effect.TryGetParameter(parameterKey, out value)))
-            {
-                _baselines[index].InitialValue = value;
+                if (!sample.HasValue && existing.TryRead(out float value))
+                {
+                    sample = value;
+                }
+
+                bool declared = sample.HasValue && DeclaredKind(source, effect, parameterKey) == LiveParameterKind.Level;
+                _baselines[index].Declared = _baselines[index].Declared || declared;
+                _baselines[index].InitialValue ??= _graph.UnmodulatedValue(existing.Node, effect, parameterKey, sample);
             }
 
             _nextBaseline = index + 1 < _baselineCount ? index + 1 : 0;
@@ -1311,14 +1416,14 @@ namespace WallstopStudios.DxAudio
             }
             else
             {
-                supported = DeclaresLevel(source, effect, key) || DspParameterTable.SupportProbe.Check(source, effect, key, out first);
+                supported = DeclaredKind(source, effect, key) == LiveParameterKind.Level || DspParameterTable.SupportProbe.Check(source, effect, key, out first);
             }
 
             sample = first;
             return supported;
         }
 
-        private bool TryCaptureBaseline(DspSource source, DspEffect effect, string key, bool warm, float? sample)
+        private bool TryCaptureBaseline(DspSource source, DspEffect effect, string key, bool warm, float? sample, int node, int slot = -1)
         {
             if (HasBaseline(source, effect, key, sample))
             {
@@ -1330,7 +1435,7 @@ namespace WallstopStudios.DxAudio
                 sample = value;
             }
 
-            if (!sample.HasValue && (!TrackLiveParameters || (!warm && !DeclaresLevel(source, effect, key))))
+            if (!sample.HasValue && (!TrackLiveParameters || (!warm && DeclaredKind(source, effect, key) != LiveParameterKind.Level)))
             {
                 return true;
             }
@@ -1341,23 +1446,27 @@ namespace WallstopStudios.DxAudio
             }
 
             // Even a write-only key can become readable on a custom stage. Reserve its slot at warmup.
+            bool declared = DeclaredKind(source, effect, key) == LiveParameterKind.Level;
             EnsureBaselineCapacity(_baselineCount + 1);
             _baselines[_baselineCount] = new ParameterBaseline
             {
                 Source = source,
                 Effect = effect,
+                Node = checked((byte)node),
+                Declared = declared,
+                Slot = slot,
                 ParameterKey = key,
-                InitialValue = sample,
+                InitialValue = _graph.UnmodulatedValue(node, effect, key, sample),
             };
             ++_baselineCount;
             return true;
         }
 
-        private bool TryCaptureChainBaselines(DspChain chain, int effectIndex, string parameterKey, bool warm, DspEffect first, float? sample)
+        private bool TryCaptureChainBaselines(int node, DspChain chain, int effectIndex, string parameterKey, bool warm, DspEffect first, float? sample)
         {
             if (0 <= effectIndex || chain.Count == 1)
             {
-                return TryCaptureBaseline(null, first, parameterKey, warm, sample);
+                return TryCaptureBaseline(null, first, parameterKey, warm, sample, node, Math.Max(effectIndex, 0));
             }
 
             // Count distinct effects before reserving a broadcast.
@@ -1399,16 +1508,55 @@ namespace WallstopStudios.DxAudio
                 return false;
             }
 
+            if (TrackLiveParameters)
+            {
+                chain.IndexControls();
+            }
+
             for (int i = 0; i < effectCount; ++i)
             {
                 DspEffect effect = chain[i];
-                if ((reserveAll || effect.SupportsParameter(parameterKey)) && !TryCaptureBaseline(null, effect, parameterKey, warm, ReferenceEquals(effect, first) ? sample : null))
+                if (
+                    (reserveAll || effect.SupportsParameter(parameterKey))
+                    && !TryCaptureBaseline(null, effect, parameterKey, warm, ReferenceEquals(effect, first) ? sample : null, node, i)
+                )
                 {
                     return false;
                 }
             }
 
             return true;
+        }
+
+        private bool FindStage(ref ParameterBaseline baseline, out DspChain chain)
+        {
+            if (_graph.TryGetChain(baseline.Node, out DspChain original) && baseline.Slot < original.Count && ReferenceEquals(original[baseline.Slot], baseline.Effect))
+            {
+                chain = original;
+                return true;
+            }
+
+            // The stage may have moved since warmup. Never restore a removed effect.
+            int count = _graph.NodeCount;
+            for (int node = 0; node < count; ++node)
+            {
+                if (!_graph.TryGetChain(node, out DspChain current))
+                {
+                    continue;
+                }
+
+                int slot = current.FindSlot(baseline.Effect, -1);
+                if (0 <= slot)
+                {
+                    baseline.Node = checked((byte)node);
+                    baseline.Slot = slot;
+                    chain = current;
+                    return true;
+                }
+            }
+
+            chain = null;
+            return false;
         }
 
         private void DeriveAndCacheSourceSeeds(DspGraph graph, ulong seed)
@@ -1522,11 +1670,11 @@ namespace WallstopStudios.DxAudio
             TotalFrames = 0L;
             RenderedFrames = 0L;
             AppliedEventCount = 0;
-            _graph = null;
             _bufferedOffset = 0;
             _bufferedCount = 0;
             _graphCursorFrame = 0L;
             ClearEvents();
+            _graph = null;
             if (0 < _baselineCount)
             {
                 Array.Clear(_baselines, 0, _baselineCount);
@@ -1554,10 +1702,28 @@ namespace WallstopStudios.DxAudio
 
             // Last refused stage, one-based. A single target uses -1. Zero means none.
             public int RequiredStage;
+            public DspEffect RequiredEffect;
             public int Slot;
 
             // Several passes can apply parts of the same update in a single drain.
             public bool Counted;
+        }
+
+        // A parameter callback can run at setup, on a direct write, during modulation or on reset.
+        private readonly struct ParameterScope : IDisposable
+        {
+            private readonly DspRenderer _renderer;
+
+            public ParameterScope(DspRenderer renderer)
+            {
+                _renderer = renderer;
+                ++renderer._parameterDepth;
+            }
+
+            public void Dispose()
+            {
+                --_renderer._parameterDepth;
+            }
         }
 
         private struct ScheduledEvent
@@ -1574,8 +1740,17 @@ namespace WallstopStudios.DxAudio
         {
             public DspSource Source;
             public DspEffect Effect;
+            public byte Node;
+            public bool Declared;
+            public bool RestorePending;
+            public int Slot;
             public string ParameterKey;
             public float? InitialValue;
+
+            public bool TryRead(out float value)
+            {
+                return Source != null ? Source.TryGetParameter(ParameterKey, out value) : Effect.TryGetParameter(ParameterKey, out value);
+            }
         }
 
         private struct ResolvedParameterTarget

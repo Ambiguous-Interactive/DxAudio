@@ -119,6 +119,7 @@ namespace WallstopStudios.DxAudio
         private bool _resume;
         private bool _stopPending;
         private bool _rewindPending;
+        private bool _reloadPending;
 
         // Ignore stale hits from the restore callback while workers continue posting.
         private int _retryThread;
@@ -134,7 +135,7 @@ namespace WallstopStudios.DxAudio
         {
             if (IsBusy || !TryFinishRewind())
             {
-                error = DspGraph.BusyMessage;
+                error = IsBusy ? DspGraph.BusyMessage : DspRenderer.ResetMessage;
                 return false;
             }
 
@@ -169,7 +170,7 @@ namespace WallstopStudios.DxAudio
         {
             if (IsBusy || graph?.IsBusy == true || !TryFinishRewind())
             {
-                error = DspGraph.BusyMessage;
+                error = IsBusy || graph?.IsBusy == true ? DspGraph.BusyMessage : DspRenderer.ResetMessage;
                 return false;
             }
 
@@ -211,7 +212,7 @@ namespace WallstopStudios.DxAudio
         /// </summary>
         public bool TryBindParameter(string nodePath, string parameterKey, out int parameterSlot)
         {
-            if (!IsPrepared || IsBusy || !TryFinishRewind() || _channel == null)
+            if (!TryResume() || _channel == null)
             {
                 parameterSlot = -1;
                 return false;
@@ -260,7 +261,7 @@ namespace WallstopStudios.DxAudio
         /// <summary>Schedules a sample-accurate parameter event on the underlying renderer timeline.</summary>
         public bool TryScheduleParameter(long frame, string nodePath, string parameterKey, float value)
         {
-            if (!IsPrepared || IsBusy || !TryFinishRewind())
+            if (!TryResume())
             {
                 return false;
             }
@@ -291,7 +292,7 @@ namespace WallstopStudios.DxAudio
         /// <summary>Primes the render-ahead ring buffer to target lead and begins live playback.</summary>
         public bool StartLive()
         {
-            if (!IsPrepared || IsBusy || !TryFinishRewind())
+            if (!TryResume())
             {
                 return false;
             }
@@ -327,7 +328,7 @@ namespace WallstopStudios.DxAudio
         /// </summary>
         public int Pump()
         {
-            if (!IsPrepared || IsBusy || !TryFinishRewind())
+            if (!TryResume())
             {
                 return 0;
             }
@@ -378,27 +379,11 @@ namespace WallstopStudios.DxAudio
         /// <summary>Re-prepares the voice when the host audio device rate or speaker mode changes.</summary>
         internal void OnAudioConfigurationChanged(bool deviceChanged)
         {
-            bool wasPlaying = IsPlaying;
             _layout.Invalidate();
-            _layout.Refresh();
-
-            if (_graph != null)
+            _reloadPending = true;
+            if (TryResume() && IsPlaying)
             {
-                if (TryPrepare(_graph, _seed, _preparedTotalFrames, out _) && wasPlaying)
-                {
-                    _ = StartLive();
-                }
-
-                return;
-            }
-
-            if (_preparedGraph != null)
-            {
-                int channels = _layout.Channels < 2 ? 1 : 2;
-                if (TryPrepare(_preparedGraph, _layout.SampleRate, channels, _seed, _preparedTotalFrames, out _) && wasPlaying)
-                {
-                    _ = StartLive();
-                }
+                _ = StartLive();
             }
         }
 
@@ -433,26 +418,53 @@ namespace WallstopStudios.DxAudio
             }
         }
 
+        private bool TryPrepareDevice()
+        {
+            bool wasPlaying = IsPlaying;
+            _layout.Refresh();
+            int channels = _layout.Channels < 2 ? 1 : 2;
+            _retryThread = Environment.CurrentManagedThreadId;
+            try
+            {
+                bool prepared =
+                    _graph != null
+                        ? TryPrepare(_graph, _seed, _preparedTotalFrames, out _)
+                        : _preparedGraph != null && TryPrepare(_preparedGraph, _layout.SampleRate, channels, _seed, _preparedTotalFrames, out _);
+                _layout.Refresh();
+                _reloadPending = !prepared || SampleRate != _layout.SampleRate || Channels != Math.Min(2, _layout.Channels);
+                if (wasPlaying && !_rewindPending && !_reloadPending)
+                {
+                    Volatile.Write(ref _isPlaying, 1);
+                }
+
+                return !_rewindPending && !_reloadPending;
+            }
+            finally
+            {
+                _retryThread = 0;
+            }
+        }
+
+        private bool TryResume()
+        {
+            return !IsBusy && TryFinishRewind() && (!_reloadPending || TryPrepareDevice()) && IsPrepared;
+        }
+
         private bool TryFinishRewind()
         {
-            if (!_rewindPending)
+            if (!_rewindPending && !_producer.Renderer.NeedsReset)
             {
                 return true;
             }
 
-            // Another caller owned the graph during StopLive. Preserve subsequent worker posts.
+            // Retry a delayed or interrupted reset before consuming any new posts.
             _busy = true;
             _retryThread = Environment.CurrentManagedThreadId;
             try
             {
-                if (_producer.IsPrepared)
+                if (!_producer.Renderer.TryFinishReset())
                 {
-                    _producer.Reset();
-                }
-                else
-                {
-                    // An edit invalidated the buffers. Restore the captured objects before preparing new ones.
-                    _producer.Renderer.RestoreBaselines();
+                    return false;
                 }
 
                 _rewindPending = false;
@@ -600,6 +612,7 @@ namespace WallstopStudios.DxAudio
                 frameBudget = LiveAudioPump.DefaultFrameBudgetMilliseconds;
             }
 
+            _reloadPending = _retryThread != 0;
             if (!_producer.TryPrepare(graph, inputNode, outputNode, sampleRate, chunkFrames, channels, seed, totalFrames, out error))
             {
                 _sink.Close();
@@ -626,18 +639,30 @@ namespace WallstopStudios.DxAudio
             }
             else
             {
-                _channel.ClearPending();
+                if (_retryThread == 0)
+                {
+                    _channel.ClearPending();
+                }
+
                 int boundCount = _channel.BoundCount;
                 for (int slot = 0; slot < boundCount; ++slot)
                 {
                     if (_channel.TryGetBoundSlot(slot, out string boundPath, out string boundKey))
                     {
-                        _ = _producer.WarmParameter(boundPath, boundKey);
+                        int previous = _retryThread;
+                        _retryThread = Environment.CurrentManagedThreadId;
+                        try
+                        {
+                            _ = _producer.WarmParameter(boundPath, boundKey);
+                        }
+                        finally
+                        {
+                            _retryThread = previous;
+                        }
                     }
                 }
             }
 
-            _rewindPending = false;
             _preparedGraph = graph;
             _preparedTotalFrames = totalFrames;
             error = string.Empty;

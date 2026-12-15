@@ -16,6 +16,32 @@ namespace WallstopStudios.DxAudio.Tests
             yield return new TestCaseData(1024).SetName("Callback1024FramesMatchesOfflineBitForBit");
         }
 
+#if !UNITY_5_3_OR_NEWER
+        // Unity's conservative collector can keep old stack references alive.
+        [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]
+        private static WeakReference DropUnpreparedEffect(DspGraph graph, bool failRead)
+        {
+            HitEffect level = new();
+            DspChain chain = new();
+            chain.Add(level);
+            Assert.That(graph.TryAddNode(chain, out int rack), Is.True);
+            Assert.That(graph.TryAddSource(new DspLfo(), out int lfo), Is.True);
+            Assert.That(graph.TryAddModulationEdge(lfo, rack, "gain", 0f, 0.25f), Is.True);
+            if (failRead)
+            {
+                level.OnRead = () => throw new InvalidOperationException();
+                Assert.Throws<InvalidOperationException>(() => graph.TryPrepare(48_000, 256, 1, rack, rack));
+            }
+            else
+            {
+                Assert.That(graph.TryPrepare(48_000, int.MaxValue, 1, rack, rack), Is.False);
+            }
+
+            chain.Clear();
+            return new WeakReference(level);
+        }
+#endif
+
         private static DspGraph BuildOscFilterGraph()
         {
             DspGraph graph = new();
@@ -996,6 +1022,15 @@ namespace WallstopStudios.DxAudio.Tests
             Assert.That(gain.Level, Is.EqualTo(0.25f));
             producer.Reset();
             Assert.That(gain.Level, Is.EqualTo(1f));
+
+            Assert.That(producer.TryApplyParameter("rack", "gain", 0.25f), Is.True);
+            gain.Reject = true;
+            producer.Reset();
+            Assert.That(producer.TryApplyParameter("note", "trigger", 1f), Is.False);
+            gain.Enabled = true;
+            gain.Reject = false;
+            Assert.That(producer.TryApplyParameter("note", "trigger", 1f), Is.True);
+            Assert.That(gain.Level, Is.EqualTo(1f));
         }
 
         [TestCase("direct")]
@@ -1288,6 +1323,11 @@ namespace WallstopStudios.DxAudio.Tests
             Assert.That(producer.DrainParameters(channel), Is.Zero);
             Assert.That(channel.PendingCount, Is.EqualTo(2));
             level.RejectGain = false;
+            level.AddSharedKey("gain", () => ++hits);
+            producer.Reset();
+            Assert.That(producer.DrainParameters(channel), Is.Zero);
+            Assert.That(hits, Is.Zero);
+            level.AddSharedKey("gain");
             Assert.That(producer.DrainParameters(channel), Is.EqualTo(2));
             Assert.That(hits, Is.EqualTo(1));
             Assert.That(level.Hits, Is.EqualTo(1));
@@ -2018,6 +2058,19 @@ namespace WallstopStudios.DxAudio.Tests
             Assert.That(producer.HasActiveSources, Is.False);
         }
 
+#if !UNITY_5_3_OR_NEWER
+        [TestCase(true)]
+        [TestCase(false)]
+        public void FailedPreparationReleasesRetiredModulationTargets(bool failRead)
+        {
+            DspGraph graph = new();
+            WeakReference retired = DropUnpreparedEffect(graph, failRead);
+            GC.Collect();
+            Assert.That(retired.IsAlive, Is.False);
+            GC.KeepAlive(graph);
+        }
+#endif
+
         private sealed class CustomGain : DspEffect
         {
             public override string DisplayName => "Custom gain";
@@ -2196,6 +2249,11 @@ namespace WallstopStudios.DxAudio.Tests
             public override bool TryGetParameter(string parameterKey, out float value)
             {
                 return base.TryGetParameter(parameterKey, out value) && !Hidden;
+            }
+
+            public override bool TryGetParameterDescriptor(string parameterKey, out DspParameterDescriptor descriptor)
+            {
+                return base.TryGetParameterDescriptor(parameterKey, out descriptor) && !(Hidden && RejectGain);
             }
 
             public override void Trigger(int sampleOffset)

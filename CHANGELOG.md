@@ -21,6 +21,7 @@ All notable changes to this package are documented here. The format follows [Kee
 
 ### Fixed
 
+- Live controls keep their graph during callbacks. Modulation follows moved effects. Voices retry failed resets before playback ([#420](https://github.com/Ambiguous-Interactive/DxAudio/issues/420)).
 - Rendering keeps its graph, seed and playhead when a callback tries to edit or restart the graph ([#422](https://github.com/Ambiguous-Interactive/DxAudio/issues/422)).
 - Apply queued live levels before a hit and limit work when setters post more changes ([#417](https://github.com/Ambiguous-Interactive/DxAudio/issues/417)).
 - Prevent a live control update from firing twice when a write overlaps a read ([#414](https://github.com/Ambiguous-Interactive/DxAudio/issues/414)).
