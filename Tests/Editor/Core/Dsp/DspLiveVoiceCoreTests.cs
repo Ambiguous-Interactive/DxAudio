@@ -640,6 +640,33 @@ namespace WallstopStudios.DxAudio.Tests
             Assert.That(note ? source.GainAtHit : effect.GainAtHit, Is.Zero);
         }
 
+        [TestCase("note", "gain")]
+        [TestCase("rack", "gain")]
+        [TestCase("rack", "0.gain")]
+        public void ResetRestoresAControlThatWasHiddenDuringWarmup(string node, string key)
+        {
+            DspChain chain = new();
+            HitEffect effect = new() { HideSupport = true, Bypassed = true };
+            chain.Add(effect);
+            DspLiveGraphProducer producer = PrepareHit(out HitSource source, chain);
+            source.Hidden = true;
+            Assert.That(producer.WarmParameter(node, key), Is.True);
+            Assert.That(producer.TryScheduleParameter(0, node, key, 0f), Is.True);
+            source.Hidden = false;
+            effect.Bypassed = false;
+            producer.Render(new float[256], 256, 1, 0);
+            bool note = string.Equals(node, "note", StringComparison.Ordinal);
+            float Gain()
+            {
+                Assert.That(note ? source.TryGetParameter("gain", out float value) : effect.TryGetParameter("gain", out value), Is.True);
+                return value;
+            }
+
+            Assert.That(Gain(), Is.Zero);
+            producer.Reset();
+            Assert.That(Gain(), Is.EqualTo(1f));
+        }
+
         [TestCase("0.accent", false)]
         [TestCase("1.accent", true)]
         public void ASharedMuteWaitsForBothStages(string hit, bool hiddenFirst)
