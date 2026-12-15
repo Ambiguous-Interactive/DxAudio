@@ -233,10 +233,19 @@ returns false and the voice stays silent. A new worker post waits for recovery.
 A reset callback cannot schedule another hit. A retry also ignores `TrySetParameter` from that callback.
 Until reset succeeds, both `DspRenderer.Render` overloads return zero frames. The live
 producer leaves triggers in the channel. Preparing any graph retries the old reset first.
-If the device changes during a callback or this wait, the next start or pump uses
-the latest layout. A refused level still has to succeed before its hit can play.
-If a changed rack no longer has that level, stop the voice before posting new hits.
-A successful explicit prepare starts a fresh queue. Post new commands after it returns.
+
+A failed reset has no timeout. A late retry must never play a note at a stale gain.
+Check the error from `TryPrepare`. Make the old level readable and let it accept
+its original value. If you retired the effect, remove it from every chain that
+uses it. Reset skips removed effects and levels that now declare a write-only
+trigger. For a permanently unavailable source, use a new renderer, producer or
+voice with a fresh graph.
+
+If the device changes during this wait, the next start or pump uses the latest
+layout. A refused write still holds back hits on its node. If you remove the
+target, cancel the pending batch with `DspLiveParameterChannel.ClearPending` or
+`DspLiveVoice.StopLive`. Clearing the queue keeps the reset requirement. Post
+new commands after the cancellation or a successful explicit prepare.
 
 Each pass checks which controls you can read, even on a warmed effect. The pump takes up to
 three passes and leaves unfinished work for the next pump. `DrainParameters` counts each
