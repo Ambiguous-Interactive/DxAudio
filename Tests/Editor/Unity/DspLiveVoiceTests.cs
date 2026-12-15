@@ -376,6 +376,7 @@ namespace WallstopStudios.DxAudio.Tests.Editor
                 source.RefuseReset = true;
                 voice.StopLive();
                 Assert.That(voice.TryPrepare(graph, 48_000, 2, 7UL, frames, out _), Is.False);
+                voice.OnAudioConfigurationChanged(true);
                 Assert.That(voice.StartLive(), Is.False);
                 source.RefuseReset = false;
             }
@@ -386,10 +387,12 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             source.DuringGain = () => Assert.That(voice.TrySetParameter("osc", "trigger", 0f), Is.False);
             Assert.That(voice.StartLive(), Is.True);
             source.DuringGain = null;
-            float[] first = new float[2];
-            voice.ProcessBuffer(first, 2);
-            Assert.That(first[0], Is.EqualTo(1f));
-            Assert.That(first[1], Is.EqualTo(1f));
+            AudioLayout layout = new();
+            layout.Refresh();
+            Assert.That(voice.SampleRate, Is.EqualTo(throws ? 48_000 : layout.SampleRate));
+            float[] first = new float[voice.Channels];
+            voice.ProcessBuffer(first, voice.Channels);
+            Assert.That(first, Is.All.EqualTo(1f));
             Assert.That(source.Hits, Is.EqualTo(1));
             voice.StopLive();
         }

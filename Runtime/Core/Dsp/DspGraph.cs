@@ -918,7 +918,16 @@ namespace WallstopStudios.DxAudio
         /// <summary>Clears every node buffer and delay line and resets every stage, so a reused graph starts silent.</summary>
         public void Reset()
         {
-            if (!IsBusy && TryRestoreModulation())
+            if (IsBusy)
+            {
+                return;
+            }
+
+            try
+            {
+                _ = TryRestoreModulation();
+            }
+            finally
             {
                 Reset(null);
             }

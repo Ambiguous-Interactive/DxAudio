@@ -232,7 +232,8 @@ rendering again. While a level refuses its original value or stays hidden, `Star
 returns false and the voice stays silent. A new worker post waits for recovery.
 A setter retrying the reset cannot post another hit through `TrySetParameter`.
 Until reset succeeds, both `DspRenderer.Render` overloads return zero frames. The live
-producer leaves triggers in the channel. Preparing the same graph retries the reset.
+producer leaves triggers in the channel. Preparing any graph retries the old reset first.
+If the device changes during this wait, the next start retries the new layout.
 
 Each pass checks which controls you can read, even on a warmed effect. The pump takes up to
 three passes and leaves unfinished work for the next pump. `DrainParameters` counts each

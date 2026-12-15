@@ -24,6 +24,8 @@ namespace WallstopStudios.DxAudio
         /// <summary>Maximum byte size of the renderer's internal interleaved block buffer.</summary>
         public const int MaximumBlockBytes = DspGraph.MaximumPreparedBytes;
 
+        internal const string ResetMessage = "Reset could not restore a level. Check that it is readable and accepts its original value.";
+
         private const int InitialEventCapacity = 16;
         private const int InitialBaselineCapacity = 16;
 
@@ -186,9 +188,9 @@ namespace WallstopStudios.DxAudio
         /// <summary>Prepares the renderer for <paramref name="graph"/> and names any refusal reason in <paramref name="error"/>.</summary>
         public bool TryPrepare(DspGraph graph, int sampleRate, int blockFrames, int channels, ulong seed, long totalFrames, out string error)
         {
-            if (!CanPrepare(graph))
+            error = PrepareError(graph);
+            if (error != null)
             {
-                error = DspGraph.BusyMessage;
                 return false;
             }
 
@@ -225,9 +227,9 @@ namespace WallstopStudios.DxAudio
         /// <remarks>Pass a negative <paramref name="inputNode"/> for a source-rooted graph without an external input.</remarks>
         public bool TryPrepare(DspGraph graph, int inputNode, int outputNode, int sampleRate, int blockFrames, int channels, ulong seed, long totalFrames, out string error)
         {
-            if (!CanPrepare(graph))
+            error = PrepareError(graph);
+            if (error != null)
             {
-                error = DspGraph.BusyMessage;
                 return false;
             }
 
@@ -298,12 +300,6 @@ namespace WallstopStudios.DxAudio
 
             DeriveAndCacheSourceSeeds(graph, seed);
             graph.Reset(_derivedSourceSeeds);
-            if (NeedsReset)
-            {
-                // Only a successful replacement retires the previous graph's unfinished reset.
-                NeedsReset = false;
-                Invalidate();
-            }
 
             _graph = graph;
             _prepared = true;
@@ -639,9 +635,14 @@ namespace WallstopStudios.DxAudio
             return writtenFrames;
         }
 
-        internal bool CanPrepare(DspGraph graph)
+        internal string PrepareError(DspGraph graph)
         {
-            return !IsBusy && graph?.IsBusy != true && (!NeedsReset || !ReferenceEquals(graph, _graph) || TryFinishReset());
+            if (IsBusy || graph?.IsBusy == true)
+            {
+                return DspGraph.BusyMessage;
+            }
+
+            return NeedsReset && !TryFinishReset() ? ResetMessage : null;
         }
 
         internal bool CanResumePlayback()
@@ -1653,11 +1654,6 @@ namespace WallstopStudios.DxAudio
             _bufferedCount = 0;
             _graphCursorFrame = 0L;
             ClearEvents();
-            if (NeedsReset)
-            {
-                return;
-            }
-
             _graph = null;
             if (0 < _baselineCount)
             {

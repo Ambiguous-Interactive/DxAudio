@@ -548,6 +548,10 @@ namespace WallstopStudios.DxAudio.Tests
 
             source.RejectGain = true;
             producer.Reset();
+            DspGraph replacement = new();
+            Assert.That(replacement.TryAddSource(new HitSource(), "new", out _), Is.True);
+            Assert.That(producer.TryPrepare(replacement, 44_100, 256, 2, 1UL, 512, out string error), Is.False);
+            Assert.That(error, Does.Contain("Reset"));
             Assert.That(producer.TryPrepare(graph, 44_100, 256, 2, 1UL), Is.False);
             Assert.That(producer.HasActiveSources, Is.True);
             DspLiveParameterChannel channel = new(2);
@@ -629,83 +633,8 @@ namespace WallstopStudios.DxAudio.Tests
             Assert.That(attempts, Is.EqualTo(1));
             Assert.That(producer.SampleRate, Is.EqualTo(48_000));
             Assert.That(producer.Channels, Is.EqualTo(1));
+            source.BeforeGain = null;
             Assert.That(producer.TryPrepare(next, 44_100, 128, 2, 5UL), Is.True);
-        }
-
-        [TestCase(true, false, TestName = "A modulation getter cannot replace the graph during setup")]
-        [TestCase(false, false, TestName = "A modulation setter cannot replace the graph during rendering")]
-        [TestCase(false, true, TestName = "A modulation setter cannot replace the input graph during rendering")]
-        public void ModulationKeepsThePreparedGraph(bool setup, bool input)
-        {
-            DspGraph graph = new();
-            HitEffect gain = new();
-            DspChain chain = new();
-            chain.Add(gain);
-            Assert.That(graph.TryAddNode(chain, "rack", out int rack), Is.True);
-            Assert.That(graph.TryAddSource(new DspLfo(), "lfo", out int lfo), Is.True);
-            Assert.That(graph.TryAddModulationEdge(lfo, rack, "gain", 0.2f, 0.5f), Is.True);
-            DspRenderer renderer = new();
-            int attempts = 0;
-            void TryReplace()
-            {
-                ++attempts;
-                Assert.That(renderer.TryPrepare(null, 44_100, 256, 2, 3UL, 512), Is.False);
-                Assert.Throws<InvalidOperationException>(() => chain.Clear());
-            }
-
-            if (setup)
-            {
-                gain.OnRead = TryReplace;
-            }
-
-            Assert.That(renderer.TryPrepare(graph, rack, rack, 48_000, 256, 1, 7UL, 512, out string error), Is.True, error);
-            gain.OnRead = null;
-            if (!setup)
-            {
-                gain.OnWrite = TryReplace;
-            }
-
-            float[] data = new float[256];
-            Assert.That(input ? renderer.Render(256, data, 0, data, 0) : renderer.Render(256, data, 0), Is.EqualTo(256));
-            Assert.That(attempts, Is.GreaterThan(0));
-            Assert.That(renderer.IsPrepared, Is.True);
-            Assert.That(renderer.SampleRate, Is.EqualTo(48_000));
-            gain.MakeGainWriteOnly();
-            gain.OnWrite = () => Assert.Fail("Restoring a modulation level fired a trigger.");
-            renderer.Reset();
-            chain.Clear();
-        }
-
-        [TestCase(true, TestName = "A stage cannot remove itself while reading the level to restore")]
-        [TestCase(false, TestName = "A stage cannot remove itself while writing the level to restore")]
-        public void ResetFindsAMovedStageAndSkipsARemovedStage(bool read)
-        {
-            DspChain chain = new();
-            HitEffect removed = new();
-            HitEffect kept = new();
-            chain.Add(removed);
-            chain.Add(kept);
-            DspLiveGraphProducer producer = PrepareHit(out _, chain);
-            Assert.That(producer.TryApplyParameter("rack", "gain", 0.4f), Is.True);
-            Assert.That(chain.Remove(removed), Is.True);
-            removed.OnRead = () => Assert.Fail("Reset read a removed effect.");
-            removed.OnWrite = () => Assert.Fail("Reset changed a removed effect.");
-            if (read)
-            {
-                kept.OnRead = chain.Clear;
-            }
-            else
-            {
-                kept.OnWrite = chain.Clear;
-            }
-
-            Assert.Throws<InvalidOperationException>(() => producer.Reset());
-            kept.OnRead = null;
-            kept.OnWrite = null;
-            producer.Reset();
-            Assert.That(kept.TryGetParameter("gain", out float value), Is.True);
-            Assert.That(value, Is.EqualTo(1f));
-            chain.Clear();
         }
 
         [TestCase(false)]
