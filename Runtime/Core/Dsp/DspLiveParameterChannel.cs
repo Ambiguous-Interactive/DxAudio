@@ -65,8 +65,6 @@ namespace WallstopStudios.DxAudio
         /// <summary>Total distinct parameter writes refused because all <see cref="Capacity"/> slots are bound to other keys.</summary>
         public int DroppedCount => Volatile.Read(ref _droppedCount);
 
-        internal Func<bool> Interrupted { get; set; }
-
         internal bool Cancelled => Volatile.Read(ref _cancelled) != 0;
 
         private readonly string[] _nodePaths;
@@ -307,7 +305,7 @@ namespace WallstopStudios.DxAudio
                 {
                     _followUp = false;
                     applied += DrainPass(renderer, hits, levels, pass != 0);
-                    if (!_followUp || Cancelled || !renderer.IsPrepared || Interrupted?.Invoke() == true)
+                    if (!_followUp || Cancelled || !renderer.IsPrepared)
                     {
                         break;
                     }
@@ -363,7 +361,7 @@ namespace WallstopStudios.DxAudio
                     }
                     else
                     {
-                        if (!renderer.IsPrepared || Cancelled || Interrupted?.Invoke() == true)
+                        if (!renderer.IsPrepared || Cancelled)
                         {
                             return applied;
                         }
@@ -412,7 +410,7 @@ namespace WallstopStudios.DxAudio
                     int slot = levels[index];
                     int pending = Volatile.Read(ref _pending[slot]);
                     (int node, int effect, string key, LiveParameterKind access, int target) = Resolve(renderer, slot, ref pending);
-                    if (!renderer.IsPrepared || Cancelled || Interrupted?.Invoke() == true)
+                    if (!renderer.IsPrepared || Cancelled)
                     {
                         return applied;
                     }
@@ -475,7 +473,7 @@ namespace WallstopStudios.DxAudio
                     {
                         int slot = hits[index].slot;
                         (int node, int effect, string key, LiveParameterKind access, _) = Resolve(renderer, slot, ref hits[index].bits);
-                        if (!renderer.IsPrepared || Cancelled || Interrupted?.Invoke() == true)
+                        if (!renderer.IsPrepared || Cancelled)
                         {
                             return applied;
                         }
@@ -528,7 +526,7 @@ namespace WallstopStudios.DxAudio
                             }
                         }
 
-                        if (!renderer.IsPrepared || Cancelled || Interrupted?.Invoke() == true)
+                        if (!renderer.IsPrepared || Cancelled)
                         {
                             return applied;
                         }
@@ -548,7 +546,7 @@ namespace WallstopStudios.DxAudio
                         return applied;
                     }
 
-                    if (!renderer.IsPrepared || Cancelled || Interrupted?.Invoke() == true)
+                    if (!renderer.IsPrepared || Cancelled)
                     {
                         return applied;
                     }

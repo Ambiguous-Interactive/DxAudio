@@ -291,7 +291,6 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             int original = layout.SampleRate == 32_000 ? 44_100 : 32_000;
             Assert.That(voice.TryPrepare(graph, original, 2, 1UL, long.MaxValue, out string error), Is.True, error);
             Assert.That(voice.TrySetParameter("osc", "gain", 0f), Is.True);
-            Assert.That(voice.TrySetParameter("osc", "hit", 1f), Is.True);
             source.DuringGain = () =>
             {
                 source.DuringGain = null;
@@ -309,16 +308,14 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             source.DuringSetup = null;
             voice.OnAudioConfigurationChanged(deviceChanged: true);
             Assert.That(voice.IsPlaying, Is.False);
-            Assert.That(source.Hits, Is.Zero);
             Assert.That(voice.StartLive(), Is.True);
-            Assert.That(source.Hits, Is.EqualTo(1));
-            Assert.That(source.GainAtHit, Is.Zero);
             voice.StopLive();
         }
 
-        [TestCase(true)]
-        [TestCase(false)]
-        public void RejectingAGraphWithoutAnOutputLeavesThePreviousVoiceStopped(bool missing)
+        [TestCase(true, true)]
+        [TestCase(false, true)]
+        [TestCase(false, false)]
+        public void RejectingAGraphWithoutAnOutputLeavesThePreviousVoiceStopped(bool missing, bool direct)
         {
             using MadeObjects made = new();
             DspLiveVoice voice = CreateVoice(made);
@@ -330,8 +327,17 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             Assert.That(voice.TrySetVolume(0.5f), Is.True);
             Assert.That(voice.StartLive(), Is.True);
 
-            DspGraph invalid = missing ? null : new DspGraph();
-            Assert.That(voice.TryPrepare(invalid, 32_000, 1, 2UL, 1L, out error), Is.False);
+            if (direct)
+            {
+                DspGraph invalid = missing ? null : new DspGraph();
+                Assert.That(voice.TryPrepare(invalid, 32_000, 1, 2UL, 1L, out error), Is.False);
+            }
+            else
+            {
+                DspGraphAsset invalid = made.Track(DspGraphAsset.CreateSourceGraph(null, null, "missing"));
+                Assert.That(voice.TryPrepare(invalid, 2UL, 1L, out error), Is.False);
+                Assert.That(voice.GraphAsset == null, Is.True);
+            }
             Assert.That(error, Is.Not.Empty);
             Assert.That(voice.IsPrepared, Is.True);
             Assert.That(voice.IsPlaying, Is.False);
@@ -341,6 +347,143 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             voice.ProcessBuffer(block, 2);
             Assert.That(block, Is.All.EqualTo(0.375f));
             voice.StopLive();
+        }
+
+        [TestCase(true)]
+        [TestCase(false)]
+        public void ChangingDeviceDuringAnAssetGainWriteKeepsTheHitAtThatGain(bool starting)
+        {
+            using MadeObjects made = new();
+            DspLiveVoice voice = CreateVoice(made);
+            CallbackAsset asset = made.Track(ScriptableObject.CreateInstance<CallbackAsset>());
+            CallbackSource current = null;
+            asset.OnCreate = source => current = source;
+            DspGraphAsset graph = made.Track(DspGraphAsset.CreateSourceGraph(new[] { DspGraphNode.ForSource("osc", asset) }, null, "osc"));
+            Assert.That(voice.TryPrepare(graph, 1UL), Is.True);
+            if (!starting)
+            {
+                Assert.That(voice.StartLive(), Is.True);
+            }
+
+            CallbackSource first = current;
+            first.DuringGain = () =>
+            {
+                first.DuringGain = null;
+                voice.OnAudioConfigurationChanged(deviceChanged: true);
+            };
+            Assert.That(voice.TrySetParameter("osc", "gain", 0f), Is.True);
+            Assert.That(voice.TrySetParameter("osc", "hit", 1f), Is.True);
+            if (starting)
+            {
+                Assert.That(voice.StartLive(), Is.True);
+            }
+            else
+            {
+                voice.Pump();
+            }
+
+            Assert.That(current, Is.Not.SameAs(first));
+            Assert.That(first.Hits + current.Hits, Is.EqualTo(1));
+            Assert.That((first.Hits == 1 ? first : current).GainAtHit, Is.Zero);
+            voice.StopLive();
+        }
+
+        [Test]
+        public void AChangeToTheSameLayoutDuringASetterKeepsTheMute()
+        {
+            using MadeObjects made = new();
+            DspLiveVoice voice = CreateVoice(made);
+            AudioLayout layout = new();
+            layout.Refresh();
+            int channels = Math.Min(2, layout.Channels);
+            CallbackSource source = new();
+            DspGraph graph = new();
+            Assert.That(graph.TryAddSource(source, "osc", out _), Is.True);
+            Assert.That(voice.TryPrepare(graph, layout.SampleRate, channels, 1UL, long.MaxValue, out string error), Is.True, error);
+            Assert.That(voice.StartLive(), Is.True);
+            float[] audio = new float[8];
+            voice.ProcessBuffer(audio, channels);
+            Assert.That(audio, Is.All.EqualTo(1f));
+            source.DuringGain = () =>
+            {
+                source.DuringGain = null;
+                Assert.That(voice.TrySetVolume(0f), Is.True);
+                voice.OnAudioConfigurationChanged(deviceChanged: true);
+            };
+            Assert.That(voice.TrySetParameter("osc", "gain", 0.5f), Is.True);
+            voice.Pump();
+            Assert.That(voice.IsPlaying, Is.True);
+            voice.ProcessBuffer(audio, channels);
+            Assert.That(audio, Is.All.Zero);
+            voice.StopLive();
+        }
+
+        [TestCase(true)]
+        [TestCase(false)]
+        public void StartRetriesAnInterruptedDeviceChange(bool playing)
+        {
+            using MadeObjects made = new();
+            DspLiveVoice voice = CreateVoice(made);
+            DspGraph graph = new();
+            CallbackSource source = new();
+            Assert.That(graph.TryAddSource(source, "osc", out _), Is.True);
+            AudioLayout layout = new();
+            layout.Refresh();
+            int rate = layout.SampleRate == 32_000 ? 44_100 : 32_000;
+            Assert.That(voice.TryPrepare(graph, rate, 2, 7UL, long.MaxValue, out string error), Is.True, error);
+            Assert.That(voice.TrySetVolume(0.5f), Is.True);
+            if (playing)
+            {
+                Assert.That(voice.StartLive(), Is.True);
+            }
+
+            source.DuringSetup = () => throw new InvalidOperationException("Reload failed.");
+            Assert.Throws<InvalidOperationException>(() => voice.OnAudioConfigurationChanged(deviceChanged: true));
+            Assert.That(voice.IsPlaying, Is.False);
+            source.DuringSetup = null;
+            Assert.That(voice.StartLive(), Is.True);
+            float[] audio = new float[8];
+            voice.ProcessBuffer(audio, voice.Channels);
+            Assert.That(audio, Is.All.EqualTo(0.5f));
+            voice.StopLive();
+        }
+
+        [TestCase(false)]
+        [TestCase(true)]
+        public void AFailedAutomaticStartStaysStoppedWhenTheDeviceChanges(bool render)
+        {
+            using MadeObjects made = new();
+            DspLiveVoice voice = CreateVoice(made);
+            voice.OnDisable();
+            CallbackAsset asset = made.Track(ScriptableObject.CreateInstance<CallbackAsset>());
+            DspGraphAsset graph = made.Track(DspGraphAsset.CreateSourceGraph(new[] { DspGraphNode.ForSource("osc", asset) }, null, "osc"));
+            using SerializedObject edit = new(voice);
+            edit.FindProperty("_graph").objectReferenceValue = graph;
+            edit.FindProperty("_playOnEnable").boolValue = true;
+            edit.ApplyModifiedPropertiesWithoutUndo();
+            asset.OnCreate = source =>
+            {
+                if (render)
+                {
+                    source.DuringRender = Fail;
+                }
+                else
+                {
+                    source.DuringSetup = Fail;
+                }
+            };
+
+            Assert.Throws<InvalidOperationException>(voice.OnEnable);
+            asset.OnCreate = null;
+            voice.OnAudioConfigurationChanged(deviceChanged: true);
+            Assert.That(voice.IsPlaying, Is.False);
+            Assert.That(voice.StartLive(), Is.True);
+            voice.StopLive();
+
+            static void Fail()
+            {
+                throw new InvalidOperationException("Automatic start failed.");
+            }
         }
 
         [Test]
@@ -734,6 +877,23 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             voice.ProcessBuffer(audio, 1);
             Assert.That(audio, Is.All.EqualTo(0.25f));
             voice.StopLive();
+        }
+
+        private sealed class CallbackAsset : DspSourceAsset
+        {
+            public Action<CallbackSource> OnCreate { get; set; }
+
+            public override string Describe()
+            {
+                return "Test source";
+            }
+
+            public override DspSource CreateSource()
+            {
+                CallbackSource source = new();
+                OnCreate?.Invoke(source);
+                return source;
+            }
         }
 
         private sealed class CallbackSource : DspSource

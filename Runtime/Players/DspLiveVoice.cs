@@ -55,10 +55,10 @@ namespace WallstopStudios.DxAudio
         public double PeakPumpMilliseconds => _pump.PeakPumpMilliseconds;
 
         /// <summary>Total parameter writes coalesced by the latest-wins channel.</summary>
-        public int CoalescedParameterCount => _channel != null ? _channel.CoalescedCount : 0;
+        public int CoalescedParameterCount => Volatile.Read(ref _channel)?.CoalescedCount ?? 0;
 
         /// <summary>Total parameter writes dropped because the bounded channel was full.</summary>
-        public int DroppedParameterCount => _channel != null ? _channel.DroppedCount : 0;
+        public int DroppedParameterCount => Volatile.Read(ref _channel)?.DroppedCount ?? 0;
 
         /// <summary>Keep window on a parameter flush, in seconds.</summary>
         public double FlushKeepSeconds => _pump.FlushKeepSeconds;
@@ -70,7 +70,16 @@ namespace WallstopStudios.DxAudio
         public DspGraphAsset GraphAsset => _graph;
 
         private bool IsBusy => _busy || _producer.IsBusy;
-        private bool CanPost => IsPrepared && _channel != null && (_retryThread == 0 || _retryThread != Environment.CurrentManagedThreadId);
+
+        private DspLiveParameterChannel PostingChannel
+        {
+            get
+            {
+                // An explicit graph change can replace the channel while a worker posts to it.
+                DspLiveParameterChannel channel = Volatile.Read(ref _channel);
+                return channel != null && IsPrepared && (_retryThread == 0 || _retryThread != Environment.CurrentManagedThreadId) ? channel : null;
+            }
+        }
 
         [SerializeField]
         [Tooltip("Source-rooted graph asset synthesized live by this voice.")]
@@ -123,6 +132,7 @@ namespace WallstopStudios.DxAudio
         // Ignore stale hits from the restore callback while workers continue posting.
         private int _retryThread;
         private bool _hasRequest;
+        private bool _retryLayout;
 
         private static string OutputError(DspGraph graph)
         {
@@ -196,23 +206,13 @@ namespace WallstopStudios.DxAudio
         /// <summary>Enqueues a latest-wins parameter target by node path and parameter key.</summary>
         public bool TrySetParameter(string nodePath, string parameterKey, float value)
         {
-            if (!CanPost)
-            {
-                return false;
-            }
-
-            return _channel.TryWrite(nodePath, parameterKey, value);
+            return PostingChannel?.TryWrite(nodePath, parameterKey, value) == true;
         }
 
         /// <summary>Enqueues a latest-wins parameter target into a pre-bound slot with O(1) cost and zero allocations.</summary>
         public bool TrySetParameter(int parameterSlot, float value)
         {
-            if (!CanPost)
-            {
-                return false;
-            }
-
-            return _channel.TryWrite(parameterSlot, value);
+            return PostingChannel?.TryWrite(parameterSlot, value) == true;
         }
 
         /// <summary>Schedules a sample-accurate parameter event on the underlying renderer timeline.</summary>
@@ -249,6 +249,16 @@ namespace WallstopStudios.DxAudio
         /// <summary>Primes the render-ahead ring buffer to target lead and begins live playback.</summary>
         public bool StartLive()
         {
+            // Retry a failed device setup on an explicit start, without repeating it in every Update.
+            if (!IsBusy && _retryLayout)
+            {
+                _resume = false;
+                if (!Reload())
+                {
+                    return false;
+                }
+            }
+
             if (!TryResume())
             {
                 return false;
@@ -347,22 +357,33 @@ namespace WallstopStudios.DxAudio
         internal void OnEnable()
         {
             AudioSettings.OnAudioConfigurationChanged += OnAudioConfigurationChanged;
-            bool play = _playOnEnable && _graph != null;
-            if (_hasRequest && (!IsPrepared || !_layout.MatchesDevice()))
+            try
             {
-                _resume = play;
-                OnAudioConfigurationChanged(deviceChanged: true);
-                play = _resume;
-            }
+                bool play = _playOnEnable && _graph != null;
+                if (_hasRequest && (!IsPrepared || !_layout.MatchesDevice()))
+                {
+                    _resume = play;
+                    OnAudioConfigurationChanged(deviceChanged: true);
+                    play = _resume;
+                }
 
-            if (play && IsPrepared)
-            {
-                _ = StartLive();
+                if (play && IsPrepared)
+                {
+                    _ = StartLive();
+                }
+                else if (play)
+                {
+                    _resume = true;
+                    OnAudioConfigurationChanged(deviceChanged: true);
+                }
             }
-            else if (play)
+            finally
             {
-                _resume = true;
-                OnAudioConfigurationChanged(deviceChanged: true);
+                // A failed automatic start is not permission to play on a later notification.
+                if (!IsBusy)
+                {
+                    _resume = false;
+                }
             }
         }
 
@@ -387,7 +408,8 @@ namespace WallstopStudios.DxAudio
 
         private bool Interrupted()
         {
-            return _producer.Renderer.StopPending || NeedsNewLayout();
+            // During priming the ring is already new. During playback even the same layout needs a fresh ring.
+            return _producer.Renderer.StopPending || (_deviceChanged && (!_resume || NeedsNewLayout()));
         }
 
         private bool TryResume()
@@ -582,29 +604,12 @@ namespace WallstopStudios.DxAudio
 
             _busy = true;
             _retryThread = !preserveOutput || !_resume ? Environment.CurrentManagedThreadId : 0;
-            _hasRequest = true;
             Volatile.Write(ref _isPlaying, 0);
             bool ready = false;
+            bool accepted = preserveOutput;
+            bool stopped = false;
             try
             {
-                if (!preserveOutput)
-                {
-                    // Keep the request together even if this layout fails and another device retries it.
-                    bool sameGraph = asset != null ? _graph == asset : _graph == null && ReferenceEquals(_preparedGraph, graph);
-                    if (!sameGraph)
-                    {
-                        _channel = null;
-                    }
-
-                    _channel?.ClearPending();
-                    _resume = false;
-                    _layout.Invalidate();
-                    _graph = asset;
-                    _preparedGraph = graph;
-                    _seed = seed;
-                    _preparedTotalFrames = totalFrames;
-                }
-
                 /*
                     A source can change the audio settings in its factory, setup, reset or first render.
                     Combine notifications and limit retries if a callback keeps changing the device.
@@ -612,15 +617,47 @@ namespace WallstopStudios.DxAudio
                 for (int attempt = 0; attempt < 3; ++attempt)
                 {
                     _deviceChanged = false;
-                    bool prepared = PrepareLayout(sampleRate, channels, preserveOutput, attempt == 0 ? sink : -1, out string layoutError);
+                    DspModuleFlattenResult flatten = null;
+                    if (asset != null && !asset.TryCreateGraph(out graph, out flatten))
+                    {
+                        if (accepted && NeedsNewLayout())
+                        {
+                            continue;
+                        }
+
+                        error = flatten != null && 0 < flatten.Problems.Count ? flatten.Problems[0] : "Failed to build DSP graph from asset.";
+                        return false;
+                    }
+
+                    _hasRequest = true;
+                    if (!accepted)
+                    {
+                        accepted = true;
+                        // Keep the request together even if this layout fails and another device retries it.
+                        bool sameGraph = asset != null ? _graph == asset : _graph == null && ReferenceEquals(_preparedGraph, graph);
+                        if (!sameGraph)
+                        {
+                            Volatile.Write(ref _channel, null);
+                        }
+
+                        _channel?.ClearPending();
+                        _resume = false;
+                        _layout.Invalidate();
+                        _graph = asset;
+                        _preparedGraph = graph;
+                        _seed = seed;
+                        _preparedTotalFrames = totalFrames;
+                    }
+
+                    bool prepared = PrepareLayout(graph, flatten, sampleRate, channels, preserveOutput, attempt == 0 ? sink : -1, out string layoutError);
                     if (prepared && _resume && !NeedsNewLayout())
                     {
                         _ = PumpCore();
                     }
 
-                    bool stopped = _producer.Renderer.StopPending;
-                    if (stopped)
+                    if (_producer.Renderer.StopPending)
                     {
+                        stopped = true;
                         ResetPlayback();
                     }
 
@@ -646,34 +683,36 @@ namespace WallstopStudios.DxAudio
             }
             finally
             {
-                if (!ready)
+                if (!accepted)
                 {
-                    _sink.Close();
-                    if (!preserveOutput)
+                    // No graph was built. Keep the previous stopped voice, its bindings and output targets.
+                    StopLive();
+                }
+                else
+                {
+                    _retryLayout = preserveOutput && !ready;
+                    if (!ready)
                     {
-                        _sink.ResetOutput();
+                        _sink.Close();
+                        if (!preserveOutput)
+                        {
+                            _sink.ResetOutput();
+                        }
                     }
+                    _deviceChanged = false;
                 }
 
-                _deviceChanged = false;
                 _retryThread = 0;
                 FinishUpdate();
             }
         }
 
-        private bool PrepareLayout(int sampleRate, int channels, bool preserveOutput, int sink, out string error)
+        private bool PrepareLayout(DspGraph graph, DspModuleFlattenResult flatten, int sampleRate, int channels, bool preserveOutput, int sink, out string error)
         {
-            DspGraph graph = _preparedGraph;
             int inputNode;
             int outputNode;
-            if (_graph != null)
+            if (flatten != null)
             {
-                if (!_graph.TryCreateGraph(out graph, out DspModuleFlattenResult flatten))
-                {
-                    error = flatten != null && 0 < flatten.Problems.Count ? flatten.Problems[0] : "Failed to build DSP graph from asset.";
-                    return false;
-                }
-
                 inputNode = flatten.InputNode;
                 outputNode = flatten.OutputNode;
                 _layout.Refresh();
@@ -752,7 +791,7 @@ namespace WallstopStudios.DxAudio
             int clampedCapacity = Math.Max(DspLiveParameterChannel.MinimumCapacity, Math.Min(DspLiveParameterChannel.MaximumCapacity, _parameterCapacity));
             if (_channel == null || _channel.Capacity != clampedCapacity)
             {
-                _channel = new DspLiveParameterChannel(clampedCapacity) { Interrupted = Interrupted };
+                Volatile.Write(ref _channel, new DspLiveParameterChannel(clampedCapacity));
             }
             else
             {

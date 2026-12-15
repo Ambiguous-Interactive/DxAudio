@@ -33,7 +33,7 @@ namespace WallstopStudios.DxAudio
         /// Whether <see cref="TryPrepare(DspGraph, int, int, int, ulong, long)"/> accepted a graph and that graph still
         /// holds the same prepared structure and layout.
         /// </summary>
-        public bool IsPrepared => _prepared && _graph != null && _graph.IsPrepared && _graph.StructureVersion == _graphVersion;
+        public bool IsPrepared => _prepared && _graph is DspGraph graph && graph.IsPrepared && graph.StructureVersion == _graphVersion;
 
         /// <summary>Prepared sample rate in hertz; zero until prepared.</summary>
         public int SampleRate { get; private set; }
