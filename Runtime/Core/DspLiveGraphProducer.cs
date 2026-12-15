@@ -51,8 +51,10 @@ namespace WallstopStudios.DxAudio
             }
         }
 
-        private readonly DspRenderer _renderer = new();
+        private readonly DspRenderer _renderer = new() { TrackLiveParameters = true };
         private DspSource[] _sources = Array.Empty<DspSource>();
+        private DspChain[] _chains = Array.Empty<DspChain>();
+        private bool _draining;
 
         /// <summary>Prepares the live producer for a source-rooted <paramref name="graph"/>.</summary>
         public bool TryPrepare(DspGraph graph, int sampleRate, int blockFrames, int channels, ulong seed, long totalFrames = long.MaxValue)
@@ -63,26 +65,40 @@ namespace WallstopStudios.DxAudio
         /// <summary>Prepares the live producer for <paramref name="graph"/> and names any refusal reason in <paramref name="error"/>.</summary>
         public bool TryPrepare(DspGraph graph, int sampleRate, int blockFrames, int channels, ulong seed, long totalFrames, out string error)
         {
+            if (_draining || _renderer.ResolvingParameter)
+            {
+                error = DspRenderer.BusyWithParameters;
+                return false;
+            }
+
             _sources = Array.Empty<DspSource>();
+            _chains = Array.Empty<DspChain>();
             if (!_renderer.TryPrepare(graph, sampleRate, blockFrames, channels, seed, totalFrames, out error))
             {
                 return false;
             }
 
-            CaptureSources(graph);
+            CaptureNodes(graph);
             return true;
         }
 
         /// <summary>Prepares the live producer with explicit <paramref name="inputNode"/> and <paramref name="outputNode"/>.</summary>
         public bool TryPrepare(DspGraph graph, int inputNode, int outputNode, int sampleRate, int blockFrames, int channels, ulong seed, long totalFrames, out string error)
         {
+            if (_draining || _renderer.ResolvingParameter)
+            {
+                error = DspRenderer.BusyWithParameters;
+                return false;
+            }
+
             _sources = Array.Empty<DspSource>();
+            _chains = Array.Empty<DspChain>();
             if (!_renderer.TryPrepare(graph, inputNode, outputNode, sampleRate, blockFrames, channels, seed, totalFrames, out error))
             {
                 return false;
             }
 
-            CaptureSources(graph);
+            CaptureNodes(graph);
             return true;
         }
 
@@ -104,25 +120,40 @@ namespace WallstopStudios.DxAudio
             return _renderer.TryApplyParameterNow(nodePath, parameterKey, value);
         }
 
-        /// <summary>Drains all pending latest-wins updates from <paramref name="channel"/> and applies them to the graph.</summary>
+        /// <summary>Applies pending levels before write-only triggers, regardless of binding order.</summary>
+        /// <remarks>
+        /// A setter can queue another update. After three passes, unfinished work stays pending for the next drain.
+        /// Writes from another thread can replace a pending value or wait for the next drain.
+        /// The producer refuses graph preparation and nested drains while it is applying this batch.
+        /// Edit chains between batches. A setter that changes the stages throws <see cref="InvalidOperationException"/>.
+        /// </remarks>
         /// <returns>The number of parameter updates successfully applied.</returns>
         public int DrainParameters(DspLiveParameterChannel channel)
         {
-            if (channel == null || !IsPrepared)
+            if (channel == null || !IsPrepared || _draining || _renderer.ResolvingParameter)
             {
                 return 0;
             }
 
-            int applied = 0;
-            while (channel.TryReadNext(out string nodePath, out string parameterKey, out float value))
+            _draining = true;
+            foreach (DspChain chain in _chains)
             {
-                if (_renderer.TryApplyParameterNow(nodePath, parameterKey, value))
-                {
-                    ++applied;
-                }
+                ++chain.ParameterDepth;
             }
 
-            return applied;
+            try
+            {
+                return channel.Drain(_renderer);
+            }
+            finally
+            {
+                foreach (DspChain chain in _chains)
+                {
+                    --chain.ParameterDepth;
+                }
+
+                _draining = false;
+            }
         }
 
         /// <summary>Rewinds the underlying renderer to frame zero and restores captured parameter baselines.</summary>
@@ -161,7 +192,7 @@ namespace WallstopStudios.DxAudio
             }
         }
 
-        private void CaptureSources(DspGraph graph)
+        private void CaptureNodes(DspGraph graph)
         {
             int nodeCount = graph.NodeCount;
             int sourceCount = 0;
@@ -173,24 +204,22 @@ namespace WallstopStudios.DxAudio
                 }
             }
 
-            if (sourceCount == 0)
-            {
-                _sources = Array.Empty<DspSource>();
-                return;
-            }
-
-            DspSource[] sources = new DspSource[sourceCount];
-            int writeIndex = 0;
+            int chainCount = nodeCount - sourceCount;
+            _sources = sourceCount == 0 ? Array.Empty<DspSource>() : new DspSource[sourceCount];
+            _chains = chainCount == 0 ? Array.Empty<DspChain>() : new DspChain[chainCount];
+            int nextSource = 0;
+            int nextChain = 0;
             for (int node = 0; node < nodeCount; ++node)
             {
                 if (graph.TryGetSource(node, out DspSource source))
                 {
-                    sources[writeIndex] = source;
-                    ++writeIndex;
+                    _sources[nextSource++] = source;
+                }
+                else if (graph.TryGetChain(node, out DspChain chain))
+                {
+                    _chains[nextChain++] = chain;
                 }
             }
-
-            _sources = sources;
         }
     }
 }

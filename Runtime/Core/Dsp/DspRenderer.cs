@@ -24,6 +24,8 @@ namespace WallstopStudios.DxAudio
         /// <summary>Maximum byte size of the renderer's internal interleaved block buffer.</summary>
         public const int MaximumBlockBytes = DspGraph.MaximumPreparedBytes;
 
+        internal const string BusyWithParameters = "Wait for the current parameter update to finish before preparing a graph.";
+
         private const int InitialEventCapacity = 16;
         private const int InitialBaselineCapacity = 16;
 
@@ -69,6 +71,9 @@ namespace WallstopStudios.DxAudio
         /// <summary>Prepared graph latency in sample frames; zero until prepared.</summary>
         public int LatencySamples => IsPrepared ? _graph.LatencySamples : 0;
 
+        internal bool TrackLiveParameters { get; set; }
+        internal bool ResolvingParameter { get; private set; }
+
         private readonly ulong[] _derivedSourceSeeds = new ulong[DspGraph.MaximumNodes];
         private bool _prepared;
         private int _graphVersion;
@@ -84,6 +89,7 @@ namespace WallstopStudios.DxAudio
         private int _baselineCount;
         private ResolvedParameterTarget[] _resolvedTargets = Array.Empty<ResolvedParameterTarget>();
         private int _resolvedTargetCount;
+        private int _lastTarget;
 
         private static bool TryParseChainKey(string parameterKey, int effectCount, out int effectIndex, out string resolvedKey)
         {
@@ -159,6 +165,12 @@ namespace WallstopStudios.DxAudio
         /// <summary>Prepares the renderer for <paramref name="graph"/> and names any refusal reason in <paramref name="error"/>.</summary>
         public bool TryPrepare(DspGraph graph, int sampleRate, int blockFrames, int channels, ulong seed, long totalFrames, out string error)
         {
+            if (ResolvingParameter)
+            {
+                error = BusyWithParameters;
+                return false;
+            }
+
             if (graph == null)
             {
                 Invalidate();
@@ -192,6 +204,12 @@ namespace WallstopStudios.DxAudio
         /// <remarks>Pass a negative <paramref name="inputNode"/> for a source-rooted graph without an external input.</remarks>
         public bool TryPrepare(DspGraph graph, int inputNode, int outputNode, int sampleRate, int blockFrames, int channels, ulong seed, long totalFrames, out string error)
         {
+            if (ResolvingParameter)
+            {
+                error = BusyWithParameters;
+                return false;
+            }
+
             Invalidate();
             if (graph == null)
             {
@@ -309,7 +327,7 @@ namespace WallstopStudios.DxAudio
                 return false;
             }
 
-            return TryResolveAndCaptureTarget(nodePath, parameterKey, requireCacheEntry: true, out _, out _, out _);
+            return TryResolveAndCaptureTarget(nodePath, parameterKey, requireCacheEntry: true, out _, out _, out _, out _);
         }
 
         /// <summary>
@@ -324,18 +342,12 @@ namespace WallstopStudios.DxAudio
                 return false;
             }
 
-            if (!TryResolveAndCaptureTarget(nodePath, parameterKey, requireCacheEntry: false, out int nodeIndex, out int effectIndex, out string resolvedKey))
+            if (!TryResolveAndCaptureTarget(nodePath, parameterKey, requireCacheEntry: false, out int nodeIndex, out int effectIndex, out string resolvedKey, out _))
             {
                 return false;
             }
 
-            if (!TrySetNodeParameter(nodeIndex, effectIndex, resolvedKey, value))
-            {
-                return false;
-            }
-
-            ++AppliedEventCount;
-            return true;
+            return TryApplyResolved(nodeIndex, effectIndex, resolvedKey, value);
         }
 
         /// <summary>Schedules a sample-accurate parameter update at <paramref name="frame"/>.</summary>
@@ -359,7 +371,7 @@ namespace WallstopStudios.DxAudio
                 return false;
             }
 
-            if (!TryResolveAndCaptureTarget(nodePath, parameterKey, requireCacheEntry: false, out int nodeIndex, out int effectIndex, out string resolvedKey))
+            if (!TryResolveAndCaptureTarget(nodePath, parameterKey, requireCacheEntry: false, out int nodeIndex, out int effectIndex, out string resolvedKey, out _))
             {
                 return false;
             }
@@ -560,6 +572,33 @@ namespace WallstopStudios.DxAudio
             return writtenFrames;
         }
 
+        internal (int node, int effect, string key, bool readable) ResolveLiveTarget(int slot, string nodePath, string parameterKey)
+        {
+            // A voice normally warms its targets in slot order. Always verify both keys below.
+            if (slot < _resolvedTargetCount && ReferenceEquals(_resolvedTargets[slot].RawKey, parameterKey))
+            {
+                _lastTarget = slot;
+            }
+
+            if (!IsPrepared || !TryResolveAndCaptureTarget(nodePath, parameterKey, requireCacheEntry: false, out int node, out int effect, out string key, out int index))
+            {
+                return (-1, -1, null, false);
+            }
+
+            return (node, effect, key, index < 0 ? MatchBaselines(node, effect, key) : _resolvedTargets[index].Readable);
+        }
+
+        internal bool TryApplyResolved(int nodeIndex, int effectIndex, string resolvedKey, float value)
+        {
+            if (resolvedKey == null || !TrySetNodeParameter(nodeIndex, effectIndex, resolvedKey, value))
+            {
+                return false;
+            }
+
+            ++AppliedEventCount;
+            return true;
+        }
+
         private bool RenderNextInternalBlock()
         {
             long remainingGraphFrames = TotalFrames - _graphCursorFrame;
@@ -617,27 +656,42 @@ namespace WallstopStudios.DxAudio
             {
                 ScheduledEvent item = _events[_eventIndex];
                 ++_eventIndex;
-                if (TrySetNodeParameter(item.NodeIndex, item.EffectIndex, item.ParameterKey, item.Value))
-                {
-                    ++AppliedEventCount;
-                }
+                _ = TryApplyResolved(item.NodeIndex, item.EffectIndex, item.ParameterKey, item.Value);
             }
         }
 
-        private bool TryResolveAndCaptureTarget(string nodePath, string parameterKey, bool requireCacheEntry, out int nodeIndex, out int effectIndex, out string resolvedKey)
+        private bool TryResolveAndCaptureTarget(
+            string nodePath,
+            string parameterKey,
+            bool requireCacheEntry,
+            out int nodeIndex,
+            out int effectIndex,
+            out string resolvedKey,
+            out int targetIndex
+        )
         {
             int existingCacheIndex = -1;
-            for (int index = 0; index < _resolvedTargetCount; ++index)
+            // Search in channel order, starting where the last lookup succeeded.
+            for (int offset = 0; offset < _resolvedTargetCount; ++offset)
             {
+                int index = _lastTarget + offset;
+                if (_resolvedTargetCount <= index)
+                {
+                    index -= _resolvedTargetCount;
+                }
+
                 ResolvedParameterTarget cached = _resolvedTargets[index];
                 if (string.Equals(cached.NodePath, nodePath, StringComparison.Ordinal) && string.Equals(cached.RawKey, parameterKey, StringComparison.Ordinal))
                 {
-                    bool chainUnchanged = cached.EffectCount < 0 || (_graph.TryGetChain(cached.NodeIndex, out DspChain cachedChain) && cachedChain.Count == cached.EffectCount);
+                    bool chainUnchanged =
+                        cached.ChainVersion == null || (_graph.TryGetChain(cached.NodeIndex, out DspChain cachedChain) && cachedChain.StructureVersion == cached.ChainVersion);
                     if (chainUnchanged)
                     {
+                        _lastTarget = index;
                         nodeIndex = cached.NodeIndex;
                         effectIndex = cached.EffectIndex;
                         resolvedKey = cached.ResolvedKey;
+                        targetIndex = index;
                         return true;
                     }
 
@@ -646,80 +700,62 @@ namespace WallstopStudios.DxAudio
                 }
             }
 
-            if (!_graph.TryFindNode(nodePath, out int foundNode))
+            if (!ResolvingParameter && _graph.TryFindNode(nodePath, out int node))
             {
-                nodeIndex = -1;
-                effectIndex = -1;
-                resolvedKey = string.Empty;
-                return false;
-            }
-
-            if (_graph.TryGetSource(foundNode, out DspSource source))
-            {
-                if (!source.SupportsParameter(parameterKey) || !TryCaptureSourceBaseline(source, parameterKey))
+                DspChain chain = null;
+                ResolvingParameter = true;
+                try
                 {
-                    nodeIndex = -1;
-                    effectIndex = -1;
-                    resolvedKey = string.Empty;
-                    return false;
-                }
+                    int effect = -1;
+                    string key = parameterKey;
+                    bool valid = false;
+                    if (_graph.TryGetSource(node, out DspSource source))
+                    {
+                        valid = source.SupportsParameter(key) && TryCaptureSourceBaseline(source, key);
+                    }
+                    else if (_graph.TryGetChain(node, out chain))
+                    {
+                        ++chain.ParameterDepth;
+                        if (TryParseChainKey(parameterKey, chain.Count, out effect, out key))
+                        {
+                            bool supported = 0 <= effect ? chain.SupportsParameter(effect, key) : chain.SupportsParameter(key);
+                            valid = supported && TryCaptureChainBaselines(chain, effect, key);
+                        }
+                    }
 
-                bool cached = TryCacheResolvedTarget(existingCacheIndex, nodePath, parameterKey, foundNode, -1, -1, parameterKey);
-                if (requireCacheEntry && !cached)
+                    if (valid && IsPrepared)
+                    {
+                        int slot = CacheResolvedTarget(existingCacheIndex, nodePath, parameterKey, node, effect, chain?.StructureVersion, key);
+                        // Checking readability can call an effect that changes the graph.
+                        if (IsPrepared && (!requireCacheEntry || 0 <= slot))
+                        {
+                            nodeIndex = node;
+                            effectIndex = effect;
+                            resolvedKey = key;
+                            targetIndex = slot;
+                            return true;
+                        }
+                    }
+                }
+                finally
                 {
-                    nodeIndex = -1;
-                    effectIndex = -1;
-                    resolvedKey = string.Empty;
-                    return false;
+                    if (chain != null)
+                    {
+                        --chain.ParameterDepth;
+                    }
+
+                    ResolvingParameter = false;
                 }
-
-                nodeIndex = foundNode;
-                effectIndex = -1;
-                resolvedKey = parameterKey;
-                return true;
-            }
-
-            if (_graph.TryGetChain(foundNode, out DspChain chain))
-            {
-                if (!TryParseChainKey(parameterKey, chain.Count, out int parsedEffectIndex, out string parsedKey))
-                {
-                    nodeIndex = -1;
-                    effectIndex = -1;
-                    resolvedKey = string.Empty;
-                    return false;
-                }
-
-                bool supported = 0 <= parsedEffectIndex ? chain.SupportsParameter(parsedEffectIndex, parsedKey) : chain.SupportsParameter(parsedKey);
-                if (!supported || !TryCaptureChainBaselines(chain, parsedEffectIndex, parsedKey))
-                {
-                    nodeIndex = -1;
-                    effectIndex = -1;
-                    resolvedKey = string.Empty;
-                    return false;
-                }
-
-                bool cached = TryCacheResolvedTarget(existingCacheIndex, nodePath, parameterKey, foundNode, parsedEffectIndex, chain.Count, parsedKey);
-                if (requireCacheEntry && !cached)
-                {
-                    nodeIndex = -1;
-                    effectIndex = -1;
-                    resolvedKey = string.Empty;
-                    return false;
-                }
-
-                nodeIndex = foundNode;
-                effectIndex = parsedEffectIndex;
-                resolvedKey = parsedKey;
-                return true;
             }
 
             nodeIndex = -1;
             effectIndex = -1;
             resolvedKey = string.Empty;
+            targetIndex = -1;
             return false;
         }
 
-        private bool TryCacheResolvedTarget(int existingIndex, string nodePath, string rawKey, int nodeIndex, int effectIndex, int effectCount, string resolvedKey)
+        private int CacheResolvedTarget(int existingIndex, string nodePath, string rawKey, int nodeIndex, int effectIndex, int? chainVersion, string resolvedKey)
         {
             ResolvedParameterTarget entry = new ResolvedParameterTarget
             {
@@ -727,24 +763,25 @@ namespace WallstopStudios.DxAudio
                 RawKey = rawKey,
                 NodeIndex = nodeIndex,
                 EffectIndex = effectIndex,
-                EffectCount = effectCount,
+                ChainVersion = chainVersion,
                 ResolvedKey = resolvedKey,
+                Readable = TrackLiveParameters && MatchBaselines(nodeIndex, effectIndex, resolvedKey),
             };
             if (0 <= existingIndex && existingIndex < _resolvedTargetCount)
             {
                 _resolvedTargets[existingIndex] = entry;
-                return true;
+                return existingIndex;
             }
 
             if (MaximumParameterBaselines <= _resolvedTargetCount)
             {
-                return false;
+                return -1;
             }
 
             EnsureResolvedTargetCapacity(_resolvedTargetCount + 1);
             _resolvedTargets[_resolvedTargetCount] = entry;
             ++_resolvedTargetCount;
-            return true;
+            return _resolvedTargetCount - 1;
         }
 
         private bool TrySetNodeParameter(int nodeIndex, int effectIndex, string parameterKey, float value)
@@ -760,6 +797,34 @@ namespace WallstopStudios.DxAudio
             }
 
             return false;
+        }
+
+        private bool MatchBaselines(int nodeIndex, int effectIndex, string key)
+        {
+            if (_graph.TryGetSource(nodeIndex, out DspSource source))
+            {
+                return HasBaseline(source, null, key);
+            }
+
+            bool matched = false;
+            if (_graph.TryGetChain(nodeIndex, out DspChain chain))
+            {
+                int end = effectIndex < 0 ? chain.Count : effectIndex + 1;
+                for (int slot = Math.Max(0, effectIndex); slot < end; ++slot)
+                {
+                    if (HasBaseline(null, chain[slot], key))
+                    {
+                        matched = true;
+                    }
+                    else if (chain[slot].SupportsParameter(key))
+                    {
+                        // Never replay a broadcast that may already have fired a write-only trigger.
+                        return false;
+                    }
+                }
+            }
+
+            return matched;
         }
 
         private bool HasBaseline(DspSource source, DspEffect effect, string parameterKey)
@@ -1016,6 +1081,7 @@ namespace WallstopStudios.DxAudio
             }
 
             _resolvedTargetCount = 0;
+            _lastTarget = 0;
         }
 
         private struct ScheduledEvent
@@ -1041,8 +1107,9 @@ namespace WallstopStudios.DxAudio
             public string RawKey;
             public int NodeIndex;
             public int EffectIndex;
-            public int EffectCount;
+            public int? ChainVersion;
             public string ResolvedKey;
+            public bool Readable;
         }
     }
 }

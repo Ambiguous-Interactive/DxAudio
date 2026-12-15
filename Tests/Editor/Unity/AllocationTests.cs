@@ -95,6 +95,38 @@ namespace WallstopStudios.DxAudio.Tests.Editor
         }
 
         [Test]
+        public void AHitAndItsLevelUseOnlyWarmedSlots()
+        {
+            DspGraph graph = new();
+            Assert.That(graph.TryAddSource(new DspKickDrum(), "kick", out _), Is.True);
+            DspLiveGraphProducer producer = new();
+            Assert.That(producer.TryPrepare(graph, 48_000, 256, 2, 17UL), Is.True);
+            DspLiveParameterChannel channel = new(2);
+            Assert.That(channel.TryBind("kick", "trigger", out int hit), Is.True);
+            Assert.That(channel.TryBind("kick", "accent", out int level), Is.True);
+            Assert.That(producer.WarmParameter("kick", "trigger"), Is.True);
+            Assert.That(producer.WarmParameter("kick", "accent"), Is.True);
+
+            int hits = 0;
+            void Strike()
+            {
+                if (channel.TryWrite(level, 0.5f) && channel.TryWrite(hit, 1f) && producer.DrainParameters(channel) == 2)
+                {
+                    ++hits;
+                }
+            }
+
+            for (int index = 0; index < WarmupCalls; ++index)
+            {
+                Strike();
+            }
+
+            AllocationCounter.AssertNoAllocations(Strike, MeasuredCalls, "Applying a level and a hit");
+            Assert.That(hits, Is.EqualTo(WarmupCalls + MeasuredCalls));
+            Assert.That(channel.PendingCount, Is.Zero);
+        }
+
+        [Test]
         public void UpdatingALiveVoiceReusesTheHighRateRing()
         {
             using MadeObjects made = new();

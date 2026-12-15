@@ -129,6 +129,29 @@ step to leave the first 0.125 seconds silent. A kick with its default trigger st
 - **During play.** For continuous parameter changes, use `DspLiveVoice` on native players. On Web, use the
   `WebLiveAudioSink` bridge to Web Audio. The native audio filter callback is unavailable there.
 
+## Queue a level and a hit together
+
+Bind each control once. Queue changes with `DspLiveVoice.TrySetParameter`. Each slot keeps its
+latest value. A pump applies readable levels before write-only triggers, even if you bound the
+trigger first. The same rule applies to `DspLiveGraphProducer.DrainParameters`.
+
+If a level setter throws, the level stays pending unless you replace it. A trigger may already
+have fired, so the pump never retries it. A key shared by several effects counts as a trigger
+if any of those effects treats it as write-only. One broadcast visits each matching stage in
+order, even if two stages use the same effect instance. A change posted by a stage waits until
+the broadcast returns. To control stages independently, use keys such as `0.gain`. Avoid sending
+both `gain` and `0.gain` for the same level in one pump. They occupy separate slots.
+
+Finish pending updates before replacing an effect. Add, remove or clear stages between pumps,
+then warm the changed keys again. Editing a chain from its parameter getter or during a live
+batch throws `InvalidOperationException`. If you replace a stage before a retry, send its levels
+again. After an edit to the graph itself, prepare it again before draining pending hits.
+
+A setter can post another change. The pump takes up to three passes and leaves unfinished work
+for the next pump. A worker can replace a pending level during a pass. Once a pass takes a hit,
+a new hit on that slot waits for a later pass. For precise timing or multiple strikes on the same key,
+use `TryScheduleParameter` with the frame of each change.
+
 ## Size the live audio buffer
 
 On native players, `DspLiveVoice` renders ahead in whole chunks. The default 100 ms lead and

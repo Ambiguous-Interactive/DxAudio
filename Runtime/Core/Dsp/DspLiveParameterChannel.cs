@@ -66,6 +66,9 @@ namespace WallstopStudios.DxAudio
         private readonly int[] _pending;
         private int _boundCount;
         private int _readCursor;
+        private int _drainThread;
+        private bool _followUp;
+        private bool _cleared;
         private int _coalescedCount;
         private int _droppedCount;
 
@@ -164,6 +167,7 @@ namespace WallstopStudios.DxAudio
                 _parameterKeys[bound] = parameterKey;
                 _pending[bound] = BitConverter.SingleToInt32Bits(value);
                 Volatile.Write(ref _boundCount, bound + 1);
+                NoteWrite();
                 return true;
             }
 
@@ -232,6 +236,7 @@ namespace WallstopStudios.DxAudio
         /// <summary>Clears all pending targets and resets diagnostic counters without releasing bound slots.</summary>
         public void ClearPending()
         {
+            _cleared = true;
             int bound = Volatile.Read(ref _boundCount);
             for (int index = 0; index < bound; ++index)
             {
@@ -243,8 +248,159 @@ namespace WallstopStudios.DxAudio
             Volatile.Write(ref _droppedCount, 0);
         }
 
+        internal int Drain(DspRenderer renderer)
+        {
+            if (_drainThread != 0 || BoundCount == 0)
+            {
+                return 0;
+            }
+
+            _drainThread = Environment.CurrentManagedThreadId;
+            try
+            {
+                Span<(int slot, int bits)> hits = stackalloc (int, int)[MaximumCapacity];
+                Span<int> levels = stackalloc int[MaximumCapacity];
+                int applied = 0;
+                for (int pass = 0; pass < 3; ++pass)
+                {
+                    _followUp = false;
+                    _cleared = false;
+                    applied += DrainPass(renderer, hits, levels);
+                    if (!_followUp || _cleared || !renderer.IsPrepared)
+                    {
+                        break;
+                    }
+                }
+
+                return applied;
+            }
+            finally
+            {
+                _drainThread = 0;
+            }
+        }
+
+        private int DrainPass(DspRenderer renderer, Span<(int slot, int bits)> hits, Span<int> levels)
+        {
+            int applied = 0;
+            int nextHit = 0;
+            int hitCount = 0;
+            int limit = BoundCount;
+            try
+            {
+                // Take hits first so a newer hit cannot overtake a mute posted by the same worker.
+                for (int offset = 0; offset < limit; ++offset)
+                {
+                    int slot = _readCursor + offset;
+                    if (limit <= slot)
+                    {
+                        slot -= limit;
+                    }
+
+                    if (Volatile.Read(ref _pending[slot]) != Empty && !renderer.ResolveLiveTarget(slot, _nodePaths[slot], _parameterKeys[slot]).readable)
+                    {
+                        if (!renderer.IsPrepared || _cleared)
+                        {
+                            return applied;
+                        }
+
+                        int bits = Consume(slot);
+                        if (bits != Empty)
+                        {
+                            hits[hitCount++] = (slot, bits);
+                        }
+                    }
+                }
+
+                // Freeze the set of levels before invoking any setter.
+                int count = 0;
+                int levelLimit = BoundCount;
+                for (int slot = 0; slot < levelLimit; ++slot)
+                {
+                    if (Volatile.Read(ref _pending[slot]) != Empty)
+                    {
+                        levels[count++] = slot;
+                    }
+                }
+
+                for (int index = 0; index < count; ++index)
+                {
+                    int slot = levels[index];
+                    (int node, int effect, string key, bool readable) = renderer.ResolveLiveTarget(slot, _nodePaths[slot], _parameterKeys[slot]);
+                    if (!renderer.IsPrepared || _cleared)
+                    {
+                        return applied;
+                    }
+
+                    if (!readable)
+                    {
+                        continue;
+                    }
+
+                    int bits = Consume(slot);
+                    try
+                    {
+                        if (bits != Empty && renderer.TryApplyResolved(node, effect, key, BitConverter.Int32BitsToSingle(bits)))
+                        {
+                            ++applied;
+                        }
+                    }
+                    catch
+                    {
+                        Restore(slot, bits);
+                        throw;
+                    }
+                }
+
+                while (nextHit < hitCount && !_followUp)
+                {
+                    (int slot, int bits) = hits[nextHit];
+                    (int node, int effect, string key, _) = renderer.ResolveLiveTarget(slot, _nodePaths[slot], _parameterKeys[slot]);
+                    if (_followUp || !renderer.IsPrepared || _cleared)
+                    {
+                        return applied;
+                    }
+
+                    // Advance before firing. A trigger that throws may already have sounded.
+                    ++nextHit;
+                    _readCursor = slot + 1 < limit ? slot + 1 : 0;
+                    if (renderer.TryApplyResolved(node, effect, key, BitConverter.Int32BitsToSingle(bits)))
+                    {
+                        ++applied;
+                    }
+                }
+            }
+            finally
+            {
+                for (int index = nextHit; index < hitCount; ++index)
+                {
+                    Restore(hits[index].slot, hits[index].bits);
+                }
+            }
+
+            return applied;
+        }
+
+        private void Restore(int slot, int bits)
+        {
+            if (!_cleared && Interlocked.CompareExchange(ref _pending[slot], bits, Empty) != Empty)
+            {
+                Interlocked.Increment(ref _coalescedCount);
+            }
+        }
+
+        private void NoteWrite()
+        {
+            // Settle changes from the setter first. An independent writer must not starve triggers.
+            if (_drainThread != 0 && _drainThread == Environment.CurrentManagedThreadId)
+            {
+                _followUp = true;
+            }
+        }
+
         private void Publish(int slot, float value)
         {
+            NoteWrite();
             if (Interlocked.Exchange(ref _pending[slot], BitConverter.SingleToInt32Bits(value)) != Empty)
             {
                 Interlocked.Increment(ref _coalescedCount);
