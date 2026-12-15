@@ -1481,7 +1481,7 @@ def _run_allocation_player(build_path: Path, artifacts_path: Path) -> None:
         )
 
 
-def _validate_capture_png(path: Path, dimensions: tuple[object, object]) -> bytes:
+def _validate_capture_png(path: Path, dimensions: tuple[object, object]) -> tuple[bytes, bytes]:
     data = path.read_bytes()
     if len(data) < 33 or data[:8] != b"\x89PNG\r\n\x1a\n" or data[8:16] != b"\x00\x00\x00\x0dIHDR":
         raise ValueError(f"{path.name} is missing a complete PNG header")
@@ -1524,7 +1524,7 @@ def _validate_capture_png(path: Path, dimensions: tuple[object, object]) -> byte
         or any(value > 4 for value in scanlines[::stride])
     ):
         raise ValueError(f"{path.name} has invalid PNG image data")
-    return data
+    return data, scanlines
 
 
 # Hash checkout contents. Modification times change on checkout and commit dates on a squash.
@@ -1884,7 +1884,7 @@ def _validate_studio(directory: Path) -> None:
         sizes: set[int] = set()
         for image, dimensions in STUDIO_VIEWS.items():
             # Each state has a visible change, even between two keyboard focus targets.
-            data = _validate_capture_png(directory / image, dimensions)
+            data, _ = _validate_capture_png(directory / image, dimensions)
             sizes.add(len(data))
             digest = hashlib.sha256(data).hexdigest()
             if digest in seen:
@@ -1899,6 +1899,172 @@ def _validate_studio(directory: Path) -> None:
                     raise ValueError(f"{repeated} repeats {path.name}")
     except (ValueError, OSError, csv.Error, zlib.error) as error:
         raise ValidationFailure(f"Invalid Studio capture at {directory}: {error}") from error
+
+
+def _monitor_rows(value: object, label: str) -> list[dict[str, object]]:
+    if isinstance(value, list) and all(
+        isinstance(row, dict) for row in cast("list[object]", value)
+    ):
+        return cast("list[dict[str, object]]", value)
+    raise ValueError(f"expected an array of {label}")
+
+
+def _monitor_level(value: object, target: float) -> bool:
+    return type(value) in (float, int) and math.isclose(cast("float", value), target, abs_tol=1e-6)
+
+
+def _check_monitor_mix(frame: dict[str, object], index: int) -> None:
+    decks = _monitor_rows(frame.get("decks"), "decks")
+    fade = min(1.0, max(0.0, (index - 138) / 46))
+    expected = [(1, "Cave", 1 - fade), (2, "Chase", fade)]
+    active = [deck for deck in expected if deck[2] > 0]
+    if len(active) != len(decks) or any(
+        type(deck.get("slot")) is not int
+        or deck["slot"] != slot
+        or deck.get("track") != name
+        or not _monitor_level(deck.get("fade"), level)
+        for deck, (slot, name, level) in zip(decks, active, strict=True)
+    ):
+        raise ValueError(f"unexpected music crossfade at frame {index}")
+
+    count = 0 if index < 60 else 2 if 144 <= index < 178 else 1
+    holds = _monitor_rows(frame.get("duckHolds"), "duck holds")
+    if (
+        frame.get("hasDuckGain") is not True
+        or not _monitor_level(frame.get("duckGain"), (1, 0.5, 0.35)[count])
+        or type(frame.get("omittedDuckHolds")) is not int
+        or frame["omittedDuckHolds"] != 0
+        or any(type(hold.get(k)) is not int for hold in holds for k in ("id", "row"))
+        or holds
+        != [{"row": 1, "reason": "Dialogue", "id": 1}, {"row": 2, "reason": "Pause", "id": 2}][
+            :count
+        ]
+    ):
+        raise ValueError(f"unexpected active ducks at frame {index}")
+
+
+def expected_monitor_voices(index: int) -> list[dict[str, object]]:
+    # Each interval includes the first frame and excludes the end. Slots use the export's one-based indices.
+    spans = (
+        (1, "Wind", 0, 201),
+        (2, "Step", 4, 30),
+        (2, "Step", 60, 86),
+        (2, "Step", 116, 142),
+        (2, "Step", 172, 198),
+        (3, "Chime", 16, 78),
+        (3, "Chime", 122, 171),
+        (4, "Growl", 20, 92),
+        (5, "Coin", 40, 56),
+        (5, "Coin", 92, 108),
+        (5, "Coin", 144, 160),
+        (6, "Land", 0, 52),
+        (6, "Hit", 52, 172),
+        (7, "Torch", 92, 201),
+        (8, "Step", 10, 54),
+        (8, "Step", 128, 169),
+        (9, "Debris", 72, 132),
+        (10, "Strike", 146, 201),
+        (11, "Jump", 30, 55),
+        (11, "Jump", 156, 201),
+    )
+    voices: list[dict[str, object]] = []
+    for slot, name, start, end in spans:
+        if start <= index < end:
+            held = slot in (1, 7)
+            paused = slot == 4 and index >= 66
+            elapsed = 46 if paused else index - start
+            voices.append(
+                {
+                    "slot": slot,
+                    "clip": name,
+                    "clipSeconds": ((elapsed % 40) if held else elapsed) / 20,
+                    "held": held,
+                    "paused": paused,
+                    "playing": not paused,
+                    "priority": "High" if name == "Hit" else "Medium",
+                }
+            )
+    return voices
+
+
+def _check_monitor_voices(frame: dict[str, object], index: int) -> None:
+    voices = _monitor_rows(frame.get("voices"), "voices")
+    expected = expected_monitor_voices(index)
+    if len(voices) != len(expected):
+        raise ValueError(f"expected {len(expected)} voices at frame {index}")
+    for voice, target in zip(voices, expected, strict=True):
+        if (
+            type(voice.get("slot")) is not int
+            or voice["slot"] != target["slot"]
+            or voice.get("clip") != target["clip"]
+            or voice.get("priority") != target["priority"]
+            or any(voice.get(key) is not target[key] for key in ("playing", "held", "paused"))
+            or not _monitor_level(voice.get("clipSeconds"), cast("float", target["clipSeconds"]))
+        ):
+            raise ValueError(f"expected {target['clip']} on slot {target['slot']} at frame {index}")
+
+
+def _check_monitor_timeline(data: object) -> None:
+    if not isinstance(data, dict):
+        raise ValueError("missing capture")
+    report = cast("dict[str, object]", data)
+    for key, expected in (("version", 1), ("voiceSlots", 16), ("cursor", 162)):
+        value = report.get(key)
+        if type(value) is not int or value != expected:
+            raise ValueError(f"expected {key}={expected}")
+
+    events = {76: "NotPlayable", 90: "Throttled", 108: "LoopLimit"}
+    if (
+        any(
+            type(row.get("count")) is not int
+            for row in _monitor_rows(report.get("dropTotals"), "drop totals")
+        )
+        or report.get("dropTotals")
+        != [{"reason": reason, "count": 1} for reason in events.values()]
+        or report.get("silencedReasons") != ["Throttled"]
+    ):
+        raise ValueError("expected three drops with Throttled silenced")
+    frames = _monitor_rows(report.get("frames"), "frames")
+    if len(frames) != 201:
+        raise ValueError("expected ten seconds at 20 Hz, including both endpoints")
+    for index, frame in enumerate(frames):
+        drops = [{"reason": events[index], "count": 1}] if index in events else []
+        if (
+            type(frame.get("seconds")) not in (int, float)
+            or frame.get("seconds") != index / 20
+            or frame.get("startsSegment") is not (index == 0)
+            or any(
+                type(row.get("count")) is not int
+                for row in _monitor_rows(frame.get("drops"), "drops")
+            )
+            or frame.get("drops") != drops
+        ):
+            raise ValueError(f"unexpected time, segment or drops at frame {index}")
+
+        _check_monitor_mix(frame, index)
+        _check_monitor_voices(frame, index)
+
+
+def monitor_capture_hashes(directory: Path) -> dict[str, str]:
+    """Check the paused Monitor fixture and identify the files by their contents."""
+    try:
+        timeline = (directory / "monitor.json").read_bytes()
+        _check_monitor_timeline(json.loads(timeline.decode("utf-8-sig")))
+        images: dict[str, str] = {}
+        views: set[bytes] = set()
+        for name in ("monitor", "monitor-repeat", "monitor-scrub", "monitor-mix"):
+            png = directory / (name + ".png")
+            data, scanlines = _validate_capture_png(png, (1440, 1080))
+            images[png.name] = hashlib.sha256(data).hexdigest()
+            # Unity compares raw RGB. Ignore metadata and compression when rechecking the archive.
+            views.add(hashlib.sha256(scanlines).digest())
+        if images["monitor.png"] != images["monitor-repeat.png"]:
+            raise ValueError("repainting the paused selection changed its image")
+        if len(views) != 3:
+            raise ValueError("expected different images after scrubbing and scrolling to the mixer")
+        return {**images, "monitor.json": hashlib.sha256(timeline).hexdigest()}
+    except (OSError, OverflowError, RecursionError, ValueError, zlib.error) as error:
+        raise ValidationFailure(f"Invalid Mix Monitor capture at {directory}: {error}") from error
 
 
 def compare_graph_canvas(options: argparse.Namespace) -> int:
@@ -1923,6 +2089,8 @@ def compare_graph_canvas(options: argparse.Namespace) -> int:
     ):
         raise ValidationFailure("The graph canvas exceeded the 4 ms repaint budget.")
     _validate_studio(Path(options.after))
+    if monitor_capture_hashes(Path(options.after)) != after.get("monitor"):
+        raise ValidationFailure("Files differ from the Monitor capture recorded at rendering.")
     return 0
 
 
@@ -1990,7 +2158,7 @@ def run(options: argparse.Namespace) -> int:
             f"The {build.kind} build runs on its own, without the archive, import, or DxMessaging "
             "modes."
         )
-    # Both runs use today's renderer. Only the candidate can tie every input to one checkout.
+    # Only the tooling checkout can tie every manual screenshot input to one revision.
     manual_sources = (
         _fingerprints(package_root, MANUAL_SOURCES)
         if capture_mode and package_root == TOOLING_ROOT
@@ -2032,6 +2200,8 @@ def run(options: argparse.Namespace) -> int:
         ]
         if options.dxmessaging_version:
             prepare_args.append("--with-integration")
+        if capture_mode:
+            prepare_args.append("--capture-monitor")
         if in_process and edit_mode:
             prepare_args.append("--drain-import-workers")
         staged = subprocess.run(  # noqa: S603 - fixed interpreter and repository script.
@@ -2056,6 +2226,10 @@ def run(options: argparse.Namespace) -> int:
                 dependencies[package] = version
         dependencies["com.unity.test-framework"] = "1.4.6"
         manifest["testables"] = ["com.wallstop-studios.dxaudio"]
+    # Other worktrees can supply their own fixture. Older baselines have none.
+    monitor_staged = (
+        capture_mode and (staged_package / "Tests/Editor/MixMonitorFixture.cs").is_file()
+    )
     if capture_mode:
         editor = assets_path / "Editor"
         editor.mkdir()
@@ -2238,7 +2412,8 @@ def run(options: argparse.Namespace) -> int:
         return 0
     if capture_mode:
         _check_receipt(log_path, receipt, False, "graph canvas capture")
-        report = _graph_capture_report(artifacts_path / "graph-canvas")
+        canvas = artifacts_path / "graph-canvas"
+        report = _graph_capture_report(canvas)
         if (
             report["unity"] != unity_version
             or report["revision"] != environment["DXAUDIO_CANVAS_REVISION"]
@@ -2246,10 +2421,11 @@ def run(options: argparse.Namespace) -> int:
             raise ValidationFailure(
                 "Graph capture evidence does not match the requested editor and revision."
             )
+        if monitor_staged:
+            report["monitor"] = monitor_capture_hashes(canvas)
+            _write_json(canvas / "report.json", report)
         if manual_sources is not None:
-            record_manual_captures(
-                package_root, artifacts_path / "graph-canvas", report, manual_sources
-            )
+            record_manual_captures(package_root, canvas, report, manual_sources)
         return 0
     if not results_path.is_file():
         write_redacted_tail(log_path)
@@ -2655,7 +2831,8 @@ def build_parser() -> argparse.ArgumentParser:
     drive_parser.add_argument("--timeout-seconds", type=int, default=120)
     drive_parser.set_defaults(handler=drive)
     compare_parser = subparsers.add_parser(
-        "compare-graph-canvas", help="validate Studio layouts and compare graph repaint times"
+        "compare-graph-canvas",
+        help="validate Studio and Mix Monitor captures and compare graph repaint times",
     )
     compare_parser.add_argument("--before", required=True)
     compare_parser.add_argument("--after", required=True)

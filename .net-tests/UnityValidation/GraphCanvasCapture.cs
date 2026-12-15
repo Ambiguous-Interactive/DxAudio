@@ -1,6 +1,7 @@
 namespace WallstopStudios.DxAudio.Validation
 {
     using System;
+    using System.Collections.Generic;
     using System.Diagnostics;
     using System.IO;
     using System.Reflection;
@@ -176,6 +177,7 @@ namespace WallstopStudios.DxAudio.Validation
                 File.WriteAllText(Path.Combine(output, "report.json"), JsonUtility.ToJson(result, true));
                 CaptureSharedPorts(output, window, target, repaint, render, redraw);
                 CaptureCue(output, document, target, repaint, render, redraw);
+                CaptureMonitor(output, target);
                 UnityEngine.Debug.Log("DxAudio graph canvas capture passed.");
             }
             finally
@@ -469,6 +471,69 @@ namespace WallstopStudios.DxAudio.Validation
             }
         }
 
+        private static void CaptureMonitor(string output, RenderTexture target)
+        {
+            // Earlier baselines have no Monitor fixture. The comparison requires it on the candidate.
+            Type fixture = Type.GetType("WallstopStudios.DxAudio.Tests.Editor.MixMonitorFixture, WallstopStudios.DxAudio.Tests.Editor");
+            if (fixture == null)
+            {
+                return;
+            }
+            MethodInfo run = fixture.GetMethod("Capture", BindingFlags.Public | BindingFlags.Static) ?? throw new MissingMethodException(fixture.FullName, "Capture");
+            List<Color32[]> views = new(3);
+            run.Invoke(null, new object[] { output, (Action<VisualElement, string>)Save });
+
+            void Save(VisualElement view, string name)
+            {
+                IPanel panel = view.panel;
+                VisualElement root = panel.visualTree;
+                root.style.width = Width;
+                root.style.height = Height;
+                Event redraw = new() { type = EventType.Repaint, mousePosition = new Vector2(-100f, -100f) };
+                Action<Event> repaint = (Action<Event>)Required(panel.GetType(), "Repaint", typeof(Event)).CreateDelegate(typeof(Action<Event>), panel);
+                Action render = (Action)Required(panel.GetType(), "Render").CreateDelegate(typeof(Action), panel);
+                RenderTexture.active = target;
+                GL.Viewport(new Rect(0f, 0f, Width, Height));
+                for (int pass = 0; pass < 6; ++pass)
+                {
+                    Paint(view, repaint, render, redraw);
+                }
+                Color32[] pixels = WritePng(target, Path.Combine(output, name + ".png"), view, repaint, render, redraw, 1440, Height);
+                if (string.Equals(name, "monitor-repeat", StringComparison.Ordinal))
+                {
+                    if (!SamePixels(views[0], pixels))
+                    {
+                        throw new InvalidOperationException("The paused Monitor changed on repaint.");
+                    }
+                    return;
+                }
+                foreach (Color32[] earlier in views)
+                {
+                    if (SamePixels(earlier, pixels))
+                    {
+                        throw new InvalidOperationException($"The {name} view repeats an earlier Monitor image.");
+                    }
+                }
+                views.Add(pixels);
+            }
+        }
+
+        private static bool SamePixels(Color32[] left, Color32[] right)
+        {
+            if (left.Length != right.Length)
+            {
+                return false;
+            }
+            for (int i = 0, count = left.Length; i < count; ++i)
+            {
+                if (left[i].r != right[i].r || left[i].g != right[i].g || left[i].b != right[i].b)
+                {
+                    return false;
+                }
+            }
+            return true;
+        }
+
         private static MethodInfo Required(Type type, string name, params Type[] arguments)
         {
             return type.GetMethod(name, InstanceMethods, null, arguments, null) ?? throw new InvalidOperationException($"{type.FullName} has no {name} method for graph capture.");
@@ -540,7 +605,7 @@ namespace WallstopStudios.DxAudio.Validation
             }
         }
 
-        private static void WritePng(
+        private static Color32[] WritePng(
             RenderTexture target,
             string path,
             VisualElement canvas,
@@ -579,6 +644,7 @@ namespace WallstopStudios.DxAudio.Validation
                 }
 
                 File.WriteAllBytes(path, ImageConversion.EncodeToPNG(readback));
+                return pixels;
             }
             finally
             {

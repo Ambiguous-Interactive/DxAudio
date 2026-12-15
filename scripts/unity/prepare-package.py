@@ -5,26 +5,36 @@ from __future__ import annotations
 
 import argparse
 import json
-from pathlib import Path
 import shutil
 import subprocess
 import sys
 import uuid
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import doc_examples
+from sync_compiler_policy import (
+    POLICY_RESPONSE_CONTENT,
+    POLICY_RESPONSE_FILE,
+    POLICY_RULESET_FILE,
+    assembly_directories,
+)
 
 ROOT = Path(__file__).resolve().parents[2]
-sys.path.insert(0, str(ROOT / "scripts"))
-sys.path.insert(0, str(ROOT / "scripts" / "unity"))
-import doc_examples
-from sync_compiler_policy import POLICY_RESPONSE_CONTENT, POLICY_RESPONSE_FILE, POLICY_RULESET_FILE, assembly_directories
-
 ANALYZERS = ("WallstopStudios.UnityHelpers.Analyzers.dll", "nunit.analyzers.dll")
 GENERATED_NAMES = {
-    POLICY_RESPONSE_FILE, POLICY_RULESET_FILE, POLICY_RESPONSE_FILE + ".meta", POLICY_RULESET_FILE + ".meta"
+    POLICY_RESPONSE_FILE,
+    POLICY_RULESET_FILE,
+    POLICY_RESPONSE_FILE + ".meta",
+    POLICY_RULESET_FILE + ".meta",
 }
 
 
 def asset_guid(name: str) -> str:
-    return uuid.uuid5(uuid.NAMESPACE_URL, f"https://github.com/Ambiguous-Interactive/DxAudio/validation/{name}").hex
+    return uuid.uuid5(
+        uuid.NAMESPACE_URL, f"https://github.com/Ambiguous-Interactive/DxAudio/validation/{name}"
+    ).hex
 
 
 def copy_script(source: Path, destination: Path, root: Path) -> None:
@@ -72,8 +82,14 @@ PluginImporter:
 
 def stage_analyzers(root: Path, stage: Path) -> None:
     runtime = stage / "Runtime"
-    subprocess.run(
-        [sys.executable, str(root / ".net-tests" / "prepare_analyzers.py"), "--output-dir", str(runtime), "--unity-nunit"],
+    subprocess.run(  # noqa: S603 - run the local analyzer builder with the current interpreter.
+        [
+            sys.executable,
+            str(root / ".net-tests" / "prepare_analyzers.py"),
+            "--output-dir",
+            str(runtime),
+            "--unity-nunit",
+        ],
         check=True,
     )
     # Unity extends an analyzer's scope to dependent assemblies. Both test
@@ -105,7 +121,9 @@ def stage_package(root: Path, stage: Path) -> None:
     stage.mkdir(parents=True)
     shutil.copy2(root / "package.json", stage)
     for folder in ("Runtime", "Editor", "Tests"):
-        shutil.copytree(root / folder, stage / folder, ignore=shutil.ignore_patterns(*GENERATED_NAMES))
+        shutil.copytree(
+            root / folder, stage / folder, ignore=shutil.ignore_patterns(*GENERATED_NAMES)
+        )
         shutil.copy2(root / (folder + ".meta"), stage)
     stage_analyzers(root, stage)
     stage_policy(root, stage)
@@ -118,7 +136,12 @@ def stage_sample(root: Path, destination: Path) -> None:
         raise ValueError("The sample must be staged outside the checkout.")
     shutil.copytree(root / "Samples~", destination)
     (destination / "SampleValidation.asmdef").write_text(
-        json.dumps({"name": "WallstopStudios.DxAudio.Samples.Validation", "references": ["WallstopStudios.DxAudio"]}),
+        json.dumps(
+            {
+                "name": "WallstopStudios.DxAudio.Samples.Validation",
+                "references": ["WallstopStudios.DxAudio"],
+            }
+        ),
         encoding="utf-8",
     )
     stage_policy(root, destination)
@@ -137,15 +160,31 @@ def main() -> int:
     parser.add_argument("--docs-destination", type=Path)
     parser.add_argument("--with-integration", action="store_true")
     parser.add_argument("--drain-import-workers", action="store_true")
+    parser.add_argument("--capture-monitor", action="store_true")
     arguments = parser.parse_args()
     stage_package(arguments.source.resolve(), arguments.destination.resolve())
+    if arguments.capture_monitor:
+        # The fixture calls internal editor APIs. Pair it with its own revision.
+        fixture = arguments.source / ".net-tests/UnityValidation/MixMonitorFixture.cs"
+        if fixture.is_file() or arguments.source.resolve() == ROOT:
+            copy_script(
+                fixture,
+                arguments.destination / "Tests/Editor" / fixture.name,
+                arguments.destination,
+            )
     if arguments.drain_import_workers:
         runner = ROOT / ".net-tests/UnityValidation/EditModeRun.cs"
-        copy_script(runner, arguments.destination / "Tests/Editor" / runner.name, arguments.destination)
+        copy_script(
+            runner, arguments.destination / "Tests/Editor" / runner.name, arguments.destination
+        )
     if arguments.sample_destination:
         stage_sample(arguments.source.resolve(), arguments.sample_destination.resolve())
     if arguments.docs_destination:
-        stage_docs(arguments.source.resolve(), arguments.docs_destination.resolve(), with_integration=arguments.with_integration)
+        stage_docs(
+            arguments.source.resolve(),
+            arguments.docs_destination.resolve(),
+            with_integration=arguments.with_integration,
+        )
     return 0
 
 

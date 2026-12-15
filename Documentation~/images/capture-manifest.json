@@ -5,14 +5,14 @@
     "dsp-graph": [1920, 1080]
   },
   "provenance": {
-    "revision": "7e73e0a07712758e66f9af3d6efb2ec7f3255e24",
+    "revision": "06fc90ade587dd3e141316b72bdea90fa5c92017",
     "unity": "6000.5.2f1",
     "skin": "dark",
     "graphicsApi": "Direct3D12",
-    "capturedAt": "2026-12-14T18:22:36Z"
+    "capturedAt": "2026-12-15T00:38:33Z"
   },
   "sources": {
-    ".net-tests/UnityValidation/GraphCanvasCapture.cs": "3cba4440c674d8a1314064bdc63ef99759c4717c43e3c707295af0a3ddc8b6bb",
+    ".net-tests/UnityValidation/GraphCanvasCapture.cs": "330e339ae9c51701f5bdae513d0311cee6612bbcb0eeb47d7abc5559bdb501d9",
     "Editor/DxAudio.uss": "d886df057775153191dac116724699cdda29f3519da73c85c1677c072c19b8fe",
     "Editor/DxAudioEditorTheme.cs": "6704536cdf3dcce5ea900ae669581ac688472c77e624ac402fe063b09e143233",
     "Editor/DxAudioStudioWindow.cs": "7f3b6cbc37a7294734af4a70d94f45cbc3aec0825713c02ce8fcaf493f556e81",
