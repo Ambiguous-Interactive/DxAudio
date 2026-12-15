@@ -215,9 +215,9 @@ namespace WallstopStudios.DxAudio
 
         private bool TryPump(ILiveAudioProducer producer, ILiveAudioSink sink, Func<double> readElapsedMilliseconds, bool flush, out int pushed)
         {
-            pushed = 0;
             if (_pumping)
             {
+                pushed = 0;
                 return false;
             }
 
@@ -226,6 +226,7 @@ namespace WallstopStudios.DxAudio
             {
                 if (!IsCompatible(producer, sink))
                 {
+                    pushed = 0;
                     return false;
                 }
 
@@ -233,6 +234,7 @@ namespace WallstopStudios.DxAudio
                 {
                     if (!sink.TryFlushAfter(FlushKeepSeconds, out long keptEndFrame))
                     {
+                        pushed = 0;
                         return false;
                     }
 
@@ -240,6 +242,7 @@ namespace WallstopStudios.DxAudio
                     ++FlushCount;
                     if (!IsCompatible(producer, sink))
                     {
+                        pushed = 0;
                         return true;
                     }
                 }
