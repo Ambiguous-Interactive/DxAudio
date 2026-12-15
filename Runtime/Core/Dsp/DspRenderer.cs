@@ -126,16 +126,15 @@ namespace WallstopStudios.DxAudio
             update.RefusedIndices = chain.ControlIndices;
         }
 
-        private static bool TryMoveRefusals(DspChain rack, ref Broadcast update, Span<uint> refused, bool commit)
+        private static bool TryMoveRefusals(DspChain rack, ref Broadcast update, Span<uint> refused, Span<uint> moved)
         {
             object[] order = update.RefusedControls;
             if (order == null || ReferenceEquals(order, rack.ControlOrder))
             {
+                refused.CopyTo(moved);
                 return true;
             }
 
-            // Only commit a remapped mask once every refused effect has a destination.
-            Span<uint> moved = stackalloc uint[DspLiveParameterChannel.WordsPerSlot];
             moved.Clear();
             int required = 0;
             for (int bit = 0; bit < order.Length; ++bit)
@@ -167,22 +166,28 @@ namespace WallstopStudios.DxAudio
                 required = Math.Max(required, slot + 1);
             }
 
-            if (commit)
-            {
-                moved.CopyTo(refused);
-                update.RefusedRack = rack.ControlIdentity;
-                update.RefusedControls = rack.ControlOrder;
-                update.RefusedIndices = rack.ControlIndices;
-            }
-
+            update.RefusedRack = rack.ControlIdentity;
+            update.RefusedControls = rack.ControlOrder;
+            update.RefusedIndices = rack.ControlIndices;
             update.RequiredStage = required;
             return true;
         }
 
-        private static bool MustWaitForLevel(LiveParameterKind access, int slot, int requiredStage)
+        private static bool MustWaitForLevel(LiveParameterKind access, DspChain chain, int slot, int requiredStage, Span<uint> refused)
         {
-            // A replacement must reach the refused stage before it can fire a trigger.
-            return (slot + 1 == requiredStage && access != LiveParameterKind.Level) || (slot + 1 < requiredStage && access == LiveParameterKind.Hit);
+            if (access == LiveParameterKind.Level || requiredStage <= slot)
+            {
+                return false;
+            }
+
+            // A replacement must reach every refused level before it can fire a trigger.
+            if (slot + 1 == requiredStage || access == LiveParameterKind.Hit)
+            {
+                return true;
+            }
+
+            int bit = chain.RefusalIndex(slot);
+            return !refused.IsEmpty && (refused[bit / 32] & (1u << (bit % 32))) != 0;
         }
 
         private static bool TryParseChainKey(string parameterKey, int effectCount, out int effectIndex, out string resolvedKey)
@@ -857,7 +862,8 @@ namespace WallstopStudios.DxAudio
             // Check the saved identity first. A failed retry must not bind a replacement to earlier events.
             chain?.IndexControls(effect);
             bool broadcast = effect < 0 && chain != null;
-            if (broadcast && (MaximumParameterBaselines < chain.ControlOrder.Length || !TryMoveRefusals(chain, ref update, refused, commit: false)))
+            Span<uint> moved = stackalloc uint[DspLiveParameterChannel.WordsPerSlot];
+            if (broadcast && (MaximumParameterBaselines < chain.ControlOrder.Length || !TryMoveRefusals(chain, ref update, refused, moved)))
             {
                 return false;
             }
@@ -876,7 +882,7 @@ namespace WallstopStudios.DxAudio
                 }
             }
 
-            if (!TryResolveAndCaptureTarget(path, key, requireCacheEntry: false, out _, out _, out _, out _))
+            if (!TryResolveAndCaptureTarget(path, key, requireCacheEntry: false, out _, out _, out _, out _, requiredStage: update.RequiredStage, refused: moved))
             {
                 return false;
             }
@@ -975,8 +981,9 @@ namespace WallstopStudios.DxAudio
             Span<uint> refused = channel.RefusedLevels(update.Slot);
             Span<uint> saved = stackalloc uint[DspLiveParameterChannel.WordsPerSlot];
             refused.CopyTo(saved);
-            if (!TryMoveRefusals(chain, ref next, refused, commit: true))
+            if (!TryMoveRefusals(chain, ref next, saved, refused))
             {
+                saved.CopyTo(refused);
                 retry = true;
                 return false;
             }
@@ -1071,7 +1078,9 @@ namespace WallstopStudios.DxAudio
             out int effectIndex,
             out string resolvedKey,
             out int targetIndex,
-            bool checkAccess = false
+            bool checkAccess = false,
+            int requiredStage = 0,
+            Span<uint> refused = new()
         )
         {
             int existingCacheIndex = -1;
@@ -1139,7 +1148,7 @@ namespace WallstopStudios.DxAudio
 
                         if (reuse || TryParseChainKey(parameterKey, chain.Count, out effect, out key))
                         {
-                            (valid, supported) = CaptureChainBaselines(node, chain, effect, key);
+                            (valid, supported) = CaptureChainBaselines(node, chain, effect, key, requiredStage, refused);
                             if (valid && TrackLiveParameters)
                             {
                                 chain.IndexControls(effect);
@@ -1317,18 +1326,9 @@ namespace WallstopStudios.DxAudio
                 else
                 {
                     LiveParameterKind access = ReadStage(stage, key);
-                    if (MustWaitForLevel(access, update.Next, update.RequiredStage))
+                    if (update.Next < update.RequiredStage && MustWaitForLevel(access, chain, update.Next, update.RequiredStage, channel.RefusedLevels(update.Slot)))
                     {
                         return applied;
-                    }
-
-                    if (access != LiveParameterKind.Level && update.Next < update.RequiredStage)
-                    {
-                        int bit = chain.RefusalIndex(update.Next);
-                        if ((channel.RefusedLevels(update.Slot)[bit / 32] & (1u << (bit % 32))) != 0)
-                        {
-                            return applied;
-                        }
                     }
 
                     if (access == default)
@@ -1461,7 +1461,15 @@ namespace WallstopStudios.DxAudio
                 : LiveParameterKind.Hit;
         }
 
-        private (LiveParameterKind kind, int firstHit) Classify(int nodeIndex, int effectIndex, string key, int start = 0, bool capture = true, int requiredStage = 0)
+        private (LiveParameterKind kind, int firstHit) Classify(
+            int nodeIndex,
+            int effectIndex,
+            string key,
+            int start = 0,
+            bool capture = true,
+            int requiredStage = 0,
+            Span<uint> refused = new()
+        )
         {
             if (_graph.TryGetSource(nodeIndex, out DspSource source))
             {
@@ -1487,7 +1495,7 @@ namespace WallstopStudios.DxAudio
                     {
                         readable = true;
                     }
-                    else if (MustWaitForLevel(access, slot, requiredStage))
+                    else if (MustWaitForLevel(access, chain, slot, requiredStage, refused))
                     {
                         // Even a custom level without a descriptor may disappear after a refusal.
                         _nextBaseline = first;
@@ -1618,13 +1626,14 @@ namespace WallstopStudios.DxAudio
             return true;
         }
 
-        private (bool valid, bool supported) CaptureChainBaselines(int node, DspChain chain, int effectIndex, string key)
+        private (bool valid, bool supported) CaptureChainBaselines(int node, DspChain chain, int effectIndex, string key, int requiredStage, Span<uint> refused)
         {
             if (0 <= effectIndex)
             {
                 DspEffect effect = chain[effectIndex];
                 (bool accepts, float? sample, bool declared) = FindControl(null, effect, key);
-                return (accepts && TryCaptureBaseline(null, effect, key, sample, node, effectIndex, declared), accepts);
+                bool reachable = requiredStage == 0 || sample.HasValue;
+                return (accepts && reachable && TryCaptureBaseline(null, effect, key, sample, node, effectIndex, declared), accepts);
             }
 
             int start = _baselineCount;
@@ -1663,6 +1672,16 @@ namespace WallstopStudios.DxAudio
                     DspEffect stage = chain[slot];
                     bool same = ReferenceEquals(stage, match);
                     if (!TryCaptureBaseline(null, stage, key, same ? sample : null, node, slot, same && declared))
+                    {
+                        return (false, true);
+                    }
+                }
+
+                // A failed lookup must not arm new stages for an older scheduled event.
+                if (requiredStage != 0 && start < _baselineCount)
+                {
+                    LiveParameterKind access = Classify(node, -1, key, requiredStage: Math.Max(1, requiredStage), refused: refused).kind;
+                    if (access is LiveParameterKind.Waiting or LiveParameterKind.Hidden)
                     {
                         return (false, true);
                     }
