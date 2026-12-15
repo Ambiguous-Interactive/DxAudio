@@ -206,11 +206,14 @@ Retry after the original call returns. These checks do not synchronize threads.
 Finish pending updates before replacing an effect. Add, remove or clear stages between pumps,
 then warm the changed keys again. Editing a chain from its parameter getter or during a live
 batch throws `InvalidOperationException`. A refused level follows its effect through
-a reorder for a shared key. An indexed retry waits for the same effect in the
-same slot. To replace the effect or change that slot, cancel the pending batch
-and post the new levels before sending hits. Preparing another rack can reconnect
-a recreated control at the same position. After an edit to the graph itself,
-prepare it again before draining pending hits.
+a reorder for a shared key. If a trigger moves ahead of that level, the hit
+waits. Restore the order or cancel the batch and send separate indexed writes.
+
+An indexed retry waits for the same effect in the same slot. To replace it,
+call `DspLiveParameterChannel.ClearPending` and post the new levels before
+sending hits. On a voice, `StopLive` clears the pending batch and resets playback.
+A new rack can reconnect a recreated control at the same position. After an edit
+to the graph itself, prepare it again before draining pending hits.
 
 To switch graphs in response to a parameter change, save the request and call `TryPrepare`
 after the outer call returns. The renderer, producer and voice refuse a new graph during

@@ -155,7 +155,7 @@ namespace WallstopStudios.DxAudio
                     index = bit;
                 }
 
-                int slot = rack.ControlSlot(index, update.RequiredStage - 1);
+                int slot = rack.FirstControlSlot(index);
                 moved[index / 32] |= 1u << (index % 32);
                 required = Math.Max(required, slot + 1);
             }

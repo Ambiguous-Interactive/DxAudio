@@ -316,9 +316,9 @@ namespace WallstopStudios.DxAudio
             return _distinct[stage];
         }
 
-        internal int ControlSlot(int index, int hint)
+        internal int FirstControlSlot(int index)
         {
-            return 0 <= hint && hint < Count && _distinct[hint] == index ? hint : Array.IndexOf(_distinct, index);
+            return Array.IndexOf(_distinct, index);
         }
 
         internal void IndexControls(int slot)

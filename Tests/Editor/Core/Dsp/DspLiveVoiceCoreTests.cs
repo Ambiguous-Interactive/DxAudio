@@ -2135,6 +2135,7 @@ namespace WallstopStudios.DxAudio.Tests
             int hits = 0;
             hit.AddSharedKey("gain", () => ++hits);
             chain.Add(filler);
+            chain.Add(filler);
             chain.Add(a);
             chain.Add(b);
             chain.Add(hit);
@@ -2158,6 +2159,8 @@ namespace WallstopStudios.DxAudio.Tests
             chain.Add(reverse ? b : a);
             chain.Add(reverse ? a : b);
             chain.Add(hit);
+            // The old index points to the later copy. The first copy can take the level before the hit.
+            chain.Add(b);
             b.RejectGain = a.RejectGain = false;
             a.Bypassed = true;
             Assert.That(producer.WarmParameter("rack", "gain"), Is.True);
