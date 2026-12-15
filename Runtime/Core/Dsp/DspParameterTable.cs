@@ -1,6 +1,7 @@
 namespace WallstopStudios.DxAudio
 {
     using System;
+    using System.Collections.Generic;
 
     /// <summary>
     /// Compact, allocation-free-on-lookup scalar parameter registry shared by <see cref="DspSource"/> and
@@ -9,11 +10,14 @@ namespace WallstopStudios.DxAudio
     internal sealed class DspParameterTable
     {
         private const int InitialCapacity = 4;
+        private const int IndexedThreshold = 16;
 
         public int Count => _count;
 
         private Entry[] _entries = Array.Empty<Entry>();
         private int _count;
+        private bool _hasGetter;
+        private Dictionary<string, int> _indices;
 
         public void Register(string key, Func<float> getter, Action<float> setter)
         {
@@ -59,13 +63,12 @@ namespace WallstopStudios.DxAudio
                     )
                     : descriptor;
 
-            for (int index = 0; index < _count; ++index)
+            _hasGetter = _hasGetter || getter != null;
+            int existing = Find(key);
+            if (0 <= existing)
             {
-                if (string.Equals(_entries[index].Key, key, StringComparison.Ordinal))
-                {
-                    _entries[index] = new Entry(normalized, getter, setter);
-                    return;
-                }
+                _entries[existing] = new Entry(normalized, getter, setter);
+                return;
             }
 
             int currentLength = _entries.Length;
@@ -81,6 +84,17 @@ namespace WallstopStudios.DxAudio
                 _entries = grown;
             }
 
+            // Most modules have few controls. Large racks can check many keys between successive hits.
+            if (_count == IndexedThreshold)
+            {
+                _indices = new Dictionary<string, int>(_entries.Length, StringComparer.Ordinal);
+                for (int index = 0; index < _count; ++index)
+                {
+                    _indices.Add(_entries[index].Key, index);
+                }
+            }
+
+            _indices?.Add(key, _count);
             _entries[_count] = new Entry(normalized, getter, setter);
             ++_count;
         }
@@ -99,82 +113,63 @@ namespace WallstopStudios.DxAudio
 
         public bool TryGetDescriptor(string key, out DspParameterDescriptor descriptor)
         {
-            if (!string.IsNullOrWhiteSpace(key))
-            {
-                for (int index = 0; index < _count; ++index)
-                {
-                    if (string.Equals(_entries[index].Key, key, StringComparison.Ordinal))
-                    {
-                        descriptor = _entries[index].Descriptor;
-                        return true;
-                    }
-                }
-            }
-
-            descriptor = new();
-            return false;
+            return TryGetDescriptor(Find(key), out descriptor);
         }
 
         public bool Contains(string key)
         {
-            if (string.IsNullOrWhiteSpace(key))
-            {
-                return false;
-            }
-
-            for (int index = 0; index < _count; ++index)
-            {
-                if (string.Equals(_entries[index].Key, key, StringComparison.Ordinal))
-                {
-                    return true;
-                }
-            }
-
-            return false;
+            return 0 <= Find(key);
         }
 
         public bool TrySet(string key, float value)
         {
-            if (string.IsNullOrWhiteSpace(key) || !AudioMath.IsFinite(value))
+            int index = Find(key);
+            if (index < 0 || !AudioMath.IsFinite(value))
             {
                 return false;
             }
 
-            for (int index = 0; index < _count; ++index)
-            {
-                if (string.Equals(_entries[index].Key, key, StringComparison.Ordinal))
-                {
-                    _entries[index].Setter(value);
-                    return true;
-                }
-            }
-
-            return false;
+            _entries[index].Setter(value);
+            return true;
         }
 
         public bool TryGet(string key, out float value)
         {
-            if (!string.IsNullOrWhiteSpace(key))
+            if (_hasGetter)
             {
-                for (int index = 0; index < _count; ++index)
+                int index = Find(key);
+                if (0 <= index && _entries[index].Getter != null)
                 {
-                    if (string.Equals(_entries[index].Key, key, StringComparison.Ordinal))
-                    {
-                        Func<float> getter = _entries[index].Getter;
-                        if (getter != null)
-                        {
-                            value = getter();
-                            return true;
-                        }
-
-                        value = 0f;
-                        return false;
-                    }
+                    value = _entries[index].Getter();
+                    return true;
                 }
             }
 
             value = 0f;
             return false;
+        }
+
+        private int Find(string key)
+        {
+            if (string.IsNullOrWhiteSpace(key))
+            {
+                return -1;
+            }
+
+            if (_indices != null)
+            {
+                return _indices.TryGetValue(key, out int slot) ? slot : -1;
+            }
+
+            for (int index = 0; index < _count; ++index)
+            {
+                if (string.Equals(_entries[index].Key, key, StringComparison.Ordinal))
+                {
+                    return index;
+                }
+            }
+
+            return -1;
         }
 
         private readonly struct Entry

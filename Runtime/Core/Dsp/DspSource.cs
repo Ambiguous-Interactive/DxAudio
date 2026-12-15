@@ -182,6 +182,11 @@ namespace WallstopStudios.DxAudio
         /// <summary>Notifies a subclass that <see cref="Seed"/> changed so it can re-seed its generator.</summary>
         protected virtual void OnSeedChanged(ulong seed) { }
 
+        internal bool IsRegisteredTrigger(string key)
+        {
+            return _parameters != null && _parameters.TryGetDescriptor(key, out DspParameterDescriptor control) && control.IsWriteOnly;
+        }
+
         private void HandleDefaultTrigger(float value)
         {
             if (0f < value)

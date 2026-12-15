@@ -135,6 +135,11 @@ Bind each control once. Queue changes with `DspLiveVoice.TrySetParameter`. Each 
 latest value. A pump applies readable levels before write-only triggers, even if you bound the
 trigger first. The same rule applies to `DspLiveGraphProducer.DrainParameters`.
 
+With a producer, call `WarmParameter` for each key and check the result before streaming.
+One broadcast can need a saved value for each matching effect. A level hidden by bypass still
+needs room when it becomes readable. Warmup fails if the renderer cannot reserve those values
+within its limit of 1,024. Register triggers as write-only when building a custom module.
+
 If a level setter throws, the level stays pending unless you replace it. A trigger may already
 have fired, so the pump never retries it. A key shared by several effects counts as a trigger
 if any of those effects treats it as write-only. One broadcast visits each matching stage in
@@ -150,6 +155,7 @@ again. After an edit to the graph itself, prepare it again before draining pendi
 A setter can post another change. Pending changes from a setter hold back hits on that node.
 Hits on other nodes can still play. Each pass checks which controls you can read, even on a
 warmed effect. The pump takes up to three passes and leaves unfinished work for the next pump.
+A hit can enable a bypassed stage. The pump checks the remaining keys before the next hit.
 A worker can replace a pending level during a pass. Once a pass takes a hit, a new hit on that
 slot waits for a later pass. For precise timing or multiple strikes on the same key, use
 `TryScheduleParameter` with the frame of each change.

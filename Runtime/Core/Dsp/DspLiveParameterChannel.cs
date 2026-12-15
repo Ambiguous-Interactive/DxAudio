@@ -267,7 +267,7 @@ namespace WallstopStudios.DxAudio
                 {
                     _followUp = false;
                     _cleared = false;
-                    applied += DrainPass(renderer, hits, levels);
+                    applied += DrainPass(renderer, hits, levels, pass != 0);
                     if (!_followUp || _cleared || !renderer.IsPrepared)
                     {
                         break;
@@ -282,7 +282,7 @@ namespace WallstopStudios.DxAudio
             }
         }
 
-        private int DrainPass(DspRenderer renderer, Span<(int slot, int bits, int index)> hits, Span<int> levels)
+        private int DrainPass(DspRenderer renderer, Span<(int slot, int bits, int index)> hits, Span<int> levels, bool retry)
         {
             int applied = 0;
             Span<PendingKind> kind = stackalloc PendingKind[MaximumCapacity];
@@ -307,7 +307,7 @@ namespace WallstopStudios.DxAudio
                     }
 
                     // Use the warmed key as a hint and check access after preceding setters.
-                    (_, _, _, bool level, int target) = renderer.ResolveLiveTarget(slot, _nodePaths[slot], _parameterKeys[slot], checkAccess: false);
+                    (_, _, _, bool level, int target) = renderer.ResolveLiveTarget(slot, _nodePaths[slot], _parameterKeys[slot], checkAccess: retry);
                     if (level)
                     {
                         kind[slot] = PendingKind.Level;
@@ -377,34 +377,16 @@ namespace WallstopStudios.DxAudio
                     }
                 }
 
-                // Recheck possible levels after each setter. A hit can enable a bypassed stage.
-                int candidates = 0;
-                for (int index = 1; index < hitCount; ++index)
-                {
-                    levels[candidates++] = index;
-                }
-
+                // A hit can enable a bypassed stage. Reclassify the remaining batch together.
                 while (nextHit < hitCount)
                 {
-                    int remaining = 0;
-                    for (int index = 0; index < candidates; ++index)
+                    for (int later = nextHit + 1; later < hitCount; ++later)
                     {
-                        int later = levels[index];
-                        if (later <= nextHit)
+                        int other = hits[later].slot;
+                        if (renderer.CouldBeLevel(hits[later].index) && renderer.ResolveLiveTarget(other, _nodePaths[other], _parameterKeys[other]).readable)
                         {
-                            continue;
-                        }
-
-                        (int other, int value, int target) = hits[later];
-                        if (renderer.CouldBeLevel(target) && renderer.ResolveLiveTarget(other, _nodePaths[other], _parameterKeys[other]).readable)
-                        {
-                            hits[later].bits = Empty;
-                            Restore(other, value);
                             NoteWrite(other);
-                        }
-                        else if (!renderer.IsDeclaredTrigger(target))
-                        {
-                            levels[remaining++] = later;
+                            return applied;
                         }
 
                         if (!renderer.IsPrepared || _cleared)
@@ -413,15 +395,14 @@ namespace WallstopStudios.DxAudio
                         }
                     }
 
-                    candidates = remaining;
                     (int slot, int bits, _) = hits[nextHit];
-                    if (bits == Empty)
+                    (int node, int effect, string key, bool readable, _) = renderer.ResolveLiveTarget(slot, _nodePaths[slot], _parameterKeys[slot]);
+                    if (readable)
                     {
-                        ++nextHit;
-                        continue;
+                        NoteWrite(slot);
+                        return applied;
                     }
 
-                    (int node, int effect, string key, bool readable, _) = renderer.ResolveLiveTarget(slot, _nodePaths[slot], _parameterKeys[slot]);
                     if (!renderer.IsPrepared || _cleared)
                     {
                         return applied;
@@ -429,10 +410,9 @@ namespace WallstopStudios.DxAudio
 
                     // Advance before firing. A trigger that throws may already have sounded.
                     ++nextHit;
-                    if (readable || (_followUp && WaitingForChanges(_nodePaths[slot])))
+                    if (_followUp && WaitingForChanges(_nodePaths[slot]))
                     {
                         Restore(slot, bits);
-                        NoteWrite(slot);
                         continue;
                     }
 
@@ -456,7 +436,7 @@ namespace WallstopStudios.DxAudio
 
         private void Restore(int slot, int bits)
         {
-            if (bits != Empty && !_cleared && Interlocked.CompareExchange(ref _pending[slot], bits, Empty) != Empty)
+            if (!_cleared && Interlocked.CompareExchange(ref _pending[slot], bits, Empty) != Empty)
             {
                 Interlocked.Increment(ref _coalescedCount);
             }
