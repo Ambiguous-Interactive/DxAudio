@@ -190,6 +190,8 @@ Scheduled changes keep the slot or shared key you chose. If you add a stage
 before playback, the event skips it unless you reserve that effect and key.
 Call `TryWarmParameter` again or schedule a new value for the key before
 rendering. A new stage can then receive the earlier event and rewind on reset.
+If a pending retry only inspects a new stage, the earlier event still skips
+it. The retry binds the stage when it calls its setter.
 
 A change posted by a stage waits until the broadcast returns. Use keys such as `0.gain` to
 address stages independently. Avoid sending both `gain` and `0.gain` for the same level in

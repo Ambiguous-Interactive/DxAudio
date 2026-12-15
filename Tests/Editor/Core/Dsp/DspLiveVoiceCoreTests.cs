@@ -2298,6 +2298,37 @@ namespace WallstopStudios.DxAudio.Tests
             Assert.That(gain.Level, Is.EqualTo(1f));
         }
 
+        [TestCase("gain")]
+        [TestCase("0.gain")]
+        public void ALevelHiddenLaterInTheSameBatchLeavesAnAddedStageUnbound(string key)
+        {
+            HitEffect original = new() { RejectGain = true };
+            DspChain sender = new();
+            sender.Add(original);
+            DspLiveGraphProducer first = PrepareHit(out _, sender);
+            DspLiveParameterChannel channel = new(2);
+            Assert.That(channel.TryBind("rack", "0.gate", out int gate), Is.True);
+            Assert.That(channel.TryWrite("rack", key, 0.5f), Is.True);
+            Assert.That(first.DrainParameters(channel), Is.Zero);
+
+            DspChain rack = new();
+            rack.Add(new HitEffect());
+            DspLiveGraphProducer second = PrepareHit(out _, rack);
+            Assert.That(second.TryScheduleParameter(4, "rack", key, 0.25f), Is.True);
+            HitEffect replacement = new();
+            replacement.RecordLevel("gate", _ => replacement.Bypassed = true);
+            rack.Clear();
+            rack.Add(replacement);
+            Assert.That(channel.TryWrite(gate, 0f), Is.True);
+            Assert.That(second.DrainParameters(channel), Is.EqualTo(1));
+            Assert.That(channel.PendingCount, Is.EqualTo(1));
+            channel.ClearPending();
+            replacement.Bypassed = false;
+            second.Render(new float[16], 16, 1, 0);
+            Assert.That(replacement.TryGetParameter("gain", out float gain), Is.True);
+            Assert.That(gain, Is.EqualTo(1f));
+        }
+
         [TestCase("gain", false, false)]
         [TestCase("gain", false, true)]
         [TestCase("gain", true, false)]
@@ -2353,6 +2384,19 @@ namespace WallstopStudios.DxAudio.Tests
             if (rebind)
             {
                 Assert.That(producer.WarmParameter("rack", key), Is.True);
+            }
+            else if (!trigger)
+            {
+                int reads = 0;
+                replacement.OnRead = () =>
+                {
+                    if (++reads == 2)
+                    {
+                        throw new InvalidOperationException();
+                    }
+                };
+                Assert.Throws<InvalidOperationException>(() => producer.WarmParameter("rack", key));
+                replacement.OnRead = null;
             }
 
             producer.Render(new float[16], 16, 1, 0);

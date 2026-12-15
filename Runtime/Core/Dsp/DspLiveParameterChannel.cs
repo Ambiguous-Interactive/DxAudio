@@ -315,6 +315,7 @@ namespace WallstopStudios.DxAudio
             }
             finally
             {
+                renderer.DiscardPreviews();
                 _drainThread = 0;
             }
         }
@@ -631,7 +632,13 @@ namespace WallstopStudios.DxAudio
                 {
                     if (update.RequiredStage < 0)
                     {
-                        (int node, int effect, string key, LiveParameterKind kind, int index) target = renderer.ResolveLiveTarget(slot, _nodePaths[slot], key, checkAccess);
+                        (int node, int effect, string key, LiveParameterKind kind, int index) target = renderer.ResolveLiveTarget(
+                            slot,
+                            _nodePaths[slot],
+                            key,
+                            checkAccess,
+                            preview: !resume
+                        );
                         if (target.kind != LiveParameterKind.Level)
                         {
                             target.kind = LiveParameterKind.Waiting;
