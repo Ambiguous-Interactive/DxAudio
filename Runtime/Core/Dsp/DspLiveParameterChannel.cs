@@ -26,13 +26,13 @@ namespace WallstopStudios.DxAudio
 
         /// <summary>Maximum accepted slot capacity.</summary>
         public const int MaximumCapacity = 256;
+        internal const int WordsPerSlot = (DspRenderer.MaximumParameterBaselines + 31) / 32;
 
         // A writer can only publish finite bits. Even a same-value replacement discards the reader's progress.
         private const int Empty = 0x7FC00000;
         private const int Cleared = Empty | 1;
         private const int Partial = Empty | 2;
         private const int Repeated = Empty | 3;
-        internal const int WordsPerSlot = (DspRenderer.MaximumParameterBaselines + 31) / 32;
 
         /// <summary>Fixed upper bound on distinct parameters tracked simultaneously.</summary>
         public int Capacity { get; }

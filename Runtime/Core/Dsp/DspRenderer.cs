@@ -838,7 +838,7 @@ namespace WallstopStudios.DxAudio
                 return false;
             }
 
-            _graph.TryGetChain(node, out DspChain chain);
+            DspChain chain = _graph.TryGetChain(node, out DspChain destination) ? destination : null;
             bool broadcast = effect < 0 && chain != null;
             if (broadcast ? !TryMoveRefusals(chain, ref update, refused, commit: false) : 1 < update.RequiredStage)
             {
