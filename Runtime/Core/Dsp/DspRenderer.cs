@@ -663,7 +663,7 @@ namespace WallstopStudios.DxAudio
             return !NeedsReset;
         }
 
-        private bool RestoreBaselines()
+        internal bool RestoreBaselines()
         {
             using ParameterScope parameters = new(this);
             bool restored = true;
