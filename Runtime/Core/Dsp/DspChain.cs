@@ -58,6 +58,7 @@ namespace WallstopStudios.DxAudio
         internal int ParameterDepth { get; set; }
 
         private readonly List<DspEffect> _effects;
+        private int[] _distinct;
         private int _sampleRate;
         private int _maxBlockSize;
         private int _channels;
@@ -100,6 +101,7 @@ namespace WallstopStudios.DxAudio
                 return false;
             }
 
+            _distinct = null;
             ++StructureVersion;
             return true;
         }
@@ -108,6 +110,7 @@ namespace WallstopStudios.DxAudio
         {
             RequireEditable();
             _effects.Clear();
+            _distinct = null;
             ++StructureVersion;
         }
 
@@ -297,6 +300,30 @@ namespace WallstopStudios.DxAudio
 
             descriptor = new();
             return false;
+        }
+
+        internal int RefusalIndex(int stage)
+        {
+            return Count <= DspRenderer.MaximumParameterBaselines ? stage : _distinct[stage];
+        }
+
+        internal void IndexLongChain()
+        {
+            if (_distinct?.Length == Count)
+            {
+                return;
+            }
+
+            // One bit per distinct effect. Warm order can change across devices.
+            int[] indices = new int[Count];
+            int count = 0;
+            for (int i = 0; i < Count; ++i)
+            {
+                int first = FindSlot(_effects[i], -1);
+                indices[i] = first == i ? count++ : indices[first];
+            }
+
+            _distinct = indices;
         }
 
         internal int FindSlot(DspEffect effect, int hint)

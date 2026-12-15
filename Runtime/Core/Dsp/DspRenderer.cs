@@ -763,10 +763,21 @@ namespace WallstopStudios.DxAudio
 
         internal bool TryRebind(ref Broadcast update, string path, string key)
         {
-            return TryResolveAndCaptureTarget(path, key, requireCacheEntry: false, out update.Node, out _, out _, out _)
-                && _graph.TryGetChain(update.Node, out DspChain chain)
-                && update.RequiredStage <= chain.Count
-                && chain.StructureVersion == update.Version;
+            if (!TryResolveAndCaptureTarget(path, key, requireCacheEntry: false, out update.Node, out int effect, out _, out _))
+            {
+                return false;
+            }
+
+            if (effect < 0 && _graph.TryGetChain(update.Node, out DspChain chain) && 1 < chain.Count)
+            {
+                update.RequiredStage = Math.Min(Math.Max(update.RequiredStage, 1), chain.Count);
+            }
+            else
+            {
+                update.RequiredStage = -1;
+            }
+
+            return true;
         }
 
         internal LiveParameterKind RemainingStages(in Broadcast update, string key, bool restart)
@@ -1144,7 +1155,7 @@ namespace WallstopStudios.DxAudio
 
                     if (access != LiveParameterKind.Level && update.Next < update.RequiredStage)
                     {
-                        int bit = RefusalIndex(chain, key, update.Next);
+                        int bit = chain.RefusalIndex(update.Next);
                         if ((channel.RefusedLevels(update.Slot)[bit / 32] & (1u << (bit % 32))) != 0)
                         {
                             return applied;
@@ -1166,7 +1177,7 @@ namespace WallstopStudios.DxAudio
                     {
                         if (access == LiveParameterKind.Hidden)
                         {
-                            RefuseLevel(chain, key, channel, ref update);
+                            RefuseLevel(chain, channel, ref update);
                         }
 
                         return applied;
@@ -1197,7 +1208,7 @@ namespace WallstopStudios.DxAudio
                 {
                     if (level && retry && !accepted)
                     {
-                        RefuseLevel(chain, key, channel, ref update);
+                        RefuseLevel(chain, channel, ref update);
                     }
                 }
 
@@ -1206,7 +1217,7 @@ namespace WallstopStudios.DxAudio
                     applied = true;
                     if (update.Next < update.RequiredStage)
                     {
-                        int bit = RefusalIndex(chain, key, update.Next);
+                        int bit = chain.RefusalIndex(update.Next);
                         channel.RefusedLevels(update.Slot)[bit / 32] &= ~(1u << (bit % 32));
                         if (update.Next + 1 == update.RequiredStage)
                         {
@@ -1224,7 +1235,7 @@ namespace WallstopStudios.DxAudio
             return applied;
         }
 
-        private void RefuseLevel(DspChain chain, string key, DspLiveParameterChannel channel, ref Broadcast update)
+        private static void RefuseLevel(DspChain chain, DspLiveParameterChannel channel, ref Broadcast update)
         {
             Span<uint> refused = channel.RefusedLevels(update.Slot);
             if (update.RequiredStage <= 0)
@@ -1232,26 +1243,9 @@ namespace WallstopStudios.DxAudio
                 refused.Clear();
             }
 
-            int bit = RefusalIndex(chain, key, update.Next);
+            int bit = chain.RefusalIndex(update.Next);
             refused[bit / 32] |= 1u << (bit % 32);
             update.RequiredStage = Math.Max(update.RequiredStage, update.Next + 1);
-        }
-
-        private int RefusalIndex(DspChain chain, string key, int stage)
-        {
-            if (chain.Count <= MaximumParameterBaselines)
-            {
-                return stage;
-            }
-
-            // Long chains can share an effect. Warmup reserves one baseline per distinct level.
-            int index = FindBaseline(null, chain[stage], key);
-            if (0 <= index)
-            {
-                return index;
-            }
-
-            throw new InvalidOperationException("A broadcast requires a saved level for each effect.");
         }
 
         private bool ReadLevel(DspSource source, DspEffect stage, string key, bool capture = true)
@@ -1504,6 +1498,11 @@ namespace WallstopStudios.DxAudio
             if (MaximumParameterBaselines < _baselineCount + needed)
             {
                 return false;
+            }
+
+            if (TrackLiveParameters && MaximumParameterBaselines < effectCount)
+            {
+                chain.IndexLongChain();
             }
 
             for (int i = 0; i < effectCount; ++i)

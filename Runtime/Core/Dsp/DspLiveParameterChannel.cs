@@ -622,9 +622,9 @@ namespace WallstopStudios.DxAudio
                 {
                     // Restart after a reset or reload without turning a refused level into a hit.
                     update.Next = 0;
-                    if (update.RequiredStage > 0 && !renderer.TryRebind(ref update, _nodePaths[slot], key))
+                    if (!renderer.TryRebind(ref update, _nodePaths[slot], key))
                     {
-                        update.RequiredStage = -1;
+                        return (-1, -1, null, LiveParameterKind.Waiting, -1);
                     }
                 }
 
