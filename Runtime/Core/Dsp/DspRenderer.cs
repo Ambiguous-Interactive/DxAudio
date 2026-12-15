@@ -973,7 +973,7 @@ namespace WallstopStudios.DxAudio
                         supported
                         && (
                             source != null
-                                ? TryCaptureBaseline(source, null, key, requireCacheEntry, sample)
+                                ? TryCaptureBaseline(source, null, key, requireCacheEntry, sample, node)
                                 : TryCaptureChainBaselines(node, chain, effect, key, requireCacheEntry, first, sample)
                         );
                     if (supported && !valid)
@@ -1354,13 +1354,14 @@ namespace WallstopStudios.DxAudio
             }
 
             ref ParameterBaseline existing = ref _baselines[index];
-            if (sample.HasValue)
+            if (!existing.InitialValue.HasValue)
             {
-                _baselines[index].InitialValue ??= sample;
-            }
-            else if (!existing.InitialValue.HasValue && existing.TryRead(out float value))
-            {
-                _baselines[index].InitialValue = value;
+                if (!sample.HasValue && existing.TryRead(out float value))
+                {
+                    sample = value;
+                }
+
+                existing.InitialValue = _graph.UnmodulatedValue(existing.Node, effect, parameterKey, sample);
             }
 
             _nextBaseline = index + 1 < _baselineCount ? index + 1 : 0;
@@ -1411,7 +1412,7 @@ namespace WallstopStudios.DxAudio
             return supported;
         }
 
-        private bool TryCaptureBaseline(DspSource source, DspEffect effect, string key, bool warm, float? sample, int node = -1, int slot = -1)
+        private bool TryCaptureBaseline(DspSource source, DspEffect effect, string key, bool warm, float? sample, int node, int slot = -1)
         {
             if (HasBaseline(source, effect, key, sample))
             {
@@ -1442,7 +1443,7 @@ namespace WallstopStudios.DxAudio
                 Node = node,
                 Slot = slot,
                 ParameterKey = key,
-                InitialValue = sample,
+                InitialValue = _graph.UnmodulatedValue(node, effect, key, sample),
             };
             ++_baselineCount;
             return true;

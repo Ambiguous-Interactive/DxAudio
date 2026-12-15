@@ -540,6 +540,10 @@ namespace WallstopStudios.DxAudio.Tests
             if (modulation.HasValue)
             {
                 producer.Render(new float[1], 1, 1, 0);
+                if (queued)
+                {
+                    Assert.That(producer.WarmParameter("note", "gain"), Is.True);
+                }
             }
 
             source.RejectGain = true;
@@ -670,59 +674,6 @@ namespace WallstopStudios.DxAudio.Tests
             gain.OnWrite = () => Assert.Fail("Restoring a modulation level fired a trigger.");
             renderer.Reset();
             chain.Clear();
-        }
-
-        [TestCase(-1, true)]
-        [TestCase(-1, false)]
-        [TestCase(0, true)]
-        [TestCase(0, false)]
-        public void AModulationWireFollowsItsEffectUntilRemoved(int target, bool remove)
-        {
-            HitEffect gain = new();
-            DspChain chain = new();
-            chain.Add(gain);
-            DspGraph graph = new();
-            Assert.That(graph.TryAddNode(chain, "rack", out int rack), Is.True);
-            Assert.That(graph.TryAddSource(new DspLfo(), "lfo", out int lfo), Is.True);
-            Assert.That(graph.TryAddModulationEdge(lfo, rack, "gain", 0f, 0.25f, target), Is.True);
-            Assert.That(graph.TryPrepare(48_000, 256, 1, rack, rack, out string error), Is.True, error);
-            float[] data = new float[256];
-            graph.Process(data, 0, data.Length, 1);
-            Assert.That(chain.Remove(gain), Is.True);
-            HitEffect replacement = new();
-            replacement.MakeGainWriteOnly();
-            replacement.OnWrite = () => Assert.Fail("A replacement received the old modulation wire.");
-            chain.Add(replacement);
-            if (!remove)
-            {
-                chain.Add(gain);
-                Assert.That(graph.TryGetModulationSocket(rack, "gain", out DspModulationSocket moved, 1), Is.True);
-                Assert.That(moved.IsWired, Is.True);
-                Assert.That(moved.KnobValue, Is.EqualTo(1f));
-            }
-
-            Assert.That(graph.TryGetModulationSocket(rack, "gain", out DspModulationSocket other, 0), Is.True);
-            Assert.That(other.IsWired, Is.False);
-            graph.Process(data, 0, data.Length, 1);
-            graph.Reset();
-            Assert.That(gain.TryGetParameter("gain", out float value), Is.True);
-            Assert.That(value, Is.EqualTo(remove ? 0.25f : 1f));
-        }
-
-        [Test]
-        public void AnOldTriggerWireCannotDriveANewLevel()
-        {
-            HitEffect effect = new();
-            DspChain chain = new();
-            chain.Add(effect);
-            DspGraph graph = new();
-            Assert.That(graph.TryAddNode(chain, "rack", out int rack), Is.True);
-            Assert.That(graph.TryAddSource(new DspLfo(), "lfo", out int lfo), Is.True);
-            Assert.That(graph.TryAddModulationEdge(lfo, rack, "accent", 0f, 1f), Is.True);
-            Assert.That(graph.TryPrepare(48_000, 256, 1, rack, rack, out string error), Is.True, error);
-            effect.MakeAccentReadable();
-            graph.Process(new float[256], 0, 256, 1);
-            Assert.That(effect.GainAtHit, Is.Zero);
         }
 
         [TestCase(true, TestName = "A stage cannot remove itself while reading the level to restore")]

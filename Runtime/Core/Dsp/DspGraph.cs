@@ -606,7 +606,7 @@ namespace WallstopStudios.DxAudio
 
                 if (matchesTarget)
                 {
-                    float resolvedKnob = _edgeBaselineDirty[edge] && knobValue.Equals(_edgeLastAppliedValue[edge]) ? _edgeBaselineValue[edge] : knobValue;
+                    float resolvedKnob = KnobValue(edge, knobValue);
                     socket = new DspModulationSocket(descriptor, resolvedKnob, _edgeFrom[edge], _edgeAttenuator[edge], _edgeOffset[edge]);
                     return true;
                 }
@@ -1167,6 +1167,27 @@ namespace WallstopStudios.DxAudio
             return true;
         }
 
+        internal float? UnmodulatedValue(int node, DspEffect stage, string key, float? sample)
+        {
+            if (sample.HasValue && _nodeHasControlInputs[node])
+            {
+                for (int edge = 0; edge < EdgeCount; ++edge)
+                {
+                    if (
+                        _edgeTo[edge] == node
+                        && _edgeBaselineDirty[edge]
+                        && (stage == null || ReferenceEquals(_edgeEffects[edge], stage))
+                        && string.Equals(_edgeTargetKey[edge], key, StringComparison.Ordinal)
+                    )
+                    {
+                        return KnobValue(edge, sample.Value);
+                    }
+                }
+            }
+
+            return sample;
+        }
+
         internal bool TryRestoreModulation()
         {
             if (!_hasAnyControlEdge)
@@ -1191,7 +1212,7 @@ namespace WallstopStudios.DxAudio
                     if (TryResolveTargetParameter(node, slot, _edgeTargetKey[edge], out DspParameterDescriptor descriptor) && !descriptor.IsWriteOnly)
                     {
                         // Leave a knob edited after playback alone. Keep a refused reset for the next attempt.
-                        if (!readable || (value.Equals(_edgeLastAppliedValue[edge]) && !TrySetControl(node, edge, _edgeBaselineValue[edge])))
+                        if (!readable || (IsModulated(edge, value) && !TryRestoreControl(node, edge)))
                         {
                             restored = false;
                             continue;
@@ -1730,34 +1751,52 @@ namespace WallstopStudios.DxAudio
             using DspChain.ParameterScope parameters = new(_chains[node]);
             if (_edgeTargetWriteOnly[edge])
             {
-                if (!TryResolveTargetParameter(node, slot, _edgeTargetKey[edge], out DspParameterDescriptor descriptor) || !descriptor.IsWriteOnly)
+                if (TryResolveTargetParameter(node, slot, _edgeTargetKey[edge], out DspParameterDescriptor descriptor) && descriptor.IsWriteOnly)
                 {
-                    return;
+                    _ = TrySetControl(node, edge, value);
                 }
             }
-            else
+            else if (
+                TryReadControl(node, edge, out float knob)
+                && TryResolveTargetParameter(node, slot, _edgeTargetKey[edge], out DspParameterDescriptor level)
+                && !level.IsWriteOnly
+            )
             {
-                // A custom effect can change a level into a trigger while the graph is playing.
-                if (
-                    !TryReadControl(node, edge, out float knob)
-                    || !TryResolveTargetParameter(node, slot, _edgeTargetKey[edge], out DspParameterDescriptor descriptor)
-                    || descriptor.IsWriteOnly
-                )
-                {
-                    return;
-                }
-
-                if (!_edgeBaselineDirty[edge])
+                bool dirty = IsModulated(edge, knob);
+                if (!dirty)
                 {
                     _edgeBaselineValue[edge] = knob;
                 }
-            }
 
-            if (TrySetControl(node, edge, value) && !_edgeTargetWriteOnly[edge])
-            {
-                _edgeLastAppliedValue[edge] = TryReadControl(node, edge, out float appliedValue) ? appliedValue : value;
+                // A setter or its readback can throw after the write. Keep the knob until we know the result.
+                _edgeLastAppliedValue[edge] = float.NaN;
                 _edgeBaselineDirty[edge] = true;
+                if (TrySetControl(node, edge, value))
+                {
+                    _edgeLastAppliedValue[edge] = TryReadControl(node, edge, out float appliedValue) ? appliedValue : float.NaN;
+                }
+                else
+                {
+                    _edgeLastAppliedValue[edge] = knob;
+                    _edgeBaselineDirty[edge] = dirty;
+                }
             }
+        }
+
+        private bool TryRestoreControl(int node, int edge)
+        {
+            _edgeLastAppliedValue[edge] = float.NaN;
+            return TrySetControl(node, edge, _edgeBaselineValue[edge]);
+        }
+
+        private bool IsModulated(int edge, float value)
+        {
+            return _edgeBaselineDirty[edge] && (float.IsNaN(_edgeLastAppliedValue[edge]) || value.Equals(_edgeLastAppliedValue[edge]));
+        }
+
+        private float KnobValue(int edge, float value)
+        {
+            return IsModulated(edge, value) ? _edgeBaselineValue[edge] : value;
         }
 
         private bool TryFindSlot(int node, int edge, out int slot)

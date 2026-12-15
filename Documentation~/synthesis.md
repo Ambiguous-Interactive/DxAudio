@@ -205,8 +205,9 @@ read, so stopping a voice cannot fire a new trigger in their place.
 
 A prepared modulation wire follows its effect within the chain. Removing it leaves
 the wire inactive, even if another effect has the same key. To inspect the connection
-after an edit, pass the current stage index to `TryGetModulationSocket`. Prepare the
-graph again to connect a replacement or switch between a level and a trigger.
+after an edit, pass the current stage index to `TryGetModulationSocket`. To connect a
+replacement or switch between a level and a trigger, call `DspGraph.TryPrepare`, then
+prepare the producer or renderer again. A producer can reuse a matching graph layout.
 
 A setter can post another change. Pending changes from a setter hold back hits on that node.
 Hits on other nodes can still play. When a hit posts its own key again, the next pass checks
