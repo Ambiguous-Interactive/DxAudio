@@ -175,10 +175,5 @@ namespace WallstopStudios.DxAudio
         /// Every part is positive, so an override allocates and returns. Validation stays in <see cref="TryPrepare"/>.
         /// </remarks>
         protected abstract void PrepareCore(int sampleRate, int maxBlockSize, int channels);
-
-        internal bool OwnsControl(object identity)
-        {
-            return ReferenceEquals(_controlIdentity, identity);
-        }
     }
 }

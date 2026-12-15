@@ -2267,7 +2267,12 @@ namespace WallstopStudios.DxAudio.Tests
         [TestCase("gain", true)]
         public void OfflineResetKeepsTheSampleReadDuringSupportLookup(string key, bool decline)
         {
-            CustomGain gain = new() { Enabled = true, Decline = decline };
+            CustomGain gain = new()
+            {
+                Enabled = true,
+                Decline = decline,
+                ProbeGetter = key[0] == '0',
+            };
             DspChain chain = new();
             chain.Add(gain);
             if (decline)
@@ -2380,21 +2385,23 @@ namespace WallstopStudios.DxAudio.Tests
         [TestCase("0.gain", false, false)]
         [TestCase("0.gain", false, true)]
         [TestCase("0.gain", true, false)]
+        [TestCase("0.gain", true, true)]
         public void ARefusedLevelCannotMoveToAnotherEffectWithoutCancellation(string key, bool alone, bool replace)
         {
             DspChain rack = new();
             HitEffect level = new() { RejectGain = true };
             HitEffect hit = new();
+            HitEffect replacement = new();
             int hits = 0;
             hit.AddSharedKey("gain", () => ++hits);
+            bool indexed = key[0] == '0';
             rack.Add(level);
             if (!alone)
             {
-                rack.Add(hit);
+                rack.Add(indexed && replace ? replacement : hit);
             }
 
             DspLiveGraphProducer producer = PrepareHit(out _, rack);
-            bool indexed = key[0] == '0';
             DspLiveParameterChannel channel = new(2);
             if (indexed)
             {
@@ -2403,12 +2410,11 @@ namespace WallstopStudios.DxAudio.Tests
 
             Assert.That(channel.TryWrite("rack", key, 0.5f), Is.True);
             producer.DrainParameters(channel);
-            bool move = indexed && !alone && !replace;
+            bool move = indexed && !alone;
             DspChain next = move ? new() : rack;
             next.Clear();
-            HitEffect replacement = new();
             next.Add(replacement);
-            next.Add(move ? level : hit);
+            next.Add(move && !replace ? level : hit);
             if (move)
             {
                 producer = PrepareHit(out _, next);
@@ -2484,13 +2490,14 @@ namespace WallstopStudios.DxAudio.Tests
             public int HiddenReads { get; set; } = 1;
             public bool HideSecondRead { get; set; }
             public bool Decline { get; set; }
+            public bool ProbeGetter { get; set; }
             public float Level { get; private set; } = 1f;
 
             private int _reads;
 
             public override bool SupportsParameter(string parameterKey)
             {
-                return base.SupportsParameter(parameterKey) && !Decline;
+                return ProbeGetter ? TryGetParameter(parameterKey, out _) : base.SupportsParameter(parameterKey) && !Decline;
             }
 
             public override bool TryGetParameter(string parameterKey, out float value)

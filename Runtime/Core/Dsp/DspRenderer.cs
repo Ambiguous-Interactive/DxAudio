@@ -126,7 +126,8 @@ namespace WallstopStudios.DxAudio
 
         private static bool TryMoveRefusals(DspChain rack, ref Broadcast update, Span<uint> refused, bool commit)
         {
-            if (update.RefusedControls is not object[] order || ReferenceEquals(order, rack.ControlOrder))
+            object[] order = update.RefusedControls;
+            if (order == null || ReferenceEquals(order, rack.ControlOrder))
             {
                 return true;
             }
@@ -845,20 +846,17 @@ namespace WallstopStudios.DxAudio
                 return false;
             }
 
-            if (0 <= effect && !chain[effect].OwnsControl(update.RefusedControls))
+            // Only a new effect in a new rack can replace a missing indexed control.
+            object[] previous = update.RefusedControls;
+            if (0 <= effect && previous != null && !ReferenceEquals(previous[effect], chain.SlotOrder[effect]))
             {
-                if (ReferenceEquals(update.RefusedRack, chain.ControlIdentity))
+                if (
+                    ReferenceEquals(update.RefusedRack, chain.ControlIdentity)
+                    || 0 <= Array.IndexOf(previous, chain.SlotOrder[effect])
+                    || 0 <= Array.IndexOf(chain.SlotOrder, previous[effect])
+                )
                 {
                     return false;
-                }
-
-                // A new rack can recreate a stage. A surviving effect must keep its index.
-                for (int slot = 0; slot < chain.Count; ++slot)
-                {
-                    if (chain[slot].OwnsControl(update.RefusedControls))
-                    {
-                        return false;
-                    }
                 }
             }
 
@@ -890,7 +888,7 @@ namespace WallstopStudios.DxAudio
                 bool hit = phase == LiveParameterKind.Hit;
                 update.RequiredStage = -1;
                 update.RefusedRack = chain?.ControlIdentity;
-                update.RefusedControls = effect < 0 ? chain?.ControlOrder : chain[effect].ControlIdentity;
+                update.RefusedControls = effect < 0 ? chain?.ControlOrder : chain.SlotOrder;
                 retry = !hit;
                 bool changed = TryApplyResolved(node, effect, key, value, false);
                 retry = !hit && !changed;
@@ -1552,19 +1550,13 @@ namespace WallstopStudios.DxAudio
         private (bool supported, float? sample, bool declared) FindControl(DspSource source, DspEffect effect, string key)
         {
             // A custom check can refuse writes even for a readable key.
-            if (!TrackLiveParameters)
-            {
-                bool accepts = DspParameterTable.SupportProbe.Check(source, effect, key, out float? sample);
-                return (accepts, sample, false);
-            }
-
             float? first = (source != null ? source.TryGetParameter(key, out float value) : effect.TryGetParameter(key, out value)) ? value : null;
             if (first.HasValue)
             {
                 return (source != null ? source.SupportsParameter(key) : effect.SupportsParameter(key), first, false);
             }
 
-            bool declared = HasDeclaredLevel(source, effect, key);
+            bool declared = TrackLiveParameters && HasDeclaredLevel(source, effect, key);
             bool supported = declared || DspParameterTable.SupportProbe.Check(source, effect, key, out first);
             return (supported, first, declared);
         }
@@ -1843,8 +1835,8 @@ namespace WallstopStudios.DxAudio
             public int RequiredStage;
             public object RefusedRack;
 
-            // A single indexed effect's identity, or the ordered identities of a broadcast.
-            public object RefusedControls;
+            // Indexed paths use physical slots. Broadcasts use distinct effects.
+            public object[] RefusedControls;
             public int Slot;
 
             // Several passes can apply parts of the same update in a single drain.

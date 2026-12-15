@@ -56,6 +56,7 @@ namespace WallstopStudios.DxAudio
 
         internal object ControlIdentity { get; private set; }
         internal object[] ControlOrder { get; private set; }
+        internal object[] SlotOrder { get; private set; }
         internal int StructureVersion { get; private set; }
         internal int ParameterDepth { get; set; }
 
@@ -90,6 +91,7 @@ namespace WallstopStudios.DxAudio
             }
 
             _effects.Add(effect);
+            SlotOrder = null;
             ControlOrder = null;
             ++StructureVersion;
         }
@@ -105,6 +107,7 @@ namespace WallstopStudios.DxAudio
             }
 
             _distinct = null;
+            SlotOrder = null;
             ControlOrder = null;
             ++StructureVersion;
             return true;
@@ -115,6 +118,7 @@ namespace WallstopStudios.DxAudio
             RequireEditable();
             _effects.Clear();
             _distinct = null;
+            SlotOrder = null;
             ControlOrder = null;
             ++StructureVersion;
         }
@@ -309,54 +313,41 @@ namespace WallstopStudios.DxAudio
 
         internal int RefusalIndex(int stage)
         {
-            return _distinct == null ? stage : _distinct[stage];
+            return _distinct[stage];
         }
 
         internal int ControlSlot(int index, int hint)
         {
-            return _distinct == null ? index
-                : 0 <= hint && hint < Count && _distinct[hint] == index ? hint
-                : Array.IndexOf(_distinct, index);
+            return 0 <= hint && hint < Count && _distinct[hint] == index ? hint : Array.IndexOf(_distinct, index);
         }
 
         internal void IndexControls(int slot)
         {
             ControlIdentity ??= new object();
+            if ((0 <= slot ? SlotOrder : ControlOrder) != null)
+            {
+                return;
+            }
+
             if (0 <= slot)
             {
-                _ = _effects[slot].ControlIdentity;
+                object[] slots = new object[Count];
+                for (int i = 0; i < Count; ++i)
+                {
+                    slots[i] = _effects[i].ControlIdentity;
+                }
+
+                SlotOrder = slots;
                 return;
             }
 
-            if (ControlOrder != null)
-            {
-                return;
-            }
-
-            // One bit per distinct effect. Only aliases need a separate index.
-            int[] indices = null;
+            // One bit per distinct effect, even if several slots share it.
+            int[] indices = new int[Count];
             int count = 0;
             for (int i = 0; i < Count; ++i)
             {
                 int first = FindSlot(_effects[i], -1);
-                if (first != i && indices == null)
-                {
-                    indices = new int[Count];
-                    for (int j = 0; j < i; ++j)
-                    {
-                        indices[j] = j;
-                    }
-                }
-
-                if (indices != null)
-                {
-                    indices[i] = first == i ? count : indices[first];
-                }
-
-                if (first == i)
-                {
-                    ++count;
-                }
+                indices[i] = first == i ? count++ : indices[first];
             }
 
             _distinct = indices;
