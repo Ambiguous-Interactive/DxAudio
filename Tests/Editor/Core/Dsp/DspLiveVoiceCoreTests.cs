@@ -1216,6 +1216,15 @@ namespace WallstopStudios.DxAudio.Tests
             Assert.That(gain.Level, Is.EqualTo(0.25f));
             producer.Reset();
             Assert.That(gain.Level, Is.EqualTo(1f));
+
+            Assert.That(producer.TryApplyParameter("rack", "gain", 0.25f), Is.True);
+            gain.Reject = true;
+            producer.Reset();
+            Assert.That(producer.TryApplyParameter("note", "trigger", 1f), Is.False);
+            gain.Enabled = true;
+            gain.Reject = false;
+            Assert.That(producer.TryApplyParameter("note", "trigger", 1f), Is.True);
+            Assert.That(gain.Level, Is.EqualTo(1f));
         }
 
         [TestCase("direct")]

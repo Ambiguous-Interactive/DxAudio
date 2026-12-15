@@ -650,13 +650,8 @@ namespace WallstopStudios.DxAudio
             return !NeedsReset || (TryFinishReset() && IsPrepared);
         }
 
-        internal bool TryFinishReset(bool rewind = false)
+        internal bool TryFinishReset()
         {
-            if (!NeedsReset && !rewind)
-            {
-                return true;
-            }
-
             if (IsBusy)
             {
                 return false;
@@ -702,20 +697,22 @@ namespace WallstopStudios.DxAudio
                 }
 
                 string key = baseline.ParameterKey;
+                bool retry = baseline.RestorePending;
+                baseline.RestorePending = true;
                 bool readable = baseline.TryRead(out float current);
                 LiveParameterKind kind = DeclaredKind(baseline.Source, baseline.Effect, key);
                 if (!readable || kind == LiveParameterKind.Hit)
                 {
-                    restored = restored && kind != LiveParameterKind.Level;
-                    continue;
+                    baseline.RestorePending = kind != LiveParameterKind.Hit && (retry || kind == LiveParameterKind.Level);
+                }
+                else
+                {
+                    float initial = baseline.InitialValue.Value;
+                    bool accepted = baseline.Source != null ? baseline.Source.TrySetParameter(key, initial) : baseline.Effect.TrySetParameter(key, initial);
+                    baseline.RestorePending = !accepted && current != initial;
                 }
 
-                float initial = baseline.InitialValue.Value;
-                bool accepted = baseline.Source != null ? baseline.Source.TrySetParameter(key, initial) : baseline.Effect.TrySetParameter(key, initial);
-                if (!accepted && current != initial)
-                {
-                    restored = false;
-                }
+                restored = restored && !baseline.RestorePending;
             }
 
             return restored;
@@ -1440,7 +1437,7 @@ namespace WallstopStudios.DxAudio
             {
                 Source = source,
                 Effect = effect,
-                Node = node,
+                Node = checked((byte)node),
                 Slot = slot,
                 ParameterKey = key,
                 InitialValue = _graph.UnmodulatedValue(node, effect, key, sample),
@@ -1530,7 +1527,7 @@ namespace WallstopStudios.DxAudio
                 int slot = current.FindSlot(baseline.Effect, -1);
                 if (0 <= slot)
                 {
-                    baseline.Node = node;
+                    baseline.Node = checked((byte)node);
                     baseline.Slot = slot;
                     chain = current;
                     return true;
@@ -1726,7 +1723,8 @@ namespace WallstopStudios.DxAudio
         {
             public DspSource Source;
             public DspEffect Effect;
-            public int Node;
+            public byte Node;
+            public bool RestorePending;
             public int Slot;
             public string ParameterKey;
             public float? InitialValue;

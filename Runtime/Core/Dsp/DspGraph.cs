@@ -1169,14 +1169,13 @@ namespace WallstopStudios.DxAudio
 
         internal float? UnmodulatedValue(int node, DspEffect stage, string key, float? sample)
         {
-            if (sample.HasValue && _nodeHasControlInputs[node])
+            if (sample.HasValue && _hasAnyControlEdge)
             {
                 for (int edge = 0; edge < EdgeCount; ++edge)
                 {
                     if (
-                        _edgeTo[edge] == node
-                        && _edgeBaselineDirty[edge]
-                        && (stage == null || ReferenceEquals(_edgeEffects[edge], stage))
+                        _edgeBaselineDirty[edge]
+                        && (stage == null ? _edgeTo[edge] == node : edge < _edgeEffects.Length && ReferenceEquals(_edgeEffects[edge], stage))
                         && string.Equals(_edgeTargetKey[edge], key, StringComparison.Ordinal)
                     )
                     {

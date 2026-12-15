@@ -445,7 +445,7 @@ namespace WallstopStudios.DxAudio
             _retryThread = Environment.CurrentManagedThreadId;
             try
             {
-                if (!_producer.Renderer.TryFinishReset(_rewindPending))
+                if (!_producer.Renderer.TryFinishReset())
                 {
                     return false;
                 }
