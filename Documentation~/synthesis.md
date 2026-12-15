@@ -209,12 +209,12 @@ batch throws `InvalidOperationException`. A refused level follows its effect thr
 a reorder for a shared key. If a trigger moves ahead of that level, the hit
 waits. Restore the order or cancel the batch and send separate indexed writes.
 
-An indexed retry waits for the same effect in the same slot. To replace it,
-call `DspLiveParameterChannel.ClearPending` and post the new levels before
-sending hits. On a voice, `StopLive` clears the pending batch and resets playback.
-For a shared key, a new rack can reconnect a recreated effect if its first
-slot stays the same. If the match is ambiguous, clear the pending batch and
-post it again. After editing the graph, prepare it again before draining hits.
+Within a rack, an indexed retry waits for the same effect in the same slot.
+A new rack can reconnect a recreated effect at the same index. For a shared
+key, its first slot must stay the same. If the match is ambiguous, call
+`DspLiveParameterChannel.ClearPending` and post the new levels before sending
+hits. On a voice, `StopLive` clears the pending batch and resets playback.
+After editing the graph, prepare it again before draining hits.
 
 To switch graphs in response to a parameter change, save the request and call `TryPrepare`
 after the outer call returns. The renderer, producer and voice refuse a new graph during
