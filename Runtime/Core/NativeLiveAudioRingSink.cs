@@ -62,6 +62,8 @@ namespace WallstopStudios.DxAudio
         private RingSegment[] _segments = Array.Empty<RingSegment>();
         private RingSegment _producerSegment;
         private RingSegment _consumerSegment;
+        private RingSegment _readingSegment;
+        private int _stopVersion;
         private int _isOpen;
         private int _underrunCount;
         private int _openGeneration;
@@ -128,21 +130,6 @@ namespace WallstopStudios.DxAudio
             {
                 bufferedSeconds = -1d;
                 return false;
-            }
-
-            if (Volatile.Read(ref segment.HasCut) != 0)
-            {
-                RingSegment fresh = FindRetiredSegment();
-                if (fresh == null)
-                {
-                    bufferedSeconds = MeasureBufferedFrames() / (double)SampleRate;
-                    return false;
-                }
-
-                fresh.ResetForReuse();
-                Volatile.Write(ref segment.NextSegment, fresh);
-                _producerSegment = fresh;
-                segment = fresh;
             }
 
             int read = Volatile.Read(ref segment.ReadCursor);
@@ -242,74 +229,24 @@ namespace WallstopStudios.DxAudio
                 remainingKeep = (int)keepFramesDouble;
             }
 
-            long totalDiscarded = 0L;
+            // Only the producer links or reuses segments. Even if the reader advances, this
+            // snapshot leads to the same tail until we publish the replacement below.
+            int totalDiscarded = 0;
             RingSegment cursor = Volatile.Read(ref _consumerSegment);
-            int visited = 0;
-            bool visitedCurrent = false;
-            while (cursor != null && visited < SegmentPoolSize)
+            for (int visited = 0; cursor != null && visited < SegmentPoolSize; ++visited)
             {
-                RingSegment nextInChain = Volatile.Read(ref cursor.NextSegment);
-                bool alreadyCut = nextInChain != null || Volatile.Read(ref cursor.HasCut) != 0;
+                RingSegment following = Volatile.Read(ref cursor.NextSegment);
                 int read = Volatile.Read(ref cursor.ReadCursor);
-                int write = Volatile.Read(ref cursor.WriteCursor);
-                int available;
-                if (alreadyCut)
-                {
-                    int toCut = unchecked(cursor.CutCursor - read);
-                    int toWrite = unchecked(write - read);
-                    available = toCut < toWrite ? toCut : toWrite;
-                }
-                else
-                {
-                    available = unchecked(write - read);
-                }
-
-                if (available < 0)
-                {
-                    available = 0;
-                }
-
-                if (available <= remainingKeep)
-                {
-                    remainingKeep -= available;
-                    if (ReferenceEquals(cursor, current) && !alreadyCut)
-                    {
-                        cursor.CutCursor = unchecked(read + available);
-                        Volatile.Write(ref cursor.HasCut, 1);
-                    }
-                }
-                else
-                {
-                    cursor.CutCursor = unchecked(read + remainingKeep);
-                    Volatile.Write(ref cursor.HasCut, 1);
-                    totalDiscarded += available - remainingKeep;
-                    remainingKeep = 0;
-                }
-
-                if (ReferenceEquals(cursor, current))
-                {
-                    visitedCurrent = true;
-                    break;
-                }
-
-                cursor = nextInChain;
-                ++visited;
-            }
-
-            if (!visitedCurrent)
-            {
-                int read = Volatile.Read(ref current.ReadCursor);
-                int write = current.WriteCursor;
-                int available = unchecked(write - read);
-                if (available < 0)
-                {
-                    available = 0;
-                }
-
+                int available = cursor.AvailableFrames(read, following);
                 int keep = available < remainingKeep ? available : remainingKeep;
-                current.CutCursor = unchecked(read + keep);
-                Volatile.Write(ref current.HasCut, 1);
+                if (following == null || keep < available)
+                {
+                    Volatile.Write(ref cursor.CutCursor, unchecked(read + keep));
+                }
+
+                remainingKeep -= keep;
                 totalDiscarded += available - keep;
+                cursor = following;
             }
 
             _totalPushedFrames = totalDiscarded <= _totalPushedFrames ? _totalPushedFrames - totalDiscarded : 0L;
@@ -322,10 +259,7 @@ namespace WallstopStudios.DxAudio
             return true;
         }
 
-        /// <summary>
-        /// Silences playback immediately by sealing every queued segment in the chain at its current read cursor and
-        /// switching to a clean segment when one is available.
-        /// </summary>
+        /// <summary>Clears the queue immediately, even if there is no callback between stops.</summary>
         public void Stop()
         {
             if (!IsOpen)
@@ -333,40 +267,20 @@ namespace WallstopStudios.DxAudio
                 return;
             }
 
-            RingSegment current = _producerSegment;
-            RingSegment cursor = Volatile.Read(ref _consumerSegment);
-            int visited = 0;
-            bool visitedCurrent = false;
-            while (cursor != null && visited < SegmentPoolSize)
+            // Detach the chain before checking the reader. Only its claimed segment can still be in use.
+            Interlocked.Exchange(ref _consumerSegment, null);
+            Volatile.Write(ref _stopVersion, unchecked(_stopVersion + 1));
+            RingSegment reading = Volatile.Read(ref _readingSegment);
+            foreach (RingSegment segment in _segments)
             {
-                RingSegment nextInChain = Volatile.Read(ref cursor.NextSegment);
-                cursor.CutCursor = Volatile.Read(ref cursor.ReadCursor);
-                Volatile.Write(ref cursor.HasCut, 1);
-                if (ReferenceEquals(cursor, current))
-                {
-                    visitedCurrent = true;
-                    break;
-                }
-
-                cursor = nextInChain;
-                ++visited;
+                Volatile.Write(ref segment.Retired, 1);
             }
 
-            if (current != null && !visitedCurrent)
-            {
-                current.CutCursor = Volatile.Read(ref current.ReadCursor);
-                Volatile.Write(ref current.HasCut, 1);
-            }
-
-            RingSegment next = FindRetiredSegment();
-            if (current != null && next != null)
-            {
-                next.ResetForReuse();
-                Volatile.Write(ref current.NextSegment, next);
-                _producerSegment = next;
-            }
-
+            RingSegment fresh = ReferenceEquals(reading, _segments[0]) ? _segments[1] : _segments[0];
+            fresh.ResetForReuse();
+            _producerSegment = fresh;
             _totalPushedFrames = 0L;
+            Volatile.Write(ref _consumerSegment, fresh);
         }
 
         /// <summary>Closes the sink and releases its segment references without mutating in-flight segment layouts.</summary>
@@ -385,7 +299,8 @@ namespace WallstopStudios.DxAudio
 
         /// <summary>
         /// Reads <paramref name="frameCount"/> interleaved frames into <paramref name="destination"/> on the audio
-        /// thread without allocating, locking, or logging. Zero-fills any shortfall and records an underrun.
+        /// thread without allocating, locking, or logging. Zero-fills any shortfall. Stopping during a
+        /// read can leave part of that block silent without recording an underrun.
         /// </summary>
         /// <returns>The number of frames supplied from queued audio (less than <paramref name="frameCount"/> on underrun).</returns>
         public int ReadBlock(float[] destination, int frameCount, int destinationChannels)
@@ -401,9 +316,11 @@ namespace WallstopStudios.DxAudio
                 return 0;
             }
 
+            int version = Volatile.Read(ref _stopVersion);
             RingSegment segment = Volatile.Read(ref _consumerSegment);
-            if (segment == null)
+            if (segment == null || !TryClaim(segment, version))
             {
+                Volatile.Write(ref _readingSegment, null);
                 Array.Clear(destination, 0, frameCount * destinationChannels);
                 return 0;
             }
@@ -423,27 +340,8 @@ namespace WallstopStudios.DxAudio
             while (writtenFrames < frameCount)
             {
                 RingSegment next = Volatile.Read(ref segment.NextSegment);
-                bool hasCut = next != null || Volatile.Read(ref segment.HasCut) != 0;
-                int write = Volatile.Read(ref segment.WriteCursor);
                 int read = segment.ReadCursor;
-
-                int available;
-                if (hasCut)
-                {
-                    int toCut = unchecked(segment.CutCursor - read);
-                    int toWrite = unchecked(write - read);
-                    available = toCut < toWrite ? toCut : toWrite;
-                }
-                else
-                {
-                    available = unchecked(write - read);
-                }
-
-                if (available < 0)
-                {
-                    available = 0;
-                }
-
+                int available = segment.AvailableFrames(read, next);
                 if (0 < available)
                 {
                     int needed = frameCount - writtenFrames;
@@ -466,7 +364,7 @@ namespace WallstopStudios.DxAudio
                     writtenFrames += take;
                 }
 
-                if (next != null && unchecked(segment.CutCursor - read) <= 0)
+                if (next != null && unchecked(Volatile.Read(ref segment.CutCursor) - read) <= 0)
                 {
                     RingSegment previous = segment;
                     RingSegment observed = Interlocked.CompareExchange(ref _consumerSegment, next, previous);
@@ -477,6 +375,11 @@ namespace WallstopStudios.DxAudio
 
                     Volatile.Write(ref previous.Retired, 1);
                     segment = next;
+                    if (writtenFrames == frameCount || !TryClaim(segment, version))
+                    {
+                        break;
+                    }
+
                     continue;
                 }
 
@@ -486,10 +389,14 @@ namespace WallstopStudios.DxAudio
                 }
             }
 
+            Volatile.Write(ref _readingSegment, null);
             if (writtenFrames < frameCount)
             {
                 Array.Clear(destination, writtenFrames * destinationChannels, (frameCount - writtenFrames) * destinationChannels);
-                Interlocked.Increment(ref _underrunCount);
+                if (version == Volatile.Read(ref _stopVersion) && IsOpen)
+                {
+                    Interlocked.Increment(ref _underrunCount);
+                }
             }
 
             return writtenFrames;
@@ -658,11 +565,19 @@ namespace WallstopStudios.DxAudio
             _currentPan = pan;
         }
 
+        private bool TryClaim(RingSegment segment, int version)
+        {
+            // Publish before rechecking the cursor. If Stop won, do not touch the detached samples
+            // or follow a recycled link into the next playback, even if the same segment is first.
+            Interlocked.Exchange(ref _readingSegment, segment);
+            return ReferenceEquals(segment, Volatile.Read(ref _consumerSegment)) && version == Volatile.Read(ref _stopVersion);
+        }
+
         private RingSegment FindRetiredSegment()
         {
             foreach (RingSegment candidate in _segments)
             {
-                if (!ReferenceEquals(candidate, _producerSegment) && Volatile.Read(ref candidate.Retired) != 0)
+                if (Volatile.Read(ref candidate.Retired) != 0 && !ReferenceEquals(candidate, Volatile.Read(ref _readingSegment)))
                 {
                     return candidate;
                 }
@@ -679,26 +594,7 @@ namespace WallstopStudios.DxAudio
             while (segment != null && visited < SegmentPoolSize)
             {
                 RingSegment next = Volatile.Read(ref segment.NextSegment);
-                bool hasCut = next != null || Volatile.Read(ref segment.HasCut) != 0;
-                int read = Volatile.Read(ref segment.ReadCursor);
-                int write = Volatile.Read(ref segment.WriteCursor);
-                int frames;
-                if (hasCut)
-                {
-                    int toCut = unchecked(segment.CutCursor - read);
-                    int toWrite = unchecked(write - read);
-                    frames = toCut < toWrite ? toCut : toWrite;
-                }
-                else
-                {
-                    frames = unchecked(write - read);
-                }
-
-                if (0 < frames)
-                {
-                    total += frames;
-                }
-
+                total += segment.AvailableFrames(Volatile.Read(ref segment.ReadCursor), next);
                 segment = next;
                 ++visited;
             }
@@ -717,7 +613,6 @@ namespace WallstopStudios.DxAudio
             public int ReadCursor;
             public int WriteCursor;
             public int CutCursor;
-            public int HasCut;
             public RingSegment NextSegment;
             public int Retired;
 
@@ -731,12 +626,20 @@ namespace WallstopStudios.DxAudio
                 Samples = new float[capacityFrames * channels];
             }
 
+            public int AvailableFrames(int read, RingSegment next)
+            {
+                // A link publishes the cut. It can only shorten a segment, down to a cursor
+                // the reader has already passed if a flush raced a copy.
+                int end = next == null ? Volatile.Read(ref WriteCursor) : Volatile.Read(ref CutCursor);
+                int count = unchecked(end - read);
+                return count < 0 ? 0 : count;
+            }
+
             public void ResetForReuse()
             {
                 ReadCursor = 0;
                 WriteCursor = 0;
                 CutCursor = 0;
-                HasCut = 0;
                 NextSegment = null;
                 Retired = 0;
             }

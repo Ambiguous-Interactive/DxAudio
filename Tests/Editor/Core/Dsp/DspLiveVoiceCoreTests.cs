@@ -1863,7 +1863,7 @@ namespace WallstopStudios.DxAudio.Tests
             Assert.That(0L < keptLarge, Is.True);
             Assert.That(stereoSink.BufferedSeconds, Is.GreaterThan(0d));
 
-            // Exhaust all 4 segments with back-to-back flushes, then verify Stop() still silences via HasCut.
+            // Exhaust all four segments, then restart before the audio thread reads again.
             Assert.That(stereoSink.TryOpen(48_000, 2), Is.True);
             for (int flush = 0; flush < 3; ++flush)
             {
@@ -1874,13 +1874,18 @@ namespace WallstopStudios.DxAudio.Tests
             Assert.That(stereoSink.TryPush(stereoIn, 64, out _), Is.True);
             Assert.That(stereoSink.TryFlushAfter(0.001d, out _), Is.False);
             stereoSink.Stop();
-            float[] drained = new float[256 * 2];
-            _ = stereoSink.ReadBlock(drained, 256, 2);
-            // After draining the 3 prior kept segments, Stop() cleared every segment in the chain so buffered is 0 immediately.
-            Assert.That(stereoSink.BufferedSeconds, Is.EqualTo(0d));
-            // Once segments have retired, TryPush automatically recovers onto a clean segment and plays ONLY new audio.
-            Assert.That(stereoSink.TryPush(stereoIn, 64, out double recoveredBuffered), Is.True);
-            Assert.That(recoveredBuffered, Is.GreaterThan(0d));
+            Assert.That(stereoSink.BufferedSeconds, Is.Zero);
+            Assert.That(stereoSink.TryPush(stereoOut, 64, out double recoveredBuffered), Is.True);
+            Assert.That(recoveredBuffered, Is.EqualTo(64d / 48_000d));
+            const int sampleCount = 256 * 2;
+            float[] drained = new float[sampleCount];
+            Assert.That(stereoSink.ReadBlock(drained, 256, 2), Is.EqualTo(64));
+            for (int sample = 0; sample < sampleCount; ++sample)
+            {
+                Assert.That(drained[sample], Is.EqualTo(sample < stereoOut.Length ? 0.75f : 0f));
+            }
+
+            Assert.That(stereoSink.BufferedSeconds, Is.Zero);
 
             // Back-to-back flushes enforce keepSeconds from the playback cursor across predecessor segments.
             Assert.That(stereoSink.TryOpen(48_000, 1), Is.True);
