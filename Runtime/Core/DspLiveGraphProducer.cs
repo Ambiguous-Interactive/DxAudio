@@ -137,7 +137,7 @@ namespace WallstopStudios.DxAudio
         /// <returns>The number of updates accepted by at least one stage, including changes interrupted by a clear.</returns>
         public int DrainParameters(DspLiveParameterChannel channel)
         {
-            if (channel == null || !IsPrepared || IsBusy || !_renderer.TryFinishReset())
+            if (channel == null || !IsPrepared || IsBusy || !_renderer.CanResumePlayback())
             {
                 return 0;
             }

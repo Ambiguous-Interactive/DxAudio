@@ -98,10 +98,12 @@ namespace WallstopStudios.DxAudio
         private int _resolvedTargetCount;
         private int _lastTarget;
 
-        private static bool DeclaresLevel(DspSource source, DspEffect stage, string key)
+        private static LiveParameterKind DeclaredKind(DspSource source, DspEffect stage, string key)
         {
             bool known = source != null ? source.TryGetParameterDescriptor(key, out DspParameterDescriptor descriptor) : stage.TryGetParameterDescriptor(key, out descriptor);
-            return known && !descriptor.IsWriteOnly;
+            return !known ? default
+                : descriptor.IsWriteOnly ? LiveParameterKind.Hit
+                : LiveParameterKind.Level;
         }
 
         private static bool MustWaitForLevel(LiveParameterKind access, int slot, int requiredStage)
@@ -283,26 +285,28 @@ namespace WallstopStudios.DxAudio
                 && graph.InputNode == inputNode
                 && graph.OutputNode == outputNode;
 
-            // Callbacks can try to prepare this renderer with a different graph.
-            _graph = graph;
-            try
+            if (!graphMatches && !graph.TryPrepare(sampleRate, blockFrames, channels, inputNode, outputNode, out error))
             {
-                if (!graphMatches && !graph.TryPrepare(sampleRate, blockFrames, channels, inputNode, outputNode, out error))
-                {
-                    return false;
-                }
+                return false;
+            }
 
-                DeriveAndCacheSourceSeeds(graph, seed);
-                graph.Reset(_derivedSourceSeeds);
-                _prepared = true;
-            }
-            finally
+            if (!graph.TryRestoreModulation())
             {
-                if (!_prepared)
-                {
-                    _graph = null;
-                }
+                error = "A modulation target refused its original value.";
+                return false;
             }
+
+            DeriveAndCacheSourceSeeds(graph, seed);
+            graph.Reset(_derivedSourceSeeds);
+            if (NeedsReset)
+            {
+                // Only a successful replacement retires the previous graph's unfinished reset.
+                NeedsReset = false;
+                Invalidate();
+            }
+
+            _graph = graph;
+            _prepared = true;
 
             int requiredSamples = (int)blockSamples;
             if (_blockBuffer.Length != requiredSamples)
@@ -320,7 +324,6 @@ namespace WallstopStudios.DxAudio
             Channels = channels;
             Seed = seed;
             TotalFrames = totalFrames;
-            NeedsReset = false;
             if (TrackLiveParameters)
             {
                 _liveOwner ??= new object();
@@ -379,7 +382,7 @@ namespace WallstopStudios.DxAudio
                 return false;
             }
 
-            if (!TryFinishReset())
+            if (!CanResumePlayback())
             {
                 return false;
             }
@@ -464,7 +467,7 @@ namespace WallstopStudios.DxAudio
         /// </summary>
         public void Reset()
         {
-            if (!IsPrepared || IsBusy)
+            if (!_prepared || IsBusy)
             {
                 return;
             }
@@ -496,7 +499,10 @@ namespace WallstopStudios.DxAudio
                 RenderedFrames = 0L;
                 _eventIndex = 0;
                 AppliedEventCount = 0;
-                _graph.Reset(_derivedSourceSeeds);
+                if (IsPrepared)
+                {
+                    _graph.Reset(_derivedSourceSeeds);
+                }
             }
 
             NeedsReset = !restored;
@@ -527,7 +533,7 @@ namespace WallstopStudios.DxAudio
                 return 0;
             }
 
-            if (!TryFinishReset())
+            if (!CanResumePlayback())
             {
                 return 0;
             }
@@ -595,7 +601,7 @@ namespace WallstopStudios.DxAudio
                 return 0;
             }
 
-            if (!TryFinishReset())
+            if (!CanResumePlayback())
             {
                 return 0;
             }
@@ -638,6 +644,12 @@ namespace WallstopStudios.DxAudio
             return !IsBusy && graph?.IsBusy != true && (!NeedsReset || !ReferenceEquals(graph, _graph) || TryFinishReset());
         }
 
+        internal bool CanResumePlayback()
+        {
+            // A setter restoring a level can invalidate a previously prepared graph.
+            return !NeedsReset || (TryFinishReset() && IsPrepared);
+        }
+
         internal bool TryFinishReset(bool rewind = false)
         {
             if (!NeedsReset && !rewind)
@@ -666,6 +678,12 @@ namespace WallstopStudios.DxAudio
         internal bool RestoreBaselines()
         {
             using ParameterScope parameters = new(this);
+            // Undo the last modulation before the earlier level. Both may have set the same value.
+            if (_graph != null && !_graph.TryRestoreModulation())
+            {
+                return false;
+            }
+
             bool restored = true;
             for (int index = 0; index < _baselineCount; ++index)
             {
@@ -684,13 +702,11 @@ namespace WallstopStudios.DxAudio
                 }
 
                 string key = baseline.ParameterKey;
-                if (!baseline.TryRead(out float current))
+                bool readable = baseline.TryRead(out float current);
+                LiveParameterKind kind = DeclaredKind(baseline.Source, baseline.Effect, key);
+                if (!readable || kind == LiveParameterKind.Hit)
                 {
-                    if (DeclaresLevel(baseline.Source, baseline.Effect, key))
-                    {
-                        restored = false;
-                    }
-
+                    restored = restored && kind != LiveParameterKind.Level;
                     continue;
                 }
 
@@ -1255,7 +1271,7 @@ namespace WallstopStudios.DxAudio
             }
 
             // Bypass can hide both the getter and support for a declared level.
-            if (DeclaresLevel(null, stage, key))
+            if (DeclaredKind(null, stage, key) == LiveParameterKind.Level)
             {
                 return LiveParameterKind.Hidden;
             }
@@ -1283,7 +1299,7 @@ namespace WallstopStudios.DxAudio
                     return (LiveParameterKind.Level, 0);
                 }
 
-                return (DeclaresLevel(source, null, key) ? LiveParameterKind.Hidden : LiveParameterKind.Hit, 0);
+                return (DeclaredKind(source, null, key) == LiveParameterKind.Level ? LiveParameterKind.Hidden : LiveParameterKind.Hit, 0);
             }
 
             bool readable = false;
@@ -1388,7 +1404,7 @@ namespace WallstopStudios.DxAudio
             }
             else
             {
-                supported = DeclaresLevel(source, effect, key) || DspParameterTable.SupportProbe.Check(source, effect, key, out first);
+                supported = DeclaredKind(source, effect, key) == LiveParameterKind.Level || DspParameterTable.SupportProbe.Check(source, effect, key, out first);
             }
 
             sample = first;
@@ -1407,7 +1423,7 @@ namespace WallstopStudios.DxAudio
                 sample = value;
             }
 
-            if (!sample.HasValue && (!TrackLiveParameters || (!warm && !DeclaresLevel(source, effect, key))))
+            if (!sample.HasValue && (!TrackLiveParameters || (!warm && DeclaredKind(source, effect, key) != LiveParameterKind.Level)))
             {
                 return true;
             }
@@ -1635,11 +1651,16 @@ namespace WallstopStudios.DxAudio
             TotalFrames = 0L;
             RenderedFrames = 0L;
             AppliedEventCount = 0;
-            _graph = null;
             _bufferedOffset = 0;
             _bufferedCount = 0;
             _graphCursorFrame = 0L;
             ClearEvents();
+            if (NeedsReset)
+            {
+                return;
+            }
+
+            _graph = null;
             if (0 < _baselineCount)
             {
                 Array.Clear(_baselines, 0, _baselineCount);

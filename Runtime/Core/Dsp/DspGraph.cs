@@ -205,7 +205,12 @@ namespace WallstopStudios.DxAudio
             }
 
             using CallScope scope = new(this);
-            Invalidate();
+            if (!TryInvalidate())
+            {
+                node = -1;
+                return false;
+            }
+
             int added = NodeCount;
             _chains[added] = chain;
             _sources[added] = null;
@@ -253,7 +258,12 @@ namespace WallstopStudios.DxAudio
             }
 
             using CallScope scope = new(this);
-            Invalidate();
+            if (!TryInvalidate())
+            {
+                node = -1;
+                return false;
+            }
+
             int added = NodeCount;
             _chains[added] = null;
             _sources[added] = source;
@@ -399,12 +409,11 @@ namespace WallstopStudios.DxAudio
                 }
             }
 
-            if (Reaches(to, from))
+            if (Reaches(to, from) || !TryInvalidate())
             {
                 return false;
             }
 
-            Invalidate();
             int added = EdgeCount;
             _edgeFrom[added] = from;
             _edgeTo[added] = to;
@@ -480,12 +489,11 @@ namespace WallstopStudios.DxAudio
                 }
             }
 
-            if (Reaches(to, from))
+            if (Reaches(to, from) || !TryInvalidate())
             {
                 return false;
             }
 
-            Invalidate();
             int added = EdgeCount;
             _edgeFrom[added] = from;
             _edgeTo[added] = to;
@@ -651,7 +659,12 @@ namespace WallstopStudios.DxAudio
             }
 
             using CallScope scope = new(this);
-            Invalidate();
+            if (!TryInvalidate())
+            {
+                error = "A modulation target refused its original value.";
+                return false;
+            }
+
             if (sampleRate <= 0 || maxBlockSize <= 0 || channels <= 0)
             {
                 error = "Layout dimensions must be positive.";
@@ -905,7 +918,10 @@ namespace WallstopStudios.DxAudio
         /// <summary>Clears every node buffer and delay line and resets every stage, so a reused graph starts silent.</summary>
         public void Reset()
         {
-            Reset(null);
+            if (!IsBusy && TryRestoreModulation())
+            {
+                Reset(null);
+            }
         }
 
         internal void Reset(ulong[] sourceSeeds)
@@ -1151,10 +1167,46 @@ namespace WallstopStudios.DxAudio
             return true;
         }
 
+        internal bool TryRestoreModulation()
+        {
+            if (!_hasAnyControlEdge)
+            {
+                return true;
+            }
+
+            using CallScope scope = new(this);
+            bool restored = true;
+            for (int edge = 0; edge < EdgeCount; ++edge)
+            {
+                if (!_edgeBaselineDirty[edge])
+                {
+                    continue;
+                }
+
+                int node = _edgeTo[edge];
+                using DspChain.ParameterScope parameters = new(_chains[node]);
+                if (TryFindSlot(node, edge, out int slot))
+                {
+                    bool readable = TryReadControl(node, edge, out float value);
+                    if (TryResolveTargetParameter(node, slot, _edgeTargetKey[edge], out DspParameterDescriptor descriptor) && !descriptor.IsWriteOnly)
+                    {
+                        // Leave a knob edited after playback alone. Keep a refused reset for the next attempt.
+                        if (!readable || (value.Equals(_edgeLastAppliedValue[edge]) && !TrySetControl(node, edge, _edgeBaselineValue[edge])))
+                        {
+                            restored = false;
+                            continue;
+                        }
+                    }
+                }
+
+                _edgeBaselineDirty[edge] = false;
+            }
+
+            return restored;
+        }
+
         private void ResetCore()
         {
-            RestoreDirtyModulationBaselines();
-
             for (int node = 0; node < _buffers.Length; ++node)
             {
                 Array.Clear(_buffers[node], 0, _buffers[node].Length);
@@ -1686,7 +1738,11 @@ namespace WallstopStudios.DxAudio
             else
             {
                 // A custom effect can change a level into a trigger while the graph is playing.
-                if (!TryReadControl(node, edge, out float knob))
+                if (
+                    !TryReadControl(node, edge, out float knob)
+                    || !TryResolveTargetParameter(node, slot, _edgeTargetKey[edge], out DspParameterDescriptor descriptor)
+                    || descriptor.IsWriteOnly
+                )
                 {
                     return;
                 }
@@ -1701,34 +1757,6 @@ namespace WallstopStudios.DxAudio
             {
                 _edgeLastAppliedValue[edge] = TryReadControl(node, edge, out float appliedValue) ? appliedValue : value;
                 _edgeBaselineDirty[edge] = true;
-            }
-        }
-
-        private void RestoreDirtyModulationBaselines()
-        {
-            for (int edge = 0; edge < EdgeCount; ++edge)
-            {
-                if (!_edgeBaselineDirty[edge])
-                {
-                    continue;
-                }
-
-                int node = _edgeTo[edge];
-                using DspChain.ParameterScope parameters = new(_chains[node]);
-                if (TryFindSlot(node, edge, out _) && TryReadControl(node, edge, out float currentValue))
-                {
-                    if (!currentValue.Equals(_edgeLastAppliedValue[edge]))
-                    {
-                        // Caller edited the knob after Process(); preserve their latest value as the new baseline.
-                        _edgeBaselineValue[edge] = currentValue;
-                    }
-                    else
-                    {
-                        _ = TrySetControl(node, edge, _edgeBaselineValue[edge]);
-                    }
-                }
-
-                _edgeBaselineDirty[edge] = false;
             }
         }
 
@@ -1816,9 +1844,13 @@ namespace WallstopStudios.DxAudio
         }
 
         /// <summary>Drops every prepared buffer, so the next block passes through until the graph is prepared again.</summary>
-        private void Invalidate()
+        private bool TryInvalidate()
         {
-            RestoreDirtyModulationBaselines();
+            if (!TryRestoreModulation())
+            {
+                return false;
+            }
+
             _edgeEffects = Array.Empty<DspEffect>();
             Array.Clear(_edgeBaselineDirty, 0, _edgeBaselineDirty.Length);
             Array.Clear(_edgeBaselineValue, 0, _edgeBaselineValue.Length);
@@ -1831,6 +1863,7 @@ namespace WallstopStudios.DxAudio
             _controlSubBlockOffset = 0;
             _buffers = Array.Empty<float[]>();
             _edgeLines = Array.Empty<float[]>();
+            return true;
         }
 
         // Socket reads may nest. An inner query must not allow edits while an outer call still uses the buffers.
