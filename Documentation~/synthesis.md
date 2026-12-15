@@ -285,6 +285,13 @@ slot waits for a later pass. For precise timing or multiple strikes on the same 
 already committed to a setter can finish. To replace the batch, write the new values after
 `ClearPending` returns. During a drain or a clear, `TryReadNext` returns false.
 
+## Change the output device during live playback
+
+On a device change, a playing voice restarts at frame zero with the same seed.
+A stopped voice stays stopped. The first sample uses the requested volume and pan.
+This includes a mute you set just before the change. An explicit `TryPrepare` starts at full
+volume and center pan. Set the output again before calling `StartLive`.
+
 ## Size the live audio buffer
 
 On native players, `DspLiveVoice` renders ahead in whole chunks. The default 100 ms lead and

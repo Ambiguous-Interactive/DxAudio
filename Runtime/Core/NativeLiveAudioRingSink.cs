@@ -127,7 +127,7 @@ namespace WallstopStudios.DxAudio
         /// <summary>Opens the ring sink for <paramref name="sampleRate"/> and <paramref name="channels"/>, pre-allocating its segment pool.</summary>
         public bool TryOpen(int sampleRate, int channels, double capacitySeconds = DefaultCapacitySeconds)
         {
-            return Open(sampleRate, channels, Math.Ceiling(sampleRate * capacitySeconds));
+            return Open(sampleRate, channels, Math.Ceiling(sampleRate * capacitySeconds), preserveOutput: false);
         }
 
         /// <summary>Pushes one interleaved PCM block of <paramref name="frameCount"/> frames into the active ring segment.</summary>
@@ -417,14 +417,20 @@ namespace WallstopStudios.DxAudio
             return writtenFrames;
         }
 
-        internal bool TryOpenVoice(int sampleRate, int channels, double targetLead, int chunkFrames)
+        internal bool TryOpenVoice(int sampleRate, int channels, double targetLead, int chunkFrames, bool preserveOutput = false)
         {
             // The pump can push a whole chunk as soon as the lead falls short by even one frame.
             double frames = Math.Ceiling(targetLead * sampleRate) - 1d + chunkFrames;
-            return Open(sampleRate, channels, frames);
+            return Open(sampleRate, channels, frames, preserveOutput);
         }
 
-        private bool Open(int sampleRate, int channels, double requestedFrames)
+        internal void ResetOutput()
+        {
+            Volatile.Write(ref _targetVolume, 1f);
+            Volatile.Write(ref _targetPan, 0f);
+        }
+
+        private bool Open(int sampleRate, int channels, double requestedFrames, bool preserveOutput)
         {
             Close();
             if (sampleRate <= 0 || channels < 1 || 2 < channels || !AudioMath.IsFinite(requestedFrames) || requestedFrames < 1d || MaximumCapacityFrames < requestedFrames)
@@ -450,8 +456,12 @@ namespace WallstopStudios.DxAudio
             SampleRate = sampleRate;
             Channels = channels;
             CapacityFrames = capacityFrames;
-            Volatile.Write(ref _targetVolume, 1f);
-            Volatile.Write(ref _targetPan, 0f);
+            // The consumer reads these targets on the first frame of a new generation.
+            if (!preserveOutput)
+            {
+                ResetOutput();
+            }
+
             _totalPushedFrames = 0L;
             Volatile.Write(ref _isOpen, 1);
             return true;
