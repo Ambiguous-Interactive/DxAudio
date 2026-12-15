@@ -25,6 +25,9 @@ namespace WallstopStudios.DxAudio
         /// <summary>Upper bound on the parameter flush keep window to preserve the two-frame control latency contract.</summary>
         public const double MaximumFlushKeepSeconds = 2.0d / 60.0d;
 
+        private const int Playing = 1;
+        private const int WaitingForDevice = 2;
+
         /// <summary>Whether the voice has a prepared graph, producer, pump, and ring sink.</summary>
         public bool IsPrepared
         {
@@ -73,9 +76,6 @@ namespace WallstopStudios.DxAudio
 
         /// <summary>Graph asset prepared when the voice starts automatically or reloads on audio configuration changes.</summary>
         public DspGraphAsset GraphAsset => _graph;
-
-        private const int Playing = 1;
-        private const int WaitingForDevice = 2;
 
         private bool IsBusy => _busy || _producer.IsBusy;
 
