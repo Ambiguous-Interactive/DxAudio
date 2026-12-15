@@ -293,7 +293,7 @@ namespace WallstopStudios.DxAudio
         /// <summary>Primes the render-ahead ring buffer to target lead and begins live playback.</summary>
         public bool StartLive()
         {
-            if (IsBusy || (_reloadPending && !TryPrepareDevice()) || !IsPrepared || !TryFinishRewind())
+            if (IsBusy || !TryFinishRewind() || (_reloadPending && !TryPrepareDevice()) || !IsPrepared)
             {
                 return false;
             }
@@ -329,7 +329,7 @@ namespace WallstopStudios.DxAudio
         /// </summary>
         public int Pump()
         {
-            if (!IsPrepared || IsBusy || _reloadPending || !TryFinishRewind())
+            if (!IsPrepared || IsBusy || !TryFinishRewind() || _reloadPending)
             {
                 return 0;
             }
@@ -383,7 +383,7 @@ namespace WallstopStudios.DxAudio
             bool wasPlaying = IsPlaying;
             _layout.Invalidate();
             _reloadPending = _reloadPending || _rewindPending || _producer.Renderer.NeedsReset;
-            if (TryPrepareDevice() && wasPlaying)
+            if (!IsBusy && TryFinishRewind() && TryPrepareDevice() && wasPlaying)
             {
                 _ = StartLive();
             }

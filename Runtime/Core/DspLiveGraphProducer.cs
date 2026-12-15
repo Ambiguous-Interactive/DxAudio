@@ -69,9 +69,10 @@ namespace WallstopStudios.DxAudio
         /// <summary>Prepares the live producer for <paramref name="graph"/> and names any refusal reason in <paramref name="error"/>.</summary>
         public bool TryPrepare(DspGraph graph, int sampleRate, int blockFrames, int channels, ulong seed, long totalFrames, out string error)
         {
-            error = _draining ? DspGraph.BusyMessage : _renderer.PrepareError(graph);
-            if (error != null)
+            string refusal = _draining ? DspGraph.BusyMessage : _renderer.PrepareError(graph);
+            if (refusal != null)
             {
+                error = refusal;
                 return false;
             }
 
@@ -89,9 +90,10 @@ namespace WallstopStudios.DxAudio
         /// <summary>Prepares the live producer with explicit <paramref name="inputNode"/> and <paramref name="outputNode"/>.</summary>
         public bool TryPrepare(DspGraph graph, int inputNode, int outputNode, int sampleRate, int blockFrames, int channels, ulong seed, long totalFrames, out string error)
         {
-            error = _draining ? DspGraph.BusyMessage : _renderer.PrepareError(graph);
-            if (error != null)
+            string refusal = _draining ? DspGraph.BusyMessage : _renderer.PrepareError(graph);
+            if (refusal != null)
             {
+                error = refusal;
                 return false;
             }
 

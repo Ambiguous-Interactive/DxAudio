@@ -188,9 +188,10 @@ namespace WallstopStudios.DxAudio
         /// <summary>Prepares the renderer for <paramref name="graph"/> and names any refusal reason in <paramref name="error"/>.</summary>
         public bool TryPrepare(DspGraph graph, int sampleRate, int blockFrames, int channels, ulong seed, long totalFrames, out string error)
         {
-            error = PrepareError(graph);
-            if (error != null)
+            string refusal = PrepareError(graph);
+            if (refusal != null)
             {
+                error = refusal;
                 return false;
             }
 
@@ -227,9 +228,10 @@ namespace WallstopStudios.DxAudio
         /// <remarks>Pass a negative <paramref name="inputNode"/> for a source-rooted graph without an external input.</remarks>
         public bool TryPrepare(DspGraph graph, int inputNode, int outputNode, int sampleRate, int blockFrames, int channels, ulong seed, long totalFrames, out string error)
         {
-            error = PrepareError(graph);
-            if (error != null)
+            string refusal = PrepareError(graph);
+            if (refusal != null)
             {
+                error = refusal;
                 return false;
             }
 
