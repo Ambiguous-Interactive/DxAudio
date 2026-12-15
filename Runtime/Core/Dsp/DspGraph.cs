@@ -2,6 +2,7 @@ namespace WallstopStudios.DxAudio
 {
     using System;
     using System.Globalization;
+    using System.Threading;
 
     /// <summary>A signal graph: an external input and/or internal <see cref="DspSource"/> roots fan out into parallel branches that sum into one output.</summary>
     /// <remarks>
@@ -78,7 +79,7 @@ namespace WallstopStudios.DxAudio
 
         /// <summary>Monotonic revision incremented whenever topology or prepared layout changes.</summary>
         internal int StructureVersion { get; private set; }
-        internal bool IsBusy => 0 < _activeCalls;
+        internal bool IsBusy => 0 < _activeCalls || 0 < Volatile.Read(ref _controlCalls) || ControlScope.SharesModule(this);
 
         private readonly DspChain[] _chains = new DspChain[MaximumNodes];
         private readonly DspSource[] _sources = new DspSource[MaximumNodes];
@@ -90,6 +91,7 @@ namespace WallstopStudios.DxAudio
         private readonly string[] _edgeTargetKey = new string[MaximumEdges];
         private readonly int[] _edgeTargetEffectIndex = new int[MaximumEdges];
         private DspEffect[] _edgeEffects = Array.Empty<DspEffect>();
+        private int[] _sharedKnobs = Array.Empty<int>();
         private readonly float[] _edgeAttenuator = new float[MaximumEdges];
         private readonly float[] _edgeOffset = new float[MaximumEdges];
         private readonly bool[] _edgeTargetWriteOnly = new bool[MaximumEdges];
@@ -106,6 +108,7 @@ namespace WallstopStudios.DxAudio
         private readonly bool[] _nodeHasControlInputs = new bool[MaximumNodes];
         private readonly bool[] _nodeHasWriteOnlyControlInputs = new bool[MaximumNodes];
         private int _activeCalls;
+        private int _controlCalls;
         private bool _hasAnyControlEdge;
         private int _controlSubBlockOffset;
         private int _channels;
@@ -208,6 +211,7 @@ namespace WallstopStudios.DxAudio
             }
 
             using CallScope scope = new(this);
+            using ControlScope controls = ControlScope.Enter(this);
             if (!TryInvalidate())
             {
                 node = -1;
@@ -261,6 +265,7 @@ namespace WallstopStudios.DxAudio
             }
 
             using CallScope scope = new(this);
+            using ControlScope controls = ControlScope.Enter(this);
             if (!TryInvalidate())
             {
                 node = -1;
@@ -280,7 +285,7 @@ namespace WallstopStudios.DxAudio
         /// <summary>Updates the path and instance index metadata on an existing node.</summary>
         public bool TrySetNodePath(int node, string path, ulong instanceIndex = 0UL)
         {
-            if (IsBusy || node < 0 || NodeCount <= node || ConflictsWithExistingPath(path, node))
+            if (0 < _activeCalls || node < 0 || NodeCount <= node || ConflictsWithExistingPath(path, node))
             {
                 return false;
             }
@@ -399,6 +404,7 @@ namespace WallstopStudios.DxAudio
             }
 
             using CallScope scope = new(this);
+            using ControlScope controls = ControlScope.Enter(this);
             if (_sources[from] != null && _sources[from].OutputKind != DspPortKind.Audio)
             {
                 return false;
@@ -463,6 +469,7 @@ namespace WallstopStudios.DxAudio
             }
 
             using CallScope scope = new(this);
+            using ControlScope controls = ControlScope.Enter(this);
             if (_sources[from] == null || _sources[from].OutputKind != DspPortKind.Control)
             {
                 return false;
@@ -552,6 +559,7 @@ namespace WallstopStudios.DxAudio
             }
 
             using CallScope scope = new(this);
+            using ControlScope controls = ControlScope.Enter(this);
             if (!TryResolveTargetParameter(node, targetEffectIndex, parameterKey, out DspParameterDescriptor descriptor))
             {
                 socket = new();
@@ -609,7 +617,7 @@ namespace WallstopStudios.DxAudio
 
                 if (matchesTarget)
                 {
-                    float resolvedKnob = KnobValue(edge, knobValue);
+                    float resolvedKnob = KnobValue(KnobIndex(edge), knobValue);
                     socket = new DspModulationSocket(descriptor, resolvedKnob, _edgeFrom[edge], _edgeAttenuator[edge], _edgeOffset[edge]);
                     return true;
                 }
@@ -813,6 +821,7 @@ namespace WallstopStudios.DxAudio
 
             _buffers = buffers;
             _edgeLines = lines;
+            using ControlScope controls = ControlScope.Enter(this);
             _hasAnyControlEdge = false;
             _controlSubBlockOffset = 0;
             for (int node = 0; node < NodeCount; ++node)
@@ -875,6 +884,7 @@ namespace WallstopStudios.DxAudio
                 return;
             }
 
+            ControlScope.Push(this);
             ++_activeCalls;
             try
             {
@@ -914,6 +924,7 @@ namespace WallstopStudios.DxAudio
             finally
             {
                 --_activeCalls;
+                ControlScope.Pop(this);
             }
 #endif
         }
@@ -944,6 +955,7 @@ namespace WallstopStudios.DxAudio
             }
 
             using CallScope scope = new(this);
+            using ControlScope controls = ControlScope.Enter(this);
             if (sourceSeeds != null)
             {
                 for (int node = 0; node < NodeCount; ++node)
@@ -969,6 +981,7 @@ namespace WallstopStudios.DxAudio
             }
 
             // Keep cleanup inline so a tier change cannot compile Dispose in a warmed block.
+            ControlScope.Push(this);
             ++_activeCalls;
             try
             {
@@ -1025,6 +1038,7 @@ namespace WallstopStudios.DxAudio
             finally
             {
                 --_activeCalls;
+                ControlScope.Pop(this);
             }
         }
 
@@ -1179,6 +1193,32 @@ namespace WallstopStudios.DxAudio
             return true;
         }
 
+        internal (DspChain chain, int node, int slot) FindStage(DspEffect effect, int original, int hint)
+        {
+            // Prefer the original chain when more than one node uses the same stage.
+            DspChain chain = _chains[original];
+            int slot = chain?.FindSlot(effect, hint) ?? -1;
+            if (0 <= slot)
+            {
+                return (chain, original, slot);
+            }
+
+            for (int node = 0; node < NodeCount; ++node)
+            {
+                chain = _chains[node];
+                if (node != original && chain != null)
+                {
+                    slot = chain.FindSlot(effect, -1);
+                    if (0 <= slot)
+                    {
+                        return (chain, node, slot);
+                    }
+                }
+            }
+
+            return (null, -1, -1);
+        }
+
         internal float? UnmodulatedValue(int node, DspEffect stage, string key, float? sample)
         {
             if (sample.HasValue && _hasAnyControlEdge)
@@ -1225,6 +1265,7 @@ namespace WallstopStudios.DxAudio
             }
 
             using CallScope scope = new(this);
+            using ControlScope controls = ControlScope.Enter(this);
             bool restored = true;
             for (int edge = 0; edge < EdgeCount; ++edge)
             {
@@ -1234,19 +1275,28 @@ namespace WallstopStudios.DxAudio
                 }
 
                 int node = _edgeTo[edge];
-                using DspChain.ParameterScope parameters = new(_chains[node]);
-                if (TryFindSlot(node, edge, out int slot))
+                int slot = _edgeTargetEffectIndex[edge];
+                DspChain chain = _chains[node];
+                if (chain != null)
                 {
-                    bool readable = TryReadControl(node, edge, out float value);
-                    bool known = TryResolveTargetParameter(node, slot, _edgeTargetKey[edge], out DspParameterDescriptor descriptor);
-                    if (!known || !descriptor.IsWriteOnly)
+                    (chain, node, slot) = FindStage(_edgeEffects[edge], node, slot);
+                    if (chain == null)
                     {
-                        // Leave a knob edited after playback alone. Keep a refused reset for the next attempt.
-                        if (!known || !readable || (IsModulated(edge, value) && !TryRestoreControl(node, edge)))
-                        {
-                            restored = false;
-                            continue;
-                        }
+                        _edgeBaselineDirty[edge] = false;
+                        continue;
+                    }
+                }
+
+                using DspChain.ParameterScope parameters = new(chain);
+                bool readable = TryReadControl(node, edge, out float value);
+                bool known = TryResolveTargetParameter(node, slot, _edgeTargetKey[edge], out DspParameterDescriptor descriptor);
+                if (!known || !descriptor.IsWriteOnly)
+                {
+                    // Leave a knob edited after playback alone. Keep a refused reset for the next attempt.
+                    if (!known || !readable || (IsModulated(edge, value) && !TryRestoreControl(node, edge)))
+                    {
+                        restored = false;
+                        continue;
                     }
                 }
 
@@ -1491,6 +1541,7 @@ namespace WallstopStudios.DxAudio
 
         private bool ValidateEdgePortKinds(out string error)
         {
+            using ControlScope controls = ControlScope.Enter(this);
             for (int edge = 0; edge < EdgeCount; ++edge)
             {
                 int from = _edgeFrom[edge];
@@ -1545,6 +1596,22 @@ namespace WallstopStudios.DxAudio
                         }
 
                         _edgeEffects[edge] = _chains[to][slot];
+                        for (int earlier = 0; earlier < edge; ++earlier)
+                        {
+                            if (
+                                ReferenceEquals(_edgeEffects[earlier], _edgeEffects[edge]) && string.Equals(_edgeTargetKey[earlier], _edgeTargetKey[edge], StringComparison.Ordinal)
+                            )
+                            {
+                                if (_sharedKnobs.Length == 0)
+                                {
+                                    _sharedKnobs = new int[EdgeCount];
+                                }
+
+                                // A single effect in several slots still has just one knob.
+                                _sharedKnobs[edge] = earlier + 1;
+                                break;
+                            }
+                        }
                     }
 
                     _edgeTargetWriteOnly[edge] = descriptor.IsWriteOnly;
@@ -1792,23 +1859,24 @@ namespace WallstopStudios.DxAudio
                 && !level.IsWriteOnly
             )
             {
-                bool dirty = IsModulated(edge, knob);
+                int index = KnobIndex(edge);
+                bool dirty = IsModulated(index, knob);
                 if (!dirty)
                 {
-                    _edgeBaselineValue[edge] = knob;
+                    _edgeBaselineValue[index] = knob;
                 }
 
                 // A setter or its readback can throw after the write. Keep the knob until we know the result.
-                _edgeLastAppliedValue[edge] = float.NaN;
-                _edgeBaselineDirty[edge] = true;
+                _edgeLastAppliedValue[index] = float.NaN;
+                _edgeBaselineDirty[index] = true;
                 if (TrySetControl(node, edge, value))
                 {
-                    _edgeLastAppliedValue[edge] = TryReadControl(node, edge, out float appliedValue) ? appliedValue : float.NaN;
+                    _edgeLastAppliedValue[index] = TryReadControl(node, edge, out float appliedValue) ? appliedValue : float.NaN;
                 }
                 else
                 {
-                    _edgeLastAppliedValue[edge] = knob;
-                    _edgeBaselineDirty[edge] = dirty;
+                    _edgeLastAppliedValue[index] = knob;
+                    _edgeBaselineDirty[index] = dirty;
                 }
             }
         }
@@ -1817,6 +1885,11 @@ namespace WallstopStudios.DxAudio
         {
             _edgeLastAppliedValue[edge] = float.NaN;
             return TrySetControl(node, edge, _edgeBaselineValue[edge]);
+        }
+
+        private int KnobIndex(int edge)
+        {
+            return _sharedKnobs.Length != 0 && 0 < _sharedKnobs[edge] ? _sharedKnobs[edge] - 1 : edge;
         }
 
         private bool IsModulated(int edge, float value)
@@ -1936,8 +2009,148 @@ namespace WallstopStudios.DxAudio
         private void ReleaseBuffers()
         {
             _edgeEffects = Array.Empty<DspEffect>();
+            _sharedKnobs = Array.Empty<int>();
             _buffers = Array.Empty<float[]>();
             _edgeLines = Array.Empty<float[]>();
+        }
+
+        // Check for shared modules on setup so parameter writes never walk the rack.
+        internal readonly struct ControlScope : IDisposable
+        {
+            [ThreadStatic]
+            private static DspGraph[] _active;
+
+            [ThreadStatic]
+            private static int _activeCount;
+
+            private readonly DspGraph _graph;
+
+            private ControlScope(DspGraph graph)
+            {
+                _graph = graph;
+            }
+
+            internal static ControlScope Enter(DspGraph graph)
+            {
+                Push(graph);
+                return new ControlScope(graph);
+            }
+
+            internal static void Push(DspGraph graph)
+            {
+                if (graph == null)
+                {
+                    return;
+                }
+
+                _ = Interlocked.Increment(ref graph._controlCalls);
+                DspGraph[] stack = _active;
+                int count = _activeCount;
+                if (stack == null)
+                {
+                    stack = new DspGraph[8];
+                    _active = stack;
+                }
+                else
+                {
+                    int capacity = stack.Length;
+                    if (capacity <= count)
+                    {
+                        DspGraph[] grown = new DspGraph[capacity * 2];
+                        Array.Copy(stack, 0, grown, 0, count);
+                        stack = grown;
+                        _active = stack;
+                    }
+                }
+
+                stack[count] = graph;
+                _activeCount = count + 1;
+            }
+
+            internal static void Pop(DspGraph graph)
+            {
+                if (graph == null)
+                {
+                    return;
+                }
+
+                int count = _activeCount;
+                if (0 < count)
+                {
+                    int top = count - 1;
+                    _active[top] = null;
+                    _activeCount = top;
+                }
+
+                _ = Interlocked.Decrement(ref graph._controlCalls);
+            }
+
+            internal static bool SharesModule(DspGraph graph)
+            {
+                int count = _activeCount;
+                if (0 < count)
+                {
+                    for (int node = 0; node < graph.NodeCount; ++node)
+                    {
+                        if (Uses(graph._sources[node]) || Uses(graph._chains[node]))
+                        {
+                            return true;
+                        }
+                    }
+                }
+
+                return false;
+            }
+
+            internal static bool Uses(object module)
+            {
+                int count = _activeCount;
+                if (count <= 0 || module == null)
+                {
+                    return false;
+                }
+
+                if (module is DspChain rack)
+                {
+                    for (int slot = 0; slot < rack.Count; ++slot)
+                    {
+                        if (Uses(rack[slot]))
+                        {
+                            return true;
+                        }
+                    }
+                }
+
+                DspGraph[] stack = _active;
+                for (int index = count - 1; 0 <= index; --index)
+                {
+                    DspGraph active = stack[index];
+                    if (active == null)
+                    {
+                        continue;
+                    }
+
+                    for (int node = 0; node < active.NodeCount; ++node)
+                    {
+                        DspChain chain = active._chains[node];
+                        if (
+                            ReferenceEquals(active._sources[node], module)
+                            || ReferenceEquals(chain, module)
+                            || (module is DspEffect stage && chain != null && 0 <= chain.FindSlot(stage, -1))
+                        )
+                        {
+                            return true;
+                        }
+                    }
+                }
+
+                return false;
+            }
+
+            public void Dispose()
+            {
+                Pop(_graph);
+            }
         }
 
         // Socket reads may nest. An inner query must not allow edits while an outer call still uses the buffers.

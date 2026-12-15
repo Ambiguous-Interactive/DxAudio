@@ -226,6 +226,15 @@ a parameter callback, including a scheduled change, modulation or reset. Reset f
 a moved effect and skips removed effects. If a saved level becomes a trigger, reset skips
 it. If a declared level becomes unreadable, reset waits for it to reappear.
 
+A control callback also blocks setup on the graph, its chains, effects and
+sources. This includes setup through another graph that uses any of those
+objects. Check the return value from `TryPrepare`. Wait until the callback
+returns to try again. A graph with separate objects can still run.
+
+If two slots share an effect, a control on that effect has one underlying
+knob. Each modulation wire can change its output. Reset restores the knob
+once, even if the effect moved. Use separate instances for independent knobs.
+
 A prepared modulation wire follows its effect within the chain. Removing it leaves
 the wire inactive, even if another effect has the same key. To inspect the connection
 after an edit, pass the current stage index to `TryGetModulationSocket`. To connect a

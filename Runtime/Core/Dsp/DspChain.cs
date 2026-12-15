@@ -88,7 +88,10 @@ namespace WallstopStudios.DxAudio
 
             if (0 < _sampleRate)
             {
-                _ = effect.TryPrepare(_sampleRate, _maxBlockSize, _channels);
+                if (!effect.TryPrepare(_sampleRate, _maxBlockSize, _channels))
+                {
+                    throw new InvalidOperationException("Wait for the parameter update to finish before adding this stage.");
+                }
             }
 
             _effects.Add(effect);
@@ -129,9 +132,17 @@ namespace WallstopStudios.DxAudio
         /// A chain that refuses a layout, or that was never prepared, passes every block through. The effects may hold
         /// buffers from an earlier prepare, so without this answer a refused chain would keep running on them.
         /// </remarks>
-        /// <returns><see langword="false"/> when a part of the layout is not positive; the chain then runs nothing.</returns>
+        /// <returns>
+        /// <see langword="false"/> during a control callback that uses this chain. A nonpositive layout
+        /// dimension outside a callback clears the prepared state and also returns <see langword="false"/>.
+        /// </returns>
         public bool TryPrepare(int sampleRate, int maxBlockSize, int channels)
         {
+            if (0 < ParameterDepth || DspGraph.ControlScope.Uses(this))
+            {
+                return false;
+            }
+
             _prepared = false;
             if (sampleRate <= 0 || maxBlockSize <= 0 || channels <= 0)
             {

@@ -21,6 +21,8 @@ All notable changes to this package are documented here. The format follows [Kee
 
 ### Fixed
 
+- Refuse graph and module setup inside DSP control callbacks while preserving active buffers ([#425](https://github.com/Ambiguous-Interactive/DxAudio/issues/425)).
+- Restore each shared modulation knob once across duplicate effect slots ([#426](https://github.com/Ambiguous-Interactive/DxAudio/issues/426)).
 - Keep mute, pan, bound controls and trigger order after a live audio device change, using the latest output rate and channel count ([#411](https://github.com/Ambiguous-Interactive/DxAudio/issues/411)).
 - Play the first note when a live voice stops and restarts several times between audio callbacks ([#433](https://github.com/Ambiguous-Interactive/DxAudio/issues/433)).
 - Save the first readable value when a DSP trigger becomes a level. Reset restores it after scheduled or direct changes ([#428](https://github.com/Ambiguous-Interactive/DxAudio/issues/428)).

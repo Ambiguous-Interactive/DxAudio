@@ -656,6 +656,7 @@ namespace WallstopStudios.DxAudio
 
         private bool TryRestoreControls()
         {
+            using DspGraph.ControlScope controls = _producer.Renderer.EnterControls();
             foreach ((string path, int effect, string key, float value) in _controls)
             {
                 if (_producer.Renderer.StopPending || !_preparedGraph.TryFindNode(path, out int node))
@@ -914,6 +915,7 @@ namespace WallstopStudios.DxAudio
         private bool? InspectLevel(int slot, string path, string key)
         {
             DspRenderer renderer = _producer.Renderer;
+            using DspGraph.ControlScope controls = renderer.EnterControls();
             try
             {
                 (_, _, string resolved, LiveParameterKind kind, _) = renderer.ResolveLiveTarget(slot, path, key, inspectOnly: true);

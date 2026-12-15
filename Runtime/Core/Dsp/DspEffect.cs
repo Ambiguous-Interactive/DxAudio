@@ -47,10 +47,10 @@ namespace WallstopStudios.DxAudio
         /// channels than a caller asks for is a different problem: it passes the wider block through, which counts in
         /// the host's skipped blocks.
         /// </remarks>
-        /// <returns><see langword="false"/> when the layout is not positive in every part.</returns>
+        /// <returns><see langword="false"/> for a nonpositive layout dimension or during a control callback that uses this effect.</returns>
         public bool TryPrepare(int sampleRate, int maxBlockSize, int channels)
         {
-            if (sampleRate <= 0 || maxBlockSize <= 0 || channels <= 0)
+            if (sampleRate <= 0 || maxBlockSize <= 0 || channels <= 0 || DspGraph.ControlScope.Uses(this))
             {
                 return false;
             }
