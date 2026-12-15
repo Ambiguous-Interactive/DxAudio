@@ -341,10 +341,11 @@ namespace WallstopStudios.DxAudio
                     }
                 }
 
+                int candidates = hitCount;
                 for (int index = 0; index < count; ++index)
                 {
                     int slot = levels[index];
-                    (int node, int effect, string key, bool readable, _) = renderer.ResolveLiveTarget(slot, _nodePaths[slot], _parameterKeys[slot]);
+                    (int node, int effect, string key, bool readable, int target) = renderer.ResolveLiveTarget(slot, _nodePaths[slot], _parameterKeys[slot]);
                     if (!renderer.IsPrepared || _cleared)
                     {
                         return applied;
@@ -352,6 +353,8 @@ namespace WallstopStudios.DxAudio
 
                     if (!readable)
                     {
+                        // A later setter may enable this control. Watch it without taking the worker's value.
+                        hits[candidates++] = (slot, Empty, target);
                         if (kind[slot] == PendingKind.Level && key != null)
                         {
                             NoteWrite(slot);
@@ -380,7 +383,7 @@ namespace WallstopStudios.DxAudio
                 // A hit can enable a bypassed stage. Reclassify the remaining batch together.
                 while (nextHit < hitCount)
                 {
-                    for (int later = nextHit + 1; later < hitCount; ++later)
+                    for (int later = nextHit + 1; later < candidates; ++later)
                     {
                         int other = hits[later].slot;
                         if (renderer.CouldBeLevel(hits[later].index) && renderer.ResolveLiveTarget(other, _nodePaths[other], _parameterKeys[other]).readable)
