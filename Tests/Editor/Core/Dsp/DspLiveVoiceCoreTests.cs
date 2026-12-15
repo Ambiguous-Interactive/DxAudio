@@ -1239,6 +1239,9 @@ namespace WallstopStudios.DxAudio.Tests
                 producer.DrainParameters(channel);
                 Assert.That(channel.PendingCount, Is.EqualTo(2));
                 producer.Render(new float[4], 4, 1, 0);
+                Assert.That(producer.RenderedFrames, Is.EqualTo(4L));
+                Assert.That(levels.TryGetParameter("gain", out float gain), Is.True);
+                Assert.That(gain, Is.EqualTo(0.75f));
                 Assert.That(heard, Is.EqualTo(-1f));
             }
 
