@@ -200,8 +200,8 @@ again. After an edit to the graph itself, prepare it again before draining pendi
 To switch graphs in response to a parameter change, save the request and call `TryPrepare`
 after the outer call returns. The renderer, producer and voice refuse a new graph during
 a parameter callback, including a scheduled change, modulation or reset. Reset follows
-a moved effect and skips removed effects. It also skips saved levels that you can no longer
-read, so stopping a voice cannot fire a new trigger in their place.
+a moved effect and skips removed effects. If a saved level becomes a trigger, reset skips
+it. If a declared level becomes unreadable, reset waits for it to reappear.
 
 A prepared modulation wire follows its effect within the chain. Removing it leaves
 the wire inactive, even if another effect has the same key. To inspect the connection
@@ -230,7 +230,7 @@ If a setter throws while restoring a level, the exception reaches the caller. Th
 still rewinds and clears its buffered audio. A voice retries an unfinished reset before
 rendering again. While a level refuses its original value or stays hidden, `StartLive`
 returns false and the voice stays silent. A new worker post waits for recovery.
-A setter retrying the reset cannot post another hit through `TrySetParameter`.
+A reset callback cannot schedule another hit. A retry also ignores `TrySetParameter` from that callback.
 Until reset succeeds, both `DspRenderer.Render` overloads return zero frames. The live
 producer leaves triggers in the channel. Preparing any graph retries the old reset first.
 If the device changes during this wait, the next start retries the new layout.
