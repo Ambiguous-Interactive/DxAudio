@@ -703,16 +703,16 @@ namespace WallstopStudios.DxAudio
                 LiveParameterKind kind = DeclaredKind(baseline.Source, baseline.Effect, key);
                 if (!readable || kind == LiveParameterKind.Hit)
                 {
-                    baseline.RestorePending = kind != LiveParameterKind.Hit && (retry || kind == LiveParameterKind.Level);
+                    _baselines[index].RestorePending = kind != LiveParameterKind.Hit && (retry || kind == LiveParameterKind.Level);
                 }
                 else
                 {
                     float initial = baseline.InitialValue.Value;
                     bool accepted = baseline.Source != null ? baseline.Source.TrySetParameter(key, initial) : baseline.Effect.TrySetParameter(key, initial);
-                    baseline.RestorePending = !accepted && current != initial;
+                    _baselines[index].RestorePending = !accepted && current != initial;
                 }
 
-                restored = restored && !baseline.RestorePending;
+                restored = restored && !_baselines[index].RestorePending;
             }
 
             return restored;
@@ -1358,7 +1358,7 @@ namespace WallstopStudios.DxAudio
                     sample = value;
                 }
 
-                existing.InitialValue = _graph.UnmodulatedValue(existing.Node, effect, parameterKey, sample);
+                _baselines[index].InitialValue ??= _graph.UnmodulatedValue(existing.Node, effect, parameterKey, sample);
             }
 
             _nextBaseline = index + 1 < _baselineCount ? index + 1 : 0;
