@@ -622,7 +622,7 @@ namespace WallstopStudios.DxAudio
                 bool resume = renderer.CanResume(update);
                 if (!resume && update.RequiredStage != 0)
                 {
-                    if (!renderer.TryRebind(ref update, _nodePaths[slot], key, RefusedLevels(slot)))
+                    if (!renderer.TryRebind(ref update, _nodePaths[slot], RefusedLevels(slot)))
                     {
                         return (-1, -1, null, LiveParameterKind.Waiting, -1);
                     }
@@ -648,7 +648,7 @@ namespace WallstopStudios.DxAudio
                     }
 
                     // A replacement starts at the first stage and still needs the refused level.
-                    LiveParameterKind kind = renderer.RemainingStages(update, key, pending != Partial);
+                    LiveParameterKind kind = renderer.RemainingStages(update, _nodePaths[slot], key, pending != Partial);
                     return (update.Node, -1, key, kind, -1);
                 }
 

@@ -2208,11 +2208,27 @@ namespace WallstopStudios.DxAudio.Tests
             }
 
             chain.Add(level);
+            HitEffect tail = new();
+            if (startAlone)
+            {
+                chain.Add(tail);
+            }
+
+            Assert.That(producer.DrainParameters(channel), Is.Zero);
+            Assert.That(channel.PendingCount, Is.EqualTo(1));
             level.RejectGain = false;
             producer.DrainParameters(channel);
             Assert.That(channel.PendingCount, Is.Zero);
             Assert.That(level.TryGetParameter("gain", out float gain), Is.True);
             Assert.That(gain, Is.EqualTo(0.25f));
+            if (startAlone)
+            {
+                Assert.That(tail.TryGetParameter("gain", out gain), Is.True);
+                Assert.That(gain, Is.EqualTo(0.25f));
+                producer.Reset();
+                Assert.That(tail.TryGetParameter("gain", out gain), Is.True);
+                Assert.That(gain, Is.EqualTo(1f));
+            }
         }
 
         [TestCase(false, false)]

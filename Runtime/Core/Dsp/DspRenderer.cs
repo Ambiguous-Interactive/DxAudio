@@ -847,7 +847,7 @@ namespace WallstopStudios.DxAudio
                 && (!_graph.TryGetChain(update.Node, out DspChain chain) || chain.StructureVersion == update.Version);
         }
 
-        internal bool TryRebind(ref Broadcast update, string path, string key, Span<uint> refused)
+        internal bool TryRebind(ref Broadcast update, string path, Span<uint> refused)
         {
             // Reject a different kind of node before inspecting its controls.
             if (!_graph.TryFindNode(path, out int node) || _graph.TryGetChain(node, out DspChain chain) != (update.RefusedRack != null))
@@ -883,19 +883,21 @@ namespace WallstopStudios.DxAudio
                 }
             }
 
-            if (broadcast && 1 < chain.Count && !TryResolveAndCaptureTarget(path, key, requireCacheEntry: false, out _, out _, out _, out _, preview: true))
-            {
-                return false;
-            }
-
+            update.CheckReservations = true;
             update.Next = 0;
             update.Node = node;
             update.RequiredStage = broadcast && 1 < chain.Count ? Math.Max(update.RequiredStage, 1) : -1;
             return true;
         }
 
-        internal LiveParameterKind RemainingStages(in Broadcast update, string key, bool restart)
+        internal LiveParameterKind RemainingStages(in Broadcast update, string path, string key, bool restart)
         {
+            // A previous drain may have released stages after the one that refused the write.
+            if (update.CheckReservations && !TryResolveAndCaptureTarget(path, key, requireCacheEntry: false, out _, out _, out _, out _, preview: true))
+            {
+                return LiveParameterKind.Waiting;
+            }
+
             LiveParameterKind kind = Classify(update.Node, -1, key, restart ? 0 : update.Next, requiredStage: update.RequiredStage).kind;
             return kind == LiveParameterKind.Hidden ? LiveParameterKind.Waiting : kind;
         }
@@ -1024,6 +1026,7 @@ namespace WallstopStudios.DxAudio
             next.Next = 0;
             Bind(ref next, node, chain);
             next.Attempted = false;
+            next.CheckReservations = 0 <= _firstPreview;
             try
             {
                 return TryBroadcast(chain, key, value, channel, phase, ref retry, ref next);
@@ -1638,8 +1641,7 @@ namespace WallstopStudios.DxAudio
 
         private int FindBaseline(DspSource source, DspEffect effect, string parameterKey)
         {
-            // Shared controls usually visit the stages in the same order as warmup.
-            // A prior drain can discard unbound stages and shorten the table.
+            // The saved warmup position can be past the end after a drain discards unbound stages.
             int start = _nextBaseline < _baselineCount ? _nextBaseline : 0;
             for (int offset = 0; offset < _baselineCount; ++offset)
             {
@@ -1946,6 +1948,7 @@ namespace WallstopStudios.DxAudio
             // Several passes can apply parts of the same update in a single drain.
             public bool Counted;
             public bool Attempted;
+            public bool CheckReservations;
         }
 
         // A parameter callback can run at setup, on a direct write, during modulation or on reset.
