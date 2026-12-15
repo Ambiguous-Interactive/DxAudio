@@ -188,7 +188,8 @@ Edit a `DspGraph` between calls on its owning thread. While the graph prepares, 
 seeds, processes audio, resets or reads a modulation socket, a callback cannot add a node
 or wire, change a node path or prepare the graph again. These operations return false.
 A nested reset or process call has no effect. A nested render returns zero frames.
-A nested pump leaves the queue intact. Clip processing returns false.
+A nested pump leaves the queue intact. Prepare or reset the pump between calls.
+Clip processing returns false while the graph is busy.
 Retry after the original call returns. These checks do not synchronize threads.
 
 Finish pending updates before replacing an effect. Add, remove or clear stages between pumps,
@@ -210,7 +211,8 @@ queued changes, discards the current block and resets after the callback returns
 If a separate call such as `TryGetModulationSocket` stops a voice, playback stops at
 once. The next start, pump, bind, schedule or prepare rewinds the graph first. You can
 post new targets after the stop. The voice ignores posts from the setter restoring
-the old value during this rewind.
+the old value during this rewind. If you edit the graph first, the next prepare restores
+the captured levels on the original objects before it takes a new snapshot.
 
 Each pass checks which controls you can read, even on a warmed effect. The pump takes up to
 three passes and leaves unfinished work for the next pump. `DrainParameters` counts each

@@ -53,6 +53,8 @@ namespace WallstopStudios.DxAudio
 
         internal bool IsBusy => _draining || _renderer.IsBusy;
 
+        internal DspRenderer Renderer => _renderer;
+
         private readonly DspRenderer _renderer = new() { TrackLiveParameters = true };
         private DspSource[] _sources = Array.Empty<DspSource>();
         private DspChain[] _chains = Array.Empty<DspChain>();

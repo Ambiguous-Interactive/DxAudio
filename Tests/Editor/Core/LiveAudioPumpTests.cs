@@ -166,6 +166,48 @@ namespace WallstopStudios.DxAudio.Tests
             Assert.That(pump.FrameCursor, Is.EqualTo(cursorBefore));
         }
 
+        [TestCase(false)]
+        [TestCase(true)]
+        public void CallbacksCannotReplaceOrResetTheActivePump(bool flush)
+        {
+            LiveAudioPump pump = new();
+            Assert.That(pump.TryPrepare(48_000, 1), Is.True);
+            StubSink sink = new(48_000, 1);
+            RampProducer current = new(0.75f);
+            RampProducer other = new(0.125f);
+            current.DuringRender = () =>
+            {
+                if (current.RenderStarts.Count != 2)
+                {
+                    return;
+                }
+
+                pump.Reset();
+                Assert.That(pump.FrameCursor, Is.EqualTo(sink.KeptEndFrame + 512L));
+                Assert.That(pump.TryPrepare(48_000, 1), Is.False);
+                Assert.That(pump.Pump(other, sink), Is.Zero);
+                Assert.That(pump.TryNotifyParameterChanged(other, sink), Is.False);
+            };
+            if (flush)
+            {
+                Assert.That(pump.TryNotifyParameterChanged(current, sink, () => 0d), Is.True);
+            }
+            else
+            {
+                Assert.That(pump.Pump(current, sink, () => 0d), Is.GreaterThan(1));
+            }
+
+            Assert.That(current.RenderStarts.Count, Is.GreaterThan(1));
+            Assert.That(other.RenderStarts, Is.Empty);
+            Assert.That(pump.FrameCursor, Is.EqualTo(sink.KeptEndFrame + current.RenderStarts.Count * 512L));
+            Assert.That(pump.ChunksPushed, Is.EqualTo(current.RenderStarts.Count));
+            current.DuringRender = () => throw new InvalidOperationException();
+            Assert.Throws<InvalidOperationException>(() => pump.TryNotifyParameterChanged(current, sink));
+            Assert.That(pump.TryPrepare(48_000, 1), Is.True);
+            Assert.That(pump.TryNotifyParameterChanged(other, sink), Is.True);
+            Assert.That(other.RenderStarts, Is.Not.Empty);
+        }
+
         [Test]
         public void ResetClearsCountersWhilePreservingPreparedLayoutAndInvalidRePrepareInvalidates()
         {
@@ -247,6 +289,7 @@ namespace WallstopStudios.DxAudio.Tests
             public float Gain { get; set; }
 
             public List<long> RenderStarts { get; } = new();
+            public Action DuringRender { get; set; }
 
             public RampProducer(float gain)
             {
@@ -256,6 +299,7 @@ namespace WallstopStudios.DxAudio.Tests
             public void Render(float[] interleavedBuffer, int frameCount, int channels, long startFrame)
             {
                 RenderStarts.Add(startFrame);
+                DuringRender?.Invoke();
                 int total = frameCount * channels;
                 for (int index = 0; index < total; ++index)
                 {

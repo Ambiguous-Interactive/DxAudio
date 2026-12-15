@@ -463,24 +463,7 @@ namespace WallstopStudios.DxAudio
                 ++_livePass;
             }
 
-            for (int index = 0; index < _baselineCount; ++index)
-            {
-                ParameterBaseline baseline = _baselines[index];
-                if (!baseline.InitialValue.HasValue)
-                {
-                    continue;
-                }
-
-                if (baseline.Source != null)
-                {
-                    _ = baseline.Source.TrySetParameter(baseline.ParameterKey, baseline.InitialValue.Value);
-                }
-                else if (baseline.Effect != null)
-                {
-                    _ = baseline.Effect.TrySetParameter(baseline.ParameterKey, baseline.InitialValue.Value);
-                }
-            }
-
+            RestoreBaselines();
             _graph.Reset(_derivedSourceSeeds);
             int bufferLength = _blockBuffer.Length;
             if (0 < bufferLength)
@@ -613,6 +596,27 @@ namespace WallstopStudios.DxAudio
             }
 
             return writtenFrames;
+        }
+
+        internal void RestoreBaselines()
+        {
+            for (int index = 0; index < _baselineCount; ++index)
+            {
+                ParameterBaseline baseline = _baselines[index];
+                if (!baseline.InitialValue.HasValue)
+                {
+                    continue;
+                }
+
+                if (baseline.Source != null)
+                {
+                    _ = baseline.Source.TrySetParameter(baseline.ParameterKey, baseline.InitialValue.Value);
+                }
+                else if (baseline.Effect != null)
+                {
+                    _ = baseline.Effect.TrySetParameter(baseline.ParameterKey, baseline.InitialValue.Value);
+                }
+            }
         }
 
         internal (int node, int effect, string key, LiveParameterKind kind, int index) ResolveLiveTarget(int slot, string nodePath, string parameterKey, bool checkAccess = true)

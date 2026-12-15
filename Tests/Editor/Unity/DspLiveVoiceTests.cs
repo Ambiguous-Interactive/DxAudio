@@ -280,6 +280,7 @@ namespace WallstopStudios.DxAudio.Tests.Editor
         [TestCase("schedule")]
         [TestCase("post")]
         [TestCase("prepare")]
+        [TestCase("rename")]
         public void AStopFromASocketReadRewindsBeforeTheNextVoiceUpdate(string operation)
         {
             using MadeObjects made = new();
@@ -316,6 +317,11 @@ namespace WallstopStudios.DxAudio.Tests.Editor
                     Assert.That(voice.TrySetParameter("osc", "gain", expected), Is.True);
                     break;
                 default:
+                    if (operation == "rename")
+                    {
+                        Assert.That(graph.TrySetNodePath(node, "new"), Is.True);
+                    }
+
                     Assert.That(voice.TryPrepare(graph, 48_000, 1, 1UL, 32L, out _), Is.True);
                     expected = 1f;
                     break;

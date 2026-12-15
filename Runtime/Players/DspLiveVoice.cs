@@ -445,7 +445,16 @@ namespace WallstopStudios.DxAudio
             _retryThread = Environment.CurrentManagedThreadId;
             try
             {
-                _producer.Reset();
+                if (_producer.IsPrepared)
+                {
+                    _producer.Reset();
+                }
+                else
+                {
+                    // An edit invalidated the buffers. Restore the captured objects before preparing new ones.
+                    _producer.Renderer.RestoreBaselines();
+                }
+
                 _rewindPending = false;
                 return !_stopPending;
             }
