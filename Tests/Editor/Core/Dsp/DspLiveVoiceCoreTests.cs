@@ -611,6 +611,42 @@ namespace WallstopStudios.DxAudio.Tests
             Assert.That(visible.Hits, Is.EqualTo(1));
         }
 
+        [TestCase(false)]
+        [TestCase(true)]
+        public void AWorkerCanClearAnUnsentHitAndPostTheSameValueAgain(bool replace)
+        {
+            DspLiveGraphProducer producer = PrepareHit(out HitSource source);
+            DspLiveParameterChannel channel = new(2);
+            Assert.That(channel.TryWrite("note", "trigger", 1f), Is.True);
+            Assert.That(channel.TryWrite("note", "gain", 0f), Is.True);
+            source.BeforeGain = _ =>
+            {
+                Thread worker = new(() =>
+                {
+                    channel.ClearPending();
+                    if (replace)
+                    {
+                        channel.TryWrite("note", "trigger", 1f);
+                        channel.TryWrite("note", "gain", 0.25f);
+                    }
+                });
+                worker.Start();
+                Assert.That(worker.Join(TimeSpan.FromSeconds(5)), Is.True);
+                throw new InvalidOperationException("Interrupted level.");
+            };
+            Assert.Throws<InvalidOperationException>(() => producer.DrainParameters(channel));
+            Assert.That(source.Hits, Is.Zero);
+            Assert.That(channel.PendingCount, Is.EqualTo(replace ? 2 : 0));
+            Assert.That(channel.CoalescedCount, Is.Zero);
+            source.BeforeGain = null;
+            Assert.That(producer.DrainParameters(channel), Is.EqualTo(replace ? 2 : 0));
+            Assert.That(source.Hits, Is.EqualTo(replace ? 1 : 0));
+            if (replace)
+            {
+                Assert.That(source.GainAtHit, Is.EqualTo(0.25f));
+            }
+        }
+
         [Test]
         public void AThrowAfterTheHitDoesNotReplayIt()
         {

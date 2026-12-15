@@ -167,6 +167,10 @@ A worker can replace a pending level during a pass. Once a pass takes a hit, a n
 slot waits for a later pass. For precise timing or multiple strikes on the same key, use
 `TryScheduleParameter` with the frame of each change.
 
+`ClearPending` also cancels unsent changes that the pump has taken from the channel. A change
+already committed to a setter can finish. To replace the batch, write the new values after
+`ClearPending` returns.
+
 ## Size the live audio buffer
 
 On native players, `DspLiveVoice` renders ahead in whole chunks. The default 100 ms lead and
