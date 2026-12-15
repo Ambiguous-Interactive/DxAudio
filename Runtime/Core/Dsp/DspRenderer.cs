@@ -607,6 +607,41 @@ namespace WallstopStudios.DxAudio
             return true;
         }
 
+        internal bool TryApplyLevel(int node, int effect, string key, float value, out bool retry)
+        {
+            retry = false;
+            if (0 <= effect || !_graph.TryGetChain(node, out DspChain chain) || chain.Count < 2)
+            {
+                return TryApplyResolved(node, effect, key, value);
+            }
+
+            // An earlier setter can hide a later level or turn it into a hit. Check before calling it.
+            bool applied = false;
+            for (int index = 0; index < chain.Count; ++index)
+            {
+                DspEffect stage = chain[index];
+                if (stage.TryGetParameter(key, out _))
+                {
+                    if (stage.TrySetParameter(key, value))
+                    {
+                        applied = true;
+                    }
+                }
+                else if (stage.SupportsParameter(key))
+                {
+                    retry = true;
+                    return false;
+                }
+            }
+
+            if (applied)
+            {
+                ++AppliedEventCount;
+            }
+
+            return applied;
+        }
+
         internal bool CouldBeLevel(int index)
         {
             if (index < 0)
@@ -625,7 +660,7 @@ namespace WallstopStudios.DxAudio
                 return chain[Math.Max(0, target.EffectIndex)].TryGetParameter(target.ResolvedKey, out _);
             }
 
-            return Classify(target.NodeIndex, target.EffectIndex, target.ResolvedKey) == LiveParameterKind.Level;
+            return Classify(target.NodeIndex, target.EffectIndex, target.ResolvedKey) is LiveParameterKind.Level or LiveParameterKind.Partial;
         }
 
         private bool RenderNextInternalBlock()
@@ -863,7 +898,8 @@ namespace WallstopStudios.DxAudio
                 return source.TryGetParameterDescriptor(key, out DspParameterDescriptor control) && !control.IsWriteOnly ? LiveParameterKind.Hidden : LiveParameterKind.Hit;
             }
 
-            LiveParameterKind kind = LiveParameterKind.Hit;
+            bool readable = false;
+            bool hidden = false;
             if (_graph.TryGetChain(nodeIndex, out DspChain chain))
             {
                 int end = effectIndex < 0 ? chain.Count : effectIndex + 1;
@@ -872,10 +908,7 @@ namespace WallstopStudios.DxAudio
                     DspEffect effect = chain[slot];
                     if (effect.TryGetParameter(key, out _))
                     {
-                        if (kind != LiveParameterKind.Hidden)
-                        {
-                            kind = LiveParameterKind.Level;
-                        }
+                        readable = true;
                     }
                     else if (effect.SupportsParameter(key))
                     {
@@ -885,12 +918,17 @@ namespace WallstopStudios.DxAudio
                             return LiveParameterKind.Hit;
                         }
 
-                        kind = LiveParameterKind.Hidden;
+                        hidden = true;
                     }
                 }
             }
 
-            return kind;
+            if (hidden)
+            {
+                return readable ? LiveParameterKind.Partial : LiveParameterKind.Hidden;
+            }
+
+            return readable ? LiveParameterKind.Level : LiveParameterKind.Hit;
         }
 
         private bool HasBaseline(DspSource source, DspEffect effect, string parameterKey)
@@ -1188,5 +1226,6 @@ namespace WallstopStudios.DxAudio
         Level = 1,
         Hidden = 2,
         Hit = 3,
+        Partial = 4,
     }
 }

@@ -147,8 +147,10 @@ A custom key without a descriptor counts as a trigger while its getter returns f
 If a level setter throws, the level stays pending unless you replace it. A trigger may already
 have fired, so the pump never retries it. A key shared by several effects counts as a trigger
 if any of those effects treats it as write-only. One broadcast visits each matching stage in
-order, even if two stages use the same effect instance. A change posted by a stage waits until
-the broadcast returns. To control stages independently, use keys such as `0.gain`. Avoid sending
+order, even if two stages use the same effect instance. If only some stages can read a shared
+level, the level and hits on that rack wait for the others. A change posted by a stage waits
+until the broadcast returns. If a setter changes access on a later stage, the pump checks the
+broadcast again before firing a hit. Use keys such as `0.gain` to address stages independently. Avoid sending
 both `gain` and `0.gain` for the same level in one pump. They occupy separate slots.
 
 Finish pending updates before replacing an effect. Add, remove or clear stages between pumps,

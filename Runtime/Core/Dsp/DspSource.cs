@@ -184,7 +184,11 @@ namespace WallstopStudios.DxAudio
 
         internal bool IsRegisteredTrigger(string key)
         {
-            return _parameters != null && _parameters.TryGetDescriptor(key, out DspParameterDescriptor control) && control.IsWriteOnly;
+            return _parameters != null
+                && _parameters.TryGetDescriptor(key, out DspParameterDescriptor control)
+                && control.IsWriteOnly
+                && TryGetParameterDescriptor(key, out DspParameterDescriptor visible)
+                && visible.IsWriteOnly;
         }
 
         private void HandleDefaultTrigger(float value)

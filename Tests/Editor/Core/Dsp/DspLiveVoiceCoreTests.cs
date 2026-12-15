@@ -590,6 +590,27 @@ namespace WallstopStudios.DxAudio.Tests
             Assert.That(source.Hits, Is.EqualTo(1));
         }
 
+        [TestCase("0.accent", false)]
+        [TestCase("1.accent", true)]
+        public void ASharedMuteWaitsForBothStages(string hit, bool hiddenFirst)
+        {
+            DspChain chain = new();
+            HitEffect visible = new();
+            HitEffect hidden = new() { Bypassed = true };
+            chain.Add(hiddenFirst ? hidden : visible);
+            chain.Add(hiddenFirst ? visible : hidden);
+            DspLiveGraphProducer producer = PrepareHit(out _, chain);
+            DspLiveParameterChannel channel = new(2);
+            Assert.That(channel.TryWrite("rack", hit, 1f), Is.True);
+            Assert.That(channel.TryWrite("rack", "gain", 0f), Is.True);
+            Assert.That(producer.DrainParameters(channel), Is.Zero);
+            Assert.That(channel.PendingCount, Is.EqualTo(2));
+            hidden.Bypassed = false;
+            Assert.That(producer.DrainParameters(channel), Is.EqualTo(2));
+            Assert.That(visible.GainAtHit, Is.Zero);
+            Assert.That(visible.Hits, Is.EqualTo(1));
+        }
+
         [Test]
         public void AThrowAfterTheHitDoesNotReplayIt()
         {

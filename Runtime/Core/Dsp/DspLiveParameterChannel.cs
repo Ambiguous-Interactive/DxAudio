@@ -355,8 +355,10 @@ namespace WallstopStudios.DxAudio
                     {
                         // A later setter may enable this control. Watch it without taking the worker's value.
                         hits[candidates++] = (slot, Empty, target);
-                        if (access == LiveParameterKind.Hit && kind[slot] != default && key != null)
+                        if (access == LiveParameterKind.Partial || (access == LiveParameterKind.Hit && kind[slot] != default && key != null))
                         {
+                            // Keep hits on this rack pending until every matching stage can take the level.
+                            kind[slot] = access;
                             NoteWrite(slot);
                         }
 
@@ -368,9 +370,20 @@ namespace WallstopStudios.DxAudio
                     _feedback[slot] = false;
                     try
                     {
-                        if (bits != Empty && renderer.TryApplyResolved(node, effect, key, BitConverter.Int32BitsToSingle(bits)))
+                        if (bits == Empty)
+                        {
+                            continue;
+                        }
+
+                        if (renderer.TryApplyLevel(node, effect, key, BitConverter.Int32BitsToSingle(bits), out bool retryLevel))
                         {
                             ++applied;
+                        }
+                        else if (retryLevel)
+                        {
+                            Restore(slot, bits);
+                            NoteWrite(slot);
+                            return applied;
                         }
                     }
                     catch
@@ -387,10 +400,14 @@ namespace WallstopStudios.DxAudio
                     for (int later = nextHit < hitCount ? nextHit + 1 : hitCount; later < candidates; ++later)
                     {
                         int other = hits[later].slot;
-                        if (renderer.CouldBeLevel(hits[later].index) && renderer.ResolveLiveTarget(other, _nodePaths[other], _parameterKeys[other]).kind == LiveParameterKind.Level)
+                        if (renderer.CouldBeLevel(hits[later].index))
                         {
-                            NoteWrite(other);
-                            return applied;
+                            LiveParameterKind current = renderer.ResolveLiveTarget(other, _nodePaths[other], _parameterKeys[other]).kind;
+                            if (current == LiveParameterKind.Level || (current == LiveParameterKind.Partial && kind[other] != current))
+                            {
+                                NoteWrite(other);
+                                return applied;
+                            }
                         }
 
                         if (!renderer.IsPrepared || _cleared)
