@@ -648,6 +648,7 @@ namespace WallstopStudios.DxAudio
                         bool sameGraph = asset != null ? _graph == asset : _graph == null && ReferenceEquals(_preparedGraph, graph);
                         if (!sameGraph)
                         {
+                            _preparedInput = -1;
                             Volatile.Write(ref _channel, null);
                         }
 
@@ -655,7 +656,6 @@ namespace WallstopStudios.DxAudio
                         _resume = false;
                         _layout.Invalidate();
                         _graph = asset;
-                        _preparedInput = -1;
                         _preparedGraph = graph;
                         _seed = seed;
                         _preparedTotalFrames = totalFrames;
@@ -681,14 +681,15 @@ namespace WallstopStudios.DxAudio
                         continue;
                     }
 
-                    ready = prepared;
-                    if (prepared && _resume)
+                    // A getter or setter can edit the graph while warming bindings or priming.
+                    ready = prepared && IsPrepared;
+                    if (ready && _resume)
                     {
                         BeginPlayback();
                     }
 
-                    error = layoutError;
-                    return prepared && (!preserveOutput || !stopped);
+                    error = prepared && !ready ? "The graph changed during preparation. Prepare it again." : layoutError;
+                    return ready && (!preserveOutput || !stopped);
                 }
 
                 error = "The audio device changed repeatedly while preparing the live voice.";
@@ -716,7 +717,8 @@ namespace WallstopStudios.DxAudio
                 }
 
                 _retryThread = 0;
-                FinishUpdate();
+                // A reset after a failed factory may notify us again. Keep retries out of cleanup.
+                FinishUpdate(reload: false);
             }
         }
 
