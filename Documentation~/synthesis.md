@@ -287,10 +287,23 @@ already committed to a setter can finish. To replace the batch, write the new va
 
 ## Change the output device during live playback
 
-On a device change, a playing voice restarts at frame zero with the same seed.
-A stopped voice stays stopped. The first sample uses the requested volume and pan.
-This includes a mute you set just before the change. An explicit `TryPrepare` starts at full
-volume and center pan. Set the output again before calling `StartLive`.
+`DspLiveVoice` prepares the graph again at the new rate. Playback restarts at frame zero with
+the same seed. A stopped voice stays stopped. The first sample uses the requested volume and pan,
+including mute. Compatible graphs keep their bound slots and the levels you set. The voice handles
+pending level changes before it fires queued triggers. A trigger that already fired stays spent.
+Schedule future events again for the new timeline.
+
+If an applied level becomes unreadable or refuses its saved value, the voice stays silent.
+It retries on the next audio configuration change. You can also call `StartLive` after you
+fix the level. A removed control or a level that became a trigger on an edited graph no
+longer receives the old value.
+
+During setup, `TrySetParameter` rejects writes from the setup thread. This keeps a getter
+from firing a hit while the voice restores its bindings. Check the return value on worker
+threads too. A write can fail while the voice has no prepared graph.
+
+For a new graph, call `TryPrepare`, bind its controls and set the volume and pan before
+`StartLive`. An explicit preparation starts at full volume and center pan.
 
 ## Size the live audio buffer
 

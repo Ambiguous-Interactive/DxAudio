@@ -1,6 +1,8 @@
 namespace WallstopStudios.DxAudio
 {
     using System;
+    using System.Collections.Generic;
+    using System.Globalization;
     using System.Runtime.CompilerServices;
     using System.Threading;
     using UnityEngine;
@@ -146,6 +148,8 @@ namespace WallstopStudios.DxAudio
         private int _retryThread;
         private bool _hasRequest;
         private bool _retryLayout;
+        private List<bool?> _boundLevels;
+        private List<(string path, int effect, string key, float value)> _controls;
 
         private static string OutputError(DspGraph graph)
         {
@@ -384,7 +388,11 @@ namespace WallstopStudios.DxAudio
                 _retryLayout = false;
             }
 
-            if (!IsBusy)
+            if (_channel?.IsDraining == true)
+            {
+                _channel.Interrupted = Interrupted();
+            }
+            else if (!IsBusy)
             {
                 _ = Reload();
             }
@@ -567,6 +575,7 @@ namespace WallstopStudios.DxAudio
                 }
 
                 _startedAudioSource = false;
+                _controls = null;
                 _pendingFlush = false;
                 _sink.Stop();
                 _pump.Reset();
@@ -645,6 +654,46 @@ namespace WallstopStudios.DxAudio
             return Prepare(_graph, _preparedGraph, 0, 0, _seed, _preparedTotalFrames, true, out _);
         }
 
+        private bool TryRestoreControls()
+        {
+            foreach ((string path, int effect, string key, float value) in _controls)
+            {
+                if (_producer.Renderer.StopPending || !_preparedGraph.TryFindNode(path, out int node))
+                {
+                    continue;
+                }
+
+                // Never turn an old level into a trigger on an edited graph.
+                string target = key;
+                bool readable;
+                bool hidden;
+                if (effect < 0 && _preparedGraph.TryGetSource(node, out DspSource source))
+                {
+                    readable = source.TryGetParameter(key, out _);
+                    hidden = !readable && (source.TryGetParameterDescriptor(key, out DspParameterDescriptor descriptor) ? !descriptor.IsWriteOnly : source.SupportsParameter(key));
+                }
+                else if (0 <= effect && _preparedGraph.TryGetChain(node, out DspChain chain))
+                {
+                    readable = chain.TryGetParameter(effect, key, out _);
+                    hidden =
+                        !readable
+                        && (chain.TryGetParameterDescriptor(effect, key, out DspParameterDescriptor descriptor) ? !descriptor.IsWriteOnly : chain.SupportsParameter(effect, key));
+                    target = effect.ToString(CultureInfo.InvariantCulture) + "." + key;
+                }
+                else
+                {
+                    continue;
+                }
+
+                if (hidden || (readable && !_producer.TryApplyParameter(path, target, value)))
+                {
+                    return false;
+                }
+            }
+
+            return true;
+        }
+
         private bool Prepare(DspGraphAsset asset, DspGraph graph, int sampleRate, int channels, ulong seed, long totalFrames, bool preserveOutput, out string error)
         {
             if (IsBusy || graph?.IsBusy == true)
@@ -703,6 +752,23 @@ namespace WallstopStudios.DxAudio
                     }
 
                     _retryThread = Environment.CurrentManagedThreadId;
+                    if (preserveOutput && _channel != null && _producer.IsPrepared && _preparedGraph != null)
+                    {
+                        if (_controls == null && !_producer.Renderer.TryCaptureParameterChanges(out _controls))
+                        {
+                            error = "A live level is unavailable during the device change.";
+                            return false;
+                        }
+
+                        if (asset == null && !_producer.Renderer.RestoreBaselines(appliedOnly: true))
+                        {
+                            error = "A live level refused its initial value during the device change.";
+                            return false;
+                        }
+
+                        SnapshotBoundLevels();
+                    }
+
                     DspModuleFlattenResult flatten = null;
                     if (asset != null && !asset.TryCreateGraph(out graph, out flatten))
                     {
@@ -713,6 +779,11 @@ namespace WallstopStudios.DxAudio
 
                         error = flatten != null && 0 < flatten.Problems.Count ? flatten.Problems[0] : "Failed to build DSP graph from asset.";
                         return false;
+                    }
+
+                    if (preserveOutput)
+                    {
+                        SnapshotBoundLevels();
                     }
 
                     if (!accepted)
@@ -740,6 +811,8 @@ namespace WallstopStudios.DxAudio
                         Volatile.Write(ref _channel, ReferenceEquals(_bindings.owner, owner) ? _bindings.channel : null);
                         _channel?.ClearPending();
                         _resume = false;
+                        _controls = null;
+                        _boundLevels = null;
                         _graph = asset;
                         _preparedGraph = graph;
                         _seed = seed;
@@ -748,6 +821,19 @@ namespace WallstopStudios.DxAudio
 
                     _hasRequest = true;
                     bool prepared = configured && OpenOutput(graph, preserveOutput, out layoutError);
+                    if (prepared && _controls != null)
+                    {
+                        if (TryRestoreControls())
+                        {
+                            _controls = null;
+                        }
+                        else
+                        {
+                            prepared = false;
+                            layoutError = "A live level could not be restored after the device changed.";
+                        }
+                    }
+
                     if (prepared && _resume && !NeedsNewLayout())
                     {
                         _retryThread = 0;
@@ -807,6 +893,36 @@ namespace WallstopStudios.DxAudio
                 _retryThread = 0;
                 // A reset after a failed factory may notify us again. Keep retries out of cleanup.
                 FinishUpdate(reload: false);
+            }
+        }
+
+        private void SnapshotBoundLevels()
+        {
+            if (_channel == null || !_producer.IsPrepared || _preparedGraph == null)
+            {
+                return;
+            }
+
+            // Capture the old graph's role for every slot, including keys a worker binds during asset creation.
+            _boundLevels ??= new(_channel.BoundCount);
+            for (int slot = _boundLevels.Count; slot < _channel.BoundCount; ++slot)
+            {
+                _boundLevels.Add(_channel.TryGetBoundSlot(slot, out string path, out string key) ? InspectLevel(slot, path, key) : null);
+            }
+        }
+
+        private bool? InspectLevel(int slot, string path, string key)
+        {
+            DspRenderer renderer = _producer.Renderer;
+            try
+            {
+                (_, _, string resolved, LiveParameterKind kind, _) = renderer.ResolveLiveTarget(slot, path, key, inspectOnly: true);
+                return resolved == null ? null : kind is not (LiveParameterKind.Hit or LiveParameterKind.Mixed);
+            }
+            finally
+            {
+                // Inspecting a new stage during a failed reload must not bind it to an old event.
+                renderer.DiscardPreviews();
             }
         }
 
@@ -922,11 +1038,21 @@ namespace WallstopStudios.DxAudio
                     if (_channel.TryGetBoundSlot(slot, out string boundPath, out string boundKey))
                     {
                         _ = _producer.WarmParameter(boundPath, boundKey);
+                        // An asset edit can change a level to a write-only trigger or vice versa.
+                        if (_boundLevels != null)
+                        {
+                            bool? level = InspectLevel(slot, boundPath, boundKey);
+                            if (!level.HasValue || _boundLevels.Count <= slot || _boundLevels[slot] != level)
+                            {
+                                _channel.DiscardPending(slot);
+                            }
+                        }
                     }
                 }
             }
 
             _rewindPending = false;
+            _boundLevels = null;
             _preparedGraph = graph;
             error = string.Empty;
             return true;
