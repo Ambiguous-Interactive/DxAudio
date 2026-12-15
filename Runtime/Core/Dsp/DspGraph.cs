@@ -1199,6 +1199,24 @@ namespace WallstopStudios.DxAudio
             return sample;
         }
 
+        internal bool TryPrepareForRender(int sampleRate, int blockFrames, int channels, int inputNode, int outputNode, out string error)
+        {
+            bool matches = IsPrepared && SampleRate == sampleRate && Channels == channels && blockFrames <= MaxBlockSize && InputNode == inputNode && OutputNode == outputNode;
+            if (!matches && !TryPrepare(sampleRate, blockFrames, channels, inputNode, outputNode, out error))
+            {
+                return false;
+            }
+
+            if (!TryRestoreModulation())
+            {
+                error = "A modulation target refused its original value.";
+                return false;
+            }
+
+            error = string.Empty;
+            return true;
+        }
+
         internal bool TryRestoreModulation()
         {
             if (!_hasAnyControlEdge)

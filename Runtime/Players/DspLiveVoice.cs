@@ -369,6 +369,12 @@ namespace WallstopStudios.DxAudio
             _layout.Invalidate();
             _deviceRevision = unchecked(_deviceRevision + 1);
             _deviceChanged = true;
+            if (!_busy)
+            {
+                // A fresh notification is a retry request even if a graph read defers it.
+                _retryLayout = false;
+            }
+
             if (!IsBusy)
             {
                 _ = Reload();
@@ -645,6 +651,14 @@ namespace WallstopStudios.DxAudio
                 return false;
             }
 
+            // Check the caller's arguments before a notification can substitute the device layout.
+            if (!preserveOutput && (totalFrames < 0L || (asset == null && (sampleRate <= 0 || channels < 1 || 2 < channels))))
+            {
+                StopLive();
+                error = "Use a positive sample rate, one or two channels and a nonnegative frame count.";
+                return false;
+            }
+
             // Keep the previous bindings when a new graph has no usable output.
             int sink = -1;
             if (!preserveOutput && asset == null && (graph == null || (!graph.IsPrepared && !graph.TryFindUniqueSink(out sink))))
@@ -849,13 +863,7 @@ namespace WallstopStudios.DxAudio
             }
 
             // Validate a replacement before the renderer discards the old graph's rewind state.
-            if (totalFrames < 0L || sampleRate <= 0 || channels < 1 || 2 < channels)
-            {
-                error = "Use a positive sample rate, one or two channels and a nonnegative frame count.";
-                return false;
-            }
-
-            if (_producer.IsPrepared && !graph.IsPrepared && !graph.TryPrepare(sampleRate, chunkFrames, channels, inputNode, outputNode, out error))
+            if (_producer.IsPrepared && !graph.TryPrepareForRender(sampleRate, chunkFrames, channels, inputNode, outputNode, out error))
             {
                 return false;
             }

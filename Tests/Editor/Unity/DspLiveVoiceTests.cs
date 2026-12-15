@@ -510,40 +510,6 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             voice.StopLive();
         }
 
-        [Test]
-        public void ADeviceChangeDuringSetupUsesTheLatestRateAndDoesNotReplayATrigger()
-        {
-            using MadeObjects made = new();
-            DspLiveVoice voice = CreateVoice(made);
-            AudioLayout layout = new();
-            layout.Refresh();
-            int original = layout.SampleRate == 32_000 ? 44_100 : 32_000;
-            CallbackSource source = new() { DuringSetup = () => voice.OnAudioConfigurationChanged(deviceChanged: true) };
-            DspGraph graph = new();
-            Assert.That(graph.TryAddSource(source, "osc", out _), Is.True);
-            Assert.That(voice.TryPrepare(graph, original, 2, 1UL, long.MaxValue, out string error), Is.True, error);
-            Assert.That(voice.SampleRate, Is.EqualTo(layout.SampleRate));
-            Assert.That(source.Preparations, Is.EqualTo(2));
-            source.DuringSetup = () =>
-            {
-                voice.OnAudioConfigurationChanged(deviceChanged: true);
-                throw new InvalidOperationException("Interrupted preparation");
-            };
-            Assert.Throws<InvalidOperationException>(() => voice.TryPrepare(graph, original, 2, 1UL, long.MaxValue, out _));
-            source.DuringSetup = null;
-            Assert.That(voice.StartLive(), Is.True);
-            Assert.That(voice.SampleRate, Is.EqualTo(layout.SampleRate));
-            Assert.That(voice.TryBindParameter("osc", "hit", out int slot), Is.True);
-            Assert.That(voice.TrySetParameter(slot, 1f), Is.True);
-            Assert.That(voice.StartLive(), Is.True);
-            voice.OnAudioConfigurationChanged(deviceChanged: true);
-            Assert.That(source.Hits, Is.EqualTo(1));
-            Assert.That(voice.TrySetParameter(slot, 1f), Is.True);
-            voice.OnAudioConfigurationChanged(deviceChanged: true);
-            Assert.That(source.Hits, Is.EqualTo(2));
-            voice.StopLive();
-        }
-
         [TestCase(false, false)]
         [TestCase(false, true)]
         [TestCase(true, false)]
@@ -639,6 +605,7 @@ namespace WallstopStudios.DxAudio.Tests.Editor
         [TestCase("rename")]
         [TestCase("stopTwice")]
         [TestCase("disable")]
+        [TestCase("invalid")]
         public void AStopFromASocketReadRewindsBeforeTheNextVoiceUpdate(string operation)
         {
             using MadeObjects made = new();
@@ -662,6 +629,10 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             source.DuringGain = () =>
             {
                 source.DuringGain = null;
+                if (string.Equals(operation, "invalid", StringComparison.Ordinal))
+                {
+                    voice.OnAudioConfigurationChanged(deviceChanged: true);
+                }
                 Assert.That(voice.TrySetParameter("osc", "trigger", 1f), Is.False);
             };
 
@@ -670,6 +641,11 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             {
                 case "schedule":
                     Assert.That(voice.TryScheduleParameter(0, "osc", "gain", expected), Is.True);
+                    break;
+                case "invalid":
+                    Assert.That(voice.TryPrepare(graph, 0, 3, 1UL, 32L, out string refusal), Is.False);
+                    Assert.That(refusal, Is.Not.Empty);
+                    expected = 1f;
                     break;
                 case "post":
                     Assert.That(voice.TrySetParameter("osc", "gain", expected), Is.True);

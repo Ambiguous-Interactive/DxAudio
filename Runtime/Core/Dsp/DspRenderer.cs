@@ -362,22 +362,8 @@ namespace WallstopStudios.DxAudio
             }
 
             using ParameterScope parameters = new(this);
-            bool graphMatches =
-                graph.IsPrepared
-                && graph.SampleRate == sampleRate
-                && graph.Channels == channels
-                && blockFrames <= graph.MaxBlockSize
-                && graph.InputNode == inputNode
-                && graph.OutputNode == outputNode;
-
-            if (!graphMatches && !graph.TryPrepare(sampleRate, blockFrames, channels, inputNode, outputNode, out error))
+            if (!graph.TryPrepareForRender(sampleRate, blockFrames, channels, inputNode, outputNode, out error))
             {
-                return false;
-            }
-
-            if (!graph.TryRestoreModulation())
-            {
-                error = "A modulation target refused its original value.";
                 return false;
             }
 
