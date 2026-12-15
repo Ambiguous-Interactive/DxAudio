@@ -972,6 +972,33 @@ namespace WallstopStudios.DxAudio
             return kind is LiveParameterKind.Level or LiveParameterKind.Waiting || (!mixed && kind == LiveParameterKind.Mixed);
         }
 
+        internal void DiscardPreviews()
+        {
+            if (_firstPreview < 0)
+            {
+                return;
+            }
+
+            // Preserve stages that received a setter call or an explicit binding later in the batch.
+            int keep = _firstPreview;
+            for (int i = keep; i < _baselineCount; ++i)
+            {
+                if (!_baselines[i].Preview)
+                {
+                    _baselines[keep++] = _baselines[i];
+                }
+            }
+
+            if (keep < _baselineCount)
+            {
+                Array.Clear(_baselines, keep, _baselineCount - keep);
+                _baselineCount = keep;
+                _nextBaseline = 0;
+            }
+
+            _firstPreview = -1;
+        }
+
         private void Bind(ref Broadcast update, int node, DspChain chain)
         {
             update.Owner = _liveOwner;
@@ -1579,33 +1606,6 @@ namespace WallstopStudios.DxAudio
             {
                 _baselines[index].Preview = false;
             }
-        }
-
-        internal void DiscardPreviews()
-        {
-            if (_firstPreview < 0)
-            {
-                return;
-            }
-
-            // Preserve stages that received a setter call or an explicit binding later in the batch.
-            int keep = _firstPreview;
-            for (int i = keep; i < _baselineCount; ++i)
-            {
-                if (!_baselines[i].Preview)
-                {
-                    _baselines[keep++] = _baselines[i];
-                }
-            }
-
-            if (keep < _baselineCount)
-            {
-                Array.Clear(_baselines, keep, _baselineCount - keep);
-                _baselineCount = keep;
-                _nextBaseline = 0;
-            }
-
-            _firstPreview = -1;
         }
 
         private bool HasBaseline(DspSource source, DspEffect effect, string parameterKey, float? sample = null)
