@@ -1164,16 +1164,13 @@ namespace WallstopStudios.DxAudio
                     )
                     {
                         _lastTarget = index;
+                        bool refresh =
+                            !_resolvingParameter && (requireCacheEntry || schedule) && (cached.Kind != LiveParameterKind.Level || (chain != null && cached.EffectIndex < 0));
                         nodeIndex = cached.NodeIndex;
                         effectIndex = cached.EffectIndex;
                         resolvedKey = cached.ResolvedKey;
                         targetIndex = index;
-                        if (!_resolvingParameter && (requireCacheEntry || schedule) && (cached.Kind != LiveParameterKind.Level || (chain != null && effectIndex < 0)))
-                        {
-                            return RefreshBaselines(cached, chain);
-                        }
-
-                        return true;
+                        return !refresh || RefreshBaselines(cached, chain);
                     }
 
                     existingCacheIndex = index;
