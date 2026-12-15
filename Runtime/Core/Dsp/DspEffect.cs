@@ -158,14 +158,5 @@ namespace WallstopStudios.DxAudio
         /// Every part is positive, so an override allocates and returns. Validation stays in <see cref="TryPrepare"/>.
         /// </remarks>
         protected abstract void PrepareCore(int sampleRate, int maxBlockSize, int channels);
-
-        internal bool IsRegisteredTrigger(string key)
-        {
-            return _parameters != null
-                && _parameters.TryGetDescriptor(key, out DspParameterDescriptor control)
-                && control.IsWriteOnly
-                && TryGetParameterDescriptor(key, out DspParameterDescriptor visible)
-                && visible.IsWriteOnly;
-        }
     }
 }

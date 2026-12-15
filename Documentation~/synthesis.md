@@ -136,9 +136,10 @@ latest value. A pump applies readable levels before write-only triggers, even if
 trigger first. The same rule applies to `DspLiveGraphProducer.DrainParameters`.
 
 With a producer, call `WarmParameter` for each key and check the result before streaming.
-One broadcast can need a saved value for each matching effect. A level hidden by bypass still
-needs room when it becomes readable. Warmup fails if the renderer cannot reserve those values
-within its limit of 1,024.
+One broadcast can need a saved value for each matching effect. Even a trigger can become
+readable on a custom stage, so warmup reserves a place for it too. Warmup fails if the
+renderer cannot save those values within its limit of 1,024. If a queued level cannot fit,
+it and hits on that node stay pending. Prepare the graph again and warm fewer controls.
 
 Register triggers as write-only when building a custom module. If a level's descriptor says
 you can read it but its getter returns false, the level stays pending until the getter works.

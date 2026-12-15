@@ -585,12 +585,15 @@ namespace WallstopStudios.DxAudio
                 _lastTarget = slot;
             }
 
-            if (
-                !IsPrepared
-                || !TryResolveAndCaptureTarget(nodePath, parameterKey, requireCacheEntry: false, out int node, out int effect, out string key, out int index, checkAccess)
-            )
+            if (!IsPrepared)
             {
                 return (-1, -1, null, LiveParameterKind.Hit, -1);
+            }
+
+            if (!TryResolveAndCaptureTarget(nodePath, parameterKey, requireCacheEntry: false, out int node, out int effect, out string key, out int index, checkAccess))
+            {
+                // A known level that could not fit must not let a hit through at the old gain.
+                return (-1, -1, null, 0 <= node ? LiveParameterKind.Waiting : LiveParameterKind.Hit, -1);
             }
 
             return (node, effect, key, index < 0 ? Classify(node, effect, key) : _resolvedTargets[index].Kind, index);
@@ -609,9 +612,9 @@ namespace WallstopStudios.DxAudio
 
         internal bool TryApplyLevel(int node, int effect, string key, float value, out bool retry)
         {
-            retry = false;
             if (0 <= effect || !_graph.TryGetChain(node, out DspChain chain) || chain.Count < 2)
             {
+                retry = false;
                 return TryApplyResolved(node, effect, key, value);
             }
 
@@ -639,6 +642,7 @@ namespace WallstopStudios.DxAudio
                 ++AppliedEventCount;
             }
 
+            retry = false;
             return applied;
         }
 
@@ -660,7 +664,7 @@ namespace WallstopStudios.DxAudio
                 return chain[Math.Max(0, target.EffectIndex)].TryGetParameter(target.ResolvedKey, out _);
             }
 
-            return Classify(target.NodeIndex, target.EffectIndex, target.ResolvedKey) is LiveParameterKind.Level or LiveParameterKind.Partial;
+            return Classify(target.NodeIndex, target.EffectIndex, target.ResolvedKey) is LiveParameterKind.Level or LiveParameterKind.Waiting;
         }
 
         private bool RenderNextInternalBlock()
@@ -777,10 +781,12 @@ namespace WallstopStudios.DxAudio
                 {
                     int effect = -1;
                     string key = parameterKey;
+                    bool supported = false;
                     bool valid = false;
                     if (_graph.TryGetSource(node, out DspSource source))
                     {
-                        valid = source.SupportsParameter(key) && TryCaptureBaseline(source, null, key, requireCacheEntry);
+                        supported = source.SupportsParameter(key);
+                        valid = supported && TryCaptureBaseline(source, null, key, requireCacheEntry);
                     }
                     else if (_graph.TryGetChain(node, out chain))
                     {
@@ -795,9 +801,18 @@ namespace WallstopStudios.DxAudio
 
                         if (reuse || TryParseChainKey(parameterKey, chain.Count, out effect, out key))
                         {
-                            bool supported = 0 <= effect ? chain.SupportsParameter(effect, key) : chain.SupportsParameter(key);
+                            supported = 0 <= effect ? chain.SupportsParameter(effect, key) : chain.SupportsParameter(key);
                             valid = supported && TryCaptureChainBaselines(chain, effect, key, requireCacheEntry);
                         }
+                    }
+
+                    if (supported && !valid)
+                    {
+                        nodeIndex = node;
+                        effectIndex = effect;
+                        resolvedKey = key;
+                        targetIndex = -1;
+                        return false;
                     }
 
                     if (valid && IsPrepared)
@@ -925,7 +940,7 @@ namespace WallstopStudios.DxAudio
 
             if (hidden)
             {
-                return readable ? LiveParameterKind.Partial : LiveParameterKind.Hidden;
+                return readable ? LiveParameterKind.Waiting : LiveParameterKind.Hidden;
             }
 
             return readable ? LiveParameterKind.Level : LiveParameterKind.Hit;
@@ -965,7 +980,7 @@ namespace WallstopStudios.DxAudio
             }
 
             bool readable = source != null ? source.TryGetParameter(key, out float value) : effect.TryGetParameter(key, out value);
-            if (!readable && (!warm || !TrackLiveParameters || (source != null ? source.IsRegisteredTrigger(key) : effect.IsRegisteredTrigger(key))))
+            if (!readable && (!warm || !TrackLiveParameters))
             {
                 return true;
             }
@@ -975,7 +990,7 @@ namespace WallstopStudios.DxAudio
                 return false;
             }
 
-            // A bypassed level needs a slot now. Capture its value when it first becomes readable.
+            // Even a write-only key can become readable on a custom stage. Reserve its slot at warmup.
             EnsureBaselineCapacity(_baselineCount + 1);
             _baselines[_baselineCount] = new ParameterBaseline
             {
@@ -1004,7 +1019,7 @@ namespace WallstopStudios.DxAudio
                 if (
                     !effect.SupportsParameter(parameterKey)
                     || HasBaseline(null, effect, parameterKey)
-                    || (!effect.TryGetParameter(parameterKey, out _) && (!warm || !TrackLiveParameters || effect.IsRegisteredTrigger(parameterKey)))
+                    || (!effect.TryGetParameter(parameterKey, out _) && (!warm || !TrackLiveParameters))
                 )
                 {
                     continue;
@@ -1226,6 +1241,6 @@ namespace WallstopStudios.DxAudio
         Level = 1,
         Hidden = 2,
         Hit = 3,
-        Partial = 4,
+        Waiting = 4,
     }
 }

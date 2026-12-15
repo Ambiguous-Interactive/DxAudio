@@ -355,7 +355,7 @@ namespace WallstopStudios.DxAudio
                     {
                         // A later setter may enable this control. Watch it without taking the worker's value.
                         hits[candidates++] = (slot, Empty, target);
-                        if (access == LiveParameterKind.Partial || (access == LiveParameterKind.Hit && kind[slot] != default && key != null))
+                        if (access == LiveParameterKind.Waiting || (access == LiveParameterKind.Hit && kind[slot] != default && key != null))
                         {
                             // Keep hits on this rack pending until every matching stage can take the level.
                             kind[slot] = access;
@@ -403,7 +403,7 @@ namespace WallstopStudios.DxAudio
                         if (renderer.CouldBeLevel(hits[later].index))
                         {
                             LiveParameterKind current = renderer.ResolveLiveTarget(other, _nodePaths[other], _parameterKeys[other]).kind;
-                            if (current == LiveParameterKind.Level || (current == LiveParameterKind.Partial && kind[other] != current))
+                            if (current == LiveParameterKind.Level || (current == LiveParameterKind.Waiting && kind[other] != current))
                             {
                                 NoteWrite(other);
                                 return applied;
