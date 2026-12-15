@@ -482,11 +482,12 @@ namespace WallstopStudios.DxAudio
                 _pendingFlush = false;
                 _sink.Stop();
                 _pump.Reset();
-                _channel?.ClearPending();
                 _producer.Reset();
             }
             finally
             {
+                // A baseline setter can post another hit before it returns or throws.
+                _channel?.ClearPending();
                 _stopPending = false;
             }
         }

@@ -188,6 +188,65 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             voice.StopLive();
         }
 
+        [TestCase(false, false)]
+        [TestCase(false, true)]
+        [TestCase(true, false)]
+        [TestCase(true, true)]
+        public void StoppingDiscardsHitsPostedWhileRestoringLevels(bool inSetter, bool fail)
+        {
+            using MadeObjects made = new();
+            DspLiveVoice voice = CreateVoice(made);
+            CallbackSource source = new();
+            DspGraph graph = new();
+            Assert.That(graph.TryAddSource(source, "osc", out _), Is.True);
+            Assert.That(voice.TryPrepare(graph, 48_000, 2, 7UL, long.MaxValue, out string error), Is.True, error);
+            Assert.That(voice.TryBindParameter("osc", "trigger", out int hit), Is.True);
+            Assert.That(voice.TrySetParameter("osc", "gain", 0.25f), Is.True);
+            Assert.That(voice.StartLive(), Is.True);
+            source.DuringGain = () =>
+            {
+                Assert.That(voice.TrySetParameter(hit, 1f), Is.True);
+                if (fail)
+                {
+                    throw new InvalidOperationException("Gain restore failed.");
+                }
+            };
+            void Stop()
+            {
+                if (!inSetter)
+                {
+                    voice.StopLive();
+                    return;
+                }
+
+                Action restore = source.DuringGain;
+                source.DuringGain = () =>
+                {
+                    source.DuringGain = restore;
+                    voice.StopLive();
+                };
+                Assert.That(voice.TrySetParameter("osc", "gain", 0.5f), Is.True);
+                voice.Pump();
+            }
+
+            if (fail)
+            {
+                Assert.Throws<InvalidOperationException>(Stop);
+            }
+            else
+            {
+                Stop();
+            }
+
+            source.DuringGain = null;
+            Assert.That(voice.StartLive(), Is.True);
+            Assert.That(source.Hits, Is.Zero);
+            Assert.That(voice.TrySetParameter(hit, 1f), Is.True);
+            voice.Pump();
+            Assert.That(source.Hits, Is.EqualTo(1));
+            voice.StopLive();
+        }
+
         [TestCase(true, TestName = "Stopping in a live setter restores the original gain")]
         [TestCase(false, TestName = "Stopping in the first render discards the block")]
         public void AStopDuringTheFirstPumpDiscardsTheInFlightBlock(bool inSetter)
@@ -295,6 +354,7 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             public override string DisplayName => "Callback";
             public Action DuringGain { get; set; }
             public Action DuringRender { get; set; }
+            public int Hits { get; private set; }
 
             private float _gain = 1f;
 
@@ -309,6 +369,11 @@ namespace WallstopStudios.DxAudio.Tests.Editor
                         _gain = value;
                     }
                 );
+            }
+
+            public override void Trigger(int sampleOffset)
+            {
+                ++Hits;
             }
 
             public override void Process(float[] buffer, int offset, int count, int channels)
