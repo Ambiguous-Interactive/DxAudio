@@ -93,6 +93,7 @@ namespace WallstopStudios.DxAudio
         private long _graphCursorFrame;
         private ScheduledEvent[] _events = Array.Empty<ScheduledEvent>();
         private int _eventCount;
+        private int _pendingSchedules;
         private int _eventIndex;
         private ParameterBaseline[] _baselines = Array.Empty<ParameterBaseline>();
         private int _baselineCount;
@@ -477,7 +478,7 @@ namespace WallstopStudios.DxAudio
                 || (NeedsReset && IsBusy)
                 || frame < _graphCursorFrame
                 || frame < 0L
-                || MaximumScheduledEvents <= _eventCount
+                || MaximumScheduledEvents <= _eventCount + _pendingSchedules
                 || !AudioMath.IsFinite(value)
                 || string.IsNullOrWhiteSpace(nodePath)
                 || string.IsNullOrWhiteSpace(parameterKey)
@@ -486,26 +487,22 @@ namespace WallstopStudios.DxAudio
                 return false;
             }
 
-            if (
-                !TryResolveAndCaptureTarget(
-                    nodePath,
-                    parameterKey,
-                    requireCacheEntry: false,
-                    out int nodeIndex,
-                    out int effectIndex,
-                    out string resolvedKey,
-                    out int target,
-                    schedule: true
-                )
-            )
+            // A getter can schedule a known key. Reserve this slot before it can fill the timeline.
+            int nodeIndex;
+            int effectIndex;
+            string resolvedKey;
+            int target;
+            ++_pendingSchedules;
+            try
             {
-                return false;
+                if (!TryResolveAndCaptureTarget(nodePath, parameterKey, requireCacheEntry: false, out nodeIndex, out effectIndex, out resolvedKey, out target, schedule: true))
+                {
+                    return false;
+                }
             }
-
-            // A getter can schedule a known parameter while resolving a new key.
-            if (MaximumScheduledEvents <= _eventCount)
+            finally
             {
-                return false;
+                --_pendingSchedules;
             }
 
             EnsureEventCapacity(_eventCount + 1);
@@ -794,9 +791,10 @@ namespace WallstopStudios.DxAudio
                 baseline.RestorePending = true;
                 bool readable = baseline.TryRead(out float current);
                 LiveParameterKind kind = DeclaredKind(baseline.Source, baseline.Effect, key);
+                _baselines[index].Declared |= kind == LiveParameterKind.Level;
                 if (!readable || kind == LiveParameterKind.Hit)
                 {
-                    _baselines[index].RestorePending = kind != LiveParameterKind.Hit && (retry || baseline.Declared || kind == LiveParameterKind.Level);
+                    _baselines[index].RestorePending = kind != LiveParameterKind.Hit && (retry || _baselines[index].Declared);
                 }
                 else
                 {
@@ -1160,17 +1158,16 @@ namespace WallstopStudios.DxAudio
                     if (
                         chainUnchanged
                         && (!requireCacheEntry || cached.Warmed)
-                        && (!checkAccess || cached.Kind == Classify(cached.NodeIndex, cached.EffectIndex, cached.ResolvedKey, capture: cached.Kind != LiveParameterKind.Level).kind)
+                        && (!checkAccess || cached.Kind == Classify(cached.NodeIndex, cached.EffectIndex, cached.ResolvedKey, capture: !cached.Confirmed).kind)
                     )
                     {
                         _lastTarget = index;
-                        bool refresh =
-                            !_resolvingParameter && (requireCacheEntry || schedule) && (cached.Kind != LiveParameterKind.Level || (chain != null && cached.EffectIndex < 0));
+                        bool refresh = (requireCacheEntry || schedule) && (!cached.Confirmed || (chain != null && cached.EffectIndex < 0));
                         nodeIndex = cached.NodeIndex;
                         effectIndex = cached.EffectIndex;
                         resolvedKey = cached.ResolvedKey;
                         targetIndex = index;
-                        return !refresh || RefreshBaselines(cached, chain);
+                        return !refresh || RefreshBaselines(index, chain);
                     }
 
                     existingCacheIndex = index;
@@ -1302,9 +1299,17 @@ namespace WallstopStudios.DxAudio
             return false;
         }
 
-        private bool RefreshBaselines(in ResolvedParameterTarget target, DspChain chain)
+        private bool RefreshBaselines(int index, DspChain chain)
         {
-            // A warmed trigger may have acquired a readable level before this schedule.
+            // A getter can refresh a different warmed key but cannot recursively refresh itself.
+            ref ResolvedParameterTarget target = ref _resolvedTargets[index];
+            if (target.Refreshing)
+            {
+                return false;
+            }
+
+            bool resolving = _resolvingParameter;
+            target.Refreshing = true;
             _resolvingParameter = true;
             try
             {
@@ -1327,7 +1332,8 @@ namespace WallstopStudios.DxAudio
             }
             finally
             {
-                _resolvingParameter = false;
+                _resolvingParameter = resolving;
+                target.Refreshing = false;
             }
         }
 
@@ -1366,6 +1372,7 @@ namespace WallstopStudios.DxAudio
                 entry.Kind = LiveParameterKind.Level;
             }
 
+            entry.Confirmed = entry.Kind == LiveParameterKind.Level && 0 <= firstBaseline && _baselines[firstBaseline].Declared;
             if (0 <= existingIndex && existingIndex < _resolvedTargetCount)
             {
                 _resolvedTargets[existingIndex] = entry;
@@ -1386,7 +1393,7 @@ namespace WallstopStudios.DxAudio
         private bool CheckAtWrite(int target)
         {
             // A hidden level can become readable between scheduling and rendering.
-            return target < 0 || _resolvedTargets[target].Kind != LiveParameterKind.Level;
+            return target < 0 || !_resolvedTargets[target].Confirmed;
         }
 
         private bool CaptureBeforeWrite(DspSource source, DspEffect stage, string key)
@@ -1677,10 +1684,13 @@ namespace WallstopStudios.DxAudio
 
                 if (sample.HasValue)
                 {
-                    bool declared = DeclaredKind(source, effect, parameterKey) == LiveParameterKind.Level;
-                    _baselines[index].Declared = _baselines[index].Declared || declared;
                     _baselines[index].InitialValue ??= _graph.UnmodulatedValue(existing.Node, effect, parameterKey, sample);
                 }
+            }
+
+            if (!existing.Declared && DeclaredKind(source, effect, parameterKey) == LiveParameterKind.Level)
+            {
+                _baselines[index].Declared = true;
             }
 
             _nextBaseline = index + 1 < _baselineCount ? index + 1 : 0;
@@ -2057,6 +2067,8 @@ namespace WallstopStudios.DxAudio
             public int? ChainVersion;
             public string ResolvedKey;
             public bool Warmed;
+            public bool Confirmed;
+            public bool Refreshing;
             public int FirstBaseline;
             public int FirstHit;
             public LiveParameterKind Kind;

@@ -2334,8 +2334,9 @@ namespace WallstopStudios.DxAudio.Tests
             Assert.That(gain.Level, Is.EqualTo(1f));
         }
 
-        [Test]
-        public void SchedulingAWarmedTriggerSavesItsNewLevel()
+        [TestCase(false)]
+        [TestCase(true)]
+        public void SchedulingAWarmedTriggerSavesItsNewLevel(bool nested)
         {
             HitEffect effect = new();
             DspChain chain = new();
@@ -2344,7 +2345,22 @@ namespace WallstopStudios.DxAudio.Tests
             Assert.That(producer.WarmParameter("rack", "accent"), Is.True);
             effect.MakeAccentReadable();
             Assert.That(effect.TrySetParameter("accent", 0.75f), Is.True);
-            Assert.That(producer.TryScheduleParameter(1, "rack", "accent", 0.25f), Is.True);
+            void Schedule()
+            {
+                effect.OnRead = null;
+                Assert.That(producer.TryScheduleParameter(1, "rack", "accent", 0.25f), Is.True);
+            }
+
+            if (nested)
+            {
+                effect.OnRead = Schedule;
+                Assert.That(producer.WarmParameter("rack", "0.gain"), Is.True);
+            }
+            else
+            {
+                Schedule();
+            }
+
             Assert.That(effect.TrySetParameter("accent", 0.5f), Is.True);
             producer.Render(new float[4], 4, 1, 0);
             Assert.That(effect.GainAtHit, Is.EqualTo(0.25f));
