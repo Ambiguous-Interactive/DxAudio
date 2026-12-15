@@ -794,6 +794,8 @@ namespace WallstopStudios.DxAudio
                 return false;
             }
 
+            // A lookup can still leave the value pending. Only a write owns this new node.
+            update.Owner = null;
             update.Node = node;
             update.RequiredStage = 1 < count ? Math.Max(required, 1) : -1;
             return true;
