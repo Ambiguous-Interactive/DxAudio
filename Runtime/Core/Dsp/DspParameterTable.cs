@@ -202,7 +202,7 @@ namespace WallstopStudios.DxAudio
                 try
                 {
                     bool supported = source != null ? source.SupportsParameter(key) : effect.SupportsParameter(key);
-                    sample = supported ? probe._sample : null;
+                    sample = probe._sample;
                     return supported;
                 }
                 finally

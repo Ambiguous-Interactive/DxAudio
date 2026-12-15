@@ -54,6 +54,10 @@ namespace WallstopStudios.DxAudio
             }
         }
 
+        internal object ControlIdentity { get; private set; }
+        internal object[] ControlOrder { get; private set; }
+        internal object[] SlotOrder { get; private set; }
+        internal int[] ControlIndices => _distinct;
         internal int StructureVersion { get; private set; }
         internal int ParameterDepth { get; set; }
 
@@ -88,6 +92,8 @@ namespace WallstopStudios.DxAudio
             }
 
             _effects.Add(effect);
+            SlotOrder = null;
+            ControlOrder = null;
             ++StructureVersion;
         }
 
@@ -102,6 +108,8 @@ namespace WallstopStudios.DxAudio
             }
 
             _distinct = null;
+            SlotOrder = null;
+            ControlOrder = null;
             ++StructureVersion;
             return true;
         }
@@ -111,6 +119,8 @@ namespace WallstopStudios.DxAudio
             RequireEditable();
             _effects.Clear();
             _distinct = null;
+            SlotOrder = null;
+            ControlOrder = null;
             ++StructureVersion;
         }
 
@@ -307,14 +317,32 @@ namespace WallstopStudios.DxAudio
             return _distinct[stage];
         }
 
-        internal void IndexControls()
+        internal int FirstControlSlot(int index)
         {
-            if (_distinct?.Length == Count)
+            return Array.IndexOf(_distinct, index);
+        }
+
+        internal void IndexControls(int slot)
+        {
+            ControlIdentity ??= new object();
+            if ((0 <= slot ? SlotOrder : ControlOrder) != null)
             {
                 return;
             }
 
-            // One bit per distinct effect. Warm order can change across devices.
+            if (0 <= slot)
+            {
+                object[] slots = new object[Count];
+                for (int i = 0; i < Count; ++i)
+                {
+                    slots[i] = _effects[i].ControlIdentity;
+                }
+
+                SlotOrder = slots;
+                return;
+            }
+
+            // One bit per distinct effect, even if several slots share it.
             int[] indices = new int[Count];
             int count = 0;
             for (int i = 0; i < Count; ++i)
@@ -324,6 +352,13 @@ namespace WallstopStudios.DxAudio
             }
 
             _distinct = indices;
+            object[] order = new object[count];
+            for (int i = 0; i < Count; ++i)
+            {
+                order[RefusalIndex(i)] = _effects[i].ControlIdentity;
+            }
+
+            ControlOrder = order;
         }
 
         internal int FindSlot(DspEffect effect, int hint)

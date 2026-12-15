@@ -21,6 +21,10 @@ All notable changes to this package are documented here. The format follows [Kee
 
 ### Fixed
 
+- Save the first readable value when a DSP trigger becomes a level. Reset restores it after scheduled or direct changes ([#428](https://github.com/Ambiguous-Interactive/DxAudio/issues/428)).
+- Stop later scheduled hits when a live voice stops during a callback ([#429](https://github.com/Ambiguous-Interactive/DxAudio/issues/429)).
+- Wait for every refused level after reordering effects before firing a shared trigger ([#430](https://github.com/Ambiguous-Interactive/DxAudio/issues/430)).
+- Skip scheduled changes to newly added effects until you warm their keys or schedule another change ([#431](https://github.com/Ambiguous-Interactive/DxAudio/issues/431)).
 - Live controls keep their graph during callbacks. Modulation follows moved effects. Voices retry failed resets before playback ([#420](https://github.com/Ambiguous-Interactive/DxAudio/issues/420)).
 - Rendering keeps its graph, seed and playhead when a callback tries to edit or restart the graph ([#422](https://github.com/Ambiguous-Interactive/DxAudio/issues/422)).
 - Apply queued live levels before a hit and limit work when setters post more changes ([#417](https://github.com/Ambiguous-Interactive/DxAudio/issues/417)).

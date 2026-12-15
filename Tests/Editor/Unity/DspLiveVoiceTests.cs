@@ -481,6 +481,62 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             Assert.That(voice.IsPrepared, Is.True);
         }
 
+        [TestCase(0, false, false)]
+        [TestCase(0, true, true)]
+        [TestCase(1, true, false)]
+        [TestCase(1, false, true)]
+        [TestCase(1024, false, false)]
+        [TestCase(1024, true, true)]
+        public void StoppingInAScheduledSetterLeavesTheNextHitForRestart(int delay, bool disable, bool fail)
+        {
+            using MadeObjects made = new();
+            DspLiveVoice voice = CreateVoice(made);
+            CallbackSource source = new();
+            DspGraph graph = new();
+            Assert.That(graph.TryAddSource(source, "note", out _), Is.True);
+            Assert.That(voice.TryPrepare(graph, 48_000, 1, 7UL, 2048, out string error), Is.True, error);
+            Assert.That(voice.TryScheduleParameter(0, "note", "gain", 0.25f), Is.True);
+            Assert.That(voice.TryScheduleParameter(delay, "note", "trigger", 1f), Is.True);
+            source.DuringGain = () =>
+            {
+                source.DuringGain = null;
+                if (disable)
+                {
+                    voice.OnDisable();
+                }
+                else
+                {
+                    voice.StopLive();
+                }
+
+                if (fail)
+                {
+                    throw new InvalidOperationException("Interrupted setter.");
+                }
+            };
+
+            if (fail)
+            {
+                Assert.Throws<InvalidOperationException>(() => voice.StartLive());
+            }
+            else
+            {
+                Assert.That(voice.StartLive(), Is.False);
+            }
+
+            Assert.That(source.Hits, Is.Zero);
+            Assert.That(voice.BufferedSeconds, Is.Zero);
+            Assert.That(voice.StartLive(), Is.True);
+            // A busy editor may stop after one 512-frame chunk per pump.
+            voice.Pump();
+            voice.Pump();
+            Assert.That(source.Hits, Is.EqualTo(1));
+            float[] audio = new float[2];
+            voice.ProcessBuffer(audio, 1);
+            Assert.That(audio, Is.All.EqualTo(0.25f));
+            voice.StopLive();
+        }
+
         private sealed class CallbackSource : DspSource
         {
             public override string DisplayName => "Callback";

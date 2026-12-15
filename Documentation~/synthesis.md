@@ -136,10 +136,12 @@ latest value. A pump applies readable levels before write-only triggers, even if
 trigger first. The same rule applies to `DspLiveGraphProducer.DrainParameters`.
 
 With a producer, call `WarmParameter` for each key and check the result before streaming.
-A broadcast reserves one saved value per distinct effect in the rack. This includes
+For offline rendering, use `DspRenderer.TryWarmParameter`. In both cases a broadcast
+reserves one saved value per distinct effect in the rack. This includes
 effects that might start accepting the key later. An indexed key such as `0.gain` reserves
 one value. Even a trigger can become readable on a custom stage. Warmup fails if the
-renderer cannot save those values within its limit of 1,024. If a queued level cannot fit,
+renderer cannot save those values within its limit of 1,024. It also caches up to 1,024
+paths and keys, including aliases for the same effect. If a queued level cannot fit,
 it and hits on that node stay pending. Prepare the graph again and warm fewer controls.
 
 Register triggers as write-only when building a custom module. If a level's descriptor says
@@ -152,6 +154,7 @@ If a level setter returns false, the level and hits on that node stay pending. O
 can still play. If a level setter throws, the pump stops and leaves the level pending. A newer
 write replaces the value in either case. A replacement still waits for each control
 that refused an earlier value, even if another stage also refuses the replacement.
+When a reload creates new effects, keep the same order.
 
 A broadcast visits each matching stage in order, even if two stages use the same effect
 instance. When several stages declare the same level, the level and hits on that rack wait
@@ -178,7 +181,18 @@ stops working in the meantime. Once the first trigger setter starts, the pump ne
 retries the hit.
 
 Direct and scheduled changes still call every setter for a shared key, even if a stage
-cannot report its level. Reset can only restore values the renderer could read.
+cannot report its level. When a trigger becomes a level, the renderer saves the
+first value it can read before writing. Warming or scheduling the key again
+also checks for a newly readable level. `Reset` restores that value even after
+`ClearEvents`. Each distinct effect and key uses one of the 1,024 saved values.
+An indexed key can save space on a large rack.
+
+Scheduled changes keep the slot or shared key you chose. If you add a stage
+before playback, the event skips it unless you reserve that effect and key.
+Call `TryWarmParameter` again or schedule a new value for the key before
+rendering. A new stage can then receive the earlier event and rewind on reset.
+If a pending command only inspects a new stage, the earlier event still
+skips it. The command binds the stage when it calls its setter.
 
 A change posted by a stage waits until the broadcast returns. Use keys such as `0.gain` to
 address stages independently. Avoid sending both `gain` and `0.gain` for the same level in
@@ -194,8 +208,17 @@ Retry after the original call returns. These checks do not synchronize threads.
 
 Finish pending updates before replacing an effect. Add, remove or clear stages between pumps,
 then warm the changed keys again. Editing a chain from its parameter getter or during a live
-batch throws `InvalidOperationException`. If you replace a stage before a retry, send its levels
-again. After an edit to the graph itself, prepare it again before draining pending hits.
+batch throws `InvalidOperationException`. A refused level follows its effect through
+a reorder for a shared key. If a trigger moves ahead of that level, the hit
+waits. Restore the order or cancel the batch and send separate indexed writes.
+
+A refused level cannot move between a source and a rack with the same path.
+Within a rack, an indexed retry waits for the same effect in the same slot.
+A new rack can reconnect a recreated effect at the same index. For a shared
+key, its first slot must stay the same. If the match is ambiguous, call
+`DspLiveParameterChannel.ClearPending` and post the new levels before sending
+hits. On a voice, `StopLive` clears the pending batch and resets playback.
+After editing the graph, prepare it again before draining hits.
 
 To switch graphs in response to a parameter change, save the request and call `TryPrepare`
 after the outer call returns. The renderer, producer and voice refuse a new graph during
@@ -218,7 +241,9 @@ Call `DspLiveGraphProducer.Reset` between drains. A call inside a drain has no e
 This keeps a reset from undoing a mute just before its hit, even when a setter throws.
 To stop a voice from a setter or render callback, call `StopLive`. The voice cancels
 queued changes, discards the current block and resets after the callback returns.
-`StartLive` returns false if the first pump stops the voice.
+Later scheduled changes wait, including those at the same frame. `StartLive`
+returns false if the first pump stops the voice. An explicit restart plays the
+timeline again from frame zero.
 
 If a separate call such as `TryGetModulationSocket` stops a voice, playback stops at
 once. The next start, pump, bind, schedule or prepare rewinds the graph first. You can
