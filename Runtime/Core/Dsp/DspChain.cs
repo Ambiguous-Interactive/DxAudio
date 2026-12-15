@@ -11,6 +11,8 @@ namespace WallstopStudios.DxAudio
     ///
     /// A chain is built and prepared before it processes audio, as the same rule the effects follow. Adding or
     /// removing an effect while the audio thread is inside <see cref="Process"/> would reorder a list mid-block.
+    /// Change the stages between live parameter batches. Editing them from a parameter getter or live setter throws
+    /// <see cref="InvalidOperationException"/> so a level and its trigger reach the same stage.
     /// </remarks>
     public sealed class DspChain
     {
@@ -51,6 +53,10 @@ namespace WallstopStudios.DxAudio
                 return held;
             }
         }
+
+        internal int StructureVersion { get; private set; }
+        internal int ParameterDepth { get; set; }
+
         private readonly List<DspEffect> _effects;
         private int _sampleRate;
         private int _maxBlockSize;
@@ -69,6 +75,7 @@ namespace WallstopStudios.DxAudio
         /// </remarks>
         public void Add(DspEffect effect)
         {
+            RequireEditable();
             if (effect == null)
             {
                 throw new ArgumentNullException(nameof(effect));
@@ -80,18 +87,28 @@ namespace WallstopStudios.DxAudio
             }
 
             _effects.Add(effect);
+            ++StructureVersion;
         }
 
         /// <summary>Removes the first occurrence of <paramref name="effect"/>.</summary>
         /// <returns><see langword="false"/> when the chain does not hold it.</returns>
         public bool Remove(DspEffect effect)
         {
-            return effect != null && _effects.Remove(effect);
+            RequireEditable();
+            if (effect == null || !_effects.Remove(effect))
+            {
+                return false;
+            }
+
+            ++StructureVersion;
+            return true;
         }
 
         public void Clear()
         {
+            RequireEditable();
             _effects.Clear();
+            ++StructureVersion;
         }
 
         /// <summary>Prepares every effect for the same rate, block size and channel count.</summary>
@@ -272,6 +289,14 @@ namespace WallstopStudios.DxAudio
 
             descriptor = new();
             return false;
+        }
+
+        private void RequireEditable()
+        {
+            if (0 < ParameterDepth)
+            {
+                throw new InvalidOperationException("Wait for the parameter update to finish before editing the chain.");
+            }
         }
     }
 }

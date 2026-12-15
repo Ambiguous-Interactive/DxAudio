@@ -129,6 +129,90 @@ step to leave the first 0.125 seconds silent. A kick with its default trigger st
 - **During play.** For continuous parameter changes, use `DspLiveVoice` on native players. On Web, use the
   `WebLiveAudioSink` bridge to Web Audio. The native audio filter callback is unavailable there.
 
+## Queue a level and a hit together
+
+Bind each control once. Queue changes with `DspLiveVoice.TrySetParameter`. Each slot keeps its
+latest value. A pump applies readable levels before write-only triggers, even if you bound the
+trigger first. The same rule applies to `DspLiveGraphProducer.DrainParameters`.
+
+With a producer, call `WarmParameter` for each key and check the result before streaming.
+A broadcast reserves one saved value per distinct effect in the rack. This includes
+effects that might start accepting the key later. An indexed key such as `0.gain` reserves
+one value. Even a trigger can become readable on a custom stage. Warmup fails if the
+renderer cannot save those values within its limit of 1,024. If a queued level cannot fit,
+it and hits on that node stay pending. Prepare the graph again and warm fewer controls.
+
+Register triggers as write-only when building a custom module. If a level's descriptor says
+you can read it but its getter returns false, the level stays pending until the getter works.
+A custom key without a descriptor counts as a trigger while its getter returns false.
+Once a level setter refuses a value, the pump waits for that level to become readable
+again, even without a descriptor.
+
+If a level setter returns false, the level and hits on that node stay pending. Other nodes
+can still play. If a level setter throws, the pump stops and leaves the level pending. A newer
+write replaces the value in either case. A replacement still waits for each control
+that refused an earlier value, even if another stage also refuses the replacement.
+
+A broadcast visits each matching stage in order, even if two stages use the same effect
+instance. When several stages declare the same level, the level and hits on that rack wait
+until all can read it.
+A stage still counts if it keeps its level descriptor while bypassed. If a later stage
+becomes hidden, refuses the value or throws, a retry resumes where it stopped. A new
+write (even of the same value), reset, change of producer or chain edit starts from the
+first stage again.
+
+A key shared with a write-only trigger counts as one hit. If it sets a level before the first
+trigger, the pump sends it ahead of ordinary hits. When several shared keys arrive
+together, the pump applies their leading levels before firing the first trigger.
+The pump skips levels that are still hidden when it first reaches them. A trigger can
+enable a later stage. The pump saves its first readable value before writing it.
+
+For example, stage zero may use `gain` to open a gate that lets stage one accept a level.
+Sending `gain` visits stage zero first. If the gate instead needs to hear the new level,
+bind `1.gain` and `0.gain` as separate controls. The pump then applies the level at stage
+one before firing the trigger at stage zero, even if you bound the trigger first.
+
+A refused level or an exception before the first trigger setter keeps the hit pending.
+The pump retries that level before sending other hits on the rack, even if the getter
+stops working in the meantime. Once the first trigger setter starts, the pump never
+retries the hit.
+
+Direct and scheduled changes still call every setter for a shared key, even if a stage
+cannot report its level. Reset can only restore values the renderer could read.
+
+A change posted by a stage waits until the broadcast returns. Use keys such as `0.gain` to
+address stages independently. Avoid sending both `gain` and `0.gain` for the same level in
+one pump. They occupy separate slots.
+
+Finish pending updates before replacing an effect. Add, remove or clear stages between pumps,
+then warm the changed keys again. Editing a chain from its parameter getter or during a live
+batch throws `InvalidOperationException`. If you replace a stage before a retry, send its levels
+again. After an edit to the graph itself, prepare it again before draining pending hits.
+
+A setter can post another change. Pending changes from a setter hold back hits on that node.
+Hits on other nodes can still play. When a hit posts its own key again, the next pass checks
+the key before sending other hits. A new level takes effect first. A repeat hit waits its turn
+behind the other hits in the batch, even across pump calls.
+
+Call `DspLiveGraphProducer.Reset` between drains. A call inside a drain has no effect.
+This keeps a reset from undoing a mute just before its hit, even when a setter throws.
+To stop a voice from a setter or render callback, call `StopLive`. The voice cancels
+queued changes, discards the current block and resets after the callback returns.
+`StartLive` returns false if the first pump stops the voice.
+
+Each pass checks which controls you can read, even on a warmed effect. The pump takes up to
+three passes and leaves unfinished work for the next pump. `DrainParameters` counts each
+update once per drain that applies any part of it. A level and its trigger can count in
+separate drains if a refusal delays the trigger.
+A hit can enable a bypassed stage. The pump checks the remaining keys before the next hit.
+A worker can replace a pending level during a pass. Once a pass takes a hit, a new hit on that
+slot waits for a later pass. For precise timing or multiple strikes on the same key, use
+`TryScheduleParameter` with the frame of each change.
+
+`ClearPending` also cancels unsent changes that the pump has taken from the channel. A change
+already committed to a setter can finish. To replace the batch, write the new values after
+`ClearPending` returns. During a drain or a clear, `TryReadNext` returns false.
+
 ## Size the live audio buffer
 
 On native players, `DspLiveVoice` renders ahead in whole chunks. The default 100 ms lead and

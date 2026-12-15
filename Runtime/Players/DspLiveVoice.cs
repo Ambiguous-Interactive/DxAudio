@@ -112,6 +112,9 @@ namespace WallstopStudios.DxAudio
         private int _isPlaying;
         private bool _pendingFlush;
         private bool _startedAudioSource;
+        private bool _busy;
+        private bool _resume;
+        private bool _stopPending;
 
         /// <summary>Prepares the live voice from a <see cref="DspGraphAsset"/> using the current device layout.</summary>
         public bool TryPrepare(DspGraphAsset asset, ulong seed, long totalFrames = long.MaxValue)
@@ -122,6 +125,12 @@ namespace WallstopStudios.DxAudio
         /// <summary>Prepares the live voice from <paramref name="asset"/> and names any refusal reason in <paramref name="error"/>.</summary>
         public bool TryPrepare(DspGraphAsset asset, ulong seed, long totalFrames, out string error)
         {
+            if (_busy || _producer.UpdatingParameters)
+            {
+                error = DspRenderer.BusyWithParameters;
+                return false;
+            }
+
             if (asset == null)
             {
                 StopLive();
@@ -151,6 +160,12 @@ namespace WallstopStudios.DxAudio
         /// </summary>
         public bool TryPrepare(DspGraph graph, int sampleRate, int channels, ulong seed, long totalFrames, out string error)
         {
+            if (_busy || _producer.UpdatingParameters)
+            {
+                error = DspRenderer.BusyWithParameters;
+                return false;
+            }
+
             if (graph == null)
             {
                 StopLive();
@@ -189,13 +204,28 @@ namespace WallstopStudios.DxAudio
         /// </summary>
         public bool TryBindParameter(string nodePath, string parameterKey, out int parameterSlot)
         {
-            if (!IsPrepared || _channel == null || !_producer.WarmParameter(nodePath, parameterKey))
+            if (!IsPrepared || _busy || _channel == null)
             {
                 parameterSlot = -1;
                 return false;
             }
 
-            return _channel.TryBind(nodePath, parameterKey, out parameterSlot);
+            // Reading a baseline can call a getter that stops playback.
+            _busy = true;
+            try
+            {
+                if (!_producer.WarmParameter(nodePath, parameterKey))
+                {
+                    parameterSlot = -1;
+                    return false;
+                }
+
+                return _channel.TryBind(nodePath, parameterKey, out parameterSlot);
+            }
+            finally
+            {
+                FinishUpdate();
+            }
         }
 
         /// <summary>Enqueues a latest-wins parameter target by node path and parameter key.</summary>
@@ -223,7 +253,20 @@ namespace WallstopStudios.DxAudio
         /// <summary>Schedules a sample-accurate parameter event on the underlying renderer timeline.</summary>
         public bool TryScheduleParameter(long frame, string nodePath, string parameterKey, float value)
         {
-            return IsPrepared && _producer.TryScheduleParameter(frame, nodePath, parameterKey, value);
+            if (!IsPrepared || _busy)
+            {
+                return false;
+            }
+
+            _busy = true;
+            try
+            {
+                return _producer.TryScheduleParameter(frame, nodePath, parameterKey, value);
+            }
+            finally
+            {
+                FinishUpdate();
+            }
         }
 
         /// <summary>Sets the live output gain in [0, 1], smoothed on the audio thread.</summary>
@@ -241,44 +284,33 @@ namespace WallstopStudios.DxAudio
         /// <summary>Primes the render-ahead ring buffer to target lead and begins live playback.</summary>
         public bool StartLive()
         {
-            if (!IsPrepared)
+            if (!IsPrepared || _busy)
             {
                 return false;
             }
 
+            _resume = true;
             _ = Pump();
-            Volatile.Write(ref _isPlaying, 1);
-            if (_audioSource == null)
+            if (_resume && IsPrepared)
             {
-                _audioSource = GetComponent<AudioSource>();
+                BeginPlayback();
             }
 
-            if (_audioSource != null && !_audioSource.isPlaying && _audioSource.enabled && _audioSource.gameObject.activeInHierarchy)
-            {
-                _audioSource.Play();
-                _startedAudioSource = true;
-            }
-
-            return true;
+            return IsPlaying;
         }
 
         /// <summary>Stops live playback and clears queued audio without releasing prepared buffers.</summary>
         public void StopLive()
         {
             Volatile.Write(ref _isPlaying, 0);
-            if (_startedAudioSource && _audioSource != null)
+            _resume = false;
+            _stopPending = true;
+            _channel?.ClearPending();
+            // A source can stop this voice while the pump still owns a block. Discard that block too.
+            if (!_busy)
             {
-                _audioSource.Stop();
-            }
-
-            _startedAudioSource = false;
-            _pendingFlush = false;
-            _sink.Stop();
-            _pump.Reset();
-            _producer.Reset();
-            if (_channel != null)
-            {
-                _channel.ClearPending();
+                _busy = true;
+                FinishUpdate();
             }
         }
 
@@ -288,29 +320,20 @@ namespace WallstopStudios.DxAudio
         /// </summary>
         public int Pump()
         {
-            if (!IsPrepared)
+            if (!IsPrepared || _busy)
             {
                 return 0;
             }
 
-            int applied = _channel != null ? _producer.DrainParameters(_channel) : 0;
-            if (0 < applied)
+            _busy = true;
+            try
             {
-                _pendingFlush = true;
+                return PumpCore();
             }
-
-            if (_pendingFlush)
+            finally
             {
-                long beforeChunks = _pump.ChunksPushed;
-                if (_pump.TryNotifyParameterChanged(_producer, _sink))
-                {
-                    _pendingFlush = false;
-                    long delta = _pump.ChunksPushed - beforeChunks;
-                    return 0L < delta ? (int)delta : 0;
-                }
+                FinishUpdate();
             }
-
-            return _pump.Pump(_producer, _sink);
         }
 
         /// <summary>
@@ -400,6 +423,87 @@ namespace WallstopStudios.DxAudio
             if (IsPlaying)
             {
                 _ = Pump();
+            }
+        }
+
+        private int PumpCore()
+        {
+            int applied = _producer.DrainParameters(_channel);
+            if (_stopPending)
+            {
+                return 0;
+            }
+
+            if (0 < applied)
+            {
+                _pendingFlush = true;
+            }
+
+            if (_pendingFlush)
+            {
+                long beforeChunks = _pump.ChunksPushed;
+                if (_pump.TryNotifyParameterChanged(_producer, _sink))
+                {
+                    _pendingFlush = false;
+                    long delta = _pump.ChunksPushed - beforeChunks;
+                    return 0L < delta ? (int)delta : 0;
+                }
+            }
+
+            return _pump.Pump(_producer, _sink);
+        }
+
+        private void BeginPlayback()
+        {
+            _resume = false;
+            Volatile.Write(ref _isPlaying, 1);
+            if (_audioSource == null)
+            {
+                _audioSource = GetComponent<AudioSource>();
+            }
+
+            if (_audioSource != null && !_audioSource.isPlaying && _audioSource.enabled && _audioSource.gameObject.activeInHierarchy)
+            {
+                _audioSource.Play();
+                _startedAudioSource = true;
+            }
+        }
+
+        private void ResetPlayback()
+        {
+            try
+            {
+                if (_startedAudioSource && _audioSource != null)
+                {
+                    _audioSource.Stop();
+                }
+
+                _startedAudioSource = false;
+                _pendingFlush = false;
+                _sink.Stop();
+                _pump.Reset();
+                _producer.Reset();
+            }
+            finally
+            {
+                // A baseline setter can post another hit before it returns or throws.
+                _channel?.ClearPending();
+                _stopPending = false;
+            }
+        }
+
+        private void FinishUpdate()
+        {
+            try
+            {
+                if (_stopPending)
+                {
+                    ResetPlayback();
+                }
+            }
+            finally
+            {
+                _busy = false;
             }
         }
 
