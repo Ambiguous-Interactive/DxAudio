@@ -37,7 +37,7 @@ namespace WallstopStudios.DxAudio
         /// </remarks>
         public const int MaximumPreparedBytes = 2 * 1024 * 1024;
 
-        internal const string BusyMessage = "Wait for the current graph or parameter update to finish before preparing.";
+        internal const string BusyMessage = "Wait for the current graph or parameter update to finish.";
 
         private const int ControlSubBlockFrames = 32;
 
@@ -807,9 +807,9 @@ namespace WallstopStudios.DxAudio
             _output = outputNode;
             LatencySamples = _age[outputNode];
             PreparedBytes = (int)samples * sizeof(float);
-            IsPrepared = true;
-            ++StructureVersion;
             ResetCore();
+            ++StructureVersion;
+            IsPrepared = true;
             error = string.Empty;
             return true;
         }
@@ -873,40 +873,26 @@ namespace WallstopStudios.DxAudio
         /// <summary>Clears every node buffer and delay line and resets every stage, so a reused graph starts silent.</summary>
         public void Reset()
         {
+            Reset(null);
+        }
+
+        internal void Reset(ulong[] sourceSeeds)
+        {
             if (IsBusy || !IsPrepared)
             {
                 return;
             }
 
             using CallScope scope = new(this);
+            if (sourceSeeds != null)
+            {
+                for (int node = 0; node < NodeCount; ++node)
+                {
+                    _sources[node]?.SetSeed(sourceSeeds[node]);
+                }
+            }
+
             ResetCore();
-        }
-
-        private void ResetCore()
-        {
-            RestoreDirtyModulationBaselines();
-
-            for (int node = 0; node < _buffers.Length; ++node)
-            {
-                Array.Clear(_buffers[node], 0, _buffers[node].Length);
-                if (_sources[node] != null)
-                {
-                    _sources[node].Reset();
-                }
-                else
-                {
-                    _chains[node].Reset();
-                }
-            }
-
-            for (int edge = 0; edge < _edgeLines.Length; ++edge)
-            {
-                Array.Clear(_edgeLines[edge], 0, _edgeLines[edge].Length);
-                _edgePosition[edge] = 0;
-                _edgeLastTriggerHigh[edge] = false;
-            }
-
-            _controlSubBlockOffset = 0;
         }
 
 #if UNITY_EDITOR || !UNITY_5_3_OR_NEWER
@@ -1125,6 +1111,33 @@ namespace WallstopStudios.DxAudio
 
             outputNode = sink;
             return true;
+        }
+
+        private void ResetCore()
+        {
+            RestoreDirtyModulationBaselines();
+
+            for (int node = 0; node < _buffers.Length; ++node)
+            {
+                Array.Clear(_buffers[node], 0, _buffers[node].Length);
+                if (_sources[node] != null)
+                {
+                    _sources[node].Reset();
+                }
+                else
+                {
+                    _chains[node].Reset();
+                }
+            }
+
+            for (int edge = 0; edge < _edgeLines.Length; ++edge)
+            {
+                Array.Clear(_edgeLines[edge], 0, _edgeLines[edge].Length);
+                _edgePosition[edge] = 0;
+                _edgeLastTriggerHigh[edge] = false;
+            }
+
+            _controlSubBlockOffset = 0;
         }
 
 #if UNITY_EDITOR || !UNITY_5_3_OR_NEWER

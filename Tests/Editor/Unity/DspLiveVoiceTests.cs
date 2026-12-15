@@ -277,6 +277,57 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             voice.StopLive();
         }
 
+        [TestCase("schedule")]
+        [TestCase("post")]
+        [TestCase("prepare")]
+        public void AStopFromASocketReadRewindsBeforeTheNextVoiceUpdate(string operation)
+        {
+            using MadeObjects made = new();
+            DspLiveVoice voice = CreateVoice(made);
+            CallbackSource source = new();
+            DspGraph graph = new();
+            Assert.That(graph.TryAddSource(source, "osc", out int node), Is.True);
+            Assert.That(voice.TryPrepare(graph, 48_000, 1, 1UL, 32L, out _), Is.True);
+            Assert.That(voice.TrySetParameter("osc", "gain", 0.25f), Is.True);
+            Assert.That(voice.StartLive(), Is.True);
+            source.DuringRead = () =>
+            {
+                source.DuringRead = null;
+                voice.StopLive();
+                Assert.That(voice.StartLive(), Is.False);
+                Assert.That(voice.Pump(), Is.Zero);
+            };
+            Assert.That(graph.TryGetModulationSocket(node, "gain", out _), Is.True);
+            Assert.That(voice.IsPlaying, Is.False);
+            Assert.That(voice.BufferedSeconds, Is.Zero);
+            source.DuringGain = () =>
+            {
+                source.DuringGain = null;
+                Assert.That(voice.TrySetParameter("osc", "trigger", 1f), Is.False);
+            };
+
+            float expected = 0.5f;
+            switch (operation)
+            {
+                case "schedule":
+                    Assert.That(voice.TryScheduleParameter(0, "osc", "gain", expected), Is.True);
+                    break;
+                case "post":
+                    Assert.That(voice.TrySetParameter("osc", "gain", expected), Is.True);
+                    break;
+                default:
+                    Assert.That(voice.TryPrepare(graph, 48_000, 1, 1UL, 32L, out _), Is.True);
+                    expected = 1f;
+                    break;
+            }
+            Assert.That(voice.StartLive(), Is.True);
+            float[] first = new float[1];
+            voice.ProcessBuffer(first, 1);
+            Assert.That(first[0], Is.EqualTo(expected));
+            Assert.That(source.Hits, Is.Zero);
+            voice.StopLive();
+        }
+
         [TestCase(false, TestName = "A scheduled setter cannot replace the voice")]
         [TestCase(true, TestName = "Restoring gain on stop cannot replace the voice")]
         public void AVoiceCanSwitchGraphsAfterItsSetterReturns(bool stop)
@@ -352,6 +403,7 @@ namespace WallstopStudios.DxAudio.Tests.Editor
         private sealed class CallbackSource : DspSource
         {
             public override string DisplayName => "Callback";
+            public Action DuringRead { get; set; }
             public Action DuringGain { get; set; }
             public Action DuringRender { get; set; }
             public int Hits { get; private set; }
@@ -362,7 +414,11 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             {
                 RegisterParameter(
                     "gain",
-                    () => _gain,
+                    () =>
+                    {
+                        DuringRead?.Invoke();
+                        return _gain;
+                    },
                     value =>
                     {
                         DuringGain?.Invoke();

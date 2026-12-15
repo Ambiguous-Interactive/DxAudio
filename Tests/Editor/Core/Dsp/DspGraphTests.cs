@@ -871,10 +871,117 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             Assert.That(live.TryPrepare(graph, SampleRate, 32, 1, 11UL), Is.True);
         }
 
+        [TestCase(true)]
+        [TestCase(false)]
+        public void SetupCallbacksCannotReplaceTheGraphOrChangeItsSeed(bool duringPrepare)
+        {
+            DspLiveGraphProducer live = new();
+            DspGraph graph = new();
+            CallbackSource source = new();
+            Assert.That(graph.TryAddSource(source, out int output), Is.True);
+            DspGraph other = new();
+            Assert.That(other.TryAddSource(new CallbackSource(), out _), Is.True);
+            float[] samples = new float[32];
+            int calls = 0;
+            void TryInterrupt()
+            {
+                ++calls;
+                Assert.That(live.TryPrepare(other, 44_100, 32, 1, 3UL), Is.False);
+                Assert.That(graph.TrySetNodePath(output, "other"), Is.False);
+                live.Render(samples, 32, 1, 0L);
+                Assert.That(live.RenderedFrames, Is.Zero);
+            }
+
+            if (duringPrepare)
+            {
+                source.OnPrepare = TryInterrupt;
+            }
+            else
+            {
+                source.OnSeed = TryInterrupt;
+            }
+
+            Assert.That(live.TryPrepare(graph, SampleRate, 32, 1, 2UL, 32L), Is.True);
+            Assert.That(calls, Is.EqualTo(1));
+            Assert.That(live.IsPrepared, Is.True);
+            Assert.That(live.SampleRate, Is.EqualTo(SampleRate));
+            live.Render(samples, 32, 1, 0L);
+            Assert.That(samples, Is.All.EqualTo(source.Gain));
+            Assert.That(live.RenderedFrames, Is.EqualTo(32L));
+        }
+
+        [Test]
+        public void AnInterruptedSeedAssignmentLeavesTheRendererAvailableForSetup()
+        {
+            DspGraph graph = new();
+            CallbackSource source = new() { OnSeed = () => throw new InvalidOperationException() };
+            Assert.That(graph.TryAddSource(source, out int output), Is.True);
+            DspRenderer renderer = new();
+            Assert.Throws<InvalidOperationException>(() => renderer.TryPrepare(graph, SampleRate, 32, 1, 7UL, 32L));
+            Assert.That(renderer.IsPrepared, Is.False);
+            source.OnSeed = null;
+            Assert.That(graph.TrySetNodePath(output, "retry"), Is.True);
+            Assert.That(renderer.TryPrepare(graph, SampleRate, 32, 1, 2UL, 32L), Is.True);
+            Assert.That(renderer.Render(32, new float[32], 0), Is.EqualTo(32));
+        }
+
+        [Test]
+        public void ARecursiveLiveRenderCannotSilenceTheActiveBlock()
+        {
+            DspLiveGraphProducer live = new();
+            DspGraph graph = new();
+            CallbackSource source = new() { OnOutput = buffer => live.Render(buffer, 32, 1, 0L) };
+            Assert.That(graph.TryAddSource(source, out _), Is.True);
+            Assert.That(live.TryPrepare(graph, SampleRate, 32, 1, 2UL, 32L), Is.True);
+            float[] samples = new float[32];
+            live.Render(samples, 32, 1, 0L);
+            Assert.That(samples, Is.All.EqualTo(source.Gain));
+            Assert.That(live.RenderedFrames, Is.EqualTo(32L));
+        }
+
+        [Test]
+        public void ACallbackCannotPublishOrFlushARefusedBlock()
+        {
+            DspGraph graph = new();
+            CallbackSource source = new();
+            Assert.That(graph.TryAddSource(source, out int output), Is.True);
+            DspLiveGraphProducer live = new();
+            Assert.That(live.TryPrepare(graph, SampleRate, 64, 1, 1UL), Is.True);
+            NativeLiveAudioRingSink sink = new();
+            Assert.That(sink.TryOpenVoice(SampleRate, 1, LiveAudioPump.DefaultTargetLeadSeconds, 64), Is.True);
+            LiveAudioPump pump = new();
+            Assert.That(pump.TryPrepare(SampleRate, 1, 64), Is.True);
+            int calls = 0;
+            source.OnRead = () =>
+            {
+                source.OnRead = null;
+                ++calls;
+                Assert.That(pump.Pump(live, sink), Is.Zero);
+                Assert.That(pump.TryNotifyParameterChanged(live, sink), Is.False);
+                Assert.That(DspClipProcessor.TryProcess(new float[32], 32, 1, SampleRate, null, graph, 32, out float[] pcm, out string error), Is.False);
+                Assert.That(pcm == null, Is.True);
+                Assert.That(error, Is.Not.Empty);
+            };
+
+            Assert.That(graph.TryGetModulationSocket(output, "gain", out _), Is.True);
+            Assert.That(calls, Is.EqualTo(1));
+            Assert.That(pump.FrameCursor, Is.Zero);
+            Assert.That(pump.FlushCount, Is.Zero);
+            Assert.That(live.RenderedFrames, Is.Zero);
+            Assert.That(pump.Pump(live, sink), Is.GreaterThan(0));
+            Assert.That(pump.FrameCursor, Is.EqualTo(live.RenderedFrames));
+            float[] samples = new float[64];
+            _ = sink.ReadBlock(samples, 64, 1);
+            Assert.That(samples, Is.All.EqualTo(source.Gain));
+        }
+
         private sealed class CallbackSource : DspSource
         {
             public override string DisplayName => "Callback";
             public float Gain { get; private set; } = 0.75f;
+            public Action OnPrepare;
+            public Action OnSeed;
+            public Action<float[]> OnOutput;
             public Action OnRead;
             public Action OnRender;
 
@@ -890,9 +997,19 @@ namespace WallstopStudios.DxAudio.Tests.Editor
                 {
                     buffer[offset + i] = Gain;
                 }
+
+                OnOutput?.Invoke(buffer);
             }
 
-            protected override void PrepareCore(int sampleRate, int maxBlockSize, int channels) { }
+            protected override void PrepareCore(int sampleRate, int maxBlockSize, int channels)
+            {
+                OnPrepare?.Invoke();
+            }
+
+            protected override void OnSeedChanged(ulong seed)
+            {
+                OnSeed?.Invoke();
+            }
 
             private float Read()
             {

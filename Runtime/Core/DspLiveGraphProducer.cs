@@ -51,7 +51,7 @@ namespace WallstopStudios.DxAudio
             }
         }
 
-        internal bool UpdatingParameters => _draining || _renderer.IsBusy;
+        internal bool IsBusy => _draining || _renderer.IsBusy;
 
         private readonly DspRenderer _renderer = new() { TrackLiveParameters = true };
         private DspSource[] _sources = Array.Empty<DspSource>();
@@ -67,7 +67,7 @@ namespace WallstopStudios.DxAudio
         /// <summary>Prepares the live producer for <paramref name="graph"/> and names any refusal reason in <paramref name="error"/>.</summary>
         public bool TryPrepare(DspGraph graph, int sampleRate, int blockFrames, int channels, ulong seed, long totalFrames, out string error)
         {
-            if (UpdatingParameters || graph?.IsBusy == true)
+            if (IsBusy || graph?.IsBusy == true)
             {
                 error = DspGraph.BusyMessage;
                 return false;
@@ -87,7 +87,7 @@ namespace WallstopStudios.DxAudio
         /// <summary>Prepares the live producer with explicit <paramref name="inputNode"/> and <paramref name="outputNode"/>.</summary>
         public bool TryPrepare(DspGraph graph, int inputNode, int outputNode, int sampleRate, int blockFrames, int channels, ulong seed, long totalFrames, out string error)
         {
-            if (UpdatingParameters || graph?.IsBusy == true)
+            if (IsBusy || graph?.IsBusy == true)
             {
                 error = DspGraph.BusyMessage;
                 return false;
@@ -135,7 +135,7 @@ namespace WallstopStudios.DxAudio
         /// <returns>The number of updates accepted by at least one stage, including changes interrupted by a clear.</returns>
         public int DrainParameters(DspLiveParameterChannel channel)
         {
-            if (channel == null || !IsPrepared || UpdatingParameters)
+            if (channel == null || !IsPrepared || IsBusy)
             {
                 return 0;
             }
@@ -178,10 +178,11 @@ namespace WallstopStudios.DxAudio
         /// Live synthesis continues smoothly from the graph's current DSP state when a parameter flush discards queued
         /// future audio rather than rewinding oscillators or filter memory; offline-vs-live bit-identical parity holds
         /// across unbroken timelines where no mid-stream flush occurred.
+        /// A callback that renders this producer again leaves its buffer untouched.
         /// </remarks>
         public void Render(float[] interleavedBuffer, int frameCount, int channels, long startFrame)
         {
-            if (interleavedBuffer == null || frameCount <= 0 || channels <= 0 || interleavedBuffer.Length / channels < frameCount)
+            if (IsBusy || interleavedBuffer == null || frameCount <= 0 || channels <= 0 || interleavedBuffer.Length / channels < frameCount)
             {
                 return;
             }

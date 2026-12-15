@@ -279,9 +279,25 @@ namespace WallstopStudios.DxAudio
                 && graph.InputNode == inputNode
                 && graph.OutputNode == outputNode;
 
-            if (!graphMatches && !graph.TryPrepare(sampleRate, blockFrames, channels, inputNode, outputNode, out error))
+            // Callbacks can try to prepare this renderer with a different graph.
+            _graph = graph;
+            try
             {
-                return false;
+                if (!graphMatches && !graph.TryPrepare(sampleRate, blockFrames, channels, inputNode, outputNode, out error))
+                {
+                    return false;
+                }
+
+                DeriveAndCacheSourceSeeds(graph, seed);
+                graph.Reset(_derivedSourceSeeds);
+                _prepared = true;
+            }
+            finally
+            {
+                if (!_prepared)
+                {
+                    _graph = null;
+                }
             }
 
             int requiredSamples = (int)blockSamples;
@@ -294,22 +310,17 @@ namespace WallstopStudios.DxAudio
                 Array.Clear(_blockBuffer, 0, requiredSamples);
             }
 
-            _graph = graph;
             _graphVersion = graph.StructureVersion;
             SampleRate = sampleRate;
             BlockFrames = blockFrames;
             Channels = channels;
             Seed = seed;
             TotalFrames = totalFrames;
-            _prepared = true;
             if (TrackLiveParameters)
             {
                 _liveOwner ??= new object();
                 ++_livePass;
             }
-
-            DeriveAndCacheSourceSeeds(graph, seed);
-            ApplyDerivedSeedsAndResetGraph();
 
             error = string.Empty;
             return true;
@@ -470,7 +481,7 @@ namespace WallstopStudios.DxAudio
                 }
             }
 
-            ApplyDerivedSeedsAndResetGraph();
+            _graph.Reset(_derivedSourceSeeds);
             int bufferLength = _blockBuffer.Length;
             if (0 < bufferLength)
             {
@@ -1410,20 +1421,6 @@ namespace WallstopStudios.DxAudio
                     _derivedSourceSeeds[node] = 0UL;
                 }
             }
-        }
-
-        private void ApplyDerivedSeedsAndResetGraph()
-        {
-            int nodeCount = _graph.NodeCount;
-            for (int node = 0; node < nodeCount; ++node)
-            {
-                if (_graph.TryGetSource(node, out DspSource source))
-                {
-                    source.SetSeed(_derivedSourceSeeds[node]);
-                }
-            }
-
-            _graph.Reset();
         }
 
         private void EnsureEventCapacity(int required)

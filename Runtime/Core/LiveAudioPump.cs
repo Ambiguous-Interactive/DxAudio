@@ -284,7 +284,13 @@ namespace WallstopStudios.DxAudio
 
         private bool IsCompatible(ILiveAudioProducer producer, ILiveAudioSink sink)
         {
-            return IsPrepared && producer != null && sink != null && sink.IsOpen && sink.SampleRate == SampleRate && sink.Channels == Channels;
+            return IsPrepared
+                && producer != null
+                && producer is not DspLiveGraphProducer { IsBusy: true }
+                && sink != null
+                && sink.IsOpen
+                && sink.SampleRate == SampleRate
+                && sink.Channels == Channels;
         }
 
         private void Invalidate()

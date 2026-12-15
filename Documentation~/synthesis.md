@@ -184,10 +184,11 @@ A change posted by a stage waits until the broadcast returns. Use keys such as `
 address stages independently. Avoid sending both `gain` and `0.gain` for the same level in
 one pump. They occupy separate slots.
 
-Edit a `DspGraph` between calls on its owning thread. While it is preparing, running,
-resetting, or reading a modulation socket, a callback cannot add a node or wire, change
-a node path or prepare the graph again. These operations return false. A nested reset
-or process call has no effect. A nested render on the busy graph returns zero frames.
+Edit a `DspGraph` between calls on its owning thread. While the graph prepares, assigns
+seeds, processes audio, resets or reads a modulation socket, a callback cannot add a node
+or wire, change a node path or prepare the graph again. These operations return false.
+A nested reset or process call has no effect. A nested render returns zero frames.
+A nested pump leaves the queue intact. Clip processing returns false.
 Retry after the original call returns. These checks do not synchronize threads.
 
 Finish pending updates before replacing an effect. Add, remove or clear stages between pumps,
@@ -205,6 +206,11 @@ This keeps a reset from undoing a mute just before its hit, even when a setter t
 To stop a voice from a setter or render callback, call `StopLive`. The voice cancels
 queued changes, discards the current block and resets after the callback returns.
 `StartLive` returns false if the first pump stops the voice.
+
+If a separate call such as `TryGetModulationSocket` stops a voice, playback stops at
+once. The next start, pump, bind, schedule or prepare rewinds the graph first. You can
+post new targets after the stop. The voice ignores posts from the setter restoring
+the old value during this rewind.
 
 Each pass checks which controls you can read, even on a warmed effect. The pump takes up to
 three passes and leaves unfinished work for the next pump. `DrainParameters` counts each
