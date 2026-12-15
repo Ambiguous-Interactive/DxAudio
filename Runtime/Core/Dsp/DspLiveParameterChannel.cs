@@ -260,7 +260,7 @@ namespace WallstopStudios.DxAudio
             _drainThread = Environment.CurrentManagedThreadId;
             try
             {
-                Span<(int slot, int bits)> hits = stackalloc (int, int)[MaximumCapacity];
+                Span<(int slot, int bits, int index)> hits = stackalloc (int, int, int)[MaximumCapacity];
                 Span<int> levels = stackalloc int[MaximumCapacity];
                 int applied = 0;
                 for (int pass = 0; pass < 3; ++pass)
@@ -282,11 +282,11 @@ namespace WallstopStudios.DxAudio
             }
         }
 
-        private int DrainPass(DspRenderer renderer, Span<(int slot, int bits)> hits, Span<int> levels)
+        private int DrainPass(DspRenderer renderer, Span<(int slot, int bits, int index)> hits, Span<int> levels)
         {
             int applied = 0;
-            Span<bool> wasLevel = stackalloc bool[MaximumCapacity];
-            wasLevel.Clear();
+            Span<PendingKind> kind = stackalloc PendingKind[MaximumCapacity];
+            kind.Clear();
             int nextHit = 0;
             int hitCount = 0;
             int limit = BoundCount;
@@ -307,8 +307,12 @@ namespace WallstopStudios.DxAudio
                     }
 
                     // Use the warmed key as a hint and check access after preceding setters.
-                    wasLevel[slot] = renderer.ResolveLiveTarget(slot, _nodePaths[slot], _parameterKeys[slot], checkAccess: false).readable;
-                    if (!wasLevel[slot])
+                    (_, _, _, bool level, int target) = renderer.ResolveLiveTarget(slot, _nodePaths[slot], _parameterKeys[slot], checkAccess: false);
+                    if (level)
+                    {
+                        kind[slot] = PendingKind.Level;
+                    }
+                    else
                     {
                         if (!renderer.IsPrepared || _cleared)
                         {
@@ -319,7 +323,8 @@ namespace WallstopStudios.DxAudio
                         _feedback[slot] = false;
                         if (bits != Empty)
                         {
-                            hits[hitCount++] = (slot, bits);
+                            kind[slot] = PendingKind.Hit;
+                            hits[hitCount++] = (slot, bits, target);
                         }
                     }
                 }
@@ -329,7 +334,8 @@ namespace WallstopStudios.DxAudio
                 int levelLimit = BoundCount;
                 for (int slot = 0; slot < levelLimit; ++slot)
                 {
-                    if (Volatile.Read(ref _pending[slot]) != Empty)
+                    // A newer write to a captured slot must outlive any retry of the old value.
+                    if (kind[slot] != PendingKind.Hit && Volatile.Read(ref _pending[slot]) != Empty)
                     {
                         levels[count++] = slot;
                     }
@@ -338,7 +344,7 @@ namespace WallstopStudios.DxAudio
                 for (int index = 0; index < count; ++index)
                 {
                     int slot = levels[index];
-                    (int node, int effect, string key, bool readable) = renderer.ResolveLiveTarget(slot, _nodePaths[slot], _parameterKeys[slot]);
+                    (int node, int effect, string key, bool readable, _) = renderer.ResolveLiveTarget(slot, _nodePaths[slot], _parameterKeys[slot]);
                     if (!renderer.IsPrepared || _cleared)
                     {
                         return applied;
@@ -346,7 +352,7 @@ namespace WallstopStudios.DxAudio
 
                     if (!readable)
                     {
-                        if (wasLevel[slot] && key != null)
+                        if (kind[slot] == PendingKind.Level && key != null)
                         {
                             NoteWrite(slot);
                         }
@@ -371,33 +377,51 @@ namespace WallstopStudios.DxAudio
                     }
                 }
 
-                // A level can expose another level on the rack. Find it before firing any hit.
-                for (int index = 0; index < hitCount; ++index)
+                // Recheck possible levels after each setter. A hit can enable a bypassed stage.
+                int candidates = 0;
+                for (int index = 1; index < hitCount; ++index)
                 {
-                    (int slot, int bits) = hits[index];
-                    if (renderer.ResolveLiveTarget(slot, _nodePaths[slot], _parameterKeys[slot]).readable)
-                    {
-                        hits[index].bits = Empty;
-                        Restore(slot, bits);
-                        NoteWrite(slot);
-                    }
-
-                    if (!renderer.IsPrepared || _cleared)
-                    {
-                        return applied;
-                    }
+                    levels[candidates++] = index;
                 }
 
                 while (nextHit < hitCount)
                 {
-                    (int slot, int bits) = hits[nextHit];
+                    int remaining = 0;
+                    for (int index = 0; index < candidates; ++index)
+                    {
+                        int later = levels[index];
+                        if (later <= nextHit)
+                        {
+                            continue;
+                        }
+
+                        (int other, int value, int target) = hits[later];
+                        if (renderer.CouldBeLevel(target) && renderer.ResolveLiveTarget(other, _nodePaths[other], _parameterKeys[other]).readable)
+                        {
+                            hits[later].bits = Empty;
+                            Restore(other, value);
+                            NoteWrite(other);
+                        }
+                        else if (!renderer.IsDeclaredTrigger(target))
+                        {
+                            levels[remaining++] = later;
+                        }
+
+                        if (!renderer.IsPrepared || _cleared)
+                        {
+                            return applied;
+                        }
+                    }
+
+                    candidates = remaining;
+                    (int slot, int bits, _) = hits[nextHit];
                     if (bits == Empty)
                     {
                         ++nextHit;
                         continue;
                     }
 
-                    (int node, int effect, string key, bool readable) = renderer.ResolveLiveTarget(slot, _nodePaths[slot], _parameterKeys[slot], checkAccess: 0 < nextHit);
+                    (int node, int effect, string key, bool readable, _) = renderer.ResolveLiveTarget(slot, _nodePaths[slot], _parameterKeys[slot]);
                     if (!renderer.IsPrepared || _cleared)
                     {
                         return applied;
@@ -479,6 +503,14 @@ namespace WallstopStudios.DxAudio
         private int Consume(int slot)
         {
             return Volatile.Read(ref _pending[slot]) == Empty ? Empty : Interlocked.Exchange(ref _pending[slot], Empty);
+        }
+
+        private enum PendingKind : byte
+        {
+            [Obsolete("Only a slot seen during this pass has a known kind.", true)]
+            Unknown = 0,
+            Level = 1,
+            Hit = 2,
         }
     }
 }

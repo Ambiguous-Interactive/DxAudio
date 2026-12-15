@@ -87,6 +87,7 @@ namespace WallstopStudios.DxAudio
         private int _eventIndex;
         private ParameterBaseline[] _baselines = Array.Empty<ParameterBaseline>();
         private int _baselineCount;
+        private int _reservedBaselines;
         private ResolvedParameterTarget[] _resolvedTargets = Array.Empty<ResolvedParameterTarget>();
         private int _resolvedTargetCount;
         private int _lastTarget;
@@ -572,7 +573,7 @@ namespace WallstopStudios.DxAudio
             return writtenFrames;
         }
 
-        internal (int node, int effect, string key, bool readable) ResolveLiveTarget(int slot, string nodePath, string parameterKey, bool checkAccess = true)
+        internal (int node, int effect, string key, bool readable, int index) ResolveLiveTarget(int slot, string nodePath, string parameterKey, bool checkAccess = true)
         {
             // A voice normally warms its targets in slot order. Always verify both keys below.
             if (slot < _resolvedTargetCount && ReferenceEquals(_resolvedTargets[slot].RawKey, parameterKey))
@@ -585,10 +586,10 @@ namespace WallstopStudios.DxAudio
                 || !TryResolveAndCaptureTarget(nodePath, parameterKey, requireCacheEntry: false, out int node, out int effect, out string key, out int index, checkAccess)
             )
             {
-                return (-1, -1, null, false);
+                return (-1, -1, null, false, -1);
             }
 
-            return (node, effect, key, index < 0 ? IsLevel(node, effect, key) : _resolvedTargets[index].Readable);
+            return (node, effect, key, index < 0 ? IsLevel(node, effect, key) : _resolvedTargets[index].Readable, index);
         }
 
         internal bool TryApplyResolved(int nodeIndex, int effectIndex, string resolvedKey, float value)
@@ -600,6 +601,22 @@ namespace WallstopStudios.DxAudio
 
             ++AppliedEventCount;
             return true;
+        }
+
+        internal bool IsDeclaredTrigger(int index)
+        {
+            return 0 <= index && _resolvedTargets[index].DeclaredTrigger;
+        }
+
+        internal bool CouldBeLevel(int index)
+        {
+            if (index < 0)
+            {
+                return true;
+            }
+
+            ref ResolvedParameterTarget target = ref _resolvedTargets[index];
+            return IsLevel(target.NodeIndex, target.EffectIndex, target.ResolvedKey);
         }
 
         private bool RenderNextInternalBlock()
@@ -737,6 +754,14 @@ namespace WallstopStudios.DxAudio
 
                     if (valid && IsPrepared)
                     {
+                        // Reserve room for levels that a bypassed stage can expose after warmup.
+                        if (TrackLiveParameters && (existingCacheIndex < 0 || _resolvedTargets[existingCacheIndex].ChainVersion != chain?.StructureVersion))
+                        {
+                            int width = chain != null && effect < 0 ? chain.Count : 1;
+                            _reservedBaselines = Math.Min(MaximumParameterBaselines, _reservedBaselines + width);
+                            EnsureBaselineCapacity(_reservedBaselines);
+                        }
+
                         int slot = CacheResolvedTarget(existingCacheIndex, nodePath, parameterKey, node, effect, chain?.StructureVersion, key);
                         // Checking readability can call an effect that changes the graph.
                         if (IsPrepared && (!requireCacheEntry || 0 <= slot))
@@ -779,6 +804,7 @@ namespace WallstopStudios.DxAudio
                 ResolvedKey = resolvedKey,
                 Readable = TrackLiveParameters && IsLevel(nodeIndex, effectIndex, resolvedKey),
             };
+            entry.DeclaredTrigger = TrackLiveParameters && !entry.Readable && DeclaresTrigger(nodeIndex, effectIndex, resolvedKey);
             if (0 <= existingIndex && existingIndex < _resolvedTargetCount)
             {
                 _resolvedTargets[existingIndex] = entry;
@@ -817,6 +843,19 @@ namespace WallstopStudios.DxAudio
             }
 
             return false;
+        }
+
+        private bool DeclaresTrigger(int node, int effect, string key)
+        {
+            if (key != null && _graph.TryGetSource(node, out DspSource source))
+            {
+                return source.TryGetParameterDescriptor(key, out DspParameterDescriptor control) && control.IsWriteOnly;
+            }
+
+            return key != null
+                && _graph.TryGetChain(node, out DspChain chain)
+                && (effect < 0 ? chain.TryGetParameterDescriptor(key, out DspParameterDescriptor descriptor) : chain.TryGetParameterDescriptor(effect, key, out descriptor))
+                && descriptor.IsWriteOnly;
         }
 
         private bool IsLevel(int nodeIndex, int effectIndex, string key)
@@ -1095,6 +1134,7 @@ namespace WallstopStudios.DxAudio
             }
 
             _baselineCount = 0;
+            _reservedBaselines = 0;
             if (0 < _resolvedTargetCount)
             {
                 Array.Clear(_resolvedTargets, 0, _resolvedTargetCount);
@@ -1130,6 +1170,7 @@ namespace WallstopStudios.DxAudio
             public int? ChainVersion;
             public string ResolvedKey;
             public bool Readable;
+            public bool DeclaredTrigger;
         }
     }
 }

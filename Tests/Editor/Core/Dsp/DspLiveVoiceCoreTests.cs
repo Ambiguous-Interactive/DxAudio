@@ -618,9 +618,11 @@ namespace WallstopStudios.DxAudio.Tests
             Assert.That(chain.Count, Is.Zero);
         }
 
-        [TestCase("0.gain")]
-        [TestCase("gain")]
-        public void AHitWaitsForItsNewlyReadableMuteAndIgnoresUnrelatedFeedback(string key)
+        [TestCase("0.gain", false)]
+        [TestCase("gain", false)]
+        [TestCase("0.gain", true)]
+        [TestCase("gain", true)]
+        public void AHitWaitsForItsNewlyReadableMute(string key, bool activateWithTrigger)
         {
             DspChain chain = new();
             HitEffect effect = new(trigger: true) { Bypassed = true };
@@ -628,20 +630,56 @@ namespace WallstopStudios.DxAudio.Tests
             DspLiveGraphProducer producer = PrepareHit(out HitSource source, chain);
             Assert.That(producer.WarmParameter("rack", key), Is.True);
             DspLiveParameterChannel channel = new(3);
-            Assert.That(channel.TryWrite("rack", "accent", 1f), Is.True);
-            Assert.That(channel.TryWrite("note", "gain", 1f), Is.True);
-            Assert.That(channel.TryWrite("rack", key, 0f), Is.True);
-            source.BeforeGain = value =>
+            if (activateWithTrigger)
             {
-                effect.Bypassed = false;
-                Assert.That(channel.TryWrite("note", "gain", value), Is.True);
-            };
-            Assert.That(producer.DrainParameters(channel), Is.EqualTo(5));
-            Assert.That(source.Changes, Is.EqualTo(3));
-            Assert.That(effect.Hits, Is.EqualTo(1));
+                Assert.That(channel.TryWrite("note", "trigger", 1f), Is.True);
+                source.AfterHit = () => effect.Bypassed = false;
+            }
+            else
+            {
+                Assert.That(channel.TryWrite("note", "gain", 1f), Is.True);
+                source.BeforeGain = value =>
+                {
+                    effect.Bypassed = false;
+                    Assert.That(channel.TryWrite("note", "gain", value), Is.True);
+                };
+            }
+
+            Assert.That(channel.TryWrite("rack", "accent", 1f), Is.True);
+            Assert.That(channel.TryWrite("rack", key, 0f), Is.True);
+            Assert.That(producer.DrainParameters(channel), Is.EqualTo(activateWithTrigger ? 3 : 5));
+            Assert.That(source.Changes, Is.EqualTo(activateWithTrigger ? 0 : 3));
             Assert.That(effect.GainAtHit, Is.Zero);
+            Assert.That(producer.DrainParameters(channel), Is.EqualTo(activateWithTrigger ? 0 : 3));
+            Assert.That(effect.Hits, Is.EqualTo(1));
+        }
+
+        [TestCase(true)]
+        [TestCase(false)]
+        public void AWorkerCanReplaceAPreviouslyUnreadableLevel(bool bypassed)
+        {
+            DspChain chain = new();
+            HitEffect effect = new(trigger: true) { Bypassed = bypassed };
+            chain.Add(effect);
+            DspLiveGraphProducer producer = PrepareHit(out HitSource source, chain);
+            Assert.That(producer.WarmParameter("rack", "0.gain"), Is.True);
+            DspLiveParameterChannel channel = new(3);
+            Assert.That(channel.TryWrite("rack", "accent", 1f), Is.True);
+            Assert.That(channel.TryWrite("rack", "0.gain", 0f), Is.True);
+            Assert.That(channel.TryWrite("note", "trigger", 1f), Is.True);
+            effect.Bypassed = false;
+            source.OnTriggerLookup = () =>
+            {
+                source.OnTriggerLookup = null;
+                bool posted = false;
+                Thread worker = new(() => posted = channel.TryWrite("rack", "0.gain", 0.75f));
+                worker.Start();
+                Assert.That(worker.Join(TimeSpan.FromSeconds(5)), Is.True);
+                Assert.That(posted, Is.True);
+            };
             Assert.That(producer.DrainParameters(channel), Is.EqualTo(3));
             Assert.That(effect.Hits, Is.EqualTo(1));
+            Assert.That(effect.GainAtHit, Is.EqualTo(0.75f));
         }
 
         [Test]
