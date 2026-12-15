@@ -40,6 +40,8 @@ namespace WallstopStudios.DxAudio
         /// <summary>The deterministic seed assigned to this source.</summary>
         public ulong Seed => _seed;
 
+        internal DspParameterTable.SupportProbe ParameterRead;
+
         private ulong _seed = DefaultSeed;
         private DspParameterTable _parameters;
 
@@ -95,7 +97,18 @@ namespace WallstopStudios.DxAudio
                 return false;
             }
 
-            return (_parameters != null && _parameters.Contains(parameterKey)) || TryGetParameter(parameterKey, out _);
+            if (_parameters != null && _parameters.Contains(parameterKey))
+            {
+                return true;
+            }
+
+            if (!TryGetParameter(parameterKey, out float value))
+            {
+                return false;
+            }
+
+            ParameterRead.Record(parameterKey, value);
+            return true;
         }
 
         /// <summary>Updates one named scalar parameter or fires a <c>trigger</c> event without allocating.</summary>

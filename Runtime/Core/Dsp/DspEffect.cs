@@ -32,6 +32,8 @@ namespace WallstopStudios.DxAudio
         /// <summary>Number of self-describing parameters registered on this effect.</summary>
         public virtual int ParameterCount => _parameters != null ? _parameters.Count : 0;
 
+        internal DspParameterTable.SupportProbe ParameterRead;
+
         private DspParameterTable _parameters;
 
         /// <summary>Reserves whatever the effect needs before it processes audio.</summary>
@@ -72,7 +74,18 @@ namespace WallstopStudios.DxAudio
                 return false;
             }
 
-            return (_parameters != null && _parameters.Contains(parameterKey)) || TryGetParameter(parameterKey, out _);
+            if (_parameters != null && _parameters.Contains(parameterKey))
+            {
+                return true;
+            }
+
+            if (!TryGetParameter(parameterKey, out float value))
+            {
+                return false;
+            }
+
+            ParameterRead.Record(parameterKey, value);
+            return true;
         }
 
         /// <summary>Updates one named scalar parameter without allocating.</summary>

@@ -757,11 +757,15 @@ namespace WallstopStudios.DxAudio.Tests
         public void ASharedHitSurvivesAFailureBeforeItsFirstTrigger(bool getter)
         {
             DspChain chain = new();
+            HitEffect first = new();
+            int writes = 0;
+            first.OnWrite = () => ++writes;
             HitEffect level = new();
             HitEffect trigger = new();
             int calls = 0;
             trigger.MakeGainWriteOnly();
             trigger.OnWrite = () => ++calls;
+            chain.Add(first);
             chain.Add(level);
             chain.Add(trigger);
             DspLiveGraphProducer producer = PrepareHit(out _, chain);
@@ -770,7 +774,13 @@ namespace WallstopStudios.DxAudio.Tests
             Assert.That(channel.TryWrite("rack", "gain", 0.25f), Is.True);
             if (getter)
             {
-                level.OnRead = () => throw new InvalidOperationException("Cannot read the level.");
+                level.OnRead = () =>
+                {
+                    if (0 < writes)
+                    {
+                        throw new InvalidOperationException("Cannot read the level.");
+                    }
+                };
             }
             else
             {
@@ -784,6 +794,7 @@ namespace WallstopStudios.DxAudio.Tests
             level.OnWrite = null;
             Assert.That(producer.DrainParameters(channel), Is.EqualTo(1));
             Assert.That(calls, Is.EqualTo(1));
+            Assert.That(writes, Is.EqualTo(1));
         }
 
         [TestCase(false)]
@@ -882,13 +893,144 @@ namespace WallstopStudios.DxAudio.Tests
             Assert.That(channel.PendingCount, Is.EqualTo(2));
             Assert.That(first.Hits, Is.Zero);
             Assert.That(producer.DrainParameters(channel), Is.Zero);
-            first.OnWrite = null;
             first.Bypassed = false;
             second.Bypassed = false;
             Assert.That(producer.DrainParameters(channel), Is.EqualTo(2));
             Assert.That(first.GainAtHit, Is.Zero);
             Assert.That(second.GainAtHit, Is.Zero);
             Assert.That(second.Hits, Is.EqualTo(1));
+        }
+
+        [TestCase(false)]
+        [TestCase(true)]
+        public void ReplacingOrEditingAPartialBroadcastStartsAtTheFirstStage(bool replace)
+        {
+            DspChain chain = new();
+            HitEffect first = new();
+            HitEffect second = new();
+            chain.Add(first);
+            chain.Add(second);
+            DspLiveGraphProducer producer = PrepareHit(out _, chain);
+            DspLiveParameterChannel channel = new(1);
+            first.OnWrite = () => second.Bypassed = true;
+            Assert.That(channel.TryWrite("rack", "gain", 0f), Is.True);
+            Assert.That(producer.DrainParameters(channel), Is.EqualTo(1));
+            second.Bypassed = false;
+            int calls = 0;
+            first.OnWrite = () => ++calls;
+            if (replace)
+            {
+                Assert.That(channel.TryWrite("rack", "gain", 0f), Is.True);
+            }
+            else
+            {
+                chain.Add(first);
+            }
+
+            Assert.That(producer.DrainParameters(channel), Is.EqualTo(1));
+            Assert.That(calls, Is.EqualTo(replace ? 1 : 2));
+        }
+
+        [TestCase("gain", false, false)]
+        [TestCase("0.gain", false, false)]
+        [TestCase("gain", true, false)]
+        [TestCase("gain", true, true)]
+        [TestCase("0.gain", true, false)]
+        public void AHiddenLevelKeepsTheFirstSuccessfulRead(string key, bool visibleDuringWarmup, bool shared)
+        {
+            DspChain chain = new();
+            HitEffect effect = new() { Bypassed = true, HideSupport = true };
+            HitEffect hidden = new() { Bypassed = true, HideSupport = true };
+            chain.Add(effect);
+            if (shared)
+            {
+                chain.Add(hidden);
+            }
+
+            DspLiveGraphProducer producer = PrepareHit(out _, chain);
+            int reads = 0;
+            effect.OnRead = () =>
+            {
+                if (visibleDuringWarmup)
+                {
+                    effect.Bypassed = false;
+                }
+
+                if (!effect.Bypassed && ++reads == 2)
+                {
+                    Assert.That(effect.TrySetParameter("gain", 0.5f), Is.True);
+                }
+            };
+            Assert.That(producer.WarmParameter("rack", key), Is.True);
+            effect.Bypassed = false;
+            hidden.Bypassed = false;
+            DspLiveParameterChannel channel = new(1);
+            Assert.That(channel.TryWrite("rack", key, 0.25f), Is.True);
+            Assert.That(producer.DrainParameters(channel), Is.EqualTo(1));
+            effect.OnRead = null;
+            Assert.That(effect.TryGetParameter("gain", out float gain), Is.True);
+            Assert.That(gain, Is.EqualTo(0.25f));
+            producer.Reset();
+            Assert.That(effect.TryGetParameter("gain", out gain), Is.True);
+            Assert.That(gain, Is.EqualTo(1f));
+        }
+
+        [TestCase(false)]
+        [TestCase(true)]
+        public void ResetKeepsTheFirstGainReportedByTheDefaultSupportCheck(bool shared)
+        {
+            DspChain chain = new();
+            if (shared)
+            {
+                chain.Add(new HitEffect());
+            }
+
+            CustomGain gain = new() { Enabled = !shared };
+            chain.Add(gain);
+            DspLiveGraphProducer producer = PrepareHit(out _, chain);
+            Assert.That(producer.WarmParameter("rack", "gain"), Is.True);
+            gain.Enabled = true;
+            DspLiveParameterChannel channel = new(1);
+            Assert.That(channel.TryWrite("rack", "gain", 0.25f), Is.True);
+            Assert.That(producer.DrainParameters(channel), Is.EqualTo(1));
+            Assert.That(gain.Level, Is.EqualTo(0.25f));
+            producer.Reset();
+            Assert.That(gain.Level, Is.EqualTo(1f));
+        }
+
+        [TestCase("direct")]
+        [TestCase("scheduled")]
+        [TestCase("queued")]
+        public void ResetRestoresAGainThatBecomesReadableDuringWarmup(string mode)
+        {
+            DspChain chain = new();
+            HitEffect effect = new();
+            chain.Add(effect);
+            DspLiveGraphProducer producer = PrepareHit(out _, chain);
+            int reads = 0;
+            effect.OnRead = () => effect.Bypassed = ++reads == 1;
+            Assert.That(producer.WarmParameter("rack", "0.gain"), Is.True);
+            if (string.Equals(mode, "direct", StringComparison.Ordinal))
+            {
+                Assert.That(producer.TryApplyParameter("rack", "0.gain", 0f), Is.True);
+            }
+            else if (string.Equals(mode, "scheduled", StringComparison.Ordinal))
+            {
+                Assert.That(producer.TryScheduleParameter(0, "rack", "0.gain", 0f), Is.True);
+                producer.Render(new float[256], 256, 1, 0);
+            }
+            else
+            {
+                DspLiveParameterChannel channel = new(1);
+                Assert.That(channel.TryWrite("rack", "0.gain", 0f), Is.True);
+                Assert.That(producer.DrainParameters(channel), Is.EqualTo(1));
+            }
+
+            Assert.That(effect.TryGetParameter("gain", out float gain), Is.True);
+            Assert.That(gain, Is.Zero);
+            producer.Reset();
+            Assert.That(effect.TryGetParameter("gain", out gain), Is.True);
+            Assert.That(gain, Is.EqualTo(1f));
         }
 
         [TestCase(false)]
@@ -1314,6 +1456,36 @@ namespace WallstopStudios.DxAudio.Tests
             }
 
             Assert.That(producer.HasActiveSources, Is.False);
+        }
+
+        private sealed class CustomGain : DspEffect
+        {
+            public override string DisplayName => "Custom gain";
+            public bool Enabled { get; set; }
+            public float Level { get; private set; } = 1f;
+
+            private int _reads;
+
+            public override bool TryGetParameter(string parameterKey, out float value)
+            {
+                if (Enabled && ++_reads == 3)
+                {
+                    Level = 0.5f;
+                }
+
+                value = Level;
+                return 1 < _reads && string.Equals(parameterKey, "gain", StringComparison.Ordinal);
+            }
+
+            public override bool TrySetParameter(string parameterKey, float value)
+            {
+                Level = value;
+                return true;
+            }
+
+            public override void Process(float[] buffer, int offset, int count, int channels) { }
+
+            protected override void PrepareCore(int sampleRate, int maxBlockSize, int channels) { }
         }
 
         private sealed class HitEffect : DspEffect

@@ -176,6 +176,38 @@ namespace WallstopStudios.DxAudio
             return -1;
         }
 
+        // Keep the first value a custom control returns during a support check.
+        internal struct SupportProbe
+        {
+            private string _key;
+            private float? _sample;
+
+            public static bool Check(DspSource source, DspEffect effect, string key, out float? sample)
+            {
+                ref SupportProbe probe = ref (source != null ? ref source.ParameterRead : ref effect.ParameterRead);
+                SupportProbe previous = probe;
+                probe = new SupportProbe { _key = key };
+                try
+                {
+                    bool supported = source != null ? source.SupportsParameter(key) : effect.SupportsParameter(key);
+                    sample = supported ? probe._sample : null;
+                    return supported;
+                }
+                finally
+                {
+                    probe = previous;
+                }
+            }
+
+            public void Record(string key, float value)
+            {
+                if (string.Equals(_key, key, StringComparison.Ordinal))
+                {
+                    _sample ??= value;
+                }
+            }
+        }
+
         private readonly struct Entry
         {
             public readonly string Key;
