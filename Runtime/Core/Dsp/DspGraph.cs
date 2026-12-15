@@ -665,6 +665,22 @@ namespace WallstopStudios.DxAudio
                 return false;
             }
 
+            try
+            {
+                return TryPrepareLayout(sampleRate, maxBlockSize, channels, inputNode, outputNode, out error);
+            }
+            finally
+            {
+                // A failed layout can still own effect buffers from a branch the editor will remove.
+                if (!IsPrepared)
+                {
+                    ReleaseBuffers();
+                }
+            }
+        }
+
+        private bool TryPrepareLayout(int sampleRate, int maxBlockSize, int channels, int inputNode, int outputNode, out string error)
+        {
             if (sampleRate <= 0 || maxBlockSize <= 0 || channels <= 0)
             {
                 error = "Layout dimensions must be positive.";
@@ -1899,7 +1915,6 @@ namespace WallstopStudios.DxAudio
                 return false;
             }
 
-            _edgeEffects = Array.Empty<DspEffect>();
             Array.Clear(_edgeBaselineDirty, 0, _edgeBaselineDirty.Length);
             Array.Clear(_edgeBaselineValue, 0, _edgeBaselineValue.Length);
             Array.Clear(_edgeLastAppliedValue, 0, _edgeLastAppliedValue.Length);
@@ -1909,9 +1924,15 @@ namespace WallstopStudios.DxAudio
             LatencySamples = 0;
             PreparedBytes = 0;
             _controlSubBlockOffset = 0;
+            ReleaseBuffers();
+            return true;
+        }
+
+        private void ReleaseBuffers()
+        {
+            _edgeEffects = Array.Empty<DspEffect>();
             _buffers = Array.Empty<float[]>();
             _edgeLines = Array.Empty<float[]>();
-            return true;
         }
 
         // Socket reads may nest. An inner query must not allow edits while an outer call still uses the buffers.
