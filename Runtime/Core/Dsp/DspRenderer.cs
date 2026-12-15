@@ -108,6 +108,23 @@ namespace WallstopStudios.DxAudio
                 : LiveParameterKind.Level;
         }
 
+        private static void RefuseLevel(DspChain chain, DspLiveParameterChannel channel, ref Broadcast update)
+        {
+            Span<uint> refused = channel.RefusedLevels(update.Slot);
+            if (update.RequiredStage <= 0)
+            {
+                refused.Clear();
+            }
+
+            int bit = chain.RefusalIndex(update.Next);
+            refused[bit / 32] |= 1u << (bit % 32);
+            if (update.RequiredStage <= update.Next + 1)
+            {
+                update.RequiredStage = update.Next + 1;
+                update.RequiredEffect = chain[update.Next];
+            }
+        }
+
         private static bool MustWaitForLevel(LiveParameterKind access, int slot, int requiredStage)
         {
             // A replacement must reach the refused stage before it can fire a trigger.
@@ -763,20 +780,22 @@ namespace WallstopStudios.DxAudio
 
         internal bool TryRebind(ref Broadcast update, string path, string key)
         {
-            if (!TryResolveAndCaptureTarget(path, key, requireCacheEntry: false, out update.Node, out int effect, out _, out _))
+            if (!TryResolveAndCaptureTarget(path, key, requireCacheEntry: false, out int node, out int effect, out _, out _))
             {
                 return false;
             }
 
-            if (effect < 0 && _graph.TryGetChain(update.Node, out DspChain chain) && 1 < chain.Count)
+            DspChain rack = effect < 0 && _graph.TryGetChain(node, out DspChain chain) ? chain : null;
+            int count = rack?.Count ?? 1;
+            int moved = update.RequiredEffect == null || rack == null ? -1 : rack.FindSlot(update.RequiredEffect, update.RequiredStage - 1);
+            int required = 0 <= moved ? moved + 1 : update.RequiredStage;
+            if (count < required)
             {
-                update.RequiredStage = Math.Min(Math.Max(update.RequiredStage, 1), chain.Count);
-            }
-            else
-            {
-                update.RequiredStage = -1;
+                return false;
             }
 
+            update.Node = node;
+            update.RequiredStage = 1 < count ? Math.Max(required, 1) : -1;
             return true;
         }
 
@@ -1235,19 +1254,6 @@ namespace WallstopStudios.DxAudio
             return applied;
         }
 
-        private static void RefuseLevel(DspChain chain, DspLiveParameterChannel channel, ref Broadcast update)
-        {
-            Span<uint> refused = channel.RefusedLevels(update.Slot);
-            if (update.RequiredStage <= 0)
-            {
-                refused.Clear();
-            }
-
-            int bit = chain.RefusalIndex(update.Next);
-            refused[bit / 32] |= 1u << (bit % 32);
-            update.RequiredStage = Math.Max(update.RequiredStage, update.Next + 1);
-        }
-
         private bool ReadLevel(DspSource source, DspEffect stage, string key, bool capture = true)
         {
             if (!(source != null ? source.TryGetParameter(key, out float value) : stage.TryGetParameter(key, out value)))
@@ -1500,9 +1506,9 @@ namespace WallstopStudios.DxAudio
                 return false;
             }
 
-            if (TrackLiveParameters && MaximumParameterBaselines < effectCount)
+            if (TrackLiveParameters)
             {
-                chain.IndexLongChain();
+                chain.IndexControls();
             }
 
             for (int i = 0; i < effectCount; ++i)
@@ -1694,6 +1700,7 @@ namespace WallstopStudios.DxAudio
 
             // Last refused stage, one-based. A single target uses -1. Zero means none.
             public int RequiredStage;
+            public DspEffect RequiredEffect;
             public int Slot;
 
             // Several passes can apply parts of the same update in a single drain.

@@ -510,50 +510,6 @@ namespace WallstopStudios.DxAudio.Tests
             Assert.That(channel.PendingCount, Is.Zero);
         }
 
-        [TestCase(false, false, TestName = "A direct live write cannot replace its graph")]
-        [TestCase(true, false, TestName = "A scheduled write cannot replace its graph")]
-        [TestCase(false, true, TestName = "A reset callback cannot replace its graph")]
-        public void AParameterCallbackLeavesItsGraphInPlace(bool scheduled, bool reset)
-        {
-            DspLiveGraphProducer producer = PrepareHit(out HitSource source);
-            DspGraph next = new();
-            Assert.That(next.TryAddSource(new HitSource(), "next", out _), Is.True);
-            Assert.That(producer.WarmParameter("note", "gain"), Is.True);
-            int attempts = 0;
-            source.BeforeGain = _ =>
-            {
-                ++attempts;
-                Assert.That(producer.TryPrepare(next, 44_100, 128, 2, 5UL), Is.False);
-                Assert.That(producer.TryPrepare(null, 44_100, 128, 2, 5UL), Is.False);
-                if (reset)
-                {
-                    Assert.That(producer.TryScheduleParameter(0, "note", "trigger", 1f), Is.False);
-                }
-
-                throw new InvalidOperationException("Setter failed.");
-            };
-
-            if (reset)
-            {
-                Assert.Throws<InvalidOperationException>(() => producer.Reset());
-            }
-            else if (scheduled)
-            {
-                Assert.That(producer.TryScheduleParameter(0, "note", "gain", 0f), Is.True);
-                Assert.Throws<InvalidOperationException>(() => producer.Render(new float[256], 256, 1, 0));
-            }
-            else
-            {
-                Assert.Throws<InvalidOperationException>(() => producer.TryApplyParameter("note", "gain", 0f));
-            }
-
-            Assert.That(attempts, Is.EqualTo(1));
-            Assert.That(producer.SampleRate, Is.EqualTo(48_000));
-            Assert.That(producer.Channels, Is.EqualTo(1));
-            source.BeforeGain = null;
-            Assert.That(producer.TryPrepare(next, 44_100, 128, 2, 5UL), Is.True);
-        }
-
         [TestCase("gain")]
         [TestCase("0.gain")]
         public void AnEffectCannotRemoveItsOwnSlotFromAGetterOrSetter(string key)

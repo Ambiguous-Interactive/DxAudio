@@ -304,10 +304,10 @@ namespace WallstopStudios.DxAudio
 
         internal int RefusalIndex(int stage)
         {
-            return Count <= DspRenderer.MaximumParameterBaselines ? stage : _distinct[stage];
+            return _distinct[stage];
         }
 
-        internal void IndexLongChain()
+        internal void IndexControls()
         {
             if (_distinct?.Length == Count)
             {

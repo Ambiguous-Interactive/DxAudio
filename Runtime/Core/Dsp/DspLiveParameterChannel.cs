@@ -662,7 +662,14 @@ namespace WallstopStudios.DxAudio
         private DspRenderer.Broadcast ReadUpdate(int slot, int bits)
         {
             ref DspRenderer.Broadcast previous = ref _partials[slot];
-            DspRenderer.Broadcast update = bits is Partial or Repeated ? previous : new DspRenderer.Broadcast { Bits = bits, RequiredStage = previous.RequiredStage };
+            DspRenderer.Broadcast update = bits is Partial or Repeated
+                ? previous
+                : new DspRenderer.Broadcast
+                {
+                    Bits = bits,
+                    RequiredStage = previous.RequiredStage,
+                    RequiredEffect = previous.RequiredEffect,
+                };
             if (bits != Empty)
             {
                 previous = new();
