@@ -136,8 +136,9 @@ latest value. A pump applies readable levels before write-only triggers, even if
 trigger first. The same rule applies to `DspLiveGraphProducer.DrainParameters`.
 
 With a producer, call `WarmParameter` for each key and check the result before streaming.
-One broadcast can need a saved value for each matching effect. Even a trigger can become
-readable on a custom stage, so warmup reserves a place for it too. Warmup fails if the
+An unindexed key reserves one saved value per distinct effect in the rack. This includes
+effects that might start accepting the key later. An indexed key such as `0.gain` reserves
+one value. Even a trigger can become readable on a custom stage. Warmup fails if the
 renderer cannot save those values within its limit of 1,024. If a queued level cannot fit,
 it and hits on that node stay pending. Prepare the graph again and warm fewer controls.
 
@@ -145,14 +146,18 @@ Register triggers as write-only when building a custom module. If a level's desc
 you can read it but its getter returns false, the level stays pending until the getter works.
 A custom key without a descriptor counts as a trigger while its getter returns false.
 
-If a level setter throws, the level stays pending unless you replace it. A trigger may already
-have fired, so the pump never retries it. A key shared by several effects counts as a trigger
-if any of those effects treats it as write-only. One broadcast visits each matching stage in
-order, even if two stages use the same effect instance. If only some stages can read a shared
-level, the level and hits on that rack wait for the others. A change posted by a stage waits
-until the broadcast returns. If a setter changes access on a later stage, the pump checks the
-broadcast again before firing a hit. Use keys such as `0.gain` to address stages independently. Avoid sending
-both `gain` and `0.gain` for the same level in one pump. They occupy separate slots.
+If a level setter throws, the level stays pending unless you replace it. A broadcast visits
+each matching stage in order, even if two stages use the same effect instance. If only some
+stages can read a shared level, the level and hits on that rack wait for the others.
+
+A key shared with a write-only trigger counts as a hit. The pump skips levels still hidden
+when the broadcast reaches them. A trigger can enable a later stage. The pump saves that
+stage's first readable value before writing it. An exception before the first trigger setter
+leaves the hit pending. Once that setter starts, the pump never retries the hit.
+
+A change posted by a stage waits until the broadcast returns. Use keys such as `0.gain` to
+address stages independently. Avoid sending both `gain` and `0.gain` for the same level in
+one pump. They occupy separate slots.
 
 Finish pending updates before replacing an effect. Add, remove or clear stages between pumps,
 then warm the changed keys again. Editing a chain from its parameter getter or during a live
@@ -169,7 +174,7 @@ slot waits for a later pass. For precise timing or multiple strikes on the same 
 
 `ClearPending` also cancels unsent changes that the pump has taken from the channel. A change
 already committed to a setter can finish. To replace the batch, write the new values after
-`ClearPending` returns.
+`ClearPending` returns. During a drain, `TryReadNext` returns false.
 
 ## Size the live audio buffer
 

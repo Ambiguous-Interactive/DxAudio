@@ -62,7 +62,7 @@ namespace WallstopStudios.DxAudio
         /// <summary>Total distinct parameter writes refused because all <see cref="Capacity"/> slots are bound to other keys.</summary>
         public int DroppedCount => Volatile.Read(ref _droppedCount);
 
-        private bool Cancelled => Volatile.Read(ref _cancelled) != 0;
+        internal bool Cancelled => Volatile.Read(ref _cancelled) != 0;
 
         private readonly string[] _nodePaths;
         private readonly string[] _parameterKeys;
@@ -186,11 +186,11 @@ namespace WallstopStudios.DxAudio
             return false;
         }
 
-        /// <summary>Consumes the next pending parameter target, if any, without allocating.</summary>
+        /// <summary>Consumes the next pending target. Returns false during a drain or when the channel is empty.</summary>
         public bool TryReadNext(out string nodePath, out string parameterKey, out float value)
         {
             int bound = Volatile.Read(ref _boundCount);
-            if (bound <= 0)
+            if (_drainThread != 0 || bound <= 0)
             {
                 nodePath = string.Empty;
                 parameterKey = string.Empty;
@@ -403,7 +403,8 @@ namespace WallstopStudios.DxAudio
                             return applied;
                         }
 
-                        if (renderer.TryApplyLevel(node, effect, key, BitConverter.Int32BitsToSingle(bits), out bool retryLevel))
+                        bool retryLevel = true;
+                        if (renderer.TryApplyLive(node, effect, key, BitConverter.Int32BitsToSingle(bits), this, false, ref retryLevel))
                         {
                             ++applied;
                         }
@@ -462,24 +463,38 @@ namespace WallstopStudios.DxAudio
                         return applied;
                     }
 
-                    // Advance before firing. A trigger that throws may already have sounded.
-                    ++nextHit;
                     if (_followUp && WaitingForChanges(_nodePaths[slot]))
                     {
+                        ++nextHit;
                         Restore(slot, bits);
                         continue;
                     }
 
                     if (Cancelled)
                     {
-                        Restore(slot, bits);
                         return applied;
                     }
 
                     Volatile.Write(ref _readCursor, slot + 1 < limit ? slot + 1 : 0);
-                    if (renderer.TryApplyResolved(node, effect, key, BitConverter.Int32BitsToSingle(bits)))
+                    bool retryHit = true;
+                    try
                     {
-                        ++applied;
+                        if (renderer.TryApplyLive(node, effect, key, BitConverter.Int32BitsToSingle(bits), this, true, ref retryHit))
+                        {
+                            ++applied;
+                        }
+                    }
+                    finally
+                    {
+                        if (!retryHit)
+                        {
+                            ++nextHit;
+                        }
+                    }
+
+                    if (retryHit)
+                    {
+                        return applied;
                     }
                 }
             }

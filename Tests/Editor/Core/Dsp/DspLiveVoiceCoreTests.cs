@@ -611,12 +611,14 @@ namespace WallstopStudios.DxAudio.Tests
             Assert.That(visible.Hits, Is.EqualTo(1));
         }
 
-        [TestCase(false, TestName = "A shared hit preserves a level enabled after warmup")]
-        [TestCase(true, TestName = "A shared hit preserves a level enabled by another stage")]
-        public void ResetRestoresTheFirstReadableValueOfASharedKey(bool enableFromHit)
+        [TestCase(false, true, false, TestName = "A shared hit preserves a level enabled after warmup")]
+        [TestCase(true, false, false, TestName = "A shared hit preserves a level enabled by another stage")]
+        [TestCase(false, false, false, TestName = "A shared hit skips a level still hidden at its turn")]
+        [TestCase(true, false, true, TestName = "A stage can support a shared level after warmup")]
+        public void ResetRestoresTheFirstReadableValueOfASharedKey(bool hitFirst, bool visible, bool dynamicSupport)
         {
             DspChain chain = new();
-            HitEffect level = new() { Bypassed = true };
+            HitEffect level = new() { Bypassed = true, HideSupport = dynamicSupport };
             HitEffect trigger = new();
             int calls = 0;
             trigger.MakeGainWriteOnly();
@@ -625,19 +627,53 @@ namespace WallstopStudios.DxAudio.Tests
                 ++calls;
                 level.Bypassed = false;
             };
-            chain.Add(enableFromHit ? trigger : level);
-            chain.Add(enableFromHit ? level : trigger);
+            chain.Add(hitFirst ? trigger : level);
+            chain.Add(hitFirst ? level : trigger);
             DspLiveGraphProducer producer = PrepareHit(out _, chain);
             Assert.That(producer.WarmParameter("rack", "gain"), Is.True);
-            level.Bypassed = enableFromHit;
+            level.Bypassed = !visible;
             DspLiveParameterChannel channel = new(1);
             Assert.That(channel.TryWrite("rack", "gain", 0.25f), Is.True);
             Assert.That(producer.DrainParameters(channel), Is.EqualTo(1));
             Assert.That(level.TryGetParameter("gain", out float gain), Is.True);
-            Assert.That(gain, Is.EqualTo(0.25f));
+            Assert.That(gain, Is.EqualTo(visible || hitFirst ? 0.25f : 1f));
             producer.Reset();
             Assert.That(level.TryGetParameter("gain", out gain), Is.True);
             Assert.That(gain, Is.EqualTo(1f));
+            Assert.That(calls, Is.EqualTo(1));
+        }
+
+        [TestCase(false)]
+        [TestCase(true)]
+        public void ASharedHitSurvivesAFailureBeforeItsFirstTrigger(bool getter)
+        {
+            DspChain chain = new();
+            HitEffect level = new();
+            HitEffect trigger = new();
+            int calls = 0;
+            trigger.MakeGainWriteOnly();
+            trigger.OnWrite = () => ++calls;
+            chain.Add(level);
+            chain.Add(trigger);
+            DspLiveGraphProducer producer = PrepareHit(out _, chain);
+            Assert.That(producer.WarmParameter("rack", "gain"), Is.True);
+            DspLiveParameterChannel channel = new(1);
+            Assert.That(channel.TryWrite("rack", "gain", 0.25f), Is.True);
+            if (getter)
+            {
+                level.OnRead = () => throw new InvalidOperationException("Cannot read the level.");
+            }
+            else
+            {
+                level.OnWrite = () => throw new InvalidOperationException("Cannot write the level.");
+            }
+
+            Assert.Throws<InvalidOperationException>(() => producer.DrainParameters(channel));
+            Assert.That(channel.PendingCount, Is.EqualTo(1));
+            Assert.That(calls, Is.Zero);
+            level.OnRead = null;
+            level.OnWrite = null;
+            Assert.That(producer.DrainParameters(channel), Is.EqualTo(1));
             Assert.That(calls, Is.EqualTo(1));
         }
 
@@ -649,7 +685,7 @@ namespace WallstopStudios.DxAudio.Tests
             DspLiveParameterChannel channel = new(2);
             Assert.That(channel.TryWrite("note", "trigger", 1f), Is.True);
             Assert.That(channel.TryWrite("note", "gain", 0f), Is.True);
-            source.BeforeGain = _ =>
+            source.BeforeGain = gain =>
             {
                 Thread worker = new(() =>
                 {
@@ -662,6 +698,7 @@ namespace WallstopStudios.DxAudio.Tests
                 });
                 worker.Start();
                 Assert.That(worker.Join(TimeSpan.FromSeconds(5)), Is.True);
+                Assert.That(channel.TryReadNext(out _, out _, out _), Is.False);
                 throw new InvalidOperationException("Interrupted level.");
             };
             Assert.Throws<InvalidOperationException>(() => producer.DrainParameters(channel));
@@ -1081,6 +1118,7 @@ namespace WallstopStudios.DxAudio.Tests
             public float GainAtHit { get; private set; }
 
             public bool Bypassed { get; set; }
+            public bool HideSupport { get; set; }
             public Action OnWrite { get; set; }
             public Action OnRead { get; set; }
 
@@ -1111,6 +1149,11 @@ namespace WallstopStudios.DxAudio.Tests
             public void MakeGainWriteOnly()
             {
                 RegisterWriteOnlyParameter("gain", _ => OnWrite?.Invoke());
+            }
+
+            public override bool SupportsParameter(string parameterKey)
+            {
+                return (!Bypassed || !HideSupport) && base.SupportsParameter(parameterKey);
             }
 
             public override bool TryGetParameter(string parameterKey, out float value)
