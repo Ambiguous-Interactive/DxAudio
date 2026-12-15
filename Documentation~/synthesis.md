@@ -161,11 +161,16 @@ becomes hidden, refuses the value or throws, a retry resumes where it stopped. A
 write (even of the same value), reset, change of producer or chain edit starts from the
 first stage again.
 
-A key shared with a write-only trigger counts as a hit. If it sets a level before the first
+A key shared with a write-only trigger counts as one hit. If it sets a level before the first
 trigger, the pump sends it ahead of ordinary hits. When several shared keys arrive
 together, the pump applies their leading levels before firing the first trigger.
 The pump skips levels that are still hidden when it first reaches them. A trigger can
 enable a later stage. The pump saves its first readable value before writing it.
+
+For example, stage zero may use `gain` to open a gate that lets stage one accept a level.
+Sending `gain` visits stage zero first. If the gate instead needs to hear the new level,
+bind `1.gain` and `0.gain` as separate controls. The pump then applies the level at stage
+one before firing the trigger at stage zero, even if you bound the trigger first.
 
 A refused level or an exception before the first trigger setter keeps the hit pending.
 The pump retries that level before sending other hits on the rack, even if the getter

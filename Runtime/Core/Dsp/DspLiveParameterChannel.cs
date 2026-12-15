@@ -507,8 +507,13 @@ namespace WallstopStudios.DxAudio
                         int other = hits[later].slot;
                         if (renderer.CouldBeLevel(hits[later].index, kind[other] == LiveParameterKind.Mixed))
                         {
-                            int pending = later < hitCount ? hits[later].bits : Volatile.Read(ref _pending[other]);
-                            LiveParameterKind current = Resolve(renderer, other, ref pending).kind;
+                            // A reset can turn a partial update back into a value. Keep it for cleanup.
+                            if (hitCount <= later)
+                            {
+                                hits[later].bits = Volatile.Read(ref _pending[other]);
+                            }
+
+                            LiveParameterKind current = Resolve(renderer, other, ref hits[later].bits).kind;
                             if (current == LiveParameterKind.Level || (current is LiveParameterKind.Waiting or LiveParameterKind.Mixed && kind[other] != current))
                             {
                                 NoteWrite(other);
@@ -527,7 +532,8 @@ namespace WallstopStudios.DxAudio
                         return applied;
                     }
 
-                    (int slot, int bits, _) = hits[nextHit];
+                    int slot = hits[nextHit].slot;
+                    ref int bits = ref hits[nextHit].bits;
                     (int node, int effect, string key, LiveParameterKind access, _) = Resolve(renderer, slot, ref bits);
                     if (access is not (LiveParameterKind.Hit or LiveParameterKind.Mixed))
                     {

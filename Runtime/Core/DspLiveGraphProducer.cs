@@ -122,8 +122,10 @@ namespace WallstopStudios.DxAudio
             return _renderer.TryApplyParameterNow(nodePath, parameterKey, value);
         }
 
-        /// <summary>Applies pending levels before write-only triggers, regardless of binding order.</summary>
+        /// <summary>Applies queued level commands before trigger commands, regardless of binding order.</summary>
         /// <remarks>
+        /// A shared key is one command and visits stages in chain order. For a trigger at stage zero and a level
+        /// at stage one with the same key, bind <c>0.gain</c> and <c>1.gain</c> to set the level first.
         /// A setter can queue another update. After three passes, unfinished work stays pending for the next drain.
         /// A refused level delays hits on that node. Other nodes can still play.
         /// Writes from another thread can replace a pending value or wait for the next drain.

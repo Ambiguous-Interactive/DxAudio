@@ -1295,6 +1295,72 @@ namespace WallstopStudios.DxAudio.Tests
             Assert.That(channel.PendingCount, Is.Zero);
         }
 
+        [TestCase(false, TestName = "One broadcast can unlock its next stage")]
+        [TestCase(true, TestName = "Separate stage keys set the later level before the earlier hit")]
+        public void IndexedControlsSetTheLevelFirstWhileABroadcastKeepsStageOrder(bool separate)
+        {
+            HitEffect level = new() { RejectGain = !separate };
+            HitEffect trigger = new();
+            trigger.MakeGainWriteOnly();
+            float heard = -1f;
+            trigger.OnWrite = () =>
+            {
+                Assert.That(level.TryGetParameter("gain", out heard), Is.True);
+                level.RejectGain = false;
+            };
+            DspChain chain = new();
+            chain.Add(trigger);
+            chain.Add(level);
+            DspLiveGraphProducer producer = PrepareHit(out _, chain);
+            DspLiveParameterChannel channel = new(2);
+            if (separate)
+            {
+                Assert.That(channel.TryWrite("rack", "0.gain", 0f), Is.True);
+            }
+
+            Assert.That(channel.TryWrite("rack", separate ? "1.gain" : "gain", 0f), Is.True);
+            Assert.That(producer.DrainParameters(channel), Is.EqualTo(separate ? 2 : 1));
+            Assert.That(heard, Is.EqualTo(separate ? 0f : 1f));
+            Assert.That(level.TryGetParameter("gain", out float gain), Is.True);
+            Assert.That(gain, Is.Zero);
+            Assert.That(channel.PendingCount, Is.Zero);
+        }
+
+        [TestCase("accent")]
+        [TestCase("gain")]
+        public void ResetDuringABroadcastKeepsTheValueWhenATriggerBecomesALevel(string key)
+        {
+            DspLiveParameterChannel channel = new(2);
+            DspChain chain = new();
+            HitEffect levels = new();
+            levels.MakeAccentReadable();
+            HitEffect triggers = new();
+            triggers.MakeGainWriteOnly();
+            chain.Add(levels);
+            chain.Add(triggers);
+            DspLiveGraphProducer producer = PrepareHit(out _, chain);
+            bool gain = string.Equals(key, "gain", StringComparison.Ordinal);
+            levels.OnWrite = () =>
+            {
+                levels.OnWrite = null;
+                producer.Reset();
+                if (gain)
+                {
+                    triggers.AddSharedKey(key);
+                }
+                else
+                {
+                    triggers.MakeAccentReadable();
+                }
+            };
+            Assert.That(channel.TryWrite("rack", "accent", 0.25f), Is.True);
+            Assert.That(channel.TryWrite("rack", "gain", 0.75f), Is.True);
+            producer.DrainParameters(channel);
+            Assert.That(triggers.TryGetParameter(key, out float level), Is.True);
+            Assert.That(level, Is.EqualTo(gain ? 0.75f : 0.25f));
+            Assert.That(channel.PendingCount, Is.Zero);
+        }
+
         [TestCase(false, false, TestName = "A repeating shared hit lets the next hit play")]
         [TestCase(true, false, TestName = "A shared trigger can repost its key as a level")]
         [TestCase(true, true, TestName = "An earlier stage can repost a shared key as a level")]
