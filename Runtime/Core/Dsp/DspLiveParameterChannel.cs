@@ -65,6 +65,11 @@ namespace WallstopStudios.DxAudio
         /// <summary>Total distinct parameter writes refused because all <see cref="Capacity"/> slots are bound to other keys.</summary>
         public int DroppedCount => Volatile.Read(ref _droppedCount);
 
+        // A device change pauses this pass without discarding unsent levels or hits.
+        internal bool Interrupted { get; set; }
+
+        internal bool IsDraining => _drainThread != 0;
+
         internal bool Cancelled => Volatile.Read(ref _cancelled) != 0;
 
         private readonly string[] _nodePaths;
@@ -277,6 +282,13 @@ namespace WallstopStudios.DxAudio
             return new Span<uint>(_refused, slot * WordsPerSlot, WordsPerSlot);
         }
 
+        internal void DiscardPending(int slot)
+        {
+            _ = Consume(slot);
+            _partials[slot] = new();
+            RefusedLevels(slot).Clear();
+        }
+
         internal int Drain(DspRenderer renderer)
         {
             if (_drainThread != 0 || BoundCount == 0)
@@ -305,7 +317,7 @@ namespace WallstopStudios.DxAudio
                 {
                     _followUp = false;
                     applied += DrainPass(renderer, hits, levels, pass != 0);
-                    if (!_followUp || Cancelled || !renderer.IsPrepared)
+                    if (!_followUp || Cancelled || !renderer.IsPrepared || Interrupted)
                     {
                         break;
                     }
@@ -316,6 +328,7 @@ namespace WallstopStudios.DxAudio
             finally
             {
                 renderer.DiscardPreviews();
+                Interrupted = false;
                 _drainThread = 0;
             }
         }
@@ -361,7 +374,7 @@ namespace WallstopStudios.DxAudio
                     }
                     else
                     {
-                        if (!renderer.IsPrepared || Cancelled)
+                        if (!renderer.IsPrepared || Cancelled || Interrupted)
                         {
                             return applied;
                         }
@@ -410,7 +423,7 @@ namespace WallstopStudios.DxAudio
                     int slot = levels[index];
                     int pending = Volatile.Read(ref _pending[slot]);
                     (int node, int effect, string key, LiveParameterKind access, int target) = Resolve(renderer, slot, ref pending);
-                    if (!renderer.IsPrepared || Cancelled)
+                    if (!renderer.IsPrepared || Cancelled || Interrupted)
                     {
                         return applied;
                     }
@@ -447,7 +460,7 @@ namespace WallstopStudios.DxAudio
                         }
 
                         bool retryLevel = true;
-                        if (renderer.TryApplyLive(node, effect, key, ref update, this, LiveParameterKind.Level, ref retryLevel))
+                        if (renderer.TryApplyLive(node, effect, key, ref update, target, this, LiveParameterKind.Level, ref retryLevel))
                         {
                             ++applied;
                         }
@@ -472,8 +485,8 @@ namespace WallstopStudios.DxAudio
                     for (int index = 0; index < mixedCount; ++index)
                     {
                         int slot = hits[index].slot;
-                        (int node, int effect, string key, LiveParameterKind access, _) = Resolve(renderer, slot, ref hits[index].bits);
-                        if (!renderer.IsPrepared || Cancelled)
+                        (int node, int effect, string key, LiveParameterKind access, int target) = Resolve(renderer, slot, ref hits[index].bits);
+                        if (!renderer.IsPrepared || Cancelled || Interrupted)
                         {
                             return applied;
                         }
@@ -487,7 +500,7 @@ namespace WallstopStudios.DxAudio
                         update = ReadUpdate(slot, hits[index].bits);
                         hits[index].bits = Partial;
                         bool retryLevel = true;
-                        if (renderer.TryApplyLive(node, effect, key, ref update, this, LiveParameterKind.Mixed, ref retryLevel))
+                        if (renderer.TryApplyLive(node, effect, key, ref update, target, this, LiveParameterKind.Mixed, ref retryLevel))
                         {
                             ++applied;
                         }
@@ -526,7 +539,7 @@ namespace WallstopStudios.DxAudio
                             }
                         }
 
-                        if (!renderer.IsPrepared || Cancelled)
+                        if (!renderer.IsPrepared || Cancelled || Interrupted)
                         {
                             return applied;
                         }
@@ -539,14 +552,14 @@ namespace WallstopStudios.DxAudio
 
                     int slot = hits[nextHit].slot;
                     ref int bits = ref hits[nextHit].bits;
-                    (int node, int effect, string key, LiveParameterKind access, _) = Resolve(renderer, slot, ref bits);
+                    (int node, int effect, string key, LiveParameterKind access, int target) = Resolve(renderer, slot, ref bits);
                     if (access is not (LiveParameterKind.Hit or LiveParameterKind.Mixed))
                     {
                         NoteWrite(slot);
                         return applied;
                     }
 
-                    if (!renderer.IsPrepared || Cancelled)
+                    if (!renderer.IsPrepared || Cancelled || Interrupted)
                     {
                         return applied;
                     }
@@ -569,7 +582,7 @@ namespace WallstopStudios.DxAudio
                     ++nextHit;
                     try
                     {
-                        if (renderer.TryApplyLive(node, effect, key, ref update, this, LiveParameterKind.Hit, ref retryHit))
+                        if (renderer.TryApplyLive(node, effect, key, ref update, target, this, LiveParameterKind.Hit, ref retryHit))
                         {
                             ++applied;
                         }

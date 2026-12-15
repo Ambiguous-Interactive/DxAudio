@@ -376,6 +376,68 @@ namespace WallstopStudios.DxAudio.Tests
             Assert.That(sink.UnderrunCount, Is.EqualTo(0));
         }
 
+        [Test]
+        public void ReloadKeepsTheKnobWhenAnotherSlotModulatesIt()
+        {
+            HitEffect level = new();
+            DspChain rack = new();
+            rack.Add(level);
+            rack.Add(level);
+            DspGraph graph = new();
+            Assert.That(graph.TryAddNode(rack, "rack", out int node), Is.True);
+            Assert.That(graph.TryAddSource(new DspLfo(), "lfo", out int lfo), Is.True);
+            Assert.That(graph.TryAddModulationEdge(lfo, node, "gain", 0f, 0.5f, 1), Is.True);
+            DspLiveGraphProducer producer = new();
+            Assert.That(producer.TryPrepare(graph, node, node, 48_000, 256, 1, 7UL, long.MaxValue, out string error), Is.True, error);
+            Assert.That(producer.TryApplyParameter("rack", "0.gain", 0f), Is.True);
+            producer.Render(new float[256], 256, 1, 0);
+            Assert.That(producer.Renderer.TryCaptureParameterChanges(out List<(string path, int effect, string key, float value)> changes), Is.True);
+            Assert.That(changes.Count, Is.EqualTo(1));
+            Assert.That(changes[0], Is.EqualTo(("rack", 0, "gain", 0f)));
+        }
+
+        [TestCase(false)]
+        [TestCase(true)]
+        public void ReloadFollowsTheEffectThatAcceptedTheLevel(bool removed)
+        {
+            DspChain rack = new();
+            HitEffect first = new();
+            HitEffect second = new();
+            rack.Add(first);
+            rack.Add(second);
+            DspLiveGraphProducer producer = PrepareHit(out _, rack);
+            Assert.That(producer.TryApplyParameter("rack", "1.gain", 0f), Is.True);
+            Assert.That(rack.Remove(removed ? second : first), Is.True);
+            Assert.That(producer.Renderer.TryCaptureParameterChanges(out List<(string path, int effect, string key, float value)> changes), Is.True);
+            Assert.That(changes == null, Is.EqualTo(removed));
+            if (!removed)
+            {
+                Assert.That(changes.Count, Is.EqualTo(1));
+                Assert.That(changes[0], Is.EqualTo(("rack", 0, "gain", 0f)));
+            }
+        }
+
+        [Test]
+        public void LiveReloadKeepsAnAppliedMuteEvenWhenTheDefaultWasZero()
+        {
+            DspGraph graph = new();
+            Assert.That(graph.TryAddSource(new DspPolyBlepOscillator { Gain = 0f }, "osc", out _), Is.True);
+            DspLiveGraphProducer producer = new();
+            Assert.That(producer.TryPrepare(graph, 48_000, 512, 2, 1UL), Is.True);
+            Assert.That(producer.WarmParameter("osc", "frequencyHz"), Is.True);
+            Assert.That(producer.TryScheduleParameter(0, "osc", "gain", 0f), Is.True);
+            Assert.That(producer.TryScheduleParameter(1_024, "osc", "gain", 0.5f), Is.True);
+            Assert.That(producer.Renderer.TryCaptureParameterChanges(out List<(string path, int effect, string key, float value)> changes), Is.True);
+            Assert.That(changes == null, Is.True);
+            producer.Render(new float[1024], 512, 2, 0);
+            Assert.That(producer.Renderer.TryCaptureParameterChanges(out changes), Is.True);
+            Assert.That(changes.Count, Is.EqualTo(1));
+            Assert.That(changes[0], Is.EqualTo(("osc", -1, "gain", 0f)));
+            producer.Reset();
+            Assert.That(producer.Renderer.TryCaptureParameterChanges(out changes), Is.True);
+            Assert.That(changes == null, Is.True);
+        }
+
         [TestCase(8_000, 0.1d, 4_096, 8_192, TestName = "A 4096 frame chunk fits just below the lead at 8 kHz")]
         [TestCase(48_000, 0.1d, 512, 8_192, TestName = "Default playback at 48 kHz uses 8192 frames per segment")]
         [TestCase(176_400, 0.1d, 512, 32_768, TestName = "The default lead fits at 176.4 kHz")]
