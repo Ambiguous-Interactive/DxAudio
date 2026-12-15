@@ -57,7 +57,20 @@ namespace WallstopStudios.DxAudio
         }
 
         /// <summary>Total audio callbacks that ran out of buffered frames and emitted silence.</summary>
-        public int UnderrunCount => Volatile.Read(ref _underrunCount);
+        public int UnderrunCount
+        {
+            get
+            {
+                // Keep a late report from a previous device in its own pool.
+                int count = 0;
+                foreach (RingSegment segment in Volatile.Read(ref _segments))
+                {
+                    count = unchecked(count + Volatile.Read(ref segment.Underruns));
+                }
+
+                return count;
+            }
+        }
 
         private RingSegment[] _segments = Array.Empty<RingSegment>();
         private RingSegment _producerSegment;
@@ -65,7 +78,6 @@ namespace WallstopStudios.DxAudio
         private RingSegment _readingSegment;
         private int _stopVersion;
         private int _isOpen;
-        private int _underrunCount;
         private int _openGeneration;
         private int _consumerGeneration;
         private float _targetVolume = 1f;
@@ -286,14 +298,13 @@ namespace WallstopStudios.DxAudio
         public void Close()
         {
             Volatile.Write(ref _isOpen, 0);
-            _segments = Array.Empty<RingSegment>();
+            Volatile.Write(ref _segments, Array.Empty<RingSegment>());
             _producerSegment = null;
             Volatile.Write(ref _consumerSegment, null);
             SampleRate = 0;
             Channels = 0;
             CapacityFrames = 0;
             _totalPushedFrames = 0L;
-            Volatile.Write(ref _underrunCount, 0);
         }
 
         /// <summary>
@@ -392,9 +403,9 @@ namespace WallstopStudios.DxAudio
             if (writtenFrames < frameCount)
             {
                 Array.Clear(destination, writtenFrames * destinationChannels, (frameCount - writtenFrames) * destinationChannels);
-                if (version == Volatile.Read(ref _stopVersion) && IsOpen)
+                if (ReferenceEquals(segment, Volatile.Read(ref _consumerSegment)) && version == Volatile.Read(ref _stopVersion))
                 {
-                    Interlocked.Increment(ref _underrunCount);
+                    Interlocked.Increment(ref segment.Underruns);
                 }
             }
 
@@ -428,7 +439,7 @@ namespace WallstopStudios.DxAudio
                 segments[index].Retired = index == 0 ? 0 : 1;
             }
 
-            _segments = segments;
+            Volatile.Write(ref _segments, segments);
             _producerSegment = segments[0];
             Volatile.Write(ref _consumerSegment, segments[0]);
             SampleRate = sampleRate;
@@ -437,7 +448,6 @@ namespace WallstopStudios.DxAudio
             Volatile.Write(ref _targetVolume, 1f);
             Volatile.Write(ref _targetPan, 0f);
             _totalPushedFrames = 0L;
-            Volatile.Write(ref _underrunCount, 0);
             Volatile.Write(ref _isOpen, 1);
             return true;
         }
@@ -613,6 +623,7 @@ namespace WallstopStudios.DxAudio
             public int CutCursor;
             public RingSegment NextSegment;
             public int Retired;
+            public int Underruns;
 
             public RingSegment(int capacityFrames, int channels, double smoothingAlpha, int generation)
             {

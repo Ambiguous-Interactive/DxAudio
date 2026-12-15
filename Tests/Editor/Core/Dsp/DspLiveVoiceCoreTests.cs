@@ -1960,6 +1960,33 @@ namespace WallstopStudios.DxAudio.Tests
         }
 
         [Test]
+        public void ShortReadsCountAcrossReusedSegmentsUntilTheDeviceReopens()
+        {
+            NativeLiveAudioRingSink sink = new();
+            Assert.That(sink.TryOpen(48_000, 1), Is.True);
+            float[] note = { 0.75f };
+            float[] output = new float[2];
+            for (int pass = 0; pass < 8; ++pass)
+            {
+                int flushes = pass % 4;
+                for (int index = 0; index < flushes; ++index)
+                {
+                    Assert.That(sink.TryFlushAfter(0d, out _), Is.True);
+                }
+
+                Assert.That(sink.TryPush(note, 1, out _), Is.True);
+                Assert.That(sink.ReadBlock(output, 2, 1), Is.EqualTo(1));
+                Assert.That(output[0], Is.EqualTo(0.75f));
+                Assert.That(output[1], Is.Zero);
+                sink.Stop();
+                Assert.That(sink.UnderrunCount, Is.EqualTo(pass + 1));
+            }
+
+            Assert.That(sink.TryOpen(44_100, 2), Is.True);
+            Assert.That(sink.UnderrunCount, Is.Zero);
+        }
+
+        [Test]
         public void RingSinkHandlesUnderrunStopVolumePanAndConcurrentThreadsWithoutCorruptSamples()
         {
             NativeLiveAudioRingSink sink = new();
