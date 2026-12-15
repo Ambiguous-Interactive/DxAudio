@@ -66,6 +66,35 @@ namespace WallstopStudios.DxAudio.Tests.Editor
         }
 
         [Test]
+        public void LiveControlWritesAndReadsReuseTheBoundSlot()
+        {
+            DspLiveParameterChannel channel = new(1);
+            Assert.That(channel.TryBind("osc", "gain", out int slot), Is.True);
+            int delivered = 0;
+            void UpdateLevel()
+            {
+                if (channel.TryWrite("osc", "gain", 0.25f) && channel.TryWrite(slot, 0.5f) && channel.TryReadNext(out _, out _, out float level) && level == 0.5f)
+                {
+                    ++delivered;
+                }
+            }
+
+            for (int index = 0; index < WarmupCalls; ++index)
+            {
+                UpdateLevel();
+            }
+
+            long start = Stopwatch.GetTimestamp();
+            long counted = AllocationCounter.Count(UpdateLevel, MeasuredCalls, out long compiled);
+            double mean = (Stopwatch.GetTimestamp() - start) * 1_000_000d / Stopwatch.Frequency / MeasuredCalls;
+            AllocationCounter.AssertNoAllocations(counted, compiled, "A named write, a slot write and a live read");
+            Assert.That(delivered, Is.EqualTo(WarmupCalls + MeasuredCalls));
+            Assert.That(channel.CoalescedCount, Is.EqualTo(delivered));
+            Assert.That(channel.PendingCount, Is.Zero);
+            TestContext.Out.WriteLine($"Live control on {SystemInfo.processorType}, {MeasuredCalls} pairs of writes and one read. Mean {mean:F3} us per update.");
+        }
+
+        [Test]
         public void UpdatingALiveVoiceReusesTheHighRateRing()
         {
             using MadeObjects made = new();

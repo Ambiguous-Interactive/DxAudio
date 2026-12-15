@@ -879,6 +879,16 @@ class PlayerBuildTests(unittest.TestCase):
                     "<output>Music timing for Tick\nMusic timing for override and release</output>",
                 ),
                 (
+                    "LiveControlWritesAndReadsReuseTheBoundSlot",
+                    False,
+                    "<output>Live control on test CPU</output>",
+                ),
+                (
+                    "UpdatingALiveVoiceReusesTheHighRateRing",
+                    False,
+                    "<output>Live voice on test CPU</output>",
+                ),
+                (
                     "UpdatingAHeldLoopReusesTheVoiceWithoutAllocating",
                     False,
                     "<output>Held loop timing for updates on test CPU</output>",
@@ -929,11 +939,15 @@ class PlayerBuildTests(unittest.TestCase):
             passed = validation.check_allocation_result(
                 validation.parse_nunit_result_from_text(self._il2cpp_result_xml(all_exact))
             )
-        assert passed == 11
+        assert passed == 13
         assert all_exact.strip() in output.getvalue()
         assert "IL2CPP Music timings" in output.getvalue()
         assert "Music timing for Tick" in output.getvalue()
         assert "Music timing for override and release" in output.getvalue()
+        assert "IL2CPP Live control timings" in output.getvalue()
+        assert "Live control on test CPU" in output.getvalue()
+        assert "IL2CPP Live voice timings" in output.getvalue()
+        assert "Live voice on test CPU" in output.getvalue()
         assert "IL2CPP Held loop timings" in output.getvalue()
         assert "Held loop timing for updates on test CPU" in output.getvalue()
 

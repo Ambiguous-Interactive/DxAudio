@@ -4,7 +4,7 @@ namespace WallstopStudios.DxAudio
     using System.Threading;
 
     /// <summary>
-    /// Bounded, latest-wins parameter event channel for live synthesis voices (PLAN W2).
+    /// Bounded, latest-wins parameter event channel for live synthesis voices.
     /// </summary>
     /// <remarks>
     /// Pre-allocates a fixed number of slots at construction so runtime <see cref="TryWrite(int, float)"/>,
@@ -12,8 +12,9 @@ namespace WallstopStudios.DxAudio
     /// a lock. Once a slot is assigned to a <c>(nodePath, parameterKey)</c> pair (either via <see cref="TryBind"/> or
     /// first write), its identity stays immutable so bound slot handles can never be hijacked and concurrent
     /// single-producer / single-consumer reads never observe a torn tuple. Multiple writes to the same parameter before
-    /// draining overwrite the slot's target value in place (latest-wins); distinct keys beyond <see cref="Capacity"/>
-    /// are refused and counted in <see cref="DroppedCount"/>.
+    /// draining overwrite the slot's target value in place. A concurrent write either replaces the value being read
+    /// or stays pending for the next read. Each write can be delivered at most once. Distinct keys beyond
+    /// <see cref="Capacity"/> are refused and counted in <see cref="DroppedCount"/>.
     /// </remarks>
     public sealed class DspLiveParameterChannel
     {
@@ -25,6 +26,9 @@ namespace WallstopStudios.DxAudio
 
         /// <summary>Maximum accepted slot capacity.</summary>
         public const int MaximumCapacity = 256;
+
+        // NaN is never a valid target. One atomic word holds both the pending state and the exact float bits.
+        private const int Empty = 0x7FC00000;
 
         /// <summary>Fixed upper bound on distinct parameters tracked simultaneously.</summary>
         public int Capacity { get; }
@@ -41,7 +45,7 @@ namespace WallstopStudios.DxAudio
                 int limit = Volatile.Read(ref _boundCount);
                 for (int index = 0; index < limit; ++index)
                 {
-                    if (Volatile.Read(ref _dirty[index]) != 0)
+                    if (Volatile.Read(ref _pending[index]) != Empty)
                     {
                         ++pending;
                     }
@@ -59,8 +63,7 @@ namespace WallstopStudios.DxAudio
 
         private readonly string[] _nodePaths;
         private readonly string[] _parameterKeys;
-        private readonly float[] _values;
-        private readonly int[] _dirty;
+        private readonly int[] _pending;
         private int _boundCount;
         private int _readCursor;
         private int _coalescedCount;
@@ -82,8 +85,7 @@ namespace WallstopStudios.DxAudio
             Capacity = clamped;
             _nodePaths = new string[clamped];
             _parameterKeys = new string[clamped];
-            _values = new float[clamped];
-            _dirty = new int[clamped];
+            _pending = new int[clamped];
         }
 
         /// <summary>
@@ -116,8 +118,7 @@ namespace WallstopStudios.DxAudio
 
             _nodePaths[bound] = nodePath;
             _parameterKeys[bound] = parameterKey;
-            _values[bound] = 0f;
-            Volatile.Write(ref _dirty[bound], 0);
+            _pending[bound] = Empty;
             Volatile.Write(ref _boundCount, bound + 1);
             slotIndex = bound;
             return true;
@@ -131,12 +132,7 @@ namespace WallstopStudios.DxAudio
                 return false;
             }
 
-            Volatile.Write(ref _values[slotIndex], value);
-            if (Interlocked.Exchange(ref _dirty[slotIndex], 1) != 0)
-            {
-                Interlocked.Increment(ref _coalescedCount);
-            }
-
+            Publish(slotIndex, value);
             return true;
         }
 
@@ -157,12 +153,7 @@ namespace WallstopStudios.DxAudio
             {
                 if (string.Equals(_nodePaths[index], nodePath, StringComparison.Ordinal) && string.Equals(_parameterKeys[index], parameterKey, StringComparison.Ordinal))
                 {
-                    Volatile.Write(ref _values[index], value);
-                    if (Interlocked.Exchange(ref _dirty[index], 1) != 0)
-                    {
-                        Interlocked.Increment(ref _coalescedCount);
-                    }
-
+                    Publish(index, value);
                     return true;
                 }
             }
@@ -171,8 +162,7 @@ namespace WallstopStudios.DxAudio
             {
                 _nodePaths[bound] = nodePath;
                 _parameterKeys[bound] = parameterKey;
-                Volatile.Write(ref _values[bound], value);
-                Volatile.Write(ref _dirty[bound], 1);
+                _pending[bound] = BitConverter.SingleToInt32Bits(value);
                 Volatile.Write(ref _boundCount, bound + 1);
                 return true;
             }
@@ -207,12 +197,13 @@ namespace WallstopStudios.DxAudio
                     index -= bound;
                 }
 
-                if (Interlocked.Exchange(ref _dirty[index], 0) != 0)
+                int bits = Consume(index);
+                if (bits != Empty)
                 {
                     _readCursor = index + 1 < bound ? index + 1 : 0;
                     nodePath = _nodePaths[index];
                     parameterKey = _parameterKeys[index];
-                    value = Volatile.Read(ref _values[index]);
+                    value = BitConverter.Int32BitsToSingle(bits);
                     return true;
                 }
             }
@@ -238,18 +229,31 @@ namespace WallstopStudios.DxAudio
             return true;
         }
 
-        /// <summary>Clears all pending flags and resets diagnostic counters without releasing bound slots.</summary>
+        /// <summary>Clears all pending targets and resets diagnostic counters without releasing bound slots.</summary>
         public void ClearPending()
         {
             int bound = Volatile.Read(ref _boundCount);
             for (int index = 0; index < bound; ++index)
             {
-                Volatile.Write(ref _dirty[index], 0);
+                Volatile.Write(ref _pending[index], Empty);
             }
 
             _readCursor = 0;
             Volatile.Write(ref _coalescedCount, 0);
             Volatile.Write(ref _droppedCount, 0);
+        }
+
+        private void Publish(int slot, float value)
+        {
+            if (Interlocked.Exchange(ref _pending[slot], BitConverter.SingleToInt32Bits(value)) != Empty)
+            {
+                Interlocked.Increment(ref _coalescedCount);
+            }
+        }
+
+        private int Consume(int slot)
+        {
+            return Volatile.Read(ref _pending[slot]) == Empty ? Empty : Interlocked.Exchange(ref _pending[slot], Empty);
         }
     }
 }

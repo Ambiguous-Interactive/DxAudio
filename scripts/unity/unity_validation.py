@@ -153,6 +153,18 @@ MEASUREMENTS: tuple[tuple[str, str | tuple[str, ...], str, bool], ...] = (
         False,
     ),
     (
+        "AllocationTests.LiveControlWritesAndReadsReuseTheBoundSlot",
+        "Live control on ",
+        "Live control timings",
+        False,
+    ),
+    (
+        "AllocationTests.UpdatingALiveVoiceReusesTheHighRateRing",
+        "Live voice on ",
+        "Live voice timings",
+        False,
+    ),
+    (
         "AllocationTests.UpdatingAHeldLoopReusesTheVoiceWithoutAllocating",
         "Held loop timing for ",
         "Held loop timings",
