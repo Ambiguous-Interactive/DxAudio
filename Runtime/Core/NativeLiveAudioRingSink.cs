@@ -430,6 +430,12 @@ namespace WallstopStudios.DxAudio
             Volatile.Write(ref _targetPan, 0f);
         }
 
+        internal void SuspendPlayback()
+        {
+            // Invalidates a callback that checked playback before a busy stop or device change.
+            _ = Interlocked.Increment(ref _playbackVersion);
+        }
+
         private bool Open(int sampleRate, int channels, double requestedFrames, bool preserveOutput)
         {
             Close();

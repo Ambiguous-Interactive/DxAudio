@@ -307,6 +307,7 @@ namespace WallstopStudios.DxAudio
         public void StopLive()
         {
             Volatile.Write(ref _isPlaying, 0);
+            _sink.SuspendPlayback();
             _resume = false;
             _producer.Renderer.StopPending = true;
             _channel?.ClearPending();
@@ -366,6 +367,7 @@ namespace WallstopStudios.DxAudio
         {
             // Stop the callback reading old audio even while a getter or setter holds the graph.
             _ = Interlocked.CompareExchange(ref _isPlaying, WaitingForDevice, Playing);
+            _sink.SuspendPlayback();
             _layout.Invalidate();
             _deviceRevision = unchecked(_deviceRevision + 1);
             _deviceChanged = true;
