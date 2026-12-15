@@ -1,6 +1,7 @@
 namespace WallstopStudios.DxAudio
 {
     using System;
+    using System.Runtime.CompilerServices;
 
     /// <summary>
     /// Deterministic, resumable offline renderer for a <see cref="DspGraph"/>: prepares once, derives per-node source
@@ -33,7 +34,16 @@ namespace WallstopStudios.DxAudio
         /// Whether <see cref="TryPrepare(DspGraph, int, int, int, ulong, long)"/> accepted a graph and that graph still
         /// holds the same prepared structure and layout.
         /// </summary>
-        public bool IsPrepared => _prepared && _graph is DspGraph graph && graph.IsPrepared && graph.StructureVersion == _graphVersion;
+        public bool IsPrepared
+        {
+            [MethodImpl(MethodImplOptions.AggressiveInlining)]
+            get
+            {
+                // A live voice may switch graphs while another thread posts a parameter.
+                DspGraph graph = _graph;
+                return _prepared && graph != null && graph.IsPrepared && graph.StructureVersion == _graphVersion;
+            }
+        }
 
         /// <summary>Prepared sample rate in hertz; zero until prepared.</summary>
         public int SampleRate { get; private set; }

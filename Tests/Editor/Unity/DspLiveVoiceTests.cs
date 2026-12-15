@@ -418,18 +418,66 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             voice.StopLive();
         }
 
-        [TestCase(true)]
-        [TestCase(false)]
-        public void StartRetriesAnInterruptedDeviceChange(bool playing)
+        [Test]
+        public void AStopDuringSetupLeavesTheNewGraphPrepared()
+        {
+            using MadeObjects made = new();
+            DspLiveVoice voice = CreateVoice(made);
+            DspGraph graph = new();
+            CallbackSource source = new() { DuringSetup = voice.StopLive };
+            Assert.That(graph.TryAddSource(source, "osc", out _), Is.True);
+            Assert.That(voice.TryPrepare(graph, 48_000, 2, 1UL, long.MaxValue, out string error), Is.True, error);
+            Assert.That(voice.IsPrepared, Is.True);
+            Assert.That(voice.IsPlaying, Is.False);
+            Assert.That(voice.StartLive(), Is.True);
+            voice.StopLive();
+        }
+
+        [Test]
+        public void WarmingASlotOnAPlayingVoiceCannotPostAHit()
         {
             using MadeObjects made = new();
             DspLiveVoice voice = CreateVoice(made);
             DspGraph graph = new();
             CallbackSource source = new();
             Assert.That(graph.TryAddSource(source, "osc", out _), Is.True);
+            Assert.That(voice.TryPrepare(graph, 48_000, 2, 1UL, long.MaxValue, out string error), Is.True, error);
+            Assert.That(voice.TryBindParameter("osc", "gain", out _), Is.True);
+            Assert.That(voice.TryBindParameter("osc", "hit", out int hit), Is.True);
+            Assert.That(voice.StartLive(), Is.True);
+            bool? posted = null;
+            source.DuringRead = () => posted = voice.TrySetParameter(hit, 1f);
+            voice.OnAudioConfigurationChanged(deviceChanged: true);
+            source.DuringRead = null;
+            Assert.That(posted, Is.False);
+            Assert.That(voice.IsPlaying, Is.True);
+            Assert.That(source.Hits, Is.Zero);
+            voice.StopLive();
+        }
+
+        [TestCase(true, false)]
+        [TestCase(false, false)]
+        [TestCase(true, true)]
+        [TestCase(false, true)]
+        public void StartRetriesAnInterruptedDeviceChange(bool playing, bool withInput)
+        {
+            using MadeObjects made = new();
+            DspLiveVoice voice = CreateVoice(made);
+            DspGraph graph = new();
+            CallbackSource source = new();
+            Assert.That(graph.TryAddSource(source, "osc", out int osc), Is.True);
             AudioLayout layout = new();
             layout.Refresh();
             int rate = layout.SampleRate == 32_000 ? 44_100 : 32_000;
+            if (withInput)
+            {
+                Assert.That(graph.TryAddNode(new DspChain(), "in", out int input), Is.True);
+                Assert.That(graph.TryAddNode(new DspChain(), "out", out int output), Is.True);
+                Assert.That(graph.TryAddEdge(input, output), Is.True);
+                Assert.That(graph.TryAddEdge(osc, output), Is.True);
+                Assert.That(graph.TryPrepare(rate, 512, 2, input, output, out string reason), Is.True, reason);
+            }
+
             Assert.That(voice.TryPrepare(graph, rate, 2, 7UL, long.MaxValue, out string error), Is.True, error);
             Assert.That(voice.TrySetVolume(0.5f), Is.True);
             if (playing)
@@ -721,6 +769,9 @@ namespace WallstopStudios.DxAudio.Tests.Editor
                 voice.OnAudioConfigurationChanged(true);
                 Assert.That(voice.StartLive(), Is.False);
                 source.RefuseReset = false;
+                source.DuringGain = () => Assert.Fail("A stopped voice retried the refused reset without a request.");
+                voice.Update();
+                source.DuringGain = null;
             }
 
             Assert.That(voice.IsPlaying, Is.False);
