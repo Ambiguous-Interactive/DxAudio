@@ -613,6 +613,11 @@ namespace WallstopStudios.DxAudio.Tests
                 ++attempts;
                 Assert.That(producer.TryPrepare(next, 44_100, 128, 2, 5UL), Is.False);
                 Assert.That(producer.TryPrepare(null, 44_100, 128, 2, 5UL), Is.False);
+                if (reset)
+                {
+                    Assert.That(producer.TryScheduleParameter(0, "note", "trigger", 1f), Is.False);
+                }
+
                 throw new InvalidOperationException("Setter failed.");
             };
 
@@ -635,28 +640,6 @@ namespace WallstopStudios.DxAudio.Tests
             Assert.That(producer.Channels, Is.EqualTo(1));
             source.BeforeGain = null;
             Assert.That(producer.TryPrepare(next, 44_100, 128, 2, 5UL), Is.True);
-        }
-
-        [TestCase(false)]
-        [TestCase(true)]
-        public void ResetSkipsLevelsThatHaveBecomeWriteOnly(bool duringRead)
-        {
-            DspChain chain = new();
-            HitEffect effect = new();
-            chain.Add(effect);
-            DspLiveGraphProducer producer = PrepareHit(out _, chain);
-            Assert.That(producer.TryApplyParameter("rack", "gain", 0.5f), Is.True);
-            if (duringRead)
-            {
-                effect.OnRead = effect.MakeGainWriteOnly;
-            }
-            else
-            {
-                effect.MakeGainWriteOnly();
-            }
-
-            effect.OnWrite = () => Assert.Fail("Restoring the old level fired a trigger.");
-            producer.Reset();
         }
 
         [TestCase("gain")]

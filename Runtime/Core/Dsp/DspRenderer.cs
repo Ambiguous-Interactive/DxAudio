@@ -402,6 +402,7 @@ namespace WallstopStudios.DxAudio
         {
             if (
                 !IsPrepared
+                || (NeedsReset && IsBusy)
                 || frame < _graphCursorFrame
                 || frame < 0L
                 || MaximumScheduledEvents <= _eventCount
@@ -704,7 +705,7 @@ namespace WallstopStudios.DxAudio
                 LiveParameterKind kind = DeclaredKind(baseline.Source, baseline.Effect, key);
                 if (!readable || kind == LiveParameterKind.Hit)
                 {
-                    _baselines[index].RestorePending = kind != LiveParameterKind.Hit && (retry || kind == LiveParameterKind.Level);
+                    _baselines[index].RestorePending = kind != LiveParameterKind.Hit && (retry || baseline.Declared || kind == LiveParameterKind.Level);
                 }
                 else
                 {
@@ -1433,12 +1434,14 @@ namespace WallstopStudios.DxAudio
             }
 
             // Even a write-only key can become readable on a custom stage. Reserve its slot at warmup.
+            bool declared = DeclaredKind(source, effect, key) == LiveParameterKind.Level;
             EnsureBaselineCapacity(_baselineCount + 1);
             _baselines[_baselineCount] = new ParameterBaseline
             {
                 Source = source,
                 Effect = effect,
                 Node = checked((byte)node),
+                Declared = declared,
                 Slot = slot,
                 ParameterKey = key,
                 InitialValue = _graph.UnmodulatedValue(node, effect, key, sample),
@@ -1720,6 +1723,7 @@ namespace WallstopStudios.DxAudio
             public DspSource Source;
             public DspEffect Effect;
             public byte Node;
+            public bool Declared;
             public bool RestorePending;
             public int Slot;
             public string ParameterKey;

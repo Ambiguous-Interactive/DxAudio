@@ -430,7 +430,9 @@ namespace WallstopStudios.DxAudio
                     _graph != null
                         ? TryPrepare(_graph, _seed, _preparedTotalFrames, out _)
                         : _preparedGraph != null && TryPrepare(_preparedGraph, _layout.SampleRate, channels, _seed, _preparedTotalFrames, out _);
-                return prepared && !_rewindPending;
+                _layout.Refresh();
+                _reloadPending = _retryThread != 0 && (!prepared || SampleRate != _layout.SampleRate || Channels != Math.Min(2, _layout.Channels));
+                return prepared && !_rewindPending && !_reloadPending;
             }
             finally
             {
@@ -641,7 +643,16 @@ namespace WallstopStudios.DxAudio
                 {
                     if (_channel.TryGetBoundSlot(slot, out string boundPath, out string boundKey))
                     {
-                        _ = _producer.WarmParameter(boundPath, boundKey);
+                        int previous = _retryThread;
+                        _retryThread = Environment.CurrentManagedThreadId;
+                        try
+                        {
+                            _ = _producer.WarmParameter(boundPath, boundKey);
+                        }
+                        finally
+                        {
+                            _retryThread = previous;
+                        }
                     }
                 }
             }
