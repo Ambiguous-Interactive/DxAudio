@@ -92,6 +92,22 @@ namespace WallstopStudios.DxAudio
         private int _resolvedTargetCount;
         private int _lastTarget;
 
+        private static LiveParameterKind ReadStage(DspEffect stage, string key, out float value)
+        {
+            if (stage.TryGetParameter(key, out value))
+            {
+                return LiveParameterKind.Level;
+            }
+
+            // Bypass can hide both the getter and support for a declared level.
+            if (stage.TryGetParameterDescriptor(key, out DspParameterDescriptor descriptor) && !descriptor.IsWriteOnly)
+            {
+                return LiveParameterKind.Hidden;
+            }
+
+            return stage.SupportsParameter(key) ? LiveParameterKind.Hit : default;
+        }
+
         private static bool TryParseChainKey(string parameterKey, int effectCount, out int effectIndex, out string resolvedKey)
         {
             int dot = parameterKey.IndexOf('.');
@@ -786,6 +802,11 @@ namespace WallstopStudios.DxAudio
                         if (reuse || TryParseChainKey(parameterKey, chain.Count, out effect, out key))
                         {
                             supported = 0 <= effect ? chain.SupportsParameter(effect, key) : chain.SupportsParameter(key);
+                            if (!supported && TrackLiveParameters && effect < 0 && 1 < chain.Count)
+                            {
+                                supported = Classify(node, effect, key) == LiveParameterKind.Waiting;
+                            }
+
                             valid = supported && TryCaptureChainBaselines(chain, effect, key, requireCacheEntry);
                         }
                     }
@@ -913,22 +934,27 @@ namespace WallstopStudios.DxAudio
                         ResolvingParameter = resolving;
                     }
                 }
-                else if (stage.TryGetParameter(key, out float current))
+                else
                 {
-                    level = true;
-                    _ = HasBaseline(null, stage, key, current);
-                }
-                else if (!stage.SupportsParameter(key))
-                {
-                    continue;
-                }
-                else if (!hit)
-                {
-                    return applied;
-                }
-                else if (stage.TryGetParameterDescriptor(key, out DspParameterDescriptor descriptor) && !descriptor.IsWriteOnly)
-                {
-                    continue;
+                    LiveParameterKind access = ReadStage(stage, key, out float current);
+                    if (access == default)
+                    {
+                        continue;
+                    }
+
+                    level = access == LiveParameterKind.Level;
+                    if (level)
+                    {
+                        _ = HasBaseline(null, stage, key, current);
+                    }
+                    else if (!hit)
+                    {
+                        return applied;
+                    }
+                    else if (access == LiveParameterKind.Hidden)
+                    {
+                        continue;
+                    }
                 }
 
                 if (!IsPrepared || (channel != null && channel.Cancelled))
@@ -965,33 +991,32 @@ namespace WallstopStudios.DxAudio
             }
 
             bool readable = false;
-            bool hidden = false;
+            int hidden = 0;
             if (_graph.TryGetChain(nodeIndex, out DspChain chain))
             {
                 int end = effectIndex < 0 ? chain.Count : effectIndex + 1;
                 for (int slot = Math.Max(0, effectIndex); slot < end; ++slot)
                 {
-                    DspEffect effect = chain[slot];
-                    if (effect.TryGetParameter(key, out _))
+                    LiveParameterKind access = ReadStage(chain[slot], key, out _);
+                    if (access == LiveParameterKind.Level)
                     {
                         readable = true;
                     }
-                    else if (effect.SupportsParameter(key))
+                    else if (access == LiveParameterKind.Hit)
                     {
-                        if (!effect.TryGetParameterDescriptor(key, out DspParameterDescriptor descriptor) || descriptor.IsWriteOnly)
-                        {
-                            // Never replay a broadcast that may already have fired a write-only trigger.
-                            return LiveParameterKind.Hit;
-                        }
-
-                        hidden = true;
+                        // Never replay a broadcast that may already have fired a write-only trigger.
+                        return LiveParameterKind.Hit;
+                    }
+                    else if (access == LiveParameterKind.Hidden)
+                    {
+                        ++hidden;
                     }
                 }
             }
 
-            if (hidden)
+            if (0 < hidden)
             {
-                return readable ? LiveParameterKind.Waiting : LiveParameterKind.Hidden;
+                return readable || 1 < hidden ? LiveParameterKind.Waiting : LiveParameterKind.Hidden;
             }
 
             return readable ? LiveParameterKind.Level : LiveParameterKind.Hit;

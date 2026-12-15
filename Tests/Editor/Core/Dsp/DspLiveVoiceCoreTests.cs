@@ -779,8 +779,11 @@ namespace WallstopStudios.DxAudio.Tests
             Assert.That(writes, Is.EqualTo(1));
         }
 
-        [Test]
-        public void APartlyAppliedMuteStaysPendingUntilTheOtherStageIsReady()
+        [TestCase(false, false)]
+        [TestCase(true, false)]
+        [TestCase(false, true)]
+        [TestCase(true, true)]
+        public void APartlyAppliedMuteStaysPendingUntilTheOtherStageIsReady(bool hideBoth, bool hideSupport)
         {
             DspChain chain = new();
             HitEffect first = new();
@@ -789,18 +792,54 @@ namespace WallstopStudios.DxAudio.Tests
             chain.Add(second);
             DspLiveGraphProducer producer = PrepareHit(out _, chain);
             DspLiveParameterChannel channel = new(2);
-            first.OnWrite = () => second.Bypassed = true;
+            first.HideSupport = hideSupport;
+            second.HideSupport = hideSupport;
+            first.OnWrite = () =>
+            {
+                first.Bypassed = hideBoth;
+                second.Bypassed = true;
+            };
             Assert.That(channel.TryWrite("rack", "accent", 1f), Is.True);
             Assert.That(channel.TryWrite("rack", "gain", 0f), Is.True);
             Assert.That(producer.DrainParameters(channel), Is.EqualTo(1));
             Assert.That(channel.PendingCount, Is.EqualTo(2));
             Assert.That(first.Hits, Is.Zero);
+            Assert.That(producer.DrainParameters(channel), Is.Zero);
             first.OnWrite = null;
+            first.Bypassed = false;
             second.Bypassed = false;
             Assert.That(producer.DrainParameters(channel), Is.EqualTo(2));
             Assert.That(first.GainAtHit, Is.Zero);
             Assert.That(second.GainAtHit, Is.Zero);
             Assert.That(second.Hits, Is.EqualTo(1));
+        }
+
+        [TestCase(false)]
+        [TestCase(true)]
+        public void ASharedDescriptorStillAppliesWhenSupportIsTemporarilyHidden(bool both)
+        {
+            DspChain chain = new();
+            HitEffect first = new();
+            HitEffect second = new();
+            first.HideSupport = true;
+            first.Bypassed = true;
+            second.HideSupport = true;
+            second.Bypassed = both;
+            chain.Add(first);
+            chain.Add(second);
+            DspLiveGraphProducer producer = PrepareHit(out _, chain);
+            DspLiveParameterChannel channel = new(2);
+            second.OnWrite = () => first.Bypassed = false;
+            Assert.That(channel.TryWrite("rack", "gain", 0f), Is.True);
+            Assert.That(channel.TryWrite("rack", "accent", 1f), Is.True);
+            Assert.That(producer.DrainParameters(channel), Is.Zero);
+            Assert.That(channel.PendingCount, Is.EqualTo(2));
+            first.Bypassed = false;
+            second.Bypassed = false;
+            Assert.That(producer.DrainParameters(channel), Is.EqualTo(2));
+            Assert.That(first.Hits, Is.EqualTo(1));
+            Assert.That(first.GainAtHit, Is.Zero);
+            Assert.That(second.GainAtHit, Is.Zero);
         }
 
         [Test]
@@ -1242,7 +1281,7 @@ namespace WallstopStudios.DxAudio.Tests
 
             public override bool SupportsParameter(string parameterKey)
             {
-                return (!Bypassed || !HideSupport) && base.SupportsParameter(parameterKey);
+                return (!Bypassed || !HideSupport || !string.Equals(parameterKey, "gain", StringComparison.Ordinal)) && base.SupportsParameter(parameterKey);
             }
 
             public override bool TryGetParameter(string parameterKey, out float value)

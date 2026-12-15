@@ -147,8 +147,9 @@ you can read it but its getter returns false, the level stays pending until the 
 A custom key without a descriptor counts as a trigger while its getter returns false.
 
 If a level setter throws, the level stays pending unless you replace it. A broadcast visits
-each matching stage in order, even if two stages use the same effect instance. If only some
-stages can read a shared level, the level and hits on that rack wait for the others.
+each matching stage in order, even if two stages use the same effect instance. When several
+stages declare the same level, the level and hits on that rack wait until all can read it.
+A stage still counts if it keeps its level descriptor while bypassed.
 
 A key shared with a write-only trigger counts as a hit. The pump skips levels still hidden
 when the broadcast reaches them. A trigger can enable a later stage. The pump saves that
