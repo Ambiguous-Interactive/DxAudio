@@ -441,23 +441,26 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             Assert.Throws<InvalidOperationException>(() => voice.OnAudioConfigurationChanged(deviceChanged: true));
             Assert.That(voice.IsPlaying, Is.False);
             source.DuringSetup = null;
-            if (operation == "connect")
+            float expected = 0.5f;
+            if (string.Equals(operation, "connect", StringComparison.Ordinal))
             {
                 Assert.That(graph.TryAddEdge(osc, input), Is.True);
+                expected = 1f;
             }
-            else if (operation == "schedule")
+            else if (string.Equals(operation, "schedule", StringComparison.Ordinal))
             {
                 Assert.That(voice.TryScheduleParameter(0L, "osc", "gain", 0.25f), Is.True);
+                expected = 0.125f;
             }
-            else if (operation == "bind")
+            else if (string.Equals(operation, "bind", StringComparison.Ordinal))
             {
                 Assert.That(voice.TryBindParameter("osc", "gain", out _), Is.True);
             }
-            else if (operation == "pump")
+            else if (string.Equals(operation, "pump", StringComparison.Ordinal))
             {
                 Assert.That(voice.Pump(), Is.GreaterThan(0));
             }
-            else if (operation == "prepare")
+            else if (string.Equals(operation, "prepare", StringComparison.Ordinal))
             {
                 Assert.That(voice.TryPrepare(graph, layout.SampleRate, Math.Min(2, layout.Channels), 7UL, long.MaxValue, out error), Is.True, error);
                 Assert.That(voice.TrySetVolume(0.5f), Is.True);
@@ -467,10 +470,6 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             Assert.That(voice.StartLive(), Is.True);
             float[] audio = new float[8];
             voice.ProcessBuffer(audio, voice.Channels);
-            float expected =
-                operation == "connect" ? 1f
-                : operation == "schedule" ? 0.125f
-                : 0.5f;
             Assert.That(audio, Is.All.EqualTo(expected));
             voice.StopLive();
         }
