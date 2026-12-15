@@ -890,6 +890,23 @@ namespace WallstopStudios.DxAudio
                 ++chain.ParameterDepth;
                 try
                 {
+                    if (TrackLiveParameters && effectIndex < 0 && 1 < chain.Count)
+                    {
+                        // A trigger can enable a later stage. Save that level just before writing it.
+                        bool updated = false;
+                        for (int slot = 0; slot < chain.Count; ++slot)
+                        {
+                            DspEffect stage = chain[slot];
+                            _ = HasBaseline(null, stage, parameterKey);
+                            if (stage.TrySetParameter(parameterKey, value))
+                            {
+                                updated = true;
+                            }
+                        }
+
+                        return updated;
+                    }
+
                     return 0 <= effectIndex ? chain.TrySetParameter(effectIndex, parameterKey, value) : chain.TrySetParameter(parameterKey, value);
                 }
                 finally
@@ -1012,6 +1029,7 @@ namespace WallstopStudios.DxAudio
 
             // Count distinct effects before reserving a broadcast.
             int effectCount = chain.Count;
+            warm = warm || (TrackLiveParameters && 1 < effectCount);
             int needed = 0;
             for (int i = 0; i < effectCount; ++i)
             {

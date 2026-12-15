@@ -611,6 +611,36 @@ namespace WallstopStudios.DxAudio.Tests
             Assert.That(visible.Hits, Is.EqualTo(1));
         }
 
+        [TestCase(false, TestName = "A shared hit preserves a level enabled after warmup")]
+        [TestCase(true, TestName = "A shared hit preserves a level enabled by another stage")]
+        public void ResetRestoresTheFirstReadableValueOfASharedKey(bool enableFromHit)
+        {
+            DspChain chain = new();
+            HitEffect level = new() { Bypassed = true };
+            HitEffect trigger = new();
+            int calls = 0;
+            trigger.MakeGainWriteOnly();
+            trigger.OnWrite = () =>
+            {
+                ++calls;
+                level.Bypassed = false;
+            };
+            chain.Add(enableFromHit ? trigger : level);
+            chain.Add(enableFromHit ? level : trigger);
+            DspLiveGraphProducer producer = PrepareHit(out _, chain);
+            Assert.That(producer.WarmParameter("rack", "gain"), Is.True);
+            level.Bypassed = enableFromHit;
+            DspLiveParameterChannel channel = new(1);
+            Assert.That(channel.TryWrite("rack", "gain", 0.25f), Is.True);
+            Assert.That(producer.DrainParameters(channel), Is.EqualTo(1));
+            Assert.That(level.TryGetParameter("gain", out float gain), Is.True);
+            Assert.That(gain, Is.EqualTo(0.25f));
+            producer.Reset();
+            Assert.That(level.TryGetParameter("gain", out gain), Is.True);
+            Assert.That(gain, Is.EqualTo(1f));
+            Assert.That(calls, Is.EqualTo(1));
+        }
+
         [TestCase(false)]
         [TestCase(true)]
         public void AWorkerCanClearAnUnsentHitAndPostTheSameValueAgain(bool replace)
@@ -1076,6 +1106,11 @@ namespace WallstopStudios.DxAudio.Tests
                     ++Hits;
                     GainAtHit = _gain;
                 });
+            }
+
+            public void MakeGainWriteOnly()
+            {
+                RegisterWriteOnlyParameter("gain", _ => OnWrite?.Invoke());
             }
 
             public override bool TryGetParameter(string parameterKey, out float value)
