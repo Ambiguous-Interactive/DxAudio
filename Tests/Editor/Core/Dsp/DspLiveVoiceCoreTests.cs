@@ -334,6 +334,31 @@ namespace WallstopStudios.DxAudio.Tests
             Assert.That(sink.UnderrunCount, Is.EqualTo(0));
         }
 
+        [TestCase(8_000, 0.1d, 4_096, 8_192, TestName = "A 4096 frame chunk fits just below the lead at 8 kHz")]
+        [TestCase(48_000, 0.1d, 512, 8_192, TestName = "Default playback at 48 kHz uses 8192 frames per segment")]
+        [TestCase(176_400, 0.1d, 512, 32_768, TestName = "The default lead fits at 176.4 kHz")]
+        [TestCase(192_000, 0.1d, 512, 32_768, TestName = "The default lead fits at 192 kHz")]
+        [TestCase(130_050, 0.5d, 512, 65_536, TestName = "A final chunk ending exactly at the ring limit fits")]
+        [TestCase(130_051, 0.5d, 512, 0, TestName = "One frame past the ring limit is refused")]
+        public void LiveRingFitsAFullChunkJustBelowItsLead(int rate, double seconds, int chunk, int capacity)
+        {
+            NativeLiveAudioRingSink sink = new();
+            Assert.That(sink.TryOpenVoice(rate, 2, seconds, chunk), Is.EqualTo(0 < capacity));
+            Assert.That(sink.CapacityFrames, Is.EqualTo(capacity));
+            if (0 < capacity)
+            {
+                int lead = (int)Math.Ceiling(rate * seconds);
+                float[] data = new float[Math.Max(lead, chunk) * 2];
+                Assert.That(sink.TryPush(data, lead - 1, out double buffered), Is.True);
+                Assert.That(buffered, Is.LessThan(seconds));
+                Assert.That(sink.TryPush(data, chunk, out buffered), Is.True);
+                Assert.That(buffered, Is.EqualTo((lead - 1 + chunk) / (double)rate));
+            }
+
+            Assert.That(sink.TryOpen(192_000, 2), Is.False, "The direct sink still requires its full half second.");
+            Assert.That(sink.IsOpen, Is.False);
+        }
+
         [Test]
         public void BoundedLatestWinsChannelCoalescesDuplicatesAndDropsOverflow()
         {

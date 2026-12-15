@@ -2,10 +2,18 @@ namespace WallstopStudios.DxAudio.Tests.Editor
 {
     using System;
     using NUnit.Framework;
+    using UnityEditor;
     using UnityEngine;
 
     public sealed class DspLiveVoiceTests
     {
+        private static DspLiveVoice CreateVoice(MadeObjects made)
+        {
+            GameObject go = made.Track(new GameObject("Live voice"));
+            go.AddComponent<AudioSource>().enabled = false;
+            return go.AddComponent<DspLiveVoice>();
+        }
+
         [Test]
         public void LiveVoiceMatchesOfflineRendererBitForBitFromGraphAsset()
         {
@@ -147,6 +155,37 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             voice.ProcessBuffer(block, channels);
             Assert.That(AudioMeasure.MeasureLevel(block, channels).Peak, Is.EqualTo(0f));
             Assert.That(voice.UnderrunCount, Is.EqualTo(underrunsBeforeStop));
+        }
+
+        [Test]
+        public void LeadAndChunkMustFitEvenWhenTheDeviceRunsAtHighRates()
+        {
+            using MadeObjects made = new();
+            DspLiveVoice voice = CreateVoice(made);
+            using SerializedObject edit = new(voice);
+            SerializedProperty lead = edit.FindProperty("_targetLeadSeconds");
+            lead.floatValue = 0.5f;
+            edit.ApplyModifiedPropertiesWithoutUndo();
+            DspGraph graph = new();
+            Assert.That(graph.TryAddSource(new DspPolyBlepOscillator(), "osc", out _), Is.True);
+            Assert.That(voice.TryPrepare(graph, 192_000, 2, 4UL, long.MaxValue, out string error), Is.False);
+            Assert.That(error, Does.Contain("lead").And.Contain("chunk"));
+            Assert.That(voice.IsPrepared, Is.False);
+            lead.floatValue = 0.01f;
+            edit.ApplyModifiedPropertiesWithoutUndo();
+            Assert.That(voice.TryPrepare(graph, 192_000, 2, 4UL, long.MaxValue, out error), Is.True, error);
+            Assert.That(voice.TargetLeadSeconds, Is.EqualTo(LiveAudioPump.MinimumLeadSeconds));
+            Assert.That(voice.StartLive(), Is.True);
+            float[] block = new float[512];
+            for (int i = 0; i < 80; ++i)
+            {
+                _ = voice.Pump();
+                voice.ProcessBuffer(block, 2);
+            }
+
+            Assert.That(voice.UnderrunCount, Is.EqualTo(0));
+            Assert.That(AudioMeasure.MeasureLevel(block, 2).Peak, Is.GreaterThan(0f));
+            voice.StopLive();
         }
 
         [Test]

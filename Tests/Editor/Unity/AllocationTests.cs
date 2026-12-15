@@ -66,6 +66,53 @@ namespace WallstopStudios.DxAudio.Tests.Editor
         }
 
         [Test]
+        public void UpdatingALiveVoiceReusesTheHighRateRing()
+        {
+            using MadeObjects made = new();
+            GameObject go = made.Track(new GameObject("live"));
+            // This test is the only reader, including in a player with a real audio device.
+            go.AddComponent<AudioSource>().enabled = false;
+            DspLiveVoice voice = go.AddComponent<DspLiveVoice>();
+            DspGraph graph = new();
+            Assert.That(graph.TryAddSource(new DspPolyBlepOscillator(), "osc", out _), Is.True);
+            Assert.That(voice.TryPrepare(graph, 192_000, 2, 17UL, long.MaxValue, out string error), Is.True, error);
+            Assert.That(voice.TryBindParameter("osc", "gain", out int level), Is.True);
+            Assert.That(voice.StartLive(), Is.True);
+
+            const int Frames = 256;
+            float[] block = new float[Frames * 2];
+            int calls = 0;
+            int updates = 0;
+            void Render()
+            {
+                if ((calls & 31) == 0 && voice.TrySetParameter(level, (calls & 32) == 0 ? 0.125f : 0.5f) && voice.TrySetVolume(0.75f) && voice.TrySetPan(0.25f))
+                {
+                    ++updates;
+                }
+
+                _ = voice.Pump();
+                voice.ProcessBuffer(block, 2);
+                ++calls;
+            }
+
+            for (int index = 0; index < WarmupCalls; ++index)
+            {
+                Render();
+            }
+
+            long start = Stopwatch.GetTimestamp();
+            long counted = AllocationCounter.Count(Render, MeasuredCalls, out long compiled);
+            double mean = (Stopwatch.GetTimestamp() - start) * 1_000_000d / Stopwatch.Frequency / MeasuredCalls;
+            AllocationCounter.AssertNoAllocations(counted, compiled, "Live voice controls, pump and callback");
+            Assert.That(calls, Is.EqualTo(WarmupCalls + MeasuredCalls));
+            Assert.That(updates, Is.EqualTo((calls + 31) / 32));
+            Assert.That(voice.UnderrunCount, Is.EqualTo(0));
+            Assert.That(AudioMeasure.MeasureLevel(block, 2).Peak, Is.GreaterThan(0f));
+            voice.StopLive();
+            TestContext.Out.WriteLine($"Live voice on {SystemInfo.processorType}, {MeasuredCalls} calls at 192 kHz. Mean {mean:F3} us per {Frames} stereo frames.");
+        }
+
+        [Test]
         public void ReplacingAnOverrideAndItsBusReusesEveryMusicVoice()
         {
             using MadeObjects made = new();
