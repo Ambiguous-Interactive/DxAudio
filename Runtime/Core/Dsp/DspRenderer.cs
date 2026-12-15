@@ -1575,8 +1575,7 @@ namespace WallstopStudios.DxAudio
             supported = false;
             try
             {
-                // A stage can report a value but decline support. Keep that first read
-                // in case a later stage accepts the key for the whole chain.
+                // Keep the first read even if only a later stage accepts the key.
                 int first = 0;
                 bool fits = true;
                 float? sample = null;
