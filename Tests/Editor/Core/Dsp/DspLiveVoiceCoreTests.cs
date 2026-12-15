@@ -406,6 +406,87 @@ namespace WallstopStudios.DxAudio.Tests
         }
 
         [Test]
+        public void ConcurrentTriggersCanCoalesceButNeverRepeat()
+        {
+            const int Writes = 100_000;
+            DspLiveParameterChannel channel = new(1);
+            Assert.That(channel.TryBind("osc", "hit", out int slot), Is.True);
+            Assert.That(channel.TryWrite(slot, 1f), Is.True);
+            int finished = 0;
+            int consumed = 0;
+            int repeated = 0;
+            float last = 0f;
+            Thread reader = new(() =>
+            {
+                while (Volatile.Read(ref finished) == 0 || 0 < channel.PendingCount)
+                {
+                    if (!channel.TryReadNext(out _, out _, out float value))
+                    {
+                        Thread.Yield();
+                        continue;
+                    }
+
+                    if (value <= last)
+                    {
+                        ++repeated;
+                    }
+
+                    last = value;
+                    ++consumed;
+                }
+            });
+            reader.Start();
+            try
+            {
+                // Start the burst only after the reader has taken the first value.
+                Assert.That(SpinWait.SpinUntil(() => channel.PendingCount == 0, TimeSpan.FromSeconds(5)), Is.True);
+                for (int sequence = 2; sequence <= Writes; ++sequence)
+                {
+                    _ = channel.TryWrite(slot, sequence);
+                    if ((sequence & 31) == 0)
+                    {
+                        Thread.Yield();
+                    }
+                }
+            }
+            finally
+            {
+                Volatile.Write(ref finished, 1);
+                Assert.That(reader.Join(TimeSpan.FromSeconds(5)), Is.True);
+            }
+
+            Assert.That(last, Is.EqualTo((float)Writes));
+            Assert.That(repeated, Is.Zero);
+            Assert.That(consumed + channel.CoalescedCount, Is.EqualTo(Writes));
+            Assert.That(channel.PendingCount, Is.Zero);
+        }
+
+        [Test]
+        public void AnEmptySlotIsDistinctFromEveryFiniteValue()
+        {
+            DspLiveParameterChannel channel = new(1);
+            Assert.That(channel.TryBind("osc", "gain", out int slot), Is.True);
+            Assert.That(channel.TryReadNext(out _, out _, out _), Is.False);
+            int[] values = { 0, int.MinValue, 1, int.MinValue + 1, 0x7F7FFFFF, unchecked((int)0xFF7FFFFF) };
+            foreach (int bits in values)
+            {
+                Assert.That(channel.TryWrite(slot, 1f), Is.True);
+                Assert.That(channel.TryWrite("osc", "gain", BitConverter.Int32BitsToSingle(bits)), Is.True);
+                Assert.That(channel.TryWrite(slot, float.NaN), Is.False);
+                Assert.That(channel.TryWrite(slot, float.NegativeInfinity), Is.False);
+                Assert.That(channel.TryReadNext(out _, out _, out float value), Is.True);
+                Assert.That(BitConverter.SingleToInt32Bits(value), Is.EqualTo(bits));
+                Assert.That(channel.TryReadNext(out _, out _, out _), Is.False);
+            }
+
+            Assert.That(channel.CoalescedCount, Is.EqualTo(values.Length));
+            Assert.That(channel.TryWrite(slot, 0f), Is.True);
+            channel.ClearPending();
+            Assert.That(channel.TryReadNext(out _, out _, out _), Is.False);
+            Assert.That(channel.CoalescedCount, Is.Zero);
+        }
+
+        [Test]
         public void RingSinkShapesChannelLayoutsHandlesBusyStopLargeKeepAndConcurrentReopen()
         {
             // Mono -> stereo upmix and stereo -> 6-channel surround front L/R mapping.
