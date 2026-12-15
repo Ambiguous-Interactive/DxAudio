@@ -590,6 +590,56 @@ namespace WallstopStudios.DxAudio.Tests
             Assert.That(source.Hits, Is.EqualTo(1));
         }
 
+        [TestCase("rack", "gain", "accent", false)]
+        [TestCase("rack", "0.gain", "accent", false)]
+        [TestCase("note", "gain", "trigger", false)]
+        [TestCase("rack", "gain", "accent", true)]
+        [TestCase("rack", "0.gain", "accent", true)]
+        [TestCase("note", "gain", "trigger", true)]
+        public void ADeclaredLevelSurvivesAnotherPassWhileSupportIsHidden(string node, string key, string hit, bool warmHidden)
+        {
+            DspChain chain = new();
+            HitEffect effect = new() { HideSupport = true };
+            chain.Add(effect);
+            DspLiveGraphProducer producer = PrepareHit(out HitSource source, chain);
+            DspLiveParameterChannel channel = new(3);
+            bool note = string.Equals(node, "note", StringComparison.Ordinal);
+            string other = note ? "rack" : "note";
+            source.Hidden = note && warmHidden;
+            effect.Bypassed = !note && warmHidden;
+            Assert.That(producer.WarmParameter(node, key), Is.True);
+            Assert.That(producer.WarmParameter(node, hit), Is.True);
+            Assert.That(producer.WarmParameter(other, "gain"), Is.True);
+            source.Hidden = note;
+            effect.Bypassed = !note;
+            Assert.That(channel.TryWrite(node, key, 0f), Is.True);
+            Assert.That(channel.TryWrite(other, "gain", 0.5f), Is.True);
+            void FollowUp()
+            {
+                effect.OnWrite = null;
+                source.BeforeGain = null;
+                Assert.That(channel.TryWrite(other, "gain", 1f), Is.True);
+            }
+
+            if (note)
+            {
+                effect.OnWrite = FollowUp;
+            }
+            else
+            {
+                source.BeforeGain = _ => FollowUp();
+            }
+
+            Assert.That(producer.DrainParameters(channel), Is.EqualTo(2));
+            Assert.That(channel.PendingCount, Is.EqualTo(1));
+            source.Hidden = false;
+            effect.Bypassed = false;
+            Assert.That(channel.TryWrite(node, hit, 1f), Is.True);
+            Assert.That(producer.DrainParameters(channel), Is.EqualTo(2));
+            Assert.That(note ? source.Hits : effect.Hits, Is.EqualTo(1));
+            Assert.That(note ? source.GainAtHit : effect.GainAtHit, Is.Zero);
+        }
+
         [TestCase("0.accent", false)]
         [TestCase("1.accent", true)]
         public void ASharedMuteWaitsForBothStages(string hit, bool hiddenFirst)
@@ -1297,6 +1347,7 @@ namespace WallstopStudios.DxAudio.Tests
         private sealed class HitSource : DspSource
         {
             public override string DisplayName => "Note";
+            public bool Hidden { get; set; }
             public Action<float> BeforeGain { get; set; }
             public Action AfterHit { get; set; }
             public int Changes { get; private set; }
@@ -1319,6 +1370,16 @@ namespace WallstopStudios.DxAudio.Tests
                         ++Changes;
                     }
                 );
+            }
+
+            public override bool SupportsParameter(string parameterKey)
+            {
+                return (!Hidden || !string.Equals(parameterKey, "gain", StringComparison.Ordinal)) && base.SupportsParameter(parameterKey);
+            }
+
+            public override bool TryGetParameter(string parameterKey, out float value)
+            {
+                return base.TryGetParameter(parameterKey, out value) && !Hidden;
             }
 
             public override void Trigger(int sampleOffset)

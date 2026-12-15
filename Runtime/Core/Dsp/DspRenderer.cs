@@ -782,11 +782,9 @@ namespace WallstopStudios.DxAudio
                     int effect = -1;
                     string key = parameterKey;
                     bool supported = false;
-                    bool valid = false;
                     if (_graph.TryGetSource(node, out DspSource source))
                     {
                         supported = source.SupportsParameter(key);
-                        valid = supported && TryCaptureBaseline(source, null, key, requireCacheEntry);
                     }
                     else if (_graph.TryGetChain(node, out chain))
                     {
@@ -802,15 +800,16 @@ namespace WallstopStudios.DxAudio
                         if (reuse || TryParseChainKey(parameterKey, chain.Count, out effect, out key))
                         {
                             supported = 0 <= effect ? chain.SupportsParameter(effect, key) : chain.SupportsParameter(key);
-                            if (!supported && TrackLiveParameters && effect < 0 && 1 < chain.Count)
-                            {
-                                supported = Classify(node, effect, key) == LiveParameterKind.Waiting;
-                            }
-
-                            valid = supported && TryCaptureChainBaselines(chain, effect, key, requireCacheEntry);
                         }
                     }
 
+                    if (TrackLiveParameters && !supported && 0 < key.Length)
+                    {
+                        supported = Classify(node, effect, key) is LiveParameterKind.Hidden or LiveParameterKind.Waiting;
+                    }
+
+                    bool valid =
+                        supported && (source != null ? TryCaptureBaseline(source, null, key, requireCacheEntry) : TryCaptureChainBaselines(chain, effect, key, requireCacheEntry));
                     if (supported && !valid)
                     {
                         nodeIndex = node;
@@ -1094,15 +1093,15 @@ namespace WallstopStudios.DxAudio
 
         private bool TryCaptureChainBaselines(DspChain chain, int effectIndex, string parameterKey, bool warm)
         {
-            if (0 <= effectIndex)
+            if (0 <= effectIndex || chain.Count == 1)
             {
-                return TryCaptureBaseline(null, chain[effectIndex], parameterKey, warm);
+                return TryCaptureBaseline(null, chain[Math.Max(0, effectIndex)], parameterKey, warm);
             }
 
             // Count distinct effects before reserving a broadcast.
             int effectCount = chain.Count;
             // A custom stage can start supporting a shared key after warmup.
-            bool reserveAll = TrackLiveParameters && 1 < effectCount;
+            bool reserveAll = TrackLiveParameters;
             warm = warm || reserveAll;
             int needed = 0;
             for (int i = 0; i < effectCount; ++i)
