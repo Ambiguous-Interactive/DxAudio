@@ -194,9 +194,11 @@ Hits on other nodes can still play. When a hit posts its own key again, the next
 the key before sending other hits. A new level takes effect first. A repeat hit waits its turn
 behind the other hits in the batch, even across pump calls.
 
-If a callback calls `DspLiveGraphProducer.Reset` during a drain, the producer waits until
-the batch finishes or throws, then resets once. This keeps a reset from undoing another
-level just before its hit.
+Call `DspLiveGraphProducer.Reset` between drains. A call inside a drain has no effect.
+This keeps a reset from undoing a mute just before its hit, even when a setter throws.
+To stop a voice from a setter or render callback, call `StopLive`. The voice cancels
+queued changes, discards the current block and resets after the callback returns.
+`StartLive` returns false if the first pump stops the voice.
 
 Each pass checks which controls you can read, even on a warmed effect. The pump takes up to
 three passes and leaves unfinished work for the next pump. `DrainParameters` counts each

@@ -1327,6 +1327,71 @@ namespace WallstopStudios.DxAudio.Tests
         }
 
         [Test]
+        public void ARejectedNewLevelCannotBlockAnotherNode()
+        {
+            DspLiveParameterChannel channel = new(4);
+            HitEffect levels = new();
+            levels.MakeAccentReadable();
+            levels.AddSharedKey("other");
+            HitEffect middle = new();
+            middle.AddSharedKey("other", () => Assert.Fail("This stage became a level."));
+            middle.MakeGainWriteOnly();
+            HitEffect end = new();
+            int otherHits = 0;
+            end.AddSharedKey("other", () => ++otherHits);
+            end.MakeGainWriteOnly();
+            DspChain chain = new();
+            chain.Add(levels);
+            chain.Add(middle);
+            chain.Add(end);
+            DspLiveGraphProducer producer = PrepareHit(out HitSource source, chain);
+            levels.OnWrite = () =>
+            {
+                middle.MakeAccentReadable();
+                middle.AddSharedKey("other");
+                middle.RejectAccent = true;
+            };
+            Assert.That(channel.TryWrite("rack", "accent", 0.25f), Is.True);
+            Assert.That(channel.TryWrite("rack", "other", 0.5f), Is.True);
+            Assert.That(channel.TryWrite("rack", "gain", 0.75f), Is.True);
+            Assert.That(channel.TryWrite("note", "trigger", 1f), Is.True);
+            producer.DrainParameters(channel);
+            Assert.That(source.Hits, Is.EqualTo(1));
+            Assert.That(end.Hits, Is.Zero);
+            Assert.That(channel.PendingCount, Is.EqualTo(3));
+            middle.RejectAccent = false;
+            producer.DrainParameters(channel);
+            Assert.That(source.Hits, Is.EqualTo(1));
+            Assert.That(otherHits, Is.EqualTo(1));
+            Assert.That(end.Hits, Is.EqualTo(1));
+            Assert.That(channel.PendingCount, Is.Zero);
+        }
+
+        [Test]
+        public void AResetInsideAFailedDrainCannotUndoAMuteBeforeItsHit()
+        {
+            DspLiveParameterChannel channel = new(3);
+            HitEffect level = new();
+            DspChain chain = new();
+            chain.Add(level);
+            DspLiveGraphProducer producer = PrepareHit(out HitSource source, chain);
+            level.OnWrite = () =>
+            {
+                level.OnWrite = null;
+                producer.Reset();
+                throw new InvalidOperationException("setter");
+            };
+            Assert.That(channel.TryWrite("note", "trigger", 1f), Is.True);
+            Assert.That(channel.TryWrite("note", "gain", 0f), Is.True);
+            Assert.That(channel.TryWrite("rack", "gain", 0.25f), Is.True);
+            Assert.Throws<InvalidOperationException>(() => producer.DrainParameters(channel));
+            Assert.That(channel.PendingCount, Is.EqualTo(2));
+            Assert.That(producer.DrainParameters(channel), Is.EqualTo(2));
+            Assert.That(source.Hits, Is.EqualTo(1));
+            Assert.That(source.GainAtHit, Is.Zero);
+        }
+
+        [Test]
         public void ASharedHitWaitsForANewLevelInFrontOfAnotherTrigger()
         {
             DspLiveParameterChannel channel = new(3);
@@ -1356,7 +1421,7 @@ namespace WallstopStudios.DxAudio.Tests
 
         [TestCase(false)]
         [TestCase(true)]
-        public void AResetFromTheLastOfThreeSharedLevelsRunsAfterTheirHits(bool fail)
+        public void AResetFromTheLastOfThreeSharedLevelsCannotUndoTheOthers(bool fail)
         {
             DspLiveParameterChannel channel = new(3);
             HitEffect levels = new();
@@ -1387,12 +1452,14 @@ namespace WallstopStudios.DxAudio.Tests
             {
                 Assert.Throws<InvalidOperationException>(() => producer.DrainParameters(channel));
                 Assert.That(heard, Is.EqualTo(-1f));
-                Assert.That(levels.GainAtHit, Is.Zero);
+                Assert.That(levels.GainAtHit, Is.EqualTo(0.5f));
             }
 
             Assert.That(producer.DrainParameters(channel), Is.EqualTo(3));
             Assert.That(heard, Is.EqualTo(0.5f));
-            Assert.That(levels.GainAtHit, Is.EqualTo(fail ? 0.5f : 0f));
+            Assert.That(levels.GainAtHit, Is.EqualTo(0.5f));
+            producer.Reset();
+            Assert.That(levels.GainAtHit, Is.Zero);
             Assert.That(channel.PendingCount, Is.Zero);
         }
 

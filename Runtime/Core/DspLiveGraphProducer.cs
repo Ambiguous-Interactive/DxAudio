@@ -57,7 +57,6 @@ namespace WallstopStudios.DxAudio
         private DspSource[] _sources = Array.Empty<DspSource>();
         private DspChain[] _chains = Array.Empty<DspChain>();
         private bool _draining;
-        private bool _resetAfterDrain;
 
         /// <summary>Prepares the live producer for a source-rooted <paramref name="graph"/>.</summary>
         public bool TryPrepare(DspGraph graph, int sampleRate, int blockFrames, int channels, ulong seed, long totalFrames = long.MaxValue)
@@ -153,37 +152,23 @@ namespace WallstopStudios.DxAudio
             }
             finally
             {
-                try
+                foreach (DspChain chain in _chains)
                 {
-                    if (_resetAfterDrain)
-                    {
-                        _renderer.Reset();
-                    }
+                    --chain.ParameterDepth;
                 }
-                finally
-                {
-                    _resetAfterDrain = false;
-                    foreach (DspChain chain in _chains)
-                    {
-                        --chain.ParameterDepth;
-                    }
 
-                    _draining = false;
-                }
+                _draining = false;
             }
         }
 
         /// <summary>Rewinds the underlying renderer to frame zero and restores captured parameter baselines.</summary>
-        /// <remarks>A reset requested during a drain runs once at the end of that drain, even if a setter throws.</remarks>
+        /// <remarks>A reset inside a parameter drain has no effect. Call this method between drains.</remarks>
         public void Reset()
         {
-            if (_draining)
+            if (!_draining)
             {
-                _resetAfterDrain = true;
-                return;
+                _renderer.Reset();
             }
-
-            _renderer.Reset();
         }
 
         /// <summary>
