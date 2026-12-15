@@ -582,11 +582,16 @@ namespace WallstopStudios.DxAudio
             finally
             {
                 _busy = false;
+                if (_deviceChanged && _producer.Renderer.NeedsReset)
+                {
+                    // A setter interrupted the rewind. Wait for a request before trying it again.
+                    _retryLayout = true;
+                }
             }
 
             if (_deviceChanged)
             {
-                if (reload && !IsBusy)
+                if (reload && !_retryLayout && !IsBusy)
                 {
                     _ = Reload();
                 }
@@ -684,24 +689,39 @@ namespace WallstopStudios.DxAudio
                         return false;
                     }
 
-                    _hasRequest = true;
                     if (!accepted)
                     {
+                        _layout.Invalidate();
+                    }
+
+                    bool configured = Configure(graph, flatten, sampleRate, channels, seed, totalFrames, attempt == 0 ? sink : -1, out string layoutError);
+                    if (!accepted)
+                    {
+                        if (!configured)
+                        {
+                            error = layoutError;
+                            return false;
+                        }
+
+                        // Only valid requests can replace the graph. A shorter lead may still be needed on this device.
                         accepted = true;
-                        // Keep the request together even if this layout fails and another device retries it.
-                        _deviceChanged = false;
+                        if (revision == _deviceRevision)
+                        {
+                            _deviceChanged = false;
+                        }
+
                         object owner = asset != null ? (object)asset : graph;
                         Volatile.Write(ref _channel, ReferenceEquals(_bindings.owner, owner) ? _bindings.channel : null);
                         _channel?.ClearPending();
                         _resume = false;
-                        _layout.Invalidate();
                         _graph = asset;
                         _preparedGraph = graph;
                         _seed = seed;
                         _preparedTotalFrames = totalFrames;
                     }
 
-                    bool prepared = PrepareLayout(graph, flatten, sampleRate, channels, preserveOutput, attempt == 0 ? sink : -1, out string layoutError);
+                    _hasRequest = true;
+                    bool prepared = configured && OpenOutput(graph, preserveOutput, out layoutError);
                     if (prepared && _resume && !NeedsNewLayout())
                     {
                         _retryThread = 0;
@@ -737,8 +757,12 @@ namespace WallstopStudios.DxAudio
             {
                 if (!accepted)
                 {
-                    // No graph was built. Keep the previous stopped voice, its bindings and output targets.
+                    // Keep the last valid request, its bindings and output targets.
                     StopLive();
+                    if (_hasRequest && revision != _deviceRevision && !IsPrepared)
+                    {
+                        _retryLayout = true;
+                    }
                 }
                 else
                 {
@@ -760,7 +784,7 @@ namespace WallstopStudios.DxAudio
             }
         }
 
-        private bool PrepareLayout(DspGraph graph, DspModuleFlattenResult flatten, int sampleRate, int channels, bool preserveOutput, int sink, out string error)
+        private bool Configure(DspGraph graph, DspModuleFlattenResult flatten, int sampleRate, int channels, ulong seed, long totalFrames, int sink, out string error)
         {
             int inputNode;
             int outputNode;
@@ -824,7 +848,19 @@ namespace WallstopStudios.DxAudio
                 frameBudget = LiveAudioPump.DefaultFrameBudgetMilliseconds;
             }
 
-            if (!_producer.TryPrepare(graph, inputNode, outputNode, sampleRate, chunkFrames, channels, _seed, _preparedTotalFrames, out error))
+            // Validate a replacement before the renderer discards the old graph's rewind state.
+            if (totalFrames < 0L || sampleRate <= 0 || channels < 1 || 2 < channels)
+            {
+                error = "Use a positive sample rate, one or two channels and a nonnegative frame count.";
+                return false;
+            }
+
+            if (_producer.IsPrepared && !graph.IsPrepared && !graph.TryPrepare(sampleRate, chunkFrames, channels, inputNode, outputNode, out error))
+            {
+                return false;
+            }
+
+            if (!_producer.TryPrepare(graph, inputNode, outputNode, sampleRate, chunkFrames, channels, seed, totalFrames, out error))
             {
                 return false;
             }
@@ -835,7 +871,12 @@ namespace WallstopStudios.DxAudio
                 return false;
             }
 
-            if (!_sink.TryOpenVoice(sampleRate, channels, targetLead, chunkFrames, preserveOutput))
+            return true;
+        }
+
+        private bool OpenOutput(DspGraph graph, bool preserveOutput, out string error)
+        {
+            if (!_sink.TryOpenVoice(_pump.SampleRate, _pump.Channels, _pump.TargetLeadSeconds, _pump.ChunkFrames, preserveOutput))
             {
                 error = "The lead time and render chunk exceed the live audio buffer. Choose a shorter lead or smaller chunk.";
                 return false;

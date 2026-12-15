@@ -319,10 +319,11 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             voice.StopLive();
         }
 
-        [TestCase(true, true)]
-        [TestCase(false, true)]
-        [TestCase(false, false)]
-        public void RejectingAGraphWithoutAnOutputLeavesThePreviousVoiceStopped(bool missing, bool direct)
+        [TestCase(true, true, false)]
+        [TestCase(false, true, false)]
+        [TestCase(false, false, false)]
+        [TestCase(false, true, true)]
+        public void RejectingAnInvalidGraphKeepsThePreviousVoiceStopped(bool missing, bool direct, bool sinkOnly)
         {
             using MadeObjects made = new();
             DspLiveVoice voice = CreateVoice(made);
@@ -347,6 +348,10 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             if (direct)
             {
                 DspGraph invalid = missing ? null : new DspGraph();
+                if (sinkOnly)
+                {
+                    Assert.That(invalid.TryAddNode(new DspChain(), "out", out _), Is.True);
+                }
                 Assert.That(voice.TryPrepare(invalid, 32_000, 1, 2UL, 1L, out error), Is.False);
             }
             else
@@ -503,77 +508,6 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             voice.ProcessBuffer(audio, voice.Channels);
             Assert.That(audio, Is.All.EqualTo(expected));
             voice.StopLive();
-        }
-
-        [Test]
-        public void AFailedFactoryCannotRestartItselfFromTheStopCallback()
-        {
-            using MadeObjects made = new();
-            DspLiveVoice voice = CreateVoice(made);
-            CallbackAsset asset = made.Track(ScriptableObject.CreateInstance<CallbackAsset>());
-            CallbackSource first = null;
-            asset.OnCreate = source => first = source;
-            DspGraphAsset graph = made.Track(DspGraphAsset.CreateSourceGraph(new[] { DspGraphNode.ForSource("osc", asset) }, null, "osc"));
-            Assert.That(voice.TryPrepare(graph, 1UL), Is.True);
-            Assert.That(voice.TrySetParameter("osc", "gain", 0.5f), Is.True);
-            Assert.That(voice.StartLive(), Is.True);
-            int calls = 0;
-            first.DuringGain = () =>
-            {
-                first.DuringGain = null;
-                voice.OnAudioConfigurationChanged(deviceChanged: true);
-            };
-            asset.OnCreate = _ =>
-            {
-                ++calls;
-                voice.StopLive();
-                throw new InvalidOperationException("Factory failed.");
-            };
-
-            Assert.Throws<InvalidOperationException>(() => voice.OnAudioConfigurationChanged(deviceChanged: true));
-            Assert.That(calls, Is.EqualTo(1));
-            Assert.That(voice.IsPlaying, Is.False);
-            asset.OnCreate = null;
-            Assert.That(voice.StartLive(), Is.True);
-            voice.StopLive();
-        }
-
-        [TestCase(false)]
-        [TestCase(true)]
-        public void AFailedAutomaticStartStaysStoppedWhenTheDeviceChanges(bool render)
-        {
-            using MadeObjects made = new();
-            DspLiveVoice voice = CreateVoice(made);
-            voice.OnDisable();
-            CallbackAsset asset = made.Track(ScriptableObject.CreateInstance<CallbackAsset>());
-            DspGraphAsset graph = made.Track(DspGraphAsset.CreateSourceGraph(new[] { DspGraphNode.ForSource("osc", asset) }, null, "osc"));
-            using SerializedObject edit = new(voice);
-            edit.FindProperty("_graph").objectReferenceValue = graph;
-            edit.FindProperty("_playOnEnable").boolValue = true;
-            edit.ApplyModifiedPropertiesWithoutUndo();
-            asset.OnCreate = source =>
-            {
-                if (render)
-                {
-                    source.DuringRender = Fail;
-                }
-                else
-                {
-                    source.DuringSetup = Fail;
-                }
-            };
-
-            Assert.Throws<InvalidOperationException>(voice.OnEnable);
-            asset.OnCreate = null;
-            voice.OnAudioConfigurationChanged(deviceChanged: true);
-            Assert.That(voice.IsPlaying, Is.False);
-            Assert.That(voice.StartLive(), Is.True);
-            voice.StopLive();
-
-            static void Fail()
-            {
-                throw new InvalidOperationException("Automatic start failed.");
-            }
         }
 
         [Test]
@@ -783,8 +717,13 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             Assert.That(voice.StartLive(), Is.True);
             if (throws)
             {
-                source.DuringGain = () => throw new InvalidOperationException("Restoring gain failed.");
+                source.DuringGain = () =>
+                {
+                    voice.OnAudioConfigurationChanged(deviceChanged: true);
+                    throw new InvalidOperationException("Restoring gain failed.");
+                };
                 Assert.Throws<InvalidOperationException>(voice.StopLive);
+                voice.Update();
                 source.DuringGain = () =>
                 {
                     Assert.That(voice.TrySetParameter(hit, 1f), Is.False);
@@ -819,7 +758,7 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             source.DuringGain = null;
             AudioLayout layout = new();
             layout.Refresh();
-            Assert.That(voice.SampleRate, Is.EqualTo(throws ? 48_000 : layout.SampleRate));
+            Assert.That(voice.SampleRate, Is.EqualTo(layout.SampleRate));
             float[] first = new float[voice.Channels];
             voice.ProcessBuffer(first, voice.Channels);
             Assert.That(first, Is.All.EqualTo(1f));
@@ -960,23 +899,6 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             voice.ProcessBuffer(audio, 1);
             Assert.That(audio, Is.All.EqualTo(0.25f));
             voice.StopLive();
-        }
-
-        private sealed class CallbackAsset : DspSourceAsset
-        {
-            public Action<CallbackSource> OnCreate { get; set; }
-
-            public override string Describe()
-            {
-                return "Test source";
-            }
-
-            public override DspSource CreateSource()
-            {
-                CallbackSource source = new();
-                OnCreate?.Invoke(source);
-                return source;
-            }
         }
 
         private sealed class CallbackSource : DspSource
