@@ -645,6 +645,34 @@ namespace WallstopStudios.DxAudio.Tests
 
         [TestCase(false)]
         [TestCase(true)]
+        public void AnExplicitBroadcastCanStillSetAHiddenLevel(bool scheduled)
+        {
+            DspChain chain = new();
+            HitEffect hidden = new() { Bypassed = true };
+            HitEffect visible = new();
+            chain.Add(hidden);
+            chain.Add(visible);
+            DspLiveGraphProducer producer = PrepareHit(out _, chain);
+            Assert.That(producer.WarmParameter("rack", "gain"), Is.True);
+            if (scheduled)
+            {
+                Assert.That(producer.TryScheduleParameter(0, "rack", "gain", 0f), Is.True);
+                producer.Render(new float[256], 256, 1, 0);
+            }
+            else
+            {
+                Assert.That(producer.TryApplyParameter("rack", "gain", 0f), Is.True);
+            }
+
+            hidden.Bypassed = false;
+            Assert.That(hidden.TryGetParameter("gain", out float first), Is.True);
+            Assert.That(visible.TryGetParameter("gain", out float second), Is.True);
+            Assert.That(first, Is.Zero);
+            Assert.That(second, Is.Zero);
+        }
+
+        [TestCase(false)]
+        [TestCase(true)]
         public void ASharedHitSurvivesAFailureBeforeItsFirstTrigger(bool getter)
         {
             DspChain chain = new();

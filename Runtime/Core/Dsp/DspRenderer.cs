@@ -898,9 +898,15 @@ namespace WallstopStudios.DxAudio
             {
                 DspEffect stage = chain[index];
                 // A trigger can enable a later stage. Save that level just before writing it.
-                bool level = stage.TryGetParameter(key, out float current);
-                if (level)
+                bool level = false;
+                if (channel == null)
                 {
+                    // Direct and scheduled writes visit every setter, including hidden levels.
+                    _ = HasBaseline(null, stage, key);
+                }
+                else if (stage.TryGetParameter(key, out float current))
+                {
+                    level = true;
                     _ = HasBaseline(null, stage, key, current);
                 }
                 else if (!stage.SupportsParameter(key))

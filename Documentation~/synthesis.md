@@ -136,7 +136,7 @@ latest value. A pump applies readable levels before write-only triggers, even if
 trigger first. The same rule applies to `DspLiveGraphProducer.DrainParameters`.
 
 With a producer, call `WarmParameter` for each key and check the result before streaming.
-An unindexed key reserves one saved value per distinct effect in the rack. This includes
+A broadcast reserves one saved value per distinct effect in the rack. This includes
 effects that might start accepting the key later. An indexed key such as `0.gain` reserves
 one value. Even a trigger can become readable on a custom stage. Warmup fails if the
 renderer cannot save those values within its limit of 1,024. If a queued level cannot fit,
@@ -154,6 +154,9 @@ A key shared with a write-only trigger counts as a hit. The pump skips levels st
 when the broadcast reaches them. A trigger can enable a later stage. The pump saves that
 stage's first readable value before writing it. An exception before the first trigger setter
 leaves the hit pending. Once that setter starts, the pump never retries the hit.
+
+Direct and scheduled changes still call every setter for a shared key, even if a stage
+cannot report its level. Reset can only restore values the renderer could read.
 
 A change posted by a stage waits until the broadcast returns. Use keys such as `0.gain` to
 address stages independently. Avoid sending both `gain` and `0.gain` for the same level in
