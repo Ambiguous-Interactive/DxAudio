@@ -877,6 +877,53 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             voice.StopLive();
         }
 
+        [TestCase(false)]
+        [TestCase(true)]
+        public void ARejectedDirectGraphKeepsADeviceChangeFromThePriorRewind(bool throwInSetup)
+        {
+            using MadeObjects made = new();
+            DspLiveVoice voice = CreateVoice(made);
+            CallbackSource source = new();
+            DspGraph graph = new();
+            AudioLayout device = new();
+            device.Refresh();
+            int originalRate = device.SampleRate == 48_000 ? 44_100 : 48_000;
+            Assert.That(graph.TryAddSource(source, "osc", out _), Is.True);
+            Assert.That(voice.TryPrepare(graph, originalRate, 1, 7UL, long.MaxValue, out string error), Is.True, error);
+            Assert.That(voice.TryBindParameter("osc", "gain", out _), Is.True);
+            Assert.That(voice.TryScheduleParameter(0, "osc", "gain", 0.5f), Is.True);
+            Assert.That(0 < voice.Pump(), Is.True);
+            source.RefuseReset = true;
+            voice.StopLive();
+            source.RefuseReset = false;
+            int notifications = 0;
+            source.DuringGain = () =>
+            {
+                ++notifications;
+                source.DuringGain = null;
+                voice.OnAudioConfigurationChanged(true);
+            };
+
+            DspGraph bad = new();
+            if (throwInSetup)
+            {
+                CallbackSource failing = new() { DuringSetup = () => throw new InvalidOperationException("Setup failed.") };
+                Assert.That(bad.TryAddSource(failing, "bad", out _), Is.True);
+                Assert.Throws<InvalidOperationException>(() => voice.TryPrepare(bad, originalRate, 1, 7UL, long.MaxValue, out _));
+            }
+            else
+            {
+                Assert.That(bad.TryAddNode(new DspChain(), "out", out _), Is.True);
+                Assert.That(voice.TryPrepare(bad, originalRate, 1, 7UL, long.MaxValue, out _), Is.False);
+            }
+
+            Assert.That(notifications, Is.EqualTo(1));
+            Assert.That(voice.IsPrepared, Is.True);
+            Assert.That(voice.StartLive(), Is.True);
+            Assert.That(voice.SampleRate, Is.EqualTo(device.SampleRate));
+            voice.StopLive();
+        }
+
         private sealed class CallbackSource : DspSource
         {
             public override string DisplayName => "Callback";

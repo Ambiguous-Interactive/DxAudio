@@ -689,7 +689,10 @@ namespace WallstopStudios.DxAudio
                         _layout.Refresh();
                         sampleRate = _layout.SampleRate;
                         channels = Math.Min(2, _layout.Channels);
-                        _deviceChanged = false;
+                        if (accepted)
+                        {
+                            _deviceChanged = false;
+                        }
                     }
 
                     _retryThread = Environment.CurrentManagedThreadId;
