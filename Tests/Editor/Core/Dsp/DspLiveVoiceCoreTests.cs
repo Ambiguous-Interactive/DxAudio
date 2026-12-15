@@ -1863,7 +1863,7 @@ namespace WallstopStudios.DxAudio.Tests
             Assert.That(0L < keptLarge, Is.True);
             Assert.That(stereoSink.BufferedSeconds, Is.GreaterThan(0d));
 
-            // Exhaust all 4 segments with back-to-back flushes, then verify Stop() still silences via HasCut.
+            // Exhaust all four segments, then restart before the audio thread reads again.
             Assert.That(stereoSink.TryOpen(48_000, 2), Is.True);
             for (int flush = 0; flush < 3; ++flush)
             {
@@ -1874,13 +1874,18 @@ namespace WallstopStudios.DxAudio.Tests
             Assert.That(stereoSink.TryPush(stereoIn, 64, out _), Is.True);
             Assert.That(stereoSink.TryFlushAfter(0.001d, out _), Is.False);
             stereoSink.Stop();
-            float[] drained = new float[256 * 2];
-            _ = stereoSink.ReadBlock(drained, 256, 2);
-            // After draining the 3 prior kept segments, Stop() cleared every segment in the chain so buffered is 0 immediately.
-            Assert.That(stereoSink.BufferedSeconds, Is.EqualTo(0d));
-            // Once segments have retired, TryPush automatically recovers onto a clean segment and plays ONLY new audio.
-            Assert.That(stereoSink.TryPush(stereoIn, 64, out double recoveredBuffered), Is.True);
-            Assert.That(recoveredBuffered, Is.GreaterThan(0d));
+            Assert.That(stereoSink.BufferedSeconds, Is.Zero);
+            Assert.That(stereoSink.TryPush(stereoOut, 64, out double recoveredBuffered), Is.True);
+            Assert.That(recoveredBuffered, Is.EqualTo(64d / 48_000d));
+            const int sampleCount = 256 * 2;
+            float[] drained = new float[sampleCount];
+            Assert.That(stereoSink.ReadBlock(drained, 256, 2), Is.EqualTo(64));
+            for (int sample = 0; sample < sampleCount; ++sample)
+            {
+                Assert.That(drained[sample], Is.EqualTo(sample < stereoOut.Length ? 0.75f : 0f));
+            }
+
+            Assert.That(stereoSink.BufferedSeconds, Is.Zero);
 
             // Back-to-back flushes enforce keepSeconds from the playback cursor across predecessor segments.
             Assert.That(stereoSink.TryOpen(48_000, 1), Is.True);
@@ -1952,6 +1957,61 @@ namespace WallstopStudios.DxAudio.Tests
             }
 
             Assert.That(exceptions, Is.EqualTo(0), caughtException != null ? caughtException.ToString() : string.Empty);
+        }
+
+        [TestCase(false)]
+        [TestCase(true)]
+        public void AReadFromThePreviousPlaybackLeavesTheNextNoteQueued(bool reopen)
+        {
+            NativeLiveAudioRingSink sink = new();
+            Assert.That(sink.TryOpen(48_000, 1), Is.True);
+            int previous = sink.PlaybackVersion;
+            if (reopen)
+            {
+                Assert.That(sink.TryOpen(44_100, 1), Is.True);
+            }
+            else
+            {
+                sink.Stop();
+            }
+
+            float[] sample = { 0.75f };
+            Assert.That(sink.ReadBlock(sample, 1, 1, previous), Is.Zero);
+            Assert.That(sample[0], Is.Zero);
+            sample[0] = 0.75f;
+            Assert.That(sink.TryPush(sample, 1, out _), Is.True);
+            Assert.That(sink.ReadBlock(sample, 1, 1, previous), Is.Zero);
+            Assert.That(sample[0], Is.Zero);
+            Assert.That(sink.ReadBlock(sample, 1, 1), Is.EqualTo(1));
+            Assert.That(sample[0], Is.EqualTo(0.75f));
+            Assert.That(sink.UnderrunCount, Is.Zero);
+        }
+
+        [Test]
+        public void ShortReadsCountAcrossReusedSegmentsUntilTheDeviceReopens()
+        {
+            NativeLiveAudioRingSink sink = new();
+            Assert.That(sink.TryOpen(48_000, 1), Is.True);
+            float[] note = { 0.75f };
+            float[] output = new float[2];
+            for (int pass = 0; pass < 8; ++pass)
+            {
+                int flushes = pass % 4;
+                for (int index = 0; index < flushes; ++index)
+                {
+                    Assert.That(sink.TryFlushAfter(0d, out _), Is.True);
+                }
+
+                Assert.That(sink.TryPush(note, 1, out _), Is.True);
+                Assert.That(sink.ReadBlock(output, 2, 1), Is.EqualTo(1));
+                Assert.That(output[0], Is.EqualTo(0.75f));
+                Assert.That(output[1], Is.Zero);
+                sink.Stop();
+                Assert.That(sink.UnderrunCount, Is.EqualTo(pass + 1));
+            }
+
+            Assert.That(sink.TryOpen(44_100, 2), Is.True);
+            Assert.That(sink.UnderrunCount, Is.Zero);
         }
 
         [Test]

@@ -21,6 +21,7 @@ All notable changes to this package are documented here. The format follows [Kee
 
 ### Fixed
 
+- Play the first note when a live voice stops and restarts several times between audio callbacks ([#433](https://github.com/Ambiguous-Interactive/DxAudio/issues/433)).
 - Save the first readable value when a DSP trigger becomes a level. Reset restores it after scheduled or direct changes ([#428](https://github.com/Ambiguous-Interactive/DxAudio/issues/428)).
 - Stop later scheduled hits when a live voice stops during a callback ([#429](https://github.com/Ambiguous-Interactive/DxAudio/issues/429)).
 - Wait for every refused level after reordering effects before firing a shared trigger ([#430](https://github.com/Ambiguous-Interactive/DxAudio/issues/430)).

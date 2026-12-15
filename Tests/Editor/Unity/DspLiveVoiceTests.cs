@@ -157,6 +157,40 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             Assert.That(voice.UnderrunCount, Is.EqualTo(underrunsBeforeStop));
         }
 
+        [TestCase(false)]
+        [TestCase(true)]
+        public void RestartBeforeTheNextCallbackPlaysTheFirstFrameOnce(bool startBetweenStops)
+        {
+            using MadeObjects made = new();
+            DspLiveVoice voice = CreateVoice(made);
+            CallbackSource source = new();
+            DspGraph graph = new();
+            Assert.That(graph.TryAddSource(source, "osc", out _), Is.True);
+            Assert.That(voice.TryPrepare(graph, 48_000, 2, 7UL, 1L, out string error), Is.True, error);
+            Assert.That(voice.TryBindParameter("osc", "trigger", out int hit), Is.True);
+            Assert.That(voice.TrySetVolume(0.5f), Is.True);
+            Assert.That(voice.TrySetParameter("osc", "gain", 0.25f), Is.True);
+            Assert.That(voice.StartLive(), Is.True);
+            for (int repeat = 0; repeat < 8; ++repeat)
+            {
+                voice.StopLive();
+                if (startBetweenStops)
+                {
+                    Assert.That(voice.StartLive(), Is.True);
+                }
+            }
+
+            voice.StopLive();
+            Assert.That(voice.TrySetParameter("osc", "gain", 0.75f), Is.True);
+            Assert.That(voice.TrySetParameter(hit, 1f), Is.True);
+            Assert.That(voice.StartLive(), Is.True);
+            float[] block = new float[2];
+            voice.ProcessBuffer(block, 2);
+            Assert.That(source.Hits, Is.EqualTo(1));
+            Assert.That(block, Is.All.EqualTo(0.375f));
+            Assert.That(voice.UnderrunCount, Is.Zero);
+        }
+
         [Test]
         public void LeadAndChunkMustFitEvenWhenTheDeviceRunsAtHighRates()
         {
