@@ -209,6 +209,7 @@ batch throws `InvalidOperationException`. A refused level follows its effect thr
 a reorder for a shared key. If a trigger moves ahead of that level, the hit
 waits. Restore the order or cancel the batch and send separate indexed writes.
 
+A refused level cannot move between a source and a rack with the same path.
 Within a rack, an indexed retry waits for the same effect in the same slot.
 A new rack can reconnect a recreated effect at the same index. For a shared
 key, its first slot must stay the same. If the match is ambiguous, call

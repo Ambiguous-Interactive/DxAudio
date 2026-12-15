@@ -169,11 +169,11 @@ namespace WallstopStudios.DxAudio
             if (commit)
             {
                 moved.CopyTo(refused);
+                update.RefusedRack = rack.ControlIdentity;
+                update.RefusedControls = rack.ControlOrder;
+                update.RefusedIndices = rack.ControlIndices;
             }
 
-            update.RefusedRack = rack.ControlIdentity;
-            update.RefusedControls = rack.ControlOrder;
-            update.RefusedIndices = rack.ControlIndices;
             update.RequiredStage = required;
             return true;
         }
@@ -841,12 +841,17 @@ namespace WallstopStudios.DxAudio
 
         internal bool TryRebind(ref Broadcast update, string path, string key, Span<uint> refused)
         {
-            if (!TryResolveAndCaptureTarget(path, key, requireCacheEntry: false, out int node, out int effect, out _, out _))
+            // Reject a different kind of node before inspecting its controls.
+            if (!_graph.TryFindNode(path, out int node) || _graph.TryGetChain(node, out DspChain chain) != (update.RefusedRack != null))
             {
                 return false;
             }
 
-            DspChain chain = _graph.TryGetChain(node, out DspChain destination) ? destination : null;
+            if (!TryResolveAndCaptureTarget(path, key, requireCacheEntry: false, out _, out int effect, out _, out _))
+            {
+                return false;
+            }
+
             bool broadcast = effect < 0 && chain != null;
             if (broadcast ? !TryMoveRefusals(chain, ref update, refused, commit: false) : 1 < update.RequiredStage)
             {

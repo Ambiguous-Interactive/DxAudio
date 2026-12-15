@@ -2447,6 +2447,30 @@ namespace WallstopStudios.DxAudio.Tests
             Assert.That(hits, Is.EqualTo(indexed ? 0 : 1));
         }
 
+        [TestCase(false)]
+        [TestCase(true)]
+        public void ARefusedLevelCannotMoveBetweenASourceAndARack(bool fromRack)
+        {
+            DspChain rack = new();
+            HitEffect level = new() { RejectGain = fromRack };
+            rack.Add(level);
+            DspLiveGraphProducer stages = PrepareHit(out _, rack);
+            HitSource note = new() { RejectGain = !fromRack };
+            DspGraph graph = new();
+            Assert.That(graph.TryAddSource(note, "rack", out _), Is.True);
+            DspLiveGraphProducer source = new();
+            Assert.That(source.TryPrepare(graph, 48_000, 256, 1, 7UL), Is.True);
+            DspLiveParameterChannel channel = new(1);
+            Assert.That(channel.TryWrite("rack", "gain", 0f), Is.True);
+            Assert.That((fromRack ? stages : source).DrainParameters(channel), Is.Zero);
+            DspLiveGraphProducer other = fromRack ? source : stages;
+            Assert.That(other.DrainParameters(channel), Is.Zero);
+            Assert.That(channel.PendingCount, Is.EqualTo(1));
+            channel.ClearPending();
+            Assert.That(channel.TryWrite("rack", "gain", 0f), Is.True);
+            Assert.That(other.DrainParameters(channel), Is.EqualTo(1));
+        }
+
         [Test]
         public void TheFirstLevelDeclarationProtectsALaterReset()
         {
