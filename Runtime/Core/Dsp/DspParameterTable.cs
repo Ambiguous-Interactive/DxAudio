@@ -18,6 +18,7 @@ namespace WallstopStudios.DxAudio
         private int _count;
         private bool _hasGetter;
         private Dictionary<string, int> _indices;
+        private int _next;
 
         public void Register(string key, Func<float> getter, Action<float> setter)
         {
@@ -151,14 +152,17 @@ namespace WallstopStudios.DxAudio
 
         private int Find(string key)
         {
-            if (string.IsNullOrWhiteSpace(key))
-            {
-                return -1;
-            }
-
             if (_indices != null)
             {
-                return _indices.TryGetValue(key, out int slot) ? slot : -1;
+                // A live batch often checks controls in registration order before firing the next hit.
+                int slot = _next;
+                if ((_count <= slot || !string.Equals(_entries[slot].Key, key, StringComparison.Ordinal)) && (key == null || !_indices.TryGetValue(key, out slot)))
+                {
+                    return -1;
+                }
+
+                _next = slot + 1;
+                return slot;
             }
 
             for (int index = 0; index < _count; ++index)

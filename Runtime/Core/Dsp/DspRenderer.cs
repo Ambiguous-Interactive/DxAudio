@@ -577,7 +577,7 @@ namespace WallstopStudios.DxAudio
             return writtenFrames;
         }
 
-        internal (int node, int effect, string key, bool readable, int index) ResolveLiveTarget(int slot, string nodePath, string parameterKey, bool checkAccess = true)
+        internal (int node, int effect, string key, LiveParameterKind kind, int index) ResolveLiveTarget(int slot, string nodePath, string parameterKey, bool checkAccess = true)
         {
             // A voice normally warms its targets in slot order. Always verify both keys below.
             if (slot < _resolvedTargetCount && ReferenceEquals(_resolvedTargets[slot].RawKey, parameterKey))
@@ -590,10 +590,10 @@ namespace WallstopStudios.DxAudio
                 || !TryResolveAndCaptureTarget(nodePath, parameterKey, requireCacheEntry: false, out int node, out int effect, out string key, out int index, checkAccess)
             )
             {
-                return (-1, -1, null, false, -1);
+                return (-1, -1, null, LiveParameterKind.Hit, -1);
             }
 
-            return (node, effect, key, index < 0 ? IsLevel(node, effect, key) : _resolvedTargets[index].Readable, index);
+            return (node, effect, key, index < 0 ? Classify(node, effect, key) : _resolvedTargets[index].Kind, index);
         }
 
         internal bool TryApplyResolved(int nodeIndex, int effectIndex, string resolvedKey, float value)
@@ -615,12 +615,17 @@ namespace WallstopStudios.DxAudio
             }
 
             ref ResolvedParameterTarget target = ref _resolvedTargets[index];
-            if (target.ChainVersion.HasValue && _graph.TryGetChain(target.NodeIndex, out DspChain chain) && (0 <= target.EffectIndex || chain.Count == 1))
+            if (target.Source != null)
+            {
+                return target.Source.TryGetParameter(target.ResolvedKey, out _);
+            }
+
+            if (_graph.TryGetChain(target.NodeIndex, out DspChain chain) && (0 <= target.EffectIndex || chain.Count == 1))
             {
                 return chain[Math.Max(0, target.EffectIndex)].TryGetParameter(target.ResolvedKey, out _);
             }
 
-            return IsLevel(target.NodeIndex, target.EffectIndex, target.ResolvedKey);
+            return Classify(target.NodeIndex, target.EffectIndex, target.ResolvedKey) == LiveParameterKind.Level;
         }
 
         private bool RenderNextInternalBlock()
@@ -713,7 +718,7 @@ namespace WallstopStudios.DxAudio
                     if (
                         chainUnchanged
                         && (!requireCacheEntry || cached.Warmed)
-                        && (!checkAccess || cached.Readable == IsLevel(cached.NodeIndex, cached.EffectIndex, cached.ResolvedKey))
+                        && (!checkAccess || cached.Kind == Classify(cached.NodeIndex, cached.EffectIndex, cached.ResolvedKey))
                     )
                     {
                         _lastTarget = index;
@@ -797,13 +802,14 @@ namespace WallstopStudios.DxAudio
             ResolvedParameterTarget entry = new ResolvedParameterTarget
             {
                 NodePath = nodePath,
+                Source = _graph.TryGetSource(nodeIndex, out DspSource source) ? source : null,
                 RawKey = rawKey,
                 NodeIndex = nodeIndex,
                 EffectIndex = effectIndex,
                 ChainVersion = chainVersion,
                 ResolvedKey = resolvedKey,
                 Warmed = warmed,
-                Readable = TrackLiveParameters && IsLevel(nodeIndex, effectIndex, resolvedKey),
+                Kind = TrackLiveParameters ? Classify(nodeIndex, effectIndex, resolvedKey) : default,
             };
             if (0 <= existingIndex && existingIndex < _resolvedTargetCount)
             {
@@ -845,32 +851,46 @@ namespace WallstopStudios.DxAudio
             return false;
         }
 
-        private bool IsLevel(int nodeIndex, int effectIndex, string key)
+        private LiveParameterKind Classify(int nodeIndex, int effectIndex, string key)
         {
             if (_graph.TryGetSource(nodeIndex, out DspSource source))
             {
-                return source.TryGetParameter(key, out _);
+                if (source.TryGetParameter(key, out _))
+                {
+                    return LiveParameterKind.Level;
+                }
+
+                return source.TryGetParameterDescriptor(key, out DspParameterDescriptor control) && !control.IsWriteOnly ? LiveParameterKind.Hidden : LiveParameterKind.Hit;
             }
 
-            bool matched = false;
+            LiveParameterKind kind = LiveParameterKind.Hit;
             if (_graph.TryGetChain(nodeIndex, out DspChain chain))
             {
                 int end = effectIndex < 0 ? chain.Count : effectIndex + 1;
                 for (int slot = Math.Max(0, effectIndex); slot < end; ++slot)
                 {
-                    if (chain[slot].TryGetParameter(key, out _))
+                    DspEffect effect = chain[slot];
+                    if (effect.TryGetParameter(key, out _))
                     {
-                        matched = true;
+                        if (kind != LiveParameterKind.Hidden)
+                        {
+                            kind = LiveParameterKind.Level;
+                        }
                     }
-                    else if (chain[slot].SupportsParameter(key))
+                    else if (effect.SupportsParameter(key))
                     {
-                        // Never replay a broadcast that may already have fired a write-only trigger.
-                        return false;
+                        if (!effect.TryGetParameterDescriptor(key, out DspParameterDescriptor descriptor) || descriptor.IsWriteOnly)
+                        {
+                            // Never replay a broadcast that may already have fired a write-only trigger.
+                            return LiveParameterKind.Hit;
+                        }
+
+                        kind = LiveParameterKind.Hidden;
                     }
                 }
             }
 
-            return matched;
+            return kind;
         }
 
         private bool HasBaseline(DspSource source, DspEffect effect, string parameterKey)
@@ -1150,13 +1170,23 @@ namespace WallstopStudios.DxAudio
         private struct ResolvedParameterTarget
         {
             public string NodePath;
+            public DspSource Source;
             public string RawKey;
             public int NodeIndex;
             public int EffectIndex;
             public int? ChainVersion;
             public string ResolvedKey;
             public bool Warmed;
-            public bool Readable;
+            public LiveParameterKind Kind;
         }
+    }
+
+    internal enum LiveParameterKind : byte
+    {
+        [Obsolete("Only a slot seen during this pass has a known kind.", true)]
+        Unknown = 0,
+        Level = 1,
+        Hidden = 2,
+        Hit = 3,
     }
 }

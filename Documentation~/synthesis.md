@@ -138,7 +138,11 @@ trigger first. The same rule applies to `DspLiveGraphProducer.DrainParameters`.
 With a producer, call `WarmParameter` for each key and check the result before streaming.
 One broadcast can need a saved value for each matching effect. A level hidden by bypass still
 needs room when it becomes readable. Warmup fails if the renderer cannot reserve those values
-within its limit of 1,024. Register triggers as write-only when building a custom module.
+within its limit of 1,024.
+
+Register triggers as write-only when building a custom module. If a level's descriptor says
+you can read it but its getter returns false, the level stays pending until the getter works.
+A custom key without a descriptor counts as a trigger while its getter returns false.
 
 If a level setter throws, the level stays pending unless you replace it. A trigger may already
 have fired, so the pump never retries it. A key shared by several effects counts as a trigger

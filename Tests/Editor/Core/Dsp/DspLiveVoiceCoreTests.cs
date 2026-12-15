@@ -565,6 +565,31 @@ namespace WallstopStudios.DxAudio.Tests
             Assert.That(effect.Hits, Is.EqualTo(1));
         }
 
+        [TestCase("0.gain")]
+        [TestCase("gain")]
+        public void AHiddenLevelWaitsForItsGetterAndSurvivesASetterFailure(string key)
+        {
+            DspChain chain = new();
+            HitEffect effect = new() { Bypassed = true, OnWrite = () => throw new InvalidOperationException("Cannot set the level.") };
+            chain.Add(effect);
+            DspLiveGraphProducer producer = PrepareHit(out HitSource source, chain);
+            Assert.That(producer.WarmParameter("rack", key), Is.True);
+            DspLiveParameterChannel channel = new(3);
+            Assert.That(channel.TryWrite("rack", key, 0f), Is.True);
+            Assert.That(producer.DrainParameters(channel), Is.Zero);
+            Assert.That(channel.PendingCount, Is.EqualTo(1));
+
+            source.AfterHit = () => effect.Bypassed = false;
+            Assert.That(channel.TryWrite("note", "trigger", 1f), Is.True);
+            Assert.Throws<InvalidOperationException>(() => producer.DrainParameters(channel));
+            Assert.That(channel.PendingCount, Is.EqualTo(1));
+            effect.OnWrite = null;
+            Assert.That(channel.TryWrite("rack", "accent", 1f), Is.True);
+            Assert.That(producer.DrainParameters(channel), Is.EqualTo(2));
+            Assert.That(effect.GainAtHit, Is.Zero);
+            Assert.That(source.Hits, Is.EqualTo(1));
+        }
+
         [Test]
         public void AThrowAfterTheHitDoesNotReplayIt()
         {
