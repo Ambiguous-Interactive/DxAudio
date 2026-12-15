@@ -492,7 +492,7 @@ namespace WallstopStudios.DxAudio
                             ++applied;
                         }
 
-                        if (update.RequiredStage != 0)
+                        if (update.WaitingForLevel)
                         {
                             NoteWrite(slot);
                         }
@@ -516,7 +516,7 @@ namespace WallstopStudios.DxAudio
 
                             LiveParameterKind current = Resolve(renderer, other, ref hits[later].bits).kind;
                             // A later setter may have made the next trigger another level in front of a hit.
-                            bool newLevel = current == LiveParameterKind.Mixed && hits[later].bits == Partial && _partials[other].RequiredStage == 0;
+                            bool newLevel = current == LiveParameterKind.Mixed && hits[later].bits == Partial && !_partials[other].WaitingForLevel;
                             bool changed =
                                 newLevel || current == LiveParameterKind.Level || (current is LiveParameterKind.Waiting or LiveParameterKind.Mixed && kind[other] != current);
                             if (changed && !(_followUp && WaitingForChanges(_nodePaths[other])))
@@ -632,13 +632,7 @@ namespace WallstopStudios.DxAudio
                 {
                     if (update.RequiredStage < 0)
                     {
-                        (int node, int effect, string key, LiveParameterKind kind, int index) target = renderer.ResolveLiveTarget(
-                            slot,
-                            _nodePaths[slot],
-                            key,
-                            checkAccess,
-                            preview: !resume
-                        );
+                        (int node, int effect, string key, LiveParameterKind kind, int index) target = renderer.ResolveLiveTarget(slot, _nodePaths[slot], key, checkAccess);
                         if (target.kind != LiveParameterKind.Level)
                         {
                             target.kind = LiveParameterKind.Waiting;
@@ -711,7 +705,7 @@ namespace WallstopStudios.DxAudio
             {
                 if (
                     _feedback[index]
-                    && (_partials[index].RequiredStage != 0 || (continuing.HasValue && index != continuing.Value && HasValue(Volatile.Read(ref _pending[index]))))
+                    && (_partials[index].WaitingForLevel || (continuing.HasValue && index != continuing.Value && HasValue(Volatile.Read(ref _pending[index]))))
                     && string.Equals(path, _nodePaths[index], StringComparison.Ordinal)
                 )
                 {

@@ -1229,6 +1229,19 @@ namespace WallstopStudios.DxAudio.Tests
             Assert.That(source.Hits, Is.EqualTo(1));
             Assert.That(heard, Is.EqualTo(-1f));
             Assert.That(channel.PendingCount, Is.EqualTo(2));
+            if (replace)
+            {
+                Assert.That(producer.TryScheduleParameter(1, "rack", "gain", 0.75f), Is.True);
+                Assert.That(chain.Remove(triggers), Is.True);
+                triggers = new HitEffect { OnWrite = triggers.OnWrite };
+                triggers.MakeGainWriteOnly();
+                chain.Add(triggers);
+                producer.DrainParameters(channel);
+                Assert.That(channel.PendingCount, Is.EqualTo(2));
+                producer.Render(new float[4], 4, 1, 0);
+                Assert.That(heard, Is.EqualTo(-1f));
+            }
+
             levels.RejectAccent = false;
             Assert.That(producer.DrainParameters(channel), Is.EqualTo(2));
             Assert.That(heard, Is.EqualTo(replace ? 0.25f : 0.5f));
@@ -2148,6 +2161,13 @@ namespace WallstopStudios.DxAudio.Tests
             producer.DrainParameters(channel);
             Assert.That(channel.PendingCount, Is.EqualTo(1));
 
+            if (reverse)
+            {
+                a.RejectGain = false;
+                producer.DrainParameters(channel);
+                Assert.That(channel.PendingCount, Is.EqualTo(1));
+            }
+
             DspChain interim = new();
             interim.Add(new HitEffect { Bypassed = true });
             interim.Add(new HitEffect { Bypassed = true });
@@ -2312,6 +2332,24 @@ namespace WallstopStudios.DxAudio.Tests
             Assert.That(gain.Level, Is.EqualTo(0.25f));
             renderer.Reset();
             Assert.That(gain.Level, Is.EqualTo(1f));
+        }
+
+        [Test]
+        public void SchedulingAWarmedTriggerSavesItsNewLevel()
+        {
+            HitEffect effect = new();
+            DspChain chain = new();
+            chain.Add(effect);
+            DspLiveGraphProducer producer = PrepareHit(out _, chain);
+            Assert.That(producer.WarmParameter("rack", "accent"), Is.True);
+            effect.MakeAccentReadable();
+            Assert.That(effect.TrySetParameter("accent", 0.75f), Is.True);
+            Assert.That(producer.TryScheduleParameter(1, "rack", "accent", 0.25f), Is.True);
+            Assert.That(effect.TrySetParameter("accent", 0.5f), Is.True);
+            producer.Render(new float[4], 4, 1, 0);
+            Assert.That(effect.GainAtHit, Is.EqualTo(0.25f));
+            producer.Reset();
+            Assert.That(effect.GainAtHit, Is.EqualTo(0.75f));
         }
 
         [TestCase("gain")]

@@ -182,7 +182,8 @@ retries the hit.
 
 Direct and scheduled changes still call every setter for a shared key, even if a stage
 cannot report its level. When a trigger becomes a level, the renderer saves the
-first value it can read before writing. `Reset` restores that value even after
+first value it can read before writing. Warming or scheduling the key again
+also checks for a newly readable level. `Reset` restores that value even after
 `ClearEvents`. Each distinct effect and key uses one of the 1,024 saved values.
 An indexed key can save space on a large rack.
 
@@ -190,8 +191,8 @@ Scheduled changes keep the slot or shared key you chose. If you add a stage
 before playback, the event skips it unless you reserve that effect and key.
 Call `TryWarmParameter` again or schedule a new value for the key before
 rendering. A new stage can then receive the earlier event and rewind on reset.
-If a pending retry only inspects a new stage, the earlier event still skips
-it. The retry binds the stage when it calls its setter.
+If a pending command only inspects a new stage, the earlier event still
+skips it. The command binds the stage when it calls its setter.
 
 A change posted by a stage waits until the broadcast returns. Use keys such as `0.gain` to
 address stages independently. Avoid sending both `gain` and `0.gain` for the same level in
