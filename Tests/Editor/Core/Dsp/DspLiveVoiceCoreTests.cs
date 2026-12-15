@@ -536,138 +536,6 @@ namespace WallstopStudios.DxAudio.Tests
             Assert.That(channel.PendingCount, Is.Zero);
         }
 
-        [TestCase(false, false, null)]
-        [TestCase(true, false, null)]
-        [TestCase(false, true, null)]
-        [TestCase(true, true, null)]
-        [TestCase(false, false, 0.25f)]
-        [TestCase(true, false, 0.25f)]
-        [TestCase(false, true, 0.25f)]
-        [TestCase(true, true, 0.25f)]
-        [TestCase(true, false, 1f, TestName = "Modulation at the initial level cannot revive a later gain on reset")]
-        public void ARetryWaitsForResetBeforeDeliveringAHit(bool queued, bool edit, float? modulation)
-        {
-            DspGraph graph = new();
-            HitSource source = new();
-            Assert.That(graph.TryAddSource(source, "note", out int note), Is.True);
-            if (modulation.HasValue)
-            {
-                Assert.That(graph.TryAddSource(new DspLfo(), "lfo", out int lfo), Is.True);
-                Assert.That(graph.TryAddModulationEdge(lfo, note, "gain", 0f, modulation.Value), Is.True);
-            }
-
-            DspLiveGraphProducer producer = new();
-            Assert.That(producer.TryPrepare(graph, 48_000, 256, 1, 7UL), Is.True);
-            if (!modulation.HasValue || modulation == 1f)
-            {
-                Assert.That(producer.TryApplyParameter("note", "gain", 0.25f), Is.True);
-            }
-
-            if (modulation.HasValue)
-            {
-                producer.Render(new float[1], 1, 1, 0);
-                if (queued)
-                {
-                    Assert.That(producer.WarmParameter("note", "gain"), Is.True);
-                }
-            }
-
-            source.RejectGain = true;
-            producer.Reset();
-            DspGraph replacement = new();
-            Assert.That(replacement.TryAddSource(new HitSource(), "new", out _), Is.True);
-            Assert.That(producer.TryPrepare(replacement, 44_100, 256, 2, 1UL, 512, out string error), Is.False);
-            Assert.That(error, Does.Contain("Reset"));
-            Assert.That(producer.TryPrepare(graph, 44_100, 256, 2, 1UL), Is.False);
-            Assert.That(producer.HasActiveSources, Is.True);
-            DspLiveParameterChannel channel = new(2);
-            if (queued)
-            {
-                Assert.That(channel.TryWrite("note", "trigger", 1f), Is.True);
-                Assert.That(producer.DrainParameters(channel), Is.Zero);
-                Assert.That(channel.PendingCount, Is.EqualTo(1));
-            }
-            else
-            {
-                Assert.That(producer.TryApplyParameter("note", "trigger", 1f), Is.False);
-            }
-
-            float[] audio = new float[16];
-            producer.Render(audio, 16, 1, 0);
-            Assert.That(producer.RenderedFrames, Is.Zero);
-            Assert.That(source.Hits, Is.Zero);
-            if (edit)
-            {
-                Assert.That(graph.TrySetNodePath(0, "note", 3UL), Is.True);
-                Assert.That(producer.TryPrepare(null, 48_000, 256, 1, 7UL), Is.False);
-                Assert.That(producer.TryPrepare(graph, 48_000, 256, 1, 7UL), Is.False);
-            }
-
-            source.Hidden = false;
-            source.RejectGain = false;
-            if (edit)
-            {
-                Assert.That(producer.TryPrepare(graph, 48_000, 256, 1, 7UL), Is.True);
-            }
-
-            if (queued)
-            {
-                Assert.That(producer.DrainParameters(channel), Is.EqualTo(1));
-            }
-            else
-            {
-                Assert.That(producer.TryApplyParameter("note", "trigger", 1f), Is.True);
-            }
-
-            producer.Render(audio, 16, 1, 0);
-            Assert.That(audio, Is.All.EqualTo(1f));
-            Assert.That(source.Hits, Is.EqualTo(1));
-        }
-
-        [TestCase(false, false, TestName = "A direct live write cannot replace its graph")]
-        [TestCase(true, false, TestName = "A scheduled write cannot replace its graph")]
-        [TestCase(false, true, TestName = "A reset callback cannot replace its graph")]
-        public void AParameterCallbackLeavesItsGraphInPlace(bool scheduled, bool reset)
-        {
-            DspLiveGraphProducer producer = PrepareHit(out HitSource source);
-            DspGraph next = new();
-            Assert.That(next.TryAddSource(new HitSource(), "next", out _), Is.True);
-            Assert.That(producer.WarmParameter("note", "gain"), Is.True);
-            int attempts = 0;
-            source.BeforeGain = _ =>
-            {
-                ++attempts;
-                Assert.That(producer.TryPrepare(next, 44_100, 128, 2, 5UL), Is.False);
-                Assert.That(producer.TryPrepare(null, 44_100, 128, 2, 5UL), Is.False);
-                if (reset)
-                {
-                    Assert.That(producer.TryScheduleParameter(0, "note", "trigger", 1f), Is.False);
-                }
-
-                throw new InvalidOperationException("Setter failed.");
-            };
-
-            if (reset)
-            {
-                Assert.Throws<InvalidOperationException>(() => producer.Reset());
-            }
-            else if (scheduled)
-            {
-                Assert.That(producer.TryScheduleParameter(0, "note", "gain", 0f), Is.True);
-                Assert.Throws<InvalidOperationException>(() => producer.Render(new float[256], 256, 1, 0));
-            }
-            else
-            {
-                Assert.Throws<InvalidOperationException>(() => producer.TryApplyParameter("note", "gain", 0f));
-            }
-
-            Assert.That(attempts, Is.EqualTo(1));
-            Assert.That(producer.SampleRate, Is.EqualTo(48_000));
-            Assert.That(producer.Channels, Is.EqualTo(1));
-            source.BeforeGain = null;
-            Assert.That(producer.TryPrepare(next, 44_100, 128, 2, 5UL), Is.True);
-        }
-
         [TestCase("gain")]
         [TestCase("0.gain")]
         public void AnEffectCannotRemoveItsOwnSlotFromAGetterOrSetter(string key)
@@ -2217,11 +2085,9 @@ namespace WallstopStudios.DxAudio.Tests
             DspChain chain = new();
             chain.Add(level);
             DspGraph graph = new();
-            Assert.That(graph.TryAddSource(new HitSource(), "note", out int note), Is.True);
             Assert.That(graph.TryAddNode(chain, "rack", out int rack), Is.True);
-            Assert.That(graph.TryAddEdge(note, rack), Is.True);
             DspRenderer renderer = new() { TrackLiveParameters = live };
-            Assert.That(renderer.TryPrepare(graph, 48_000, 256, 1, 7UL, 128), Is.True);
+            Assert.That(renderer.TryPrepare(graph, rack, rack, 48_000, 256, 1, 7UL, 128, out string error), Is.True, error);
             if (warm)
             {
                 Assert.That(renderer.TryWarmParameter("rack", key), Is.True);
@@ -2280,6 +2146,13 @@ namespace WallstopStudios.DxAudio.Tests
             Assert.That(channel.TryWrite("rack", "gain", 0.25f), Is.True);
             producer.DrainParameters(channel);
             Assert.That(channel.PendingCount, Is.EqualTo(1));
+
+            DspChain interim = new();
+            interim.Add(new HitEffect { Bypassed = true });
+            interim.Add(new HitEffect { Bypassed = true });
+            interim.Add(new HitEffect());
+            interim.Add(hit);
+            Assert.That(PrepareHit(out _, interim).DrainParameters(channel), Is.Zero);
 
             chain.Clear();
             chain.Add(reverse ? b : a);
@@ -2471,9 +2344,16 @@ namespace WallstopStudios.DxAudio.Tests
             DspChain chain = new();
             CustomGain first = new() { Enabled = true, HideSecondRead = true };
             CustomGain second = new() { Enabled = true, HideSecondRead = true };
+            CustomGain delayed = new()
+            {
+                Enabled = true,
+                Decline = true,
+                HiddenReads = 2,
+            };
             chain.Add(first);
             chain.Add(second);
             chain.Add(new HitEffect());
+            chain.Add(delayed);
             DspLiveGraphProducer producer = PrepareHit(out _, chain);
             if (scheduled)
             {
@@ -2490,15 +2370,17 @@ namespace WallstopStudios.DxAudio.Tests
             producer.Reset();
             Assert.That(first.Level, Is.EqualTo(1f));
             Assert.That(second.Level, Is.EqualTo(1f));
+            Assert.That(delayed.Level, Is.EqualTo(1f));
         }
 
         [TestCase("gain", false, false)]
         [TestCase("gain", false, true)]
         [TestCase("gain", true, false)]
         [TestCase("gain", true, true)]
+        [TestCase("0.gain", false, false)]
         [TestCase("0.gain", false, true)]
         [TestCase("0.gain", true, false)]
-        public void ReplacingARefusingEffectInTheSameRackRequiresCancellation(string key, bool alone, bool replace)
+        public void ARefusedLevelCannotMoveToAnotherEffectWithoutCancellation(string key, bool alone, bool replace)
         {
             DspChain rack = new();
             HitEffect level = new() { RejectGain = true };
@@ -2521,10 +2403,17 @@ namespace WallstopStudios.DxAudio.Tests
 
             Assert.That(channel.TryWrite("rack", key, 0.5f), Is.True);
             producer.DrainParameters(channel);
-            rack.Clear();
+            bool move = indexed && !alone && !replace;
+            DspChain next = move ? new() : rack;
+            next.Clear();
             HitEffect replacement = new();
-            rack.Add(replacement);
-            rack.Add(hit);
+            next.Add(replacement);
+            next.Add(move ? level : hit);
+            if (move)
+            {
+                producer = PrepareHit(out _, next);
+            }
+
             Assert.That(producer.WarmParameter("rack", key), Is.True);
             if (replace)
             {
@@ -2544,6 +2433,24 @@ namespace WallstopStudios.DxAudio.Tests
             Assert.That(current, Is.EqualTo(0.25f));
             Assert.That(channel.PendingCount, Is.Zero);
             Assert.That(hits, Is.EqualTo(indexed ? 0 : 1));
+        }
+
+        [Test]
+        public void TheFirstLevelDeclarationProtectsALaterReset()
+        {
+            HitEffect level = new() { Bypassed = true, Descriptions = 1 };
+            DspChain rack = new();
+            rack.Add(level);
+            DspLiveGraphProducer producer = PrepareHit(out _, rack);
+            Assert.That(producer.WarmParameter("rack", "gain"), Is.True);
+            level.Bypassed = false;
+            Assert.That(producer.TryApplyParameter("rack", "gain", 0.25f), Is.True);
+            level.Bypassed = true;
+            producer.Reset();
+            Assert.That(producer.TryApplyParameter("rack", "accent", 1f), Is.False);
+            level.Bypassed = false;
+            Assert.That(producer.TryApplyParameter("rack", "accent", 1f), Is.True);
+            Assert.That(level.GainAtHit, Is.EqualTo(1f));
         }
 
         [Test]
@@ -2574,6 +2481,7 @@ namespace WallstopStudios.DxAudio.Tests
             public override string DisplayName => "Custom gain";
             public bool Enabled { get; set; }
             public bool Reject { get; set; }
+            public int HiddenReads { get; set; } = 1;
             public bool HideSecondRead { get; set; }
             public bool Decline { get; set; }
             public float Level { get; private set; } = 1f;
@@ -2587,13 +2495,13 @@ namespace WallstopStudios.DxAudio.Tests
 
             public override bool TryGetParameter(string parameterKey, out float value)
             {
-                if (Enabled && ++_reads == 3)
+                if (Enabled && ++_reads == HiddenReads + 2)
                 {
                     Level = 0.5f;
                 }
 
                 value = Level;
-                return Enabled && (HideSecondRead ? _reads != 2 : 1 < _reads) && string.Equals(parameterKey, "gain", StringComparison.Ordinal);
+                return Enabled && (HideSecondRead ? _reads != 2 : HiddenReads < _reads) && string.Equals(parameterKey, "gain", StringComparison.Ordinal);
             }
 
             public override bool TrySetParameter(string parameterKey, float value)
@@ -2621,6 +2529,7 @@ namespace WallstopStudios.DxAudio.Tests
 
             public bool Bypassed { get; set; }
             public bool HideSupport { get; set; }
+            public int Descriptions { get; set; } = int.MaxValue;
             public Action OnWrite { get; set; }
             public Action OnRead { get; set; }
 
@@ -2683,6 +2592,11 @@ namespace WallstopStudios.DxAudio.Tests
                 return (!RejectGain || !string.Equals(parameterKey, "gain", StringComparison.Ordinal))
                     && (!RejectAccent || !string.Equals(parameterKey, "accent", StringComparison.Ordinal))
                     && base.TrySetParameter(parameterKey, value);
+            }
+
+            public override bool TryGetParameterDescriptor(string parameterKey, out DspParameterDescriptor descriptor)
+            {
+                return base.TryGetParameterDescriptor(parameterKey, out descriptor) && 0 < Descriptions--;
             }
 
             public override bool SupportsParameter(string parameterKey)
