@@ -7,6 +7,7 @@ namespace WallstopStudios.DxAudio
     /// Budgeted render-ahead pump for live audio streams: tops up an <see cref="ILiveAudioSink"/> until its target
     /// lead is restored or the per-frame CPU budget is spent, without allocating on the hot path.
     /// </summary>
+    /// <remarks>Prepare and reset between calls. A nested pump or flush leaves the active buffer and counters intact.</remarks>
     public sealed class LiveAudioPump
     {
         /// <summary>Minimum chunk length in sample frames.</summary>
@@ -83,6 +84,7 @@ namespace WallstopStudios.DxAudio
 
         private float[] _chunkBuffer = Array.Empty<float>();
         private int _maxChunksPerPump;
+        private bool _pumping;
 
         /// <summary>Validates the stream layout and allocates the single reusable chunk buffer.</summary>
         public bool TryPrepare(
@@ -94,6 +96,11 @@ namespace WallstopStudios.DxAudio
             double flushKeepSeconds = DefaultFlushKeepSeconds
         )
         {
+            if (_pumping)
+            {
+                return false;
+            }
+
             Invalidate();
             if (sampleRate <= 0 || channels < 1 || 2 < channels)
             {
@@ -139,7 +146,7 @@ namespace WallstopStudios.DxAudio
         /// </summary>
         public int Pump(ILiveAudioProducer producer, ILiveAudioSink sink)
         {
-            return PumpCore(producer, sink, null);
+            return Pump(producer, sink, null);
         }
 
         /// <summary>
@@ -148,7 +155,7 @@ namespace WallstopStudios.DxAudio
         /// </summary>
         public bool TryNotifyParameterChanged(ILiveAudioProducer producer, ILiveAudioSink sink)
         {
-            return TryNotifyParameterChangedCore(producer, sink, null);
+            return TryNotifyParameterChanged(producer, sink, null);
         }
 
         /// <summary>Clamps a finite linear gain to [0, 1] and applies it on <paramref name="sink"/>.</summary>
@@ -176,6 +183,11 @@ namespace WallstopStudios.DxAudio
         /// <summary>Clears the chunk buffer and resets stream counters while preserving the prepared layout.</summary>
         public void Reset()
         {
+            if (_pumping)
+            {
+                return;
+            }
+
             int length = _chunkBuffer.Length;
             if (0 < length)
             {
@@ -193,39 +205,59 @@ namespace WallstopStudios.DxAudio
 
         internal int Pump(ILiveAudioProducer producer, ILiveAudioSink sink, Func<double> readElapsedMilliseconds)
         {
-            return PumpCore(producer, sink, readElapsedMilliseconds);
+            return TryPump(producer, sink, readElapsedMilliseconds, false, out int pushed) ? pushed : 0;
         }
 
         internal bool TryNotifyParameterChanged(ILiveAudioProducer producer, ILiveAudioSink sink, Func<double> readElapsedMilliseconds)
         {
-            return TryNotifyParameterChangedCore(producer, sink, readElapsedMilliseconds);
+            return TryPump(producer, sink, readElapsedMilliseconds, true, out _);
         }
 
-        private bool TryNotifyParameterChangedCore(ILiveAudioProducer producer, ILiveAudioSink sink, Func<double> readElapsedMilliseconds)
+        private bool TryPump(ILiveAudioProducer producer, ILiveAudioSink sink, Func<double> readElapsedMilliseconds, bool flush, out int pushed)
         {
-            if (!IsCompatible(producer, sink))
+            if (_pumping)
             {
+                pushed = 0;
                 return false;
             }
 
-            if (!sink.TryFlushAfter(FlushKeepSeconds, out long keptEndFrame))
+            _pumping = true;
+            try
             {
-                return false;
-            }
+                if (!IsCompatible(producer, sink))
+                {
+                    pushed = 0;
+                    return false;
+                }
 
-            FrameCursor = keptEndFrame < 0L ? 0L : keptEndFrame;
-            ++FlushCount;
-            PumpCore(producer, sink, readElapsedMilliseconds);
-            return true;
+                if (flush)
+                {
+                    if (!sink.TryFlushAfter(FlushKeepSeconds, out long keptEndFrame))
+                    {
+                        pushed = 0;
+                        return false;
+                    }
+
+                    FrameCursor = keptEndFrame < 0L ? 0L : keptEndFrame;
+                    ++FlushCount;
+                    if (!IsCompatible(producer, sink))
+                    {
+                        pushed = 0;
+                        return true;
+                    }
+                }
+
+                pushed = PumpCore(producer, sink, readElapsedMilliseconds);
+                return true;
+            }
+            finally
+            {
+                _pumping = false;
+            }
         }
 
         private int PumpCore(ILiveAudioProducer producer, ILiveAudioSink sink, Func<double> readElapsedMilliseconds)
         {
-            if (!IsCompatible(producer, sink))
-            {
-                return 0;
-            }
-
             double buffered = sink.BufferedSeconds;
             if (!AudioMath.IsFinite(buffered) || buffered < 0d)
             {
@@ -284,7 +316,13 @@ namespace WallstopStudios.DxAudio
 
         private bool IsCompatible(ILiveAudioProducer producer, ILiveAudioSink sink)
         {
-            return IsPrepared && producer != null && sink != null && sink.IsOpen && sink.SampleRate == SampleRate && sink.Channels == Channels;
+            return IsPrepared
+                && producer != null
+                && producer is not DspLiveGraphProducer { IsBusy: true }
+                && sink != null
+                && sink.IsOpen
+                && sink.SampleRate == SampleRate
+                && sink.Channels == Channels;
         }
 
         private void Invalidate()

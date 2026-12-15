@@ -18,6 +18,8 @@ namespace WallstopStudios.DxAudio
     /// before any audio runs. <see cref="Process"/> then allocates nothing, logs nothing, takes no lock and throws
     /// nothing for a prepared shape. Like a chain, a graph is built and prepared before a block runs it: preparing one
     /// while another thread is inside <see cref="Process"/> would hand that block half a graph.
+    /// During a graph call, callbacks cannot edit the graph, prepare it, reset it or process another block on it.
+    /// Make those changes between calls on the owning thread.
     /// </remarks>
     public sealed class DspGraph
     {
@@ -34,6 +36,8 @@ namespace WallstopStudios.DxAudio
         /// asks for more is refused in <see cref="TryPrepare"/> rather than allocated.
         /// </remarks>
         public const int MaximumPreparedBytes = 2 * 1024 * 1024;
+
+        internal const string BusyMessage = "Wait for the current graph or parameter update to finish.";
 
         private const int ControlSubBlockFrames = 32;
 
@@ -71,6 +75,7 @@ namespace WallstopStudios.DxAudio
 
         /// <summary>Monotonic revision incremented whenever topology or prepared layout changes.</summary>
         internal int StructureVersion { get; private set; }
+        internal bool IsBusy => 0 < _activeCalls;
 
         private readonly DspChain[] _chains = new DspChain[MaximumNodes];
         private readonly DspSource[] _sources = new DspSource[MaximumNodes];
@@ -97,6 +102,7 @@ namespace WallstopStudios.DxAudio
         private readonly bool[] _reached = new bool[MaximumNodes];
         private readonly bool[] _nodeHasControlInputs = new bool[MaximumNodes];
         private readonly bool[] _nodeHasWriteOnlyControlInputs = new bool[MaximumNodes];
+        private int _activeCalls;
         private bool _hasAnyControlEdge;
         private int _controlSubBlockOffset;
         private int _channels;
@@ -178,7 +184,7 @@ namespace WallstopStudios.DxAudio
         /// </returns>
         public bool TryAddNode(DspChain chain, string path, out int node, ulong instanceIndex = 0UL)
         {
-            if (chain == null || MaximumNodes <= NodeCount || ConflictsWithExistingPath(path, NodeCount))
+            if (IsBusy || chain == null || MaximumNodes <= NodeCount || ConflictsWithExistingPath(path, NodeCount))
             {
                 node = -1;
                 return false;
@@ -193,13 +199,14 @@ namespace WallstopStudios.DxAudio
                 }
             }
 
+            using CallScope scope = new(this);
+            Invalidate();
             int added = NodeCount;
             _chains[added] = chain;
             _sources[added] = null;
             _nodePaths[added] = string.IsNullOrWhiteSpace(path) ? null : path;
             _nodeInstances[added] = instanceIndex;
             ++NodeCount;
-            Invalidate();
             node = added;
             return true;
         }
@@ -225,7 +232,7 @@ namespace WallstopStudios.DxAudio
         /// </returns>
         public bool TryAddSource(DspSource source, string path, out int node, ulong instanceIndex = 0UL)
         {
-            if (source == null || MaximumNodes <= NodeCount || ConflictsWithExistingPath(path, NodeCount))
+            if (IsBusy || source == null || MaximumNodes <= NodeCount || ConflictsWithExistingPath(path, NodeCount))
             {
                 node = -1;
                 return false;
@@ -240,13 +247,14 @@ namespace WallstopStudios.DxAudio
                 }
             }
 
+            using CallScope scope = new(this);
+            Invalidate();
             int added = NodeCount;
             _chains[added] = null;
             _sources[added] = source;
             _nodePaths[added] = string.IsNullOrWhiteSpace(path) ? null : path;
             _nodeInstances[added] = instanceIndex;
             ++NodeCount;
-            Invalidate();
             node = added;
             return true;
         }
@@ -254,7 +262,7 @@ namespace WallstopStudios.DxAudio
         /// <summary>Updates the path and instance index metadata on an existing node.</summary>
         public bool TrySetNodePath(int node, string path, ulong instanceIndex = 0UL)
         {
-            if (node < 0 || NodeCount <= node || ConflictsWithExistingPath(path, node))
+            if (IsBusy || node < 0 || NodeCount <= node || ConflictsWithExistingPath(path, node))
             {
                 return false;
             }
@@ -367,11 +375,12 @@ namespace WallstopStudios.DxAudio
         /// </returns>
         public bool TryAddEdge(int from, int to)
         {
-            if (from < 0 || to < 0 || NodeCount <= from || NodeCount <= to || from == to || _sources[to] != null || MaximumEdges <= EdgeCount)
+            if (IsBusy || from < 0 || to < 0 || NodeCount <= from || NodeCount <= to || from == to || _sources[to] != null || MaximumEdges <= EdgeCount)
             {
                 return false;
             }
 
+            using CallScope scope = new(this);
             if (_sources[from] != null && _sources[from].OutputKind != DspPortKind.Audio)
             {
                 return false;
@@ -390,6 +399,7 @@ namespace WallstopStudios.DxAudio
                 return false;
             }
 
+            Invalidate();
             int added = EdgeCount;
             _edgeFrom[added] = from;
             _edgeTo[added] = to;
@@ -405,7 +415,6 @@ namespace WallstopStudios.DxAudio
             _edgeHasBaseline[added] = false;
             _edgeBaselineDirty[added] = false;
             ++EdgeCount;
-            Invalidate();
             return true;
         }
 
@@ -422,7 +431,8 @@ namespace WallstopStudios.DxAudio
         public bool TryAddModulationEdge(int from, int to, string parameterKey, float attenuator = 1f, float offset = 0f, int targetEffectIndex = -1)
         {
             if (
-                from < 0
+                IsBusy
+                || from < 0
                 || to < 0
                 || NodeCount <= from
                 || NodeCount <= to
@@ -436,6 +446,7 @@ namespace WallstopStudios.DxAudio
                 return false;
             }
 
+            using CallScope scope = new(this);
             if (_sources[from] == null || _sources[from].OutputKind != DspPortKind.Control)
             {
                 return false;
@@ -470,6 +481,7 @@ namespace WallstopStudios.DxAudio
                 return false;
             }
 
+            Invalidate();
             int added = EdgeCount;
             _edgeFrom[added] = from;
             _edgeTo[added] = to;
@@ -485,7 +497,6 @@ namespace WallstopStudios.DxAudio
             _edgeHasBaseline[added] = false;
             _edgeBaselineDirty[added] = false;
             ++EdgeCount;
-            Invalidate();
             return true;
         }
 
@@ -526,6 +537,7 @@ namespace WallstopStudios.DxAudio
                 return false;
             }
 
+            using CallScope scope = new(this);
             if (!TryResolveTargetParameter(node, targetEffectIndex, parameterKey, out DspParameterDescriptor descriptor))
             {
                 socket = new();
@@ -606,7 +618,13 @@ namespace WallstopStudios.DxAudio
         /// <summary>Sizes every buffer, aligns every branch and holds the graph ready to run, naming any refusal reason.</summary>
         public bool TryPrepare(int sampleRate, int maxBlockSize, int channels, int inputNode, int outputNode, out string error)
         {
-            RestoreDirtyModulationBaselines();
+            if (IsBusy)
+            {
+                error = BusyMessage;
+                return false;
+            }
+
+            using CallScope scope = new(this);
             Invalidate();
             if (sampleRate <= 0 || maxBlockSize <= 0 || channels <= 0)
             {
@@ -782,6 +800,7 @@ namespace WallstopStudios.DxAudio
                 }
             }
 
+            ResetCore();
             SampleRate = sampleRate;
             _channels = channels;
             _blockFrames = maxBlockSize;
@@ -789,9 +808,8 @@ namespace WallstopStudios.DxAudio
             _output = outputNode;
             LatencySamples = _age[outputNode];
             PreparedBytes = (int)samples * sizeof(float);
-            IsPrepared = true;
             ++StructureVersion;
-            Reset();
+            IsPrepared = true;
             error = string.Empty;
             return true;
         }
@@ -806,7 +824,7 @@ namespace WallstopStudios.DxAudio
             Process(buffer, offset, count, channels, null);
 #else
             // Mirrors Process(..., DspGraphMeterTap) with meters == null; kept inline so Tiered JIT does not recompile a loop-free helper.
-            if (!IsPrepared || buffer == null || channels != _channels || offset < 0 || count <= 0 || count % channels != 0 || buffer.Length - count < offset)
+            if (IsBusy || !IsPrepared || buffer == null || channels != _channels || offset < 0 || count <= 0 || count % channels != 0 || buffer.Length - count < offset)
             {
                 return;
             }
@@ -816,78 +834,78 @@ namespace WallstopStudios.DxAudio
                 return;
             }
 
-            float[][] buffers = _buffers;
-            foreach (float[] nodeBuffer in buffers)
+            ++_activeCalls;
+            try
             {
-                Array.Clear(nodeBuffer, 0, count);
-            }
-
-            if (0 <= _input)
-            {
-                Array.Copy(buffer, offset, buffers[_input], 0, count);
-            }
-
-            int blockStartPhase = _controlSubBlockOffset;
-            for (int index = 0; index < NodeCount; ++index)
-            {
-                int node = _order[index];
-                float[] produced = buffers[node];
-                ProcessNodeWithModulation(node, produced, count, channels, blockStartPhase);
-                for (int edge = 0; edge < EdgeCount; ++edge)
+                float[][] buffers = _buffers;
+                foreach (float[] nodeBuffer in buffers)
                 {
-                    if (_edgeKind[edge] == DspPortKind.Audio && _edgeFrom[edge] == node)
+                    Array.Clear(nodeBuffer, 0, count);
+                }
+
+                if (0 <= _input)
+                {
+                    Array.Copy(buffer, offset, buffers[_input], 0, count);
+                }
+
+                int blockStartPhase = _controlSubBlockOffset;
+                for (int index = 0; index < NodeCount; ++index)
+                {
+                    int node = _order[index];
+                    float[] produced = buffers[node];
+                    ProcessNodeWithModulation(node, produced, count, channels, blockStartPhase);
+                    for (int edge = 0; edge < EdgeCount; ++edge)
                     {
-                        Carry(edge, produced, count, channels, buffers[_edgeTo[edge]]);
+                        if (_edgeKind[edge] == DspPortKind.Audio && _edgeFrom[edge] == node)
+                        {
+                            Carry(edge, produced, count, channels, buffers[_edgeTo[edge]]);
+                        }
                     }
                 }
-            }
 
-            if (_hasAnyControlEdge)
+                if (_hasAnyControlEdge)
+                {
+                    _controlSubBlockOffset = (blockStartPhase + (count / channels)) % ControlSubBlockFrames;
+                }
+
+                Array.Copy(buffers[_output], 0, buffer, offset, count);
+            }
+            finally
             {
-                _controlSubBlockOffset = (blockStartPhase + (count / channels)) % ControlSubBlockFrames;
+                --_activeCalls;
             }
-
-            Array.Copy(buffers[_output], 0, buffer, offset, count);
 #endif
         }
 
         /// <summary>Clears every node buffer and delay line and resets every stage, so a reused graph starts silent.</summary>
         public void Reset()
         {
-            if (!IsPrepared)
+            Reset(null);
+        }
+
+        internal void Reset(ulong[] sourceSeeds)
+        {
+            if (IsBusy || !IsPrepared)
             {
                 return;
             }
 
-            RestoreDirtyModulationBaselines();
-
-            for (int node = 0; node < _buffers.Length; ++node)
+            using CallScope scope = new(this);
+            if (sourceSeeds != null)
             {
-                Array.Clear(_buffers[node], 0, _buffers[node].Length);
-                if (_sources[node] != null)
+                for (int node = 0; node < NodeCount; ++node)
                 {
-                    _sources[node].Reset();
-                }
-                else
-                {
-                    _chains[node].Reset();
+                    _sources[node]?.SetSeed(sourceSeeds[node]);
                 }
             }
 
-            for (int edge = 0; edge < _edgeLines.Length; ++edge)
-            {
-                Array.Clear(_edgeLines[edge], 0, _edgeLines[edge].Length);
-                _edgePosition[edge] = 0;
-                _edgeLastTriggerHigh[edge] = false;
-            }
-
-            _controlSubBlockOffset = 0;
+            ResetCore();
         }
 
 #if UNITY_EDITOR || !UNITY_5_3_OR_NEWER
         internal void Process(float[] buffer, int offset, int count, int channels, DspGraphMeterTap meters)
         {
-            if (!IsPrepared || buffer == null || channels != _channels || offset < 0 || count <= 0 || count % channels != 0 || buffer.Length - count < offset)
+            if (IsBusy || !IsPrepared || buffer == null || channels != _channels || offset < 0 || count <= 0 || count % channels != 0 || buffer.Length - count < offset)
             {
                 return;
             }
@@ -897,62 +915,72 @@ namespace WallstopStudios.DxAudio
                 return;
             }
 
-            float[][] buffers = _buffers;
-            foreach (float[] nodeBuffer in buffers)
+            // Keep cleanup inline so a tier change cannot compile Dispose in a warmed block.
+            ++_activeCalls;
+            try
             {
-                Array.Clear(nodeBuffer, 0, count);
-            }
-
-            DspGraphSpectrumTap spectrum = meters?.Spectrum;
-            int spectrumNode = spectrum?.BeginBlock(meters, count / channels) ?? -1;
-            if (0 <= _input)
-            {
-                Array.Copy(buffer, offset, buffers[_input], 0, count);
-            }
-
-            int blockStartPhase = _controlSubBlockOffset;
-            for (int index = 0; index < NodeCount; ++index)
-            {
-                int node = _order[index];
-                float[] produced = buffers[node];
-                if (node == spectrumNode)
+                float[][] buffers = _buffers;
+                foreach (float[] nodeBuffer in buffers)
                 {
-                    spectrum.CaptureInput(produced, channels);
-                    ProcessNodeWithModulation(node, produced, count, channels, blockStartPhase);
-                    spectrum.CaptureOutput(produced, channels);
-                }
-                else
-                {
-                    ProcessNodeWithModulation(node, produced, count, channels, blockStartPhase);
+                    Array.Clear(nodeBuffer, 0, count);
                 }
 
-                for (int edge = 0; edge < EdgeCount; ++edge)
+                DspGraphSpectrumTap spectrum = meters?.Spectrum;
+                int spectrumNode = spectrum?.BeginBlock(meters, count / channels) ?? -1;
+                if (0 <= _input)
                 {
-                    if (_edgeKind[edge] == DspPortKind.Audio && _edgeFrom[edge] == node)
+                    Array.Copy(buffer, offset, buffers[_input], 0, count);
+                }
+
+                int blockStartPhase = _controlSubBlockOffset;
+                for (int index = 0; index < NodeCount; ++index)
+                {
+                    int node = _order[index];
+                    float[] produced = buffers[node];
+                    if (node == spectrumNode)
                     {
-                        Carry(edge, produced, count, channels, buffers[_edgeTo[edge]]);
+                        spectrum.CaptureInput(produced, channels);
+                        ProcessNodeWithModulation(node, produced, count, channels, blockStartPhase);
+                        spectrum.CaptureOutput(produced, channels);
+                    }
+                    else
+                    {
+                        ProcessNodeWithModulation(node, produced, count, channels, blockStartPhase);
+                    }
+
+                    for (int edge = 0; edge < EdgeCount; ++edge)
+                    {
+                        if (_edgeKind[edge] == DspPortKind.Audio && _edgeFrom[edge] == node)
+                        {
+                            Carry(edge, produced, count, channels, buffers[_edgeTo[edge]]);
+                        }
                     }
                 }
-            }
 
-            if (_hasAnyControlEdge)
+                if (_hasAnyControlEdge)
+                {
+                    _controlSubBlockOffset = (blockStartPhase + (count / channels)) % ControlSubBlockFrames;
+                }
+
+                if (meters != null)
+                {
+                    ObserveMeters(meters, count, channels);
+                }
+
+                Array.Copy(buffers[_output], 0, buffer, offset, count);
+            }
+            finally
             {
-                _controlSubBlockOffset = (blockStartPhase + (count / channels)) % ControlSubBlockFrames;
+                --_activeCalls;
             }
-
-            if (meters != null)
-            {
-                ObserveMeters(meters, count, channels);
-            }
-
-            Array.Copy(buffers[_output], 0, buffer, offset, count);
         }
 
         /// <summary>Keeps only root-to-output paths through one node in a fresh audition graph.</summary>
         internal bool TrySolo(int inputNode, int outputNode, int soloNode, out int soloInput, out int soloOutput, DspGraphMeterTap meters = null)
         {
             if (
-                IsPrepared
+                IsBusy
+                || IsPrepared
                 || outputNode < 0
                 || soloNode < 0
                 || NodeCount <= inputNode
@@ -1098,6 +1126,33 @@ namespace WallstopStudios.DxAudio
 
             outputNode = sink;
             return true;
+        }
+
+        private void ResetCore()
+        {
+            RestoreDirtyModulationBaselines();
+
+            for (int node = 0; node < _buffers.Length; ++node)
+            {
+                Array.Clear(_buffers[node], 0, _buffers[node].Length);
+                if (_sources[node] != null)
+                {
+                    _sources[node].Reset();
+                }
+                else
+                {
+                    _chains[node].Reset();
+                }
+            }
+
+            for (int edge = 0; edge < _edgeLines.Length; ++edge)
+            {
+                Array.Clear(_edgeLines[edge], 0, _edgeLines[edge].Length);
+                _edgePosition[edge] = 0;
+                _edgeLastTriggerHigh[edge] = false;
+            }
+
+            _controlSubBlockOffset = 0;
         }
 
 #if UNITY_EDITOR || !UNITY_5_3_OR_NEWER
@@ -1736,6 +1791,23 @@ namespace WallstopStudios.DxAudio
             _controlSubBlockOffset = 0;
             _buffers = Array.Empty<float[]>();
             _edgeLines = Array.Empty<float[]>();
+        }
+
+        // Socket reads may nest. An inner query must not allow edits while an outer call still uses the buffers.
+        private readonly struct CallScope : IDisposable
+        {
+            private readonly DspGraph _graph;
+
+            internal CallScope(DspGraph graph)
+            {
+                _graph = graph;
+                ++graph._activeCalls;
+            }
+
+            public void Dispose()
+            {
+                --_graph._activeCalls;
+            }
         }
     }
 }

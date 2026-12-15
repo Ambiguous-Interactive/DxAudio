@@ -84,6 +84,13 @@ namespace WallstopStudios.DxAudio
 
             if (graph != null)
             {
+                if (graph.IsBusy)
+                {
+                    processedSamples = null;
+                    error = DspGraph.BusyMessage;
+                    return false;
+                }
+
                 if (!graph.IsPrepared)
                 {
                     processedSamples = null;

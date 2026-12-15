@@ -24,8 +24,6 @@ namespace WallstopStudios.DxAudio
         /// <summary>Maximum byte size of the renderer's internal interleaved block buffer.</summary>
         public const int MaximumBlockBytes = DspGraph.MaximumPreparedBytes;
 
-        internal const string BusyWithParameters = "Wait for the current parameter update to finish before preparing a graph.";
-
         private const int InitialEventCapacity = 16;
         private const int InitialBaselineCapacity = 16;
 
@@ -72,6 +70,7 @@ namespace WallstopStudios.DxAudio
         public int LatencySamples => IsPrepared ? _graph.LatencySamples : 0;
 
         internal bool TrackLiveParameters { get; set; }
+        internal bool IsBusy => ResolvingParameter || _graph?.IsBusy == true;
         internal bool ResolvingParameter { get; private set; }
 
         private readonly ulong[] _derivedSourceSeeds = new ulong[DspGraph.MaximumNodes];
@@ -182,9 +181,9 @@ namespace WallstopStudios.DxAudio
         /// <summary>Prepares the renderer for <paramref name="graph"/> and names any refusal reason in <paramref name="error"/>.</summary>
         public bool TryPrepare(DspGraph graph, int sampleRate, int blockFrames, int channels, ulong seed, long totalFrames, out string error)
         {
-            if (ResolvingParameter)
+            if (IsBusy || graph?.IsBusy == true)
             {
-                error = BusyWithParameters;
+                error = DspGraph.BusyMessage;
                 return false;
             }
 
@@ -221,9 +220,9 @@ namespace WallstopStudios.DxAudio
         /// <remarks>Pass a negative <paramref name="inputNode"/> for a source-rooted graph without an external input.</remarks>
         public bool TryPrepare(DspGraph graph, int inputNode, int outputNode, int sampleRate, int blockFrames, int channels, ulong seed, long totalFrames, out string error)
         {
-            if (ResolvingParameter)
+            if (IsBusy || graph?.IsBusy == true)
             {
-                error = BusyWithParameters;
+                error = DspGraph.BusyMessage;
                 return false;
             }
 
@@ -280,9 +279,25 @@ namespace WallstopStudios.DxAudio
                 && graph.InputNode == inputNode
                 && graph.OutputNode == outputNode;
 
-            if (!graphMatches && !graph.TryPrepare(sampleRate, blockFrames, channels, inputNode, outputNode, out error))
+            // Callbacks can try to prepare this renderer with a different graph.
+            _graph = graph;
+            try
             {
-                return false;
+                if (!graphMatches && !graph.TryPrepare(sampleRate, blockFrames, channels, inputNode, outputNode, out error))
+                {
+                    return false;
+                }
+
+                DeriveAndCacheSourceSeeds(graph, seed);
+                graph.Reset(_derivedSourceSeeds);
+                _prepared = true;
+            }
+            finally
+            {
+                if (!_prepared)
+                {
+                    _graph = null;
+                }
             }
 
             int requiredSamples = (int)blockSamples;
@@ -295,22 +310,17 @@ namespace WallstopStudios.DxAudio
                 Array.Clear(_blockBuffer, 0, requiredSamples);
             }
 
-            _graph = graph;
             _graphVersion = graph.StructureVersion;
             SampleRate = sampleRate;
             BlockFrames = blockFrames;
             Channels = channels;
             Seed = seed;
             TotalFrames = totalFrames;
-            _prepared = true;
             if (TrackLiveParameters)
             {
                 _liveOwner ??= new object();
                 ++_livePass;
             }
-
-            DeriveAndCacheSourceSeeds(graph, seed);
-            ApplyDerivedSeedsAndResetGraph();
 
             error = string.Empty;
             return true;
@@ -443,7 +453,7 @@ namespace WallstopStudios.DxAudio
         /// </summary>
         public void Reset()
         {
-            if (!IsPrepared)
+            if (!IsPrepared || IsBusy)
             {
                 return;
             }
@@ -453,25 +463,8 @@ namespace WallstopStudios.DxAudio
                 ++_livePass;
             }
 
-            for (int index = 0; index < _baselineCount; ++index)
-            {
-                ParameterBaseline baseline = _baselines[index];
-                if (!baseline.InitialValue.HasValue)
-                {
-                    continue;
-                }
-
-                if (baseline.Source != null)
-                {
-                    _ = baseline.Source.TrySetParameter(baseline.ParameterKey, baseline.InitialValue.Value);
-                }
-                else if (baseline.Effect != null)
-                {
-                    _ = baseline.Effect.TrySetParameter(baseline.ParameterKey, baseline.InitialValue.Value);
-                }
-            }
-
-            ApplyDerivedSeedsAndResetGraph();
+            RestoreBaselines();
+            _graph.Reset(_derivedSourceSeeds);
             int bufferLength = _blockBuffer.Length;
             if (0 < bufferLength)
             {
@@ -492,7 +485,7 @@ namespace WallstopStudios.DxAudio
         /// </summary>
         public int Render(int maxFrames, float[] destination, int offset)
         {
-            if (!IsPrepared || destination == null || maxFrames <= 0 || offset < 0)
+            if (!IsPrepared || IsBusy || destination == null || maxFrames <= 0 || offset < 0)
             {
                 return 0;
             }
@@ -544,7 +537,7 @@ namespace WallstopStudios.DxAudio
         /// </summary>
         public int Render(int maxFrames, float[] source, int sourceOffset, float[] destination, int destinationOffset)
         {
-            if (!IsPrepared || source == null || destination == null || maxFrames <= 0 || sourceOffset < 0 || destinationOffset < 0)
+            if (!IsPrepared || IsBusy || source == null || destination == null || maxFrames <= 0 || sourceOffset < 0 || destinationOffset < 0)
             {
                 return 0;
             }
@@ -603,6 +596,27 @@ namespace WallstopStudios.DxAudio
             }
 
             return writtenFrames;
+        }
+
+        internal void RestoreBaselines()
+        {
+            for (int index = 0; index < _baselineCount; ++index)
+            {
+                ParameterBaseline baseline = _baselines[index];
+                if (!baseline.InitialValue.HasValue)
+                {
+                    continue;
+                }
+
+                if (baseline.Source != null)
+                {
+                    _ = baseline.Source.TrySetParameter(baseline.ParameterKey, baseline.InitialValue.Value);
+                }
+                else if (baseline.Effect != null)
+                {
+                    _ = baseline.Effect.TrySetParameter(baseline.ParameterKey, baseline.InitialValue.Value);
+                }
+            }
         }
 
         internal (int node, int effect, string key, LiveParameterKind kind, int index) ResolveLiveTarget(int slot, string nodePath, string parameterKey, bool checkAccess = true)
@@ -1411,20 +1425,6 @@ namespace WallstopStudios.DxAudio
                     _derivedSourceSeeds[node] = 0UL;
                 }
             }
-        }
-
-        private void ApplyDerivedSeedsAndResetGraph()
-        {
-            int nodeCount = _graph.NodeCount;
-            for (int node = 0; node < nodeCount; ++node)
-            {
-                if (_graph.TryGetSource(node, out DspSource source))
-                {
-                    source.SetSeed(_derivedSourceSeeds[node]);
-                }
-            }
-
-            _graph.Reset();
         }
 
         private void EnsureEventCapacity(int required)

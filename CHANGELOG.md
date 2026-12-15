@@ -21,6 +21,7 @@ All notable changes to this package are documented here. The format follows [Kee
 
 ### Fixed
 
+- Rendering keeps its graph, seed and playhead when a callback tries to edit or restart the graph ([#422](https://github.com/Ambiguous-Interactive/DxAudio/issues/422)).
 - Apply queued live levels before a hit and limit work when setters post more changes ([#417](https://github.com/Ambiguous-Interactive/DxAudio/issues/417)).
 - Prevent a live control update from firing twice when a write overlaps a read ([#414](https://github.com/Ambiguous-Interactive/DxAudio/issues/414)).
 - Fit live playback at 176.4 and 192 kHz in the existing buffer and honor a 10 ms lead ([#412](https://github.com/Ambiguous-Interactive/DxAudio/issues/412)).
