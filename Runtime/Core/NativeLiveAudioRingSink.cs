@@ -229,8 +229,7 @@ namespace WallstopStudios.DxAudio
                 remainingKeep = (int)keepFramesDouble;
             }
 
-            // Only the producer links or reuses segments. Even if the reader advances, this
-            // snapshot leads to the same tail until we publish the replacement below.
+            // Only this producer changes links, so the snapshot reaches the same tail even as the reader advances.
             int totalDiscarded = 0;
             RingSegment cursor = Volatile.Read(ref _consumerSegment);
             for (int visited = 0; cursor != null && visited < SegmentPoolSize; ++visited)
@@ -567,8 +566,7 @@ namespace WallstopStudios.DxAudio
 
         private bool TryClaim(RingSegment segment, int version)
         {
-            // Publish before rechecking the cursor. If Stop won, do not touch the detached samples
-            // or follow a recycled link into the next playback, even if the same segment is first.
+            // Announce the read before checking the cursor. The version catches Stop reusing the same segment.
             Interlocked.Exchange(ref _readingSegment, segment);
             return ReferenceEquals(segment, Volatile.Read(ref _consumerSegment)) && version == Volatile.Read(ref _stopVersion);
         }
@@ -628,8 +626,7 @@ namespace WallstopStudios.DxAudio
 
             public int AvailableFrames(int read, RingSegment next)
             {
-                // A link publishes the cut. It can only shorten a segment, down to a cursor
-                // the reader has already passed if a flush raced a copy.
+                // A link publishes the cut. A concurrent copy can already have passed that cursor.
                 int end = next == null ? Volatile.Read(ref WriteCursor) : Volatile.Read(ref CutCursor);
                 int count = unchecked(end - read);
                 return count < 0 ? 0 : count;
