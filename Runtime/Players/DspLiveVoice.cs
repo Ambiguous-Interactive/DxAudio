@@ -122,6 +122,12 @@ namespace WallstopStudios.DxAudio
         /// <summary>Prepares the live voice from <paramref name="asset"/> and names any refusal reason in <paramref name="error"/>.</summary>
         public bool TryPrepare(DspGraphAsset asset, ulong seed, long totalFrames, out string error)
         {
+            if (_producer.UpdatingParameters)
+            {
+                error = DspRenderer.BusyWithParameters;
+                return false;
+            }
+
             if (asset == null)
             {
                 StopLive();
@@ -151,6 +157,12 @@ namespace WallstopStudios.DxAudio
         /// </summary>
         public bool TryPrepare(DspGraph graph, int sampleRate, int channels, ulong seed, long totalFrames, out string error)
         {
+            if (_producer.UpdatingParameters)
+            {
+                error = DspRenderer.BusyWithParameters;
+                return false;
+            }
+
             if (graph == null)
             {
                 StopLive();

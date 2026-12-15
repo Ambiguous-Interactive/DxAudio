@@ -51,6 +51,8 @@ namespace WallstopStudios.DxAudio
             }
         }
 
+        internal bool UpdatingParameters => _draining || _renderer.ResolvingParameter;
+
         private readonly DspRenderer _renderer = new() { TrackLiveParameters = true };
         private DspSource[] _sources = Array.Empty<DspSource>();
         private DspChain[] _chains = Array.Empty<DspChain>();
@@ -65,7 +67,7 @@ namespace WallstopStudios.DxAudio
         /// <summary>Prepares the live producer for <paramref name="graph"/> and names any refusal reason in <paramref name="error"/>.</summary>
         public bool TryPrepare(DspGraph graph, int sampleRate, int blockFrames, int channels, ulong seed, long totalFrames, out string error)
         {
-            if (_draining || _renderer.ResolvingParameter)
+            if (UpdatingParameters)
             {
                 error = DspRenderer.BusyWithParameters;
                 return false;
@@ -85,7 +87,7 @@ namespace WallstopStudios.DxAudio
         /// <summary>Prepares the live producer with explicit <paramref name="inputNode"/> and <paramref name="outputNode"/>.</summary>
         public bool TryPrepare(DspGraph graph, int inputNode, int outputNode, int sampleRate, int blockFrames, int channels, ulong seed, long totalFrames, out string error)
         {
-            if (_draining || _renderer.ResolvingParameter)
+            if (UpdatingParameters)
             {
                 error = DspRenderer.BusyWithParameters;
                 return false;
@@ -130,7 +132,7 @@ namespace WallstopStudios.DxAudio
         /// <returns>The number of parameter updates successfully applied.</returns>
         public int DrainParameters(DspLiveParameterChannel channel)
         {
-            if (channel == null || !IsPrepared || _draining || _renderer.ResolvingParameter)
+            if (channel == null || !IsPrepared || UpdatingParameters)
             {
                 return 0;
             }

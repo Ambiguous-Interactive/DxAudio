@@ -64,6 +64,7 @@ namespace WallstopStudios.DxAudio
         private readonly string[] _nodePaths;
         private readonly string[] _parameterKeys;
         private readonly int[] _pending;
+        private readonly bool[] _feedback;
         private int _boundCount;
         private int _readCursor;
         private int _drainThread;
@@ -89,6 +90,7 @@ namespace WallstopStudios.DxAudio
             _nodePaths = new string[clamped];
             _parameterKeys = new string[clamped];
             _pending = new int[clamped];
+            _feedback = new bool[clamped];
         }
 
         /// <summary>
@@ -167,7 +169,7 @@ namespace WallstopStudios.DxAudio
                 _parameterKeys[bound] = parameterKey;
                 _pending[bound] = BitConverter.SingleToInt32Bits(value);
                 Volatile.Write(ref _boundCount, bound + 1);
-                NoteWrite();
+                NoteWrite(bound);
                 return true;
             }
 
@@ -283,6 +285,8 @@ namespace WallstopStudios.DxAudio
         private int DrainPass(DspRenderer renderer, Span<(int slot, int bits)> hits, Span<int> levels)
         {
             int applied = 0;
+            Span<bool> classified = stackalloc bool[MaximumCapacity];
+            classified.Clear();
             int nextHit = 0;
             int hitCount = 0;
             int limit = BoundCount;
@@ -297,7 +301,13 @@ namespace WallstopStudios.DxAudio
                         slot -= limit;
                     }
 
-                    if (Volatile.Read(ref _pending[slot]) != Empty && !renderer.ResolveLiveTarget(slot, _nodePaths[slot], _parameterKeys[slot]).readable)
+                    if (Volatile.Read(ref _pending[slot]) == Empty)
+                    {
+                        continue;
+                    }
+
+                    classified[slot] = true;
+                    if (!renderer.ResolveLiveTarget(slot, _nodePaths[slot], _parameterKeys[slot]).readable)
                     {
                         if (!renderer.IsPrepared || _cleared)
                         {
@@ -326,7 +336,7 @@ namespace WallstopStudios.DxAudio
                 for (int index = 0; index < count; ++index)
                 {
                     int slot = levels[index];
-                    (int node, int effect, string key, bool readable) = renderer.ResolveLiveTarget(slot, _nodePaths[slot], _parameterKeys[slot]);
+                    (int node, int effect, string key, bool readable) = renderer.ResolveLiveTarget(slot, _nodePaths[slot], _parameterKeys[slot], !classified[slot]);
                     if (!renderer.IsPrepared || _cleared)
                     {
                         return applied;
@@ -352,17 +362,23 @@ namespace WallstopStudios.DxAudio
                     }
                 }
 
-                while (nextHit < hitCount && !_followUp)
+                while (nextHit < hitCount)
                 {
                     (int slot, int bits) = hits[nextHit];
-                    (int node, int effect, string key, _) = renderer.ResolveLiveTarget(slot, _nodePaths[slot], _parameterKeys[slot]);
-                    if (_followUp || !renderer.IsPrepared || _cleared)
+                    (int node, int effect, string key, _) = renderer.ResolveLiveTarget(slot, _nodePaths[slot], _parameterKeys[slot], checkAccess: false);
+                    if (!renderer.IsPrepared || _cleared)
                     {
                         return applied;
                     }
 
                     // Advance before firing. A trigger that throws may already have sounded.
                     ++nextHit;
+                    if (_followUp && WaitingForChanges(_nodePaths[slot]))
+                    {
+                        Restore(slot, bits);
+                        continue;
+                    }
+
                     _readCursor = slot + 1 < limit ? slot + 1 : 0;
                     if (renderer.TryApplyResolved(node, effect, key, BitConverter.Int32BitsToSingle(bits)))
                     {
@@ -389,18 +405,38 @@ namespace WallstopStudios.DxAudio
             }
         }
 
-        private void NoteWrite()
+        private bool WaitingForChanges(string path)
+        {
+            int bound = BoundCount;
+            for (int index = 0; index < bound; ++index)
+            {
+                if (_feedback[index] && Volatile.Read(ref _pending[index]) != Empty && string.Equals(path, _nodePaths[index], StringComparison.Ordinal))
+                {
+                    return true;
+                }
+            }
+
+            return false;
+        }
+
+        private void NoteWrite(int slot)
         {
             // Settle changes from the setter first. An independent writer must not starve triggers.
             if (_drainThread != 0 && _drainThread == Environment.CurrentManagedThreadId)
             {
-                _followUp = true;
+                if (!_followUp)
+                {
+                    Array.Clear(_feedback, 0, _feedback.Length);
+                    _followUp = true;
+                }
+
+                _feedback[slot] = true;
             }
         }
 
         private void Publish(int slot, float value)
         {
-            NoteWrite();
+            NoteWrite(slot);
             if (Interlocked.Exchange(ref _pending[slot], BitConverter.SingleToInt32Bits(value)) != Empty)
             {
                 Interlocked.Increment(ref _coalescedCount);

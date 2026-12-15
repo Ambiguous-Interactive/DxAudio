@@ -147,10 +147,12 @@ then warm the changed keys again. Editing a chain from its parameter getter or d
 batch throws `InvalidOperationException`. If you replace a stage before a retry, send its levels
 again. After an edit to the graph itself, prepare it again before draining pending hits.
 
-A setter can post another change. The pump takes up to three passes and leaves unfinished work
-for the next pump. A worker can replace a pending level during a pass. Once a pass takes a hit,
-a new hit on that slot waits for a later pass. For precise timing or multiple strikes on the same key,
-use `TryScheduleParameter` with the frame of each change.
+A setter can post another change. Pending changes from a setter hold back hits on that node.
+Hits on other nodes can still play. Each pass checks which controls you can read, even on a
+warmed effect. The pump takes up to three passes and leaves unfinished work for the next pump.
+A worker can replace a pending level during a pass. Once a pass takes a hit, a new hit on that
+slot waits for a later pass. For precise timing or multiple strikes on the same key, use
+`TryScheduleParameter` with the frame of each change.
 
 ## Size the live audio buffer
 

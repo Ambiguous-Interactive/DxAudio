@@ -572,7 +572,7 @@ namespace WallstopStudios.DxAudio
             return writtenFrames;
         }
 
-        internal (int node, int effect, string key, bool readable) ResolveLiveTarget(int slot, string nodePath, string parameterKey)
+        internal (int node, int effect, string key, bool readable) ResolveLiveTarget(int slot, string nodePath, string parameterKey, bool checkAccess = true)
         {
             // A voice normally warms its targets in slot order. Always verify both keys below.
             if (slot < _resolvedTargetCount && ReferenceEquals(_resolvedTargets[slot].RawKey, parameterKey))
@@ -580,12 +580,15 @@ namespace WallstopStudios.DxAudio
                 _lastTarget = slot;
             }
 
-            if (!IsPrepared || !TryResolveAndCaptureTarget(nodePath, parameterKey, requireCacheEntry: false, out int node, out int effect, out string key, out int index))
+            if (
+                !IsPrepared
+                || !TryResolveAndCaptureTarget(nodePath, parameterKey, requireCacheEntry: false, out int node, out int effect, out string key, out int index, checkAccess)
+            )
             {
                 return (-1, -1, null, false);
             }
 
-            return (node, effect, key, index < 0 ? MatchBaselines(node, effect, key) : _resolvedTargets[index].Readable);
+            return (node, effect, key, index < 0 ? IsLevel(node, effect, key) : _resolvedTargets[index].Readable);
         }
 
         internal bool TryApplyResolved(int nodeIndex, int effectIndex, string resolvedKey, float value)
@@ -667,7 +670,8 @@ namespace WallstopStudios.DxAudio
             out int nodeIndex,
             out int effectIndex,
             out string resolvedKey,
-            out int targetIndex
+            out int targetIndex,
+            bool checkAccess = false
         )
         {
             int existingCacheIndex = -1;
@@ -685,7 +689,7 @@ namespace WallstopStudios.DxAudio
                 {
                     bool chainUnchanged =
                         cached.ChainVersion == null || (_graph.TryGetChain(cached.NodeIndex, out DspChain cachedChain) && cachedChain.StructureVersion == cached.ChainVersion);
-                    if (chainUnchanged)
+                    if (chainUnchanged && (!checkAccess || cached.Readable == IsLevel(cached.NodeIndex, cached.EffectIndex, cached.ResolvedKey)))
                     {
                         _lastTarget = index;
                         nodeIndex = cached.NodeIndex;
@@ -765,7 +769,7 @@ namespace WallstopStudios.DxAudio
                 EffectIndex = effectIndex,
                 ChainVersion = chainVersion,
                 ResolvedKey = resolvedKey,
-                Readable = TrackLiveParameters && MatchBaselines(nodeIndex, effectIndex, resolvedKey),
+                Readable = TrackLiveParameters && IsLevel(nodeIndex, effectIndex, resolvedKey),
             };
             if (0 <= existingIndex && existingIndex < _resolvedTargetCount)
             {
@@ -793,17 +797,25 @@ namespace WallstopStudios.DxAudio
 
             if (_graph.TryGetChain(nodeIndex, out DspChain chain))
             {
-                return 0 <= effectIndex ? chain.TrySetParameter(effectIndex, parameterKey, value) : chain.TrySetParameter(parameterKey, value);
+                ++chain.ParameterDepth;
+                try
+                {
+                    return 0 <= effectIndex ? chain.TrySetParameter(effectIndex, parameterKey, value) : chain.TrySetParameter(parameterKey, value);
+                }
+                finally
+                {
+                    --chain.ParameterDepth;
+                }
             }
 
             return false;
         }
 
-        private bool MatchBaselines(int nodeIndex, int effectIndex, string key)
+        private bool IsLevel(int nodeIndex, int effectIndex, string key)
         {
             if (_graph.TryGetSource(nodeIndex, out DspSource source))
             {
-                return HasBaseline(source, null, key);
+                return source.TryGetParameter(key, out _);
             }
 
             bool matched = false;
@@ -812,7 +824,7 @@ namespace WallstopStudios.DxAudio
                 int end = effectIndex < 0 ? chain.Count : effectIndex + 1;
                 for (int slot = Math.Max(0, effectIndex); slot < end; ++slot)
                 {
-                    if (HasBaseline(null, chain[slot], key))
+                    if (chain[slot].TryGetParameter(key, out _))
                     {
                         matched = true;
                     }

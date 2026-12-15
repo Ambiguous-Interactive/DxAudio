@@ -39,11 +39,17 @@ namespace WallstopStudios.DxAudio.Tests
             return graph;
         }
 
-        private static DspLiveGraphProducer PrepareHit(out HitSource source)
+        private static DspLiveGraphProducer PrepareHit(out HitSource source, DspChain chain = null)
         {
             DspGraph graph = new();
             source = new HitSource();
-            Assert.That(graph.TryAddSource(source, "note", out _), Is.True);
+            Assert.That(graph.TryAddSource(source, "note", out int note), Is.True);
+            if (chain != null)
+            {
+                Assert.That(graph.TryAddNode(chain, "rack", out int rack), Is.True);
+                Assert.That(graph.TryAddEdge(note, rack), Is.True);
+            }
+
             DspLiveGraphProducer producer = new();
             Assert.That(producer.TryPrepare(graph, 48_000, 256, 1, 7UL), Is.True);
             return producer;
@@ -595,38 +601,54 @@ namespace WallstopStudios.DxAudio.Tests
 
         [TestCase("gain")]
         [TestCase("0.gain")]
-        public void ReadingAnEffectCannotRemoveItsOwnSlot(string key)
+        public void AnEffectCannotRemoveItsOwnSlotFromAGetterOrSetter(string key)
         {
-            DspGraph graph = new();
             DspChain chain = new();
             HitEffect effect = new(trigger: true) { OnRead = chain.Clear };
             chain.Add(effect);
-            Assert.That(graph.TryAddSource(new HitSource(), "note", out int note), Is.True);
-            Assert.That(graph.TryAddNode(chain, "rack", out int rack), Is.True);
-            Assert.That(graph.TryAddEdge(note, rack), Is.True);
-            DspLiveGraphProducer producer = new();
-            Assert.That(producer.TryPrepare(graph, 48_000, 256, 1, 7UL), Is.True);
+            DspLiveGraphProducer producer = PrepareHit(out _, chain);
             Assert.Throws<InvalidOperationException>(() => producer.WarmParameter("rack", key));
             Assert.That(chain.Count, Is.EqualTo(1));
             effect.OnRead = null;
             Assert.That(producer.WarmParameter("rack", key), Is.True);
+            effect.OnWrite = chain.Clear;
+            Assert.Throws<InvalidOperationException>(() => producer.TryApplyParameter("rack", key, 0f));
+            Assert.That(chain.Count, Is.EqualTo(1));
             chain.Clear();
             Assert.That(chain.Count, Is.Zero);
+        }
+
+        [TestCase("0.gain")]
+        [TestCase("gain")]
+        public void AHitWaitsForItsNewlyReadableMuteAndIgnoresUnrelatedFeedback(string key)
+        {
+            DspChain chain = new();
+            HitEffect effect = new(trigger: true) { Bypassed = true };
+            chain.Add(effect);
+            DspLiveGraphProducer producer = PrepareHit(out HitSource source, chain);
+            Assert.That(producer.WarmParameter("rack", key), Is.True);
+            effect.Bypassed = false;
+            DspLiveParameterChannel channel = new(3);
+            Assert.That(channel.TryWrite("rack", "accent", 1f), Is.True);
+            Assert.That(channel.TryWrite("rack", key, 0f), Is.True);
+            Assert.That(channel.TryWrite("note", "gain", 1f), Is.True);
+            source.BeforeGain = value => Assert.That(channel.TryWrite("note", "gain", value), Is.True);
+            Assert.That(producer.DrainParameters(channel), Is.EqualTo(5));
+            Assert.That(source.Changes, Is.EqualTo(3));
+            Assert.That(effect.Hits, Is.EqualTo(1));
+            Assert.That(effect.GainAtHit, Is.Zero);
+            Assert.That(producer.DrainParameters(channel), Is.EqualTo(3));
+            Assert.That(effect.Hits, Is.EqualTo(1));
         }
 
         [TestCase("0.accent")]
         [TestCase("accent")]
         public void ReplacingAnEffectAtTheSameIndexCanTurnALevelIntoAHit(string key)
         {
-            DspGraph graph = new();
             DspChain chain = new();
             HitEffect old = new(trigger: false);
             chain.Add(old);
-            Assert.That(graph.TryAddSource(new HitSource(), "note", out int note), Is.True);
-            Assert.That(graph.TryAddNode(chain, "rack", out int rack), Is.True);
-            Assert.That(graph.TryAddEdge(note, rack), Is.True);
-            DspLiveGraphProducer producer = new();
-            Assert.That(producer.TryPrepare(graph, 48_000, 256, 1, 7UL), Is.True);
+            DspLiveGraphProducer producer = PrepareHit(out _, chain);
             Assert.That(producer.WarmParameter("rack", key), Is.True);
             Assert.That(chain.Remove(old), Is.True);
             HitEffect next = new(trigger: true);
@@ -643,16 +665,10 @@ namespace WallstopStudios.DxAudio.Tests
         [TestCase(false)]
         public void ALevelAndItsHitReachTheSameEffect(bool levelFirst)
         {
-            DspGraph graph = new();
             DspChain chain = new();
             HitEffect effect = new(trigger: true);
             chain.Add(effect);
-            HitSource source = new();
-            Assert.That(graph.TryAddSource(source, "note", out int note), Is.True);
-            Assert.That(graph.TryAddNode(chain, "rack", out int rack), Is.True);
-            Assert.That(graph.TryAddEdge(note, rack), Is.True);
-            DspLiveGraphProducer producer = new();
-            Assert.That(producer.TryPrepare(graph, 48_000, 256, 1, 7UL), Is.True);
+            DspLiveGraphProducer producer = PrepareHit(out HitSource source, chain);
             DspLiveParameterChannel channel = new(3);
             if (levelFirst)
             {
@@ -680,16 +696,11 @@ namespace WallstopStudios.DxAudio.Tests
         [Test]
         public void ASharedKeyThatFiresAnEffectDoesNotRepeatAfterALaterEffectThrows()
         {
-            DspGraph graph = new();
             DspChain chain = new();
             HitEffect first = new(trigger: true);
             chain.Add(first);
             chain.Add(new HitEffect(trigger: false));
-            Assert.That(graph.TryAddSource(new HitSource(), "note", out int note), Is.True);
-            Assert.That(graph.TryAddNode(chain, "rack", out int rack), Is.True);
-            Assert.That(graph.TryAddEdge(note, rack), Is.True);
-            DspLiveGraphProducer producer = new();
-            Assert.That(producer.TryPrepare(graph, 48_000, 256, 1, 7UL), Is.True);
+            DspLiveGraphProducer producer = PrepareHit(out _, chain);
             DspLiveParameterChannel channel = new(2);
             Assert.That(channel.TryWrite("rack", "accent", 1f), Is.True);
             Assert.That(channel.TryWrite("rack", "gain", 0.25f), Is.True);
@@ -1103,6 +1114,8 @@ namespace WallstopStudios.DxAudio.Tests
             public int Hits { get; private set; }
             public float GainAtHit { get; private set; }
 
+            public bool Bypassed { get; set; }
+            public Action OnWrite { get; set; }
             public Action OnRead { get; set; }
 
             private float _gain = 1f;
@@ -1118,7 +1131,11 @@ namespace WallstopStudios.DxAudio.Tests
                             OnRead?.Invoke();
                             return _gain;
                         },
-                        value => _gain = value
+                        value =>
+                        {
+                            OnWrite?.Invoke();
+                            _gain = value;
+                        }
                     );
                     RegisterWriteOnlyParameter("accent", _ =>
                     {
@@ -1130,6 +1147,11 @@ namespace WallstopStudios.DxAudio.Tests
                 {
                     RegisterParameter("accent", () => 0f, _ => throw new InvalidOperationException("After the hit."));
                 }
+            }
+
+            public override bool TryGetParameter(string parameterKey, out float value)
+            {
+                return base.TryGetParameter(parameterKey, out value) && !Bypassed;
             }
 
             public override void Process(float[] buffer, int offset, int count, int channels) { }
