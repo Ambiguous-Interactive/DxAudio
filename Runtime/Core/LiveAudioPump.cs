@@ -224,7 +224,7 @@ namespace WallstopStudios.DxAudio
             _pumping = true;
             try
             {
-                if (!IsCompatible(producer, sink))
+                if (!IsCompatible(producer, sink) || (producer is DspLiveGraphProducer live && !live.Renderer.TryFinishReset()))
                 {
                     pushed = 0;
                     return false;

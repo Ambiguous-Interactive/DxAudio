@@ -69,7 +69,7 @@ namespace WallstopStudios.DxAudio
         /// <summary>Prepares the live producer for <paramref name="graph"/> and names any refusal reason in <paramref name="error"/>.</summary>
         public bool TryPrepare(DspGraph graph, int sampleRate, int blockFrames, int channels, ulong seed, long totalFrames, out string error)
         {
-            if (IsBusy || graph?.IsBusy == true)
+            if (_draining || !_renderer.CanPrepare(graph))
             {
                 error = DspGraph.BusyMessage;
                 return false;
@@ -89,7 +89,7 @@ namespace WallstopStudios.DxAudio
         /// <summary>Prepares the live producer with explicit <paramref name="inputNode"/> and <paramref name="outputNode"/>.</summary>
         public bool TryPrepare(DspGraph graph, int inputNode, int outputNode, int sampleRate, int blockFrames, int channels, ulong seed, long totalFrames, out string error)
         {
-            if (IsBusy || graph?.IsBusy == true)
+            if (_draining || !_renderer.CanPrepare(graph))
             {
                 error = DspGraph.BusyMessage;
                 return false;
@@ -137,7 +137,7 @@ namespace WallstopStudios.DxAudio
         /// <returns>The number of updates accepted by at least one stage, including changes interrupted by a clear.</returns>
         public int DrainParameters(DspLiveParameterChannel channel)
         {
-            if (channel == null || !IsPrepared || IsBusy)
+            if (channel == null || !IsPrepared || IsBusy || !_renderer.TryFinishReset())
             {
                 return 0;
             }

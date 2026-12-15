@@ -132,7 +132,7 @@ namespace WallstopStudios.DxAudio
         /// <summary>Prepares the live voice from <paramref name="asset"/> and names any refusal reason in <paramref name="error"/>.</summary>
         public bool TryPrepare(DspGraphAsset asset, ulong seed, long totalFrames, out string error)
         {
-            if (IsBusy || !TryFinishRewind())
+            if (IsBusy || (_rewindPending && !TryFinishRewind()))
             {
                 error = DspGraph.BusyMessage;
                 return false;
@@ -167,7 +167,7 @@ namespace WallstopStudios.DxAudio
         /// </summary>
         public bool TryPrepare(DspGraph graph, int sampleRate, int channels, ulong seed, long totalFrames, out string error)
         {
-            if (IsBusy || graph?.IsBusy == true || !TryFinishRewind())
+            if (IsBusy || graph?.IsBusy == true || ((_rewindPending || ReferenceEquals(graph, _preparedGraph)) && !TryFinishRewind()))
             {
                 error = DspGraph.BusyMessage;
                 return false;
@@ -435,24 +435,19 @@ namespace WallstopStudios.DxAudio
 
         private bool TryFinishRewind()
         {
-            if (!_rewindPending)
+            if (!_rewindPending && !_producer.Renderer.NeedsReset)
             {
                 return true;
             }
 
-            // Another caller owned the graph during StopLive. Preserve subsequent worker posts.
+            // Retry a delayed or interrupted reset before consuming any new posts.
             _busy = true;
             _retryThread = Environment.CurrentManagedThreadId;
             try
             {
-                if (_producer.IsPrepared)
+                if (!_producer.Renderer.TryFinishReset(_rewindPending))
                 {
-                    _producer.Reset();
-                }
-                else
-                {
-                    // An edit invalidated the buffers. Restore the captured objects before preparing new ones.
-                    _producer.Renderer.RestoreBaselines();
+                    return false;
                 }
 
                 _rewindPending = false;
