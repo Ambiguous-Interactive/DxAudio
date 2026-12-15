@@ -614,15 +614,14 @@ namespace WallstopStudios.DxAudio
         private (int node, int effect, string key, LiveParameterKind kind, int index) Resolve(DspRenderer renderer, int slot, ref int pending, bool checkAccess = true)
         {
             string key = _parameterKeys[slot];
-            ref DspRenderer.Broadcast update = ref _partials[slot];
-            if (pending == Partial || update.RequiredStage != 0)
+            if (pending == Partial || _partials[slot].RequiredStage != 0)
             {
+                // A lookup may leave a value waiting. Keep the original destination until delivery.
+                DspRenderer.Broadcast update = _partials[slot];
                 bool resume = renderer.CanResume(update);
                 if (!resume && update.RequiredStage != 0)
                 {
-                    // Restart after a reset or reload without turning a refused level into a hit.
-                    update.Next = 0;
-                    if (!renderer.TryRebind(ref update, _nodePaths[slot], key))
+                    if (!renderer.TryRebind(ref update, _nodePaths[slot], key, RefusedLevels(slot)))
                     {
                         return (-1, -1, null, LiveParameterKind.Waiting, -1);
                     }
@@ -653,7 +652,7 @@ namespace WallstopStudios.DxAudio
                     Interlocked.CompareExchange(ref _pending[slot], pending, Partial);
                 }
 
-                update = new();
+                _partials[slot] = new();
             }
 
             return renderer.ResolveLiveTarget(slot, _nodePaths[slot], key, checkAccess);
@@ -668,7 +667,8 @@ namespace WallstopStudios.DxAudio
                 {
                     Bits = bits,
                     RequiredStage = previous.RequiredStage,
-                    RequiredEffect = previous.RequiredEffect,
+                    RefusedRack = previous.RefusedRack,
+                    RefusedOrder = previous.RefusedOrder,
                 };
             if (bits != Empty)
             {

@@ -54,6 +54,8 @@ namespace WallstopStudios.DxAudio
             }
         }
 
+        internal object ControlIdentity { get; private set; }
+        internal object[] ControlOrder { get; private set; }
         internal int StructureVersion { get; private set; }
         internal int ParameterDepth { get; set; }
 
@@ -88,6 +90,7 @@ namespace WallstopStudios.DxAudio
             }
 
             _effects.Add(effect);
+            ControlOrder = null;
             ++StructureVersion;
         }
 
@@ -102,6 +105,7 @@ namespace WallstopStudios.DxAudio
             }
 
             _distinct = null;
+            ControlOrder = null;
             ++StructureVersion;
             return true;
         }
@@ -111,6 +115,7 @@ namespace WallstopStudios.DxAudio
             RequireEditable();
             _effects.Clear();
             _distinct = null;
+            ControlOrder = null;
             ++StructureVersion;
         }
 
@@ -304,26 +309,66 @@ namespace WallstopStudios.DxAudio
 
         internal int RefusalIndex(int stage)
         {
-            return _distinct[stage];
+            return _distinct == null ? stage : _distinct[stage];
+        }
+
+        internal int ControlSlot(int index, int hint)
+        {
+            if (_distinct == null)
+            {
+                return index;
+            }
+
+            if (0 <= hint && hint < Count && _distinct[hint] == index)
+            {
+                return hint;
+            }
+
+            return Array.IndexOf(_distinct, index);
         }
 
         internal void IndexControls()
         {
-            if (_distinct?.Length == Count)
+            if (ControlOrder != null)
             {
                 return;
             }
 
-            // One bit per distinct effect. Warm order can change across devices.
-            int[] indices = new int[Count];
+            // One bit per distinct effect. Only aliases need a separate index.
+            int[] indices = null;
             int count = 0;
             for (int i = 0; i < Count; ++i)
             {
                 int first = FindSlot(_effects[i], -1);
-                indices[i] = first == i ? count++ : indices[first];
+                if (first != i && indices == null)
+                {
+                    indices = new int[Count];
+                    for (int j = 0; j < i; ++j)
+                    {
+                        indices[j] = j;
+                    }
+                }
+
+                if (indices != null)
+                {
+                    indices[i] = first == i ? count : indices[first];
+                }
+
+                if (first == i)
+                {
+                    ++count;
+                }
             }
 
             _distinct = indices;
+            object[] order = new object[count];
+            for (int i = 0; i < Count; ++i)
+            {
+                order[RefusalIndex(i)] = _effects[i].ControlIdentity;
+            }
+
+            ControlIdentity ??= new object();
+            ControlOrder = order;
         }
 
         internal int FindSlot(DspEffect effect, int hint)

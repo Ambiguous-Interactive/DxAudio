@@ -32,8 +32,12 @@ namespace WallstopStudios.DxAudio
         /// <summary>Number of self-describing parameters registered on this effect.</summary>
         public virtual int ParameterCount => _parameters != null ? _parameters.Count : 0;
 
+        // A pending retry must not keep the effect's audio buffers alive.
+        internal object ControlIdentity => _controlIdentity ??= new object();
+
         internal DspParameterTable.SupportProbe ParameterRead;
 
+        private object _controlIdentity;
         private DspParameterTable _parameters;
 
         /// <summary>Reserves whatever the effect needs before it processes audio.</summary>

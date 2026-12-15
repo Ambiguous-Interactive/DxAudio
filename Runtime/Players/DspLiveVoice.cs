@@ -117,7 +117,6 @@ namespace WallstopStudios.DxAudio
         private bool _startedAudioSource;
         private bool _busy;
         private bool _resume;
-        private bool _stopPending;
         private bool _rewindPending;
         private bool _reloadPending;
 
@@ -312,7 +311,7 @@ namespace WallstopStudios.DxAudio
         {
             Volatile.Write(ref _isPlaying, 0);
             _resume = false;
-            _stopPending = true;
+            _producer.Renderer.StopPending = true;
             _channel?.ClearPending();
             // A source can stop this voice while the pump still owns a block. Discard that block too.
             if (!_busy)
@@ -468,7 +467,7 @@ namespace WallstopStudios.DxAudio
                 }
 
                 _rewindPending = false;
-                return !_stopPending;
+                return !_producer.Renderer.StopPending;
             }
             finally
             {
@@ -480,7 +479,7 @@ namespace WallstopStudios.DxAudio
         private int PumpCore()
         {
             int applied = _producer.DrainParameters(_channel);
-            if (_stopPending)
+            if (_producer.Renderer.StopPending)
             {
                 return 0;
             }
@@ -544,7 +543,7 @@ namespace WallstopStudios.DxAudio
             {
                 // A baseline setter can post another hit before it returns or throws.
                 _channel?.ClearPending();
-                _stopPending = false;
+                _producer.Renderer.StopPending = false;
             }
         }
 
@@ -552,7 +551,7 @@ namespace WallstopStudios.DxAudio
         {
             try
             {
-                if (_stopPending)
+                if (_producer.Renderer.StopPending)
                 {
                     ResetPlayback();
                 }
