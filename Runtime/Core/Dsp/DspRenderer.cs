@@ -122,6 +122,7 @@ namespace WallstopStudios.DxAudio
             update.RequiredStage = Math.Max(update.RequiredStage, update.Next + 1);
             update.RefusedRack = chain.ControlIdentity;
             update.RefusedControls = chain.ControlOrder;
+            update.RefusedIndices = chain.ControlIndices;
         }
 
         private static bool TryMoveRefusals(DspChain rack, ref Broadcast update, Span<uint> refused, bool commit)
@@ -146,13 +147,18 @@ namespace WallstopStudios.DxAudio
                 int index = Array.IndexOf(rack.ControlOrder, order[bit]);
                 if (index < 0)
                 {
-                    // A reload may recreate this control, but another surviving stage cannot take its place.
-                    if (ReferenceEquals(update.RefusedRack, rack.ControlIdentity) || rack.ControlOrder.Length <= bit || 0 <= Array.IndexOf(order, rack.ControlOrder[bit]))
+                    // A reload can split or merge aliases. Reconnect only at the original physical slot.
+                    int original = Array.IndexOf(update.RefusedIndices, bit);
+                    if (ReferenceEquals(update.RefusedRack, rack.ControlIdentity) || rack.Count <= original)
                     {
                         return false;
                     }
 
-                    index = bit;
+                    index = rack.RefusalIndex(original);
+                    if (rack.FirstControlSlot(index) != original || 0 <= Array.IndexOf(order, rack.ControlOrder[index]))
+                    {
+                        return false;
+                    }
                 }
 
                 int slot = rack.FirstControlSlot(index);
@@ -167,6 +173,7 @@ namespace WallstopStudios.DxAudio
 
             update.RefusedRack = rack.ControlIdentity;
             update.RefusedControls = rack.ControlOrder;
+            update.RefusedIndices = rack.ControlIndices;
             update.RequiredStage = required;
             return true;
         }
@@ -889,6 +896,7 @@ namespace WallstopStudios.DxAudio
                 update.RequiredStage = -1;
                 update.RefusedRack = chain?.ControlIdentity;
                 update.RefusedControls = effect < 0 ? chain?.ControlOrder : chain.SlotOrder;
+                update.RefusedIndices = effect < 0 ? chain?.ControlIndices : null;
                 retry = !hit;
                 bool changed = TryApplyResolved(node, effect, key, value, false);
                 retry = !hit && !changed;
@@ -1837,6 +1845,7 @@ namespace WallstopStudios.DxAudio
 
             // Indexed paths use physical slots. Broadcasts use distinct effects.
             public object[] RefusedControls;
+            public int[] RefusedIndices;
             public int Slot;
 
             // Several passes can apply parts of the same update in a single drain.

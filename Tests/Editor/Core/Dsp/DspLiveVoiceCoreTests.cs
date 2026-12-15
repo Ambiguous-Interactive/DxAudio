@@ -2228,6 +2228,7 @@ namespace WallstopStudios.DxAudio.Tests
             int accents = 0;
             hit.AddSharedKey("gain", () => ++accents);
             original.Add(prefix);
+            original.Add(prefix);
             original.Add(level);
             original.Add(hit);
             DspLiveGraphProducer first = PrepareHit(out HitSource note, original);
@@ -2238,7 +2239,9 @@ namespace WallstopStudios.DxAudio.Tests
 
             DspChain other = new();
             other.Add(new DspStereoWidth());
+            other.Add(new HitEffect());
             other.Add(new HitEffect { Bypassed = true });
+            other.Add(hit);
             DspGraph graph = new();
             Assert.That(graph.TryAddNode(other, "rack", out int rack), Is.True);
             Assert.That(graph.TryAddSource(new HitSource(), "note", out int source), Is.True);

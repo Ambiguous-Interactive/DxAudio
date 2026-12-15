@@ -212,8 +212,9 @@ waits. Restore the order or cancel the batch and send separate indexed writes.
 An indexed retry waits for the same effect in the same slot. To replace it,
 call `DspLiveParameterChannel.ClearPending` and post the new levels before
 sending hits. On a voice, `StopLive` clears the pending batch and resets playback.
-A new rack can reconnect a recreated control at the same position. After an edit
-to the graph itself, prepare it again before draining pending hits.
+For a shared key, a new rack can reconnect a recreated effect if its first
+slot stays the same. If the match is ambiguous, clear the pending batch and
+post it again. After editing the graph, prepare it again before draining hits.
 
 To switch graphs in response to a parameter change, save the request and call `TryPrepare`
 after the outer call returns. The renderer, producer and voice refuse a new graph during

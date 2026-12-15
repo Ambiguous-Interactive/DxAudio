@@ -57,6 +57,7 @@ namespace WallstopStudios.DxAudio
         internal object ControlIdentity { get; private set; }
         internal object[] ControlOrder { get; private set; }
         internal object[] SlotOrder { get; private set; }
+        internal int[] ControlIndices => _distinct;
         internal int StructureVersion { get; private set; }
         internal int ParameterDepth { get; set; }
 

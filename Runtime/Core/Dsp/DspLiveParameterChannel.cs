@@ -669,6 +669,7 @@ namespace WallstopStudios.DxAudio
                     RequiredStage = previous.RequiredStage,
                     RefusedRack = previous.RefusedRack,
                     RefusedControls = previous.RefusedControls,
+                    RefusedIndices = previous.RefusedIndices,
                 };
             if (bits != Empty)
             {
