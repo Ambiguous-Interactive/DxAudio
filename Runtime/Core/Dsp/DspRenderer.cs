@@ -120,6 +120,7 @@ namespace WallstopStudios.DxAudio
             int bit = chain.RefusalIndex(update.Next);
             refused[bit / 32] |= 1u << (bit % 32);
             update.RequiredStage = Math.Max(update.RequiredStage, update.Next + 1);
+            update.RefusedSlot = -1;
             update.RefusedRack = chain.ControlIdentity;
             update.RefusedControls = chain.ControlOrder;
             update.RefusedIndices = chain.ControlIndices;
@@ -847,13 +848,16 @@ namespace WallstopStudios.DxAudio
                 return false;
             }
 
-            if (!TryResolveAndCaptureTarget(path, key, requireCacheEntry: false, out _, out int effect, out _, out _))
+            int effect = update.RefusedSlot;
+            if (chain != null && chain.Count <= effect)
             {
                 return false;
             }
 
+            // Check the saved identity first. A failed retry must not bind a replacement to earlier events.
+            chain?.IndexControls(effect);
             bool broadcast = effect < 0 && chain != null;
-            if (broadcast ? !TryMoveRefusals(chain, ref update, refused, commit: false) : 1 < update.RequiredStage)
+            if (broadcast && (MaximumParameterBaselines < chain.ControlOrder.Length || !TryMoveRefusals(chain, ref update, refused, commit: false)))
             {
                 return false;
             }
@@ -870,6 +874,11 @@ namespace WallstopStudios.DxAudio
                 {
                     return false;
                 }
+            }
+
+            if (!TryResolveAndCaptureTarget(path, key, requireCacheEntry: false, out _, out _, out _, out _))
+            {
+                return false;
             }
 
             update.Next = 0;
@@ -899,6 +908,7 @@ namespace WallstopStudios.DxAudio
             {
                 bool hit = phase == LiveParameterKind.Hit;
                 update.RequiredStage = -1;
+                update.RefusedSlot = effect;
                 update.RefusedRack = chain?.ControlIdentity;
                 update.RefusedControls = effect < 0 ? chain?.ControlOrder : chain.SlotOrder;
                 update.RefusedIndices = effect < 0 ? chain?.ControlIndices : null;
@@ -1846,6 +1856,7 @@ namespace WallstopStudios.DxAudio
 
             // Last refused stage, one-based. A single target uses -1. Zero means none.
             public int RequiredStage;
+            public int RefusedSlot;
             public object RefusedRack;
 
             // Indexed paths use physical slots. Broadcasts use distinct effects.

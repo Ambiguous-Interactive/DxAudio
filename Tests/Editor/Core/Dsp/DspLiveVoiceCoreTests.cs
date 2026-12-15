@@ -2313,6 +2313,11 @@ namespace WallstopStudios.DxAudio.Tests
             chain.Add(original);
             DspLiveGraphProducer producer = PrepareHit(out _, chain);
             Assert.That(producer.TryScheduleParameter(4, "rack", key, 0.25f), Is.True);
+            DspLiveParameterChannel channel = new(1);
+            original.RejectGain = true;
+            Assert.That(channel.TryWrite("rack", key, 0.5f), Is.True);
+            Assert.That(producer.DrainParameters(channel), Is.Zero);
+            original.RejectGain = false;
             HitEffect replacement = new();
             Assert.That(replacement.TrySetParameter("gain", 0.75f), Is.True);
             int writes = 0;
@@ -2324,6 +2329,9 @@ namespace WallstopStudios.DxAudio.Tests
             replacement.OnWrite = () => ++writes;
             chain.Clear();
             chain.Add(replacement);
+            Assert.That(producer.DrainParameters(channel), Is.Zero);
+            Assert.That(channel.PendingCount, Is.EqualTo(1));
+            channel.ClearPending();
             chain.Add(original);
             if (rebind)
             {
