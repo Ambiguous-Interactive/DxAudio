@@ -514,7 +514,9 @@ namespace WallstopStudios.DxAudio
                             }
 
                             LiveParameterKind current = Resolve(renderer, other, ref hits[later].bits).kind;
-                            if (current == LiveParameterKind.Level || (current is LiveParameterKind.Waiting or LiveParameterKind.Mixed && kind[other] != current))
+                            // A later setter may have made the next trigger another level in front of a hit.
+                            bool newLevel = current == LiveParameterKind.Mixed && hits[later].bits == Partial && _partials[other].RequiredStage == 0;
+                            if (newLevel || current == LiveParameterKind.Level || (current is LiveParameterKind.Waiting or LiveParameterKind.Mixed && kind[other] != current))
                             {
                                 NoteWrite(other);
                                 return applied;

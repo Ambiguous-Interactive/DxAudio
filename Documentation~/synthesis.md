@@ -194,6 +194,10 @@ Hits on other nodes can still play. When a hit posts its own key again, the next
 the key before sending other hits. A new level takes effect first. A repeat hit waits its turn
 behind the other hits in the batch, even across pump calls.
 
+If a callback calls `DspLiveGraphProducer.Reset` during a drain, the producer waits until
+the batch finishes or throws, then resets once. This keeps a reset from undoing another
+level just before its hit.
+
 Each pass checks which controls you can read, even on a warmed effect. The pump takes up to
 three passes and leaves unfinished work for the next pump. `DrainParameters` counts each
 update once per drain that applies any part of it. A level and its trigger can count in

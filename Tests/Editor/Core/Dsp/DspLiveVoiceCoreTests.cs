@@ -1326,6 +1326,76 @@ namespace WallstopStudios.DxAudio.Tests
             Assert.That(channel.PendingCount, Is.Zero);
         }
 
+        [Test]
+        public void ASharedHitWaitsForANewLevelInFrontOfAnotherTrigger()
+        {
+            DspLiveParameterChannel channel = new(3);
+            HitEffect levels = new();
+            levels.AddSharedKey("first");
+            levels.MakeAccentReadable();
+            HitEffect middle = new();
+            float heard = -1f;
+            middle.AddSharedKey("first", () => heard = middle.GainAtHit);
+            middle.MakeGainWriteOnly();
+            HitEffect end = new();
+            end.MakeGainWriteOnly();
+            DspChain chain = new();
+            chain.Add(levels);
+            chain.Add(middle);
+            chain.Add(end);
+            DspLiveGraphProducer producer = PrepareHit(out _, chain);
+            levels.OnWrite = middle.MakeAccentReadable;
+            Assert.That(channel.TryWrite("rack", "first", 0.25f), Is.True);
+            Assert.That(channel.TryWrite("rack", "accent", 0.5f), Is.True);
+            Assert.That(channel.TryWrite("rack", "gain", 0.75f), Is.True);
+            Assert.That(producer.DrainParameters(channel), Is.EqualTo(3));
+            Assert.That(heard, Is.EqualTo(0.5f));
+            Assert.That(end.Hits, Is.EqualTo(1));
+            Assert.That(channel.PendingCount, Is.Zero);
+        }
+
+        [TestCase(false)]
+        [TestCase(true)]
+        public void AResetFromTheLastOfThreeSharedLevelsRunsAfterTheirHits(bool fail)
+        {
+            DspLiveParameterChannel channel = new(3);
+            HitEffect levels = new();
+            levels.AddSharedKey("first");
+            levels.MakeAccentReadable();
+            HitEffect triggers = new();
+            float heard = -1f;
+            triggers.AddSharedKey("first", () => heard = levels.GainAtHit);
+            triggers.MakeGainWriteOnly();
+            DspChain chain = new();
+            chain.Add(levels);
+            chain.Add(triggers);
+            DspLiveGraphProducer producer = PrepareHit(out _, chain);
+            levels.OnWrite = () =>
+            {
+                levels.OnWrite = null;
+                producer.Reset();
+                if (fail)
+                {
+                    throw new InvalidOperationException("setter");
+                }
+            };
+
+            Assert.That(channel.TryWrite("rack", "first", 0.25f), Is.True);
+            Assert.That(channel.TryWrite("rack", "accent", 0.5f), Is.True);
+            Assert.That(channel.TryWrite("rack", "gain", 0.75f), Is.True);
+            if (fail)
+            {
+                Assert.Throws<InvalidOperationException>(() => producer.DrainParameters(channel));
+                Assert.That(heard, Is.EqualTo(-1f));
+                Assert.That(levels.GainAtHit, Is.Zero);
+            }
+
+            Assert.That(producer.DrainParameters(channel), Is.EqualTo(3));
+            Assert.That(heard, Is.EqualTo(0.5f));
+            Assert.That(levels.GainAtHit, Is.EqualTo(fail ? 0.5f : 0f));
+            Assert.That(channel.PendingCount, Is.Zero);
+        }
+
         [TestCase("accent")]
         [TestCase("gain")]
         public void ResetDuringABroadcastKeepsTheValueWhenATriggerBecomesALevel(string key)
@@ -1339,25 +1409,17 @@ namespace WallstopStudios.DxAudio.Tests
             chain.Add(levels);
             chain.Add(triggers);
             DspLiveGraphProducer producer = PrepareHit(out _, chain);
-            bool gain = string.Equals(key, "gain", StringComparison.Ordinal);
+            float? first = null;
             levels.OnWrite = () =>
             {
                 levels.OnWrite = null;
                 producer.Reset();
-                if (gain)
-                {
-                    triggers.AddSharedKey(key);
-                }
-                else
-                {
-                    triggers.MakeAccentReadable();
-                }
+                triggers.RecordLevel(key, value => first ??= value);
             };
             Assert.That(channel.TryWrite("rack", "accent", 0.25f), Is.True);
             Assert.That(channel.TryWrite("rack", "gain", 0.75f), Is.True);
             producer.DrainParameters(channel);
-            Assert.That(triggers.TryGetParameter(key, out float level), Is.True);
-            Assert.That(level, Is.EqualTo(gain ? 0.75f : 0.25f));
+            Assert.That(first, Is.EqualTo(string.Equals(key, "gain", StringComparison.Ordinal) ? 0.75f : 0.25f));
             Assert.That(channel.PendingCount, Is.Zero);
         }
 
@@ -1974,6 +2036,11 @@ namespace WallstopStudios.DxAudio.Tests
                 {
                     RegisterWriteOnlyParameter(key, _ => repost());
                 }
+            }
+
+            public void RecordLevel(string key, Action<float> write)
+            {
+                RegisterParameter(key, () => _gain, write);
             }
 
             public void MakeAccentReadable()
