@@ -360,13 +360,15 @@ namespace WallstopStudios.DxAudio
                 return;
             }
 
-            if (Volatile.Read(ref _isPlaying) == 0 || !_sink.IsOpen)
+            // A stop or reopen after the playing check must leave the next note for its own callback.
+            int version = _sink.PlaybackVersion;
+            if (Volatile.Read(ref _isPlaying) == 0)
             {
                 Array.Clear(data, 0, length);
                 return;
             }
 
-            _ = _sink.ReadBlock(data, length / channels, channels);
+            _ = _sink.ReadBlock(data, length / channels, channels, version);
         }
 
         /// <summary>Unity audio-thread callback; delegates directly to <see cref="ProcessBuffer"/>.</summary>

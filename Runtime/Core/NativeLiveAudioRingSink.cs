@@ -72,11 +72,13 @@ namespace WallstopStudios.DxAudio
             }
         }
 
+        internal int PlaybackVersion => Volatile.Read(ref _playbackVersion);
+
         private RingSegment[] _segments = Array.Empty<RingSegment>();
         private RingSegment _producerSegment;
         private RingSegment _consumerSegment;
         private RingSegment _readingSegment;
-        private int _stopVersion;
+        private int _playbackVersion;
         private int _isOpen;
         private int _openGeneration;
         private int _consumerGeneration;
@@ -279,8 +281,7 @@ namespace WallstopStudios.DxAudio
             }
 
             // Detach the chain before checking the reader. Only its claimed segment can still be in use.
-            Interlocked.Exchange(ref _consumerSegment, null);
-            Volatile.Write(ref _stopVersion, unchecked(_stopVersion + 1));
+            DetachQueue();
             RingSegment reading = Volatile.Read(ref _readingSegment);
             foreach (RingSegment segment in _segments)
             {
@@ -298,9 +299,9 @@ namespace WallstopStudios.DxAudio
         public void Close()
         {
             Volatile.Write(ref _isOpen, 0);
+            DetachQueue();
             Volatile.Write(ref _segments, Array.Empty<RingSegment>());
             _producerSegment = null;
-            Volatile.Write(ref _consumerSegment, null);
             SampleRate = 0;
             Channels = 0;
             CapacityFrames = 0;
@@ -315,6 +316,11 @@ namespace WallstopStudios.DxAudio
         /// <returns>The number of frames supplied from queued audio (less than <paramref name="frameCount"/> on underrun).</returns>
         public int ReadBlock(float[] destination, int frameCount, int destinationChannels)
         {
+            return ReadBlock(destination, frameCount, destinationChannels, PlaybackVersion);
+        }
+
+        internal int ReadBlock(float[] destination, int frameCount, int destinationChannels, int version)
+        {
             if (destination == null || frameCount <= 0 || destinationChannels <= 0 || destination.Length / destinationChannels < frameCount)
             {
                 return 0;
@@ -326,7 +332,6 @@ namespace WallstopStudios.DxAudio
                 return 0;
             }
 
-            int version = Volatile.Read(ref _stopVersion);
             RingSegment segment = Volatile.Read(ref _consumerSegment);
             if (segment == null || !TryClaim(segment, version))
             {
@@ -403,7 +408,7 @@ namespace WallstopStudios.DxAudio
             if (writtenFrames < frameCount)
             {
                 Array.Clear(destination, writtenFrames * destinationChannels, (frameCount - writtenFrames) * destinationChannels);
-                if (ReferenceEquals(segment, Volatile.Read(ref _consumerSegment)) && version == Volatile.Read(ref _stopVersion))
+                if (ReferenceEquals(segment, Volatile.Read(ref _consumerSegment)) && version == Volatile.Read(ref _playbackVersion))
                 {
                     Interlocked.Increment(ref segment.Underruns);
                 }
@@ -574,11 +579,17 @@ namespace WallstopStudios.DxAudio
             _currentPan = pan;
         }
 
+        private void DetachQueue()
+        {
+            Interlocked.Exchange(ref _consumerSegment, null);
+            Volatile.Write(ref _playbackVersion, unchecked(_playbackVersion + 1));
+        }
+
         private bool TryClaim(RingSegment segment, int version)
         {
             // Announce the read before checking the cursor. The version catches Stop reusing the same segment.
             Interlocked.Exchange(ref _readingSegment, segment);
-            return ReferenceEquals(segment, Volatile.Read(ref _consumerSegment)) && version == Volatile.Read(ref _stopVersion);
+            return ReferenceEquals(segment, Volatile.Read(ref _consumerSegment)) && version == Volatile.Read(ref _playbackVersion);
         }
 
         private RingSegment FindRetiredSegment()

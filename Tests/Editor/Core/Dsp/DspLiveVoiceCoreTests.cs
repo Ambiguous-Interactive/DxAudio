@@ -1959,6 +1959,34 @@ namespace WallstopStudios.DxAudio.Tests
             Assert.That(exceptions, Is.EqualTo(0), caughtException != null ? caughtException.ToString() : string.Empty);
         }
 
+        [TestCase(false)]
+        [TestCase(true)]
+        public void AReadFromThePreviousPlaybackLeavesTheNextNoteQueued(bool reopen)
+        {
+            NativeLiveAudioRingSink sink = new();
+            Assert.That(sink.TryOpen(48_000, 1), Is.True);
+            int previous = sink.PlaybackVersion;
+            if (reopen)
+            {
+                Assert.That(sink.TryOpen(44_100, 1), Is.True);
+            }
+            else
+            {
+                sink.Stop();
+            }
+
+            float[] sample = { 0.75f };
+            Assert.That(sink.ReadBlock(sample, 1, 1, previous), Is.Zero);
+            Assert.That(sample[0], Is.Zero);
+            sample[0] = 0.75f;
+            Assert.That(sink.TryPush(sample, 1, out _), Is.True);
+            Assert.That(sink.ReadBlock(sample, 1, 1, previous), Is.Zero);
+            Assert.That(sample[0], Is.Zero);
+            Assert.That(sink.ReadBlock(sample, 1, 1), Is.EqualTo(1));
+            Assert.That(sample[0], Is.EqualTo(0.75f));
+            Assert.That(sink.UnderrunCount, Is.Zero);
+        }
+
         [Test]
         public void ShortReadsCountAcrossReusedSegmentsUntilTheDeviceReopens()
         {
