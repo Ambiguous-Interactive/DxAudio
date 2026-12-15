@@ -125,6 +125,7 @@ namespace WallstopStudios.DxAudio
         /// <summary>Applies pending levels before write-only triggers, regardless of binding order.</summary>
         /// <remarks>
         /// A setter can queue another update. After three passes, unfinished work stays pending for the next drain.
+        /// A refused level delays hits on that node. Other nodes can still play.
         /// Writes from another thread can replace a pending value or wait for the next drain.
         /// The producer refuses graph preparation and nested drains while it is applying this batch.
         /// Edit chains between batches. A setter that changes the stages throws <see cref="InvalidOperationException"/>.

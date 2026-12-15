@@ -156,9 +156,21 @@ namespace WallstopStudios.DxAudio
             {
                 // A live batch often checks controls in registration order before firing the next hit.
                 int slot = _next;
-                if ((_count <= slot || !string.Equals(_entries[slot].Key, key, StringComparison.Ordinal)) && (key == null || !_indices.TryGetValue(key, out slot)))
+                if (0 < slot && ReferenceEquals(_entries[slot - 1].Key, key))
                 {
-                    return -1;
+                    return slot - 1;
+                }
+
+                if (_count <= slot || !string.Equals(_entries[slot].Key, key, StringComparison.Ordinal))
+                {
+                    if (1 < slot && string.Equals(_entries[slot - 2].Key, key, StringComparison.Ordinal))
+                    {
+                        slot -= 2;
+                    }
+                    else if (key == null || !_indices.TryGetValue(key, out slot))
+                    {
+                        return -1;
+                    }
                 }
 
                 _next = slot + 1;

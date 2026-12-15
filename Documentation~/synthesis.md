@@ -145,19 +145,32 @@ it and hits on that node stay pending. Prepare the graph again and warm fewer co
 Register triggers as write-only when building a custom module. If a level's descriptor says
 you can read it but its getter returns false, the level stays pending until the getter works.
 A custom key without a descriptor counts as a trigger while its getter returns false.
+Once a level setter refuses a value, the pump waits for that level to become readable
+again, even without a descriptor.
 
-If a level setter throws, the level stays pending unless you replace it. A broadcast visits
-each matching stage in order, even if two stages use the same effect instance. When several
-stages declare the same level, the level and hits on that rack wait until all can read it.
+If a level setter returns false, the level and hits on that node stay pending. Other nodes
+can still play. If a level setter throws, the pump stops and leaves the level pending. A newer
+write replaces the value in either case. A replacement still waits for each control
+that refused an earlier value, even if another stage also refuses the replacement.
+
+A broadcast visits each matching stage in order, even if two stages use the same effect
+instance. When several stages declare the same level, the level and hits on that rack wait
+until all can read it.
 A stage still counts if it keeps its level descriptor while bypassed. If a later stage
-becomes hidden or throws during the broadcast, a retry resumes where it stopped. A new
+becomes hidden, refuses the value or throws, a retry resumes where it stopped. A new
 write (even of the same value), reset, change of producer or chain edit starts from the
 first stage again.
 
-A key shared with a write-only trigger counts as a hit. The pump skips levels still hidden
-when the broadcast reaches them. A trigger can enable a later stage. The pump saves that
-stage's first readable value before writing it. An exception before the first trigger setter
-leaves the hit pending. Once that setter starts, the pump never retries the hit.
+A key shared with a write-only trigger counts as a hit. If it sets a level before the first
+trigger, the pump sends it ahead of ordinary hits. When several shared keys arrive
+together, the pump applies their leading levels before firing the first trigger.
+The pump skips levels that are still hidden when it first reaches them. A trigger can
+enable a later stage. The pump saves its first readable value before writing it.
+
+A refused level or an exception before the first trigger setter keeps the hit pending.
+The pump retries that level before sending other hits on the rack, even if the getter
+stops working in the meantime. Once the first trigger setter starts, the pump never
+retries the hit.
 
 Direct and scheduled changes still call every setter for a shared key, even if a stage
 cannot report its level. Reset can only restore values the renderer could read.
@@ -172,8 +185,14 @@ batch throws `InvalidOperationException`. If you replace a stage before a retry,
 again. After an edit to the graph itself, prepare it again before draining pending hits.
 
 A setter can post another change. Pending changes from a setter hold back hits on that node.
-Hits on other nodes can still play. Each pass checks which controls you can read, even on a
-warmed effect. The pump takes up to three passes and leaves unfinished work for the next pump.
+Hits on other nodes can still play. When a hit posts its own key again, the next pass checks
+the key before sending other hits. A new level takes effect first. A repeat hit waits its turn
+behind the other hits in the batch, even across pump calls.
+
+Each pass checks which controls you can read, even on a warmed effect. The pump takes up to
+three passes and leaves unfinished work for the next pump. `DrainParameters` counts each
+update once per drain that applies any part of it. A level and its trigger can count in
+separate drains if a refusal delays the trigger.
 A hit can enable a bypassed stage. The pump checks the remaining keys before the next hit.
 A worker can replace a pending level during a pass. Once a pass takes a hit, a new hit on that
 slot waits for a later pass. For precise timing or multiple strikes on the same key, use
@@ -181,7 +200,7 @@ slot waits for a later pass. For precise timing or multiple strikes on the same 
 
 `ClearPending` also cancels unsent changes that the pump has taken from the channel. A change
 already committed to a setter can finish. To replace the batch, write the new values after
-`ClearPending` returns. During a drain, `TryReadNext` returns false.
+`ClearPending` returns. During a drain or a clear, `TryReadNext` returns false.
 
 ## Size the live audio buffer
 

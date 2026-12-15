@@ -31,6 +31,8 @@ namespace WallstopStudios.DxAudio
         private const int Empty = 0x7FC00000;
         private const int Cleared = Empty | 1;
         private const int Partial = Empty | 2;
+        private const int Repeated = Empty | 3;
+        private const int WordsPerSlot = (DspRenderer.MaximumParameterBaselines + 31) / 32;
 
         /// <summary>Fixed upper bound on distinct parameters tracked simultaneously.</summary>
         public int Capacity { get; }
@@ -70,6 +72,7 @@ namespace WallstopStudios.DxAudio
         private readonly int[] _pending;
         private readonly DspRenderer.Broadcast[] _partials;
         private readonly bool[] _feedback;
+        private readonly uint[] _refused;
         private int _boundCount;
         private int _readCursor;
         private int _drainThread;
@@ -98,6 +101,7 @@ namespace WallstopStudios.DxAudio
             _pending = new int[clamped];
             _partials = new DspRenderer.Broadcast[clamped];
             _feedback = new bool[clamped];
+            _refused = new uint[clamped * WordsPerSlot];
         }
 
         private static bool HasValue(int bits)
@@ -189,11 +193,11 @@ namespace WallstopStudios.DxAudio
             return false;
         }
 
-        /// <summary>Consumes the next pending target. Returns false during a drain or when the channel is empty.</summary>
+        /// <summary>Consumes the next pending target. Returns false while draining or clearing, or when empty.</summary>
         public bool TryReadNext(out string nodePath, out string parameterKey, out float value)
         {
             int bound = Volatile.Read(ref _boundCount);
-            if (_drainThread != 0 || bound <= 0)
+            if (_drainThread != 0 || bound <= 0 || Volatile.Read(ref _clearing) != 0)
             {
                 nodePath = string.Empty;
                 parameterKey = string.Empty;
@@ -221,7 +225,7 @@ namespace WallstopStudios.DxAudio
                     Volatile.Write(ref _readCursor, index + 1 < bound ? index + 1 : 0);
                     nodePath = _nodePaths[index];
                     parameterKey = _parameterKeys[index];
-                    value = BitConverter.Int32BitsToSingle(bits == Partial ? _partials[index].Bits : bits);
+                    value = BitConverter.Int32BitsToSingle(ReadUpdate(index, bits).Bits);
                     return true;
                 }
             }
@@ -268,6 +272,11 @@ namespace WallstopStudios.DxAudio
             Interlocked.Decrement(ref _clearing);
         }
 
+        internal Span<uint> RefusedLevels(int slot)
+        {
+            return new Span<uint>(_refused, slot * WordsPerSlot, WordsPerSlot);
+        }
+
         internal int Drain(DspRenderer renderer)
         {
             if (_drainThread != 0 || BoundCount == 0)
@@ -276,7 +285,11 @@ namespace WallstopStudios.DxAudio
             }
 
             // Arm once per drain. A follow-up pass must not undo a worker's cancellation.
-            Interlocked.Exchange(ref _cancelled, 0);
+            if (Interlocked.Exchange(ref _cancelled, 0) != 0)
+            {
+                Array.Clear(_partials, 0, _partials.Length);
+            }
+
             if (Volatile.Read(ref _clearing) != 0)
             {
                 return 0;
@@ -313,6 +326,8 @@ namespace WallstopStudios.DxAudio
             kind.Clear();
             int nextHit = 0;
             int hitCount = 0;
+            int mixedCount = 0;
+            int freshCount = 0;
             int limit = BoundCount;
             int start = Volatile.Read(ref _readCursor);
             try
@@ -332,9 +347,14 @@ namespace WallstopStudios.DxAudio
                         continue;
                     }
 
+                    if (!retry && pending == Partial)
+                    {
+                        _partials[slot].Counted = false;
+                    }
+
                     // Use the warmed key as a hint and check access after preceding setters.
                     (_, _, _, LiveParameterKind access, int target) = Resolve(renderer, slot, ref pending, retry);
-                    if (access != LiveParameterKind.Hit)
+                    if (access is not (LiveParameterKind.Hit or LiveParameterKind.Mixed))
                     {
                         kind[slot] = access;
                     }
@@ -349,8 +369,24 @@ namespace WallstopStudios.DxAudio
                         int bits = Consume(slot, pending);
                         if (bits != Empty)
                         {
-                            kind[slot] = LiveParameterKind.Hit;
-                            hits[hitCount++] = (slot, bits, target);
+                            kind[slot] = access;
+                            int position = hitCount;
+                            if (bits != Repeated)
+                            {
+                                position = freshCount++;
+                                if (access == LiveParameterKind.Mixed)
+                                {
+                                    position = mixedCount++;
+                                }
+
+                                for (int later = hitCount; position < later; --later)
+                                {
+                                    hits[later] = hits[later - 1];
+                                }
+                            }
+
+                            hits[position] = (slot, bits, target);
+                            ++hitCount;
                         }
                     }
                 }
@@ -361,7 +397,7 @@ namespace WallstopStudios.DxAudio
                 for (int slot = 0; slot < levelLimit; ++slot)
                 {
                     // A newer write to a captured slot must outlive any retry of the old value.
-                    if (kind[slot] != LiveParameterKind.Hit && HasValue(Volatile.Read(ref _pending[slot])))
+                    if (kind[slot] is not (LiveParameterKind.Hit or LiveParameterKind.Mixed) && HasValue(Volatile.Read(ref _pending[slot])))
                     {
                         levels[count++] = slot;
                     }
@@ -382,7 +418,7 @@ namespace WallstopStudios.DxAudio
                     {
                         // A later setter may enable this control. Watch it without taking the worker's value.
                         hits[candidates++] = (slot, Empty, target);
-                        if (access == LiveParameterKind.Waiting || (access == LiveParameterKind.Hit && kind[slot] != default && key != null))
+                        if (access == LiveParameterKind.Waiting || (access is LiveParameterKind.Hit or LiveParameterKind.Mixed && kind[slot] != default && key != null))
                         {
                             // Keep hits on this rack pending until every matching stage can take the level.
                             kind[slot] = access;
@@ -410,23 +446,55 @@ namespace WallstopStudios.DxAudio
                         }
 
                         bool retryLevel = true;
-                        if (renderer.TryApplyLive(node, effect, key, ref update, this, false, ref retryLevel))
+                        if (renderer.TryApplyLive(node, effect, key, ref update, this, LiveParameterKind.Level, ref retryLevel))
                         {
                             ++applied;
                         }
 
-                        // An earlier stage can accept the level before a later one becomes hidden.
+                        // A refused level delays hits on this node. Other nodes can still play.
                         if (retryLevel)
                         {
                             RestoreUpdate(slot, update);
                             NoteWrite(slot);
-                            return applied;
                         }
                     }
                     catch
                     {
                         RestoreUpdate(slot, update);
                         throw;
+                    }
+                }
+
+                // Multiple shared hits must settle their leading levels before any trigger fires.
+                if (1 < mixedCount)
+                {
+                    for (int index = 0; index < mixedCount; ++index)
+                    {
+                        int slot = hits[index].slot;
+                        (int node, int effect, string key, LiveParameterKind access, _) = Resolve(renderer, slot, ref hits[index].bits);
+                        if (!renderer.IsPrepared || Cancelled)
+                        {
+                            return applied;
+                        }
+
+                        if (access != LiveParameterKind.Mixed || (_followUp && WaitingForChanges(_nodePaths[slot])))
+                        {
+                            continue;
+                        }
+
+                        ref DspRenderer.Broadcast update = ref _partials[slot];
+                        update = ReadUpdate(slot, hits[index].bits);
+                        hits[index].bits = Partial;
+                        bool retryLevel = true;
+                        if (renderer.TryApplyLive(node, effect, key, ref update, this, LiveParameterKind.Mixed, ref retryLevel))
+                        {
+                            ++applied;
+                        }
+
+                        if (update.RequiredStage != 0)
+                        {
+                            NoteWrite(slot);
+                        }
                     }
                 }
 
@@ -437,11 +505,11 @@ namespace WallstopStudios.DxAudio
                     for (int later = nextHit < hitCount ? nextHit + 1 : hitCount; later < candidates; ++later)
                     {
                         int other = hits[later].slot;
-                        if (renderer.CouldBeLevel(hits[later].index))
+                        if (renderer.CouldBeLevel(hits[later].index, kind[other] == LiveParameterKind.Mixed))
                         {
                             int pending = later < hitCount ? hits[later].bits : Volatile.Read(ref _pending[other]);
                             LiveParameterKind current = Resolve(renderer, other, ref pending).kind;
-                            if (current == LiveParameterKind.Level || (current == LiveParameterKind.Waiting && kind[other] != current))
+                            if (current == LiveParameterKind.Level || (current is LiveParameterKind.Waiting or LiveParameterKind.Mixed && kind[other] != current))
                             {
                                 NoteWrite(other);
                                 return applied;
@@ -461,7 +529,7 @@ namespace WallstopStudios.DxAudio
 
                     (int slot, int bits, _) = hits[nextHit];
                     (int node, int effect, string key, LiveParameterKind access, _) = Resolve(renderer, slot, ref bits);
-                    if (access != LiveParameterKind.Hit)
+                    if (access is not (LiveParameterKind.Hit or LiveParameterKind.Mixed))
                     {
                         NoteWrite(slot);
                         return applied;
@@ -472,7 +540,7 @@ namespace WallstopStudios.DxAudio
                         return applied;
                     }
 
-                    if (_followUp && WaitingForChanges(_nodePaths[slot]))
+                    if (_followUp && WaitingForChanges(_nodePaths[slot], bits == Partial ? slot : -1))
                     {
                         ++nextHit;
                         Restore(slot, bits);
@@ -490,7 +558,7 @@ namespace WallstopStudios.DxAudio
                     ++nextHit;
                     try
                     {
-                        if (renderer.TryApplyLive(node, effect, key, ref update, this, true, ref retryHit))
+                        if (renderer.TryApplyLive(node, effect, key, ref update, this, LiveParameterKind.Hit, ref retryHit))
                         {
                             ++applied;
                         }
@@ -506,7 +574,21 @@ namespace WallstopStudios.DxAudio
 
                     if (retryHit)
                     {
-                        return applied;
+                        NoteWrite(slot);
+                    }
+                    else if (_feedback[slot])
+                    {
+                        // A repost waits behind fresh hits, even when it crosses into the next pump.
+                        int posted = Volatile.Read(ref _pending[slot]);
+                        if (HasValue(posted))
+                        {
+                            _partials[slot] = new DspRenderer.Broadcast { Bits = posted };
+                            if (Interlocked.CompareExchange(ref _pending[slot], Repeated, posted) == posted && Cancelled)
+                            {
+                                // A worker can clear and post the same bits again. Its value must outlive our saved progress.
+                                Interlocked.CompareExchange(ref _pending[slot], posted, Repeated);
+                            }
+                        }
                     }
                 }
             }
@@ -522,17 +604,35 @@ namespace WallstopStudios.DxAudio
         private (int node, int effect, string key, LiveParameterKind kind, int index) Resolve(DspRenderer renderer, int slot, ref int pending, bool checkAccess = true)
         {
             string key = _parameterKeys[slot];
-            if (pending == Partial)
+            ref DspRenderer.Broadcast update = ref _partials[slot];
+            if (pending == Partial || update.RequiredStage != 0)
             {
-                ref DspRenderer.Broadcast update = ref _partials[slot];
-                if (renderer.RemainingStages(update, key) is LiveParameterKind kind)
+                if (renderer.CanResume(update))
                 {
+                    if (update.RequiredStage < 0)
+                    {
+                        (int node, int effect, string key, LiveParameterKind kind, int index) target = renderer.ResolveLiveTarget(slot, _nodePaths[slot], key, checkAccess);
+                        if (target.kind != LiveParameterKind.Level)
+                        {
+                            target.kind = LiveParameterKind.Waiting;
+                        }
+
+                        return target;
+                    }
+
+                    // A replacement starts at the first stage and still needs the refused level.
+                    LiveParameterKind kind = renderer.RemainingStages(update, key, pending != Partial);
                     return (update.Node, -1, key, kind, -1);
                 }
 
                 // A new graph, reset or chain edit invalidates all the old stage numbers.
-                pending = update.Bits;
-                Interlocked.CompareExchange(ref _pending[slot], pending, Partial);
+                if (pending == Partial)
+                {
+                    pending = update.Bits;
+                    Interlocked.CompareExchange(ref _pending[slot], pending, Partial);
+                }
+
+                update = new();
             }
 
             return renderer.ResolveLiveTarget(slot, _nodePaths[slot], key, checkAccess);
@@ -540,20 +640,21 @@ namespace WallstopStudios.DxAudio
 
         private DspRenderer.Broadcast ReadUpdate(int slot, int bits)
         {
-            return bits == Partial ? _partials[slot] : new DspRenderer.Broadcast { Bits = bits };
+            ref DspRenderer.Broadcast previous = ref _partials[slot];
+            DspRenderer.Broadcast update = bits is Partial or Repeated ? previous : new DspRenderer.Broadcast { Bits = bits, RequiredStage = previous.RequiredStage };
+            if (bits != Empty)
+            {
+                previous = new();
+            }
+
+            update.Slot = slot;
+            return update;
         }
 
         private void RestoreUpdate(int slot, in DspRenderer.Broadcast update)
         {
-            if (0 < update.Next)
-            {
-                _partials[slot] = update;
-                Restore(slot, Partial);
-            }
-            else
-            {
-                Restore(slot, update.Bits);
-            }
+            _partials[slot] = update;
+            Restore(slot, Partial);
         }
 
         private void Restore(int slot, int bits)
@@ -565,12 +666,17 @@ namespace WallstopStudios.DxAudio
             }
         }
 
-        private bool WaitingForChanges(string path)
+        private bool WaitingForChanges(string path, int? continuing = null)
         {
+            // A repost can delay other hits. Only a refused level should delay other levels.
             int bound = BoundCount;
             for (int index = 0; index < bound; ++index)
             {
-                if (_feedback[index] && HasValue(Volatile.Read(ref _pending[index])) && string.Equals(path, _nodePaths[index], StringComparison.Ordinal))
+                if (
+                    _feedback[index]
+                    && (_partials[index].RequiredStage != 0 || (continuing.HasValue && index != continuing.Value && HasValue(Volatile.Read(ref _pending[index]))))
+                    && string.Equals(path, _nodePaths[index], StringComparison.Ordinal)
+                )
                 {
                     return true;
                 }
@@ -605,11 +711,11 @@ namespace WallstopStudios.DxAudio
 
         private int Consume(int slot, int pending = Empty)
         {
-            if (pending == Partial)
+            if (pending is Partial or Repeated)
             {
-                if (Interlocked.CompareExchange(ref _pending[slot], Empty, Partial) == Partial)
+                if (Interlocked.CompareExchange(ref _pending[slot], Empty, pending) == pending)
                 {
-                    return Partial;
+                    return pending;
                 }
 
                 // The newer value must go to every stage, even if only the final stage was a trigger.
