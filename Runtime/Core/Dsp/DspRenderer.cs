@@ -791,7 +791,7 @@ namespace WallstopStudios.DxAudio
                 baseline.RestorePending = true;
                 bool readable = baseline.TryRead(out float current);
                 LiveParameterKind kind = DeclaredKind(baseline.Source, baseline.Effect, key);
-                _baselines[index].Declared |= kind == LiveParameterKind.Level;
+                _baselines[index].Declared = _baselines[index].Declared || kind == LiveParameterKind.Level;
                 if (!readable || kind == LiveParameterKind.Hit)
                 {
                     _baselines[index].RestorePending = kind != LiveParameterKind.Hit && (retry || _baselines[index].Declared);
