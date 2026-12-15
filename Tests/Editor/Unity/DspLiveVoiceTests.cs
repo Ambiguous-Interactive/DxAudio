@@ -411,14 +411,20 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             CallbackSource source = new();
             DspGraph graph = new();
             DspGraph next = new();
+            AudioLayout device = new();
+            device.Refresh();
+            int originalRate = device.SampleRate == 48_000 ? 44_100 : 48_000;
             Assert.That(graph.TryAddSource(source, "osc", out _), Is.True);
             Assert.That(next.TryAddSource(new DspPolyBlepOscillator(), "next", out _), Is.True);
-            Assert.That(voice.TryPrepare(graph, 48_000, 2, 7UL, long.MaxValue, out string error), Is.True, error);
+            Assert.That(voice.TryPrepare(graph, originalRate, 2, 7UL, long.MaxValue, out string error), Is.True, error);
             Assert.That(voice.TryBindParameter("osc", "gain", out _), Is.True);
             int attempts = 0;
             source.DuringGain = () =>
             {
                 ++attempts;
+                voice.OnAudioConfigurationChanged(true);
+                Assert.That(voice.SampleRate, Is.EqualTo(originalRate));
+                Assert.That(voice.Channels, Is.EqualTo(2));
                 Assert.That(voice.TryPrepare(next, 44_100, 1, 1UL, long.MaxValue, out string refusal), Is.False);
                 Assert.That(refusal, Does.Contain("parameter"));
                 throw new InvalidOperationException("Gain update failed.");
@@ -436,8 +442,9 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             source.DuringGain = null;
             Assert.That(attempts, Is.EqualTo(1));
             Assert.That(voice.IsPrepared, Is.True);
-            Assert.That(voice.SampleRate, Is.EqualTo(48_000));
-            Assert.That(voice.Channels, Is.EqualTo(2));
+            Assert.That(voice.StartLive(), Is.True);
+            Assert.That(voice.SampleRate, Is.EqualTo(device.SampleRate));
+            voice.StopLive();
             Assert.That(voice.TryPrepare(next, 44_100, 1, 1UL, long.MaxValue, out error), Is.True, error);
             Assert.That(voice.SampleRate, Is.EqualTo(44_100));
             Assert.That(voice.Channels, Is.EqualTo(1));

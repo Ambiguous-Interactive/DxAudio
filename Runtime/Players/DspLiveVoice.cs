@@ -379,10 +379,9 @@ namespace WallstopStudios.DxAudio
         /// <summary>Re-prepares the voice when the host audio device rate or speaker mode changes.</summary>
         internal void OnAudioConfigurationChanged(bool deviceChanged)
         {
-            bool wasPlaying = IsPlaying;
             _layout.Invalidate();
-            _reloadPending = _reloadPending || _rewindPending || _producer.Renderer.NeedsReset;
-            if (!IsBusy && TryFinishRewind() && TryPrepareDevice() && wasPlaying)
+            _reloadPending = true;
+            if (TryResume() && IsPlaying)
             {
                 _ = StartLive();
             }
@@ -421,9 +420,10 @@ namespace WallstopStudios.DxAudio
 
         private bool TryPrepareDevice()
         {
+            bool wasPlaying = IsPlaying;
             _layout.Refresh();
             int channels = _layout.Channels < 2 ? 1 : 2;
-            _retryThread = _reloadPending ? Environment.CurrentManagedThreadId : 0;
+            _retryThread = Environment.CurrentManagedThreadId;
             try
             {
                 bool prepared =
@@ -431,8 +431,13 @@ namespace WallstopStudios.DxAudio
                         ? TryPrepare(_graph, _seed, _preparedTotalFrames, out _)
                         : _preparedGraph != null && TryPrepare(_preparedGraph, _layout.SampleRate, channels, _seed, _preparedTotalFrames, out _);
                 _layout.Refresh();
-                _reloadPending = _retryThread != 0 && (!prepared || SampleRate != _layout.SampleRate || Channels != Math.Min(2, _layout.Channels));
-                return prepared && !_rewindPending && !_reloadPending;
+                _reloadPending = !prepared || SampleRate != _layout.SampleRate || Channels != Math.Min(2, _layout.Channels);
+                if (wasPlaying && !_rewindPending && !_reloadPending)
+                {
+                    Volatile.Write(ref _isPlaying, 1);
+                }
+
+                return !_rewindPending && !_reloadPending;
             }
             finally
             {
@@ -607,6 +612,7 @@ namespace WallstopStudios.DxAudio
                 frameBudget = LiveAudioPump.DefaultFrameBudgetMilliseconds;
             }
 
+            _reloadPending = _retryThread != 0;
             if (!_producer.TryPrepare(graph, inputNode, outputNode, sampleRate, chunkFrames, channels, seed, totalFrames, out error))
             {
                 _sink.Close();
@@ -657,7 +663,6 @@ namespace WallstopStudios.DxAudio
                 }
             }
 
-            _reloadPending = false;
             _preparedGraph = graph;
             _preparedTotalFrames = totalFrames;
             error = string.Empty;
