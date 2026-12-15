@@ -176,6 +176,9 @@ namespace WallstopStudios.DxAudio
         /// </remarks>
         protected abstract void PrepareCore(int sampleRate, int maxBlockSize, int channels);
 
-        internal bool OwnsControl(object identity) => ReferenceEquals(_controlIdentity, identity);
+        internal bool OwnsControl(object identity)
+        {
+            return ReferenceEquals(_controlIdentity, identity);
+        }
     }
 }
