@@ -1361,7 +1361,7 @@ namespace WallstopStudios.DxAudio
                 }
 
                 bool declared = sample.HasValue && DeclaredKind(source, effect, parameterKey) == LiveParameterKind.Level;
-                _baselines[index].Declared |= declared;
+                _baselines[index].Declared = _baselines[index].Declared || declared;
                 _baselines[index].InitialValue ??= _graph.UnmodulatedValue(existing.Node, effect, parameterKey, sample);
             }
 
