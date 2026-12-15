@@ -129,6 +129,15 @@ step to leave the first 0.125 seconds silent. A kick with its default trigger st
 - **During play.** For continuous parameter changes, use `DspLiveVoice` on native players. On Web, use the
   `WebLiveAudioSink` bridge to Web Audio. The native audio filter callback is unavailable there.
 
+## Size the live audio buffer
+
+On native players, `DspLiveVoice` renders ahead in whole chunks. The default 100 ms lead and
+512-frame chunks fit at 192 kHz. Each ring segment holds up to 65,536 frames. The last chunk
+must fit even if playback is just one frame short of the target lead.
+
+Check the error from `TryPrepare` if the voice cannot start. Reduce the lead or chunk size
+and try again. The minimum lead is 10 ms.
+
 ## Compare a take across platforms
 
 Use the same sample rate, graph, settings, seed and trigger times. Compare the samples before the device

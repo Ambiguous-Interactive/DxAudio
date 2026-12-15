@@ -21,6 +21,7 @@ All notable changes to this package are documented here. The format follows [Kee
 
 ### Fixed
 
+- Fit live playback at 176.4 and 192 kHz in the existing buffer and honor a 10 ms lead ([#412](https://github.com/Ambiguous-Interactive/DxAudio/issues/412)).
 - Keep the frequency scale Mix Monitor used when it computed each spectrum ([#121](https://github.com/Ambiguous-Interactive/DxAudio/issues/121)).
 - Keep a newer music override when an older lease is released ([#397](https://github.com/Ambiguous-Interactive/DxAudio/issues/397)).
 - Keep control of tracks started from `Stopped` and preserve paused playheads when a voice is free ([#399](https://github.com/Ambiguous-Interactive/DxAudio/issues/399)).

@@ -423,7 +423,8 @@ namespace WallstopStudios.DxAudio
                 chunkFrames = LiveAudioPump.DefaultChunkFrames;
             }
 
-            double targetLead = _targetLeadSeconds;
+            // The nearest float to 10 ms is just below the double minimum.
+            double targetLead = _targetLeadSeconds == (float)LiveAudioPump.MinimumLeadSeconds ? LiveAudioPump.MinimumLeadSeconds : _targetLeadSeconds;
             if (!AudioMath.IsFinite(targetLead) || targetLead < LiveAudioPump.MinimumLeadSeconds || LiveAudioPump.MaximumPreparedLeadSeconds < targetLead)
             {
                 targetLead = LiveAudioPump.DefaultTargetLeadSeconds;
@@ -464,10 +465,9 @@ namespace WallstopStudios.DxAudio
                 return false;
             }
 
-            double ringSeconds = Math.Max(NativeLiveAudioRingSink.DefaultCapacitySeconds, targetLead * 3d);
-            if (!_sink.TryOpen(sampleRate, channels, ringSeconds))
+            if (!_sink.TryOpenVoice(sampleRate, channels, targetLead, chunkFrames))
             {
-                error = "Failed to open native live audio ring sink.";
+                error = "The lead time and render chunk exceed the live audio buffer. Choose a shorter lead or smaller chunk.";
                 return false;
             }
 

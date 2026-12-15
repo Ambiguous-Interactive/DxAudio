@@ -111,42 +111,7 @@ namespace WallstopStudios.DxAudio
         /// <summary>Opens the ring sink for <paramref name="sampleRate"/> and <paramref name="channels"/>, pre-allocating its segment pool.</summary>
         public bool TryOpen(int sampleRate, int channels, double capacitySeconds = DefaultCapacitySeconds)
         {
-            Close();
-            if (sampleRate <= 0 || channels < 1 || 2 < channels || !AudioMath.IsFinite(capacitySeconds) || capacitySeconds <= 0d)
-            {
-                return false;
-            }
-
-            double requestedFrames = Math.Ceiling(sampleRate * capacitySeconds);
-            if (!AudioMath.IsFinite(requestedFrames) || requestedFrames < 1d || MaximumCapacityFrames < requestedFrames)
-            {
-                return false;
-            }
-
-            int capacityFrames = NextPowerOfTwo((int)requestedFrames);
-            double smoothingAlpha = AudioMath.OnePoleCoefficientDouble(OutputSmoothingSeconds, sampleRate);
-            int generation = unchecked(_openGeneration + 1);
-            _openGeneration = generation;
-
-            RingSegment[] segments = new RingSegment[SegmentPoolSize];
-            for (int index = 0; index < SegmentPoolSize; ++index)
-            {
-                segments[index] = new RingSegment(capacityFrames, channels, smoothingAlpha, generation);
-                segments[index].Retired = index == 0 ? 0 : 1;
-            }
-
-            _segments = segments;
-            _producerSegment = segments[0];
-            Volatile.Write(ref _consumerSegment, segments[0]);
-            SampleRate = sampleRate;
-            Channels = channels;
-            CapacityFrames = capacityFrames;
-            Volatile.Write(ref _targetVolume, 1f);
-            Volatile.Write(ref _targetPan, 0f);
-            _totalPushedFrames = 0L;
-            Volatile.Write(ref _underrunCount, 0);
-            Volatile.Write(ref _isOpen, 1);
-            return true;
+            return Open(sampleRate, channels, Math.Ceiling(sampleRate * capacitySeconds));
         }
 
         /// <summary>Pushes one interleaved PCM block of <paramref name="frameCount"/> frames into the active ring segment.</summary>
@@ -528,6 +493,47 @@ namespace WallstopStudios.DxAudio
             }
 
             return writtenFrames;
+        }
+
+        internal bool TryOpenVoice(int sampleRate, int channels, double targetLead, int chunkFrames)
+        {
+            // The pump can push a whole chunk as soon as the lead falls short by even one frame.
+            double frames = Math.Ceiling(targetLead * sampleRate) - 1d + chunkFrames;
+            return Open(sampleRate, channels, frames);
+        }
+
+        private bool Open(int sampleRate, int channels, double requestedFrames)
+        {
+            Close();
+            if (sampleRate <= 0 || channels < 1 || 2 < channels || !AudioMath.IsFinite(requestedFrames) || requestedFrames < 1d || MaximumCapacityFrames < requestedFrames)
+            {
+                return false;
+            }
+
+            int capacityFrames = NextPowerOfTwo((int)requestedFrames);
+            double smoothingAlpha = AudioMath.OnePoleCoefficientDouble(OutputSmoothingSeconds, sampleRate);
+            int generation = unchecked(_openGeneration + 1);
+            _openGeneration = generation;
+
+            RingSegment[] segments = new RingSegment[SegmentPoolSize];
+            for (int index = 0; index < SegmentPoolSize; ++index)
+            {
+                segments[index] = new RingSegment(capacityFrames, channels, smoothingAlpha, generation);
+                segments[index].Retired = index == 0 ? 0 : 1;
+            }
+
+            _segments = segments;
+            _producerSegment = segments[0];
+            Volatile.Write(ref _consumerSegment, segments[0]);
+            SampleRate = sampleRate;
+            Channels = channels;
+            CapacityFrames = capacityFrames;
+            Volatile.Write(ref _targetVolume, 1f);
+            Volatile.Write(ref _targetPan, 0f);
+            _totalPushedFrames = 0L;
+            Volatile.Write(ref _underrunCount, 0);
+            Volatile.Write(ref _isOpen, 1);
+            return true;
         }
 
         private void CopyShapedStereoFrames(RingSegment segment, int readCursor, float[] destination, int destFrameOffset, int frameCount, float targetVolume, float targetPan)
