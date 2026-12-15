@@ -761,6 +761,14 @@ namespace WallstopStudios.DxAudio
                 && (!_graph.TryGetChain(update.Node, out DspChain chain) || chain.StructureVersion == update.Version);
         }
 
+        internal bool TryRebind(ref Broadcast update, string path, string key)
+        {
+            return TryResolveAndCaptureTarget(path, key, requireCacheEntry: false, out update.Node, out _, out _, out _)
+                && _graph.TryGetChain(update.Node, out DspChain chain)
+                && update.RequiredStage <= chain.Count
+                && chain.StructureVersion == update.Version;
+        }
+
         internal LiveParameterKind RemainingStages(in Broadcast update, string key, bool restart)
         {
             LiveParameterKind kind = Classify(update.Node, -1, key, restart ? 0 : update.Next, requiredStage: update.RequiredStage).kind;
@@ -1219,7 +1227,7 @@ namespace WallstopStudios.DxAudio
         private void RefuseLevel(DspChain chain, string key, DspLiveParameterChannel channel, ref Broadcast update)
         {
             Span<uint> refused = channel.RefusedLevels(update.Slot);
-            if (update.RequiredStage == 0)
+            if (update.RequiredStage <= 0)
             {
                 refused.Clear();
             }

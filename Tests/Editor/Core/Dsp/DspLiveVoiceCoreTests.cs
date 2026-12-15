@@ -1429,6 +1429,11 @@ namespace WallstopStudios.DxAudio.Tests
             Assert.That(producer.DrainParameters(channel), Is.Zero);
             Assert.That(channel.PendingCount, Is.EqualTo(2));
             level.RejectGain = false;
+            level.AddSharedKey("gain", () => ++hits);
+            producer.Reset();
+            Assert.That(producer.DrainParameters(channel), Is.Zero);
+            Assert.That(hits, Is.Zero);
+            level.AddSharedKey("gain");
             Assert.That(producer.DrainParameters(channel), Is.EqualTo(2));
             Assert.That(hits, Is.EqualTo(1));
             Assert.That(level.Hits, Is.EqualTo(1));

@@ -233,7 +233,9 @@ returns false and the voice stays silent. A new worker post waits for recovery.
 A reset callback cannot schedule another hit. A retry also ignores `TrySetParameter` from that callback.
 Until reset succeeds, both `DspRenderer.Render` overloads return zero frames. The live
 producer leaves triggers in the channel. Preparing any graph retries the old reset first.
-If the device changes during this wait, the next start retries the new layout.
+If the device changes during a callback or this wait, the next start or pump uses
+the latest layout. A refused level still has to succeed before its hit can play.
+If a changed rack no longer has that level, stop the voice before posting new hits.
 A successful explicit prepare starts a fresh queue. Post new commands after it returns.
 
 Each pass checks which controls you can read, even on a warmed effect. The pump takes up to
