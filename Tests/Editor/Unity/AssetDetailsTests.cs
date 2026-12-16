@@ -228,7 +228,7 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             Assert.Throws<System.ArgumentOutOfRangeException>(() => panel.Monitor = float.NaN);
             Assert.That(EditorJsonUtility.ToJson(graph), Is.EqualTo(before));
             DspGraphEdits externalEdits = new(graph);
-            Assert.That(externalEdits.TryAddNode("extra", null, Vector2.zero, out string addError), Is.True, addError);
+            Assert.That(externalEdits.TryAdd("extra", null, Vector2.zero, out string addError), Is.True, addError);
             Assert.That(window.TrySelectNode(3), Is.True);
             Assert.That(window.IsNodeSelected(3), Is.True);
             Assert.DoesNotThrow(window.Arrange);
