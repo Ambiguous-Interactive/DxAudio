@@ -1139,6 +1139,24 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             spectrum.CaptureOutput(fresh, 2);
             Assert.That(spectrum.TryRead(readInput, readOutput), Is.True);
             Assert.That(readOutput, Is.All.EqualTo(0.75f));
+
+            // A ready window must also be rejected if the mapping changes before TryRead consumes it.
+            Assert.That(spectrum.BeginBlock(rebuilt, 4), Is.EqualTo((3, 3)));
+            float[] fullOld = new float[8] { 0.5f, 0.5f, 0.5f, 0.5f, 0.5f, 0.5f, 0.5f, 0.5f };
+            spectrum.CaptureInput(fullOld, 2);
+            spectrum.CaptureOutput(fullOld, 2);
+
+            DspGraphMeterTap third = new(SampleRate);
+            third.MapNode(0, 4);
+            Assert.That(spectrum.BeginBlock(third, 4), Is.EqualTo((-1, -1)));
+            Assert.That(spectrum.TryRead(readInput, readOutput), Is.False, "Ready capture from old mapping must be rejected.");
+
+            Assert.That(spectrum.BeginBlock(third, 4), Is.EqualTo((4, 4)));
+            float[] fullNew = new float[8] { 0.9f, 0.9f, 0.9f, 0.9f, 0.9f, 0.9f, 0.9f, 0.9f };
+            spectrum.CaptureInput(fullNew, 2);
+            spectrum.CaptureOutput(fullNew, 2);
+            Assert.That(spectrum.TryRead(readInput, readOutput), Is.True);
+            Assert.That(readOutput, Is.All.EqualTo(0.9f));
         }
 
         private sealed class CallbackSource : DspSource

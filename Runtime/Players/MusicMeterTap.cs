@@ -77,8 +77,8 @@ namespace WallstopStudios.DxAudio
             private readonly float[] _left;
             private readonly float[] _right;
 
-            // Only the audio writer touches this flag. A contended block leaves a gap in the samples.
-            private bool _missedBlock;
+            // Published with Volatile so readers reject pre-gap windows before the next block resets _count.
+            private int _missedBlock;
             private int _busy;
             private int _capturedRevision;
             private int _channels;
@@ -99,16 +99,22 @@ namespace WallstopStudios.DxAudio
                 // Skip a contended window. The audio callback must never wait for the editor.
                 if (Interlocked.CompareExchange(ref _busy, 1, 0) != 0)
                 {
-                    _missedBlock = true;
+                    Volatile.Write(ref _missedBlock, 1);
                     return;
                 }
 
                 try
                 {
                     int size = _left.Length;
-                    if (_missedBlock || _capturedRevision != revision || _channels != channels || now < _observedAt || SignalTimeoutSeconds < now - _observedAt)
+                    if (
+                        Volatile.Read(ref _missedBlock) != 0
+                        || _capturedRevision != revision
+                        || _channels != channels
+                        || now < _observedAt
+                        || SignalTimeoutSeconds < now - _observedAt
+                    )
                     {
-                        _missedBlock = false;
+                        Volatile.Write(ref _missedBlock, 0);
                         _capturedRevision = revision;
                         _channels = channels;
                         _count = 0;
@@ -155,7 +161,7 @@ namespace WallstopStudios.DxAudio
                 try
                 {
                     int size = _left.Length;
-                    if (_capturedRevision != revision || _count < size || SignalTimeoutSeconds < now - _observedAt)
+                    if (Volatile.Read(ref _missedBlock) != 0 || _capturedRevision != revision || _count < size || SignalTimeoutSeconds < now - _observedAt)
                     {
                         return false;
                     }
