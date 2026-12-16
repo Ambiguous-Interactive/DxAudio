@@ -13,7 +13,7 @@ namespace WallstopStudios.DxAudio.Editor
 
         internal static event Action Changed;
 
-        private static readonly string[] SeverityLabels = { "Error", "Warn", "Info", "Off" };
+        private static readonly Dictionary<Rule, string> PersonalKeys = new();
 
         [SerializeField]
         private List<Override> _overrides = new();
@@ -53,13 +53,23 @@ namespace WallstopStudios.DxAudio.Editor
 
         private static string PersonalKey(Rule rule)
         {
-            return $"WallstopStudios.DxAudio.Problems.{Application.dataPath}.{Id(rule)}";
+            if (!PersonalKeys.TryGetValue(rule, out string key))
+            {
+                key = $"WallstopStudios.DxAudio.Problems.{Application.dataPath}.{Id(rule)}";
+                PersonalKeys.Add(rule, key);
+            }
+            return key;
         }
 
         [SettingsProvider]
         private static SettingsProvider CreateProvider()
         {
-            return new SettingsProvider(SettingsPath, SettingsScope.Project) { label = "Problems", guiHandler = _ => instance.DrawSettings() };
+            return new SettingsProvider(SettingsPath, SettingsScope.Project)
+            {
+                label = "Problems",
+                keywords = new[] { "DxAudio", "audio", "problems", "severity", "rules", "validation", "silence" },
+                activateHandler = (_, root) => root.Add(new DxAudioRulesView()),
+            };
         }
 
         internal Severity SeverityFor(Rule rule)
@@ -117,7 +127,7 @@ namespace WallstopStudios.DxAudio.Editor
 
         internal bool TrySilence(Finding finding, string reason)
         {
-            if (string.IsNullOrWhiteSpace(reason) || !TryAssetId(finding, out string guid, out long localId))
+            if (string.IsNullOrWhiteSpace(reason) || finding.Asset == null || !AssetDatabase.Contains(finding.Asset) || !TryAssetId(finding, out string guid, out long localId))
             {
                 return false;
             }
@@ -140,86 +150,45 @@ namespace WallstopStudios.DxAudio.Editor
             _silences.RemoveAll(entry => entry.Matches(rule, guid, localId));
         }
 
-        internal void Persist()
+        internal void ResetSeverities()
         {
-            Save(true);
-            Changed?.Invoke();
-        }
-
-        private void DrawSettings()
-        {
-            EditorGUILayout.LabelField("DxAudio Problems", EditorStyles.boldLabel);
-            EditorGUILayout.HelpBox("Shared settings are saved in ProjectSettings/DxAudioProblems.asset. Personal silences apply only to this editor user.", MessageType.Info);
-            EditorGUILayout.BeginHorizontal();
-            GUILayout.Label("Rule", EditorStyles.boldLabel, GUILayout.Width(58f));
-            GUILayout.Label("What it catches", EditorStyles.boldLabel, GUILayout.ExpandWidth(true));
-            GUILayout.Label("Severity", EditorStyles.boldLabel, GUILayout.Width(176f));
-            GUILayout.Label("Silenced", EditorStyles.boldLabel, GUILayout.Width(65f));
-            EditorGUILayout.EndHorizontal();
-            foreach (Rule rule in Rules)
-            {
-                if ((int)rule != 0)
-                {
-                    DrawRule(rule);
-                }
-            }
-
-            EditorGUILayout.Space();
-            if (GUILayout.Button("Reset severity defaults"))
+            if (0 < _overrides.Count)
             {
                 _overrides.Clear();
                 Persist();
             }
-
-            DrawSilences();
         }
 
-        private void DrawRule(Rule rule)
+        internal SharedSilence[] GetSharedSilences()
         {
-            EditorGUILayout.BeginHorizontal();
-            GUILayout.Label(Id(rule), GUILayout.Width(58f));
-            GUILayout.Label(Description(rule), EditorStyles.wordWrappedLabel, GUILayout.ExpandWidth(true));
-            Severity severity = SeverityFor(rule);
-            Severity selected = (Severity)(1 + GUILayout.Toolbar((int)severity - 1, SeverityLabels, GUILayout.Width(176f)));
-            if (selected != severity)
-            {
-                SetSeverity(rule, selected);
-                Persist();
-            }
-
-            int count = _silences.FindAll(entry => entry.rule == rule && !string.IsNullOrWhiteSpace(entry.reason)).Count;
-            GUILayout.Label(count.ToString(), GUILayout.Width(65f));
-            EditorGUILayout.EndHorizontal();
-        }
-
-        private void DrawSilences()
-        {
-            EditorGUILayout.Space();
-            EditorGUILayout.LabelField("Shared silences", EditorStyles.boldLabel);
+            SharedSilence[] result = new SharedSilence[_silences.Count];
             for (int index = 0; index < _silences.Count; ++index)
             {
                 Silence entry = _silences[index];
-                string path = AssetDatabase.GUIDToAssetPath(entry.guid);
-                EditorGUILayout.BeginHorizontal();
-                GUILayout.Label($"{Id(entry.rule)}  {(string.IsNullOrEmpty(path) ? entry.guid : path)} ({entry.localId})\n{entry.reason}", EditorStyles.wordWrappedLabel);
-                bool remove = GUILayout.Button("Restore", GUILayout.Width(70f));
-                EditorGUILayout.EndHorizontal();
-                if (remove)
+                result[index] = new SharedSilence(entry.rule, entry.guid, entry.localId, entry.reason);
+            }
+            return result;
+        }
+
+        internal bool TryRestore(SharedSilence silence)
+        {
+            for (int index = 0; index < _silences.Count; ++index)
+            {
+                Silence entry = _silences[index];
+                if (entry.Matches(silence.Rule, silence.Guid, silence.LocalId) && string.Equals(entry.reason, silence.Reason, StringComparison.Ordinal))
                 {
                     _silences.RemoveAt(index);
                     Persist();
-                    break;
+                    return true;
                 }
             }
+            return false;
+        }
 
-            EditorGUILayout.LabelField("Personal silences", EditorStyles.boldLabel);
-            foreach (Rule rule in Rules)
-            {
-                if ((int)rule != 0 && IsPersonalSilence(rule) && GUILayout.Button($"Show {Id(rule)} again"))
-                {
-                    SetPersonalSilence(rule, false);
-                }
-            }
+        internal void Persist()
+        {
+            Save(true);
+            Changed?.Invoke();
         }
 
         [Serializable]
