@@ -33,25 +33,14 @@ namespace WallstopStudios.DxAudio
         public DspChainAsset Chain
         {
             get => _chain;
-            set
-            {
-                Instance prepared = InstanceFor(value, bus: false);
-                _chain = value;
-                /*
-                    The clear is requested before the instance is published: a block that reads the new one in between
-                    must already be owed a reset, or it would run the last play's delay line for one block.
-                */
-                MarkCleared(prepared);
-                _running = prepared;
-                MarkCleared(_bus);
-            }
+            set => SelectChain(value);
         }
 
         /// <summary>The chain run after <see cref="Chain" />, or null.</summary>
         public DspChainAsset BusChain
         {
             get => _busChain;
-            set => SetBus(InstanceFor(value, bus: true));
+            set => SelectBus(value);
         }
 
         /// <summary>The graph run after <see cref="Chain" /> and before <see cref="BusChain" />, or null.</summary>
@@ -63,13 +52,7 @@ namespace WallstopStudios.DxAudio
         public DspGraphAsset Graph
         {
             get => _graph;
-            set
-            {
-                GraphInstance prepared = GraphInstanceFor(value);
-                _graph = value;
-                MarkCleared(prepared);
-                _runningGraph = prepared;
-            }
+            set => SelectGraph(value);
         }
 
         /// <summary>The chain running now, for a test or an inspector reading a stage. Null is a pass-through.</summary>
@@ -142,7 +125,7 @@ namespace WallstopStudios.DxAudio
             }
         }
 
-        internal int ConfigurationVersion { get; private set; }
+        internal int ConfigurationVersion => _layout.Version;
 
         private AudioSource Source
         {
@@ -176,6 +159,9 @@ namespace WallstopStudios.DxAudio
         private readonly List<Instance> _instances = new();
         private readonly List<GraphInstance> _graphInstances = new();
         private Instance _warmedBus;
+        private AudioLayout.Selection<DspChainAsset> _chooseChain;
+        private AudioLayout.Selection<DspGraphAsset> _chooseGraph;
+        private AudioLayout.Selection<DspChainAsset> _chooseBus;
 
         // Written on the main thread, read on the audio thread. Volatile makes a swap visible to the next block.
         private volatile Instance _running;
@@ -317,13 +303,13 @@ namespace WallstopStudios.DxAudio
         /// <summary>Prepares <paramref name="asset" />'s chain for this voice now, so the first play of it allocates nothing.</summary>
         public void Warm(DspChainAsset asset)
         {
-            _ = InstanceFor(asset, bus: false);
+            SelectChain(asset, warm: true);
         }
 
         /// <summary>Prepares <paramref name="asset" />'s graph for this voice now, so the first play of it allocates nothing.</summary>
         public void Warm(DspGraphAsset asset)
         {
-            _ = GraphInstanceFor(asset);
+            SelectGraph(asset, warm: true);
         }
 
         /// <summary>Runs <paramref name="buffer" /> through the chains in order, in place.</summary>
@@ -497,25 +483,158 @@ namespace WallstopStudios.DxAudio
         /// </remarks>
         internal void OnAudioConfigurationChanged(bool deviceChanged)
         {
-            ConfigurationVersion = unchecked(ConfigurationVersion + 1);
-            _layout.Invalidate();
+            try
+            {
+                _layout.Rebuild(Rebuild);
+            }
+            catch
+            {
+                _running = null;
+                _instances.Clear();
+                _graphInstances.Clear();
+                _warmedBus = null;
+                _bus = null;
+                _runningGraph = null;
+                throw;
+            }
+            finally
+            {
+                if (!_layout.Rebuilding && _cueLowPass != null)
+                {
+                    PrepareCueLowPass();
+                }
+            }
+        }
+
+        private void Rebuild()
+        {
             _liveChannels = 0;
             _warmedBus = null;
             _instances.Clear();
             _graphInstances.Clear();
-            Instance running = InstanceFor(_chain, bus: false);
-            Instance bus = InstanceFor(_busChain, bus: true);
-            GraphInstance graph = GraphInstanceFor(_graph);
-            MarkCleared(running);
-            MarkCleared(bus);
-            MarkCleared(graph);
-            _running = running;
-            _bus = bus;
-            _runningGraph = graph;
-            if (_cueLowPass != null)
+            _running = null;
+            if (!_chooseChain.Selecting)
             {
-                PrepareCueLowPass();
+                Chain = _chain;
             }
+            _bus = null;
+            if (!_chooseBus.Selecting)
+            {
+                BusChain = _busChain;
+            }
+            _runningGraph = null;
+            if (!_chooseGraph.Selecting)
+            {
+                Graph = _graph;
+            }
+        }
+
+        private void SelectChain(DspChainAsset asset, bool warm = false)
+        {
+            Instance cached = InstanceFor(asset, bus: false, prepare: false);
+            if (!_chooseChain.Active && (cached != null || asset == null))
+            {
+                if (!warm)
+                {
+                    SetChain(cached);
+                }
+                return;
+            }
+
+            try
+            {
+                _chooseChain.Run(this, asset, static (owner, value) => owner.InstanceFor(value, bus: false), static (owner, prepared) => owner.SetChain(prepared), warm);
+            }
+            finally
+            {
+                if (!warm && !_chooseChain.Active && _chain != null && _running == null && _chain != asset)
+                {
+                    try
+                    {
+                        SelectChain(_chain);
+                    }
+                    catch
+                    {
+                        // Keep the original replacement exception while leaving the host safe.
+                    }
+                }
+            }
+        }
+
+        private void SetChain(Instance prepared)
+        {
+            _chain = prepared?.asset;
+            MarkCleared(prepared);
+            _running = prepared;
+            MarkCleared(_bus);
+        }
+
+        private void SelectBus(DspChainAsset asset)
+        {
+            Instance cached = InstanceFor(asset, bus: true, prepare: false);
+            if (!_chooseBus.Active && (cached != null || asset == null))
+            {
+                SetBus(cached);
+                return;
+            }
+
+            try
+            {
+                _chooseBus.Run(this, asset, static (owner, value) => owner.InstanceFor(value, bus: true), static (owner, prepared) => owner.SetBus(prepared));
+            }
+            finally
+            {
+                if (!_chooseBus.Active && _busChain != null && _bus == null && _busChain != asset)
+                {
+                    try
+                    {
+                        SelectBus(_busChain);
+                    }
+                    catch
+                    {
+                        // Keep the original replacement exception while leaving the host safe.
+                    }
+                }
+            }
+        }
+
+        private void SelectGraph(DspGraphAsset asset, bool warm = false)
+        {
+            GraphInstance cached = GraphInstanceFor(asset, prepare: false);
+            if (!_chooseGraph.Active && (cached != null || asset == null))
+            {
+                if (!warm)
+                {
+                    SetGraph(cached);
+                }
+                return;
+            }
+
+            try
+            {
+                _chooseGraph.Run(this, asset, static (owner, value) => owner.GraphInstanceFor(value), static (owner, prepared) => owner.SetGraph(prepared), warm);
+            }
+            finally
+            {
+                if (!warm && !_chooseGraph.Active && _graph != null && _runningGraph == null && _graph != asset)
+                {
+                    try
+                    {
+                        SelectGraph(_graph);
+                    }
+                    catch
+                    {
+                        // Keep the original replacement exception while leaving the host safe.
+                    }
+                }
+            }
+        }
+
+        private void SetGraph(GraphInstance prepared)
+        {
+            _graph = prepared?.asset;
+            MarkCleared(prepared);
+            _runningGraph = prepared;
         }
 
         private void SetBus(Instance prepared)
@@ -552,7 +671,7 @@ namespace WallstopStudios.DxAudio
         }
 
         /// <summary>The prepared chains for <paramref name="asset" /> in one slot, built the first time this voice meets it.</summary>
-        private Instance InstanceFor(DspChainAsset asset, bool bus)
+        private Instance InstanceFor(DspChainAsset asset, bool bus, bool prepare = true)
         {
             if (asset == null)
             {
@@ -567,25 +686,24 @@ namespace WallstopStudios.DxAudio
                 }
             }
 
-            int configuration = ConfigurationVersion;
-            _layout.Refresh();
+            if (!prepare)
+            {
+                return null;
+            }
+
             Instance created = new(asset, bus);
-            created.Prepare(_layout.SampleRate, _layout.BlockSize, _layout.Channels);
+            _layout.Prepare(created.slot);
             if (asset == null)
             {
                 return null;
             }
 
-            if (configuration == ConfigurationVersion)
-            {
-                _instances.Add(created);
-            }
-
+            _instances.Add(created);
             return created;
         }
 
         /// <summary>The prepared graphs for <paramref name="asset" /> in one slot, built the first time this voice meets it.</summary>
-        private GraphInstance GraphInstanceFor(DspGraphAsset asset)
+        private GraphInstance GraphInstanceFor(DspGraphAsset asset, bool prepare = true)
         {
             if (asset == null)
             {
@@ -600,9 +718,18 @@ namespace WallstopStudios.DxAudio
                 }
             }
 
-            _layout.Refresh();
+            if (!prepare)
+            {
+                return null;
+            }
+
             GraphInstance created = new(asset);
-            created.Prepare(_layout.SampleRate, _layout.BlockSize, _layout.Channels);
+            _layout.Prepare(created);
+            if (asset == null)
+            {
+                return null;
+            }
+
             _graphInstances.Add(created);
             return created;
         }
@@ -631,11 +758,6 @@ namespace WallstopStudios.DxAudio
                 return slot.ClearBeforeNextBlock();
             }
 
-            public void Prepare(int sampleRate, int blockSize, int shapes)
-            {
-                slot.Prepare(sampleRate, blockSize, shapes);
-            }
-
             /// <summary>The chain prepared for <paramref name="channels" />, or null when that shape is wider than the layout.</summary>
             public DspChain For(int channels)
             {
@@ -653,7 +775,7 @@ namespace WallstopStudios.DxAudio
         /// A graph holds a buffer per node and a line per waiting edge, so it follows the same rule a chain does: it is
         /// built once per voice and block shape, and a voice that met the asset keeps what it built.
         /// </remarks>
-        private sealed class GraphInstance
+        private sealed class GraphInstance : AudioLayout.IStage
         {
             public readonly DspGraphAsset asset;
 
@@ -693,6 +815,12 @@ namespace WallstopStudios.DxAudio
                 _graphs = new DspGraph[shapes];
                 for (int index = 0; index < shapes; ++index)
                 {
+                    if (asset == null)
+                    {
+                        _graphs = Array.Empty<DspGraph>();
+                        return;
+                    }
+
                     /*
                         An asset that cannot be built leaves an unprepared graph, which passes every block through, the
                         same answer a chain that refuses its layout gives. The inspector reports why it was refused.

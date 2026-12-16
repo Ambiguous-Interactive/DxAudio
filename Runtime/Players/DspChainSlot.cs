@@ -11,7 +11,7 @@ namespace WallstopStudios.DxAudio
     /// The clear is a generation, not a flag, because a swap races the audio thread: a block that reads a request must
     /// not spend a newer one written while it ran, or the next play would start on the delay line the last one left.
     /// </remarks>
-    internal sealed class DspChainSlot
+    internal sealed class DspChainSlot : AudioLayout.IStage
     {
         /// <summary>The asset every chain in this slot was built from.</summary>
         public DspChainAsset Asset { get; }
@@ -54,6 +54,12 @@ namespace WallstopStudios.DxAudio
             _chains = new DspChain[shapes];
             for (int index = 0; index < shapes; ++index)
             {
+                if (Asset == null)
+                {
+                    _chains = Array.Empty<DspChain>();
+                    return;
+                }
+
                 DspChain chain = Asset.CreateChain();
                 _ = chain.TryPrepare(sampleRate, blockSize, index + 1);
                 _chains[index] = chain;
