@@ -21,6 +21,8 @@ All notable changes to this package are documented here. The format follows [Kee
 
 ### Fixed
 
+- Index live parameter lookups so large shuffled and reverse-bound control batches drain faster without warmed allocations ([#421](https://github.com/Ambiguous-Interactive/DxAudio/issues/421)).
+- Reject scheduled DSP parameter edits inside the in-progress render block, bound same-frame rescheduling, and expose `NextSchedulableFrame` ([#424](https://github.com/Ambiguous-Interactive/DxAudio/issues/424)).
 - Refuse graph and module setup inside DSP control callbacks while preserving active buffers ([#425](https://github.com/Ambiguous-Interactive/DxAudio/issues/425)).
 - Restore each shared modulation knob once across duplicate effect slots ([#426](https://github.com/Ambiguous-Interactive/DxAudio/issues/426)).
 - Keep mute, pan, bound controls and trigger order after a live audio device change, using the latest output rate and channel count ([#411](https://github.com/Ambiguous-Interactive/DxAudio/issues/411)).

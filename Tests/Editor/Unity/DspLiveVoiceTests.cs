@@ -1251,6 +1251,26 @@ namespace WallstopStudios.DxAudio.Tests.Editor
         }
 
         [Test]
+        public void VoiceReportsTheFirstUnrenderedFrameOnItsTimeline()
+        {
+            using MadeObjects made = new();
+            DspLiveVoice voice = CreateVoice(made);
+            CallbackSource source = new();
+            DspGraph graph = new();
+            Assert.That(graph.TryAddSource(source, "note", out _), Is.True);
+            Assert.That(voice.NextSchedulableFrame, Is.Zero);
+            Assert.That(voice.TryPrepare(graph, 48_000, 1, 7UL, long.MaxValue, out string error), Is.True, error);
+            Assert.That(voice.StartLive(), Is.True);
+
+            long frame = voice.NextSchedulableFrame;
+            Assert.That(frame, Is.Positive);
+            Assert.That(voice.TryScheduleParameter(frame - 1, "note", "trigger", 1f), Is.False);
+            Assert.That(voice.TryScheduleParameter(frame, "note", "trigger", 1f), Is.True);
+            voice.StopLive();
+            Assert.That(voice.NextSchedulableFrame, Is.Zero);
+        }
+
+        [Test]
         public void LiveVoiceReloadsOnAudioConfigurationChangedAndHandlesDisableEnable()
         {
             using MadeObjects made = new();

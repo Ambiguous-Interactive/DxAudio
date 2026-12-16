@@ -23,6 +23,9 @@ namespace WallstopStudios.DxAudio
         /// <summary>Total frames delivered by the underlying renderer.</summary>
         public long RenderedFrames => _renderer.RenderedFrames;
 
+        /// <summary>First graph frame available for scheduling after any buffered audio and the block in progress.</summary>
+        public long NextSchedulableFrame => _renderer.NextSchedulableFrame;
+
         /// <summary>Whether the finite render length (if any) has been fully rendered.</summary>
         public bool IsComplete => _renderer.IsComplete;
 
