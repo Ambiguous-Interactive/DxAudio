@@ -74,7 +74,7 @@ namespace WallstopStudios.DxAudio
 
         internal (int Input, int Output) PreparedPorts(int authored)
         {
-            (int input, int output) = Layout.Ports(authored);
+            (int input, int output) = Layout.FlatPorts(authored);
             return (0 <= input && input < _nodes.Length ? _nodes[input] : -1, 0 <= output && output < _nodes.Length ? _nodes[output] : -1);
         }
 
@@ -91,7 +91,7 @@ namespace WallstopStudios.DxAudio
 
         internal (bool Active, float Left, float Right) ReadEdge(int authored)
         {
-            int flat = Layout.Edge(authored);
+            int flat = Layout.FlatEdge(authored);
             int edge = 0 <= flat && flat < _edges.Length ? _edges[flat] : -1;
             if (edge < 0)
             {

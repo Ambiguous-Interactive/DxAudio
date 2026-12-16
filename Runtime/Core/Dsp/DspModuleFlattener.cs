@@ -959,7 +959,7 @@ namespace WallstopStudios.DxAudio
                 _edgeCount = edgeCount;
             }
 
-            internal (int Input, int Output) Ports(int node)
+            internal (int Input, int Output) FlatPorts(int node)
             {
                 if (_nodes == null)
                 {
@@ -969,7 +969,7 @@ namespace WallstopStudios.DxAudio
                 return 0 <= node && node < _nodes.Length ? (_nodes[node].InputNode, _nodes[node].OutputNode) : (-1, -1);
             }
 
-            internal int Edge(int index)
+            internal int FlatEdge(int index)
             {
                 return _nodes == null ? index
                     : 0 <= index && index < _edgeCount ? _firstEdge + index

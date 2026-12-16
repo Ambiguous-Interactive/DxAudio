@@ -958,7 +958,7 @@ namespace WallstopStudios.DxAudio
 
         internal bool TryGetAuthoredLatency(int index, out int samples)
         {
-            return TryGetNodeLatency(Layout.Ports(index).Output, out samples);
+            return TryGetNodeLatency(Layout.FlatPorts(index).Output, out samples);
         }
 
         internal void Process(float[] buffer, int offset, int count, int channels, DspGraphMeterTap meters)

@@ -1110,6 +1110,37 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             Assert.That(graph.LatencySamples, Is.EqualTo(7));
         }
 
+        [Test]
+        public void SpectrumTapRefreshesPortsWhenMappingChangesWithoutReselecting()
+        {
+            DspGraphSpectrumTap spectrum = new(SampleRate, 4);
+            spectrum.Select(0);
+
+            DspGraphMeterTap first = new(SampleRate);
+            first.MapNode(0, 1);
+            Assert.That(spectrum.BeginBlock(first, 2), Is.EqualTo((1, 1)));
+            float[] early = new float[4] { 0.25f, 0.25f, 0.25f, 0.25f };
+            spectrum.CaptureInput(early, 2);
+            spectrum.CaptureOutput(early, 2);
+
+            DspGraphMeterTap rebuilt = new(SampleRate);
+            rebuilt.MapNode(0, 3);
+            Assert.That(spectrum.BeginBlock(rebuilt, 2), Is.EqualTo((3, 3)));
+            float[] fresh = new float[4] { 0.75f, 0.75f, 0.75f, 0.75f };
+            spectrum.CaptureInput(fresh, 2);
+            spectrum.CaptureOutput(fresh, 2);
+
+            float[] readInput = new float[8];
+            float[] readOutput = new float[8];
+            Assert.That(spectrum.TryRead(readInput, readOutput), Is.False, "Rebuilt mapping must restart the partial window.");
+
+            Assert.That(spectrum.BeginBlock(rebuilt, 2), Is.EqualTo((3, 3)));
+            spectrum.CaptureInput(fresh, 2);
+            spectrum.CaptureOutput(fresh, 2);
+            Assert.That(spectrum.TryRead(readInput, readOutput), Is.True);
+            Assert.That(readOutput, Is.All.EqualTo(0.75f));
+        }
+
         private sealed class CallbackSource : DspSource
         {
             public override string DisplayName => "Callback";

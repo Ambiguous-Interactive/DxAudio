@@ -77,9 +77,14 @@ namespace WallstopStudios.DxAudio
                 // The _ready handshake serializes this field; Interlocked keeps the 64-bit compare whole.
                 Interlocked.Exchange(ref _capturedSelection, selection);
                 _written = 0;
-                // Both the expansion and Solo map are fixed for the lifetime of this audition.
-                int authored = unchecked((int)selection);
-                _ports = 0 <= authored && authored < DspGraph.MaximumNodes ? meters.PreparedPorts(authored) : (-1, -1);
+            }
+
+            int authored = unchecked((int)selection);
+            (int Input, int Output) ports = 0 <= authored && authored < DspGraph.MaximumNodes ? meters.PreparedPorts(authored) : (-1, -1);
+            if (ports != _ports)
+            {
+                _ports = ports;
+                _written = 0;
             }
 
             if (_ports.Output < 0)
