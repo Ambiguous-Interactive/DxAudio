@@ -271,8 +271,35 @@ namespace WallstopStudios.DxAudio.Tests.Editor
 
             stage.create = Prepare;
             player.BusChain = replacement;
-            player.Play(town);
             CheckBus(player, wanted, 0.25f);
+            player.Stop();
+            player.Tick(2f);
+        }
+
+        [Test]
+        public void ADestroyedRunningBusDuringAThrowingReplacementClearsOnTheNextRequest()
+        {
+            using MadeObjects made = new();
+            MusicTrack town = Track(made, "town");
+            MusicPlayer player = Player(made, town);
+            DspChainAsset original = Chain(made, 0.25f);
+            player.BusChain = original;
+            player.Play(town);
+            CheckBus(player, original, 0.25f);
+
+            DspChainAsset failing = Chain(made, 0.5f, () =>
+            {
+                if (original != null)
+                {
+                    made.DestroyNow(original);
+                }
+                throw new InvalidOperationException("replacement bus failed");
+            });
+            Assert.Throws<InvalidOperationException>(() => player.BusChain = failing);
+            Assert.That(player.BusChain == null, Is.True);
+
+            player.Play(town);
+            CheckBus(player, null, 1f);
             player.Stop();
             player.Tick(2f);
         }
@@ -814,6 +841,54 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             player.Play(town);
             player.Tick(2f);
             Assert.That(changes, Is.EqualTo(reclaim ? 1 : 0));
+            Assert.That(held.timeSamples, Is.EqualTo(8_000));
+            player.Paused = false;
+            AssertPlaying(player, clip);
+        }
+
+        [TestCase(false, TestName = "Destroying the playing track before Play keeps the playhead and gain")]
+        [TestCase(true, TestName = "Destroying an override before release keeps the playhead and gain")]
+        public void DestroyingAnOldTrackFirstStillKeepsEquivalentPlayback(bool releaseOverride)
+        {
+            using MadeObjects made = new();
+            AudioClip clip = made.Track(AudioClip.Create("theme-first", 32_000, 1, 8_000, stream: false));
+            MusicTrack town = made.Track(MusicTrack.Create(clip, "town", volumeScale: 0.25f));
+            MusicTrack old = made.Track(MusicTrack.Create(clip, "temporary", volumeScale: 0.25f));
+            MusicPlayer player = Player(made, town);
+            MusicOverrideLease active = new();
+            if (releaseOverride)
+            {
+                player.Play(town);
+                active = player.Override(old);
+            }
+            else
+            {
+                player.Play(old);
+            }
+
+            AudioSource held = player.GetMonitorSource(0);
+            Assert.That(held.clip == clip, Is.True);
+            player.Paused = true;
+            held.timeSamples = 8_000;
+
+            int changes = 0;
+            player.TrackChanged += _ => ++changes;
+            made.DestroyNow(old);
+            if (releaseOverride)
+            {
+                player.ReleaseOverride(active);
+            }
+            else
+            {
+                player.Play(town);
+            }
+
+            player.Tick(0.1f);
+            Assert.That(player.Current == town, Is.True);
+            Assert.That(player.TryObserveDeck(0, out MusicTrack selected, out _), Is.True);
+            Assert.That(selected == town, Is.True);
+            Assert.That(held.volume, Is.EqualTo(0.25f).Within(0.001f));
+            Assert.That(changes, Is.Zero);
             Assert.That(held.timeSamples, Is.EqualTo(8_000));
             player.Paused = false;
             AssertPlaying(player, clip);

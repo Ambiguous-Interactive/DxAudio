@@ -254,6 +254,11 @@ namespace WallstopStudios.DxAudio
             return track.IsPlayable;
         }
 
+        private static bool MatchesTrack(Voice voice, MusicTrack track)
+        {
+            return voice != null && (MusicTrack.SameMusic(voice.track, track) || (voice.track == null && voice.identity.Matches(track)));
+        }
+
         /// <summary>Plays the track the library lists for <paramref name="context"/>.</summary>
         /// <returns><see langword="false"/>, changing nothing, when the library lists none.</returns>
         public bool PlayContext(string context)
@@ -536,9 +541,10 @@ namespace WallstopStudios.DxAudio
             // Keep the playhead even if a callback retires the old asset before returning.
             foreach (Voice voice in _voices)
             {
-                if (voice != null && MusicTrack.SameMusic(voice.track, next))
+                if (MatchesTrack(voice, next))
                 {
                     voice.track = next;
+                    voice.identity = PlaybackIdentity.From(next);
                 }
             }
         }
@@ -608,7 +614,7 @@ namespace WallstopStudios.DxAudio
                 _selectionPending = false;
                 StartSelection(Current, prepared);
             }
-            else if (_current != null && !MusicTrack.SameMusic(_current.track, Current) && !MusicTrack.SameMusic(_current.track, Selection.ContextTrack))
+            else if (_current != null && !MatchesTrack(_current, Current) && !MatchesTrack(_current, Selection.ContextTrack))
             {
                 // A failed or deferred request can keep its context, but a superseded override must fade.
                 StartSelection(null, null);
@@ -667,6 +673,7 @@ namespace WallstopStudios.DxAudio
             if (reuse)
             {
                 voice.track = next;
+                voice.identity = PlaybackIdentity.From(next);
             }
             bool sameAsSounding = reuse && voice == _current;
             bool reclaim = reuse && voice.fadingOut;
@@ -753,6 +760,7 @@ namespace WallstopStudios.DxAudio
             }
 
             voice.track = track;
+            voice.identity = PlaybackIdentity.From(track);
             voice.fadingOut = false;
             voice.fade = new MusicRamp(0f, 1f, fadeIn, fadeInEase);
             Apply(voice, voice.fade.Value, _volumeRamp.Value);
@@ -784,6 +792,7 @@ namespace WallstopStudios.DxAudio
             voice.source.Stop();
             voice.source.volume = 0f;
             voice.track = null;
+            voice.identity = new();
             voice.waitingToPlay = false;
             voice.fadingOut = false;
             voice.fade = MusicRamp.At(0f);
@@ -803,7 +812,7 @@ namespace WallstopStudios.DxAudio
         private bool CanContinue(Voice voice, MusicTrack track, out bool checkOnResume)
         {
             checkOnResume = false;
-            return voice != null && MusicTrack.SameMusic(voice.track, track) && HasPlayback(voice, out checkOnResume);
+            return MatchesTrack(voice, track) && HasPlayback(voice, out checkOnResume);
         }
 
         private bool HasPlayback(Voice voice, out bool checkOnResume)
@@ -948,6 +957,7 @@ namespace WallstopStudios.DxAudio
             public readonly AudioHighPassFilter highPass;
             public readonly int index;
             public MusicTrack track;
+            public PlaybackIdentity identity;
             public float trim;
             public MusicRamp fade = MusicRamp.At(0f);
             public bool fadingOut;
@@ -963,6 +973,45 @@ namespace WallstopStudios.DxAudio
                 this.index = index;
                 lowPass.enabled = false;
                 highPass.enabled = false;
+            }
+        }
+
+        private readonly struct PlaybackIdentity
+        {
+            private readonly AudioClip _clip;
+            private readonly bool _loop;
+            private readonly float _volumeScale;
+            private readonly float _startTimeSeconds;
+            private readonly DspChainAsset _chain;
+            private readonly DspGraphAsset _graph;
+            private readonly bool _hasIdentity;
+
+            private PlaybackIdentity(AudioClip clip, bool loop, float volumeScale, float startTimeSeconds, DspChainAsset chain, DspGraphAsset graph)
+            {
+                _clip = clip;
+                _loop = loop;
+                _volumeScale = volumeScale;
+                _startTimeSeconds = startTimeSeconds;
+                _chain = chain;
+                _graph = graph;
+                _hasIdentity = true;
+            }
+
+            public static PlaybackIdentity From(MusicTrack track)
+            {
+                return track == null ? new() : new PlaybackIdentity(track.Clip, track.Loop, track.VolumeScale, track.StartTimeSeconds, track.Chain, track.Graph);
+            }
+
+            public bool Matches(MusicTrack other)
+            {
+                return _hasIdentity
+                    && other != null
+                    && _clip == other.Clip
+                    && _loop == other.Loop
+                    && Mathf.Approximately(_volumeScale, other.VolumeScale)
+                    && Mathf.Approximately(_startTimeSeconds, other.StartTimeSeconds)
+                    && _chain == other.Chain
+                    && _graph == other.Graph;
             }
         }
 

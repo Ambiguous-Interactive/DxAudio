@@ -191,8 +191,10 @@ namespace WallstopStudios.DxAudio
 
         internal static void ApplyBus(AudioFilterHost[] hosts, ref DspChainAsset requested, ref bool pending)
         {
-            // An effect factory can replace this bus. Finish all callbacks before publishing it on any voice.
-            for (int pass = 0; pass < 2; ++pass)
+            // An effect factory can replace this bus or trigger a device refresh. Bound each separately.
+            int replacements = 0;
+            int refreshes = 0;
+            while (replacements < 2 && refreshes < 4)
             {
                 DspChainAsset bus = requested;
                 foreach (AudioFilterHost host in hosts)
@@ -221,6 +223,7 @@ namespace WallstopStudios.DxAudio
                 }
                 if (!ReferenceEquals(bus, requested))
                 {
+                    ++replacements;
                     continue;
                 }
 
@@ -232,6 +235,7 @@ namespace WallstopStudios.DxAudio
                 }
                 else if (!IsBusReady(hosts))
                 {
+                    ++refreshes;
                     continue;
                 }
                 foreach (AudioFilterHost host in hosts)
@@ -251,6 +255,7 @@ namespace WallstopStudios.DxAudio
         {
             requested = null;
             bool missing = false;
+            bool destroyed = false;
             foreach (AudioFilterHost host in hosts)
             {
                 if (host == null)
@@ -260,13 +265,17 @@ namespace WallstopStudios.DxAudio
                 if (host.BusChain == null)
                 {
                     missing = true;
+                    if (host._bus != null)
+                    {
+                        destroyed = true;
+                    }
                 }
                 else
                 {
                     requested = host.BusChain;
                 }
             }
-            pending = missing && requested != null;
+            pending = destroyed || (missing && requested != null);
         }
 
         // A later factory may have reset an earlier host when the audio device changed.

@@ -27,7 +27,9 @@ or wait for the next play or bus assignment.
 A factory can request another track or bus. The player finishes the factory call before handling the change.
 If factories keep making new requests, the player limits the work in one call. The context can keep
 playing while a change waits. An override that no longer belongs to the selection or context fades out.
-Call `Play` or assign the bus again after the factories settle to finish the pending change.
+Reassign the latest `BusChain` after the factories settle to finish a pending bus change without changing the
+current selection or clearing an override. Call `Play` only when you intend to set the context track and clear any
+active override.
 
 ## Clip load type
 
