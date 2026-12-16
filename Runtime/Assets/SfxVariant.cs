@@ -75,13 +75,18 @@ namespace WallstopStudios.DxAudio
         public SfxVariant() { }
 
         public SfxVariant(AudioClip clip, float startTimeSeconds = 0f)
-            : this(clip, startTimeSeconds, 0f, null) { }
+            : this(clip, startTimeSeconds, 0f, null, null) { }
 
         public SfxVariant(AudioClip clip, float startTimeSeconds, float attenuationDecibels)
-            : this(clip, startTimeSeconds, attenuationDecibels, null) { }
+            : this(clip, startTimeSeconds, attenuationDecibels, null, null) { }
 
         public SfxVariant(AudioClip clip, float startTimeSeconds, float attenuationDecibels, string context)
+            : this(clip, startTimeSeconds, attenuationDecibels, null, context) { }
+
+        /// <summary>Sets both sources and an optional gameplay context group. The clip plays when present and the recipe provides a fallback.</summary>
+        public SfxVariant(AudioClip clip, float startTimeSeconds, float attenuationDecibels, SfxRenderRecipe recipe, string context)
         {
+            _recipe = recipe;
             _clip = clip;
             _startTimeSeconds = startTimeSeconds;
             _attenuationDecibels = SafeLevel(attenuationDecibels);
@@ -97,13 +102,7 @@ namespace WallstopStudios.DxAudio
         /// <summary>Builds a synthetic take driven by <paramref name="recipe"/> in gameplay <paramref name="context"/>.</summary>
         public static SfxVariant FromRecipe(SfxRenderRecipe recipe, float startTimeSeconds, float attenuationDecibels, string context)
         {
-            return new SfxVariant
-            {
-                _recipe = recipe,
-                _startTimeSeconds = startTimeSeconds,
-                _attenuationDecibels = SafeLevel(attenuationDecibels),
-                _context = context,
-            };
+            return new SfxVariant(null, startTimeSeconds, attenuationDecibels, recipe, context);
         }
 
         /// <summary>

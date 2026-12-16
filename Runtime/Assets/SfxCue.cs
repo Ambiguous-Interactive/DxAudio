@@ -83,6 +83,9 @@ namespace WallstopStudios.DxAudio
         /// <summary>Whether any take has a clip or renderable recipe. Stops at the first match.</summary>
         public bool IsPlayable => TryGetPlayableVariant(0, out _);
 
+        // Drafts must show a reversed range so an unrelated edit cannot silently change the asset.
+        internal float AuthoredFalloffEndUnits => _falloffEndUnits;
+
         internal int TakeRevision { get; private set; }
 
         [SerializeField]
@@ -169,6 +172,15 @@ namespace WallstopStudios.DxAudio
         )]
         private DspGraphAsset _graph;
 
+        /// <summary>Creates a cue with one full-level take per supplied clip. Keeps order and repeats.</summary>
+        /// <remarks>Skips missing clips. A null or empty list creates a cue with no takes.</remarks>
+        public static SfxCue CreateFromClips(IReadOnlyList<AudioClip> clips, string key = null, float volume = 1f, float pitchJitter = 0f)
+        {
+            SfxCue cue = Create(null, key, volume: volume, pitchJitter: pitchJitter);
+            AppendClips(cue._variants, clips);
+            return cue;
+        }
+
         /// <summary>Builds a cue in code, for tests and for games that author cues at runtime.</summary>
         public static SfxCue Create(
             IEnumerable<SfxVariant> variants,
@@ -190,7 +202,10 @@ namespace WallstopStudios.DxAudio
         {
             SfxCue cue = CreateInstance<SfxCue>();
             cue._key = key;
-            cue._variants = variants == null ? new List<SfxVariant>() : new List<SfxVariant>(variants);
+            if (variants != null)
+            {
+                cue._variants.AddRange(variants);
+            }
             cue._priority = priority;
             cue._minimumIntervalSeconds = minimumIntervalSeconds;
             cue._loop = loop;
@@ -293,6 +308,26 @@ namespace WallstopStudios.DxAudio
             );
             cue._variation = variation;
             return cue;
+        }
+
+        internal static void AppendClips(List<SfxVariant> takes, IReadOnlyList<UnityEngine.Object> clips)
+        {
+            if (clips == null)
+            {
+                return;
+            }
+            int capacity = takes.Count + clips.Count;
+            if (takes.Capacity < capacity)
+            {
+                takes.Capacity = capacity;
+            }
+            for (int index = 0; index < clips.Count; ++index)
+            {
+                if (clips[index] is AudioClip clip && clip != null)
+                {
+                    takes.Add(new SfxVariant(clip));
+                }
+            }
         }
 
         /// <summary>The pitch for a draw of <paramref name="unitRandom"/> in [0, 1].</summary>

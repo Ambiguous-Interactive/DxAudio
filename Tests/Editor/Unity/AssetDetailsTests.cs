@@ -298,6 +298,200 @@ namespace WallstopStudios.DxAudio.Tests.Editor
         }
 
         [Test]
+        public void OrderedAndBalancedClipListsServeDifferentSelections()
+        {
+            using MadeObjects made = new();
+            AudioClip quiet = ConstantTake(made, 0.25f);
+            AudioClip loud = ConstantTake(made, 0.5f);
+            AudioClip lost = ConstantTake(made, 0.6f);
+            made.DestroyNow(lost);
+            quiet.name = "A";
+            loud.name = "B";
+            AudioClip[] selection = { loud, lost, null, quiet, loud };
+
+            SfxCue raw = made.Track(SfxCue.CreateFromClips(selection, "tap", 0.6f, 0.08f));
+            Assert.That(raw.Key, Is.EqualTo("tap"));
+            Assert.That(raw.Volume, Is.EqualTo(0.6f));
+            Assert.That(raw.PitchJitter, Is.EqualTo(0.08f));
+            Assert.That(raw.Variants.Count, Is.EqualTo(3));
+            Assert.That(raw.Variants[0].Clip == loud, Is.True);
+            Assert.That(raw.Variants[1].Clip == quiet, Is.True);
+            Assert.That(raw.Variants[2].Clip == loud, Is.True);
+            Assert.That(raw.Variants[0].AttenuationDecibels, Is.Zero);
+            Assert.That(raw.Variation.UseShuffle, Is.False);
+            SfxCue empty = made.Track(SfxCue.CreateFromClips(null, "empty"));
+            Assert.That(empty.IsPlayable, Is.False);
+            Assert.That(empty.Key, Is.EqualTo("empty"));
+
+            float[] levels = SfxCueClipDefaults.AttenuationsFor(selection, out SfxCueClipDefaults.LevelStatus[] status);
+            Assert.That(SfxCueClipDefaults.AttenuationsFor(selection), Is.EqualTo(levels));
+            Assert.That(
+                status,
+                Is.EqualTo(
+                    new[]
+                    {
+                        SfxCueClipDefaults.LevelStatus.Measured,
+                        SfxCueClipDefaults.LevelStatus.Missing,
+                        SfxCueClipDefaults.LevelStatus.Missing,
+                        SfxCueClipDefaults.LevelStatus.Measured,
+                        SfxCueClipDefaults.LevelStatus.Measured,
+                    }
+                )
+            );
+            Assert.That(levels, Is.EqualTo(new[] { -6f, 0f, 0f, 0f, -6f }).Within(0.001f));
+            Assert.That(SfxCueClipDefaults.AttenuationsFor(null), Is.Empty);
+            SfxCue balanced = made.Track(SfxCueCreation.Build(selection, "step"));
+            Assert.That(balanced.Key, Is.EqualTo("step"));
+            Assert.That(balanced.Variation.UseShuffle, Is.True);
+            Assert.That(balanced.Variants.Count, Is.EqualTo(2));
+            Assert.That(balanced.Variants[0].Clip == quiet, Is.True);
+            Assert.That(balanced.Variants[1].Clip == loud, Is.True);
+            Assert.That(balanced.Variants[1].AttenuationDecibels, Is.EqualTo(levels[0]));
+            Assert.That(SfxCueCreation.Build(new[] { lost, null }) == null, Is.True);
+        }
+
+        [Test]
+        public void AWholeCueEditRefreshesTwoLibraryIndexesAndUndoesTogether()
+        {
+            using MadeObjects made = new();
+            AudioClip clip = ConstantTake(made, 0.25f);
+            AudioClip extra = ConstantTake(made, 0.45f);
+            DspNoiseAsset noise = made.Track(DspNoiseAsset.Create());
+            DspGraphAsset graph = made.Track(DspGraphAsset.CreateSourceGraph(new[] { DspGraphNode.ForSource("noise", noise) }, null, "noise"));
+            SfxRenderRecipe recipe = new(graph, seed: 41UL, lengthSeconds: 0.3f);
+            SfxCue other = made.Track(SfxCue.CreateFromClips(new[] { extra }));
+            SfxCue cue = made.Track(SfxCue.Create(new[] { new SfxVariant(clip, 0.03f, -2f) }, "before", followsTakeOf: other));
+            cue.name = "Kept";
+            SfxLibrary[] libraries = { made.Track(SfxLibrary.Create(new[] { cue })), made.Track(SfxLibrary.Create(new[] { cue })) };
+            foreach (SfxLibrary library in libraries)
+            {
+                Assert.That(library.TryGetCue("before", out SfxCue original) && original == cue, Is.True);
+            }
+
+            SfxCueEdit stale = new(cue);
+            SfxCueEdit edit = new(cue)
+            {
+                Key = "after",
+                Volume = 0.6f,
+                Priority = SfxPriority.High,
+                IgnoresListenerPause = true,
+            };
+            edit.Takes.Insert(0, new SfxVariant(extra, 0.05f, -1f, recipe, null));
+            edit.Takes.Add(SfxVariant.FromRecipe(recipe, 0.01f));
+            edit.AddClips(new[] { extra, null, extra });
+            edit.Variation = new SfxVariation(true, -30f, 60f, -3f, -1f) { UseShuffle = true };
+            Assert.That(cue.Variants.Count, Is.EqualTo(1));
+            Undo.IncrementCurrentGroup();
+            Assert.That(edit.TryApply(out string error), Is.True, error);
+            Undo.FlushUndoRecordObjects();
+
+            Assert.That(cue.name, Is.EqualTo("Kept"));
+            Assert.That(cue.FollowsTakeOf == other, Is.True);
+            Assert.That(cue.Volume, Is.EqualTo(0.6f));
+            Assert.That(cue.Priority, Is.EqualTo(SfxPriority.High));
+            Assert.That(cue.IgnoresListenerPause, Is.True);
+            Assert.That(cue.Variation, Is.EqualTo(edit.Variation));
+            Assert.That(cue.Variants.Count, Is.EqualTo(5));
+            Assert.That(cue.Variants[0].Clip == extra, Is.True);
+            Assert.That(cue.Variants[0].Recipe.Graph == graph, Is.True);
+            Assert.That(cue.Variants[0].StartTimeSeconds, Is.EqualTo(0.05f));
+            Assert.That(cue.Variants[1].AttenuationDecibels, Is.EqualTo(-2f));
+            Assert.That(cue.Variants[2].Recipe.Seed, Is.EqualTo(41UL));
+            Assert.That(cue.Variants[2].PlaybackStartSeconds, Is.EqualTo(0.01f));
+            Assert.That(cue.Variants[3].HasRecipe, Is.False);
+            Assert.That(cue.Variants[4].Clip == extra, Is.True);
+            Assert.That(stale.TryApply(out error), Is.False);
+            Assert.That(error, Is.Not.Empty);
+            foreach (SfxLibrary library in libraries)
+            {
+                Assert.That(library.TryGetCue("after", out SfxCue changed) && changed == cue, Is.True);
+                Assert.That(library.TryGetCue("before", out _), Is.False);
+            }
+
+            Undo.PerformUndo();
+            Assert.That(cue.Volume, Is.EqualTo(1f));
+            Assert.That(cue.Variants.Count, Is.EqualTo(1));
+            Assert.That(cue.Variants[0].Clip == clip, Is.True);
+            Assert.That(cue.Variants[0].StartTimeSeconds, Is.EqualTo(0.03f));
+            foreach (SfxLibrary library in libraries)
+            {
+                Assert.That(library.TryGetCue("before", out SfxCue restored) && restored == cue, Is.True);
+                Assert.That(library.TryGetCue("after", out _), Is.False);
+            }
+            Undo.PerformRedo();
+            Assert.That(cue.Key, Is.EqualTo("after"));
+            Assert.That(cue.Variants[0].Recipe.Seed, Is.EqualTo(41UL));
+        }
+
+        [Test]
+        public void ADraftPreservesTheAuthoredFalloffUntilTheRangeIsCorrected()
+        {
+            using MadeObjects made = new();
+            SfxCue cue = made.Track(SfxCue.Create(null, "same", spatialBlend: 1f, falloffStartUnits: 5f, falloffEndUnits: 2f));
+            Assert.That(cue.FalloffEndUnits, Is.EqualTo(5f));
+            SfxCueEdit edit = new(cue) { Key = "new" };
+            Assert.That(edit.FalloffEndUnits, Is.EqualTo(2f));
+            Assert.That(edit.TryApply(out string error), Is.False);
+            Assert.That(error, Does.Contain(nameof(SfxCueEdit.FalloffEndUnits)));
+            Assert.That(cue.Key, Is.EqualTo("same"));
+            edit.FalloffStartUnits = 1f;
+            Assert.That(edit.TryApply(out error), Is.True, error);
+            Assert.That(cue.FalloffEndUnits, Is.EqualTo(2f));
+            Assert.That(cue.Key, Is.EqualTo("new"));
+        }
+
+        [Test]
+        public void AStaleCueDraftRejectsOverwritingANewerNonTakeSetting()
+        {
+            using MadeObjects made = new();
+            SfxCue cue = made.Track(SfxCue.Create(new[] { new SfxVariant(null, 0f, 0f, null) }, "keep", volume: 0.5f));
+            SfxCueEdit stale = new(cue) { Key = "overwrite" };
+            using (SerializedObject serialized = new(cue))
+            {
+                serialized.FindProperty("_volume").floatValue = 0.25f;
+                serialized.ApplyModifiedPropertiesWithoutUndo();
+            }
+
+            Assert.That(stale.TryApply(out string error), Is.False);
+            Assert.That(error, Is.Not.Empty);
+            Assert.That(cue.Volume, Is.EqualTo(0.25f));
+            Assert.That(cue.Key, Is.EqualTo("keep"));
+        }
+
+        [Test]
+        public void RejectedCueDraftsLeaveEarlierFieldsAndTakesAlone()
+        {
+            using MadeObjects made = new();
+            SfxCue cue = made.Track(SfxCue.Create(null, "keep"));
+            System.Action<SfxCueEdit>[] changes =
+            {
+                edit => edit.Takes.Add(null),
+                edit => edit.Takes.Add(new SfxVariant(null, float.NaN)),
+                edit => edit.PitchJitter = 0.51f,
+                edit => edit.FalloffEndUnits = float.PositiveInfinity,
+                edit => edit.FalloffStartUnits = edit.FalloffEndUnits + 1f,
+                edit => edit.FollowsTakeOf = cue,
+                edit => edit.Volume = -0.1f,
+                edit => edit.Variation.MinimumAttenuationDecibels = 1f,
+            };
+            int revision = cue.TakeRevision;
+            foreach (System.Action<SfxCueEdit> change in changes)
+            {
+                SfxCueEdit draft = new(cue) { Key = "lose" };
+                change(draft);
+                Assert.That(draft.TryApply(out string error), Is.False);
+                Assert.That(error, Is.Not.Empty);
+                Assert.That(cue.Key, Is.EqualTo("keep"));
+                Assert.That(cue.Variants, Is.Empty);
+                Assert.That(cue.TakeRevision, Is.EqualTo(revision));
+            }
+            SfxCueEdit removed = new(cue) { FollowsTakeOf = made.Track(SfxCue.Create(null, "other")) };
+            made.DestroyNow(cue);
+            Assert.That(removed.TryApply(out string reason), Is.False);
+            Assert.That(reason, Is.Not.Empty);
+        }
+
+        [Test]
         public void AddingSeveralClipsStartsEachTakeWithNeutralSettings()
         {
             using MadeObjects made = new();
@@ -382,7 +576,19 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             AudioClip quiet = ConstantTake(made, 0.25f);
             AudioClip quietWithLeadIn = ConstantTake(made, 0.25f, leadIn: 800);
             AudioClip silent = ConstantTake(made, 0f);
-            float[] levels = SfxCueClipDefaults.AttenuationsFor(new[] { loud, quiet, quietWithLeadIn, silent });
+            float[] levels = SfxCueClipDefaults.AttenuationsFor(new[] { loud, quiet, quietWithLeadIn, silent }, out SfxCueClipDefaults.LevelStatus[] status);
+            Assert.That(
+                status,
+                Is.EqualTo(
+                    new[]
+                    {
+                        SfxCueClipDefaults.LevelStatus.Measured,
+                        SfxCueClipDefaults.LevelStatus.Measured,
+                        SfxCueClipDefaults.LevelStatus.Measured,
+                        SfxCueClipDefaults.LevelStatus.BelowThreshold,
+                    }
+                )
+            );
 
             Assert.That(levels, Is.EqualTo(new[] { -6f, 0f, 0f, 0f }).Within(0.001f));
         }
@@ -444,7 +650,8 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             using MadeObjects made = new();
             AudioClip loud = ConstantTake(made, 0.9f);
             AudioClip longClip = made.Track(AudioClip.Create("Long take", 88_000, 1, 8_000, false));
-            float[] levels = SfxCueClipDefaults.AttenuationsFor(new[] { loud, longClip });
+            float[] levels = SfxCueClipDefaults.AttenuationsFor(new[] { loud, longClip }, out SfxCueClipDefaults.LevelStatus[] status);
+            Assert.That(status, Is.EqualTo(new[] { SfxCueClipDefaults.LevelStatus.Measured, SfxCueClipDefaults.LevelStatus.TooLarge }));
 
             Assert.That(levels[0], Is.EqualTo(-2.08485f).Within(0.001f));
             Assert.That(levels[1], Is.Zero);

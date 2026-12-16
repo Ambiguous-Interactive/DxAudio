@@ -464,6 +464,66 @@ namespace WallstopStudios.DxAudio.Validation
                 filter.value = string.Empty;
                 browser.ToggleInClassList("dxaudio--light");
                 Capture("studio-alternate.png", 1440, 940);
+                if (view.Q<FloatField>("studio-level-min") != null)
+                {
+                    // The historical renderer can run against a version without numeric endpoints.
+                    view.Q<FloatField>("studio-level-min").value = -8.125f;
+                    view.Q<FloatField>("studio-level-max").value = -1.75f;
+                    view.Q<MinMaxSlider>("studio-pitch").value = new Vector2(-100f, 100f);
+                    view.Q<FloatField>("studio-pitch-min").value = -107.5f;
+                    view.Q<FloatField>("studio-pitch-max").value = 91.25f;
+                    using StreamWriter ranges = File.CreateText(Path.Combine(output, "variation-bounds.csv"));
+                    ranges.WriteLine("image,control,left,top,right,bottom");
+                    foreach (string palette in new[] { "native", "alternate" })
+                    {
+                        browser.ToggleInClassList("dxaudio--light");
+                        foreach (int width in new[] { 1280, 1440 })
+                        {
+                            int height = width == 1280 ? 720 : 940;
+                            frame.style.width = width;
+                            frame.style.height = height;
+                            for (int pass = 0; pass < 6; ++pass)
+                            {
+                                Paint(frame, repaint, render, redraw);
+                            }
+
+                            SfxVariation variation = steps.Variation;
+                            if (
+                                !variation.UsePitchCents
+                                || variation.MinimumPitchCents != -107.5f
+                                || variation.MaximumPitchCents != 91.25f
+                                || variation.MinimumAttenuationDecibels != -8.125f
+                                || variation.MaximumAttenuationDecibels != -1.75f
+                            )
+                            {
+                                throw new InvalidOperationException("The Studio range fields did not edit the selected cue.");
+                            }
+
+                            string image = $"variation-{palette}-{width}.png";
+                            foreach (
+                                string control in new[]
+                                {
+                                    "level-min",
+                                    "level-max",
+                                    "level",
+                                    "volume-summary",
+                                    "pitch-min",
+                                    "pitch-max",
+                                    "pitch",
+                                    "pitch-summary",
+                                    "rate",
+                                    "falloff",
+                                    "distance",
+                                }
+                            )
+                            {
+                                Rect rect = view.Q("studio-" + control).worldBound;
+                                ranges.WriteLine(FormattableString.Invariant($"{image},{control},{rect.xMin},{rect.yMin},{rect.xMax},{rect.yMax}"));
+                            }
+                            WritePng(target, Path.Combine(output, image), frame, repaint, render, redraw, width, height);
+                        }
+                    }
+                }
                 if (hasAudition)
                 {
                     // Add a duplicate key and a looping take with a trim only after capturing the usual fixture.

@@ -48,13 +48,7 @@ namespace WallstopStudios.DxAudio.Editor
 
             asset.Update();
             List<SfxVariant> takes = new(cue.Variants);
-            foreach (Object item in items)
-            {
-                if (item is AudioClip clip && clip != null)
-                {
-                    takes.Add(new SfxVariant(clip));
-                }
-            }
+            SfxCue.AppendClips(takes, items);
 
             if (takes.Count == cue.Variants.Count)
             {

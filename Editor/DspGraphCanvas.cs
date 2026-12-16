@@ -179,6 +179,20 @@ namespace WallstopStudios.DxAudio.Editor
             return Mathf.Min(1f, zoom * 2f);
         }
 
+        internal static void Quad(MeshWriteData mesh, Vector2 a, Vector2 b, Vector2 c, Vector2 d, Color color, ushort index)
+        {
+            WriteVertex(mesh, a, color);
+            WriteVertex(mesh, b, color);
+            WriteVertex(mesh, c, color);
+            WriteVertex(mesh, d, color);
+            mesh.SetNextIndex(index);
+            mesh.SetNextIndex((ushort)(index + 1));
+            mesh.SetNextIndex((ushort)(index + 2));
+            mesh.SetNextIndex(index);
+            mesh.SetNextIndex((ushort)(index + 2));
+            mesh.SetNextIndex((ushort)(index + 3));
+        }
+
         internal static void WriteRect(MeshWriteData mesh, Rect rect, Color color, ushort first)
         {
             Quad(mesh, rect.min, new Vector2(rect.xMax, rect.yMin), rect.max, new Vector2(rect.xMin, rect.yMax), color, first);
@@ -371,20 +385,6 @@ namespace WallstopStudios.DxAudio.Editor
         {
             MeshWriteData mesh = context.Allocate(4, 6);
             WriteRect(mesh, rect, color, 0);
-        }
-
-        private static void Quad(MeshWriteData mesh, Vector2 a, Vector2 b, Vector2 c, Vector2 d, Color color, ushort index)
-        {
-            WriteVertex(mesh, a, color);
-            WriteVertex(mesh, b, color);
-            WriteVertex(mesh, c, color);
-            WriteVertex(mesh, d, color);
-            mesh.SetNextIndex(index);
-            mesh.SetNextIndex((ushort)(index + 1));
-            mesh.SetNextIndex((ushort)(index + 2));
-            mesh.SetNextIndex(index);
-            mesh.SetNextIndex((ushort)(index + 2));
-            mesh.SetNextIndex((ushort)(index + 3));
         }
 
         private static void WriteVertex(MeshWriteData mesh, Vector2 point, Color color)
