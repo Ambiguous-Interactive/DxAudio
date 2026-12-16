@@ -67,20 +67,37 @@ def editor_stylesheet(colors: dict[str, str], skins: dict[str, dict[str, str]]) 
         check_contrast(
             roles,
             [("text", background) for background in ("canvas", "surface", "selection")]
-            + [(signal, "surface") for signal in ("target", "fit", "saved")],
+            + [
+                (signal, "surface")
+                for signal in ("target", "fit", "saved", "rejected", "warning", "info")
+            ]
+            + [
+                (ink, background)
+                for ink in ("text", "secondary")
+                for background in ("error-surface", "warning-surface", "info-surface")
+            ],
             4.5,
         )
         check_contrast(
             roles,
             [
                 (mark, background)
-                for mark in ("accent", "wire", "rejected")
+                for mark in ("accent", "wire", "rejected", "warning", "info")
                 for background in ("canvas", "surface")
             ]
             + [
                 (signal, background)
                 for signal in ("target", "fit", "saved")
                 for background in ("out-of-range", "grid")
+            ],
+            3,
+        )
+        check_contrast(
+            roles,
+            [
+                ("rejected", "error-surface"),
+                ("warning", "warning-surface"),
+                ("info", "info-surface"),
             ],
             3,
         )

@@ -209,8 +209,10 @@ namespace WallstopStudios.DxAudio.Editor
                 _clear = clear;
                 _fix = fix;
                 _actionLabel = actionLabel;
+                AddToClassList("dxa-findings");
                 RegisterCallback<AttachToPanelEvent>(_ =>
                 {
+                    ApplyTheme();
                     DxAudioProblemSettings.Changed += Draw;
                     Draw();
                 });
@@ -220,19 +222,17 @@ namespace WallstopStudios.DxAudio.Editor
 
             internal static Image Badge(Severity severity)
             {
-                string icon =
-                    severity == Severity.Error ? "console.erroricon.sml"
-                    : severity == Severity.Warn ? "console.warnicon.sml"
-                    : "console.infoicon.sml";
-                Image badge = new()
-                {
-                    image = EditorGUIUtility.IconContent(icon).image,
-                    tooltip = severity.ToString(),
-                    pickingMode = PickingMode.Ignore,
-                };
-                badge.style.width = 14f;
-                badge.style.height = 14f;
+                Image badge = new() { tooltip = severity.ToString(), pickingMode = PickingMode.Ignore };
+                badge.AddToClassList("dxa-marker");
+                badge.AddToClassList(Role(severity));
                 return badge;
+            }
+
+            private static string Role(Severity severity)
+            {
+                return severity == Severity.Error ? "dxa-critical"
+                    : severity == Severity.Warn ? "dxa-warning"
+                    : "dxa-notice";
             }
 
             internal void SetFindings(IReadOnlyList<Finding> findings, Func<int, Action> fix)
@@ -240,6 +240,21 @@ namespace WallstopStudios.DxAudio.Editor
                 _findings = findings;
                 _fix = fix;
                 Draw();
+            }
+
+            private void ApplyTheme()
+            {
+                // Studio and the graph own the palette. Standalone inspectors need a local stylesheet.
+                for (VisualElement host = parent; host != null; host = host.parent)
+                {
+                    if (host.ClassListContains("dxaudio"))
+                    {
+                        EnableInClassList("dxaudio", false);
+                        return;
+                    }
+                }
+
+                DxAudioEditorTheme.Apply(this);
             }
 
             private void Draw()
@@ -257,9 +272,9 @@ namespace WallstopStudios.DxAudio.Editor
                         continue;
                     }
 
-                    bool shared = settings.IsSharedSilence(finding);
+                    string reason = settings.SharedReason(finding);
                     bool personal = DxAudioProblemSettings.IsPersonalSilence(finding.Rule);
-                    if (shared || personal)
+                    if (reason.Length != 0 || personal)
                     {
                         ++hidden;
                         if (!_showSilenced)
@@ -269,7 +284,7 @@ namespace WallstopStudios.DxAudio.Editor
                     }
 
                     ++visible;
-                    DrawFinding(settings, finding, severity, shared, personal, _fix?.Invoke(index));
+                    DrawFinding(settings, finding, severity, reason, personal, _fix?.Invoke(index));
                 }
 
                 if (visible == 0 && hidden == 0 && _clear != null)
@@ -280,6 +295,7 @@ namespace WallstopStudios.DxAudio.Editor
                 if (0 < hidden)
                 {
                     VisualElement row = DxAudioInspectorUi.Row();
+                    row.AddToClassList("dxa-silenced");
                     DxAudioInspectorUi.AddText(row, $"{hidden} silenced");
                     row.Add(
                         new Button(() =>
@@ -295,8 +311,9 @@ namespace WallstopStudios.DxAudio.Editor
                 }
             }
 
-            private void DrawFinding(DxAudioProblemSettings settings, Finding finding, Severity severity, bool shared, bool personal, Action fix)
+            private void DrawFinding(DxAudioProblemSettings settings, Finding finding, Severity severity, string sharedReason, bool personal, Action fix)
             {
+                bool shared = sharedReason.Length != 0;
                 HelpBoxMessageType icon =
                     severity == Severity.Error ? HelpBoxMessageType.Error
                     : severity == Severity.Warn ? HelpBoxMessageType.Warning
@@ -306,12 +323,34 @@ namespace WallstopStudios.DxAudio.Editor
                     : shared ? " (shared silence)"
                     : personal ? " (personal silence)"
                     : string.Empty;
-                Add(new HelpBox(finding.Label + silenced, icon));
+                VisualElement card = new();
+                card.AddToClassList("dxa-finding");
+                card.AddToClassList(Role(severity));
+                Add(card);
+                VisualElement message = new() { tooltip = icon.ToString() };
+                message.AddToClassList("dxa-message");
+                message.Add(Badge(severity));
+                HelpBox body = new(finding.Label + silenced, icon);
+                if (body.Q<Label>() is Label label)
+                {
+                    label.enableRichText = false;
+                }
+                message.Add(body);
+                card.Add(message);
+                if (shared)
+                {
+                    Label saved = new(sharedReason) { enableRichText = false };
+                    saved.AddToClassList("dxa-reason");
+                    card.Add(saved);
+                }
+                VisualElement actions = new();
+                actions.AddToClassList("dxa-actions");
+                card.Add(actions);
                 if (fix != null)
                 {
                     Button button = new(fix) { text = _actionLabel, tooltip = "Go to the source of this problem." };
-                    button.style.alignSelf = Align.FlexStart;
-                    Add(button);
+                    button.AddToClassList("dxa-fix");
+                    actions.Add(button);
                 }
 
                 Foldout options = new() { text = shared || personal ? "Manage Silence" : "Silence", value = false };
@@ -360,7 +399,7 @@ namespace WallstopStudios.DxAudio.Editor
                     }
                 );
                 options.Add(new Button(() => SettingsService.OpenProjectSettings(DxAudioProblemSettings.SettingsPath)) { text = "Change Rule Severity" });
-                Add(options);
+                actions.Add(options);
             }
         }
     }
