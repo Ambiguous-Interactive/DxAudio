@@ -14,6 +14,8 @@ namespace WallstopStudios.DxAudio.Editor
     {
         private const string PreviewName = "DxAudio Preview Source";
 
+        private static readonly float[] Samples = new float[MixMonitorPlayerMeter.SampleCount];
+        private static readonly MixMonitorPlayerMeter Meter = new();
         private static AudioSource _previewSource;
         private static AudioClip _previewSyntheticClip;
         private static object _previewOwner;
@@ -94,7 +96,26 @@ namespace WallstopStudios.DxAudio.Editor
             return OwnsPreview(owner) && _previewSource != null && _previewSource.isPlaying;
         }
 
+        internal static bool TrySamplePeak(object owner, out float peak)
+        {
+            if (!IsPlaying(owner))
+            {
+                peak = 0f;
+                return false;
+            }
+
+            DxAudioMixMonitorWindow.SampleSfxSource(_previewSource, AudioSettings.speakerMode != AudioSpeakerMode.Mono, Samples, Meter);
+            Meter.FinishSample(EditorApplication.timeSinceStartup);
+            peak = Mathf.Max(Meter.Left.Level, Meter.Right.Level);
+            return true;
+        }
+
         internal static AudioSource Play(MusicTrack track)
+        {
+            return Play(track, track, null);
+        }
+
+        internal static AudioSource Play(MusicTrack track, object owner, AudioMixerGroup output)
         {
             if (track == null || track.Clip == null)
             {
@@ -103,7 +124,7 @@ namespace WallstopStudios.DxAudio.Editor
 
             AudioClip previousSynthetic = _previewSyntheticClip;
             _previewSyntheticClip = null;
-            AudioSource source = PlayClip(track, track.Clip, track.VolumeScale, track.StartTimeSeconds);
+            AudioSource source = PlayClip(owner, track.Clip, track.VolumeScale, track.StartTimeSeconds, output);
             if (previousSynthetic != null)
             {
                 Object.DestroyImmediate(previousSynthetic);
@@ -148,6 +169,7 @@ namespace WallstopStudios.DxAudio.Editor
             _releaseCheckAfter = EditorApplication.timeSinceStartup + 0.25d;
             AudioSource source = Source();
             _previewOwner = owner;
+            Meter.Clear();
             source.Stop();
             source.outputAudioMixerGroup = output;
             source.clip = clip;

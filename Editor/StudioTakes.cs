@@ -14,6 +14,19 @@ namespace WallstopStudios.DxAudio.Editor
 
         internal int SelectedIndex { get; private set; } = -1;
 
+        internal ReadOnlySpan<float> Peaks
+        {
+            get
+            {
+                if (SelectedIndex < 0 || _cards.Count <= SelectedIndex)
+                {
+                    return ReadOnlySpan<float>.Empty;
+                }
+
+                return _cards[SelectedIndex].Q<VisualElement>("waveform").userData as float[];
+            }
+        }
+
         private readonly SfxCue _cue;
         private readonly MixMonitorWaveforms _waveforms = new();
         private readonly Label _heading = new();
@@ -92,28 +105,31 @@ namespace WallstopStudios.DxAudio.Editor
             waveform.MarkDirtyRepaint();
         }
 
-        internal void Select(int index, bool render = true)
+        internal bool Select(int index, bool render = true)
         {
             if (_cue == null || index < 0 || _cards.Count <= index || _cue.Variants.Count <= index || !_cards[index].enabledSelf)
             {
-                return;
+                return false;
             }
 
             SfxVariant take = _cue.Variants[index];
             if (take == null || !take.IsPlayable)
             {
-                return;
+                return false;
             }
 
-            Highlight(index);
+            if (index != SelectedIndex)
+            {
+                Highlight(index);
+            }
             if (!render)
             {
-                return;
+                return true;
             }
             VisualElement waveform = _cards[index].Q<VisualElement>("waveform");
             if (take.Clip != null || !take.HasRecipe || waveform.userData != null)
             {
-                return;
+                return true;
             }
 
             SfxRenderRecipe recipe = take.Recipe;
@@ -121,16 +137,17 @@ namespace WallstopStudios.DxAudio.Editor
             if (MixMonitorWaveforms.MaxSamples * sizeof(float) < recipe.EstimatedPcmBytes)
             {
                 SetPeaks(waveform, level, null);
-                return;
+                return true;
             }
             if (!DspClipSink.TryRenderPcm(recipe, out float[] samples, out int frames, out int channels, out _, out string reason))
             {
                 level.text = "Render failed";
                 level.tooltip = reason;
-                return;
+                return true;
             }
 
             SetPeaks(waveform, level, MixMonitorWaveforms.FromPcm(samples, frames, channels));
+            return true;
         }
 
         private void Highlight(int index)
@@ -151,7 +168,7 @@ namespace WallstopStudios.DxAudio.Editor
             }
             string mode =
                 _cue.FollowsTakeOf != null ? $"follows {_cue.FollowsTakeOf.name}"
-                : _cue.PlayableVariantCount < 2 ? string.Empty
+                : !_cue.TryGetPlayableVariant(1, out _) ? string.Empty
                 : _cue.Variation.UseShuffle ? "shuffle cycle"
                 : "random without immediate repeats";
             _heading.text = $"Takes  ·  {_cue.Variants.Count}" + (mode.Length == 0 ? string.Empty : $"  ·  {mode}");

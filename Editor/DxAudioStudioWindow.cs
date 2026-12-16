@@ -5,6 +5,7 @@ namespace WallstopStudios.DxAudio.Editor
     using UnityEditor;
     using UnityEditor.UIElements;
     using UnityEngine;
+    using UnityEngine.Audio;
     using UnityEngine.UIElements;
     using static DxAudioValidation;
     using Object = UnityEngine.Object;
@@ -16,17 +17,29 @@ namespace WallstopStudios.DxAudio.Editor
 
         private DxAudioStudio _studio;
 
-        [MenuItem("Tools/Wallstop Studios/DxAudio/Studio")]
-        private static void Open()
+        internal static DxAudioStudio ShowStudio()
         {
             DxAudioStudioWindow window = GetWindow<DxAudioStudioWindow>();
             window.titleContent = new GUIContent("DxAudio Studio", EditorGUIUtility.ObjectContent(null, typeof(SfxPlayer)).image);
             window.minSize = new Vector2(680f, 400f);
             window.Show();
+            window.CreateGUI();
+            return window._studio;
+        }
+
+        [MenuItem("Tools/Wallstop Studios/DxAudio/Studio")]
+        private static void Open()
+        {
+            _ = ShowStudio();
         }
 
         public void CreateGUI()
         {
+            if (_studio != null && _studio.parent == rootVisualElement)
+            {
+                return;
+            }
+
             rootVisualElement.Clear();
             _studio = new DxAudioStudio(_selection);
             rootVisualElement.Add(_studio);
@@ -60,9 +73,83 @@ namespace WallstopStudios.DxAudio.Editor
         public int Page;
     }
 
-    internal sealed class DxAudioStudio : VisualElement
+    /// <summary>Browse and preview project assets and temporary banks from code or an editor panel.</summary>
+    /// <remarks>
+    /// Use the editor main thread. Construct a Studio and call Load for an isolated session. Call Open to
+    /// control the shared window. Call Stop in a finally block when auditioning outside a panel.
+    /// </remarks>
+    public sealed class DxAudioStudio : VisualElement
     {
         private static readonly string[] Pages = { "SFX", "Music", "Ducks", "Effects" };
+
+        /// <summary>Switches the asset group while keeping the search text.</summary>
+        public StudioPage Page
+        {
+            get => (StudioPage)(_selection.Page + 1);
+            set
+            {
+                int index = (int)value - 1;
+                if (index < 0 || Pages.Length <= index)
+                {
+                    throw new ArgumentOutOfRangeException(nameof(value));
+                }
+                SetPage(index);
+            }
+        }
+
+        /// <summary>The search text before trimming.</summary>
+        public string FilterText => _selection.Filter ?? string.Empty;
+
+        /// <summary>Visible library groups in display order, including matching empty libraries.</summary>
+        public IReadOnlyList<Object> Libraries { get; }
+
+        /// <summary>Visible members and standalone assets. The list updates in place after a search or reload.</summary>
+        public IReadOnlyList<Entry> Results { get; }
+
+        /// <summary>The asset being edited, or null while the selection is hidden.</summary>
+        public Object SelectedAsset { get; private set; }
+
+        /// <summary>The library containing the selected cue or track, or null for a standalone asset or library.</summary>
+        public Object SelectedLibrary => SelectedAsset != null ? _selection.Library : null;
+
+        /// <summary>The selected take's zero-based index, or -1 when none is playable.</summary>
+        public int SelectedTake => _audition != null ? _audition.Takes.SelectedIndex : -1;
+
+        /// <summary>The next playable take's zero-based index, or -1 when there is no other take.</summary>
+        public int NextTake => _audition != null ? _audition.NextIndex : -1;
+
+        /// <summary>The selected take's linear peak bins, or an empty span when its samples are unavailable.</summary>
+        public ReadOnlySpan<float> Waveform => _audition != null ? _audition.Takes.Peaks : ReadOnlySpan<float>.Empty;
+
+        /// <summary>The effective preview route. Null means the default output.</summary>
+        public AudioMixerGroup Output =>
+            _audition != null ? _audition.Output
+            : SelectedAsset is MusicTrack && SelectedLibrary is MusicLibrary library && library != null ? library.MixerGroup
+            : null;
+
+        /// <summary>Whether this Studio owns the currently playing preview.</summary>
+        public bool IsPlaying => SfxAudition.IsPlaying(PreviewOwner);
+
+        /// <summary>Expand or collapse the selected cue's settings. False with no effect when no cue is shown.</summary>
+        public bool CueSettingsExpanded
+        {
+            get => CueSettings?.value ?? false;
+            set
+            {
+                Foldout settings = CueSettings;
+                if (settings != null)
+                {
+                    settings.value = value;
+                }
+            }
+        }
+
+        private object PreviewOwner => _audition != null ? _audition : this;
+
+        private Foldout CueSettings => _details.Q<Foldout>("studio-fields");
+
+        private readonly List<Object> _libraries = new();
+        private readonly List<Entry> _results = new();
 
         private readonly StudioSelection _selection;
         private IReadOnlyList<Object> _assets = Array.Empty<Object>();
@@ -77,13 +164,21 @@ namespace WallstopStudios.DxAudio.Editor
         private readonly List<Button> _pages = new();
         private readonly List<Button> _rows = new();
         private readonly DxAudioInspectorUi.ProblemList _problems = new(Array.Empty<Finding>(), "No active problems.");
+        private StudioAudition _audition;
         private bool _showInfo;
         private bool _searching;
         private bool? _previewPress;
 
+        /// <summary>Creates an empty Studio. Call Load with assets or Refresh to scan the project.</summary>
+        public DxAudioStudio()
+            : this(new StudioSelection()) { }
+
         internal DxAudioStudio(StudioSelection selection)
         {
             _selection = selection;
+            Results = _results.AsReadOnly();
+            Libraries = _libraries.AsReadOnly();
+            RegisterCallback<DetachFromPanelEvent>(_ => Stop());
             _selection.Page = Mathf.Clamp(_selection.Page, 0, Pages.Length - 1);
             DxAudioEditorTheme.Apply(this);
             AddToClassList("dxa-studio");
@@ -134,6 +229,27 @@ namespace WallstopStudios.DxAudio.Editor
             body.Add(_details);
         }
 
+        /// <summary>Returns the Studio in the shared editor window.</summary>
+        public static DxAudioStudio Open()
+        {
+            return DxAudioStudioWindow.ShowStudio();
+        }
+
+        /// <summary>Opens the asset in Authoring. An optional zero-based slot reveals a specific chain stage.</summary>
+        public static void OpenInAuthoring(Object asset, int chainSlot = -1)
+        {
+            if (asset == null)
+            {
+                throw new ArgumentNullException(nameof(asset));
+            }
+            if (chainSlot < -1 || (0 <= chainSlot && (asset is not DspChainAsset chain || chain.Count <= chainSlot)))
+            {
+                throw new ArgumentOutOfRangeException(nameof(chainSlot));
+            }
+
+            DxAudioAuthoringWindow.Open(asset, chainSlot);
+        }
+
         private static int PageOf(Object asset)
         {
             return asset switch
@@ -166,8 +282,10 @@ namespace WallstopStudios.DxAudio.Editor
             }
             if (asset is SfxCue cue)
             {
-                foreach (SfxVariant take in cue.Variants)
+                IReadOnlyList<SfxVariant> variants = cue.Variants;
+                for (int index = 0; index < variants.Count; ++index)
                 {
+                    SfxVariant take = variants[index];
                     if (take != null && take.Clip != null && Contains(take.Clip.name, query))
                     {
                         return true;
@@ -202,29 +320,135 @@ namespace WallstopStudios.DxAudio.Editor
             return string.IsNullOrWhiteSpace(lookup) ? target.name : lookup;
         }
 
-        internal void Refresh()
+        /// <summary>Selects a visible row or library. Supply the library for an asset shared across several banks.</summary>
+        /// <remarks>Selecting the same cue or track in the same library preserves playback. Use Load or Refresh to rebuild the details.</remarks>
+        /// <returns>False for a missing, hidden or ambiguous selection. The current preview stays untouched.</returns>
+        public bool TrySelect(Object target, Object library = null)
+        {
+            if (target == null || (library == null && !ReferenceEquals(library, null)))
+            {
+                return false;
+            }
+
+            if (library == null && _libraries.Contains(target))
+            {
+                Select(null, target);
+                return true;
+            }
+
+            Entry match = null;
+            foreach (Entry row in _results)
+            {
+                if (row.Target != target || (library != null && row.Library != library))
+                {
+                    continue;
+                }
+                if (match != null && match.Library != row.Library)
+                {
+                    return false;
+                }
+                match = row;
+            }
+            if (match == null)
+            {
+                return false;
+            }
+
+            Select(match.Library, target);
+            return true;
+        }
+
+        /// <summary>Selects a playable take by zero-based index. Select a synthetic take to request its waveform.</summary>
+        public bool TrySelectTake(int index)
+        {
+            return _audition != null && _audition.Takes.Select(index);
+        }
+
+        /// <summary>Previews the selected take or track once, including its trim and mixer route.</summary>
+        /// <returns>The shared preview source or null. Always call <see cref="Stop"/> when finished.</returns>
+        public AudioSource Play()
+        {
+            if (_audition != null)
+            {
+                return _audition.Play();
+            }
+            return SelectedAsset is MusicTrack track ? SfxAudition.Play(track, this, Output) : null;
+        }
+
+        /// <summary>Advances to another playable take and previews it. Returns null when none is available.</summary>
+        public AudioSource PlayNext()
+        {
+            return _audition?.PlayNext();
+        }
+
+        /// <summary>Samples this preview's current source peak in linear units, before any mixer effects.</summary>
+        public bool TrySamplePeak(out float peak)
+        {
+            return SfxAudition.TrySamplePeak(PreviewOwner, out peak);
+        }
+
+        /// <summary>Releases this Studio's preview without interrupting another caller.</summary>
+        public void Stop()
+        {
+            if (_audition != null)
+            {
+                _audition.Stop();
+                return;
+            }
+
+            SfxAudition.DestroyPreview(this);
+        }
+
+        /// <summary>Focuses the current findings when Studio is attached to a panel.</summary>
+        public void ShowProblems()
+        {
+            VisualElement panel = _details.Q("studio-problems");
+            if (panel != null && panel.panel != null)
+            {
+                panel.Focus();
+                _details.ScrollTo(panel);
+                _details.ScrollTo(panel.Q("studio-problem-count"));
+            }
+        }
+
+        /// <summary>Replaces the asset list with the project's audio assets.</summary>
+        public void Refresh()
         {
             List<Object> assets = new();
             DxAudioAuthoringWindow.CollectAssets(assets);
             Load(assets);
         }
 
-        internal void Search(string query)
+        /// <summary>Filter by key, name, clip or label. Keep the current preview if it still matches. Pass null or empty text to clear.</summary>
+        public void Search(string query)
         {
+            query ??= string.Empty;
             _selection.Filter = query;
             _search.SetValueWithoutNotify(query);
-            Filter();
+            Filter(keepPreview: true);
         }
 
-        internal void Load(IReadOnlyList<Object> assets)
+        /// <summary>Browses the supplied assets, including the members of any libraries.</summary>
+        /// <remarks>Call Load again after editing temporary assets. Null clears this session.</remarks>
+        public void Load(IReadOnlyList<Object> assets)
         {
-            _assets = assets;
+            _assets = assets ?? Array.Empty<Object>();
             _findings.Clear();
             Filter();
         }
 
         internal void Select(Object library, Object target)
         {
+            Select(library, target, reload: false);
+        }
+
+        internal void Select(Object library, Object target, bool reload)
+        {
+            if (!reload && SamePreview(library, target))
+            {
+                return;
+            }
+
             _selection.Library = library;
             _selection.Target = target;
             bool found = false;
@@ -237,6 +461,7 @@ namespace WallstopStudios.DxAudio.Editor
             }
 
             ClearDetails();
+            SelectedAsset = target;
             if (target == null)
             {
                 return;
@@ -273,7 +498,8 @@ namespace WallstopStudios.DxAudio.Editor
                 workspace.Add(work);
                 VisualElement sidebar = new();
                 sidebar.AddToClassList("dxa-sidebar");
-                sidebar.Add(new StudioAudition(cue, library as SfxLibrary, takes));
+                _audition = new StudioAudition(cue, library as SfxLibrary, takes);
+                sidebar.Add(_audition);
                 AddProblems(sidebar, target);
                 workspace.Add(sidebar);
                 return;
@@ -301,12 +527,11 @@ namespace WallstopStudios.DxAudio.Editor
             {
                 return false;
             }
-            StudioAudition audition = _details.Q<StudioAudition>();
-            if (audition == null || !audition.Q<Button>("studio-play").enabledSelf)
+            if (_audition == null || !_audition.Q<Button>("studio-play").enabledSelf)
             {
                 return false;
             }
-            audition.Toggle();
+            _audition.Toggle();
             return true;
         }
 
@@ -386,25 +611,23 @@ namespace WallstopStudios.DxAudio.Editor
             }
         }
 
-        private void ShowProblems()
-        {
-            VisualElement panel = _details.Q("studio-problems");
-            if (panel != null)
-            {
-                panel.Focus();
-                _details.ScrollTo(panel);
-                _details.ScrollTo(panel.Q("studio-problem-count"));
-            }
-        }
-
         private void UpdateHint(bool searching)
         {
             _searching = searching;
             _hint.style.display = string.IsNullOrEmpty(_selection.Filter) && !searching ? DisplayStyle.Flex : DisplayStyle.None;
         }
 
+        private bool SamePreview(Object library, Object target)
+        {
+            return target != null && target is SfxCue or MusicTrack && SelectedAsset == target && SelectedLibrary == library;
+        }
+
         private void ClearDetails()
         {
+            // A studio used off panel has no DetachFromPanelEvent to stop the preview.
+            Stop();
+            _audition = null;
+            SelectedAsset = null;
             _details.Clear();
             _details.scrollOffset = Vector2.zero;
             _jump.SetEnabled(false);
@@ -507,7 +730,7 @@ namespace WallstopStudios.DxAudio.Editor
                 }
                 Select(library, cue);
             }
-            Foldout fields = _details.Q<Foldout>("studio-fields");
+            Foldout fields = CueSettings;
             fields.value = true;
             fields.schedule.Execute(() => SfxCueEditor.FixFinding(finding, fields));
         }
@@ -524,8 +747,11 @@ namespace WallstopStudios.DxAudio.Editor
 
         private void SetPage(int page)
         {
-            _selection.Page = page;
-            Filter();
+            if (_selection.Page != page)
+            {
+                _selection.Page = page;
+                Filter();
+            }
         }
 
         private List<Finding> Findings(Object target)
@@ -538,7 +764,7 @@ namespace WallstopStudios.DxAudio.Editor
             return findings;
         }
 
-        private void Filter()
+        private void Filter(bool keepPreview = false)
         {
             UpdateHint(_searching);
             for (int index = 0; index < _pages.Count; ++index)
@@ -548,6 +774,8 @@ namespace WallstopStudios.DxAudio.Editor
             string query = _selection.Filter?.Trim() ?? string.Empty;
             _tree.Clear();
             _rows.Clear();
+            _libraries.Clear();
+            _results.Clear();
             HashSet<Object> assigned = new();
             List<DxAudioAssetDetails.Member> members = new();
             bool showLibrary = false;
@@ -560,10 +788,6 @@ namespace WallstopStudios.DxAudio.Editor
 
                 DxAudioAssetDetails.CollectMembers(library, string.Empty, members);
                 bool match = Matches(library, null, query);
-                if (match && library == _selection.Target)
-                {
-                    showLibrary = true;
-                }
                 int before = _rows.Count;
                 string kind = library is MusicLibrary ? "track" : "cue";
                 string suffix = members.Count == 1 ? string.Empty : "s";
@@ -583,6 +807,8 @@ namespace WallstopStudios.DxAudio.Editor
                 }
                 if (match || before < _rows.Count)
                 {
+                    _libraries.Add(library);
+                    showLibrary = showLibrary || library == _selection.Target;
                     Button edit = new(() => Select(null, library)) { text = "Edit library" };
                     edit.AddToClassList("dxa-edit-library");
                     group.Add(edit);
@@ -618,7 +844,15 @@ namespace WallstopStudios.DxAudio.Editor
                 first ??= entry;
                 if (entry.Library == _selection.Library && entry.Target == _selection.Target)
                 {
-                    Select(entry.Library, entry.Target);
+                    // Search rebuilt just the tree. Keep the matching preview and the current take.
+                    if (keepPreview && SamePreview(entry.Library, entry.Target))
+                    {
+                        row.AddToClassList("dxa-selected");
+                        return;
+                    }
+
+                    // Reload the details on an explicit refresh, even for the same asset.
+                    Select(entry.Library, entry.Target, reload: true);
                     return;
                 }
             }
@@ -644,7 +878,9 @@ namespace WallstopStudios.DxAudio.Editor
 
         private void AddRow(VisualElement group, Object library, Object asset, int slot)
         {
-            Button row = new(() => Select(library, asset)) { userData = new Entry(library, asset) };
+            Entry entry = new(library, asset, slot);
+            _results.Add(entry);
+            Button row = new(() => Select(library, asset)) { userData = entry };
             row.AddToClassList("dxa-studio-item");
             group.Add(row);
             _rows.Add(row);
@@ -694,15 +930,23 @@ namespace WallstopStudios.DxAudio.Editor
             }
         }
 
-        private sealed class Entry
+        /// <summary>A visible member or standalone asset in display order.</summary>
+        public sealed class Entry
         {
-            internal readonly Object Library;
-            internal readonly Object Target;
+            /// <summary>The owning library, or null for standalone assets.</summary>
+            public Object Library { get; }
 
-            internal Entry(Object library, Object target)
+            /// <summary>The asset. A missing library slot has a null target.</summary>
+            public Object Target { get; }
+
+            /// <summary>One-based slot in the library, or zero for a standalone asset.</summary>
+            public int Slot { get; }
+
+            internal Entry(Object library, Object target, int slot)
             {
                 Library = library;
                 Target = target;
+                Slot = slot;
             }
         }
     }

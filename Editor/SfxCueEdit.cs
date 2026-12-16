@@ -66,6 +66,21 @@ namespace WallstopStudios.DxAudio.Editor
             Graph = cue.Graph;
         }
 
+        internal static (float Minimum, float Maximum) EnabledCutoffs(float lower, float upper)
+        {
+            return lower == 0f && upper == 0f ? (8_000f, 16_000f) : (lower, upper);
+        }
+
+        internal static SfxVariation? GetPreset(Preset preset)
+        {
+            return preset switch
+            {
+                Preset.PitchStable => new SfxVariation(true, 0f, 0f, 0f, 0f),
+                Preset.Subtle => new SfxVariation(true, -50f, 50f, -1.5f, 0f),
+                _ => null,
+            };
+        }
+
         private static bool InRange(float value, float maximum)
         {
             return 0f <= value && value <= maximum;
@@ -93,6 +108,33 @@ namespace WallstopStudios.DxAudio.Editor
 
             gain = StudioVariation.SpatialGain(FalloffStartUnits, FalloffEndUnits, distance);
             return true;
+        }
+
+        /// <summary>Sets the inspector's pitch and level ranges. Keeps shuffle and low-pass settings.</summary>
+        /// <returns>False for an unknown preset, leaving the draft unchanged.</returns>
+        public bool TryApplyPreset(Preset preset)
+        {
+            if (GetPreset(preset) is not SfxVariation range)
+            {
+                return false;
+            }
+
+            Variation.UsePitchCents = range.UsePitchCents;
+            Variation.MinimumPitchCents = range.MinimumPitchCents;
+            Variation.MaximumPitchCents = range.MaximumPitchCents;
+            Variation.MinimumAttenuationDecibels = range.MinimumAttenuationDecibels;
+            Variation.MaximumAttenuationDecibels = range.MaximumAttenuationDecibels;
+            return true;
+        }
+
+        /// <summary>Enables or disables cutoff variation. Only a new range takes the inspector defaults.</summary>
+        public void SetLowPass(bool enabled)
+        {
+            Variation.UseLowPass = enabled;
+            if (enabled)
+            {
+                (Variation.MinimumLowPassHertz, Variation.MaximumLowPassHertz) = EnabledCutoffs(Variation.MinimumLowPassHertz, Variation.MaximumLowPassHertz);
+            }
         }
 
         /// <summary>Appends clips in order at full gain, including repeats. Skips missing clips.</summary>
@@ -189,6 +231,15 @@ namespace WallstopStudios.DxAudio.Editor
             {
                 Object.DestroyImmediate(draft);
             }
+        }
+
+        /// <summary>Pitch and level presets available on a cue.</summary>
+        public enum Preset
+        {
+            [Obsolete("Select a variation preset.", true)]
+            Unknown = 0,
+            PitchStable = 1,
+            Subtle = 2,
         }
     }
 }

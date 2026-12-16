@@ -512,9 +512,9 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             }
         }
 
-        [TestCase("Pitch Stable", 0f, 0f)]
-        [TestCase("Subtle", 50f, -1.5f)]
-        public void ApplyingAPresetCanBeUndoneAndLeavesShuffleAndCutoffAlone(string preset, float pitch, float level)
+        [TestCase("Pitch Stable", SfxCueEdit.Preset.PitchStable, 0f, 0f)]
+        [TestCase("Subtle", SfxCueEdit.Preset.Subtle, 50f, -1.5f)]
+        public void ApplyingAPresetCanBeUndoneAndLeavesShuffleAndCutoffAlone(string preset, SfxCueEdit.Preset selection, float pitch, float level)
         {
             using MadeObjects made = new();
             SfxVariation original = new(false, 12f, 24f, -7f, -3f)
@@ -528,8 +528,13 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             SerializedObject asset = new(cue);
             VisualElement view = new SfxVariationDrawer().CreatePropertyGUI(asset.FindProperty("_variation"));
             Undo.IncrementCurrentGroup();
+            SfxCueEdit draft = new(cue);
+            Assert.That(draft.TryApplyPreset(default), Is.False);
+            Assert.That(draft.Variation, Is.EqualTo(original));
+            Assert.That(draft.TryApplyPreset(selection), Is.True);
             Press(view, preset);
             Undo.FlushUndoRecordObjects();
+            Assert.That(cue.Variation, Is.EqualTo(draft.Variation));
 
             Assert.That(cue.Variation.UsePitchCents, Is.True);
             Assert.That(cue.Variation.MinimumPitchCents, Is.EqualTo(-pitch));
@@ -554,7 +559,16 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             SfxCue untouched = made.Track(SfxCue.Create(null));
             SerializedObject edit = new(new Object[] { authored, untouched });
             Undo.IncrementCurrentGroup();
+            SfxCueEdit first = new(authored);
+            SfxCueEdit second = new(untouched);
+            first.SetLowPass(false);
+            second.SetLowPass(false);
+            Assert.That(second.Variation, Is.EqualTo(new SfxVariation()));
+            first.SetLowPass(true);
+            second.SetLowPass(true);
             SfxVariationDrawer.SetLowPass(edit, "_variation", true);
+            Assert.That(first.Variation, Is.EqualTo(authored.Variation));
+            Assert.That(second.Variation, Is.EqualTo(untouched.Variation));
 
             Assert.That(authored.Variation.UseLowPass, Is.True);
             Assert.That(authored.Variation.MinimumLowPassHertz, Is.EqualTo(4_000f));

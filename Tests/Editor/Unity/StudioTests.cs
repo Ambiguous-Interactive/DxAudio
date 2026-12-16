@@ -10,6 +10,120 @@ namespace WallstopStudios.DxAudio.Tests.Editor
     public sealed class StudioTests
     {
         [Test]
+        public void BrowseATemporaryBankAndAuditionTheSelectedLibraryThroughThePublicApi()
+        {
+            using MadeObjects made = new();
+            AudioClip step = made.Track(AudioClip.Create("Stone", 16_000, 1, 8_000, false));
+            AudioClip boot = made.Track(AudioClip.Create("Boot", 16_000, 1, 8_000, false));
+            float[] pcm = new float[boot.samples];
+            pcm[pcm.Length - 1] = -0.75f;
+            Assert.That(boot.SetData(pcm, 0), Is.True);
+            SfxCue cue = made.Track(SfxCue.Create(new[] { new SfxVariant(step), null, new SfxVariant(boot, 0.25f) }, "Walk"));
+            SfxLibrary inside = made.Track(SfxLibrary.Create(new[] { null, cue }));
+            SfxLibrary outside = made.Track(SfxLibrary.Create(new[] { cue }));
+            outside.name = "Courtyard";
+            DxAudioStudio studio = new();
+            studio.Load(new Object[] { inside, outside, cue });
+            Assert.That(studio.Page, Is.EqualTo(StudioPage.Sfx));
+            Assert.That(studio.Libraries.Count, Is.EqualTo(2));
+            Assert.That(studio.Results.Count, Is.EqualTo(3));
+            Assert.That(studio.Results[0].Target == null, Is.True);
+            Assert.That(studio.Results[1].Slot, Is.EqualTo(2));
+            Assert.That(studio.Results[1].Library == inside && studio.Results[1].Target == cue, Is.True);
+            Assert.That(studio.TrySelect(outside), Is.True);
+            Assert.That(studio.TrySelect(cue), Is.False);
+            Assert.That(studio.SelectedAsset == outside, Is.True);
+            Assert.That(studio.TrySelect(cue, outside), Is.True);
+            Assert.That(studio.SelectedTake, Is.Zero);
+            Assert.That(studio.NextTake, Is.EqualTo(2));
+            Assert.That(studio.TrySelectTake(1), Is.False);
+            Assert.That(studio.TrySelectTake(2), Is.True);
+            Assert.That(studio.Waveform[studio.Waveform.Length - 1], Is.EqualTo(0.75f));
+            try
+            {
+                AudioSource source = studio.Play();
+                Assert.That(source != null && source.clip == boot && studio.IsPlaying, Is.True);
+                Assert.That(source.time, Is.EqualTo(0.25f).Within(0.001f));
+                Assert.That(studio.Output == null && source.outputAudioMixerGroup == null, Is.True);
+                studio.Search("  courtyard ");
+                Assert.That(studio.FilterText, Is.EqualTo("  courtyard "));
+                Assert.That(studio.Results.Count, Is.EqualTo(1));
+                Assert.That(studio.SelectedLibrary == outside && studio.SelectedAsset == cue, Is.True);
+                Assert.That(studio.TrySelect(cue, inside), Is.False);
+                Assert.That(studio.TrySelect(cue, outside), Is.True);
+                Assert.That(studio.SelectedTake, Is.EqualTo(2));
+                Assert.That(studio.TrySelectTake(2), Is.True);
+                Assert.That(source != null && source.clip == boot, Is.True);
+                Assert.That(studio.IsPlaying, Is.True);
+                Assert.That(studio.PlayNext().clip == step, Is.True);
+                Assert.That(studio.SelectedTake, Is.Zero);
+                studio.Search("missing");
+                Assert.That(studio.SelectedAsset == null && studio.SelectedLibrary == null, Is.True);
+                Assert.That(studio.NextTake, Is.EqualTo(-1));
+                Assert.That(studio.Waveform.Length, Is.Zero);
+                Assert.That(studio.TrySamplePeak(out float level), Is.False);
+                Assert.That(level, Is.Zero);
+                studio.Search(null);
+                Assert.That(studio.SelectedLibrary == outside, Is.True);
+                studio.Load(null);
+                Assert.That(studio.Results.Count, Is.Zero);
+                Assert.That(studio.Libraries.Count, Is.Zero);
+            }
+            finally
+            {
+                studio.Stop();
+            }
+        }
+
+        [Test]
+        public void TwoStudiosPreviewingTheSameTrackCannotStopEachOther()
+        {
+            using MadeObjects made = new();
+            MusicTrack song = made.Track(MusicTrack.Create(made.Track(AudioClip.Create("Waves", 16_000, 1, 8_000, false)), "Sea", volumeScale: 0.75f, startTimeSeconds: 0.5f));
+            MusicLibrary music = made.Track(MusicLibrary.Create(new[] { song }));
+            DxAudioStudio first = new() { Page = StudioPage.Music };
+            DxAudioStudio second = new() { Page = StudioPage.Music };
+            try
+            {
+                foreach (DxAudioStudio studio in new[] { first, second })
+                {
+                    studio.Load(new Object[] { music });
+                    studio.Search("sea");
+                    Assert.That(studio.TrySelect(song, music), Is.True);
+                    Assert.That(studio.SelectedTake, Is.EqualTo(-1));
+                    studio.CueSettingsExpanded = true;
+                    Assert.That(studio.CueSettingsExpanded, Is.False);
+                    Assert.That(studio.TrySelectTake(0), Is.False);
+                    Assert.That(studio.PlayNext() == null, Is.True);
+                    AudioSource source = studio.Play();
+                    Assert.That(source != null && source.clip == song.Clip, Is.True);
+                    Assert.That(source.time, Is.EqualTo(0.5f).Within(0.001f));
+                    Assert.That(source.volume, Is.EqualTo(0.75f));
+                    studio.Search(" SEA ");
+                    Assert.That(studio.TrySelect(song, music), Is.True);
+                    Assert.That(source != null && source.clip == song.Clip, Is.True);
+                    Assert.That(studio.IsPlaying, Is.True);
+                }
+                first.Stop();
+                Assert.That(first.TrySamplePeak(out _), Is.False);
+                Assert.That(second.IsPlaying, Is.True);
+                Assert.That(second.TrySamplePeak(out float peak), Is.True);
+                Assert.That(peak, Is.Zero);
+                second.Page = StudioPage.Sfx;
+                Assert.That(second.IsPlaying, Is.False);
+                Assert.That(second.Play() == null, Is.True);
+                Assert.Throws<System.ArgumentOutOfRangeException>(() => second.Page = (StudioPage)5);
+                Assert.Throws<System.ArgumentNullException>(() => DxAudioStudio.OpenInAuthoring(null));
+                Assert.Throws<System.ArgumentOutOfRangeException>(() => DxAudioStudio.OpenInAuthoring(song, 0));
+            }
+            finally
+            {
+                first.Stop();
+                second.Stop();
+            }
+        }
+
+        [Test]
         public void AClipDroppedAfterASyntheticTakeDoesNotInheritItsRecipe()
         {
             using MadeObjects made = new();
@@ -106,6 +220,70 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             Assert.That(takes.SelectedIndex, Is.Zero);
             Assert.That(takes.Q<Label>("peak-0").text, Is.EqualTo("No waveform"));
             Assert.That(takes.Q<Label>("length-0").text, Is.EqualTo("41.67 s"));
+        }
+
+        [TestCase(false)]
+        [TestCase(true)]
+        public void MatchingSearchKeepsTheTakeWaveformAndPreviewUntilTheCueIsHiddenOrReloaded(bool loose)
+        {
+            using MadeObjects made = new();
+            AudioClip first = made.Track(AudioClip.Create("Pine", 16_000, 1, 8_000, false));
+            AudioClip second = made.Track(AudioClip.Create("Oak", 16_000, 1, 8_000, false));
+            SfxCue cue = made.Track(SfxCue.Create(new[] { new SfxVariant(first), new SfxVariant(second) }, "Walk"));
+            cue.name = "Step";
+            SfxLibrary a = made.Track(SfxLibrary.Create(new[] { cue }));
+            SfxLibrary b = made.Track(SfxLibrary.Create(new[] { cue }));
+            b.name = "Garden";
+            Object[] assets = loose ? new Object[] { cue } : new Object[] { a, b, cue };
+            StudioSelection state = new() { Target = cue, Library = loose ? null : b };
+            DxAudioStudio studio = new(state);
+            studio.Load(assets);
+            StudioTakes takes = studio.Q<StudioTakes>();
+            StudioAudition audition = studio.Q<StudioAudition>();
+            takes.Select(1);
+            Foldout fields = studio.Q<Foldout>("studio-fields");
+            Assert.That(studio.CueSettingsExpanded, Is.False);
+            fields.value = true;
+            Assert.That(studio.CueSettingsExpanded, Is.True);
+            studio.CueSettingsExpanded = false;
+            Assert.That(fields.value, Is.False);
+            studio.CueSettingsExpanded = true;
+            object peaks = takes.Q<Button>("take-1").Q("waveform").userData;
+            Assert.That(peaks, Is.InstanceOf<float[]>());
+            try
+            {
+                AudioSource source = audition.Play();
+                Assert.That(source != null && source.clip == second, Is.True);
+                source.timeSamples = 1_024;
+                foreach (string query in new[] { " wAL ", "step", "pin", "OAK", loose ? "Walk" : "Garden", string.Empty })
+                {
+                    studio.Search(query);
+                    Assert.That(studio.Q<StudioTakes>(), Is.SameAs(takes));
+                    Assert.That(takes.SelectedIndex, Is.EqualTo(1));
+                    Assert.That(takes.Q<Button>("take-1").Q("waveform").userData, Is.SameAs(peaks));
+                    Assert.That(studio.Q<StudioAudition>(), Is.SameAs(audition));
+                    Assert.That(audition.Source == source && source != null, Is.True);
+                    Assert.That(source.timeSamples, Is.EqualTo(1_024).Within(64));
+                    Assert.That(studio.Q<Foldout>("studio-fields").value, Is.True);
+                    Assert.That(studio.Query<Button>(className: "dxa-selected").ToList().Count, Is.EqualTo(1));
+                    Assert.That(state.Library == (loose ? null : b), Is.True);
+                }
+
+                studio.Search("missing");
+                Assert.That(studio.Q<StudioTakes>() == null, Is.True);
+                Assert.That(audition.Source == null, Is.True);
+                studio.Search("Walk");
+                StudioTakes restored = studio.Q<StudioTakes>();
+                Assert.That(restored != null, Is.True);
+                Assert.That(restored, Is.Not.SameAs(takes));
+                Assert.That(restored.SelectedIndex, Is.Zero);
+                studio.Load(assets);
+                Assert.That(studio.Q<StudioTakes>(), Is.Not.SameAs(restored), "Undo and project changes must refresh the details.");
+            }
+            finally
+            {
+                audition.Stop();
+            }
         }
 
         [Test]

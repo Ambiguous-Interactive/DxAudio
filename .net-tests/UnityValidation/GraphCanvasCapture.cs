@@ -455,7 +455,15 @@ namespace WallstopStudios.DxAudio.Validation
                     {
                         throw new InvalidOperationException("Space did not leave the selected take playing.");
                     }
-                    Required(browser.GetType(), "Select", typeof(Object), typeof(Object)).Invoke(browser, new object[] { library, steps });
+                    MethodInfo reloadSelect = browser.GetType().GetMethod("Select", InstanceMethods, null, new[] { typeof(Object), typeof(Object), typeof(bool) }, null);
+                    if (reloadSelect != null)
+                    {
+                        reloadSelect.Invoke(browser, new object[] { library, steps, true });
+                    }
+                    else
+                    {
+                        Required(browser.GetType(), "Select", typeof(Object), typeof(Object)).Invoke(browser, new object[] { library, steps });
+                    }
                 }
                 Capture("minimum.png", 680, 400);
                 ToolbarSearchField filter = view.Q<ToolbarSearchField>();

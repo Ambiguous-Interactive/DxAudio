@@ -21,10 +21,9 @@ namespace WallstopStudios.DxAudio.Editor
                 variation.FindPropertyRelative(nameof(SfxVariation.UseLowPass)).boolValue = enabled;
                 SerializedProperty lower = variation.FindPropertyRelative(nameof(SfxVariation.MinimumLowPassHertz));
                 SerializedProperty upper = variation.FindPropertyRelative(nameof(SfxVariation.MaximumLowPassHertz));
-                if (enabled && lower.floatValue == 0f && upper.floatValue == 0f)
+                if (enabled)
                 {
-                    lower.floatValue = 8_000f;
-                    upper.floatValue = 16_000f;
+                    (lower.floatValue, upper.floatValue) = SfxCueEdit.EnabledCutoffs(lower.floatValue, upper.floatValue);
                 }
                 edit.ApplyModifiedPropertiesWithoutUndo();
             }
@@ -80,8 +79,8 @@ namespace WallstopStudios.DxAudio.Editor
             root.Add(cutoff);
             HelpBox warning = new("Check the range limits. Pitch allows -1,200 to 1,200 cents, level -24 to 0 dB, and cutoff 500 to 20,000 Hz.", HelpBoxMessageType.Warning);
             root.Add(warning);
-            presets.Add(new Button(() => ApplyPreset(0f, 0f, "Pitch Stable")) { text = "Pitch Stable" });
-            presets.Add(new Button(() => ApplyPreset(50f, -1.5f, "Subtle")) { text = "Subtle" });
+            AddPreset(SfxCueEdit.Preset.PitchStable, "Pitch Stable");
+            AddPreset(SfxCueEdit.Preset.Subtle, "Subtle");
 
             lowPass.RegisterValueChangedCallback(change =>
             {
@@ -93,17 +92,22 @@ namespace WallstopStudios.DxAudio.Editor
             Refresh();
             return root;
 
-            void ApplyPreset(float cents, float decibels, string name)
+            void AddPreset(SfxCueEdit.Preset preset, string name)
             {
-                asset.Update();
-                Undo.SetCurrentGroupName(name);
-                usePitch.boolValue = true;
-                minPitch.floatValue = -cents;
-                maxPitch.floatValue = cents;
-                minLevel.floatValue = decibels;
-                maxLevel.floatValue = 0f;
-                asset.ApplyModifiedProperties();
-                Refresh();
+                presets.Add(new Button(Apply) { text = name });
+                void Apply()
+                {
+                    SfxVariation range = SfxCueEdit.GetPreset(preset).Value;
+                    asset.Update();
+                    Undo.SetCurrentGroupName(name);
+                    usePitch.boolValue = range.UsePitchCents;
+                    minPitch.floatValue = range.MinimumPitchCents;
+                    maxPitch.floatValue = range.MaximumPitchCents;
+                    minLevel.floatValue = range.MinimumAttenuationDecibels;
+                    maxLevel.floatValue = range.MaximumAttenuationDecibels;
+                    asset.ApplyModifiedProperties();
+                    Refresh();
+                }
             }
 
             void Refresh()

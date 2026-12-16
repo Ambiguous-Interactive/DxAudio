@@ -73,8 +73,34 @@ namespace WallstopStudios.DxAudio.Editor
             VisualElement transport = DxAudioInspectorUi.AddSection(container, "Clip Preview");
             transport.Add(new Label($"Starts at {track.StartTimeSeconds:0.###}s of {clip.length:0.###}s."));
             VisualElement controls = DxAudioInspectorUi.Row();
-            controls.Add(new Button(() => SfxAudition.Play(track)) { text = "Audition Clip" });
-            controls.Add(new Button(SfxAudition.Stop) { text = "Stop" });
+            void Preview(bool play)
+            {
+                DxAudioStudio studio = controls.GetFirstAncestorOfType<DxAudioStudio>();
+                if (studio != null && studio.SelectedAsset == track)
+                {
+                    if (play)
+                    {
+                        studio.Play();
+                    }
+                    else
+                    {
+                        studio.Stop();
+                    }
+                    return;
+                }
+
+                if (play)
+                {
+                    SfxAudition.Play(track);
+                }
+                else
+                {
+                    SfxAudition.DestroyPreview(track);
+                }
+            }
+
+            controls.Add(new Button(() => Preview(true)) { text = "Audition Clip" });
+            controls.Add(new Button(() => Preview(false)) { text = "Stop" });
             transport.Add(controls);
 
             VisualElement section = DxAudioInspectorUi.AddSection(container, "Clip Import");

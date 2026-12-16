@@ -1,6 +1,5 @@
 namespace WallstopStudios.DxAudio.Editor
 {
-    using System;
     using UnityEditor;
     using UnityEditor.UIElements;
     using UnityEngine;
@@ -33,7 +32,9 @@ namespace WallstopStudios.DxAudio.Editor
             }
         }
 
-        private AudioMixerGroup Output =>
+        internal StudioTakes Takes => _takes;
+
+        internal AudioMixerGroup Output =>
             _cue != null && _cue.MixerGroupOverride != null ? _cue.MixerGroupOverride
             : _library != null ? _library.MixerGroup
             : null;
@@ -49,8 +50,6 @@ namespace WallstopStudios.DxAudio.Editor
         private readonly Label _output = new() { name = "studio-output" };
         private readonly Label _level = new() { name = "studio-db" };
         private readonly VisualElement _fill = new();
-        private readonly float[] _buffer = new float[MixMonitorPlayerMeter.SampleCount];
-        private readonly MixMonitorPlayerMeter _meter = new();
         private readonly IVisualElementScheduledItem _update;
         private double _started;
         private int? _shownLevel;
@@ -81,7 +80,7 @@ namespace WallstopStudios.DxAudio.Editor
             summary.AddToClassList("dxa-summary");
             Add(summary);
             AddRow(summary, "Selected", _selected);
-            _next = new Button(PlayNext) { name = "studio-next" };
+            _next = new Button(() => PlayNext()) { name = "studio-next" };
             AddRow(summary, "Next take", _next);
             AddRow(summary, "Output", _output);
             AddRow(this, "Source peak", _level);
@@ -143,18 +142,10 @@ namespace WallstopStudios.DxAudio.Editor
             return Source;
         }
 
-        internal void PlayNext()
+        internal AudioSource PlayNext()
         {
             int next = NextIndex;
-            if (0 <= next)
-            {
-                _takes.Select(next, render: false);
-                // The cue can gain a take before the grid has rebuilt its cards.
-                if (_takes.SelectedIndex == next)
-                {
-                    Play();
-                }
-            }
+            return 0 <= next && _takes.Select(next, render: false) ? Play() : null;
         }
 
         internal void Stop()
@@ -162,7 +153,6 @@ namespace WallstopStudios.DxAudio.Editor
             _update.Pause();
             SfxAudition.DestroyPreview(this);
             Source = null;
-            _meter.Clear();
             ShowAction(false);
             _shownLevel = null;
             ShowLevel(0f);
@@ -258,7 +248,7 @@ namespace WallstopStudios.DxAudio.Editor
         private void Tick()
         {
             double now = EditorApplication.timeSinceStartup;
-            if (!SfxAudition.IsPlaying(this))
+            if (!SfxAudition.TrySamplePeak(this, out float peak))
             {
                 if (_started + 0.25d <= now)
                 {
@@ -267,9 +257,7 @@ namespace WallstopStudios.DxAudio.Editor
                 return;
             }
 
-            DxAudioMixMonitorWindow.SampleSfxSource(Source, AudioSettings.speakerMode != AudioSpeakerMode.Mono, _buffer, _meter);
-            _meter.FinishSample(now);
-            ShowLevel(Math.Max(_meter.Left.Level, _meter.Right.Level));
+            ShowLevel(peak);
         }
     }
 }
