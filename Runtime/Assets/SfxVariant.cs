@@ -27,6 +27,9 @@ namespace WallstopStudios.DxAudio
         /// <summary>Level reduction applied before per-play variation, in decibels.</summary>
         public float AttenuationDecibels => SafeLevel(_attenuationDecibels);
 
+        /// <summary>Optional gameplay context group for this take, such as a surface or speed.</summary>
+        public string Context => _context ?? string.Empty;
+
         /// <summary>Whether this slot holds a clip or a renderable recipe. An empty inspector slot does not.</summary>
         public bool IsPlayable => _clip != null || (_recipe != null && _recipe.CanRender);
 
@@ -65,26 +68,41 @@ namespace WallstopStudios.DxAudio
         [Tooltip("Optional render recipe used to synthesize this take into a warm-up AudioClip when Clip is empty.")]
         private SfxRenderRecipe _recipe;
 
+        [SerializeField]
+        [Tooltip("Optional gameplay context group for this take, such as a surface or speed (for example wood/walk). Empty matches untagged context queries.")]
+        private string _context;
+
         public SfxVariant() { }
 
         public SfxVariant(AudioClip clip, float startTimeSeconds = 0f)
-            : this(clip, startTimeSeconds, 0f) { }
+            : this(clip, startTimeSeconds, 0f, null) { }
 
         public SfxVariant(AudioClip clip, float startTimeSeconds, float attenuationDecibels)
+            : this(clip, startTimeSeconds, attenuationDecibels, null) { }
+
+        public SfxVariant(AudioClip clip, float startTimeSeconds, float attenuationDecibels, string context)
         {
             _clip = clip;
             _startTimeSeconds = startTimeSeconds;
             _attenuationDecibels = SafeLevel(attenuationDecibels);
+            _context = context;
         }
 
         /// <summary>Builds a synthetic take driven by <paramref name="recipe"/>.</summary>
         public static SfxVariant FromRecipe(SfxRenderRecipe recipe, float startTimeSeconds = 0f, float attenuationDecibels = 0f)
+        {
+            return FromRecipe(recipe, startTimeSeconds, attenuationDecibels, null);
+        }
+
+        /// <summary>Builds a synthetic take driven by <paramref name="recipe"/> in gameplay <paramref name="context"/>.</summary>
+        public static SfxVariant FromRecipe(SfxRenderRecipe recipe, float startTimeSeconds, float attenuationDecibels, string context)
         {
             return new SfxVariant
             {
                 _recipe = recipe,
                 _startTimeSeconds = startTimeSeconds,
                 _attenuationDecibels = SafeLevel(attenuationDecibels),
+                _context = context,
             };
         }
 
@@ -195,6 +213,11 @@ namespace WallstopStudios.DxAudio
         private static float SafeLevel(float decibels)
         {
             return AudioMath.IsFinite(decibels) ? AudioMath.Clamp(decibels, SfxVariation.MinimumLevelDecibels, 0f) : 0f;
+        }
+
+        internal bool MatchesContext(string context)
+        {
+            return string.Equals(_context ?? string.Empty, context ?? string.Empty, StringComparison.Ordinal);
         }
 
         private readonly struct KnobKey : IEquatable<KnobKey>

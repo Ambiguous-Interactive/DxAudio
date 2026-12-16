@@ -2,6 +2,7 @@ namespace WallstopStudios.DxAudio
 {
     using System;
     using System.Globalization;
+    using System.Runtime.CompilerServices;
     using System.Threading;
 
     /// <summary>A signal graph: an external input and/or internal <see cref="DspSource"/> roots fan out into parallel branches that sum into one output.</summary>
@@ -105,8 +106,9 @@ namespace WallstopStudios.DxAudio
         private readonly int[] _age = new int[MaximumNodes];
         private readonly int[] _incoming = new int[MaximumNodes];
         private readonly bool[] _reached = new bool[MaximumNodes];
-        private readonly bool[] _nodeHasControlInputs = new bool[MaximumNodes];
-        private readonly bool[] _nodeHasWriteOnlyControlInputs = new bool[MaximumNodes];
+        private int[] _firstLevel = Array.Empty<int>();
+        private int[] _firstTrigger = Array.Empty<int>();
+        private int[] _nextControl = Array.Empty<int>();
         private int _activeCalls;
         private int _controlCalls;
         private bool _hasAnyControlEdge;
@@ -811,43 +813,27 @@ namespace WallstopStudios.DxAudio
                 buffers[node] = new float[(int)blockSamples];
             }
 
+            _hasAnyControlEdge = false;
             float[][] lines = new float[EdgeCount][];
             for (int edge = 0; edge < EdgeCount; ++edge)
             {
                 int delay = _edgeDelayFrames[edge];
                 lines[edge] = 0 < delay ? new float[(delay + maxBlockSize) * channels] : Array.Empty<float>();
                 _edgePosition[edge] = 0;
+                _edgeBaselineDirty[edge] = false;
+                if (_edgeKind[edge] == DspPortKind.Control)
+                {
+                    _hasAnyControlEdge = true;
+                }
             }
 
             _buffers = buffers;
             _edgeLines = lines;
             using ControlScope controls = ControlScope.Enter(this);
-            _hasAnyControlEdge = false;
             _controlSubBlockOffset = 0;
-            for (int node = 0; node < NodeCount; ++node)
+            if (_hasAnyControlEdge)
             {
-                _nodeHasControlInputs[node] = false;
-                _nodeHasWriteOnlyControlInputs[node] = false;
-            }
-
-            for (int edge = 0; edge < EdgeCount; ++edge)
-            {
-                _edgeBaselineDirty[edge] = false;
-                if (_edgeKind[edge] == DspPortKind.Control)
-                {
-                    using DspChain.ParameterScope parameters = new(_chains[_edgeTo[edge]]);
-                    _hasAnyControlEdge = true;
-                    _nodeHasControlInputs[_edgeTo[edge]] = true;
-                    if (_edgeTargetWriteOnly[edge])
-                    {
-                        _nodeHasWriteOnlyControlInputs[_edgeTo[edge]] = true;
-                    }
-                    else if (TryFindSlot(_edgeTo[edge], edge, out _) && TryReadControl(_edgeTo[edge], edge, out float baseline))
-                    {
-                        _edgeBaselineValue[edge] = baseline;
-                        _edgeLastAppliedValue[edge] = baseline;
-                    }
-                }
+                PrepareControls();
             }
 
             ResetCore();
@@ -1669,9 +1655,49 @@ namespace WallstopStudios.DxAudio
             return _sources[node] != null ? _sources[node].LatencySamples : _chains[node].LatencySamples;
         }
 
+        private void PrepareControls()
+        {
+            _firstLevel = new int[NodeCount];
+            _firstTrigger = new int[NodeCount];
+            _nextControl = new int[EdgeCount];
+            for (int node = 0; node < NodeCount; ++node)
+            {
+                _firstLevel[node] = -1;
+                _firstTrigger[node] = -1;
+            }
+
+            // Prepend in reverse so each node visits its level and trigger wires in connection order.
+            for (int edge = EdgeCount - 1; 0 <= edge; --edge)
+            {
+                if (_edgeKind[edge] == DspPortKind.Control)
+                {
+                    int node = _edgeTo[edge];
+                    int[] first = _edgeTargetWriteOnly[edge] ? _firstTrigger : _firstLevel;
+                    _nextControl[edge] = first[node];
+                    first[node] = edge;
+                }
+            }
+
+            for (int edge = 0; edge < EdgeCount; ++edge)
+            {
+                if (_edgeKind[edge] != DspPortKind.Control || _edgeTargetWriteOnly[edge])
+                {
+                    continue;
+                }
+
+                int node = _edgeTo[edge];
+                using DspChain.ParameterScope parameters = new(_chains[node]);
+                if (TryFindSlot(node, edge, out _) && TryReadControl(node, edge, out float baseline))
+                {
+                    _edgeBaselineValue[edge] = baseline;
+                    _edgeLastAppliedValue[edge] = baseline;
+                }
+            }
+        }
+
         private void ProcessNodeWithModulation(int node, float[] produced, int count, int channels, int startPhase)
         {
-            if (!_hasAnyControlEdge || !_nodeHasControlInputs[node])
+            if (!_hasAnyControlEdge || (_firstTrigger[node] < 0 && _firstLevel[node] < 0))
             {
                 ProcessNode(node, produced, 0, count, channels);
                 return;
@@ -1680,7 +1706,7 @@ namespace WallstopStudios.DxAudio
             int totalFrames = count / channels;
             int frame = 0;
             int phase = startPhase;
-            bool hasTriggers = _nodeHasWriteOnlyControlInputs[node];
+            bool hasTriggers = 0 <= _firstTrigger[node];
             while (frame < totalFrames)
             {
                 if (phase == 0)
@@ -1698,7 +1724,13 @@ namespace WallstopStudios.DxAudio
                     int segmentStart = frame;
                     for (int f = frame; f < subEnd; ++f)
                     {
-                        if (HasRisingTriggerEdgeAtFrame(node, f, channels))
+                        int sampleIndex = f * channels;
+                        if (!HasTriggerChange(node, sampleIndex, out bool rising))
+                        {
+                            continue;
+                        }
+
+                        if (rising)
                         {
                             if (segmentStart < f)
                             {
@@ -1707,12 +1739,9 @@ namespace WallstopStudios.DxAudio
                             }
 
                             ApplyContinuousControlEdgesAtFrame(node, f, channels);
-                            ApplyRisingTriggerEdgesAtFrame(node, f, channels);
                         }
-                        else
-                        {
-                            AdvanceTriggerEdgeStatesAtFrame(node, f, channels);
-                        }
+
+                        ApplyTriggerChanges(node, sampleIndex);
                     }
 
                     if (segmentStart < subEnd)
@@ -1730,24 +1759,21 @@ namespace WallstopStudios.DxAudio
             }
         }
 
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        private bool TryReadModulation(int edge, int sampleIndex, out float value)
+        {
+            // A finite scale and offset cannot turn NaN or infinity into a finite value.
+            float sample = _buffers[_edgeFrom[edge]][sampleIndex];
+            value = _edgeOffset[edge] + (sample * _edgeAttenuator[edge]);
+            return AudioMath.IsFinite(value);
+        }
+
         private void ApplyContinuousControlEdgesAtFrame(int node, int frame, int channels)
         {
             int sampleIndex = frame * channels;
-            for (int edge = 0; edge < EdgeCount; ++edge)
+            for (int edge = _firstLevel[node]; 0 <= edge; edge = _nextControl[edge])
             {
-                if (_edgeKind[edge] != DspPortKind.Control || _edgeTo[edge] != node || _edgeTargetWriteOnly[edge])
-                {
-                    continue;
-                }
-
-                float controlSample = _buffers[_edgeFrom[edge]][sampleIndex];
-                if (!AudioMath.IsFinite(controlSample))
-                {
-                    continue;
-                }
-
-                float value = _edgeOffset[edge] + (controlSample * _edgeAttenuator[edge]);
-                if (!AudioMath.IsFinite(value))
+                if (!TryReadModulation(edge, sampleIndex, out float value))
                 {
                     continue;
                 }
@@ -1756,50 +1782,39 @@ namespace WallstopStudios.DxAudio
             }
         }
 
-        private bool HasRisingTriggerEdgeAtFrame(int node, int frame, int channels)
+        // On a rise, finish the preceding samples before committing any changes on this frame.
+        private bool HasTriggerChange(int node, int sampleIndex, out bool rising)
         {
-            int sampleIndex = frame * channels;
-            for (int edge = 0; edge < EdgeCount; ++edge)
+            bool falling = false;
+            for (int edge = _firstTrigger[node]; 0 <= edge; edge = _nextControl[edge])
             {
-                if (_edgeKind[edge] != DspPortKind.Control || _edgeTo[edge] != node || !_edgeTargetWriteOnly[edge])
+                if (!TryReadModulation(edge, sampleIndex, out float value))
                 {
                     continue;
                 }
 
-                float controlSample = _buffers[_edgeFrom[edge]][sampleIndex];
-                if (!AudioMath.IsFinite(controlSample))
+                bool high = 0.5f <= value;
+                if (high != _edgeLastTriggerHigh[edge])
                 {
-                    continue;
-                }
+                    if (high)
+                    {
+                        rising = true;
+                        return true;
+                    }
 
-                float value = _edgeOffset[edge] + (controlSample * _edgeAttenuator[edge]);
-                if (AudioMath.IsFinite(value) && 0.5f <= value && !_edgeLastTriggerHigh[edge])
-                {
-                    return true;
+                    falling = true;
                 }
             }
 
-            return false;
+            rising = false;
+            return falling;
         }
 
-        private void ApplyRisingTriggerEdgesAtFrame(int node, int frame, int channels)
+        private void ApplyTriggerChanges(int node, int sampleIndex)
         {
-            int sampleIndex = frame * channels;
-            for (int edge = 0; edge < EdgeCount; ++edge)
+            for (int edge = _firstTrigger[node]; 0 <= edge; edge = _nextControl[edge])
             {
-                if (_edgeKind[edge] != DspPortKind.Control || _edgeTo[edge] != node || !_edgeTargetWriteOnly[edge])
-                {
-                    continue;
-                }
-
-                float controlSample = _buffers[_edgeFrom[edge]][sampleIndex];
-                if (!AudioMath.IsFinite(controlSample))
-                {
-                    continue;
-                }
-
-                float value = _edgeOffset[edge] + (controlSample * _edgeAttenuator[edge]);
-                if (!AudioMath.IsFinite(value))
+                if (!TryReadModulation(edge, sampleIndex, out float value))
                 {
                     continue;
                 }
@@ -1810,30 +1825,6 @@ namespace WallstopStudios.DxAudio
                 if (rising)
                 {
                     ApplyModulatedParameterValue(node, edge, value);
-                }
-            }
-        }
-
-        private void AdvanceTriggerEdgeStatesAtFrame(int node, int frame, int channels)
-        {
-            int sampleIndex = frame * channels;
-            for (int edge = 0; edge < EdgeCount; ++edge)
-            {
-                if (_edgeKind[edge] != DspPortKind.Control || _edgeTo[edge] != node || !_edgeTargetWriteOnly[edge])
-                {
-                    continue;
-                }
-
-                float controlSample = _buffers[_edgeFrom[edge]][sampleIndex];
-                if (!AudioMath.IsFinite(controlSample))
-                {
-                    continue;
-                }
-
-                float value = _edgeOffset[edge] + (controlSample * _edgeAttenuator[edge]);
-                if (AudioMath.IsFinite(value))
-                {
-                    _edgeLastTriggerHigh[edge] = 0.5f <= value;
                 }
             }
         }
@@ -2010,6 +2001,9 @@ namespace WallstopStudios.DxAudio
         {
             _edgeEffects = Array.Empty<DspEffect>();
             _sharedKnobs = Array.Empty<int>();
+            _firstLevel = Array.Empty<int>();
+            _firstTrigger = Array.Empty<int>();
+            _nextControl = Array.Empty<int>();
             _buffers = Array.Empty<float[]>();
             _edgeLines = Array.Empty<float[]>();
         }

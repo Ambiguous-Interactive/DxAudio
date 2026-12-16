@@ -6,6 +6,7 @@ All notable changes to this package are documented here. The format follows [Kee
 
 ### Added
 
+- Select sound takes by gameplay context on `SfxVariant`, `SfxCue`, and `SfxPlayer`, keeping repeat history per group and rate limits per cue with zero warmed allocations ([#441](https://github.com/Ambiguous-Interactive/DxAudio/issues/441)).
 - Play the same take on each animation or dialogue signal with `TryPlayDrivenLoop` and `RestartLoop` ([#382](https://github.com/Ambiguous-Interactive/DxAudio/issues/382)).
 - Move or fade a held loop with `TrySetLoopPosition` and `TrySetLoopGain`, and check ownership with `IsLoopHeld` ([#381](https://github.com/Ambiguous-Interactive/DxAudio/issues/381)).
 - Switch between Tight and Open in the **Drum synthesis** sample to compare the decay of two seeded drum loops ([#335](https://github.com/Ambiguous-Interactive/DxAudio/issues/335)).
@@ -21,6 +22,8 @@ All notable changes to this package are documented here. The format follows [Kee
 
 ### Fixed
 
+- Reject non-finite timestamps and intervals in `SfxThrottle` without modifying the previous cue window ([#436](https://github.com/Ambiguous-Interactive/DxAudio/issues/436)).
+- Index per-node DSP control wires and skip unchanged trigger frames so wide clock and trigger graphs stay inside the block at high sample rates ([#437](https://github.com/Ambiguous-Interactive/DxAudio/issues/437)).
 - Rebuild voice chains, graphs and listener buses when the output device changes during effect setup ([#404](https://github.com/Ambiguous-Interactive/DxAudio/issues/404)).
 - Honor the newest effect chain, graph or bus chosen inside an effect factory on voices and the listener ([#405](https://github.com/Ambiguous-Interactive/DxAudio/issues/405)).
 - Apply the latest selected music bus to every voice, even when an effect factory changes or destroys the bus ([#396](https://github.com/Ambiguous-Interactive/DxAudio/issues/396)).

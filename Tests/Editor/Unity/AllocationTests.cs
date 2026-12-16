@@ -1035,6 +1035,52 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             Assert.That(started, Is.EqualTo(1_000));
         }
 
+        [TestCase(false, TestName = "Warmed context take selection allocates zero bytes without shuffle")]
+        [TestCase(true, TestName = "Warmed context take selection allocates zero bytes with shuffle")]
+        public void ContextTakeSelectionAllocatesNothingAfterWarmup(bool useShuffle)
+        {
+            using MadeObjects made = new();
+            AudioClip woodA = Clip(made);
+            AudioClip woodB = Clip(made);
+            AudioClip tileA = Clip(made);
+            SfxCue footstep = made.Track(
+                SfxCue.CreateWithVariation(
+                    new[] { new SfxVariant(woodA, 0f, 0f, "wood/walk"), new SfxVariant(woodB, 0f, 0f, "wood/walk"), new SfxVariant(tileA, 0f, 0f, "tile/walk") },
+                    new SfxVariation { UseShuffle = useShuffle },
+                    key: "footstep-alloc",
+                    minimumIntervalSeconds: 0f
+                )
+            );
+            SfxPlayer player = SfxPlayer(made, SfxLibrary.Create(new[] { footstep }, voiceCount: 2));
+            AudioSource[] voices = player.GetComponentsInChildren<AudioSource>();
+
+            int played = 0;
+            void Step()
+            {
+                if (player.PlayForContext(footstep, "wood/walk"))
+                {
+                    ++played;
+                }
+                if (player.PlayForContext(footstep, "tile/walk"))
+                {
+                    ++played;
+                }
+
+                voices[0].Stop();
+                voices[1].Stop();
+            }
+
+            Action run = Step;
+            for (int warmup = 0; warmup < 16; ++warmup)
+            {
+                run();
+            }
+
+            played = 0;
+            AllocationCounter.AssertNoAllocations(run, 500, useShuffle ? "context Play with shuffle" : "context Play");
+            Assert.That(played, Is.EqualTo(1_000));
+        }
+
         [Test]
         public void TheProfilerSeesASingleTransientAllocation()
         {

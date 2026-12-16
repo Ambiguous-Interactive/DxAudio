@@ -31,11 +31,16 @@ namespace WallstopStudios.DxAudio.Editor
             SerializedProperty clip = property.FindPropertyRelative("_clip");
             SerializedProperty trim = property.FindPropertyRelative("_startTimeSeconds");
             SerializedProperty level = property.FindPropertyRelative("_attenuationDecibels");
+            SerializedProperty context = property.FindPropertyRelative("_context");
             SerializedProperty recipe = property.FindPropertyRelative("_recipe");
             VisualElement row = new();
             row.Add(new PropertyField(clip, "Clip"));
             row.Add(new PropertyField(trim, "Trim (seconds)"));
             row.Add(new PropertyField(level, "Take Level (dB)"));
+            if (context != null)
+            {
+                row.Add(new PropertyField(context, "Context"));
+            }
             if (recipe != null)
             {
                 row.Add(new PropertyField(recipe, "Render Recipe"));
