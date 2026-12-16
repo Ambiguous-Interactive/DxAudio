@@ -27,6 +27,7 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             window.ToggleCapture(10d);
             if (
                 !window.SelectClip(Selection, 5)
+                || window.SelectedVoiceStart != 52
                 || window.SelectedClip().clip == null
                 || !string.Equals(window.SelectedClip().clip.name, "Hit", StringComparison.Ordinal)
                 || !window.Timeline.VoiceWasStolen(51, 5, 0.1d)
@@ -52,13 +53,14 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             {
                 throw new InvalidOperationException("The timeline could not resolve its theme colors.");
             }
-            File.WriteAllText(Path.Combine(output, "monitor.json"), JsonUtility.ToJson(new MixMonitorCaptureExport(window.Timeline, window.Capture, window.Cursor)));
+            File.WriteAllText(Path.Combine(output, "monitor.json"), window.ExportJson());
             window.Scrub(70);
             paint(view, "monitor-scrub");
             if (!window.SelectClip(Selection, 5))
             {
                 throw new InvalidOperationException("The selected take disappeared after scrubbing.");
             }
+            window.ShowIdleVoices = true;
             Field("_scroll").SetValue(window, new Vector2(0f, 5000f));
             paint(view, "monitor-mix");
         }

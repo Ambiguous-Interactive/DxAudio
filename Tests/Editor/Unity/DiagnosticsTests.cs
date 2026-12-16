@@ -136,6 +136,51 @@ namespace WallstopStudios.DxAudio.Tests.Editor
         }
 
         [Test]
+        public void ScriptsCanReadFrozenHistoryWithoutWritingToTheClipboard()
+        {
+            using MadeObjects made = new();
+            DxAudioMixMonitorWindow monitor = made.Track(ScriptableObject.CreateInstance<DxAudioMixMonitorWindow>());
+            SfxPlayer player = SfxPlayer(made, SfxLibrary.Create(null, voiceCount: 1));
+            Assert.That(monitor.SelectPlayers(player, null), Is.True);
+            Assert.That(monitor.SetPlayerAudition(true, -6f, true, false), Is.True);
+            Assert.That(monitor.SetPlayerAudition(true, 0f, false, true), Is.False);
+            Assert.That(monitor.SetPlayerAudition(true, float.NaN, false, false), Is.False);
+            Assert.That(monitor.SfxAudition, Is.EqualTo((-6f, true, false)));
+            Assert.That(monitor.MasterMeter.SetAudition(0f, false), Is.False);
+
+            monitor.SetPaused(true);
+            monitor.SetPaused(true);
+            Assert.That(monitor.SelectPlayers(null, null), Is.False);
+            Assert.That(monitor.Sfx, Is.SameAs(player));
+            Assert.That(monitor.Capture.Paused, Is.True);
+            Assert.That(monitor.Capture.IsSilenced(SfxDropReason.Throttled), Is.True);
+            Assert.That(monitor.Capture.SetSilenced(SfxDropReason.Throttled, false), Is.True);
+            Assert.That(monitor.Capture.SetSilenced((SfxDropReason)int.MaxValue, true), Is.False);
+            Assert.That(monitor.Capture.IsSilenced(SfxDropReason.Throttled), Is.False);
+            Assert.That(monitor.Scrub(0), Is.True);
+            Assert.That(monitor.TryGetFrame(0, out var sample), Is.True);
+            Assert.That(sample.voices, Is.Zero);
+            Assert.That(monitor.TryGetVoice(0, 0, out _), Is.False);
+            Assert.That(monitor.SelectedVoiceStart, Is.EqualTo(-1));
+            Assert.That(monitor.PingSelectedClip(), Is.False);
+            Assert.That(monitor.ShowIdleVoices, Is.False);
+            monitor.ShowIdleVoices = true;
+            Assert.That(monitor.ShowIdleVoices, Is.True);
+            Assert.That(monitor.SetHistoryLoop(true), Is.False);
+
+            string clipboard = EditorGUIUtility.systemCopyBuffer;
+            string report = monitor.ExportJson();
+            Assert.That(EditorGUIUtility.systemCopyBuffer, Is.EqualTo(clipboard));
+            Assert.That(report, Is.EqualTo(JsonUtility.ToJson(new MixMonitorCaptureExport(monitor.Timeline, monitor.Capture, monitor.Cursor))));
+            monitor.SetPaused(false);
+            monitor.SetPaused(false);
+            Assert.That(monitor.FrameCount, Is.EqualTo(2));
+            Assert.That(monitor.SelectPlayers(null, null), Is.True);
+            Assert.That(monitor.FrameCount, Is.Zero);
+            Assert.That(monitor.SfxAudition, Is.EqualTo((0f, false, false)));
+        }
+
+        [Test]
         public void MixMonitorCapturesBothMusicFadesAndTheAppliedDuckRamp()
         {
             using MadeObjects made = new();
@@ -165,6 +210,12 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             Assert.That(timeline.Deck(1, 0).track, Is.SameAs(cave));
             Assert.That(timeline.Deck(1, 0).fade, Is.EqualTo(1f - MusicEasing.Evaluate(music.Library.FadeOutEase, 0.25f)).Within(0.0001f));
             Assert.That(timeline.Deck(1, 1).track, Is.SameAs(boss));
+            Assert.That(monitor.TryGetDeck(0, 1, out _), Is.False);
+            Assert.That(monitor.TryGetDeck(1, 1, out var deck), Is.True);
+            Assert.That(deck, Is.EqualTo(timeline.Deck(1, 1)));
+            Assert.That(monitor.TryGetDeck(0, monitor.DeckCount, out _), Is.False);
+            Assert.That(monitor.TryGetFrame(1, out var frame), Is.True);
+            Assert.That(frame.duckGain, Is.EqualTo(timeline.DuckGain(1)));
             Assert.That(timeline.Deck(1, 1).fade, Is.EqualTo(MusicEasing.Evaluate(music.Library.FadeInEase, 0.25f)).Within(0.0001f));
             Assert.That(timeline.DuckGain(0), Is.EqualTo(1f));
             Assert.That(timeline.DuckGain(1), Is.InRange(0.251f, 0.999f));
@@ -203,6 +254,9 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             Assert.That(timeline.Count, Is.EqualTo(2));
             Assert.That(timeline.DuckHold(1, 0), Is.EqualTo(((IMusicDuckReason)pause, menu.Id)));
             Assert.That(timeline.DuckHold(1, 1), Is.EqualTo(((IMusicDuckReason)dialogue, first.Id)));
+            Assert.That(monitor.TryGetDuckHold(1, 1, out var hold), Is.True);
+            Assert.That(hold, Is.EqualTo(timeline.DuckHold(1, 1)));
+            Assert.That(monitor.TryGetDuckHold(0, monitor.DuckCapacity, out _), Is.False);
             Assert.That(timeline.DuckHold(1, 2), Is.EqualTo(((IMusicDuckReason)dialogue, second.Id)));
             Assert.That(timeline.DuckGain(1), Is.EqualTo(0.25f));
 
@@ -216,6 +270,32 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             monitor.SamplePlayer();
             Assert.That(timeline.DuckHold(3, 0).reason == null, Is.True);
             Assert.That(timeline.DuckGain(3), Is.EqualTo(1f));
+        }
+
+        [Test]
+        public void MonitorKeepsTheChosenFrameAtTheStartOfEachLap()
+        {
+            using MadeObjects made = new();
+            DxAudioMixMonitorWindow monitor = made.Track(ScriptableObject.CreateInstance<DxAudioMixMonitorWindow>());
+            monitor.Timeline.Reset(1);
+            monitor.Timeline.Sample(0d, SfxDropCounts.None);
+            monitor.Timeline.Sample(0.05d, SfxDropCounts.None);
+            monitor.Timeline.Sample(0.1d, SfxDropCounts.None);
+            Assert.That(monitor.Scrub(1), Is.False);
+            monitor.ToggleCapture();
+            Assert.That(monitor.Scrub(1), Is.True);
+            monitor.SetHistoryLoop(true, 1000d);
+            Assert.That(monitor.Scrub(-1), Is.False);
+            Assert.That(monitor.Scrub(3), Is.False);
+            Assert.That(monitor.IsHistoryLooping, Is.True);
+            foreach (int lap in new[] { 0, 1, 1000 })
+            {
+                double boundary = 1000d + lap * 0.15d;
+                monitor.AdvanceHistoryLoop(boundary - 0.0000001d);
+                Assert.That(monitor.Cursor, Is.Zero);
+                monitor.AdvanceHistoryLoop(boundary);
+                Assert.That(monitor.Cursor, Is.EqualTo(1));
+            }
         }
 
         [Test]
@@ -253,7 +333,24 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             Assert.That(MixMonitorWaveforms.Peak(peaks, 0.25f, 0.25f), Is.EqualTo(0.75f));
             Assert.That(MixMonitorWaveforms.Peak(peaks, 0.5f, 0.5f), Is.Zero);
             Assert.That(monitor.Timeline.Clip(2, 0).clip, Is.SameAs(source.clip));
+            Assert.That(monitor.TryGetVoice(1, 0, out var take), Is.True);
+            Assert.That(take.clip, Is.SameAs(firstClip));
+            Assert.That(monitor.SelectedVoiceStart, Is.EqualTo(1));
+            Assert.That(take.continues, Is.False);
+            Assert.That(take.seconds, Is.EqualTo(0.125f));
+            Assert.That(monitor.SelectedWaveform().Length, Is.EqualTo(peaks.Length));
+            Assert.That(monitor.TryGetVoice(0, monitor.VoiceCount, out _), Is.False);
+            Assert.That(monitor.TryGetVoice(int.MaxValue, 0, out _), Is.False);
+            Assert.That(monitor.TryGetFrame(-1, out _), Is.False);
+            Assert.That(monitor.FrameCount, Is.EqualTo(3));
+            Assert.That(monitor.SelectedVoice, Is.Zero);
             Assert.That(source.clip, Is.Not.SameAs(firstClip));
+            Assert.That(monitor.SelectClip(0, 1), Is.False);
+            Assert.That(monitor.SelectClip(2, -1), Is.False);
+            Assert.That(monitor.SelectClip(-1, 0), Is.False);
+            Assert.That(monitor.SelectClip(int.MaxValue, 0), Is.False);
+            Assert.That(monitor.Cursor, Is.EqualTo(1));
+            Assert.That(monitor.SelectedClip(), Is.EqualTo((firstClip, 0.125f)));
 
             monitor.ToggleCapture();
             Assert.That(monitor.SelectedClip().clip == null, Is.True);

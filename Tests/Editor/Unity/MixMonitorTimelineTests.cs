@@ -5,6 +5,35 @@ namespace WallstopStudios.DxAudio.Tests.Editor
 
     public sealed class MixMonitorTimelineTests
     {
+        [TestCase(true)]
+        [TestCase(false)]
+        public void ATrackKeepsThePreviousPlayUntilItsLastFrameLeavesHistory(bool interrupted)
+        {
+            MixMonitorTimeline<int, string> timeline = new(3);
+            timeline.Reset(2);
+            SfxVoiceState active = new(true, true, false, SfxPriority.Medium, 0f);
+            for (int frame = 0; frame < 3; ++frame)
+            {
+                if (frame == 2 && interrupted)
+                {
+                    timeline.Interrupt();
+                }
+                timeline.Sample(frame * 0.05d, SfxDropCounts.None);
+                timeline.SetVoice(0, active, 7, playbackId: interrupted || frame < 2 ? 1 : 2);
+            }
+
+            Assert.That(timeline.HasRecordedVoice(0), Is.True);
+            Assert.That(timeline.HasRecordedVoice(1), Is.False);
+            Assert.That(timeline.VoiceStart(1, 0, 0.1d), Is.Zero);
+            Assert.That(timeline.VoiceStart(2, 0, 0.1d), Is.EqualTo(2));
+            timeline.Sample(0.15d, SfxDropCounts.None);
+            timeline.SetVoice(0, SfxVoiceState.Idle);
+            Assert.That(timeline.HasRecordedVoice(0), Is.True);
+            Assert.That(timeline.VoiceStart(1, 0, 0.1d), Is.EqualTo(1));
+            timeline.Sample(12d, SfxDropCounts.None);
+            Assert.That(timeline.HasRecordedVoice(0), Is.False);
+        }
+
         [Test]
         public void TimeLookupClampsToRetainedSamplesWithoutMovingTheCaptureOrigin()
         {
@@ -27,6 +56,53 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             timeline.Reset(0);
             timeline.Sample(25d, SfxDropCounts.None);
             Assert.That(timeline.ElapsedSeconds(0), Is.Zero);
+        }
+
+        [TestCase(-0.0000001d, 0)]
+        [TestCase(0d, 0)]
+        [TestCase(0.0000001d, 1)]
+        public void TenSecondHistoryIncludesTheExactStart(double offset, int evictions)
+        {
+            MixMonitorTimeline<int, string> timeline = new(3);
+            const double First = 0.007733501d;
+            timeline.Sample(First, SfxDropCounts.None);
+            Assert.That(timeline.Sample(First + 10d + offset, SfxDropCounts.None), Is.EqualTo(evictions));
+            Assert.That(timeline.Count, Is.EqualTo(2 - evictions));
+        }
+
+        [TestCase(-0.0000001d, true)]
+        [TestCase(0d, true)]
+        [TestCase(0.0000001d, false)]
+        public void CutIncludesTheExactGap(double offset, bool cut)
+        {
+            MixMonitorTimeline<int, string> timeline = new(2);
+            timeline.Reset(1);
+            timeline.Sample(1.25d, SfxDropCounts.None);
+            timeline.SetVoice(0, SfxVoiceState.Idle, playbackId: 8);
+            timeline.Sample(1.35d + offset, SfxDropCounts.None);
+            timeline.SetVoice(0, SfxVoiceState.Idle, stolenPlaybackId: 8);
+            Assert.That(timeline.VoiceWasStolen(0, 0, 0.1d), Is.EqualTo(cut));
+        }
+
+        [TestCase(48000, 0, 14400, true)]
+        [TestCase(48000, 0, 14401, false)]
+        [TestCase(44100, 1999999, 13230, true)]
+        [TestCase(44100, 1999999, 13231, false)]
+        [TestCase(11025, 1968000, 3307, true)]
+        [TestCase(11025, 1968000, 3308, false)]
+        public void WaveformStopsAtTheLastSampleInsideThePitchLimit(int frequency, int start, int advance, bool continuous)
+        {
+            MixMonitorTimeline<int, string> timeline = new(2);
+            timeline.Reset(1);
+            const int Length = 2_000_000;
+            SfxVoiceState state = new(true, true, true, SfxPriority.Medium, 1f);
+            float seconds = (float)start / frequency;
+            timeline.Sample(0d, SfxDropCounts.None);
+            timeline.SetVoice(0, state, clip: 7, clipSeconds: seconds);
+            timeline.Sample(0.05d, SfxDropCounts.None);
+            timeline.SetVoice(0, state, clip: 7, clipSeconds: (float)((start + advance) % Length) / frequency);
+            float end = timeline.VoiceClipEnd(0, 0, (float)Length / frequency, frequency, 0.1d);
+            Assert.That(seconds < end, Is.EqualTo(continuous));
         }
 
         [TestCase(false, false, false, 0.8f, 0.9f, 0.9f, TestName = "Waveform follows the observed playhead")]
@@ -52,8 +128,8 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             timeline.Sample(1.05d, SfxDropCounts.None);
             timeline.SetVoice(0, state, clip: 17, clipSeconds: second);
 
-            Assert.That(timeline.VoiceClipEnd(0, 0, 1f, 0.1d), Is.EqualTo(expectedEnd).Within(0.0001f));
-            Assert.That(timeline.VoiceClipEnd(1, 0, 1f, 0.1d), Is.EqualTo(second));
+            Assert.That(timeline.VoiceClipEnd(0, 0, 1f, 48000, 0.1d), Is.EqualTo(expectedEnd).Within(0.0001f));
+            Assert.That(timeline.VoiceClipEnd(1, 0, 1f, 48000, 0.1d), Is.EqualTo(second));
         }
 
         [TestCase(17, 2, 1.05d, TestName = "A same-tick replay of the same clip uses a separate waveform span")]
@@ -69,7 +145,7 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             timeline.Sample(nextTime, SfxDropCounts.None);
             timeline.SetVoice(0, state, clip: nextClip, clipSeconds: 0.4f, playbackId: nextPlayback);
 
-            Assert.That(timeline.VoiceClipEnd(0, 0, 1f, 0.1d), Is.EqualTo(0.2f));
+            Assert.That(timeline.VoiceClipEnd(0, 0, 1f, 48000, 0.1d), Is.EqualTo(0.2f));
         }
 
         [TestCase(17, false, 1.05d, true, TestName = "A stolen clip ends with a cut edge")]

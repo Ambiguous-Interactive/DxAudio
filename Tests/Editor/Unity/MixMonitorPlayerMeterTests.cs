@@ -63,6 +63,20 @@ namespace WallstopStudios.DxAudio.Tests.Editor
 #endif
 
         [Test]
+        public void SpectrumBandsCoverEachPositiveFrequencyExactlyOnce()
+        {
+            ReadOnlySpan<int> edges = MixMonitorPlayerMeter.SpectrumBandEdges;
+            int count = edges.Length;
+            Assert.That(count, Is.EqualTo(33));
+            Assert.That(edges[0], Is.EqualTo(1));
+            Assert.That(edges[count - 1], Is.EqualTo(MixMonitorPlayerMeter.SampleCount / 2 + 1));
+            for (int band = 1; band < count; ++band)
+            {
+                Assert.That(edges[band], Is.GreaterThan(edges[band - 1]));
+            }
+        }
+
+        [Test]
         public void StereoPeaksReadTheSumOfActiveVoices()
         {
             MixMonitorPlayerMeter meter = new();

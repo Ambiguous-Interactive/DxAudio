@@ -3,14 +3,27 @@ namespace WallstopStudios.DxAudio.Editor
     using System;
     using System.Numerics;
 
-    internal sealed class MixMonitorPlayerMeter
+    /// <summary>Peaks from the selected player and the latest spectrum from the music player.</summary>
+    public sealed class MixMonitorPlayerMeter
     {
         internal const int SampleCount = 1024;
 
-        internal MixMonitorPeakChannel Left => _left;
-        internal MixMonitorPeakChannel Right => _right;
-        internal ReadOnlySpan<float> Spectrum => _spectrum;
-        internal int SpectrumSampleRate { get; private set; }
+        /// <summary>Bin edges of the music spectrum bars. Each band includes its first bin and excludes the next edge.</summary>
+        public static ReadOnlySpan<int> SpectrumBandEdges => BandEdges;
+
+        private static readonly int[] BandEdges = MakeBandEdges();
+
+        /// <summary>Left channel or the mono signal.</summary>
+        public (float Level, float Held) Left => (_left.Level, _left.Held);
+
+        /// <summary>Right channel or the mono signal.</summary>
+        public (float Level, float Held) Right => (_right.Level, _right.Held);
+
+        /// <summary>Music spectrum until the next sample. Empty on the effects player.</summary>
+        public ReadOnlySpan<float> Spectrum => _spectrum;
+
+        /// <summary>Spectrum sample rate in hertz. Zero before a measurement.</summary>
+        public int SpectrumSampleRate { get; private set; }
 
         private readonly float[] _leftMix = new float[SampleCount];
         private readonly float[] _rightMix = new float[SampleCount];
@@ -43,6 +56,21 @@ namespace WallstopStudios.DxAudio.Editor
                     _rotations[index] = Complex.FromPolarCoordinates(1d, -phase);
                 }
             }
+        }
+
+        private static int[] MakeBandEdges()
+        {
+            const int Bands = 32;
+            const int Nyquist = SampleCount / 2;
+            int[] edges = new int[Bands + 1];
+            edges[0] = 1;
+            for (int band = 1; band < Bands; ++band)
+            {
+                int bin = (int)Math.Ceiling(Math.Pow(Nyquist, (double)band / Bands));
+                edges[band] = Math.Max(edges[band - 1] + 1, bin);
+            }
+            edges[Bands] = Nyquist + 1;
+            return edges;
         }
 
         private static float Peak(float[] mix)
