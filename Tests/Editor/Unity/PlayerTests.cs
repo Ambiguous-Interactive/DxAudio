@@ -1111,26 +1111,36 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             Assert.That(player.GetMonitorSource(0).clip == after.Variants[0].Clip, Is.True);
         }
 
-        [TestCase(true)]
-        [TestCase(false)]
-        public void AReplacementBusReachesEveryVoice(bool building)
+        [TestCase(true, false)]
+        [TestCase(false, false)]
+        [TestCase(true, true)]
+        [TestCase(false, true)]
+        public void AReplacementBusReachesEveryVoice(bool building, bool remove)
         {
             using MadeObjects made = new();
             SfxCue cue = Cue(made, loop: true);
             SfxLibrary bank = made.Track(SfxLibrary.Create(new[] { cue }, voiceCount: 3));
             SfxPlayer player = made.Track(new GameObject("Bus replacement")).AddComponent<SfxPlayer>();
             ReleaseRecording effect = made.Track(ScriptableObject.CreateInstance<ReleaseRecording>());
-            DspChainAsset next = made.Track(DspChainAsset.Create(new[] { made.Track(DspLimiterAsset.Create()) }));
+            DspChainAsset requested = made.Track(DspChainAsset.Create(new[] { effect }));
+            DspChainAsset next = remove ? null : made.Track(DspChainAsset.Create(new[] { made.Track(DspLimiterAsset.Create()) }));
             effect.release = () =>
             {
                 Assert.That(player.TryPlayDrivenLoop(cue, out _), Is.False);
-                player.BusChain = next;
+                if (remove)
+                {
+                    made.DestroyNow(requested);
+                }
+                else
+                {
+                    player.BusChain = next;
+                }
             };
             if (!building)
             {
                 player.Library = bank;
             }
-            player.BusChain = made.Track(DspChainAsset.Create(new[] { effect }));
+            player.BusChain = requested;
             if (building)
             {
                 player.Library = bank;
@@ -1141,6 +1151,7 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             foreach (AudioFilterHost host in hosts)
             {
                 Assert.That(host.BusChain == next, Is.True);
+                Assert.That(host.LiveBusChain == null, Is.EqualTo(remove));
             }
         }
 

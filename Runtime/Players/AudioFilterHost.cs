@@ -51,13 +51,7 @@ namespace WallstopStudios.DxAudio
         public DspChainAsset BusChain
         {
             get => _busChain;
-            set
-            {
-                Instance prepared = InstanceFor(value, bus: true);
-                _busChain = value;
-                MarkCleared(prepared);
-                _bus = prepared;
-            }
+            set => SetBus(InstanceFor(value, bus: true));
         }
 
         /// <summary>The graph run after <see cref="Chain" /> and before <see cref="BusChain" />, or null.</summary>
@@ -181,6 +175,7 @@ namespace WallstopStudios.DxAudio
         private readonly AudioLayout _layout = new();
         private readonly List<Instance> _instances = new();
         private readonly List<GraphInstance> _graphInstances = new();
+        private Instance _warmedBus;
 
         // Written on the main thread, read on the audio thread. Volatile makes a swap visible to the next block.
         private volatile Instance _running;
@@ -193,6 +188,109 @@ namespace WallstopStudios.DxAudio
         private AudioSource _source;
         private int _liveChannels;
         private int _skippedBlocks;
+
+        internal static void ApplyBus(AudioFilterHost[] hosts, ref DspChainAsset requested, ref bool pending)
+        {
+            // An effect factory can replace this bus or trigger a device refresh. Bound each separately.
+            int replacements = 0;
+            int refreshes = 0;
+            while (replacements < 2 && refreshes < 4)
+            {
+                DspChainAsset bus = requested;
+                foreach (AudioFilterHost host in hosts)
+                {
+                    if (host != null)
+                    {
+                        int configuration = host.ConfigurationVersion;
+                        try
+                        {
+                            Instance warmed = host.InstanceFor(bus, bus: true);
+                            host._warmedBus = configuration == host.ConfigurationVersion ? warmed : null;
+                        }
+                        catch
+                        {
+                            if (ReferenceEquals(bus, requested))
+                            {
+                                RestoreBus(hosts, ref requested, ref pending);
+                            }
+                            throw;
+                        }
+                    }
+                    if (!ReferenceEquals(bus, requested))
+                    {
+                        break;
+                    }
+                }
+                if (!ReferenceEquals(bus, requested))
+                {
+                    ++replacements;
+                    continue;
+                }
+
+                // A factory can destroy the asset after one or more voices finished warming it.
+                bool clear = bus == null;
+                if (clear)
+                {
+                    requested = null;
+                }
+                else if (!IsBusReady(hosts))
+                {
+                    ++refreshes;
+                    continue;
+                }
+                foreach (AudioFilterHost host in hosts)
+                {
+                    if (host != null)
+                    {
+                        host.SetBus(clear ? null : host._warmedBus);
+                    }
+                }
+                pending = false;
+                return;
+            }
+        }
+
+        // A failed track can leave only some voices built. New voices still need the old bus.
+        private static void RestoreBus(AudioFilterHost[] hosts, ref DspChainAsset requested, ref bool pending)
+        {
+            requested = null;
+            bool missing = false;
+            bool destroyed = false;
+            foreach (AudioFilterHost host in hosts)
+            {
+                if (host == null)
+                {
+                    continue;
+                }
+                if (host.BusChain == null)
+                {
+                    missing = true;
+                    if (host._bus != null)
+                    {
+                        destroyed = true;
+                    }
+                }
+                else
+                {
+                    requested = host.BusChain;
+                }
+            }
+            pending = destroyed || (missing && requested != null);
+        }
+
+        // A later factory may have reset an earlier host when the audio device changed.
+        private static bool IsBusReady(AudioFilterHost[] hosts)
+        {
+            foreach (AudioFilterHost host in hosts)
+            {
+                if (host != null && host._warmedBus == null)
+                {
+                    return false;
+                }
+            }
+
+            return true;
+        }
 
         /// <summary>Asks for <paramref name="instance" /> to be cleared before it next processes a block.</summary>
         /// <remarks>
@@ -322,11 +420,6 @@ namespace WallstopStudios.DxAudio
             }
         }
 
-        internal void WarmBus(DspChainAsset asset)
-        {
-            _ = InstanceFor(asset, bus: true);
-        }
-
         // Keep the prepared effects and their settings. The audio thread clears history at the next block.
         internal void RestartEffects()
         {
@@ -407,6 +500,7 @@ namespace WallstopStudios.DxAudio
             ConfigurationVersion = unchecked(ConfigurationVersion + 1);
             _layout.Invalidate();
             _liveChannels = 0;
+            _warmedBus = null;
             _instances.Clear();
             _graphInstances.Clear();
             Instance running = InstanceFor(_chain, bus: false);
@@ -422,6 +516,13 @@ namespace WallstopStudios.DxAudio
             {
                 PrepareCueLowPass();
             }
+        }
+
+        private void SetBus(Instance prepared)
+        {
+            _busChain = prepared?.asset;
+            MarkCleared(prepared);
+            _bus = prepared;
         }
 
         private void Awake()
@@ -466,10 +567,20 @@ namespace WallstopStudios.DxAudio
                 }
             }
 
+            int configuration = ConfigurationVersion;
             _layout.Refresh();
             Instance created = new(asset, bus);
             created.Prepare(_layout.SampleRate, _layout.BlockSize, _layout.Channels);
-            _instances.Add(created);
+            if (asset == null)
+            {
+                return null;
+            }
+
+            if (configuration == ConfigurationVersion)
+            {
+                _instances.Add(created);
+            }
+
             return created;
         }
 
