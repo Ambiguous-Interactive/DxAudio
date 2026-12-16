@@ -488,6 +488,8 @@ namespace WallstopStudios.DxAudio.Editor
         /// <summary>Rechecks the selection and its libraries without rebuilding the preview.</summary>
         public void RefreshProblems()
         {
+            // A filtered-out library or hidden selection can share the edited cue. Invalidate before the next search.
+            _findings.Clear();
             Object target = _selection.Target;
             VisualElement panel = _details.Q("studio-problems");
             if (target == null || panel == null)
@@ -506,8 +508,6 @@ namespace WallstopStudios.DxAudio.Editor
                     affected.Add(item.Library);
                 }
             }
-            // A filtered-out library can share the edited cue. Invalidate it before the next search.
-            _findings.Clear();
             RefreshVisibility(affected);
         }
 
