@@ -110,6 +110,49 @@ namespace WallstopStudios.DxAudio.Tests.Editor
         }
 
         [Test]
+        public void TheMessageMarkerAndActionsStayTogetherAsSeverityChanges()
+        {
+            using MadeObjects made = new();
+            SfxCue broken = made.Track(SfxCue.Create(null, "Door"));
+            DxAudioStudio studio = new(new StudioSelection());
+            studio.Load(new Object[] { broken });
+            VisualElement panel = studio.Q("studio-problems");
+            StudioAudition audition = studio.Q<StudioAudition>();
+            Assert.That(audition != null, Is.True);
+            foreach (
+                (Severity severity, string role, HelpBoxMessageType icon) in new[]
+                {
+                    (Severity.Error, "dxa-critical", HelpBoxMessageType.Error),
+                    (Severity.Warn, "dxa-warning", HelpBoxMessageType.Warning),
+                    (Severity.Info, "dxa-notice", HelpBoxMessageType.Info),
+                }
+            )
+            {
+                DxAudioProblemSettings.instance.SetSeverity(Rule.NoPlayableTake, severity);
+                studio.RefreshProblems();
+                if (severity == Severity.Info)
+                {
+                    Assert.That(panel.Q(className: "dxa-finding") == null, Is.True);
+                    AssetDetailsTests.Press(panel, "Show info (1)");
+                }
+
+                VisualElement card = panel.Q(className: "dxa-finding");
+                Assert.That(card.ClassListContains(role), Is.True);
+                Assert.That(card.Q<Image>(className: "dxa-marker").ClassListContains(role), Is.True);
+                Assert.That(card.Q<HelpBox>().messageType, Is.EqualTo(icon));
+                Assert.That(card.Q<HelpBox>().text, Does.Contain("DXA101"));
+                Assert.That(card.Q<HelpBox>().Q<Label>().enableRichText, Is.False);
+                Button fix = card.Q<Button>(className: "dxa-fix");
+                Assert.That(fix.text, Is.EqualTo("Fix"));
+                Assert.That(fix.parent.Q<Foldout>().text, Is.EqualTo("Silence"));
+            }
+
+            AssetDetailsTests.Press(panel, "Hide info");
+            Assert.That(panel.Q(className: "dxa-finding") == null, Is.True);
+            Assert.That(studio.Q<StudioAudition>(), Is.SameAs(audition));
+        }
+
+        [Test]
         public void APersonalSilenceChangesTheCountButLeavesTheAssetAlone()
         {
             using MadeObjects made = new();
@@ -121,6 +164,11 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             Assert.That(problems.Query<Label>().Where(label => string.Equals(label.text, "1 silenced", System.StringComparison.Ordinal)).First() != null, Is.True);
             AssetDetailsTests.Press(problems, "Show");
             Assert.That(problems.Q<HelpBox>().text, Does.Contain("personal silence"));
+            studio.RefreshProblems();
+            Assert.That(problems.Q<HelpBox>().text, Does.Contain("personal silence"));
+            Assert.That(studio.Q<Label>("studio-problem-count").text, Is.EqualTo("0 problems"));
+            AssetDetailsTests.Press(problems, "Hide");
+            Assert.That(problems.Q<HelpBox>() == null, Is.True);
             Assert.That(broken.Variants.Count, Is.Zero);
         }
     }

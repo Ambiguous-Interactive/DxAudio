@@ -464,6 +464,128 @@ namespace WallstopStudios.DxAudio.Validation
                 filter.value = string.Empty;
                 browser.ToggleInClassList("dxaudio--light");
                 Capture("studio-alternate.png", 1440, 940);
+                if (hasAudition)
+                {
+                    // Add a duplicate key and a looping take with a trim only after capturing the usual fixture.
+                    SfxCue extra = SfxCue.Create(new[] { variants[1] }, open.Key);
+                    SfxCue motor = SfxCue.Create(new[] { new SfxVariant(variants[2].Clip, 0.05f) }, "motor_hum", loop: true);
+                    AssetDatabase.CreateAsset(extra, "Assets/Second_door.asset");
+                    AssetDatabase.CreateAsset(motor, "Assets/Motor.asset");
+                    using (SerializedObject bank = new(library))
+                    {
+                        SerializedProperty cues = bank.FindProperty("_cues");
+                        int first = cues.arraySize;
+                        cues.arraySize = first + 2;
+                        cues.GetArrayElementAtIndex(first).objectReferenceValue = extra;
+                        cues.GetArrayElementAtIndex(first + 1).objectReferenceValue = motor;
+                        bank.ApplyModifiedPropertiesWithoutUndo();
+                    }
+                    AssetDatabase.SaveAssets();
+                    Required(browser.GetType(), "Refresh").Invoke(browser, null);
+                    frame.style.height = Height;
+                    CaptureFindings();
+                }
+
+                void CaptureFindings()
+                {
+                    using StreamWriter bounds = File.CreateText(Path.Combine(output, "finding-bounds.csv"));
+                    bounds.WriteLine("image,control,left,top,right,bottom");
+                    const string Reason = "Waiting for the final door recording.";
+                    VisualElement Panel()
+                    {
+                        return view.Q("studio-problems");
+                    }
+
+                    void Settle()
+                    {
+                        for (int pass = 0; pass < 6; ++pass)
+                        {
+                            Paint(frame, repaint, render, redraw);
+                        }
+                    }
+
+                    void Press(string text)
+                    {
+                        Settle();
+                        Button button = Panel().Query<Button>().Where(item => string.Equals(item.text, text, StringComparison.Ordinal)).First();
+                        if (button == null || !button.enabledInHierarchy)
+                        {
+                            throw new InvalidOperationException($"No active finding action named {text}.");
+                        }
+
+                        view.Q<ScrollView>(className: "dxa-studio-details").ScrollTo(button);
+                        Settle();
+                        Gesture(view, button.worldBound.center, button.worldBound.center);
+                        Settle();
+                    }
+
+                    void Pair(string name, int expected, int active)
+                    {
+                        for (int pass = 0; pass < 2; ++pass)
+                        {
+                            browser.ToggleInClassList("dxaudio--light");
+                            Settle();
+                            if (
+                                Panel().Query<HelpBox>().ToList().Count != expected
+                                || !string.Equals(Panel().Q<Label>("studio-problem-count").text, active == 1 ? "1 problem" : "2 problems", StringComparison.Ordinal)
+                            )
+                            {
+                                throw new InvalidOperationException($"Expected {expected} findings for {name}.");
+                            }
+
+                            string skin = browser.ClassListContains("dxaudio--light") ? "light" : "dark";
+                            string image = $"{name}-{skin}.png";
+                            void Record(VisualElement item, string key)
+                            {
+                                if (item == null)
+                                {
+                                    return;
+                                }
+                                Rect b = item.worldBound;
+                                bounds.WriteLine(FormattableString.Invariant($"{image},{key},{b.xMin},{b.yMin},{b.xMax},{b.yMax}"));
+                            }
+
+                            foreach (Label tick in view.Q(className: "dxa-scale").Query<Label>().ToList())
+                            {
+                                Record(tick, $"scale{tick.text}");
+                            }
+                            Record(Panel().Q("studio-problem-count"), "count");
+                            Record(Panel().Q(className: "dxa-reason"), "reason");
+                            Record(Panel().Q(className: "dxa-silenced"), "silenced");
+                            foreach (HelpBox box in Panel().Query<HelpBox>().ToList())
+                            {
+                                string role = box.messageType.ToString();
+                                Record(box.Q<Label>(), role + "-label");
+                                Record(box.parent.Q(className: "dxa-marker"), role + "-marker");
+                                if (box.parent.ClassListContains("dxa-message"))
+                                {
+                                    VisualElement card = box.parent.parent;
+                                    Record(card, role + "-card");
+                                    Record(card.Q(className: "dxa-fix"), role + "-fix");
+                                    Record(card.Q<Toggle>(), role + "-toggle");
+                                }
+                            }
+                            WritePng(target, Path.Combine(output, image), frame, repaint, render, redraw, 1440, Height);
+                        }
+                    }
+
+                    Press("Show info (1)");
+                    Pair("findings", 3, 2);
+                    Panel().Q<Foldout>().value = true;
+                    Panel().Q<TextField>().value = Reason;
+                    Pair("finding-options", 3, 2);
+                    Press("Silence for This Asset");
+                    Pair("finding-hidden", 2, 1);
+                    Press("Show");
+                    Pair("finding-revealed", 3, 1);
+                    Panel().Q<Foldout>().value = true;
+                    Press("Restore Shared Finding");
+                    Pair("finding-restored", 3, 2);
+                    if (Panel().Query<Button>().Where(button => string.Equals(button.text, "Show", StringComparison.Ordinal)).First() != null)
+                    {
+                        throw new InvalidOperationException("Shared silence remained after restore.");
+                    }
+                }
             }
             finally
             {

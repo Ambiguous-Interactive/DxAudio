@@ -37,14 +37,12 @@ namespace WallstopStudios.DxAudio.Editor
         {
             EditorApplication.projectChanged += Refresh;
             Undo.undoRedoPerformed += Refresh;
-            DxAudioProblemSettings.Changed += Refresh;
         }
 
         private void OnDisable()
         {
             EditorApplication.projectChanged -= Refresh;
             Undo.undoRedoPerformed -= Refresh;
-            DxAudioProblemSettings.Changed -= Refresh;
         }
 
         private void Refresh()
@@ -78,6 +76,7 @@ namespace WallstopStudios.DxAudio.Editor
         private readonly ScrollView _details = new();
         private readonly List<Button> _pages = new();
         private readonly List<Button> _rows = new();
+        private readonly DxAudioInspectorUi.ProblemList _problems = new(Array.Empty<Finding>(), "No active problems.");
         private bool _showInfo;
         private bool _searching;
         private bool? _previewPress;
@@ -88,6 +87,8 @@ namespace WallstopStudios.DxAudio.Editor
             _selection.Page = Mathf.Clamp(_selection.Page, 0, Pages.Length - 1);
             DxAudioEditorTheme.Apply(this);
             AddToClassList("dxa-studio");
+            RegisterCallback<AttachToPanelEvent>(_ => DxAudioProblemSettings.Changed += RefreshVisibility);
+            RegisterCallback<DetachFromPanelEvent>(_ => DxAudioProblemSettings.Changed -= RefreshVisibility);
             RegisterCallback<KeyDownEvent>(KeyDown, TrickleDown.TrickleDown);
             RegisterCallback<NavigationSubmitEvent>(FinishShortcut, TrickleDown.TrickleDown);
             RegisterCallback<KeyUpEvent>(FinishShortcut, TrickleDown.TrickleDown);
@@ -331,16 +332,30 @@ namespace WallstopStudios.DxAudio.Editor
             }
             // A filtered-out library can share the edited cue. Invalidate it before the next search.
             _findings.Clear();
+            RefreshVisibility(affected);
+        }
+
+        private void RefreshVisibility()
+        {
+            RefreshVisibility(null);
+        }
+
+        private void RefreshVisibility(HashSet<Object> affected)
+        {
             foreach (Button row in _rows)
             {
                 Entry item = (Entry)row.userData;
-                if (item.Target != null && (item.Target == target || affected.Contains(item.Library)))
+                if (item.Target != null && (affected == null || affected.Contains(item.Target) || affected.Contains(item.Library)))
                 {
                     row.Clear();
                     ShowRow(row, item.Library, item.Target);
                 }
             }
-            DrawProblems(panel);
+            VisualElement panel = _details.Q("studio-problems");
+            if (panel != null)
+            {
+                DrawProblems(panel);
+            }
         }
 
         private void KeyDown(KeyDownEvent evt)
@@ -455,19 +470,20 @@ namespace WallstopStudios.DxAudio.Editor
             _mark.EnableInClassList("dxa-warning", !error);
             if (0 < info)
             {
-                heading.Add(
-                    new Button(() =>
-                    {
-                        _showInfo = !_showInfo;
-                        DrawProblems(panel);
-                    })
-                    {
-                        text = _showInfo ? "Hide info" : $"Show info ({info})",
-                    }
-                );
+                Button toggle = new(() =>
+                {
+                    _showInfo = !_showInfo;
+                    DrawProblems(panel);
+                })
+                {
+                    text = _showInfo ? "Hide info" : $"Show info ({info})",
+                };
+                toggle.AddToClassList("dxa-info-toggle");
+                heading.Add(toggle);
             }
             panel.Add(heading);
-            panel.Add(new DxAudioInspectorUi.ProblemList(shown, "No active problems.", index => () => Fix(shown[index])));
+            _problems.SetFindings(shown, index => () => Fix(shown[index]));
+            panel.Add(_problems);
         }
 
         private void Fix(Finding finding)

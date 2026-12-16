@@ -109,12 +109,17 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             canvas.MarkProblem(0, Severity.Warn);
             Image warning = card.Q<Image>();
             Assert.That(warning != null, Is.True);
+            Assert.That(warning.ClassListContains("dxa-warning"), Is.True);
+            Assert.That(warning.pickingMode, Is.EqualTo(PickingMode.Ignore));
             Assert.That(card.Q<FloatField>(), Is.SameAs(knob));
 
             canvas.MarkProblem(0, Severity.Error);
             Assert.That(card.Q<FloatField>(), Is.SameAs(knob));
             Assert.That(warning.parent == null, Is.True);
-            Assert.That(card.Q<Image>() != null, Is.True);
+            Assert.That(card.Q<Image>(className: "dxa-critical") != null, Is.True);
+            canvas.MarkProblem(0, Severity.Info);
+            Assert.That(card.Q<Image>(className: "dxa-critical") != null, Is.True);
+            Assert.That(card.Query<Image>(className: "dxa-marker").ToList(), Has.Count.EqualTo(1));
         }
 
         [Test]
@@ -668,15 +673,25 @@ namespace WallstopStudios.DxAudio.Tests.Editor
 
                 Assert.That(settings.TrySilence(finding, " "), Is.False);
                 Assert.That(settings.BlocksValidation(finding), Is.True);
-                Assert.That(settings.TrySilence(finding, "Fixture for testing invalid inputs."), Is.True);
+                Assert.That(settings.TrySilence(finding, "  Fixture <b>with markup</b>.  "), Is.True);
                 DxAudioProblemSettings.SetPersonalSilence(finding.Rule, false, notify: false);
                 Assert.That(settings.IsVisible(finding), Is.False);
                 Assert.That(settings.IsVisible(sibling), Is.True);
+                Finding[] pair = { finding, sibling };
+                list.SetFindings(pair, null);
+                AssetDetailsTests.Press(list, "Show");
+                Label reason = list.Q<Label>(className: "dxa-reason");
+                Assert.That(reason.enableRichText, Is.False);
+                Assert.That(reason.text, Is.EqualTo("Fixture <b>with markup</b>."));
+                Assert.That(reason.parent.Q<HelpBox>().text, Does.Contain("shared silence"));
+                Assert.That(list.Query<Label>(className: "dxa-reason").ToList(), Has.Count.EqualTo(1));
                 List<Finding> remaining = DxAudioLibraryWindow.FindProjectErrors();
                 Assert.That(remaining.Exists(error => error.Asset == broken && error.Rule == finding.Rule), Is.False);
                 Assert.That(remaining.Exists(error => error.Asset == other && error.Rule == finding.Rule), Is.True);
 
                 settings.RemoveSilence(finding.Rule, guid, brokenId);
+                list.SetFindings(pair, null);
+                Assert.That(list.Q<Label>(className: "dxa-reason") == null, Is.True);
                 settings.SetSeverity(finding.Rule, Severity.Info);
                 Assert.That(settings.IsVisible(finding), Is.True);
                 Assert.That(settings.BlocksValidation(finding), Is.False);

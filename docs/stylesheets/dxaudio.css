@@ -20,6 +20,10 @@
     --dxa-duck: #c9a7ff;
     --dxa-effect: #f2c58a;
     --dxa-error: #ff7b72;
+    --dxa-error-surface: #2d2121;
+    --dxa-editor-light-error-surface: #fff2f1;
+    --dxa-editor-light-warning-surface: #fff3e4;
+    --dxa-editor-light-info-surface: #eef2f7;
     --dxa-warning: #ffa657;
     --dxa-warning-surface: #2d2418;
     --dxa-info: #b4bcc8;

@@ -96,8 +96,23 @@ namespace WallstopStudios.DxAudio.Editor
 
         internal bool IsSharedSilence(Finding finding)
         {
-            return TryAssetId(finding, out string guid, out long localId)
-                && _silences.Exists(entry => entry.Matches(finding.Rule, guid, localId) && !string.IsNullOrWhiteSpace(entry.reason));
+            return !string.IsNullOrEmpty(SharedReason(finding));
+        }
+
+        internal string SharedReason(Finding finding)
+        {
+            if (0 < _silences.Count && TryAssetId(finding, out string guid, out long localId))
+            {
+                foreach (Silence entry in _silences)
+                {
+                    if (entry.Matches(finding.Rule, guid, localId) && !string.IsNullOrWhiteSpace(entry.reason))
+                    {
+                        return entry.reason;
+                    }
+                }
+            }
+
+            return string.Empty;
         }
 
         internal bool TrySilence(Finding finding, string reason)
