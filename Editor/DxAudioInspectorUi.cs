@@ -51,6 +51,29 @@ namespace WallstopStudios.DxAudio.Editor
             return label;
         }
 
+        internal static string StageTitle(int slot, DspEffectAsset effect)
+        {
+            if (effect == null)
+            {
+                return $"{slot + 1}. Empty stage";
+            }
+
+            string title = effect.name;
+            if (string.IsNullOrWhiteSpace(title))
+            {
+                string type = effect.GetType().Name;
+                int length = type.Length;
+                if (type.StartsWith("Dsp", StringComparison.Ordinal) && type.EndsWith("Asset", StringComparison.Ordinal) && 8 < length)
+                {
+                    type = type.Substring(3, length - 8);
+                }
+
+                title = ObjectNames.NicifyVariableName(type);
+            }
+
+            return $"{slot + 1}. {title}";
+        }
+
         internal static void FocusProperty(VisualElement root, string path)
         {
             PropertyField field = root.Query<PropertyField>().Where(candidate => string.Equals(candidate.bindingPath, path, StringComparison.Ordinal)).First();
@@ -243,7 +266,7 @@ namespace WallstopStudios.DxAudio.Editor
                 return badge;
             }
 
-            private static string Role(Severity severity)
+            internal static string Role(Severity severity)
             {
                 return severity == Severity.Error ? "dxa-critical"
                     : severity == Severity.Warn ? "dxa-warning"

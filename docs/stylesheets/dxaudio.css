@@ -40,6 +40,11 @@
     --dxa-credit: #8b94a1;
     --dxa-shadow: #000000;
     --dxa-editor-wire: #909090;
+    --dxa-signal-input: #1f3b37;
+    --dxa-signal-stage: #3a3226;
+    --dxa-signal-output: #2a3247;
+    --dxa-light-signal-stage: #f2dbc0;
+    --dxa-light-signal-output: #c6dcf2;
     --dxa-editor-grid: #494949;
     --dxa-editor-out-of-range: #383838;
     --dxa-editor-selection: #17473f;

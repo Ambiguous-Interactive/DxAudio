@@ -18,7 +18,7 @@ namespace WallstopStudios.DxAudio.Editor
             _chain = chain;
             if (showTitle)
             {
-                Add(new Label(chain.name));
+                Add(new Label(chain.name) { enableRichText = false });
             }
             Add(_problems);
             Add(_stages);
@@ -49,7 +49,7 @@ namespace WallstopStudios.DxAudio.Editor
 
         internal void RevealStage(int slot)
         {
-            if (0 <= slot && slot < _stages.childCount && _stages[slot] is Foldout stage)
+            if (0 <= slot && slot < _stages.childCount && _stages[slot].Q<Foldout>() is Foldout stage)
             {
                 stage.value = true;
                 stage.GetFirstAncestorOfType<ScrollView>()?.ScrollTo(stage);
@@ -89,15 +89,31 @@ namespace WallstopStudios.DxAudio.Editor
                 remove.SetEnabled(editable);
                 row.Add(remove);
 
-                Foldout stage = new() { text = effect == null ? $"{slot + 1}. Empty stage" : $"{slot + 1}. {effect.name}", value = false };
+                VisualElement section = new();
+                section.AddToClassList("dxa-chain-stage");
+                Foldout stage = new() { text = DxAudioInspectorUi.StageTitle(slot, effect), value = false };
+                section.Add(stage);
+                Label heading = stage.Q<Label>();
+                if (heading != null)
+                {
+                    heading.enableRichText = false;
+                }
                 stage.Add(row);
                 if (effect != null)
                 {
                     stage.Add(new HelpBox("Edits apply to every chain that uses this effect.", HelpBoxMessageType.Info));
                     stage.Add(new InspectorElement(effect));
+                    Label settings = new(effect.Describe()) { enableRichText = false };
+                    settings.AddToClassList("dxa-stage-settings");
+                    settings.TrackSerializedObjectValue(new SerializedObject(effect), _ =>
+                    {
+                        stage.text = DxAudioInspectorUi.StageTitle(slot, effect);
+                        settings.text = effect == null ? string.Empty : effect.Describe();
+                    });
+                    section.Add(settings);
                 }
 
-                _stages.Add(stage);
+                _stages.Add(section);
             }
         }
 

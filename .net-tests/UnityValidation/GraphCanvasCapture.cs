@@ -107,9 +107,11 @@ namespace WallstopStudios.DxAudio.Validation
 
                 WritePng(target, Path.Combine(output, "overview.png"), canvas, repaint, render, redraw);
                 bool light = canvas.ClassListContains("dxaudio--light");
+                view.EnableInClassList("dxaudio--light", !light);
                 canvas.EnableInClassList("dxaudio--light", !light);
                 Paint(canvas, repaint, render, redraw);
                 WritePng(target, Path.Combine(output, "alternate-theme.png"), canvas, repaint, render, redraw);
+                view.EnableInClassList("dxaudio--light", light);
                 canvas.EnableInClassList("dxaudio--light", light);
                 Paint(canvas, repaint, render, redraw);
 
@@ -176,6 +178,7 @@ namespace WallstopStudios.DxAudio.Validation
                 };
                 File.WriteAllText(Path.Combine(output, "report.json"), JsonUtility.ToJson(result, true));
                 CaptureSharedPorts(output, window, target, repaint, render, redraw);
+                CaptureSignalGraph(output, window, graph, target, repaint, render, redraw);
                 CaptureCue(output, document, target, repaint, render, redraw);
                 CaptureMonitor(output, target);
                 UnityEngine.Debug.Log("DxAudio graph canvas capture passed.");
@@ -188,6 +191,100 @@ namespace WallstopStudios.DxAudio.Validation
                 Object.DestroyImmediate(settings);
                 target.Release();
                 Object.DestroyImmediate(target);
+            }
+        }
+
+        private static void CaptureSignalGraph(string output, EditorWindow window, DspGraphAsset graph, RenderTexture target, Action<Event> repaint, Action render, Event redraw)
+        {
+            VisualElement view = window.rootVisualElement;
+            Required(window.GetType(), "SetTarget", typeof(Object)).Invoke(window, new object[] { graph });
+            // Older baselines do not have the graph transport.
+            if (view.Q(className: "dxa-graph-transport") == null)
+            {
+                return;
+            }
+
+            VisualElement canvas = GetCanvas(view);
+            Required(canvas.GetType(), "SelectNode", typeof(int)).Invoke(canvas, new object[] { 1 });
+            using StreamWriter layout = File.CreateText(Path.Combine(output, "graph-bounds.csv"));
+            layout.WriteLine("image,control,left,top,right,bottom");
+
+            void Capture(int width, int height)
+            {
+                view.style.right = Width - width;
+                view.style.bottom = Height - height;
+                for (int pass = 0; pass < 6; ++pass)
+                {
+                    Paint(canvas, repaint, render, redraw);
+                }
+                Required(canvas.GetType(), "FrameSelection").Invoke(canvas, null);
+                Paint(canvas, repaint, render, redraw);
+                string image = $"graph-{width}.png";
+                WritePng(target, Path.Combine(output, image), canvas, repaint, render, redraw, width, height);
+                void Record(string key, VisualElement item)
+                {
+                    if (item == null)
+                    {
+                        throw new InvalidOperationException($"Signal Graph has no {key} at {width} x {height}.");
+                    }
+                    Rect bounds = item.worldBound;
+                    layout.WriteLine(FormattableString.Invariant($"{image},{key},{bounds.xMin},{bounds.yMin},{bounds.xMax},{bounds.yMax}"));
+                }
+                Record("area", canvas);
+                Record("problems", view.Q("DxAudioGraphProblems"));
+                Record("budgets", view.Q("DxAudioGraphBudgets"));
+                Record("browser", view.Q(className: "dxaudio-assets"));
+                Record("inspector", view.Q(className: "dxa-graph-inspector"));
+                VisualElement controls = view.Q(className: "dxa-graph-transport");
+                Record("controls", controls);
+                foreach (string key in new[] { "dxa-monitor-gain", "dxa-monitor-peak", "dxa-graph-state", "dxa-graph-clip", "dxa-graph-heading", "dxa-play", "dxa-stop" })
+                {
+                    Record(key, controls.Q(className: key));
+                }
+                Record("minimap", canvas.Q("DxAudioGraphMinimap"));
+                Record("selected", canvas.Q(className: "dxaudio-selected"));
+            }
+
+            Capture(1440, 860);
+            Capture(1280, 720);
+            Capture(760, 620);
+            Capture(680, 400);
+
+            Type fixture = Type.GetType("WallstopStudios.DxAudio.Tests.Editor.GraphSignalFixture, WallstopStudios.DxAudio.Tests.Editor");
+            if (fixture == null)
+            {
+                return;
+            }
+
+            MethodInfo run = fixture.GetMethod("Capture", BindingFlags.Public | BindingFlags.Static) ?? throw new MissingMethodException(fixture.FullName, "Capture");
+            run.Invoke(null, new object[] { view, (Action<DspGraphAsset>)Show, (Action)Save });
+
+            void Show(DspGraphAsset example)
+            {
+                view.style.right = Width - 1440;
+                view.style.bottom = Height - 860;
+                Required(window.GetType(), "SetTarget", typeof(Object)).Invoke(window, new object[] { example });
+                canvas = GetCanvas(view);
+                for (int pass = 0; pass < 6; ++pass)
+                {
+                    Paint(canvas, repaint, render, redraw);
+                }
+            }
+
+            void Save()
+            {
+                for (int pass = 0; pass < 6; ++pass)
+                {
+                    Paint(canvas, repaint, render, redraw);
+                }
+
+                VisualElement spectrum = view.Q(className: "dxaudio-graph-spectrum");
+                if (spectrum == null || spectrum.resolvedStyle.display == DisplayStyle.None || !(0f < spectrum.layout.height))
+                {
+                    throw new InvalidOperationException("The selected stage has no visible spectrum.");
+                }
+
+                WritePng(target, Path.Combine(output, "signal-graph.png"), canvas, repaint, render, redraw, 1440, 860);
             }
         }
 

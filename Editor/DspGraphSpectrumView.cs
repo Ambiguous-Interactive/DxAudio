@@ -20,6 +20,7 @@ namespace WallstopStudios.DxAudio.Editor
         private readonly VisualElement _plot = new();
         private DspGraphSpectrumTap _tap;
         private int _node = -1;
+        private bool _external;
 
         internal DspGraphSpectrumView(DspGraphAsset graph, DspAuditionPanel audition)
         {
@@ -29,7 +30,7 @@ namespace WallstopStudios.DxAudio.Editor
             Label heading = new("What it does to the sound");
             heading.AddToClassList("dxaudio-graph-title");
             Add(heading);
-            Add(new Label("Input (left) · Output (right)"));
+            Add(new Label("In · left bars    Out · right bars"));
             _plot.AddToClassList("dxaudio-graph-spectrum");
             Add(_plot);
             int lastBin = MixMonitorPlayerMeter.SampleCount / 2;
@@ -44,6 +45,7 @@ namespace WallstopStudios.DxAudio.Editor
             }
 
             _bandStart[Bands] = lastBin + 1;
+            _status.AddToClassList("dxa-graph-scale");
             Add(_status);
             RegisterCallback<DetachFromPanelEvent>(_ => Disconnect());
             schedule.Execute(UpdateSpectrum).Every(100);
@@ -69,16 +71,8 @@ namespace WallstopStudios.DxAudio.Editor
             UpdateSpectrum();
         }
 
-        private void Disconnect()
+        internal void DisplaySpectrum(DspGraphMeterTap meters)
         {
-            _tap?.Select(-1);
-            _tap = null;
-            ShowUnavailable("Play wet audition to compare this node.");
-        }
-
-        private void UpdateSpectrum()
-        {
-            DspGraphMeterTap meters = _node < 0 ? null : _audition.GetGraphMeters(_graph);
             DspGraphSpectrumTap tap = meters?.Spectrum;
             if (tap != _tap)
             {
@@ -87,6 +81,7 @@ namespace WallstopStudios.DxAudio.Editor
                 _tap?.Select(_node);
             }
 
+            _external = meters != null && !ReferenceEquals(meters, _audition.GetGraphMeters(_graph));
             if (tap == null)
             {
                 return;
@@ -110,6 +105,25 @@ namespace WallstopStudios.DxAudio.Editor
                 _plot.style.display = DisplayStyle.Flex;
                 _status.text = $"{(float)tap.SampleRate / MixMonitorPlayerMeter.SampleCount:0} Hz – {tap.SampleRate / 2000f:0.#} kHz";
             }
+        }
+
+        private void Disconnect()
+        {
+            _external = false;
+            _tap?.Select(-1);
+            _tap = null;
+            ShowUnavailable("Play wet audition to compare this node.");
+        }
+
+        private void UpdateSpectrum()
+        {
+            DspGraphMeterTap live = _node < 0 ? null : _audition.GetGraphMeters(_graph);
+            if (_external && live == null)
+            {
+                return;
+            }
+
+            DisplaySpectrum(live);
         }
 
         private void ReadSpectrum(MixMonitorPlayerMeter meter, float[] interleaved, VisualElement[] bars)

@@ -33,7 +33,8 @@ GENERATED_NAMES = {
 
 def asset_guid(name: str) -> str:
     return uuid.uuid5(
-        uuid.NAMESPACE_URL, f"https://github.com/Ambiguous-Interactive/DxAudio/validation/{name}"
+        uuid.NAMESPACE_URL,
+        f"https://github.com/Ambiguous-Interactive/DxAudio/validation/{name}",
     ).hex
 
 
@@ -122,7 +123,9 @@ def stage_package(root: Path, stage: Path) -> None:
     shutil.copy2(root / "package.json", stage)
     for folder in ("Runtime", "Editor", "Tests"):
         shutil.copytree(
-            root / folder, stage / folder, ignore=shutil.ignore_patterns(*GENERATED_NAMES)
+            root / folder,
+            stage / folder,
+            ignore=shutil.ignore_patterns(*GENERATED_NAMES),
         )
         shutil.copy2(root / (folder + ".meta"), stage)
     stage_analyzers(root, stage)
@@ -164,18 +167,21 @@ def main() -> int:
     arguments = parser.parse_args()
     stage_package(arguments.source.resolve(), arguments.destination.resolve())
     if arguments.capture_monitor:
-        # The fixture calls internal editor APIs. Pair it with its own revision.
-        fixture = arguments.source / ".net-tests/UnityValidation/MixMonitorFixture.cs"
-        if fixture.is_file() or arguments.source.resolve() == ROOT:
-            copy_script(
-                fixture,
-                arguments.destination / "Tests/Editor" / fixture.name,
-                arguments.destination,
-            )
+        # Each fixture calls internal editor APIs from its own revision.
+        for name in ("MixMonitorFixture.cs", "GraphSignalFixture.cs"):
+            fixture = arguments.source / ".net-tests/UnityValidation" / name
+            if fixture.is_file() or arguments.source.resolve() == ROOT:
+                copy_script(
+                    fixture,
+                    arguments.destination / "Tests/Editor" / fixture.name,
+                    arguments.destination,
+                )
     if arguments.drain_import_workers:
         runner = ROOT / ".net-tests/UnityValidation/EditModeRun.cs"
         copy_script(
-            runner, arguments.destination / "Tests/Editor" / runner.name, arguments.destination
+            runner,
+            arguments.destination / "Tests/Editor" / runner.name,
+            arguments.destination,
         )
     if arguments.sample_destination:
         stage_sample(arguments.source.resolve(), arguments.sample_destination.resolve())

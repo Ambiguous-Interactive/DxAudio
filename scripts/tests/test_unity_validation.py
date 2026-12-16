@@ -97,7 +97,11 @@ class PairedAllocationTests(unittest.TestCase):
                 check(label, cases)
                 other = "integration" if label == "no-integration" else "no-integration"
                 reject(other, cases)
-                for replacement in ("", cases[1], cases[0].replace("Passed", "Skipped")):
+                for replacement in (
+                    "",
+                    cases[1],
+                    cases[0].replace("Passed", "Skipped"),
+                ):
                     reject(label, [replacement, *cases[1:]])
 
 
@@ -224,7 +228,10 @@ class GraphCanvasCaptureTests(unittest.TestCase):
                     (images / "capture-manifest.json").read_text(encoding="utf-8")
                 )
                 assert manifest["provenance"]["revision"] == "a" * 40
-                assert manifest["captures"] == {"cue-authoring": [2, 2], "dsp-graph": [2, 2]}
+                assert manifest["captures"] == {
+                    "cue-authoring": [2, 2],
+                    "dsp-graph": [2, 2],
+                }
                 assert (images / "dsp-graph.png").read_bytes() == (
                     canvas / "overview.png"
                 ).read_bytes()
@@ -289,7 +296,13 @@ class GraphCanvasCaptureTests(unittest.TestCase):
         with contextlib.redirect_stderr(io.StringIO()) as stderr:
             assert (
                 validation.main(
-                    ["compare-graph-canvas", "--before", str(before), "--after", str(after)]
+                    [
+                        "compare-graph-canvas",
+                        "--before",
+                        str(before),
+                        "--after",
+                        str(after),
+                    ]
                 )
                 == 1
             )
@@ -309,7 +322,10 @@ class GraphCanvasCaptureTests(unittest.TestCase):
         frames: list[dict[str, object]] = []
         drops = [{"reason": name, "count": 1} for name in ("NotPlayable", "Throttled", "LoopLimit")]
         events = dict(zip((76, 90, 108), drops, strict=True))
-        holds = [{"row": 1, "reason": "Dialogue", "id": 1}, {"row": 2, "reason": "Pause", "id": 2}]
+        holds = [
+            {"row": 1, "reason": "Dialogue", "id": 1},
+            {"row": 2, "reason": "Pause", "id": 2},
+        ]
         for index in range(201):
             voices = validation.expected_monitor_voices(index)
             decks: list[dict[str, object]] = []
@@ -349,7 +365,10 @@ class GraphCanvasCaptureTests(unittest.TestCase):
             receipt.write_text(json.dumps(report), encoding="utf-8")
 
     def test_comparison_requires_a_populated_repeatable_monitor(self) -> None:
-        with tempfile.TemporaryDirectory() as directory, contextlib.redirect_stdout(io.StringIO()):
+        with (
+            tempfile.TemporaryDirectory() as directory,
+            contextlib.redirect_stdout(io.StringIO()),
+        ):
             before = Path(directory) / "baseline"
             after = Path(directory) / "candidate"
             args = argparse.Namespace(before=before, after=after)
@@ -367,7 +386,11 @@ class GraphCanvasCaptureTests(unittest.TestCase):
             original = evidence.read_text(encoding="utf-8")
             for old, new, message in (
                 ('"cursor": 162', '"cursor": 161', "cursor"),
-                ('"silencedReasons": ["Throttled"]', '"silencedReasons": []', "silenced"),
+                (
+                    '"silencedReasons": ["Throttled"]',
+                    '"silencedReasons": []',
+                    "silenced",
+                ),
                 ('"seconds": 3.5', '"seconds": 3.4', "frame 70"),
                 ('"Land"', '"Hit"', "slot 6"),
                 ('"High"', '"Medium"', "slot 6"),
@@ -408,7 +431,10 @@ class GraphCanvasCaptureTests(unittest.TestCase):
             reject("repainting")
 
     def test_comparison_requires_visible_controls_and_every_studio_image(self) -> None:
-        with tempfile.TemporaryDirectory() as directory, contextlib.redirect_stdout(io.StringIO()):
+        with (
+            tempfile.TemporaryDirectory() as directory,
+            contextlib.redirect_stdout(io.StringIO()),
+        ):
             before = Path(directory) / "baseline"
             after = Path(directory) / "candidate"
             args = argparse.Namespace(before=before, after=after)
@@ -438,21 +464,41 @@ class GraphCanvasCaptureTests(unittest.TestCase):
                 ("studio.png,studio-title,242,54,392,87\n", "", "studio-title"),
                 ("filtered.png,search,91", "filtered.png,search,NaN", "search"),
                 ("studio.png,search,91", "studio.png,search,?", "studio.png search"),
-                ("take-focus.png,content", "take-focus.png,content,invalid", "six columns"),
+                (
+                    "take-focus.png,content",
+                    "take-focus.png,content,invalid",
+                    "six columns",
+                ),
                 (
                     "cue-focus.png,horizontal,224,42,224,42",
                     "cue-focus.png,horizontal,224,42,1440,55",
                     "horizontal",
                 ),
-                ("laptop.png,search,91,8,261,34", "laptop.png,search,91,8,271,34", "overlaps"),
-                ("narrow.png,content,224,42,747", "narrow.png,content,224,42,748", "content"),
+                (
+                    "laptop.png,search,91,8,261,34",
+                    "laptop.png,search,91,8,271,34",
+                    "overlaps",
+                ),
+                (
+                    "narrow.png,content,224,42,747",
+                    "narrow.png,content,224,42,748",
+                    "content",
+                ),
                 (
                     "minimum.png,studio-title,242,54,392",
                     "minimum.png,studio-title,242,54,391",
                     "studio-title",
                 ),
-                ("minimum.png,take-4,370,191,499", "minimum.png,take-4,368,191,499", "overlaps"),
-                ("studio.png,take-4,757,95,886,191", "studio.png,take-4,757,96,886,192", "one row"),
+                (
+                    "minimum.png,take-4,370,191,499",
+                    "minimum.png,take-4,368,191,499",
+                    "overlaps",
+                ),
+                (
+                    "studio.png,take-4,757,95,886,191",
+                    "studio.png,take-4,757,96,886,192",
+                    "one row",
+                ),
                 (
                     "cue-focus.png,studio-title,242,54,392,87",
                     "cue-focus.png,studio-title,245,54,395,87",
@@ -503,8 +549,16 @@ class GraphCanvasCaptureTests(unittest.TestCase):
                     ",studio-problem-count,241,466,510,489",
                     "actions",
                 ),
-                (",studio-play,241,978,510,1022", ",studio-play,241,978,510,981", "studio-play"),
-                ("toolbar-Ducks,370,10,426", "toolbar-Ducks,370,10,371", "toolbar-Ducks"),
+                (
+                    ",studio-play,241,978,510,1022",
+                    ",studio-play,241,978,510,981",
+                    "studio-play",
+                ),
+                (
+                    "toolbar-Ducks,370,10,426",
+                    "toolbar-Ducks,370,10,371",
+                    "toolbar-Ducks",
+                ),
                 (
                     "minimum.png,toolbar-Music,316,10,370",
                     "minimum.png,toolbar-Music,316,10,368",
@@ -532,7 +586,9 @@ class GraphCanvasCaptureTests(unittest.TestCase):
             shutil.copyfile(after / "narrow.png", after / "minimum.png")
             reject("minimum.png")
 
-    def test_requires_two_matched_captures_and_enforces_the_candidate_budget(self) -> None:
+    def test_requires_two_matched_captures_and_enforces_the_candidate_budget(
+        self,
+    ) -> None:
         with tempfile.TemporaryDirectory() as directory:
             before = Path(directory) / "baseline"
             after = Path(directory) / "candidate"
@@ -557,7 +613,8 @@ class GraphCanvasCaptureTests(unittest.TestCase):
                 )
                 candidate(3.0, graphics="Metal")
                 _expect_validation_failure(
-                    lambda: validation.compare_graph_canvas(args), "differ in graphicsApi"
+                    lambda: validation.compare_graph_canvas(args),
+                    "differ in graphicsApi",
                 )
                 candidate(3.0)
                 (after / "module.png").unlink()
@@ -600,18 +657,21 @@ class GraphCanvasCaptureTests(unittest.TestCase):
             project = Path(command[command.index("-projectPath") + 1])
             assert (project / "Assets/Editor/GraphCanvasCapture.cs").is_file()
             assert (project / "Assets/DxAudioCaptureTheme.tss").is_file()
-            fixture = project / "DxAudio/Tests/Editor/MixMonitorFixture.cs"
-            assert (
-                fixture.read_bytes()
-                == (REPO_ROOT / ".net-tests/UnityValidation" / fixture.name).read_bytes()
-            )
-            assert fixture.with_suffix(".cs.meta").is_file()
+            for name in ("MixMonitorFixture.cs", "GraphSignalFixture.cs"):
+                fixture = project / "DxAudio/Tests/Editor" / name
+                assert (
+                    fixture.read_bytes()
+                    == (REPO_ROOT / ".net-tests/UnityValidation" / fixture.name).read_bytes()
+                )
+                assert fixture.with_suffix(".cs.meta").is_file()
             self.write_capture(
                 Path(environment["DXAUDIO_CANVAS_CAPTURE"]),
                 environment["DXAUDIO_CANVAS_REVISION"],
                 3.0,
             )
-            self.write_monitor(Path(environment["DXAUDIO_CANVAS_CAPTURE"]), record=False)
+            canvas = Path(environment["DXAUDIO_CANVAS_CAPTURE"])
+            self.write_monitor(canvas, record=False)
+            self.write_png(canvas / "signal-graph.png", 1440, 860, (b"\0" + b"x" * 4320) * 860)
             log_path.write_text("DxAudio graph canvas capture passed.\n", encoding="utf-8")
             return validation.ProcessObservation(
                 origin="process-exit", raw_exit_code=0, exit_code=0
@@ -1146,7 +1206,9 @@ class TimingTests(unittest.TestCase):
         assert text.index("2.850s  Case.Slow") < text.index("0.100s  Case.Fast")
         assert "::warning::Fixture SlowFixture took 120.100s" in text
 
-    def test_keeps_callback_and_loudness_timings_together_for_each_listener(self) -> None:
+    def test_keeps_callback_and_loudness_timings_together_for_each_listener(
+        self,
+    ) -> None:
         cases = ""
         for channels in (2, 8):
             cases += (
@@ -1173,7 +1235,9 @@ class TimingTests(unittest.TestCase):
         assert lines.index("Listener meter tap, 8") < lines.index("16 blocks at 8")
         assert "unrelated" not in lines
 
-    def test_reports_scoped_measurements_but_keeps_samples_out_of_the_summary(self) -> None:
+    def test_reports_scoped_measurements_but_keeps_samples_out_of_the_summary(
+        self,
+    ) -> None:
         document = (
             '<test-run result="Passed" passed="3" total="3" failed="0" skipped="0" '
             'inconclusive="0">'
@@ -1215,7 +1279,8 @@ class ActivationTests(unittest.TestCase):
             )
             assert not validation.is_transient_activation(log, results)
             log.write_text(
-                "[Licensing::Client] Error: Code 20113 serial expired\n", encoding="utf-8"
+                "[Licensing::Client] Error: Code 20113 serial expired\n",
+                encoding="utf-8",
             )
             assert not validation.is_transient_activation(log, results)
             results.write_text("<test-run/>", encoding="utf-8")
@@ -1272,7 +1337,9 @@ class WatchdogTests(unittest.TestCase):
 
 
 class MainTests(unittest.TestCase):
-    def test_worker_born_during_snapshot_needs_immediate_access_and_confirmation(self) -> None:
+    def test_worker_born_during_snapshot_needs_immediate_access_and_confirmation(
+        self,
+    ) -> None:
         row = editor_workers.ProcessEntry(parent=1, pid=2, image="Unity.exe")
         other = editor_workers.ProcessEntry(parent=3, pid=4, image="Unity.exe")
         for access, again, born, accepted in (
@@ -1290,7 +1357,9 @@ class MainTests(unittest.TestCase):
             workers = editor_workers.EditorWorkers(kernel, 1)
             with (
                 patch.object(
-                    editor_workers, "ProcessEntry", side_effect=[row, row if again else other, row]
+                    editor_workers,
+                    "ProcessEntry",
+                    side_effect=[row, row if again else other, row],
                 ),
                 patch.object(workers, "_clock", side_effect=[100, 102, 200, 202, 210, 212]),
                 patch.object(workers, "_lifetime", side_effect=[(1, 300), (born, 250)]),
@@ -1311,7 +1380,10 @@ class MainTests(unittest.TestCase):
         ready = "EditMode ready after 2,700 seconds. Standby: 0.\n"
         done = "Test run completed. Exiting with code 0. Import workers idle. Standby: 1."
         message = ready + done
-        with tempfile.TemporaryDirectory() as directory, contextlib.redirect_stdout(io.StringIO()):
+        with (
+            tempfile.TemporaryDirectory() as directory,
+            contextlib.redirect_stdout(io.StringIO()),
+        ):
             project = Path(directory)
             logs = project / "Logs"
             logs.mkdir()
@@ -1356,7 +1428,9 @@ class MainTests(unittest.TestCase):
             message = message.replace("Standby: 2.", "Standby: 3.")
             _expect_validation_failure(check)
 
-    def test_import_workers_on_the_affected_editor_and_crash_after_passing_tests(self) -> None:
+    def test_import_workers_on_the_affected_editor_and_crash_after_passing_tests(
+        self,
+    ) -> None:
         def stage(command: Sequence[str], **_options: object) -> subprocess.CompletedProcess[str]:
             docs = Path(command[command.index("--docs-destination") + 1])
             for relative, definition in doc_examples.definitions(with_integration=False).items():

@@ -27,8 +27,14 @@ namespace WallstopStudios.DxAudio.Editor
             name = "DxAudioGraphNodeMeter";
             tooltip = "Left and right sample peaks after the node. Markers and CLIP hold for 2 seconds.";
             AddToClassList("dxaudio-graph-node-meter");
-            Add(Track(_left, _heldLeft));
-            Add(Track(_right, _heldRight));
+            VisualElement levels = new() { pickingMode = PickingMode.Ignore };
+            levels.AddToClassList("dxa-graph-levels");
+            levels.Add(Track(_left, _heldLeft));
+            levels.Add(Track(_right, _heldRight));
+            Add(levels);
+            VisualElement clip = new() { pickingMode = PickingMode.Ignore };
+            clip.AddToClassList("dxa-graph-clip-light");
+            Add(clip);
             _caption.AddToClassList("dxaudio-graph-meter-caption");
             Add(_caption);
             style.display = DisplayStyle.None;

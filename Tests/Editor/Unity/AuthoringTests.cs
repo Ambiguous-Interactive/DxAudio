@@ -865,6 +865,92 @@ namespace WallstopStudios.DxAudio.Tests.Editor
         }
 
         [Test]
+        public void GraphTitlesKeepMarkupLiteralAndFollowTheirEndpoints()
+        {
+            using MadeObjects made = new();
+            const string Stage = "<i>Dry</i>";
+            DspGraphAsset graph = made.Track(
+                DspGraphAsset.Create(
+                    new[] { new DspGraphNode("Output", null), new DspGraphNode(Stage, null), new DspGraphNode("Input", null) },
+                    new[] { new DspGraphEdge("Input", Stage), new DspGraphEdge(Stage, "Output") },
+                    "Input",
+                    "Output"
+                )
+            );
+            DspGraphEdits edits = new(graph);
+            DspGraphCanvas canvas = new(graph, edits, new DspAuditionPanel(null, null), _ => { }, null, null, null);
+            VisualElement cards = canvas.Q<VisualElement>(className: "dxaudio-graph-card").parent;
+            Assert.That(cards[0].ClassListContains("dxa-output"), Is.True);
+            Assert.That(cards[1].ClassListContains("dxa-stage"), Is.True);
+            Assert.That(cards[2].ClassListContains("dxa-input"), Is.True);
+            Label text = cards[1].Q<Label>(className: "dxaudio-graph-title");
+            Assert.That(text.text, Is.EqualTo(Stage));
+            Assert.That(text.enableRichText, Is.False);
+            canvas.SelectNode(1);
+            Assert.That(cards[1].ClassListContains("dxaudio-selected"), Is.True);
+            Assert.That(cards[1].ClassListContains("dxa-stage"), Is.True);
+            Assert.That(edits.TrySetEndpoint(true, -1, out string error), Is.True, error);
+            canvas.Refresh();
+            Assert.That(cards[2].ClassListContains("dxa-input"), Is.False);
+            Assert.That(cards[2].ClassListContains("dxa-stage"), Is.True);
+            Assert.That(cards[0].ClassListContains("dxa-output"), Is.True);
+        }
+
+        [Test]
+        public void GraphAuditionUsesTheSameControlsAfterChangingTargets()
+        {
+            using MadeObjects made = new();
+            DspGraphAsset graph = made.Track(DspGraphAsset.Create(new[] { new DspGraphNode("Voice", null) }, null, "Voice", "Voice"));
+            DspChainAsset chain = made.Track(DspChainAsset.Create(null));
+            graph.name = "<b>Bus</b>";
+            DspAuditionPanel panel = new(null, null);
+            panel.SetTarget(graph);
+            Label name = panel.Q<Label>(className: "dxa-graph-heading");
+            Button play = panel.Q<Button>(className: "dxa-play");
+            Assert.That(name.enableRichText, Is.False);
+            Assert.That(name.text, Is.EqualTo(graph.name));
+            Assert.That(panel.GraphBudgets.style.display.value, Is.EqualTo(DisplayStyle.Flex));
+            Assert.That(panel.ClassListContains("dxa-graph-transport"), Is.True);
+            Assert.That(panel.Q<Label>(className: "dxa-graph-state").text, Is.EqualTo("Ready"));
+            graph.name = "Envelope";
+            panel.RefreshGraphAudition();
+            Assert.That(name.text, Is.EqualTo(graph.name));
+            Assert.That(name.tooltip, Is.EqualTo(graph.name));
+            panel.SetTarget(chain);
+            Assert.That(panel.GraphBudgets.style.display.value, Is.EqualTo(DisplayStyle.None));
+            Assert.That(panel.ClassListContains("dxa-graph-transport"), Is.False);
+            Assert.That(panel.Q<Button>(className: "dxa-play"), Is.SameAs(play));
+            panel.SetTarget(graph);
+            Assert.That(panel.Q<Button>(className: "dxa-play"), Is.SameAs(play));
+            Assert.That(panel.GraphBudgets.style.display.value, Is.EqualTo(DisplayStyle.Flex));
+        }
+
+        [Test]
+        public void GraphCardsAndRackIdentifyTheSameStagesAndKeepTheHighestSeverity()
+        {
+            using MadeObjects made = new();
+            DspEffectAsset effect = made.Track(DspBitCrusherAsset.Create(bits: 6));
+            effect.name = string.Empty;
+            DspChainAsset chain = made.Track(DspChainAsset.Create(new[] { effect, null }));
+            DspGraphAsset graph = made.Track(DspGraphAsset.Create(new[] { new DspGraphNode("Crunch", chain) }, null, "", ""));
+            DspGraphCanvas canvas = new(graph, new DspGraphEdits(graph), new DspAuditionPanel(null, null), null, null, null, null);
+            DspChainRack rack = new(chain);
+            string rows = Joined(Labels(canvas));
+            Assert.That(rows, Does.Contain("1. Bit Crusher"));
+            Assert.That(rows, Does.Contain("2. Empty stage"));
+            Assert.That(rack.Q(className: "dxa-chain-stage").Q<Foldout>().text, Is.EqualTo("1. Bit Crusher"));
+            Assert.That(Joined(Labels(rack)), Does.Contain("6 bit"));
+
+            canvas.MarkProblem(0, Severity.Warn, "Warning");
+            canvas.MarkProblem(0, Severity.Error, "First error");
+            canvas.MarkProblem(0, Severity.Warn, "Minor warning");
+            VisualElement card = canvas.Q(className: "dxaudio-graph-card");
+            Assert.That(card.tooltip, Is.EqualTo("First error"));
+            Assert.That(card.ClassListContains("dxa-critical"), Is.True);
+            Assert.That(card.ClassListContains("dxa-warning"), Is.False);
+        }
+
+        [Test]
         public void GraphBudgetCountsEndpointsAndClearsStaleMemoryOnInvalidDrafts()
         {
             using MadeObjects made = new();

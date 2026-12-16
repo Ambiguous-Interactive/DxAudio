@@ -17,6 +17,7 @@ namespace WallstopStudios.DxAudio.Editor
         private float _scale;
         private Color _accent;
         private Color _node;
+        private Color _outputColor;
         private Color _outline;
 
         internal DspGraphMinimap(Func<int, Rect> card, Action<Vector2> center)
@@ -69,10 +70,11 @@ namespace WallstopStudios.DxAudio.Editor
             UpdateProjection();
         }
 
-        internal void SetColors(Color accent, Color node, Color outline)
+        internal void SetColors(Color accent, Color node, Color output, Color outline)
         {
             _accent = accent;
             _node = node;
+            _outputColor = output;
             _outline = outline;
             MarkDirtyRepaint();
         }
@@ -153,7 +155,14 @@ namespace WallstopStudios.DxAudio.Editor
             MeshWriteData mesh = context.Allocate(quads * 4, quads * 6);
             for (int index = 0; index < _count; ++index)
             {
-                DspGraphCanvas.WriteRect(mesh, Project(_card(index)), index == _input || index == _output ? _accent : _node, (ushort)(index * 4));
+                DspGraphCanvas.WriteRect(
+                    mesh,
+                    Project(_card(index)),
+                    index == _input ? _accent
+                        : index == _output ? _outputColor
+                        : _node,
+                    (ushort)(index * 4)
+                );
             }
 
             if (intersects)
