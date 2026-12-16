@@ -823,6 +823,183 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             Assert.That(renderer.ScheduledEventCount, Is.EqualTo(1));
         }
 
+        [TestCase(false, false)]
+        [TestCase(false, true)]
+        [TestCase(true, false)]
+        [TestCase(true, true)]
+        public void CallbackSchedulesStartAtTheFirstOpenFrame(bool input, bool setter)
+        {
+            DspGraph graph = new();
+            CallbackTone tone = new();
+            Assert.That(graph.TryAddSource(tone, "tone", out int node), Is.True);
+            DspRenderer renderer = new();
+            Assert.That(renderer.TryPrepare(graph, SampleRate, 16, 1, 3UL, 16L), Is.True);
+            Assert.That(renderer.TryScheduleParameter(3, "tone", "level", 0.25f), Is.True);
+            int first = setter ? 1 : 3;
+            int calls = 0;
+            void Schedule()
+            {
+                ++calls;
+                tone.OnRender = null;
+                tone.OnLevel = null;
+                Assert.That(graph.TrySetNodePath(node, "other"), Is.False);
+                Assert.That(renderer.NextSchedulableFrame, Is.EqualTo(first));
+                Assert.That(renderer.TryScheduleParameter(first - 1, "tone", "level", 0f), Is.False);
+                Assert.That(renderer.TrySetParameter("tone", "level", 0f), Is.False);
+                Assert.That(renderer.TryScheduleParameter(first, "tone", "level", 0.625f), Is.True);
+                Assert.That(renderer.TryScheduleParameter(first, "tone", "level", 0.75f), Is.True);
+            }
+
+            if (setter)
+            {
+                tone.OnLevel = Schedule;
+                Assert.That(renderer.TryScheduleParameter(0L, "tone", "level", 1f), Is.True);
+            }
+            else
+            {
+                tone.OnRender = Schedule;
+            }
+
+            float[] samples = new float[16];
+            Assert.That(input ? renderer.Render(16, samples, 0, samples, 0) : renderer.Render(16, samples, 0), Is.EqualTo(16));
+            Assert.That(calls, Is.EqualTo(1));
+            int sampleCount = samples.Length;
+            for (int frame = 0; frame < sampleCount; ++frame)
+            {
+                float expected =
+                    frame < first ? 1f
+                    : setter && 3 <= frame ? 0.25f
+                    : 0.75f;
+                Assert.That(samples[frame], Is.EqualTo(expected));
+            }
+
+            Assert.That(renderer.AppliedEventCount, Is.EqualTo(renderer.ScheduledEventCount));
+            Assert.That(graph.TrySetNodePath(node, "after"), Is.True);
+        }
+
+        [Test]
+        public void LiveSchedulesStartAfterTheBufferedBlock()
+        {
+            DspGraph graph = new();
+            CallbackTone tone = new();
+            Assert.That(graph.TryAddSource(tone, "tone", out _), Is.True);
+            DspLiveGraphProducer producer = new();
+            Assert.That(producer.NextSchedulableFrame, Is.Zero);
+            Assert.That(producer.TryPrepare(graph, SampleRate, 16, 1, 3UL, 32L), Is.True);
+
+            float[] samples = new float[16];
+            producer.Render(samples, 1, 1, 0);
+            Assert.That(producer.RenderedFrames, Is.EqualTo(1));
+            Assert.That(producer.NextSchedulableFrame, Is.EqualTo(16));
+            Assert.That(producer.TryScheduleParameter(producer.RenderedFrames, "tone", "level", 0.5f), Is.False);
+            Assert.That(producer.TryScheduleParameter(producer.NextSchedulableFrame, "tone", "level", 0.5f), Is.True);
+            producer.Render(samples, 16, 1, 1);
+            Assert.That(samples[14], Is.EqualTo(1f));
+            Assert.That(samples[15], Is.EqualTo(0.5f));
+            producer.Reset();
+            Assert.That(producer.NextSchedulableFrame, Is.Zero);
+        }
+
+        [Test]
+        public void AScheduleReservesTheLastSlotBeforeCallingTheGetter()
+        {
+            DspGraph graph = new();
+            CallbackTone tone = new();
+            Assert.That(graph.TryAddSource(tone, "tone", out _), Is.True);
+            DspRenderer renderer = new();
+            Assert.That(renderer.TryPrepare(graph, SampleRate, 32, 1, 3UL, 32L), Is.True);
+            int count = 0;
+            while (count < DspRenderer.MaximumScheduledEvents - 1 && renderer.TryScheduleParameter(0L, "tone", "level", 0f))
+            {
+                ++count;
+            }
+
+            Assert.That(count, Is.EqualTo(DspRenderer.MaximumScheduledEvents - 1));
+            tone.OnLookup = () =>
+            {
+                tone.OnLookup = null;
+                Assert.That(renderer.TryScheduleParameter(1L, "tone", "level", 1f), Is.False);
+            };
+            Assert.That(renderer.TryScheduleParameter(0L, "tone", "extra", 0.5f), Is.True);
+            Assert.That(renderer.ScheduledEventCount, Is.EqualTo(DspRenderer.MaximumScheduledEvents));
+            float[] samples = new float[2];
+            Assert.That(renderer.Render(2, samples, 0), Is.EqualTo(2));
+            Assert.That(samples, Is.All.EqualTo(0.5f));
+        }
+
+        [TestCase(false)]
+        [TestCase(true)]
+        public void AThrowReopensTheUnwrittenFrame(bool setter)
+        {
+            DspGraph graph = new();
+            CallbackTone tone = new();
+            Assert.That(graph.TryAddSource(tone, "tone", out _), Is.True);
+            DspRenderer renderer = new();
+            Assert.That(renderer.TryPrepare(graph, SampleRate, 32, 1, 3UL, 32L), Is.True);
+            Assert.That(renderer.TryScheduleParameter(0L, "tone", "level", 1f), Is.True);
+            if (setter)
+            {
+                tone.OnLevel = () => throw new InvalidOperationException();
+            }
+            else
+            {
+                tone.OnRender = () => throw new InvalidOperationException();
+            }
+
+            float[] samples = new float[32];
+            Assert.Throws<InvalidOperationException>(() => renderer.Render(32, samples, 0));
+            Assert.That(renderer.GraphFrameCursor, Is.Zero);
+            Assert.That(renderer.NextSchedulableFrame, Is.Zero);
+            tone.OnRender = null;
+            tone.OnLevel = null;
+            Assert.That(renderer.TryScheduleParameter(0L, "tone", "level", 0.5f), Is.True);
+            Assert.That(renderer.Render(32, samples, 0), Is.EqualTo(32));
+            Assert.That(samples, Is.All.EqualTo(0.5f));
+        }
+
+        private sealed class CallbackTone : DspSource
+        {
+            public override string DisplayName => "Callback";
+            public Action OnRender;
+            public Action OnLookup;
+            public Action OnLevel;
+
+            private float _level = 1f;
+
+            public CallbackTone()
+            {
+                RegisterParameter(
+                    "level",
+                    () => _level,
+                    value =>
+                    {
+                        OnLevel?.Invoke();
+                        _level = value;
+                    }
+                );
+                RegisterParameter(
+                    "extra",
+                    () =>
+                    {
+                        OnLookup?.Invoke();
+                        return _level;
+                    },
+                    value => _level = value
+                );
+            }
+
+            public override void Process(float[] buffer, int offset, int count, int channels)
+            {
+                OnRender?.Invoke();
+                for (int i = 0; i < count; ++i)
+                {
+                    buffer[offset + i] = _level;
+                }
+            }
+
+            protected override void PrepareCore(int sampleRate, int maxBlockSize, int channels) { }
+        }
+
         private sealed class ConstantSource : DspSource
         {
             public override string DisplayName => "Constant";

@@ -2154,7 +2154,7 @@ namespace WallstopStudios.DxAudio
         }
 
         // Socket reads may nest. An inner query must not allow edits while an outer call still uses the buffers.
-        private readonly struct CallScope : IDisposable
+        internal readonly struct CallScope : IDisposable
         {
             private readonly DspGraph _graph;
 

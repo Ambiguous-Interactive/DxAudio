@@ -52,6 +52,10 @@ namespace WallstopStudios.DxAudio
         /// <summary>Seconds of audio currently queued ahead of the audio callback, or negative when closed.</summary>
         public double BufferedSeconds => _sink.BufferedSeconds;
 
+        /// <summary>First graph frame beyond the render lead, or zero before preparation. Read on the main thread.</summary>
+        /// <remarks>Call <see cref="TryScheduleParameter"/> between updates. A device change starts a new timeline.</remarks>
+        public long NextSchedulableFrame => IsPrepared ? _producer.NextSchedulableFrame : 0L;
+
         /// <summary>Total audio callbacks that ran out of buffered frames and emitted silence.</summary>
         public int UnderrunCount => _sink.UnderrunCount;
 

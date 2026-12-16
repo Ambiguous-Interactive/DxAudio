@@ -129,6 +129,30 @@ step to leave the first 0.125 seconds silent. A kick with its default trigger st
 - **During play.** For continuous parameter changes, use `DspLiveVoice` on native players. On Web, use the
   `WebLiveAudioSink` bridge to Web Audio. The native audio filter callback is unavailable there.
 
+## Schedule a change from a callback
+
+Use `NextSchedulableFrame` on a renderer, live producer or voice. Check the
+result of `TryScheduleParameter`. Between renders, the first available frame
+equals `DspRenderer.GraphFrameCursor`. It can be ahead of `RenderedFrames`
+when only part of a block has been delivered.
+
+A scheduled setter can schedule another event for the next frame or later.
+A source or effect processing audio can schedule an event after the current
+block. For example, while processing 64 frames starting at frame 128, frame
+192 is the first eligible frame. A request for frame 191 returns false.
+An event can shorten a block. Read the property inside the callback to get
+the actual boundary.
+
+On a live voice, schedule from the main thread between pumps. For example,
+`voice.TryScheduleParameter(voice.NextSchedulableFrame, "note", "gain", 0.5f)`
+changes the gain after the audio already rendered. Use scheduled changes
+for an uninterrupted timeline. An immediate `TrySetParameter` update can
+discard queued audio without rewinding oscillator phase or filter state.
+
+Changes at the same frame run in the order you scheduled them. The timeline
+holds up to 65,536 events, including those kept for replay after reset.
+Clear events between passes when you no longer need them.
+
 ## Queue a level and a hit together
 
 Bind each control once. Queue changes with `DspLiveVoice.TrySetParameter`. Each slot keeps its

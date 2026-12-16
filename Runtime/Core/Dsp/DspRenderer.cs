@@ -67,6 +67,13 @@ namespace WallstopStudios.DxAudio
         /// <summary>Graph frame cursor reached by internal block rendering (equals <see cref="RenderedFrames"/> plus buffered frames).</summary>
         public long GraphFrameCursor => _graphCursorFrame;
 
+        /// <summary>First frame outside the rendered and in-progress audio, or zero before preparation.</summary>
+        /// <remarks>
+        /// During a scheduled setter this is the following frame. During processing it is the end of the block.
+        /// Check the result of <see cref="TryScheduleParameter"/> for capacity and target validity.
+        /// </remarks>
+        public long NextSchedulableFrame => IsPrepared ? Math.Max(_graphCursorFrame, _reservedUntil) : 0L;
+
         /// <summary>Frames still remaining to deliver in this render pass.</summary>
         public long RemainingFrames => IsPrepared ? TotalFrames - RenderedFrames : 0L;
 
@@ -102,6 +109,7 @@ namespace WallstopStudios.DxAudio
         private int _bufferedOffset;
         private int _bufferedCount;
         private long _graphCursorFrame;
+        private long _reservedUntil;
         private ScheduledEvent[] _events = Array.Empty<ScheduledEvent>();
         private int _eventCount;
         private int _pendingSchedules;
@@ -113,6 +121,7 @@ namespace WallstopStudios.DxAudio
         private ResolvedParameterTarget[] _resolvedTargets = Array.Empty<ResolvedParameterTarget>();
         private int _resolvedTargetCount;
         private int _lastTarget;
+        private short[] _targetIndex = Array.Empty<short>();
 
         private static LiveParameterKind DeclaredKind(DspSource source, DspEffect stage, string key)
         {
@@ -467,15 +476,16 @@ namespace WallstopStudios.DxAudio
         /// <remarks>
         /// Out-of-order schedules are sorted by <paramref name="frame"/> while preserving insertion order for events on
         /// the same frame. For chain nodes, <paramref name="parameterKey"/> may prefix a zero-based effect index as
-        /// <c>&lt;index&gt;.&lt;key&gt;</c>; an unindexed chain key updates every effect in the chain that supports it.
+        /// <c>&lt;index&gt;.&lt;key&gt;</c>. An unindexed key updates each effect in the chain that supports it.
+        /// A scheduled setter can target the following frame. During processing, the earliest target is the
+        /// first frame after the current block. Requests before <see cref="NextSchedulableFrame"/> return <see langword="false"/>.
         /// </remarks>
         public bool TryScheduleParameter(long frame, string nodePath, string parameterKey, float value)
         {
             if (
                 !IsPrepared
                 || (NeedsReset && IsBusy)
-                || frame < _graphCursorFrame
-                || frame < 0L
+                || frame < NextSchedulableFrame
                 || MaximumScheduledEvents <= _eventCount + _pendingSchedules
                 || !AudioMath.IsFinite(value)
                 || string.IsNullOrWhiteSpace(nodePath)
@@ -627,7 +637,9 @@ namespace WallstopStudios.DxAudio
             {
                 if (_bufferedCount == 0)
                 {
-                    if (!RenderNextInternalBlock())
+                    _bufferedOffset = 0;
+                    _bufferedCount = RenderBlock(BlockFrames, null, 0);
+                    if (_bufferedCount == 0)
                     {
                         break;
                     }
@@ -703,18 +715,13 @@ namespace WallstopStudios.DxAudio
 
             while (writtenFrames < framesToWrite)
             {
-                ApplyEventsAt(_graphCursorFrame);
-                int stepFrames = ComputeNextStepFrames(framesToWrite - writtenFrames);
+                int stepFrames = RenderBlock(framesToWrite - writtenFrames, source, sourceOffset + (writtenFrames * channels));
                 if (stepFrames <= 0)
                 {
                     break;
                 }
 
-                int stepSamples = stepFrames * channels;
-                Array.Copy(source, sourceOffset + (writtenFrames * channels), _blockBuffer, 0, stepSamples);
-                _graph.Process(_blockBuffer, 0, stepSamples, channels);
-                Array.Copy(_blockBuffer, 0, destination, destinationOffset + (writtenFrames * channels), stepSamples);
-                _graphCursorFrame += stepFrames;
+                Array.Copy(_blockBuffer, 0, destination, destinationOffset + (writtenFrames * channels), stepFrames * channels);
                 writtenFrames += stepFrames;
                 RenderedFrames += stepFrames;
             }
@@ -828,7 +835,7 @@ namespace WallstopStudios.DxAudio
         )
         {
             // A voice normally warms its targets in slot order. Always verify both keys below.
-            if (slot < _resolvedTargetCount && ReferenceEquals(_resolvedTargets[slot].RawKey, parameterKey))
+            if (slot < _resolvedTargetCount)
             {
                 _lastTarget = slot;
             }
@@ -1021,7 +1028,7 @@ namespace WallstopStudios.DxAudio
             if (mixed && target.Kind == LiveParameterKind.Mixed && chain != null && target.FirstHit < chain.Count)
             {
                 // A shared key still counts as a hit while its trigger is available.
-                return ReadStage(chain[target.FirstHit], target.ResolvedKey) != LiveParameterKind.Hit;
+                return ReadStage(chain[target.FirstHit], target.ResolvedKey, finalHit: target.FirstHit + 1 == chain.Count) != LiveParameterKind.Hit;
             }
 
             LiveParameterKind kind = Classify(target.NodeIndex, target.EffectIndex, target.ResolvedKey).kind;
@@ -1134,29 +1141,42 @@ namespace WallstopStudios.DxAudio
             }
         }
 
-        private bool RenderNextInternalBlock()
+        private int RenderBlock(int maxFrames, float[] source, int offset)
         {
-            long remainingGraphFrames = TotalFrames - _graphCursorFrame;
-            if (remainingGraphFrames <= 0L)
+            long start = _graphCursorFrame;
+            if (_eventIndex < _eventCount && _events[_eventIndex].Frame <= start && !StopPending)
             {
-                return false;
+                // A setter may schedule the next frame but cannot keep adding work to this one.
+                _reservedUntil = start + 1;
+                using DspGraph.CallScope scope = new(_graph);
+                using DspGraph.ControlScope controls = DspGraph.ControlScope.Enter(_graph);
+                do
+                {
+                    ScheduledEvent item = _events[_eventIndex++];
+                    _ = TryApplyResolved(item.NodeIndex, item.EffectIndex, item.ParameterKey, item.Value, item.CheckAtWrite, item.TargetIndex);
+                } while (_eventIndex < _eventCount && _events[_eventIndex].Frame <= start && !StopPending);
             }
 
-            ApplyEventsAt(_graphCursorFrame);
-            int maxStep = BlockFrames < remainingGraphFrames ? BlockFrames : (int)remainingGraphFrames;
-            int stepFrames = ComputeNextStepFrames(maxStep);
-            if (stepFrames <= 0)
+            int frames = ComputeNextStepFrames(maxFrames);
+            if (frames <= 0)
             {
-                return false;
+                return 0;
             }
 
-            int stepSamples = stepFrames * Channels;
-            Array.Clear(_blockBuffer, 0, stepSamples);
-            _graph.Process(_blockBuffer, 0, stepSamples, Channels);
-            _graphCursorFrame += stepFrames;
-            _bufferedOffset = 0;
-            _bufferedCount = stepFrames;
-            return true;
+            _reservedUntil = start + frames;
+            int samples = frames * Channels;
+            if (source == null)
+            {
+                Array.Clear(_blockBuffer, 0, samples);
+            }
+            else
+            {
+                Array.Copy(source, offset, _blockBuffer, 0, samples);
+            }
+
+            _graph.Process(_blockBuffer, 0, samples, Channels);
+            _graphCursorFrame = _reservedUntil;
+            return frames;
         }
 
         private int ComputeNextStepFrames(int maxFrames)
@@ -1185,20 +1205,57 @@ namespace WallstopStudios.DxAudio
             return step;
         }
 
-        private void ApplyEventsAt(long frame)
+        private int FindTargetSlot(string path, string key)
         {
-            if (_eventCount <= _eventIndex || frame < _events[_eventIndex].Frame)
+            // No removals between preparations. At most half of the slots can be occupied.
+            int hash = unchecked((path.GetHashCode() * 397) ^ key.GetHashCode());
+            int slot = (hash & int.MaxValue) % _targetIndex.Length;
+            while (0 < _targetIndex[slot] && !_resolvedTargets[_targetIndex[slot] - 1].Matches(path, key))
             {
-                return;
+                slot = (slot + 1) % _targetIndex.Length;
             }
 
-            using DspGraph.ControlScope controls = DspGraph.ControlScope.Enter(_graph);
-            while (_eventIndex < _eventCount && _events[_eventIndex].Frame <= frame && !StopPending)
+            return slot;
+        }
+
+        private int FindResolvedTarget(string path, string key)
+        {
+            if (_resolvedTargetCount == 0)
             {
-                ScheduledEvent item = _events[_eventIndex];
-                ++_eventIndex;
-                _ = TryApplyResolved(item.NodeIndex, item.EffectIndex, item.ParameterKey, item.Value, item.CheckAtWrite, item.TargetIndex);
+                return -1;
             }
+
+            if (_resolvedTargets[_lastTarget].Matches(path, key))
+            {
+                return _lastTarget;
+            }
+
+            if (0 < _targetIndex.Length)
+            {
+                ref ResolvedParameterTarget previous = ref _resolvedTargets[_lastTarget];
+                if (_resolvedTargets[previous.Successor].Matches(path, key))
+                {
+                    return previous.Successor;
+                }
+
+                int index = _targetIndex[FindTargetSlot(path, key)] - 1;
+                if (0 <= index)
+                {
+                    previous.Successor = checked((short)index);
+                }
+
+                return index;
+            }
+
+            for (int index = 0; index < _resolvedTargetCount; ++index)
+            {
+                if (_resolvedTargets[index].Matches(path, key))
+                {
+                    return index;
+                }
+            }
+
+            return -1;
         }
 
         private bool TryResolveAndCaptureTarget(
@@ -1214,38 +1271,26 @@ namespace WallstopStudios.DxAudio
             bool schedule = false
         )
         {
-            int existingCacheIndex = -1;
-            // Search in channel order, starting where the last lookup succeeded.
-            for (int offset = 0; offset < _resolvedTargetCount; ++offset)
+            int existingCacheIndex = FindResolvedTarget(nodePath, parameterKey);
+            if (0 <= existingCacheIndex)
             {
-                int index = _lastTarget + offset;
-                if (_resolvedTargetCount <= index)
+                ResolvedParameterTarget cached = _resolvedTargets[existingCacheIndex];
+                _nextBaseline = cached.FirstBaseline;
+                DspChain chain = null;
+                bool chainUnchanged = cached.ChainVersion == null || (_graph.TryGetChain(cached.NodeIndex, out chain) && chain.StructureVersion == cached.ChainVersion);
+                if (
+                    chainUnchanged
+                    && (!requireCacheEntry || cached.Warmed)
+                    && (!checkAccess || cached.Kind == Classify(cached.NodeIndex, cached.EffectIndex, cached.ResolvedKey, capture: !cached.Confirmed).kind)
+                )
                 {
-                    index -= _resolvedTargetCount;
-                }
-
-                ResolvedParameterTarget cached = _resolvedTargets[index];
-                if (string.Equals(cached.NodePath, nodePath, StringComparison.Ordinal) && string.Equals(cached.RawKey, parameterKey, StringComparison.Ordinal))
-                {
-                    DspChain chain = null;
-                    bool chainUnchanged = cached.ChainVersion == null || (_graph.TryGetChain(cached.NodeIndex, out chain) && chain.StructureVersion == cached.ChainVersion);
-                    if (
-                        chainUnchanged
-                        && (!requireCacheEntry || cached.Warmed)
-                        && (!checkAccess || cached.Kind == Classify(cached.NodeIndex, cached.EffectIndex, cached.ResolvedKey, capture: !cached.Confirmed).kind)
-                    )
-                    {
-                        _lastTarget = index;
-                        bool refresh = (requireCacheEntry || schedule) && (!cached.Confirmed || (chain != null && cached.EffectIndex < 0));
-                        nodeIndex = cached.NodeIndex;
-                        effectIndex = cached.EffectIndex;
-                        resolvedKey = cached.ResolvedKey;
-                        targetIndex = index;
-                        return !refresh || RefreshBaselines(index, chain);
-                    }
-
-                    existingCacheIndex = index;
-                    break;
+                    _lastTarget = existingCacheIndex;
+                    bool refresh = (requireCacheEntry || schedule) && (!cached.Confirmed || (chain != null && cached.EffectIndex < 0));
+                    nodeIndex = cached.NodeIndex;
+                    effectIndex = cached.EffectIndex;
+                    resolvedKey = cached.ResolvedKey;
+                    targetIndex = existingCacheIndex;
+                    return !refresh || RefreshBaselines(existingCacheIndex, chain);
                 }
             }
 
@@ -1462,6 +1507,11 @@ namespace WallstopStudios.DxAudio
 
             EnsureResolvedTargetCapacity(_resolvedTargetCount + 1);
             _resolvedTargets[_resolvedTargetCount] = entry;
+            if (0 < _targetIndex.Length)
+            {
+                _targetIndex[FindTargetSlot(nodePath, rawKey)] = checked((short)(_resolvedTargetCount + 1));
+            }
+
             ++_resolvedTargetCount;
             return _resolvedTargetCount - 1;
         }
@@ -1639,11 +1689,12 @@ namespace WallstopStudios.DxAudio
             return applied;
         }
 
-        private bool HasDeclaredLevel(DspSource source, DspEffect stage, string key)
+        private LiveParameterKind CheckDeclaration(DspSource source, DspEffect stage, string key)
         {
-            if (DeclaredKind(source, stage, key) != LiveParameterKind.Level)
+            LiveParameterKind kind = DeclaredKind(source, stage, key);
+            if (kind != LiveParameterKind.Level)
             {
-                return false;
+                return kind;
             }
 
             int index = FindBaseline(source, stage, key);
@@ -1652,7 +1703,7 @@ namespace WallstopStudios.DxAudio
                 _baselines[index].Declared = true;
             }
 
-            return true;
+            return kind;
         }
 
         private bool ReadLevel(DspSource source, DspEffect stage, string key, bool capture = true)
@@ -1671,7 +1722,7 @@ namespace WallstopStudios.DxAudio
             return true;
         }
 
-        private LiveParameterKind ReadStage(DspEffect stage, string key, bool capture = true)
+        private LiveParameterKind ReadStage(DspEffect stage, string key, bool capture = true, bool finalHit = false)
         {
             if (ReadLevel(null, stage, key, capture))
             {
@@ -1679,9 +1730,16 @@ namespace WallstopStudios.DxAudio
             }
 
             // Bypass can hide both the getter and support for a declared level.
-            if (HasDeclaredLevel(null, stage, key))
+            LiveParameterKind declared = CheckDeclaration(null, stage, key);
+            if (declared == LiveParameterKind.Level)
             {
                 return LiveParameterKind.Hidden;
+            }
+
+            // A write-only last stage still checks SupportsParameter so custom stages can hide a hit dynamically.
+            if (finalHit && declared == LiveParameterKind.Hit)
+            {
+                return stage.SupportsParameter(key) ? LiveParameterKind.Hit : default;
             }
 
             bool supported = DspParameterTable.SupportProbe.Check(null, stage, key, out float? sample);
@@ -1704,7 +1762,7 @@ namespace WallstopStudios.DxAudio
                     return (LiveParameterKind.Level, 0);
                 }
 
-                return (HasDeclaredLevel(source, null, key) ? LiveParameterKind.Hidden : LiveParameterKind.Hit, 0);
+                return (CheckDeclaration(source, null, key) == LiveParameterKind.Level ? LiveParameterKind.Hidden : LiveParameterKind.Hit, 0);
             }
 
             bool readable = false;
@@ -1844,7 +1902,7 @@ namespace WallstopStudios.DxAudio
                 return (source != null ? source.SupportsParameter(key) : effect.SupportsParameter(key), first, false);
             }
 
-            bool declared = TrackLiveParameters && HasDeclaredLevel(source, effect, key);
+            bool declared = TrackLiveParameters && CheckDeclaration(source, effect, key) == LiveParameterKind.Level;
             bool supported = declared || DspParameterTable.SupportProbe.Check(source, effect, key, out first);
             return (supported, first, declared);
         }
@@ -2043,6 +2101,15 @@ namespace WallstopStudios.DxAudio
             }
 
             _resolvedTargets = grown;
+            if (InitialBaselineCapacity < nextCapacity)
+            {
+                _targetIndex = new short[nextCapacity * 2];
+                for (int i = 0; i < _resolvedTargetCount; ++i)
+                {
+                    ref ResolvedParameterTarget entry = ref _resolvedTargets[i];
+                    _targetIndex[FindTargetSlot(entry.NodePath, entry.RawKey)] = checked((short)(i + 1));
+                }
+            }
         }
 
         private void Invalidate()
@@ -2076,6 +2143,7 @@ namespace WallstopStudios.DxAudio
 
             _resolvedTargetCount = 0;
             _lastTarget = 0;
+            Array.Clear(_targetIndex, 0, _targetIndex.Length);
         }
 
         internal struct Broadcast
@@ -2118,7 +2186,10 @@ namespace WallstopStudios.DxAudio
 
             public void Dispose()
             {
-                --_renderer._parameterDepth;
+                if (--_renderer._parameterDepth == 0)
+                {
+                    _renderer._reservedUntil = 0L;
+                }
             }
         }
 
@@ -2167,6 +2238,12 @@ namespace WallstopStudios.DxAudio
             public int FirstBaseline;
             public int FirstHit;
             public LiveParameterKind Kind;
+            public short Successor;
+
+            public bool Matches(string path, string key)
+            {
+                return string.Equals(RawKey, key, StringComparison.Ordinal) && string.Equals(NodePath, path, StringComparison.Ordinal);
+            }
         }
     }
 

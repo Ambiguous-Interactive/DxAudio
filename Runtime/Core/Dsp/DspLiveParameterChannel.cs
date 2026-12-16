@@ -75,6 +75,7 @@ namespace WallstopStudios.DxAudio
         private readonly string[] _nodePaths;
         private readonly string[] _parameterKeys;
         private readonly int[] _pending;
+        private readonly int[] _targetHints;
         private readonly DspRenderer.Broadcast[] _partials;
         private readonly bool[] _feedback;
         private readonly uint[] _refused;
@@ -104,6 +105,7 @@ namespace WallstopStudios.DxAudio
             _nodePaths = new string[clamped];
             _parameterKeys = new string[clamped];
             _pending = new int[clamped];
+            _targetHints = new int[clamped];
             _partials = new DspRenderer.Broadcast[clamped];
             _feedback = new bool[clamped];
             _refused = new uint[clamped * WordsPerSlot];
@@ -645,7 +647,7 @@ namespace WallstopStudios.DxAudio
                 {
                     if (update.RequiredStage < 0)
                     {
-                        (int node, int effect, string key, LiveParameterKind kind, int index) target = renderer.ResolveLiveTarget(slot, _nodePaths[slot], key, checkAccess);
+                        (int node, int effect, string key, LiveParameterKind kind, int index) target = ResolveSlot(renderer, slot, checkAccess);
                         if (target.kind != LiveParameterKind.Level)
                         {
                             target.kind = LiveParameterKind.Waiting;
@@ -669,7 +671,21 @@ namespace WallstopStudios.DxAudio
                 _partials[slot] = new();
             }
 
-            return renderer.ResolveLiveTarget(slot, _nodePaths[slot], key, checkAccess);
+            return ResolveSlot(renderer, slot, checkAccess);
+        }
+
+        private (int node, int effect, string key, LiveParameterKind kind, int index) ResolveSlot(DspRenderer renderer, int slot, bool checkAccess)
+        {
+            // Zero means no hint. The renderer verifies both strings even after a graph change.
+            int hint = _targetHints[slot];
+            (int node, int effect, string key, LiveParameterKind kind, int index) result = renderer.ResolveLiveTarget(
+                hint == 0 ? slot : hint - 1,
+                _nodePaths[slot],
+                _parameterKeys[slot],
+                checkAccess
+            );
+            _targetHints[slot] = result.index + 1;
+            return result;
         }
 
         private DspRenderer.Broadcast ReadUpdate(int slot, int bits)

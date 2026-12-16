@@ -19,6 +19,7 @@ namespace WallstopStudios.DxAudio
         private bool _hasGetter;
         private Dictionary<string, int> _indices;
         private int _next;
+        private int[] _successors;
 
         public void Register(string key, Func<float> getter, Action<float> setter)
         {
@@ -83,19 +84,28 @@ namespace WallstopStudios.DxAudio
                 }
 
                 _entries = grown;
+                currentLength = nextCapacity;
             }
 
             // Most modules have few controls. Large racks can check many keys between successive hits.
             if (_count == IndexedThreshold)
             {
-                _indices = new Dictionary<string, int>(_entries.Length, StringComparer.Ordinal);
+                _indices = new Dictionary<string, int>(currentLength, StringComparer.Ordinal);
                 for (int index = 0; index < _count; ++index)
                 {
                     _indices.Add(_entries[index].Key, index);
                 }
             }
 
-            _indices?.Add(key, _count);
+            if (_indices != null)
+            {
+                if (_successors?.Length != currentLength)
+                {
+                    _successors = new int[currentLength];
+                }
+
+                _indices.Add(key, _count);
+            }
             _entries[_count] = new Entry(normalized, getter, setter);
             ++_count;
         }
@@ -154,22 +164,24 @@ namespace WallstopStudios.DxAudio
         {
             if (_indices != null)
             {
-                // A live batch often checks controls in registration order before firing the next hit.
-                int slot = _next;
-                if (0 < slot && ReferenceEquals(_entries[slot - 1].Key, key))
+                // Binding order can differ from registration order. Check the hint before use.
+                int previous = _next - 1;
+                if (0 <= previous && ReferenceEquals(_entries[previous].Key, key))
                 {
-                    return slot - 1;
+                    return previous;
                 }
 
-                if (_count <= slot || !string.Equals(_entries[slot].Key, key, StringComparison.Ordinal))
+                int slot = 0 <= previous ? _successors[previous] : 0;
+                if (!string.Equals(_entries[slot].Key, key, StringComparison.Ordinal))
                 {
-                    if (1 < slot && string.Equals(_entries[slot - 2].Key, key, StringComparison.Ordinal))
-                    {
-                        slot -= 2;
-                    }
-                    else if (key == null || !_indices.TryGetValue(key, out slot))
+                    if (key == null || !_indices.TryGetValue(key, out slot))
                     {
                         return -1;
+                    }
+
+                    if (0 <= previous)
+                    {
+                        _successors[previous] = slot;
                     }
                 }
 
