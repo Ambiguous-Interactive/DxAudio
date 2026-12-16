@@ -25,12 +25,22 @@ namespace WallstopStudios.DxAudio.Editor
 
         internal static DspEqCurveFit.Band[] ReadCurrentBands(DspChainAsset chain, DspChainAsset.DrawnEqSettings settings)
         {
+            string path = AssetDatabase.GetAssetPath(chain);
             List<DspEqCurveFit.Band> bands = new();
             foreach (DspEffectAsset effect in chain.Effects)
             {
-                if (effect is DspFilterAsset stage && stage != null && stage.Mode == DspFilterMode.Bell && Array.Exists(settings.GeneratedStages, entry => entry.Filter == stage))
+                if (!(effect is DspFilterAsset stage) || stage == null || stage.Mode != DspFilterMode.Bell || !BelongsToChain(stage, path))
                 {
-                    bands.Add(new DspEqCurveFit.Band(stage.FrequencyHz, stage.Quality, stage.PeakDecibels));
+                    continue;
+                }
+
+                foreach (DspChainAsset.DrawnEqStage entry in settings.GeneratedStages)
+                {
+                    if (entry.Filter == stage)
+                    {
+                        bands.Add(new DspEqCurveFit.Band(stage.FrequencyHz, stage.Quality, stage.PeakDecibels));
+                        break;
+                    }
                 }
             }
 
@@ -128,11 +138,6 @@ namespace WallstopStudios.DxAudio.Editor
                 }
 
                 Undo.RegisterCompleteObjectUndo(chain, UndoLabel);
-                for (int index = 0; index < Math.Min(existingCount, fit.Bands.Length); ++index)
-                {
-                    SetBand(generated[selected[index]].Filter, fit.Bands[index]);
-                }
-
                 List<DspEffectAsset> effects = new(manual.Count + fit.Bands.Length);
                 for (int position = 0; position <= manual.Count; ++position)
                 {
@@ -141,6 +146,12 @@ namespace WallstopStudios.DxAudio.Editor
                         DspChainAsset.DrawnEqStage entry = generated[selected[index]];
                         if (Mathf.Clamp(entry.PrecedingManualStages, 0, manual.Count) == position)
                         {
+                            // A retired Bell can rejoin before an active one. Assign gains in signal order.
+                            if (index < existingCount)
+                            {
+                                SetBand(entry.Filter, fit.Bands[effects.Count - position]);
+                            }
+
                             effects.Add(entry.Filter);
                         }
                     }

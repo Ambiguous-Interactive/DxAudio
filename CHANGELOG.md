@@ -22,6 +22,9 @@ All notable changes to this package are documented here. The format follows [Kee
 
 ### Fixed
 
+- Keep audio and modulation wires distinct during DSP graph edits, retaining control settings and rejecting invalid connections ([#410](https://github.com/Ambiguous-Interactive/DxAudio/issues/410)).
+- Assign returning drawn-EQ Bell stages in signal order when manual effects move between refits ([#415](https://github.com/Ambiguous-Interactive/DxAudio/issues/415)).
+- Clamp malformed serialized filter settings on read so the drawn-EQ preview matches playback ([#418](https://github.com/Ambiguous-Interactive/DxAudio/issues/418)).
 - Map graph meters, paired spectra, and selected-node latency through expanded modules and Solo/Bypass without player-build overhead ([#401](https://github.com/Ambiguous-Interactive/DxAudio/issues/401)).
 - Discard pre-change samples in `MusicMeterTap` across output device, rate, layout, and continuity transitions until a fresh 1,024-frame window arrives ([#408](https://github.com/Ambiguous-Interactive/DxAudio/issues/408)).
 - Read live gain reduction across every active voice, bus, and mix-bus pass of a shared chain while skipping reordered or mutated stages via `DspChainMeter` ([#435](https://github.com/Ambiguous-Interactive/DxAudio/issues/435)).

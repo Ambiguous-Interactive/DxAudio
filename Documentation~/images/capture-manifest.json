@@ -5,11 +5,11 @@
     "dsp-graph": [1920, 1080]
   },
   "provenance": {
-    "revision": "cb1b3ef8ccfce62eede8886b148665f7b8d4600c",
+    "revision": "f63a4928048165e5c778937275a9cc996261f2aa",
     "unity": "6000.5.2f1",
     "skin": "dark",
     "graphicsApi": "Direct3D12",
-    "capturedAt": "2026-12-16T06:10:08Z"
+    "capturedAt": "2026-12-16T17:49:11Z"
   },
   "sources": {
     ".net-tests/UnityValidation/GraphCanvasCapture.cs": "330e339ae9c51701f5bdae513d0311cee6612bbcb0eeb47d7abc5559bdb501d9",
@@ -29,7 +29,7 @@
     "Editor/DspGraphBudgetBar.cs": "5eb667d67eb85df5fd586805b37db91d4172be21e1457268510ac8463246dc2c",
     "Editor/DspGraphCanvas.cs": "95a4b55137ca388c8eee7b72102cf3a0c0bdf248d021438a652a93572978bd80",
     "Editor/DspGraphWireRouter.cs": "be239276e0daeacd060ed19d92f7915ec50f5e9d6c615051a3c0b24670541600",
-    "Editor/DspGraphEdits.cs": "d20205dffc73ef2cf375a5a39dfa692fe726c5348ada310aaed203fd3d7e8060",
+    "Editor/DspGraphEdits.cs": "13e17c5acbe602cc944ebec52e96312afad4403457c3019645d695be84c8e8a9",
     "Editor/DspGraphMinimap.cs": "e037f3cda4ffae084aed3958aff40c1a22cdd009bd4d0ca58aa9018612b7944a",
     "Editor/DspGraphSpectrumView.cs": "6d48684c4d36e0d4b7c7d36c5ddb6ac1bbdc69104403dddb7315997e5ddddcb5",
     "Editor/DspGraphNodeMeter.cs": "2d2165b947c0125ba788129370db2c74ab698a638f64f053bccc5eee513b4b17",

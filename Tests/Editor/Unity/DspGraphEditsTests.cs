@@ -13,6 +13,40 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             return made.Track(DspGraphAsset.Create(new[] { new DspGraphNode("In", null), new DspGraphNode("Out", null) }, new[] { new DspGraphEdge("In", "Out") }, "In", "Out"));
         }
 
+        private static DspGraphAsset Rhythm(MadeObjects made, string target = "Low")
+        {
+            return made.Track(
+                DspGraphAsset.CreateSourceGraph(
+                    new[]
+                    {
+                        DspGraphNode.ForSource("Clock", made.Track(DspClockAsset.Create())),
+                        DspGraphNode.ForSource("Low", made.Track(DspKickDrumAsset.Create(40f))),
+                        DspGraphNode.ForSource("High", made.Track(DspKickDrumAsset.Create(125f))),
+                        new DspGraphNode("Out", null),
+                    },
+                    new[]
+                    {
+                        new DspGraphEdge("Low", "Out"),
+                        new DspGraphEdge("High", "Out"),
+                        DspGraphEdge.ForModulation("Clock", "High", "tone", 0.25f, 0.5f),
+                        DspGraphEdge.ForModulation("Clock", target, "trigger", 0.75f, 0.125f),
+                    },
+                    "Out"
+                )
+            );
+        }
+
+        private static float[] PlayRhythm(DspGraphAsset rhythm)
+        {
+            Assert.That(rhythm.FindProblems(), Is.Empty);
+            Assert.That(rhythm.TryCreateGraph(out DspGraph graph, out int input, out int output), Is.True);
+            Assert.That(graph.TryPrepare(48_000, 256, 1, input, output), Is.True);
+            float[] samples = new float[256];
+            graph.Process(samples, 0, samples.Length, 1);
+            Assert.That(System.Array.Exists(samples, sample => sample != 0f), Is.True);
+            return samples;
+        }
+
         [Test]
         public void AddingAGraphAsAModuleKeepsItsReferenceAndPositionThroughRedo()
         {
@@ -437,6 +471,87 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             {
                 AssetDatabase.DeleteAsset(path);
             }
+        }
+
+        [Test]
+        public void InsertingAfterAModulationWireKeepsTheAudioAndUndoIntact()
+        {
+            using MadeObjects made = new();
+            DspGraphAsset rhythm = Rhythm(made);
+            DspGraphEdits edits = new(rhythm);
+            float[] expected = PlayRhythm(rhythm);
+
+            Assert.That(edits.TryInsert(0, "Junction", null, Vector2.zero, out string reason), Is.True, reason);
+            Assert.That(PlayRhythm(rhythm), Is.EqualTo(expected));
+            DspGraphEdge wire = rhythm.Edges[4];
+            Assert.That(wire.From, Is.EqualTo("Junction"));
+            Assert.That(wire.To, Is.EqualTo("Out"));
+            Assert.That(wire.IsModulation, Is.False);
+            Assert.That(wire.ParameterKey, Is.Empty);
+            Assert.That(wire.Attenuator, Is.EqualTo(1f));
+            Assert.That(wire.Offset, Is.Zero);
+            Assert.That(wire.TargetEffectIndex, Is.EqualTo(-1));
+
+            Undo.PerformUndo();
+            Assert.That(rhythm.EdgeCount, Is.EqualTo(4));
+            Assert.That(PlayRhythm(rhythm), Is.EqualTo(expected));
+            Undo.PerformRedo();
+            Assert.That(PlayRhythm(rhythm), Is.EqualTo(expected));
+        }
+
+        [Test]
+        public void OneClockCanControlTwoDifferentParametersOnTheSameKick()
+        {
+            using MadeObjects made = new();
+            DspGraphAsset rhythm = Rhythm(made);
+            DspGraphEdits edits = new(rhythm);
+            float[] original = PlayRhythm(rhythm);
+            float[] high = PlayRhythm(Rhythm(made, "High"));
+            Assert.That(high, Is.Not.EqualTo(original));
+
+            Assert.That(edits.TrySetEdge(3, 0, 2, out string reason), Is.True, reason);
+            Assert.That(PlayRhythm(rhythm), Is.EqualTo(high));
+            DspGraphEdge trigger = rhythm.Edges[3];
+            Assert.That(trigger.IsModulation, Is.True);
+            Assert.That(trigger.ParameterKey, Is.EqualTo("trigger"));
+            Assert.That(trigger.Attenuator, Is.EqualTo(0.75f));
+            Assert.That(trigger.Offset, Is.EqualTo(0.125f));
+            Undo.PerformUndo();
+            Assert.That(PlayRhythm(rhythm), Is.EqualTo(original));
+            Undo.PerformRedo();
+            Assert.That(PlayRhythm(rhythm), Is.EqualTo(high));
+        }
+
+        [Test]
+        public void InvalidWiresLeaveTheGraphAndThePreviousUndoAlone()
+        {
+            using MadeObjects made = new();
+            DspGraphAsset rhythm = Rhythm(made);
+            DspGraphEdits edits = new(rhythm);
+            float[] expected = PlayRhythm(rhythm);
+            Assert.That(edits.TryRename(3, "Mix", out string renameError), Is.True, renameError);
+            string original = EditorJsonUtility.ToJson(rhythm);
+            int changes = 0;
+            edits.Changed += () => ++changes;
+
+            Assert.That(edits.TryInsert(3, "Node", null, Vector2.zero, out string reason), Is.False);
+            Assert.That(reason, Does.Contain("modulation"));
+            Assert.That(edits.TrySetEdge(0, 1, 2, out reason), Is.False);
+            Assert.That(reason, Does.Contain("audio input"));
+            Assert.That(edits.TrySetEdge(3, 1, 2, out reason), Is.False);
+            Assert.That(reason, Does.Contain("trigger"));
+            Assert.That(edits.TryConnect(0, 3, out reason), Is.False);
+            Assert.That(reason, Does.Contain("control"));
+            Assert.That(edits.TryAddConnected(0, "Node", null, Vector2.zero, out reason), Is.False);
+            Assert.That(reason, Does.Contain("control"));
+            Assert.That(edits.TrySetEdge(-2, 1, 3, out _), Is.False);
+            Assert.That(edits.TryAddConnected(-1, "Node", null, Vector2.zero, out _), Is.False);
+            Assert.That(changes, Is.Zero);
+            Assert.That(EditorJsonUtility.ToJson(rhythm), Is.EqualTo(original));
+
+            Undo.PerformUndo();
+            Assert.That(rhythm.OutputNode, Is.EqualTo("Out"));
+            Assert.That(PlayRhythm(rhythm), Is.EqualTo(expected));
         }
     }
 }
