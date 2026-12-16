@@ -312,6 +312,38 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             Assert.That(socket.KnobValue, Is.EqualTo(1f));
         }
 
+        [TestCase(true)]
+        [TestCase(false)]
+        public void ReloadGettersCannotReplaceTheVoiceLayout(bool prepareSource)
+        {
+            using MadeObjects made = new();
+            DspLiveVoice voice = CreateVoice(made);
+            CallbackSource source = new();
+            DspGraph graph = new();
+            Assert.That(graph.TryAddSource(source, "osc", out int output), Is.True);
+            Assert.That(voice.TryPrepare(graph, 48_000, 2, 1UL, long.MaxValue, out string error), Is.True, error);
+            Assert.That(voice.TryBindParameter("osc", "gain", out int slot), Is.True);
+            Assert.That(voice.TrySetParameter(slot, 0.25f), Is.True);
+            Assert.That(voice.StartLive(), Is.True);
+
+            int reads = 0;
+            source.DuringRead = () =>
+            {
+                ++reads;
+                bool replaced = prepareSource ? source.TryPrepare(32_000, 256, 1) : graph.TryPrepare(32_000, 256, 1, output);
+                Assert.That(replaced, Is.False);
+            };
+            voice.OnAudioConfigurationChanged(deviceChanged: true);
+            source.DuringRead = null;
+            Assert.That(reads, Is.Positive);
+            Assert.That(voice.IsPlaying, Is.True);
+            Assert.That(graph.SampleRate, Is.EqualTo(voice.SampleRate));
+            float[] frame = new float[voice.Channels];
+            voice.ProcessBuffer(frame, voice.Channels);
+            Assert.That(frame[0], Is.EqualTo(0.25f));
+            voice.StopLive();
+        }
+
         [TestCase(false, false)]
         [TestCase(true, false)]
         [TestCase(false, true)]

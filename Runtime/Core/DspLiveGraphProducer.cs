@@ -142,6 +142,7 @@ namespace WallstopStudios.DxAudio
                 return 0;
             }
 
+            using DspGraph.ControlScope controls = _renderer.EnterControls();
             _draining = true;
             foreach (DspChain chain in _chains)
             {

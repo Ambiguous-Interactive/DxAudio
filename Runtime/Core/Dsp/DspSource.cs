@@ -51,10 +51,10 @@ namespace WallstopStudios.DxAudio
         }
 
         /// <summary>Reserves whatever storage the source needs before it renders audio.</summary>
-        /// <returns><see langword="false"/> when any layout dimension is not positive.</returns>
+        /// <returns><see langword="false"/> for a nonpositive layout dimension or during a control callback that uses this source.</returns>
         public bool TryPrepare(int sampleRate, int maxBlockSize, int channels)
         {
-            if (sampleRate <= 0 || maxBlockSize <= 0 || channels <= 0)
+            if (sampleRate <= 0 || maxBlockSize <= 0 || channels <= 0 || DspGraph.ControlScope.Uses(this))
             {
                 return false;
             }

@@ -459,6 +459,7 @@ namespace WallstopStudios.DxAudio
             }
 
             using ParameterScope parameters = new(this);
+            using DspGraph.ControlScope controls = DspGraph.ControlScope.Enter(_graph);
             return TryApplyResolved(nodeIndex, effectIndex, resolvedKey, value, CheckAtWrite(target), target);
         }
 
@@ -721,6 +722,11 @@ namespace WallstopStudios.DxAudio
             return writtenFrames;
         }
 
+        internal DspGraph.ControlScope EnterControls()
+        {
+            return DspGraph.ControlScope.Enter(_graph);
+        }
+
         internal string PrepareError(DspGraph graph)
         {
             if (IsBusy || graph?.IsBusy == true)
@@ -759,6 +765,7 @@ namespace WallstopStudios.DxAudio
 
         internal bool RestoreBaselines(bool appliedOnly)
         {
+            using DspGraph.ControlScope controls = DspGraph.ControlScope.Enter(_graph);
             using ParameterScope parameters = new(this);
             // Undo the last modulation before the earlier level. Both may have set the same value.
             if (_graph != null && !_graph.TryRestoreModulation())
@@ -1023,6 +1030,7 @@ namespace WallstopStudios.DxAudio
 
         internal bool TryCaptureParameterChanges(out List<(string path, int effect, string key, float value)> changes)
         {
+            using DspGraph.ControlScope controls = DspGraph.ControlScope.Enter(_graph);
             // Only carry values that reached the controls. A binding alone must not override device defaults.
             List<(string path, int effect, string key, float value)> captured = null;
             for (int index = 0; index < _baselineCount; ++index)
@@ -1179,6 +1187,12 @@ namespace WallstopStudios.DxAudio
 
         private void ApplyEventsAt(long frame)
         {
+            if (_eventCount <= _eventIndex || frame < _events[_eventIndex].Frame)
+            {
+                return;
+            }
+
+            using DspGraph.ControlScope controls = DspGraph.ControlScope.Enter(_graph);
             while (_eventIndex < _eventCount && _events[_eventIndex].Frame <= frame && !StopPending)
             {
                 ScheduledEvent item = _events[_eventIndex];
@@ -1239,6 +1253,7 @@ namespace WallstopStudios.DxAudio
             if (!_resolvingParameter && (!requireCacheEntry || fits) && _graph.TryFindNode(nodePath, out int node))
             {
                 DspChain chain = null;
+                using DspGraph.ControlScope controls = DspGraph.ControlScope.Enter(_graph);
                 int start = _baselineCount;
                 bool resolved = false;
                 _resolvingParameter = true;
@@ -1361,6 +1376,7 @@ namespace WallstopStudios.DxAudio
 
         private bool RefreshBaselines(int index, DspChain chain)
         {
+            using DspGraph.ControlScope controls = DspGraph.ControlScope.Enter(_graph);
             // A getter can refresh a different warmed key but cannot recursively refresh itself.
             ref ResolvedParameterTarget target = ref _resolvedTargets[index];
             if (target.Refreshing)
@@ -1695,6 +1711,7 @@ namespace WallstopStudios.DxAudio
             int hidden = 0;
             if (_graph.TryGetChain(nodeIndex, out DspChain chain))
             {
+                using DspChain.ParameterScope stages = new(chain);
                 // The setter checks the same stages next. Keep its search at the start of this group.
                 int first = _nextBaseline;
                 int end = effectIndex < 0 ? chain.Count : effectIndex + 1;
@@ -1917,33 +1934,15 @@ namespace WallstopStudios.DxAudio
 
         private bool FindStage(ref ParameterBaseline baseline, out DspChain chain)
         {
-            if (_graph.TryGetChain(baseline.Node, out DspChain original) && baseline.Slot < original.Count && ReferenceEquals(original[baseline.Slot], baseline.Effect))
+            (DspChain found, int node, int slot) = _graph.FindStage(baseline.Effect, baseline.Node, baseline.Slot);
+            if (found != null)
             {
-                chain = original;
-                return true;
+                baseline.Node = checked((byte)node);
+                baseline.Slot = slot;
             }
 
-            // The stage may have moved since warmup. Never restore a removed effect.
-            int count = _graph.NodeCount;
-            for (int node = 0; node < count; ++node)
-            {
-                if (!_graph.TryGetChain(node, out DspChain current))
-                {
-                    continue;
-                }
-
-                int slot = current.FindSlot(baseline.Effect, -1);
-                if (0 <= slot)
-                {
-                    baseline.Node = checked((byte)node);
-                    baseline.Slot = slot;
-                    chain = current;
-                    return true;
-                }
-            }
-
-            chain = null;
-            return false;
+            chain = found;
+            return found != null;
         }
 
         private void DeriveAndCacheSourceSeeds(DspGraph graph, ulong seed)
