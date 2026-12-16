@@ -36,9 +36,11 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             DxAudioProblemSettings.SetPersonalSilence(Rule.NoPlayableTake, _hidden, notify: false);
         }
 
-        [TestCase(false)]
-        [TestCase(true)]
-        public void FixOpensTheOtherCueAndAddingATakeClearsItsLibraryFinding(bool editLibrary)
+        [TestCase(false, false)]
+        [TestCase(true, false)]
+        [TestCase(false, true)]
+        [TestCase(true, true)]
+        public void FixOpensTheOtherCueAndAddingATakeClearsItsLibraryFinding(bool editLibrary, bool useApi)
         {
             using MadeObjects made = new();
             AudioClip clip = made.Track(AudioClip.Create("Step", 8000, 1, 8000, false));
@@ -55,8 +57,17 @@ namespace WallstopStudios.DxAudio.Tests.Editor
                 Assert.That(selection.Target == library, Is.True);
             }
             Assert.That(studio.Q<Label>("studio-problem-count").text, Does.Contain("1 problem"));
-            VisualElement problems = studio.Q("studio-problems");
-            AssetDetailsTests.Press(problems, "Fix");
+            Assert.That(studio.DisplayedFindings.Count, Is.EqualTo(1));
+            Finding finding = studio.DisplayedFindings[0];
+            Assert.That(finding.Asset, Is.SameAs(empty));
+            if (useApi)
+            {
+                Assert.That(studio.TryRevealFinding(finding), Is.True);
+            }
+            else
+            {
+                AssetDetailsTests.Press(studio.Q("studio-problems"), "Fix");
+            }
             Assert.That(selection.Target == empty, Is.True);
             Assert.That(selection.Library == library, Is.True);
             Assert.That(studio.Q<Foldout>("studio-fields").value, Is.True);
@@ -65,6 +76,8 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             studio.RefreshProblems();
             Assert.That(studio.Q<Label>("studio-problem-count").text, Does.Contain("0 problems"));
             Assert.That(studio.Q(className: "dxa-error") == null, Is.True);
+            Assert.That(studio.DisplayedFindings, Is.Empty);
+            Assert.That(studio.TryRevealFinding(finding), Is.False);
         }
 
         [Test]
@@ -147,7 +160,16 @@ namespace WallstopStudios.DxAudio.Tests.Editor
                 Assert.That(fix.parent.Q<Foldout>().text, Is.EqualTo("Silence"));
             }
 
+            Assert.That(studio.ShowInfo, Is.True);
+            Assert.That(studio.DisplayedFindings.Count, Is.EqualTo(1));
+            Finding info = studio.DisplayedFindings[0];
             AssetDetailsTests.Press(panel, "Hide info");
+            Assert.That(studio.ShowInfo, Is.False);
+            Assert.That(studio.TryRevealFinding(info), Is.False);
+            studio.ShowInfo = true;
+            Assert.That(panel.Q(className: "dxa-finding") != null, Is.True);
+            studio.ShowInfo = false;
+            Assert.That(studio.DisplayedFindings, Is.Empty);
             Assert.That(panel.Q(className: "dxa-finding") == null, Is.True);
             Assert.That(studio.Q<StudioAudition>(), Is.SameAs(audition));
         }
@@ -162,13 +184,26 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             studio.Load(new Object[] { broken });
             VisualElement problems = studio.Q("studio-problems");
             Assert.That(problems.Query<Label>().Where(label => string.Equals(label.text, "1 silenced", System.StringComparison.Ordinal)).First() != null, Is.True);
+            Assert.That(studio.ShowSilenced, Is.False);
+            Assert.That(studio.DisplayedFindings, Is.Empty);
             AssetDetailsTests.Press(problems, "Show");
+            Assert.That(studio.ShowSilenced, Is.True);
+            Assert.That(studio.DisplayedFindings.Count, Is.EqualTo(1));
+            Finding finding = studio.DisplayedFindings[0];
             Assert.That(problems.Q<HelpBox>().text, Does.Contain("personal silence"));
             studio.RefreshProblems();
             Assert.That(problems.Q<HelpBox>().text, Does.Contain("personal silence"));
             Assert.That(studio.Q<Label>("studio-problem-count").text, Is.EqualTo("0 problems"));
             AssetDetailsTests.Press(problems, "Hide");
+            Assert.That(studio.ShowSilenced, Is.False);
+            Assert.That(studio.TryRevealFinding(finding), Is.False);
             Assert.That(problems.Q<HelpBox>() == null, Is.True);
+            studio.ShowSilenced = true;
+            Assert.That(studio.DisplayedFindings[0], Is.EqualTo(finding));
+            Assert.That(DxAudioProblemSettings.IsPersonalSilence(Rule.NoPlayableTake), Is.True);
+            studio.Search("missing-asset");
+            Assert.That(studio.DisplayedFindings, Is.Empty);
+            Assert.That(studio.TryRevealFinding(finding), Is.False);
             Assert.That(broken.Variants.Count, Is.Zero);
         }
     }

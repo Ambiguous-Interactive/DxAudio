@@ -115,7 +115,7 @@ namespace WallstopStudios.DxAudio.Editor
         {
             return finding.Rule switch
             {
-                DxAudioValidation.Rule.NoTrackClip => () => DxAudioInspectorUi.FocusProperty(container.parent, "_clip"),
+                DxAudioValidation.Rule.NoTrackClip => () => DxAudioInspectorUi.FocusProperty(container.parent, finding.PropertyPath),
                 DxAudioValidation.Rule.ClipLoadType => MusicClipImport.CanApply(clip) ? () => Write(track, clip, container) : null,
                 _ => () => DxAudioAuthoringWindow.Open(finding.Asset),
             };

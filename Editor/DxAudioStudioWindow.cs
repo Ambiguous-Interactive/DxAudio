@@ -144,6 +144,38 @@ namespace WallstopStudios.DxAudio.Editor
             }
         }
 
+        /// <summary>Whether informational findings appear beside the selected asset.</summary>
+        public bool ShowInfo
+        {
+            get => _showInfo;
+            set
+            {
+                if (_showInfo == value)
+                {
+                    return;
+                }
+                _showInfo = value;
+                VisualElement panel = _details.Q("studio-problems");
+                if (panel != null)
+                {
+                    DrawProblems(panel);
+                }
+            }
+        }
+
+        /// <summary>Whether to include silenced rows. Does not change any rule settings.</summary>
+        public bool ShowSilenced
+        {
+            get => _problems.ShowSilenced;
+            set => _problems.ShowSilenced = value;
+        }
+
+        /// <summary>
+        /// Live list of rows in display order, including findings for other assets in the selected library.
+        /// Call <see cref="RefreshProblems"/> after changing settings or assets outside an attached panel.
+        /// </summary>
+        public IReadOnlyList<Finding> DisplayedFindings { get; }
+
         private object PreviewOwner => _audition != null ? _audition : this;
 
         private Foldout CueSettings => _details.Q<Foldout>("studio-fields");
@@ -163,7 +195,8 @@ namespace WallstopStudios.DxAudio.Editor
         private readonly ScrollView _details = new();
         private readonly List<Button> _pages = new();
         private readonly List<Button> _rows = new();
-        private readonly DxAudioInspectorUi.ProblemList _problems = new(Array.Empty<Finding>(), "No active problems.");
+        private readonly List<Finding> _displayed = new();
+        private readonly DxAudioInspectorUi.ProblemList _problems;
         private StudioAudition _audition;
         private bool _showInfo;
         private bool _searching;
@@ -178,6 +211,8 @@ namespace WallstopStudios.DxAudio.Editor
             _selection = selection;
             Results = _results.AsReadOnly();
             Libraries = _libraries.AsReadOnly();
+            DisplayedFindings = _displayed.AsReadOnly();
+            _problems = new DxAudioInspectorUi.ProblemList(Array.Empty<Finding>(), "No active problems.", displayed: _displayed);
             RegisterCallback<DetachFromPanelEvent>(_ => Stop());
             _selection.Page = Mathf.Clamp(_selection.Page, 0, Pages.Length - 1);
             DxAudioEditorTheme.Apply(this);
@@ -437,6 +472,45 @@ namespace WallstopStudios.DxAudio.Editor
             Filter();
         }
 
+        /// <summary>
+        /// Opens the same field or authoring view as Fix. Returns false for a missing or hidden finding.
+        /// </summary>
+        public bool TryRevealFinding(Finding finding)
+        {
+            if (finding.Asset == null || !_displayed.Contains(finding))
+            {
+                return false;
+            }
+            Fix(finding);
+            return true;
+        }
+
+        /// <summary>Rechecks the selection and its libraries without rebuilding the preview.</summary>
+        public void RefreshProblems()
+        {
+            // A filtered-out library or hidden selection can share the edited cue. Invalidate before the next search.
+            _findings.Clear();
+            Object target = _selection.Target;
+            VisualElement panel = _details.Q("studio-problems");
+            if (target == null || panel == null)
+            {
+                return;
+            }
+
+            Label title = _details.Q<Label>("studio-title");
+            title.text = Title(target);
+            HashSet<Object> affected = new() { target };
+            foreach (Button row in _rows)
+            {
+                Entry item = (Entry)row.userData;
+                if (item.Target == target && item.Library != null)
+                {
+                    affected.Add(item.Library);
+                }
+            }
+            RefreshVisibility(affected);
+        }
+
         internal void Select(Object library, Object target)
         {
             Select(library, target, reload: false);
@@ -535,31 +609,6 @@ namespace WallstopStudios.DxAudio.Editor
             return true;
         }
 
-        internal void RefreshProblems()
-        {
-            Object target = _selection.Target;
-            VisualElement panel = _details.Q("studio-problems");
-            if (target == null || panel == null)
-            {
-                return;
-            }
-
-            Label title = _details.Q<Label>("studio-title");
-            title.text = Title(target);
-            HashSet<Object> affected = new() { target };
-            foreach (Button row in _rows)
-            {
-                Entry item = (Entry)row.userData;
-                if (item.Target == target && item.Library != null)
-                {
-                    affected.Add(item.Library);
-                }
-            }
-            // A filtered-out library can share the edited cue. Invalidate it before the next search.
-            _findings.Clear();
-            RefreshVisibility(affected);
-        }
-
         private void RefreshVisibility()
         {
             RefreshVisibility(null);
@@ -628,6 +677,7 @@ namespace WallstopStudios.DxAudio.Editor
             Stop();
             _audition = null;
             SelectedAsset = null;
+            _problems.SetFindings(Array.Empty<Finding>(), null);
             _details.Clear();
             _details.scrollOffset = Vector2.zero;
             _jump.SetEnabled(false);
@@ -693,14 +743,7 @@ namespace WallstopStudios.DxAudio.Editor
             _mark.EnableInClassList("dxa-warning", !error);
             if (0 < info)
             {
-                Button toggle = new(() =>
-                {
-                    _showInfo = !_showInfo;
-                    DrawProblems(panel);
-                })
-                {
-                    text = _showInfo ? "Hide info" : $"Show info ({info})",
-                };
+                Button toggle = new(() => ShowInfo = !ShowInfo) { text = ShowInfo ? "Hide info" : $"Show info ({info})" };
                 toggle.AddToClassList("dxa-info-toggle");
                 heading.Add(toggle);
             }

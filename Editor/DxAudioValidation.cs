@@ -6,10 +6,81 @@ namespace WallstopStudios.DxAudio.Editor
     using UnityEngine;
     using Object = UnityEngine.Object;
 
-    /// <summary>Checks DxAudio authoring assets without changing them.</summary>
+    /// <summary>Checks assets and controls how the Editor and project validation handle findings.</summary>
     public static class DxAudioValidation
     {
-        internal static readonly Rule[] Rules = (Rule[])Enum.GetValues(typeof(Rule));
+        /// <summary>Raised after saving a shared change or changing a personal silence.</summary>
+        public static event Action SettingsChanged
+        {
+            add => DxAudioProblemSettings.Changed += value;
+            remove => DxAudioProblemSettings.Changed -= value;
+        }
+
+        /// <summary>All authoring and drop rules in ID order.</summary>
+        public static IReadOnlyList<Rule> Rules { get; } = Array.AsReadOnly(Array.FindAll((Rule[])Enum.GetValues(typeof(Rule)), rule => (int)rule != 0));
+
+        /// <summary>Returns every finding, including hidden ones. A missing or unsupported asset has no findings.</summary>
+        public static List<Finding> FindAsset(Object asset)
+        {
+            return FindAsset(asset, IsWebGlBuildTarget());
+        }
+
+        /// <summary>Checks the asset and any members for this build target, independent of the active target.</summary>
+        public static List<Finding> FindAsset(Object asset, BuildTarget target)
+        {
+            return FindAsset(asset, target == BuildTarget.WebGL);
+        }
+
+        /// <summary>Reads the project's effective severity for a rule.</summary>
+        public static Severity GetSeverity(Rule rule)
+        {
+            CheckRule(rule);
+            return DxAudioProblemSettings.instance.SeverityFor(rule);
+        }
+
+        /// <summary>Saves a shared severity. Passing the rule's default clears its override.</summary>
+        public static void SetSeverity(Rule rule, Severity severity)
+        {
+            CheckRule(rule);
+            if ((int)severity < (int)Severity.Error || (int)Severity.Off < (int)severity)
+            {
+                throw new ArgumentOutOfRangeException(nameof(severity));
+            }
+            DxAudioProblemSettings settings = DxAudioProblemSettings.instance;
+            if (settings.SeverityFor(rule) != severity)
+            {
+                settings.SetSeverity(rule, severity);
+                settings.Persist();
+            }
+        }
+
+        /// <summary>Restores every severity default. Shared and personal silences stay in effect.</summary>
+        public static void ResetSeverities()
+        {
+            DxAudioProblemSettings.instance.ResetSeverities();
+        }
+
+        /// <summary>Whether this user has hidden the rule in the current project.</summary>
+        public static bool IsPersonalSilence(Rule rule)
+        {
+            CheckRule(rule);
+            return DxAudioProblemSettings.IsPersonalSilence(rule);
+        }
+
+        /// <summary>Hides or restores the rule for this user and project. Build validation is unaffected.</summary>
+        public static void SetPersonalSilence(Rule rule, bool hidden)
+        {
+            if (IsPersonalSilence(rule) != hidden)
+            {
+                DxAudioProblemSettings.SetPersonalSilence(rule, hidden);
+            }
+        }
+
+        /// <summary>Returns a snapshot of project silences. Includes entries for assets that no longer exist.</summary>
+        public static IReadOnlyList<SharedSilence> GetSharedSilences()
+        {
+            return DxAudioProblemSettings.instance.GetSharedSilences();
+        }
 
         /// <summary>Every problem with a sound library and its members.</summary>
         public static List<string> Validate(SfxLibrary library)
@@ -65,37 +136,105 @@ namespace WallstopStudios.DxAudio.Editor
             throw new InvalidOperationException(string.Join(Environment.NewLine, errors));
         }
 
-        internal static List<Finding> FindAsset(Object asset)
+        /// <summary>Stable ID for the rule.</summary>
+        public static string Id(Rule rule)
         {
-            switch (asset)
-            {
-                case SfxLibrary sfx:
-                    return Find(sfx);
-                case MusicLibrary music:
-                    return Find(music);
-                case SfxCue cue:
-                    return Find(cue);
-                case MusicTrack track:
-                    return Find(track, track.Clip);
-                case DspChainAsset chain:
-                    return Find(chain);
-                case DspGraphAsset graph:
-                    List<Finding> findings = new();
-                    CollectGraph(graph, (_, _, finding) => findings.Add(finding));
-                    return findings;
-                case DspVibeAsset vibe:
-                    List<Finding> vibeFindings = new();
-                    IReadOnlyList<string> vibeProblems = vibe.FindProblems();
-                    int vibeProblemCount = vibeProblems.Count;
-                    for (int index = 0; index < vibeProblemCount; ++index)
-                    {
-                        vibeFindings.Add(new Finding(Rule.InvalidGraph, vibe, vibeProblems[index]));
-                    }
+            return $"DXA{(int)rule}";
+        }
 
-                    return vibeFindings;
+        /// <summary>Which part of authoring or playback the rule checks.</summary>
+        public static string RuleSource(Rule rule)
+        {
+            return rule switch
+            {
+                Rule.NoPlayableTake or Rule.InvalidVariation or Rule.SelfFollow or Rule.LoopOffset or Rule.InvalidRenderRecipe => "Cue",
+                Rule.NoTrackClip or Rule.ClipLoadType => "Track",
+                Rule.NoLookup or Rule.DuplicateKey or Rule.DuplicateContext or Rule.EmptyLibrarySlot => "Library",
+                Rule.MissingChainEffect => "Chain",
+                Rule.InvalidGraph => "Graph",
+                Rule.WebUnsupportedDsp => "Web",
+                Rule.UnplayableDrop or Rule.CapacityDrop or Rule.ThrottledDrop => "Monitor",
+                _ => throw new ArgumentOutOfRangeException(nameof(rule)),
+            };
+        }
+
+        /// <summary>Manual entry with the cause and a fix for this rule.</summary>
+        public static string RuleDocumentation(Rule rule)
+        {
+            CheckRule(rule);
+            return $"https://ambiguous-interactive.github.io/DxAudio/editor-tools/#dxa{(int)rule}";
+        }
+
+        /// <summary>Severity before project overrides.</summary>
+        public static Severity DefaultSeverity(Rule rule)
+        {
+            switch (rule)
+            {
+                case Rule.NoPlayableTake:
+                case Rule.NoTrackClip:
+                case Rule.InvalidVariation:
+                case Rule.MissingChainEffect:
+                case Rule.InvalidRenderRecipe:
+                case Rule.UnplayableDrop:
+                    return Severity.Error;
+                case Rule.LoopOffset:
+                case Rule.ThrottledDrop:
+                    return Severity.Info;
                 default:
-                    return new List<Finding>();
+                    return Severity.Warn;
             }
+        }
+
+        /// <summary>Short description for the rule.</summary>
+        public static string Description(Rule rule)
+        {
+            return rule switch
+            {
+                Rule.NoPlayableTake => "Cue has no playable take",
+                Rule.NoTrackClip => "Track has no clip",
+                Rule.InvalidVariation => "Cue has invalid variation bounds",
+                Rule.NoLookup => "Cue has no key or track has no context",
+                Rule.DuplicateKey => "Duplicate cue key",
+                Rule.DuplicateContext => "Duplicate music context",
+                Rule.EmptyLibrarySlot => "Empty library slot",
+                Rule.SelfFollow => "Cue follows its own take",
+                Rule.ClipLoadType => "Track load type differs from the clip import",
+                Rule.LoopOffset => "Continuous loops start at zero",
+                Rule.MissingChainEffect => "Chain slot is missing its effect",
+                Rule.InvalidGraph => "Graph has a signal path or preparation problem",
+                Rule.InvalidRenderRecipe => "Take render recipe is missing its graph or cannot render",
+                Rule.WebUnsupportedDsp => "Chain or graph does not run on Web builds",
+                Rule.UnplayableDrop => "Drop: NotPlayable or WrongPlayMethod",
+                Rule.CapacityDrop => "Drop: NoVoice or LoopLimit",
+                Rule.ThrottledDrop => "Drop: Throttled",
+                _ => string.Empty,
+            };
+        }
+
+        /// <summary>Maps a runtime drop to a finding. Returns false when the reason is unknown.</summary>
+        public static bool TryFromDrop(SfxCue cue, SfxDropReason reason, out Finding finding)
+        {
+            Rule rule;
+            switch (reason)
+            {
+                case SfxDropReason.NotPlayable:
+                case SfxDropReason.WrongPlayMethod:
+                    rule = Rule.UnplayableDrop;
+                    break;
+                case SfxDropReason.NoVoice:
+                case SfxDropReason.LoopLimit:
+                    rule = Rule.CapacityDrop;
+                    break;
+                case SfxDropReason.Throttled:
+                    rule = Rule.ThrottledDrop;
+                    break;
+                default:
+                    finding = new();
+                    return false;
+            }
+
+            finding = new Finding(rule, cue, $"Cue dropped: {reason}.");
+            return true;
         }
 
         internal static List<Finding> Find(SfxLibrary library)
@@ -113,7 +252,7 @@ namespace WallstopStudios.DxAudio.Editor
                 SfxCue cue = cues[index];
                 if (cue == null)
                 {
-                    findings.Add(new Finding(Rule.EmptyLibrarySlot, library, EmptySlot(index, "cue")));
+                    findings.Add(new Finding(Rule.EmptyLibrarySlot, library, EmptySlot(index, "cue"), index));
                     continue;
                 }
 
@@ -159,7 +298,7 @@ namespace WallstopStudios.DxAudio.Editor
                 MusicTrack track = tracks[index];
                 if (track == null)
                 {
-                    findings.Add(new Finding(Rule.EmptyLibrarySlot, library, EmptySlot(index, "track")));
+                    findings.Add(new Finding(Rule.EmptyLibrarySlot, library, EmptySlot(index, "track"), index));
                     continue;
                 }
 
@@ -222,7 +361,7 @@ namespace WallstopStudios.DxAudio.Editor
 
         internal static DspGraph CollectGraph(DspGraphAsset graph, Action<int, int, Finding> report)
         {
-            DspGraph prepared = graph.CollectProblems((node, edge, message) => report(node, edge, new Finding(Rule.InvalidGraph, graph, message)));
+            DspGraph prepared = graph.CollectProblems((node, edge, message) => report(node, edge, new Finding(Rule.InvalidGraph, graph, message, node: node, edge: edge)));
             for (int index = 0; index < graph.NodeCount; ++index)
             {
                 DspGraphNode node = graph.Nodes[index];
@@ -235,85 +374,56 @@ namespace WallstopStudios.DxAudio.Editor
                 foreach (Finding finding in Find(chain))
                 {
                     string message = string.IsNullOrWhiteSpace(node.Name) ? finding.Message : $"Node '{node.Name}' · {finding.Message}";
-                    report(index, -1, new Finding(finding.Rule, finding.Asset, message, finding.Slot));
+                    report(index, -1, new Finding(finding.Rule, finding.Asset, message, finding.Slot, index));
                 }
             }
 
             return prepared;
         }
 
-        internal static string Id(Rule rule)
+        private static void CheckRule(Rule rule)
         {
-            return $"DXA{(int)rule}";
-        }
-
-        internal static Severity DefaultSeverity(Rule rule)
-        {
-            switch (rule)
+            if (string.IsNullOrEmpty(Description(rule)))
             {
-                case Rule.NoPlayableTake:
-                case Rule.NoTrackClip:
-                case Rule.InvalidVariation:
-                case Rule.MissingChainEffect:
-                case Rule.InvalidRenderRecipe:
-                case Rule.UnplayableDrop:
-                    return Severity.Error;
-                case Rule.LoopOffset:
-                case Rule.ThrottledDrop:
-                    return Severity.Info;
-                default:
-                    return Severity.Warn;
+                throw new ArgumentOutOfRangeException(nameof(rule));
             }
         }
 
-        internal static string Description(Rule rule)
+        private static List<Finding> FindAsset(Object asset, bool targetIsWebGl)
         {
-            return rule switch
+            if (asset == null)
             {
-                Rule.NoPlayableTake => "Cue has no playable take",
-                Rule.NoTrackClip => "Track has no clip",
-                Rule.InvalidVariation => "Cue has invalid variation bounds",
-                Rule.NoLookup => "Cue has no key or track has no context",
-                Rule.DuplicateKey => "Duplicate cue key",
-                Rule.DuplicateContext => "Duplicate music context",
-                Rule.EmptyLibrarySlot => "Empty library slot",
-                Rule.SelfFollow => "Cue follows its own take",
-                Rule.ClipLoadType => "Track load type differs from the clip import",
-                Rule.LoopOffset => "Continuous loops start at zero",
-                Rule.MissingChainEffect => "Chain slot is missing its effect",
-                Rule.InvalidGraph => "Graph has a signal path or preparation problem",
-                Rule.InvalidRenderRecipe => "Take render recipe is missing its graph or cannot render",
-                Rule.WebUnsupportedDsp => "Chain or graph does not run on Web builds",
-                Rule.UnplayableDrop => "Drop: NotPlayable or WrongPlayMethod",
-                Rule.CapacityDrop => "Drop: NoVoice or LoopLimit",
-                Rule.ThrottledDrop => "Drop: Throttled",
-                _ => string.Empty,
-            };
-        }
-
-        internal static bool TryFromDrop(SfxCue cue, SfxDropReason reason, out Finding finding)
-        {
-            Rule rule;
-            switch (reason)
-            {
-                case SfxDropReason.NotPlayable:
-                case SfxDropReason.WrongPlayMethod:
-                    rule = Rule.UnplayableDrop;
-                    break;
-                case SfxDropReason.NoVoice:
-                case SfxDropReason.LoopLimit:
-                    rule = Rule.CapacityDrop;
-                    break;
-                case SfxDropReason.Throttled:
-                    rule = Rule.ThrottledDrop;
-                    break;
-                default:
-                    finding = new();
-                    return false;
+                return new List<Finding>();
             }
+            switch (asset)
+            {
+                case SfxLibrary sfx:
+                    return Find(sfx, targetIsWebGl);
+                case MusicLibrary music:
+                    return Find(music, targetIsWebGl);
+                case SfxCue cue:
+                    return Find(cue, targetIsWebGl);
+                case MusicTrack track:
+                    return Find(track, track.Clip, targetIsWebGl);
+                case DspChainAsset chain:
+                    return Find(chain);
+                case DspGraphAsset graph:
+                    List<Finding> findings = new();
+                    CollectGraph(graph, (_, _, finding) => findings.Add(finding));
+                    return findings;
+                case DspVibeAsset vibe:
+                    List<Finding> vibeFindings = new();
+                    IReadOnlyList<string> vibeProblems = vibe.FindProblems();
+                    int vibeProblemCount = vibeProblems.Count;
+                    for (int index = 0; index < vibeProblemCount; ++index)
+                    {
+                        vibeFindings.Add(new Finding(Rule.InvalidGraph, vibe, vibeProblems[index]));
+                    }
 
-            finding = new Finding(rule, cue, $"Cue dropped: {reason}.");
-            return true;
+                    return vibeFindings;
+                default:
+                    return new List<Finding>();
+            }
         }
 
         private static bool IsWebGlBuildTarget()
@@ -392,7 +502,7 @@ namespace WallstopStudios.DxAudio.Editor
                 CollectGraph(graph, (_, _, finding) =>
                 {
                     string status = finding.Rule == Rule.InvalidGraph ? ", which cannot play" : string.Empty;
-                    findings.Add(new Finding(finding.Rule, finding.Asset, $"{owner} names {name}{status}: {finding.Message}"));
+                    findings.Add(new Finding(finding.Rule, finding.Asset, $"{owner} names {name}{status}: {finding.Message}", finding.Slot, finding.Node, finding.Edge));
                 });
             }
         }
@@ -452,7 +562,8 @@ namespace WallstopStudios.DxAudio.Editor
             return string.IsNullOrWhiteSpace(asset.name) ? $"Slot {index + 1}" : $"'{asset.name}'";
         }
 
-        internal enum Severity
+        /// <summary>Project treatment of a problem. Only unsilenced errors block validation.</summary>
+        public enum Severity
         {
             [Obsolete("Select a severity.", true)]
             Unknown = 0,
@@ -462,7 +573,8 @@ namespace WallstopStudios.DxAudio.Editor
             Off = 4,
         }
 
-        internal enum Rule
+        /// <summary>Stable rule numbers used by validation, inspectors and the Mix Monitor.</summary>
+        public enum Rule
         {
             [Obsolete("Select a rule.", true)]
             Unknown = 0,
@@ -485,21 +597,152 @@ namespace WallstopStudios.DxAudio.Editor
             ThrottledDrop = 303,
         }
 
-        internal readonly struct Finding
+        /// <summary>One exception to a rule for an asset or subasset. Saved with the project.</summary>
+        public readonly struct SharedSilence : IEquatable<SharedSilence>
         {
-            internal string Label => $"{Id(Rule)} {Message}";
+            /// <summary>The rule hidden for this asset.</summary>
+            public readonly Rule Rule;
 
-            internal readonly Rule Rule;
-            internal readonly Object Asset;
-            internal readonly string Message;
-            internal readonly int Slot;
+            /// <summary>The asset file's GUID, which survives moves.</summary>
+            public readonly string Guid;
 
-            internal Finding(Rule rule, Object asset, string message, int slot = -1)
+            /// <summary>The object within that file.</summary>
+            public readonly long LocalId;
+
+            /// <summary>The explanation supplied when silencing the rule.</summary>
+            public readonly string Reason;
+
+            internal SharedSilence(Rule rule, string guid, long localId, string reason)
+            {
+                Rule = rule;
+                Guid = guid;
+                LocalId = localId;
+                Reason = reason;
+            }
+
+            /// <summary>Restores the finding across the project. Returns false for a missing or changed entry.</summary>
+            public bool TryRestore()
+            {
+                return DxAudioProblemSettings.instance.TryRestore(this);
+            }
+
+            public bool Equals(SharedSilence other)
+            {
+                return Rule == other.Rule
+                    && LocalId == other.LocalId
+                    && string.Equals(Guid, other.Guid, StringComparison.Ordinal)
+                    && string.Equals(Reason, other.Reason, StringComparison.Ordinal);
+            }
+
+            public override bool Equals(object obj)
+            {
+                return obj is SharedSilence other && Equals(other);
+            }
+
+            public override int GetHashCode()
+            {
+                return HashCode.Combine(Rule, Guid, LocalId, Reason);
+            }
+        }
+
+        /// <summary>One authoring problem or runtime drop. Severity and visibility follow the current settings.</summary>
+        public readonly struct Finding : IEquatable<Finding>
+        {
+            /// <summary>Human-readable rule ID and message.</summary>
+            public string Label => $"{Id(Rule)} {Message}";
+
+            /// <summary>Whether this user should see the problem in the Editor.</summary>
+            public bool IsVisible => (int)Rule != 0 && DxAudioProblemSettings.instance.IsVisible(this);
+
+            /// <summary>Whether this finding is an error with no shared exception. Ignores personal settings.</summary>
+            public bool BlocksValidation => (int)Rule != 0 && DxAudioProblemSettings.instance.BlocksValidation(this);
+
+            /// <summary>Why the project silences this finding, or an empty string.</summary>
+            public string SharedReason => DxAudioProblemSettings.instance.SharedReason(this);
+
+            /// <summary>
+            /// The serialized field to inspect on <see cref="Asset"/>, or an empty string when no single field applies.
+            /// For a list, use <see cref="Slot"/>, <see cref="Node"/> or <see cref="Edge"/> to locate the entry.
+            /// </summary>
+            public string PropertyPath =>
+                Asset == null
+                    ? string.Empty
+                    : Rule switch
+                    {
+                        Rule.NoLookup or Rule.DuplicateContext when Asset is MusicTrack => "_context",
+                        Rule.NoLookup or Rule.DuplicateKey => "_key",
+                        Rule.NoPlayableTake or Rule.LoopOffset or Rule.InvalidRenderRecipe => "_variants",
+                        Rule.SelfFollow => "_followsTakeOf",
+                        Rule.InvalidVariation => "_variation",
+                        Rule.NoTrackClip => "_clip",
+                        Rule.ClipLoadType => "_clipLoadType",
+                        Rule.EmptyLibrarySlot when Asset is SfxLibrary => "_cues",
+                        Rule.EmptyLibrarySlot => "_tracks",
+                        Rule.MissingChainEffect => "_effects",
+                        Rule.InvalidGraph when Asset is DspGraphAsset && 0 <= Edge => "_edges",
+                        Rule.InvalidGraph when Asset is DspGraphAsset && 0 <= Node => "_nodes",
+                        _ => string.Empty,
+                    };
+
+            /// <summary>Stable rule number for this issue.</summary>
+            public readonly Rule Rule;
+
+            /// <summary>Asset responsible for the finding. May be a member, chain or graph.</summary>
+            public readonly Object Asset;
+
+            /// <summary>Explanation without the rule ID.</summary>
+            public readonly string Message;
+
+            /// <summary>Zero-based missing library member, take or stage, or -1 when absent.</summary>
+            public readonly int Slot;
+
+            /// <summary>Zero-based graph node index, or -1 when absent.</summary>
+            public readonly int Node;
+
+            /// <summary>Zero-based graph edge index, or -1 when absent.</summary>
+            public readonly int Edge;
+
+            internal Finding(Rule rule, Object asset, string message, int slot = -1, int node = -1, int edge = -1)
             {
                 Rule = rule;
                 Asset = asset;
                 Message = message;
                 Slot = slot;
+                Node = node;
+                Edge = edge;
+            }
+
+            /// <summary>Saves a reason for silencing this rule on this asset, including during project validation.</summary>
+            /// <returns>False for a blank reason or an asset with no persistent identity.</returns>
+            public bool TrySilence(string reason)
+            {
+                DxAudioProblemSettings settings = DxAudioProblemSettings.instance;
+                if (!settings.TrySilence(this, reason))
+                {
+                    return false;
+                }
+                settings.Persist();
+                return true;
+            }
+
+            public bool Equals(Finding other)
+            {
+                return Rule == other.Rule
+                    && ReferenceEquals(Asset, other.Asset)
+                    && string.Equals(Message, other.Message, StringComparison.Ordinal)
+                    && Slot == other.Slot
+                    && Node == other.Node
+                    && Edge == other.Edge;
+            }
+
+            public override bool Equals(object obj)
+            {
+                return obj is Finding other && Equals(other);
+            }
+
+            public override int GetHashCode()
+            {
+                return HashCode.Combine(Rule, Asset, Message, Slot, Node, Edge);
             }
         }
     }

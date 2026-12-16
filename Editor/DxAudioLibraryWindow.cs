@@ -47,6 +47,15 @@ namespace WallstopStudios.DxAudio.Editor
             });
         }
 
+        /// <summary>All project library errors that block validation for the active target.</summary>
+        public static List<Finding> FindProjectErrors()
+        {
+            List<Object> libraries = new();
+            List<List<Finding>> findings = new();
+            Collect(libraries, findings);
+            return BlockingErrors(findings);
+        }
+
         internal static VisualElement BuildProblemReport(IReadOnlyList<Object> libraries, IReadOnlyList<List<Finding>> findings)
         {
             VisualElement report = BuildReport(libraries, string.Empty, (scroll, index) =>
@@ -92,14 +101,6 @@ namespace WallstopStudios.DxAudio.Editor
             }
 
             return errors;
-        }
-
-        internal static List<Finding> FindProjectErrors()
-        {
-            List<Object> libraries = new();
-            List<List<Finding>> findings = new();
-            Collect(libraries, findings);
-            return BlockingErrors(findings);
         }
 
         private static Action OpenAsset(Finding finding)

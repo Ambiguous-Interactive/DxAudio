@@ -197,18 +197,33 @@ namespace WallstopStudios.DxAudio.Editor
 
         internal sealed class ProblemList : VisualElement
         {
+            internal bool ShowSilenced
+            {
+                get => _showSilenced;
+                set
+                {
+                    if (_showSilenced != value)
+                    {
+                        _showSilenced = value;
+                        Draw();
+                    }
+                }
+            }
+
+            private readonly List<Finding> _displayed;
             private readonly string _clear;
             private readonly string _actionLabel;
             private IReadOnlyList<Finding> _findings;
             private Func<int, Action> _fix;
             private bool _showSilenced;
 
-            internal ProblemList(IReadOnlyList<Finding> findings, string clear = null, Func<int, Action> fix = null, string actionLabel = "Fix")
+            internal ProblemList(IReadOnlyList<Finding> findings, string clear = null, Func<int, Action> fix = null, string actionLabel = "Fix", List<Finding> displayed = null)
             {
                 _findings = findings;
                 _clear = clear;
                 _fix = fix;
                 _actionLabel = actionLabel;
+                _displayed = displayed;
                 AddToClassList("dxa-findings");
                 RegisterCallback<AttachToPanelEvent>(_ =>
                 {
@@ -261,6 +276,7 @@ namespace WallstopStudios.DxAudio.Editor
             {
                 Clear();
                 DxAudioProblemSettings settings = DxAudioProblemSettings.instance;
+                _displayed?.Clear();
                 int visible = 0;
                 int hidden = 0;
                 for (int index = 0; index < _findings.Count; ++index)
@@ -284,6 +300,7 @@ namespace WallstopStudios.DxAudio.Editor
                     }
 
                     ++visible;
+                    _displayed?.Add(finding);
                     DrawFinding(settings, finding, severity, reason, personal, _fix?.Invoke(index));
                 }
 
@@ -297,16 +314,7 @@ namespace WallstopStudios.DxAudio.Editor
                     VisualElement row = DxAudioInspectorUi.Row();
                     row.AddToClassList("dxa-silenced");
                     DxAudioInspectorUi.AddText(row, $"{hidden} silenced");
-                    row.Add(
-                        new Button(() =>
-                        {
-                            _showSilenced = !_showSilenced;
-                            Draw();
-                        })
-                        {
-                            text = _showSilenced ? "Hide" : "Show",
-                        }
-                    );
+                    row.Add(new Button(() => ShowSilenced = !ShowSilenced) { text = ShowSilenced ? "Hide" : "Show" });
                     Add(row);
                 }
             }

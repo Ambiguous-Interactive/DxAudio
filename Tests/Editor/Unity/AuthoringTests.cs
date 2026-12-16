@@ -683,6 +683,25 @@ namespace WallstopStudios.DxAudio.Tests.Editor
                 Label reason = list.Q<Label>(className: "dxa-reason");
                 Assert.That(reason.enableRichText, Is.False);
                 Assert.That(reason.text, Is.EqualTo("Fixture <b>with markup</b>."));
+                Assert.That(finding.SharedReason, Is.EqualTo(reason.text));
+                Assert.That(finding.IsVisible || finding.BlocksValidation, Is.False);
+                Assert.That(sibling.SharedReason, Is.Empty);
+                Assert.That(sibling.IsVisible && sibling.BlocksValidation, Is.True);
+                IReadOnlyList<SharedSilence> saved = GetSharedSilences();
+                int matches = 0;
+                foreach (SharedSilence entry in saved)
+                {
+                    if (
+                        entry.Rule == finding.Rule
+                        && string.Equals(entry.Guid, guid, System.StringComparison.Ordinal)
+                        && entry.LocalId == brokenId
+                        && string.Equals(entry.Reason, reason.text, System.StringComparison.Ordinal)
+                    )
+                    {
+                        ++matches;
+                    }
+                }
+                Assert.That(matches, Is.EqualTo(1));
                 Assert.That(reason.parent.Q<HelpBox>().text, Does.Contain("shared silence"));
                 Assert.That(list.Query<Label>(className: "dxa-reason").ToList(), Has.Count.EqualTo(1));
                 List<Finding> remaining = DxAudioLibraryWindow.FindProjectErrors();
@@ -690,6 +709,9 @@ namespace WallstopStudios.DxAudio.Tests.Editor
                 Assert.That(remaining.Exists(error => error.Asset == other && error.Rule == finding.Rule), Is.True);
 
                 settings.RemoveSilence(finding.Rule, guid, brokenId);
+                Assert.That(finding.SharedReason, Is.Empty);
+                Assert.That(finding.IsVisible && finding.BlocksValidation, Is.True);
+                Assert.That(saved.Count, Is.EqualTo(GetSharedSilences().Count + 1));
                 list.SetFindings(pair, null);
                 Assert.That(list.Q<Label>(className: "dxa-reason") == null, Is.True);
                 settings.SetSeverity(finding.Rule, Severity.Info);
@@ -711,6 +733,60 @@ namespace WallstopStudios.DxAudio.Tests.Editor
         public void ProjectLibrariesHaveNoUnsilencedErrors()
         {
             Assert.DoesNotThrow(DxAudioValidation.ValidateProjectLibraries);
+        }
+
+        [Test]
+        public void StructuredFindingsPreserveTheLocationsWhenALibraryOwnsTheGraph()
+        {
+            using MadeObjects made = new();
+            DspChainAsset chain = made.Track(DspChainAsset.Create(new DspEffectAsset[] { made.Track(DspLimiterAsset.Create()), null }));
+            DspGraphAsset graph = made.Track(DspGraphAsset.Create(new[] { new DspGraphNode("Input", chain) }, null, "Input", "Input"));
+            SfxCue cue = made.Track(SfxCue.CreateWithGraph(new[] { Variant(made) }, graph, "Gate"));
+            SfxLibrary library = made.Track(SfxLibrary.Create(new[] { cue, cue, null }));
+            List<Finding> native = FindAsset(library, BuildTarget.StandaloneWindows64);
+            AssertRules(native, Rule.MissingChainEffect, Rule.MissingChainEffect, Rule.DuplicateKey, Rule.EmptyLibrarySlot);
+            Assert.That(native[0].Asset == chain, Is.True);
+            Assert.That(native[0].Slot, Is.EqualTo(1));
+            Assert.That(native[0].Node, Is.Zero);
+            Assert.That(native[0].Edge, Is.EqualTo(-1));
+            Assert.That(native[3].Asset == library, Is.True);
+            Assert.That(native[3].Slot, Is.EqualTo(2));
+            Assert.That(native[0].PropertyPath, Is.EqualTo("_effects"));
+            Assert.That(native[2].PropertyPath, Is.EqualTo("_key"));
+            Assert.That(native[3].PropertyPath, Is.EqualTo("_cues"));
+            foreach (Finding finding in native)
+            {
+                using SerializedObject serialized = new(finding.Asset);
+                Assert.That(serialized.FindProperty(finding.PropertyPath) != null, Is.True, finding.Label);
+            }
+            Assert.That(new Finding().PropertyPath, Is.Empty);
+            List<Finding> web = FindAsset(library, BuildTarget.WebGL);
+            Assert.That(web.FindAll(item => item.Rule == Rule.WebUnsupportedDsp).Count, Is.EqualTo(2));
+            Assert.That(Validate(library, BuildTarget.WebGL), Is.EqualTo(web.ConvertAll(item => item.Message)));
+            Assert.That(FindAsset(null), Is.Empty);
+            Assert.That(FindAsset(cue, BuildTarget.StandaloneWindows64)[0].TrySilence("Temporary chain"), Is.False);
+        }
+
+        [Test]
+        public void InvalidRulesCannotWriteToSharedOrPersonalSettings()
+        {
+            Assert.That(Rules.Count, Is.EqualTo(17));
+            HashSet<string> ids = new();
+            foreach (Rule rule in Rules)
+            {
+                Assert.That(ids.Add(Id(rule)), Is.True);
+                Assert.That(Description(rule), Is.Not.Empty);
+                Assert.That(GetSeverity(rule), Is.EqualTo(DxAudioProblemSettings.instance.SeverityFor(rule)));
+                Assert.That(IsPersonalSilence(rule), Is.EqualTo(DxAudioProblemSettings.IsPersonalSilence(rule)));
+            }
+            Assert.Throws<System.ArgumentOutOfRangeException>(() => SetSeverity((Rule)300, Severity.Info));
+            Assert.Throws<System.ArgumentOutOfRangeException>(() => SetSeverity(Rule.NoPlayableTake, (Severity)5));
+            Assert.Throws<System.ArgumentOutOfRangeException>(() => SetPersonalSilence((Rule)0, true));
+            Assert.That(TryFromDrop(null, SfxDropReason.LoopLimit, out Finding capacity), Is.True);
+            Assert.That(capacity.Rule, Is.EqualTo(Rule.CapacityDrop));
+            Assert.That(TryFromDrop(null, (SfxDropReason)0, out Finding missing), Is.False);
+            Assert.That(missing.IsVisible || missing.BlocksValidation, Is.False);
+            Assert.That(missing.TrySilence("No target"), Is.False);
         }
 
         [Test]

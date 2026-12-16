@@ -104,26 +104,14 @@ namespace WallstopStudios.DxAudio.Editor
 
         internal static void FixFinding(DxAudioValidation.Finding finding, VisualElement fields)
         {
-            switch (finding.Rule)
+            string path = finding.PropertyPath;
+            if (finding.Asset is SfxCue && !string.IsNullOrEmpty(path))
             {
-                case DxAudioValidation.Rule.NoLookup:
-                case DxAudioValidation.Rule.DuplicateKey:
-                    DxAudioInspectorUi.FocusProperty(fields, "_key");
-                    break;
-                case DxAudioValidation.Rule.NoPlayableTake:
-                case DxAudioValidation.Rule.LoopOffset:
-                case DxAudioValidation.Rule.InvalidRenderRecipe:
-                    DxAudioInspectorUi.FocusProperty(fields, "_variants");
-                    break;
-                case DxAudioValidation.Rule.InvalidVariation:
-                    DxAudioInspectorUi.FocusProperty(fields, "_variation");
-                    break;
-                case DxAudioValidation.Rule.SelfFollow:
-                    DxAudioInspectorUi.FocusProperty(fields, "_followsTakeOf");
-                    break;
-                default:
-                    DxAudioAuthoringWindow.Open(finding.Asset);
-                    break;
+                DxAudioInspectorUi.FocusProperty(fields, path);
+            }
+            else
+            {
+                DxAudioAuthoringWindow.Open(finding.Asset);
             }
         }
 
