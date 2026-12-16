@@ -53,10 +53,15 @@ namespace WallstopStudios.DxAudio.Editor
             SetPosition(node, position);
         }
 
-        private static void SetEdge(SerializedProperty edge, string from, string to)
+        private static void SetEdge(SerializedProperty edge, DspGraphEdge connection)
         {
-            edge.FindPropertyRelative("_from").stringValue = from;
-            edge.FindPropertyRelative("_to").stringValue = to;
+            edge.FindPropertyRelative("_from").stringValue = connection.From;
+            edge.FindPropertyRelative("_to").stringValue = connection.To;
+            edge.FindPropertyRelative("_isModulation").boolValue = connection.IsModulation;
+            edge.FindPropertyRelative("_parameterKey").stringValue = connection.ParameterKey;
+            edge.FindPropertyRelative("_attenuator").floatValue = connection.Attenuator;
+            edge.FindPropertyRelative("_offset").floatValue = connection.Offset;
+            edge.FindPropertyRelative("_targetEffectIndex").intValue = connection.TargetEffectIndex;
         }
 
         private static void Replace(SerializedProperty property, string before, string after)
@@ -284,6 +289,12 @@ namespace WallstopStudios.DxAudio.Editor
 
         internal bool TryAddConnected(int from, string name, DspChainAsset chain, Vector2 position, out string error)
         {
+            if (!CanUseNode(from))
+            {
+                error = "Choose a node with a unique name.";
+                return false;
+            }
+
             return TryAddNode(name, chain, position, from, -1, out error);
         }
 
@@ -295,32 +306,29 @@ namespace WallstopStudios.DxAudio.Editor
                 return false;
             }
 
+            if (_asset.Edges[edge]?.IsModulation == true)
+            {
+                error = "Choose an audio connection. An audio chain cannot split a modulation wire.";
+                return false;
+            }
+
             return TryAddNode(name, chain, position, -1, edge, out error);
         }
 
         internal bool TryConnect(int from, int to, out string error)
         {
-            return TrySetEdge(-1, from, to, out error);
+            return TryWire(-1, from, to, out error);
         }
 
         internal bool TrySetEdge(int edge, int from, int to, out string error)
         {
-            if (!CanConnect(edge, from, to, out error))
+            if (edge < 0)
             {
+                error = "Choose the connection to repair.";
                 return false;
             }
 
-            string source = _asset.Nodes[from].Name;
-            string target = _asset.Nodes[to].Name;
-            return Commit(
-                edge < 0 ? "Connect DSP Nodes" : "Repair DSP Connection",
-                serialized =>
-                {
-                    SerializedProperty edges = serialized.FindProperty("_edges");
-                    SetEdge(edge < 0 ? Append(edges) : edges.GetArrayElementAtIndex(edge), source, target);
-                },
-                out error
-            );
+            return TryWire(edge, from, to, out error);
         }
 
         internal bool CanConnect(int from, int to, out string error)
@@ -634,6 +642,12 @@ namespace WallstopStudios.DxAudio.Editor
                 return false;
             }
 
+            int upstream = replaced != null ? Resolve(replaced.From) : from;
+            if (0 <= upstream && !CanRoute(edge, _asset.Nodes[upstream], null, null, out error))
+            {
+                return false;
+            }
+
             return Commit(
                 0 <= edge ? "Insert DSP Node" : "Add DSP Node",
                 serialized =>
@@ -643,12 +657,12 @@ namespace WallstopStudios.DxAudio.Editor
                     SerializedProperty edges = serialized.FindProperty("_edges");
                     if (replaced != null)
                     {
-                        SetEdge(edges.GetArrayElementAtIndex(edge), replaced.From, name);
-                        SetEdge(Append(edges), name, replaced.To);
+                        SetEdge(edges.GetArrayElementAtIndex(edge), new DspGraphEdge(replaced.From, name));
+                        SetEdge(Append(edges), new DspGraphEdge(name, replaced.To));
                     }
                     else if (0 <= from)
                     {
-                        SetEdge(Append(edges), _asset.Nodes[from].Name, name);
+                        SetEdge(Append(edges), new DspGraphEdge(_asset.Nodes[from].Name, name));
                     }
                     else if (nodes.arraySize == 1)
                     {
@@ -658,6 +672,103 @@ namespace WallstopStudios.DxAudio.Editor
                 },
                 out error
             );
+        }
+
+        private bool TryWire(int edge, int from, int to, out string error)
+        {
+            if (!CanConnect(edge, from, to, out error))
+            {
+                return false;
+            }
+
+            string source = _asset.Nodes[from].Name;
+            string target = _asset.Nodes[to].Name;
+            DspGraphEdge previous = edge < 0 ? null : _asset.Edges[edge];
+            DspGraphEdge connection = previous?.CopyTo(source, target) ?? new DspGraphEdge(source, target);
+            if (!CanRoute(edge, _asset.Nodes[from], _asset.Nodes[to], connection, out error))
+            {
+                return false;
+            }
+
+            return Commit(
+                edge < 0 ? "Connect DSP Nodes" : "Repair DSP Connection",
+                serialized =>
+                {
+                    SerializedProperty edges = serialized.FindProperty("_edges");
+                    SetEdge(edge < 0 ? Append(edges) : edges.GetArrayElementAtIndex(edge), connection);
+                },
+                out error
+            );
+        }
+
+        private bool CanRoute(int edge, DspGraphNode from, DspGraphNode to, DspGraphEdge wire, out string error)
+        {
+            // Check only the edited ports. Building an unfinished graph would invoke unrelated factories.
+            int depth = 0;
+            while (from.Module != null)
+            {
+                int output = from.Module.IndexOfNode(from.Module.OutputNode);
+                if (output < 0 || DspModuleFlattener.MaximumModuleDepth < ++depth)
+                {
+                    error = "Choose a module with a valid output.";
+                    return false;
+                }
+
+                from = from.Module.Nodes[output];
+            }
+
+            try
+            {
+                DspSource source = from.CreateSource();
+                if (wire?.IsModulation == true)
+                {
+                    if (!CanModulate(edge, source, to, wire))
+                    {
+                        error = $"Choose a control source and a free {wire.ParameterKey} socket.";
+                        return false;
+                    }
+                }
+                else if (from.IsSource && source?.OutputKind != DspPortKind.Audio)
+                {
+                    error = "Choose an audio output. A control signal needs a modulation socket.";
+                    return false;
+                }
+            }
+            catch (Exception exception)
+            {
+                error = $"Cannot check the connection. {exception.Message}";
+                return false;
+            }
+
+            error = string.Empty;
+            return true;
+        }
+
+        private bool CanModulate(int edge, DspSource source, DspGraphNode target, DspGraphEdge wire)
+        {
+            DspGraph ports = new();
+            if (target.Module != null || !ports.TryAddSource(source, out int from))
+            {
+                return false;
+            }
+
+            int to;
+            if (!(target.IsSource ? ports.TryAddSource(target.CreateSource(), out to) : ports.TryAddNode(target.CreateChain(), out to)))
+            {
+                return false;
+            }
+
+            // Check socket occupancy with the runtime's rule for implicit and explicit effect indices.
+            for (int index = 0; index < _asset.EdgeCount; ++index)
+            {
+                DspGraphEdge existing = _asset.Edges[index];
+                if (index != edge && existing?.IsModulation == true && string.Equals(existing.To, target.Name, StringComparison.Ordinal))
+                {
+                    ports.TryAddModulationEdge(from, to, existing.ParameterKey, existing.Attenuator, existing.Offset, existing.TargetEffectIndex);
+                }
+            }
+
+            return ports.TryAddModulationEdge(from, to, wire.ParameterKey, wire.Attenuator, wire.Offset, wire.TargetEffectIndex);
         }
 
         private bool CanConnect(int edge, int from, int to, out string error)
@@ -686,8 +797,15 @@ namespace WallstopStudios.DxAudio.Editor
                 return false;
             }
 
+            bool modulation = 0 <= edge && _asset.Edges[edge]?.IsModulation == true;
+            if (!modulation && _asset.Nodes[to].IsSource)
+            {
+                error = "A source node has no audio input.";
+                return false;
+            }
+
             DspGraphAsset module = _asset.Nodes[to].Module;
-            if (module != null && string.IsNullOrWhiteSpace(module.InputNode))
+            if (!modulation && module != null && string.IsNullOrWhiteSpace(module.InputNode))
             {
                 error = "This module has no audio input.";
                 return false;
@@ -699,8 +817,10 @@ namespace WallstopStudios.DxAudio.Editor
             {
                 DspGraphEdge existing = _asset.Edges[index];
                 if (
-                    index != edge
+                    !modulation
+                    && index != edge
                     && existing != null
+                    && !existing.IsModulation
                     && string.Equals(existing.From, source, StringComparison.Ordinal)
                     && string.Equals(existing.To, target, StringComparison.Ordinal)
                 )
@@ -713,6 +833,12 @@ namespace WallstopStudios.DxAudio.Editor
             if (Reaches(to, from, edge, new HashSet<int>()))
             {
                 error = "This connection would close a cycle.";
+                return false;
+            }
+
+            if (!modulation && string.Equals(_asset.InputNode, target, StringComparison.Ordinal))
+            {
+                error = "The graph input cannot take incoming audio connections.";
                 return false;
             }
 

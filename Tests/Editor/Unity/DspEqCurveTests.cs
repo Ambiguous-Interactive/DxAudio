@@ -592,5 +592,117 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             Assert.That(inspector.Q<Button>("dx-audio-eq-apply").style.display.value, Is.EqualTo(DisplayStyle.None));
             Assert.That(chain.Effects[0] == stage, Is.True);
         }
+
+        [Test]
+        public void GrowingARefitRespectsSignalOrderWhenAnEffectMovesBeforeTheRemainingBell()
+        {
+            const int Rate = 48_000;
+            const int BandLimit = 3;
+            string path = AssetDatabase.GenerateUniqueAssetPath("Assets/DxAudioEqOrderTest.asset");
+            float[] target = DspEqCurveAuthoring.CreateTarget(3, Rate);
+            DspEqCurveFit.Result fit = DspEqCurveFit.FitDrawing(target, Rate, BandLimit);
+            Assert.That(fit.Bands.Length, Is.EqualTo(BandLimit));
+            DspDistortionAsset manual = DspDistortionAsset.Create(4f);
+            try
+            {
+                DspChainAsset chain = DspEqCurveAsset.SaveChain(path, target, Rate, BandLimit, fit);
+                long firstId = GetFileId(chain.Effects[0]);
+                long secondId = GetFileId(chain.Effects[1]);
+                long thirdId = GetFileId(chain.Effects[2]);
+                AssetDatabase.AddObjectToAsset(manual, chain);
+                using (SerializedObject serialized = new(chain))
+                {
+                    SerializedProperty effects = serialized.FindProperty("_effects");
+                    ++effects.arraySize;
+                    effects.GetArrayElementAtIndex(BandLimit).objectReferenceValue = manual;
+                    serialized.ApplyModifiedPropertiesWithoutUndo();
+                }
+
+                DspEqCurveFit.Result smaller = DspEqCurveFit.FitDrawing(target, Rate, 1);
+                DspEqCurveAsset.ApplyFit(chain, target, Rate, 1, smaller);
+                using (SerializedObject serialized = new(chain))
+                {
+                    serialized.FindProperty("_effects").MoveArrayElement(1, 0);
+                    serialized.ApplyModifiedPropertiesWithoutUndo();
+                }
+
+                DspEqCurveAsset.ApplyFit(chain, target, Rate, BandLimit, fit);
+                Assert.That(DspEqCurveAsset.ReadCurrentBands(chain, chain.DrawnEq), Is.EqualTo(fit.Bands));
+                Undo.PerformUndo();
+                Assert.That(chain.Count, Is.EqualTo(2));
+                Assert.That(chain.Effects[0] == manual, Is.True);
+                Assert.That(GetFileId(chain.Effects[1]), Is.EqualTo(firstId));
+                Assert.That(DspEqCurveAsset.ReadCurrentBands(chain, chain.DrawnEq), Is.EqualTo(smaller.Bands));
+                Undo.PerformRedo();
+
+                float[] first = new float[BlockFrames];
+                first[0] = 1f;
+                float[] second = (float[])first.Clone();
+                DspChain before = chain.CreateChain();
+                Assert.That(before.TryPrepare(Rate, BlockFrames, 1), Is.True);
+                before.Process(first, 0, first.Length, 1);
+                Assert.That(first, Has.Some.Not.EqualTo(0f));
+
+                DspEqCurveAsset.ApplyFit(chain, target, Rate, BandLimit, fit);
+                AssetDatabase.ImportAsset(path, ImportAssetOptions.ForceSynchronousImport);
+                Assert.That(GetFileId(chain.Effects[0]), Is.EqualTo(secondId));
+                Assert.That(GetFileId(chain.Effects[1]), Is.EqualTo(thirdId));
+                Assert.That(chain.Effects[2] == manual, Is.True);
+                Assert.That(GetFileId(chain.Effects[3]), Is.EqualTo(firstId));
+                DspChain after = chain.CreateChain();
+                Assert.That(after.TryPrepare(Rate, BlockFrames, 1), Is.True);
+                after.Process(second, 0, second.Length, 1);
+                Assert.That(second, Is.EqualTo(first));
+            }
+            finally
+            {
+                foreach (UnityEngine.Object asset in AssetDatabase.LoadAllAssetsAtPath(path))
+                {
+                    Undo.ClearUndo(asset);
+                }
+
+                AssetDatabase.DeleteAsset(path);
+                if (manual != null)
+                {
+                    UnityEngine.Object.DestroyImmediate(manual);
+                }
+            }
+        }
+
+        [Test]
+        public void MeasuredBandsClampMalformedSerializedFilterValuesToMatchPlayback()
+        {
+            const int Rate = 48_000;
+            string path = AssetDatabase.GenerateUniqueAssetPath("Assets/DxAudioEqMalformedTest.asset");
+            float[] target = DspEqCurveAuthoring.CreateTarget(1, Rate);
+            DspEqCurveFit.Result fit = DspEqCurveFit.FitDrawing(target, Rate, 1);
+            try
+            {
+                DspChainAsset chain = DspEqCurveAsset.SaveChain(path, target, Rate, 1, fit);
+                DspFilterAsset stage = (DspFilterAsset)chain.Effects[0];
+                using (SerializedObject serialized = new(stage))
+                {
+                    serialized.FindProperty("_frequencyHz").floatValue = float.NaN;
+                    serialized.FindProperty("_quality").floatValue = -5f;
+                    serialized.FindProperty("_peakDecibels").floatValue = 100f;
+                    serialized.ApplyModifiedPropertiesWithoutUndo();
+                }
+
+                DspEqCurveFit.Band[] bands = DspEqCurveAsset.ReadCurrentBands(chain, chain.DrawnEq);
+                Assert.That(bands.Length, Is.EqualTo(1));
+                Assert.That(bands[0].FrequencyHz, Is.EqualTo(DspFilter.DefaultFrequencyHz));
+                Assert.That(bands[0].Quality, Is.EqualTo(DspFilter.MinimumQuality));
+                Assert.That(bands[0].GainDecibels, Is.EqualTo(DspFilter.MaximumPeakDecibels));
+
+                DspFilter live = (DspFilter)stage.CreateEffect();
+                Assert.That(live.FrequencyHz, Is.EqualTo(bands[0].FrequencyHz));
+                Assert.That(live.Quality, Is.EqualTo(bands[0].Quality));
+                Assert.That(live.PeakDecibels, Is.EqualTo(bands[0].GainDecibels));
+            }
+            finally
+            {
+                AssetDatabase.DeleteAsset(path);
+            }
+        }
     }
 }

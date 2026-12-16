@@ -10,13 +10,13 @@ namespace WallstopStudios.DxAudio
         public DspFilterMode Mode => _mode;
 
         /// <summary>The corner of the band, in hertz.</summary>
-        public float FrequencyHz => _frequencyHz;
+        public float FrequencyHz => LimitFrequencyHz(_frequencyHz);
 
         /// <summary>How narrow the band is.</summary>
-        public float Quality => _quality;
+        public float Quality => LimitQuality(_quality);
 
         /// <summary>How far the Peak or Bell mode moves its band, in decibels.</summary>
-        public float PeakDecibels => _peakDecibels;
+        public float PeakDecibels => LimitPeakDecibels(_peakDecibels);
 
         [SerializeField]
         [Tooltip("Which part of the spectrum the stage keeps. The default, Low Pass, muffles the sound above the corner.")]
@@ -47,12 +47,25 @@ namespace WallstopStudios.DxAudio
         {
             DspFilterAsset asset = CreateInstance<DspFilterAsset>();
             asset._mode = mode;
-            asset._frequencyHz = AudioMath.IsFinite(frequencyHz)
-                ? Mathf.Clamp(frequencyHz, DspFilter.MinimumFrequencyHz, DspFilter.MaximumFrequencyHz)
-                : DspFilter.DefaultFrequencyHz;
-            asset._quality = AudioMath.IsFinite(quality) ? Mathf.Clamp(quality, DspFilter.MinimumQuality, DspFilter.MaximumQuality) : DspFilter.DefaultQuality;
-            asset._peakDecibels = AudioMath.IsFinite(peakDecibels) ? Mathf.Clamp(peakDecibels, DspFilter.MinimumPeakDecibels, DspFilter.MaximumPeakDecibels) : 0f;
+            asset._frequencyHz = LimitFrequencyHz(frequencyHz);
+            asset._quality = LimitQuality(quality);
+            asset._peakDecibels = LimitPeakDecibels(peakDecibels);
             return asset;
+        }
+
+        private static float LimitFrequencyHz(float value)
+        {
+            return AudioMath.ClampFinite(value, DspFilter.MinimumFrequencyHz, DspFilter.MaximumFrequencyHz, DspFilter.DefaultFrequencyHz);
+        }
+
+        private static float LimitQuality(float value)
+        {
+            return AudioMath.ClampFinite(value, DspFilter.MinimumQuality, DspFilter.MaximumQuality, DspFilter.DefaultQuality);
+        }
+
+        private static float LimitPeakDecibels(float value)
+        {
+            return AudioMath.ClampFinite(value, DspFilter.MinimumPeakDecibels, DspFilter.MaximumPeakDecibels, 0f);
         }
 
         private static string DescribeMode(DspFilterMode mode)
@@ -78,8 +91,8 @@ namespace WallstopStudios.DxAudio
 
         public override string Describe()
         {
-            string corner = $"{DescribeMode(_mode)} {_frequencyHz:0.#} Hz, Q {_quality:0.##}";
-            return _mode == DspFilterMode.Peak || _mode == DspFilterMode.Bell ? $"{corner}, {_peakDecibels:+0.#;-0.#;0} dB" : corner;
+            string corner = $"{DescribeMode(_mode)} {FrequencyHz:0.#} Hz, Q {Quality:0.##}";
+            return _mode == DspFilterMode.Peak || _mode == DspFilterMode.Bell ? $"{corner}, {PeakDecibels:+0.#;-0.#;0} dB" : corner;
         }
 
         public override DspEffect CreateEffect()
