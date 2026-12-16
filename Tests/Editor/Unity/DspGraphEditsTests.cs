@@ -583,5 +583,28 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             Assert.That(rhythm.OutputNode, Is.EqualTo("Out"));
             Assert.That(PlayRhythm(rhythm), Is.EqualTo(expected));
         }
+
+        [Test]
+        public void SourceNodesRejectNullChainAndUnsavedEncapsulation()
+        {
+            using MadeObjects made = new();
+            DspGraphAsset rhythm = Rhythm(made);
+            DspGraphEdits edits = new(rhythm);
+            string path = AssetDatabase.GenerateUniqueAssetPath("Assets/DxAudioUnsavedSourceModule.asset");
+            try
+            {
+                Assert.That(edits.TrySetChain(0, null, out string chainError), Is.False);
+                Assert.That(chainError, Does.Contain("junction or chain"));
+                Assert.That(rhythm.Nodes[0].IsSource, Is.True);
+
+                Assert.That(edits.TryEncapsulate(new[] { 1 }, path, Vector2.zero, out _, out string moduleError), Is.False);
+                Assert.That(moduleError, Does.Contain("unsaved source"));
+                Assert.That(AssetDatabase.LoadMainAssetAtPath(path) == null, Is.True);
+            }
+            finally
+            {
+                AssetDatabase.DeleteAsset(path);
+            }
+        }
     }
 }

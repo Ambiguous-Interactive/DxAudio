@@ -227,6 +227,11 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             Assert.That(panel.Monitor, Is.EqualTo(1f));
             Assert.Throws<System.ArgumentOutOfRangeException>(() => panel.Monitor = float.NaN);
             Assert.That(EditorJsonUtility.ToJson(graph), Is.EqualTo(before));
+            DspGraphEdits externalEdits = new(graph);
+            Assert.That(externalEdits.TryAddNode("extra", null, Vector2.zero, out string addError), Is.True, addError);
+            Assert.That(window.TrySelectNode(3), Is.True);
+            Assert.That(window.IsNodeSelected(3), Is.True);
+            Assert.DoesNotThrow(window.Arrange);
             Assert.That(window.TrySelect(chain), Is.True);
             Assert.That(panel.IsGraphNodeBypassed("fx"), Is.False);
             Assert.That(panel.SoloedGraphNode == null, Is.True);
@@ -276,6 +281,9 @@ namespace WallstopStudios.DxAudio.Tests.Editor
                 Assert.That(panel.TryPlay(), Is.False);
                 Assert.That(panel.TryCaptureBaseline(), Is.False);
                 AudioSource playing = FindPreviewSource(clip);
+                panel.Loop = true;
+                Assert.That(playing.loop, Is.False);
+                panel.Loop = false;
                 panel.Stop();
                 Assert.That(panel.CanStop, Is.False);
                 Assert.That(panel.CanReplay, Is.True);

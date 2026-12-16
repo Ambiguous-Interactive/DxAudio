@@ -278,7 +278,7 @@ namespace WallstopStudios.DxAudio.Editor
             _seed.RegisterValueChangedCallback(_ => ResetSeed());
             _loop.RegisterValueChangedCallback(change =>
             {
-                if (_source != null)
+                if (_source != null && (_asset is DspGraphAsset || _asset is DspChainAsset))
                 {
                     _source.loop = change.newValue;
                 }

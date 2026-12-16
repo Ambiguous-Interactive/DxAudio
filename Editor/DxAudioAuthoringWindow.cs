@@ -254,6 +254,7 @@ namespace WallstopStudios.DxAudio.Editor
         /// <summary>Select a node by index. Pass add to extend the current selection.</summary>
         public bool TrySelectNode(int index, bool add = false)
         {
+            EnsureGraphCurrent();
             if (_graph == null || _canvas == null || index < 0 || _graph.NodeCount <= index || _graph.Nodes[index] == null)
             {
                 return false;
@@ -266,12 +267,14 @@ namespace WallstopStudios.DxAudio.Editor
         /// <summary>Test whether a node is part of the current selection.</summary>
         public bool IsNodeSelected(int index)
         {
+            EnsureGraphCurrent();
             return _graph != null && _canvas != null && _canvas.IsNodeSelected(index);
         }
 
         /// <summary>Select a connection by its index in the graph.</summary>
         public bool TrySelectEdge(int index)
         {
+            EnsureGraphCurrent();
             if (_graph == null || _canvas == null || index < 0 || _graph.EdgeCount <= index || _graph.Edges[index] == null)
             {
                 return false;
@@ -284,12 +287,14 @@ namespace WallstopStudios.DxAudio.Editor
         /// <summary>Select the next wire on a port, cycling through its visible connections.</summary>
         public bool TrySelectNextWire(int node, bool output)
         {
+            EnsureGraphCurrent();
             return _graph != null && _canvas != null && 0 <= node && node < _graph.NodeCount && _canvas.SelectNextWire(node, output);
         }
 
         /// <summary>Clear graph selection. FrameSelection then fits the whole graph.</summary>
         public void ClearGraphSelection()
         {
+            EnsureGraphCurrent();
             if (_graph != null)
             {
                 _canvas?.SelectNode(-1);
@@ -305,18 +310,21 @@ namespace WallstopStudios.DxAudio.Editor
         /// <summary>Frame the selected nodes or wire. With no selection, fit the graph.</summary>
         public void FrameSelection()
         {
+            EnsureGraphCurrent();
             _canvas?.FrameSelection();
         }
 
         /// <summary>Arrange nodes by their connections. Undo restores the previous positions.</summary>
         public void Arrange()
         {
+            EnsureGraphCurrent();
             _canvas?.Arrange();
         }
 
         /// <summary>Separate overlapping nodes in the current graph.</summary>
         public void SpaceNodes()
         {
+            EnsureGraphCurrent();
             _canvas?.SpaceNodes();
         }
 
@@ -819,6 +827,14 @@ namespace WallstopStudios.DxAudio.Editor
             BuildGraphDetails();
         }
 
+        private void EnsureGraphCurrent()
+        {
+            if (_graph != null && _canvas != null && _canvas.IsStale)
+            {
+                RefreshGraph();
+            }
+        }
+
         private void RefreshGraph()
         {
             _browserProblems.Clear();
@@ -826,6 +842,16 @@ namespace WallstopStudios.DxAudio.Editor
             {
                 RefreshProblemBadges();
                 return;
+            }
+
+            if (_graph.NodeCount <= _selectedNode)
+            {
+                _selectedNode = -1;
+            }
+
+            if (_graph.EdgeCount <= _selectedEdge)
+            {
+                _selectedEdge = -1;
             }
 
             _audition.RefreshGraphAudition();

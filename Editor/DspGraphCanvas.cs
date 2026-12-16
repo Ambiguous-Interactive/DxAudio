@@ -31,6 +31,8 @@ namespace WallstopStudios.DxAudio.Editor
 
         internal Vector2 Pan => _pan;
         internal float ViewZoom => _zoom;
+        internal bool IsStale =>
+            _asset != null && (_assetDirtyCount != EditorUtility.GetDirtyCount(_asset) || _positions.Length != _asset.NodeCount || _wires.Length != _asset.EdgeCount);
 
         private readonly DspGraphAsset _asset;
         private readonly DspGraphEdits _edits;
@@ -67,6 +69,7 @@ namespace WallstopStudios.DxAudio.Editor
         private bool _externalMeters;
         private Vector2 _pan = new(38f, 48f);
         private float _zoom = 1f;
+        private int _assetDirtyCount = -1;
         private int _input = -1;
         private int _output = -1;
         private int _edge = -1;
@@ -559,6 +562,7 @@ namespace WallstopStudios.DxAudio.Editor
             _order = new int[_requested.Length];
             _dragPositions = new Vector2[_requested.Length];
             _positions = (Vector2[])_requested.Clone();
+            _assetDirtyCount = EditorUtility.GetDirtyCount(_asset);
             SpacePositions(_positions, _nodeHeights, _order);
             UpdateCards();
             if (focusedRow?.userData is string focusedName)
@@ -655,6 +659,7 @@ namespace WallstopStudios.DxAudio.Editor
                 return false;
             }
 
+            UnregisterCallback<GeometryChangedEvent>(FrameOnOpen);
             _pan = pan;
             _zoom = zoom;
             SaveView();

@@ -84,7 +84,15 @@ namespace WallstopStudios.DxAudio.Editor
                     return false;
                 }
 
-                names.Add(_asset.Nodes[row].Name);
+                DspGraphNode selectedNode = _asset.Nodes[row];
+                if (selectedNode.IsSource && !AssetDatabase.Contains(selectedNode.Source))
+                {
+                    error = "Save the graph before encapsulating an unsaved source node.";
+                    index = -1;
+                    return false;
+                }
+
+                names.Add(selectedNode.Name);
             }
 
             string moduleName = NextName(assetName);

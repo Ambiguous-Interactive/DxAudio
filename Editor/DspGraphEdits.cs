@@ -502,7 +502,7 @@ namespace WallstopStudios.DxAudio.Editor
             }
 
             DspGraphNode node = _asset.Nodes[index];
-            if (chain != null && (node.IsSource || node.Module != null))
+            if (node.IsSource || node.Module != null)
             {
                 error = "Choose a junction or chain node.";
                 return false;
