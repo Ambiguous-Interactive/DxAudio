@@ -9,6 +9,7 @@ namespace WallstopStudios.DxAudio
     internal sealed class DspGraphMeterTap
     {
         internal DspGraphSpectrumTap Spectrum { get; }
+        internal DspModuleFlattener.RootLayout Layout { get; set; }
 
         private readonly int[] _nodes = new int[DspGraph.MaximumNodes];
         private readonly int[] _edges = new int[DspGraph.MaximumEdges];
@@ -60,20 +61,26 @@ namespace WallstopStudios.DxAudio
             return (BitConverter.Int32BitsToSingle((int)(value >> 32)), BitConverter.Int32BitsToSingle(unchecked((int)value)));
         }
 
-        // Set the authored-to-prepared mapping before handing the tap to the audio thread.
-        internal void MapNode(int authored, int prepared)
+        // Solo filters the flattened graph before the audio thread receives it.
+        internal void MapNode(int flat, int prepared)
         {
-            _nodes[authored] = prepared;
+            _nodes[flat] = prepared;
         }
 
-        internal void MapEdge(int authored, int prepared)
+        internal void MapEdge(int flat, int prepared)
         {
-            _edges[authored] = prepared;
+            _edges[flat] = prepared;
+        }
+
+        internal (int Input, int Output) PreparedPorts(int authored)
+        {
+            (int input, int output) = Layout.FlatPorts(authored);
+            return (0 <= input && input < _nodes.Length ? _nodes[input] : -1, 0 <= output && output < _nodes.Length ? _nodes[output] : -1);
         }
 
         internal int PreparedNode(int authored)
         {
-            return _nodes[authored];
+            return PreparedPorts(authored).Output;
         }
 
         internal (bool Active, float Left, float Right, float HeldLeft, float HeldRight, bool Clipped) ReadNode(int authored)
@@ -84,7 +91,8 @@ namespace WallstopStudios.DxAudio
 
         internal (bool Active, float Left, float Right) ReadEdge(int authored)
         {
-            int edge = _edges[authored];
+            int flat = Layout.FlatEdge(authored);
+            int edge = 0 <= flat && flat < _edges.Length ? _edges[flat] : -1;
             if (edge < 0)
             {
                 return (false, 0f, 0f);

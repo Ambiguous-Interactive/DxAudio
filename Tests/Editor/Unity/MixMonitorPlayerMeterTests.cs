@@ -3,9 +3,65 @@ namespace WallstopStudios.DxAudio.Tests.Editor
     using System;
     using NUnit.Framework;
     using WallstopStudios.DxAudio.Editor;
+#if UNITY_5_3_OR_NEWER
+    using UnityEngine;
+#endif
 
     public sealed class MixMonitorPlayerMeterTests
     {
+#if UNITY_5_3_OR_NEWER
+        [TestCase(false, false)]
+        [TestCase(false, true)]
+        [TestCase(true, false)]
+        public void MusicWaitsForACompleteNewWindow(bool layoutOnly, bool deviceChanged)
+        {
+            using MadeObjects made = new();
+            AudioSource source = made.Track(new GameObject("Music window")).AddComponent<AudioSource>();
+            const int Frames = MixMonitorPlayerMeter.SampleCount;
+            MusicMeterTap tap = MusicMeterTap.Attach(source, Frames);
+            MusicMeterTap second = MusicMeterTap.Attach(source, Frames);
+            try
+            {
+                double now = AudioSettings.dspTime;
+                float[] left = new float[Frames];
+                float[] right = new float[Frames];
+                float[] old = new float[Frames];
+                Array.Fill(old, 0.75f);
+                tap.OnAudioFilterRead(old, 1);
+                Assert.That(second.TryRead(left, right, now), Is.True);
+                Assert.That(right[0], Is.EqualTo(0.75f));
+                if (!layoutOnly)
+                {
+                    tap.OnAudioConfigurationChanged(deviceChanged);
+                    Assert.That(second.TryRead(left, right, now), Is.False);
+                }
+
+                int channels = layoutOnly ? 2 : 1;
+                float[] fresh = new float[channels * (Frames / 4)];
+                for (int index = 0, count = fresh.Length; index < count; ++index)
+                {
+                    fresh[index] = (layoutOnly && index % 2 != 0) ? -0.25f : 0.25f;
+                }
+
+                for (int block = 0; block < 3; ++block)
+                {
+                    tap.OnAudioFilterRead(fresh, channels);
+                    Assert.That(tap.TryRead(left, right, now), Is.False);
+                }
+
+                tap.OnAudioFilterRead(fresh, channels);
+                Assert.That(second.TryRead(left, right, now), Is.True);
+                Assert.That(left, Is.All.EqualTo(0.25f));
+                Assert.That(right, Is.All.EqualTo(layoutOnly ? -0.25f : 0.25f));
+            }
+            finally
+            {
+                second.Detach();
+                tap.Detach();
+            }
+        }
+#endif
+
         [Test]
         public void StereoPeaksReadTheSumOfActiveVoices()
         {

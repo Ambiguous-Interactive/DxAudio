@@ -17,6 +17,8 @@ namespace WallstopStudios.DxAudio
         private int _written;
         private int _copySamples;
         private int _ready;
+        private int _stale;
+        private (int Input, int Output) _ports = (-1, -1);
 
         internal DspGraphSpectrumTap(int sampleRate, int frames)
         {
@@ -43,11 +45,23 @@ namespace WallstopStudios.DxAudio
                 return false;
             }
 
-            bool current = Interlocked.Read(ref _capturedSelection) == Interlocked.Read(ref _selection);
+            bool current = Volatile.Read(ref _stale) == 0 && Interlocked.Read(ref _capturedSelection) == Interlocked.Read(ref _selection);
             if (current)
             {
-                Array.Copy(_input, input, _input.Length);
+                if (_ports.Input < 0)
+                {
+                    // A generator has no external input. Clear the reader's window on the editor thread.
+                    Array.Clear(input, 0, _input.Length);
+                }
+                else
+                {
+                    Array.Copy(_input, input, _input.Length);
+                }
                 Array.Copy(_output, output, _output.Length);
+                if (Volatile.Read(ref _stale) != 0)
+                {
+                    current = false;
+                }
             }
 
             // Release after the copies. The audio thread never waits for the editor.
@@ -55,14 +69,22 @@ namespace WallstopStudios.DxAudio
             return current;
         }
 
-        internal int BeginBlock(DspGraphMeterTap meters, int frames)
+        internal (int Input, int Output) BeginBlock(DspGraphMeterTap meters, int frames)
         {
+            long selection = Interlocked.Read(ref _selection);
+            int authored = unchecked((int)selection);
+            (int Input, int Output) ports = 0 <= authored && authored < DspGraph.MaximumNodes ? meters.PreparedPorts(authored) : (-1, -1);
+
             if (Volatile.Read(ref _ready) != 0)
             {
-                return -1;
+                if (ports != _ports)
+                {
+                    Volatile.Write(ref _stale, 1);
+                }
+
+                return (-1, -1);
             }
 
-            long selection = Interlocked.Read(ref _selection);
             if (Interlocked.Read(ref _capturedSelection) != selection)
             {
                 // The _ready handshake serializes this field; Interlocked keeps the 64-bit compare whole.
@@ -70,14 +92,21 @@ namespace WallstopStudios.DxAudio
                 _written = 0;
             }
 
-            int authored = unchecked((int)selection);
-            if (authored < 0 || DspGraph.MaximumNodes <= authored)
+            if (ports != _ports)
             {
-                return -1;
+                _ports = ports;
+                _written = 0;
+            }
+
+            Volatile.Write(ref _stale, 0);
+
+            if (_ports.Output < 0)
+            {
+                return (-1, -1);
             }
 
             _copySamples = Math.Min(2 * frames, _input.Length - _written);
-            return meters.PreparedNode(authored);
+            return _ports;
         }
 
         internal void CaptureInput(float[] samples, int channels)

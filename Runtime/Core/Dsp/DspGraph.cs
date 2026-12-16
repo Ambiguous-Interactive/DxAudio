@@ -954,6 +954,13 @@ namespace WallstopStudios.DxAudio
         }
 
 #if UNITY_EDITOR || !UNITY_5_3_OR_NEWER
+        internal DspModuleFlattener.RootLayout Layout { get; set; }
+
+        internal bool TryGetAuthoredLatency(int index, out int samples)
+        {
+            return TryGetNodeLatency(Layout.FlatPorts(index).Output, out samples);
+        }
+
         internal void Process(float[] buffer, int offset, int count, int channels, DspGraphMeterTap meters)
         {
             if (IsBusy || !IsPrepared || buffer == null || channels != _channels || offset < 0 || count <= 0 || count % channels != 0 || buffer.Length - count < offset)
@@ -978,7 +985,7 @@ namespace WallstopStudios.DxAudio
                 }
 
                 DspGraphSpectrumTap spectrum = meters?.Spectrum;
-                int spectrumNode = spectrum?.BeginBlock(meters, count / channels) ?? -1;
+                (int spectrumInput, int spectrumOutput) = spectrum?.BeginBlock(meters, count / channels) ?? (-1, -1);
                 if (0 <= _input)
                 {
                     Array.Copy(buffer, offset, buffers[_input], 0, count);
@@ -989,15 +996,15 @@ namespace WallstopStudios.DxAudio
                 {
                     int node = _order[index];
                     float[] produced = buffers[node];
-                    if (node == spectrumNode)
+                    if (node == spectrumInput)
                     {
                         spectrum.CaptureInput(produced, channels);
-                        ProcessNodeWithModulation(node, produced, count, channels, blockStartPhase);
-                        spectrum.CaptureOutput(produced, channels);
                     }
-                    else
+
+                    ProcessNodeWithModulation(node, produced, count, channels, blockStartPhase);
+                    if (node == spectrumOutput)
                     {
-                        ProcessNodeWithModulation(node, produced, count, channels, blockStartPhase);
+                        spectrum.CaptureOutput(produced, channels);
                     }
 
                     for (int edge = 0; edge < EdgeCount; ++edge)

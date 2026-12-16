@@ -337,6 +337,13 @@ namespace WallstopStudios.DxAudio
                 resolvedOutput = bindings[localOutput].OutputNode;
             }
 
+#if UNITY_EDITOR || !UNITY_5_3_OR_NEWER
+            if (isRoot && nodes.Count < endNodeIndex)
+            {
+                // Nested edges are already present. On success each root edge follows in authored order.
+                context.Built.Layout = new RootLayout(bindings, context.Built.EdgeCount, edges.Count);
+            }
+#endif
             for (int edgeIndex = 0; edgeIndex < edges.Count; ++edgeIndex)
             {
                 int topEdge = isRoot ? edgeIndex : -1;
@@ -934,7 +941,44 @@ namespace WallstopStudios.DxAudio
             }
         }
 
-        private readonly struct LocalNodeBinding
+#if UNITY_EDITOR || !UNITY_5_3_OR_NEWER
+        /*
+            A module has separate input and output nodes. Keep the bindings we already built,
+            so the inspector and the meters agree regardless of declaration order.
+        */
+        internal readonly struct RootLayout
+        {
+            private readonly LocalNodeBinding[] _nodes;
+            private readonly int _firstEdge;
+            private readonly int _edgeCount;
+
+            internal RootLayout(LocalNodeBinding[] nodes, int firstEdge, int edgeCount)
+            {
+                _nodes = nodes;
+                _firstEdge = firstEdge;
+                _edgeCount = edgeCount;
+            }
+
+            internal (int Input, int Output) FlatPorts(int node)
+            {
+                if (_nodes == null)
+                {
+                    return (node, node);
+                }
+
+                return 0 <= node && node < _nodes.Length ? (_nodes[node].InputNode, _nodes[node].OutputNode) : (-1, -1);
+            }
+
+            internal int FlatEdge(int index)
+            {
+                return _nodes == null ? index
+                    : 0 <= index && index < _edgeCount ? _firstEdge + index
+                    : -1;
+            }
+        }
+#endif
+
+        internal readonly struct LocalNodeBinding
         {
             public readonly int InputNode;
             public readonly int OutputNode;

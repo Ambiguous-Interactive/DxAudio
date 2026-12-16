@@ -431,6 +431,92 @@ namespace WallstopStudios.DxAudio.Tests.Editor
         }
 
         [Test]
+        public void ChainMeterReadsBothPassesAndKeepsEmptySlots()
+        {
+            using MadeObjects made = new();
+            SfxVariant variant = new(Clip(made, 2f));
+            SfxCue cue = made.Track(SfxCue.Create(new[] { variant }));
+            AudioSource source = SfxAudition.Play(cue, variant);
+            try
+            {
+                Assert.That(source != null, Is.True);
+                source.Stop();
+                AudioFilterHost host = source.gameObject.AddComponent<AudioFilterHost>();
+                MeterStage first = made.Track(ScriptableObject.CreateInstance<MeterStage>());
+                MeterStage last = made.Track(ScriptableObject.CreateInstance<MeterStage>());
+                DspChainAsset chain = made.Track(DspChainAsset.Create(new DspEffectAsset[] { first, null, last }));
+
+                // Use fixed readings so a real audio callback cannot change them between assertions.
+                first.reading = -2f;
+                last.reading = -9f;
+                host.Chain = chain;
+                first.reading = -7f;
+                last.reading = -3f;
+                host.BusChain = chain;
+
+                AudioFilterHost[] hosts = { null, host };
+                float[] readings = { 1f, 1f, 1f, 1f };
+                source.Play();
+                Assert.That(source.isPlaying, Is.True);
+                Assert.That(DspChainMeter.TryRead(chain, hosts, null, new float[2]), Is.False);
+                Assert.That(DspChainMeter.TryRead(chain, hosts, null, readings), Is.True);
+                Assert.That(readings[0], Is.EqualTo(-7f));
+                Assert.That(readings[1], Is.Zero);
+                Assert.That(readings[2], Is.EqualTo(-9f));
+                Assert.That(readings[3], Is.EqualTo(1f));
+                source.Stop();
+                Assert.That(DspChainMeter.TryRead(chain, hosts, null, readings), Is.False);
+            }
+            finally
+            {
+                SfxAudition.DestroyPreview();
+            }
+        }
+
+        [Test]
+        public void ChainMeterSkipsReorderedStagesUntilTheyMatchAgain()
+        {
+            using MadeObjects made = new();
+            DspNoiseGateAsset gate = made.Track(DspNoiseGateAsset.Create(-6f, 0f, 0f));
+            DspLimiterAsset limiter = made.Track(DspLimiterAsset.Create(ceilingDecibels: -18f, lookaheadSeconds: 0f));
+            DspChainAsset chain = made.Track(DspChainAsset.Create(new DspEffectAsset[] { gate, limiter }));
+            AudioMixBus bus = made.Track(new GameObject("Meter bus")).AddComponent<AudioMixBus>();
+            bus.Chain = chain;
+            AudioMixBus[] buses = { bus };
+            float[] readings = new float[2];
+            const int Frames = 128;
+            float[] block = new float[Frames];
+            for (int frame = 0; frame < Frames; ++frame)
+            {
+                block[frame] = 1f;
+            }
+
+            bus.ProcessBuffer(block, 1);
+            Assert.That(DspChainMeter.TryRead(chain, null, buses, readings), Is.True);
+            Assert.That(readings[0], Is.Zero);
+            Assert.That(readings[1], Is.LessThan(-17f));
+
+            SerializedObject serialized = new(chain);
+            SerializedProperty effects = serialized.FindProperty("_effects");
+            _ = effects.MoveArrayElement(0, 1);
+            _ = serialized.ApplyModifiedPropertiesWithoutUndo();
+            Assert.That(DspChainMeter.TryRead(chain, null, buses, readings), Is.False);
+
+            _ = effects.MoveArrayElement(1, 0);
+            _ = serialized.ApplyModifiedPropertiesWithoutUndo();
+            Assert.That(DspChainMeter.TryRead(chain, null, buses, readings), Is.True);
+            Assert.That(readings[1], Is.LessThan(-17f));
+            DspChain live = bus.LiveChain;
+            Assert.That(live.Remove(live[0]), Is.True);
+            live.Add(gate.CreateEffect());
+            Assert.That(DspChainMeter.TryRead(chain, null, buses, readings), Is.False);
+            bus.OnAudioConfigurationChanged(deviceChanged: true);
+            Assert.That(DspChainMeter.TryRead(chain, null, buses, readings), Is.True);
+            bus.enabled = false;
+            Assert.That(DspChainMeter.TryRead(chain, null, buses, readings), Is.False);
+        }
+
+        [Test]
         public void TheMixBusInspectorWarnsWhenASourceTakesTheListenerCallback()
         {
             using MadeObjects made = new();
@@ -828,6 +914,37 @@ namespace WallstopStudios.DxAudio.Tests.Editor
                     Object.DestroyImmediate(editor);
                 }
             }
+        }
+
+        private sealed class MeterStage : DspEffectAsset
+        {
+            internal float reading;
+
+            public override string Describe()
+            {
+                return "Meter test";
+            }
+
+            public override DspEffect CreateEffect()
+            {
+                return new FixedMeter(reading);
+            }
+        }
+
+        private sealed class FixedMeter : DspEffect
+        {
+            public override string DisplayName => "Meter";
+
+            public override float GainReductionDecibels { get; }
+
+            public FixedMeter(float reading)
+            {
+                GainReductionDecibels = reading;
+            }
+
+            public override void Process(float[] buffer, int offset, int count, int channels) { }
+
+            protected override void PrepareCore(int sampleRate, int maxBlockSize, int channels) { }
         }
     }
 }

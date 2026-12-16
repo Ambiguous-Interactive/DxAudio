@@ -435,6 +435,64 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             Assert.That(MusicTrack.SameMusic(firstChained, secondChained), Is.False, "a different chain is heard differently");
         }
 
+        [TestCase(false)]
+        [TestCase(true)]
+        public void AnAuditionShowsTheModuleReturnAndItsOwnWires(bool solo)
+        {
+            using MadeObjects made = new();
+            DspChainAsset chain = made.Track(DspChainAsset.Create(new[] { made.Track(DspBitCrusherAsset.Create(bits: 1)) }));
+            DspGraphAsset module = made.Track(
+                DspGraphAsset.Create(new[] { new DspGraphNode("send", null), new DspGraphNode("crush", chain) }, new[] { new DspGraphEdge("send", "crush") }, "send", "crush")
+            );
+            DspGraphAsset asset = made.Track(
+                DspGraphAsset.Create(
+                    new[] { new DspGraphNode("in", null), DspGraphNode.ForModule("rack", module), new DspGraphNode("dry", null), new DspGraphNode("out", null) },
+                    new[] { new DspGraphEdge("rack", "out"), new DspGraphEdge("in", "rack"), new DspGraphEdge("dry", "out"), new DspGraphEdge("in", "dry") },
+                    "in",
+                    "out"
+                )
+            );
+            string saved = EditorJsonUtility.ToJson(asset);
+            int dirty = EditorUtility.GetDirtyCount(asset);
+            DspAuditionPanel panel = new(null, null);
+            panel.SetTarget(asset);
+            if (solo)
+            {
+                panel.SetGraphNodeSolo("dry", true);
+            }
+
+            DspGraphSpectrumTap spectrum = new(48_000, 8);
+            DspGraphMeterTap meters = new(48_000, spectrum);
+            Assert.That(panel.TryCreateAuditionGraph(asset, out DspGraph graph, out int input, out int output, meters), Is.True);
+            Assert.That(graph.TryPrepare(48_000, 8, 2, input, output), Is.True);
+            float[] block = new float[16];
+            float[] before = new float[16];
+            float[] after = new float[16];
+            spectrum.Select(1);
+            void Render()
+            {
+                Array.Fill(block, 0.25f);
+                graph.Process(block, 0, block.Length, 2, meters);
+                _ = spectrum.TryRead(before, after);
+            }
+            for (int pass = 0; pass < 16; ++pass)
+            {
+                Render();
+            }
+            AllocationCounter.AssertNoAllocations(Render, 128, "Audition a module with live meters");
+            Assert.That(block, Is.All.EqualTo(solo ? 0.25f : 1.25f));
+            Assert.That(meters.ReadNode(1).Active, Is.EqualTo(!solo));
+            Assert.That(meters.ReadNode(1).Left, Is.EqualTo(solo ? 0f : 1f));
+            Assert.That(meters.ReadNode(2).Right, Is.EqualTo(0.25f));
+            Assert.That(meters.ReadNode(3).Left, Is.EqualTo(block[0]));
+            Assert.That(meters.ReadEdge(0).Left, Is.EqualTo(solo ? 0f : 1f));
+            Assert.That(meters.ReadEdge(2).Left, Is.EqualTo(0.25f));
+            Assert.That(before, Is.All.EqualTo(solo ? 0f : 0.25f));
+            Assert.That(after, Is.All.EqualTo(solo ? 0f : 1f));
+            Assert.That(EditorJsonUtility.ToJson(asset), Is.EqualTo(saved));
+            Assert.That(EditorUtility.GetDirtyCount(asset), Is.EqualTo(dirty));
+        }
+
         [Test]
         public void ModuleAssetRendersBitIdenticallyToPastedAssetThroughClipSink()
         {

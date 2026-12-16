@@ -735,7 +735,7 @@ namespace WallstopStudios.DxAudio.Editor
                 Label reference = new($"Reference layout · {DspGraphAsset.ReferenceSampleRate / 1000} kHz · stereo · {DspGraphAsset.ReferenceBlockFrames:N0} frames");
                 reference.style.whiteSpace = WhiteSpace.Normal;
                 _details.Add(reference);
-                if (_prepared.TryGetNodeLatency(_selectedNode, out int nodeLatency))
+                if (_prepared.TryGetAuthoredLatency(_selectedNode, out int nodeLatency))
                 {
                     _details.Add(new Label($"Selected branch · {nodeLatency} samples"));
                 }
