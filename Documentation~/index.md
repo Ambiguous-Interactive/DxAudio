@@ -38,6 +38,7 @@ DxAudio plays sound effects and music in Unity 2021.3 and newer. Designers tune 
 ## Editor Tools
 
 - [Authoring and Play Mode diagnostics](editor-tools.md)
+- [Script the editor](editor-api.md)
 - [Build a DSP chain or graph](editor-tools.md#author-a-chain)
 
 ## Reference
