@@ -48,7 +48,7 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             float[] target = new float[DspEqCurveFit.SampleCount];
             for (int index = 0, targetLength = target.Length; index < targetLength; ++index)
             {
-                float frequency = DspEqCurveFit.FrequencyAt(index, sampleRate);
+                float frequency = DspEqCurveFit.GetTargetFrequencyHz(index);
                 foreach (DspEqCurveFit.Band band in bands)
                 {
                     target[index] += band.GetResponseDecibels(frequency, sampleRate);
@@ -169,7 +169,7 @@ namespace WallstopStudios.DxAudio.Tests.Editor
 
             Assert.That(lowerRate.Bands, Is.Empty);
             Assert.That(lowerRate.MaximumErrorDecibels, Is.EqualTo(0f));
-            Assert.That(fullRange.Bands, Has.Length.EqualTo(1));
+            Assert.That(fullRange.Bands, Has.Count.EqualTo(1));
         }
 
         [Test]
@@ -183,7 +183,7 @@ namespace WallstopStudios.DxAudio.Tests.Editor
 
             DspEqCurveFit.Result fit = DspEqCurveFit.FitDrawing(drawing, 32_000, 3);
             double visibleFraction = Math.Log(15_680d / 20d, 20_000d / 20d);
-            (float maximum, float rms, _) = MeasureCurveError(drawing, fit.PreviewDecibels, visibleFraction);
+            (float maximum, float rms, _) = MeasureCurveError(drawing, fit.Preview, visibleFraction);
 
             Assert.That(fit.Bands, Is.Not.Empty);
             Assert.That(fit.RmsErrorDecibels, Is.EqualTo(rms).Within(0.0001f));
@@ -198,7 +198,7 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             float[] target = new float[DspEqCurveFit.SampleCount];
             target[SpikeIndex] = 24f;
             DspEqCurveFit.Result fit = DspEqCurveFit.FitDrawing(target, SampleRate, DspEqCurveFit.MaximumBandCount);
-            float frequency = DspEqCurveFit.FrequencyAt(SpikeIndex, 48_000);
+            float frequency = DspEqCurveFit.GetTargetFrequencyHz(SpikeIndex);
             float response = 0f;
             foreach (DspEqCurveFit.Band band in fit.Bands)
             {
@@ -216,7 +216,7 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             DspEqCurveFit.Result fit = DspEqCurveFit.FitDrawing(target, sampleRate, 1);
             DspEqCurveFit.Result repeated = DspEqCurveFit.FitDrawing(target, sampleRate, 1);
 
-            Assert.That(fit.Bands, Has.Length.EqualTo(1));
+            Assert.That(fit.Bands, Has.Count.EqualTo(1));
             Assert.That(fit.ResponseDecibels, Is.EqualTo(repeated.ResponseDecibels));
             (float maximum, _, _) = MeasureCurveError(target, fit.ResponseDecibels);
             // Straight segments cut across the narrow Bell between samples. Fitting those segments shifts its gain.
@@ -234,7 +234,7 @@ namespace WallstopStudios.DxAudio.Tests.Editor
                 : SampleTarget(sampleRate, new DspEqCurveFit.Band(400f, 0.6f, 8f), new DspEqCurveFit.Band(1_350f, 1.2f, -12f));
             int bandLimit = endpointSpike ? DspEqCurveFit.MaximumBandCount : 3;
             DspEqCurveFit.Result fit = DspEqCurveFit.FitDrawing(target, sampleRate, bandLimit);
-            Assert.That(fit.Bands.Length, Is.GreaterThan(1));
+            Assert.That(fit.Bands.Count, Is.GreaterThan(1));
 
             string path = AssetDatabase.GenerateUniqueAssetPath("Assets/DxAudioEqReloadTest.asset");
             try
@@ -250,7 +250,7 @@ namespace WallstopStudios.DxAudio.Tests.Editor
                 DspChainAsset loaded = AssetDatabase.LoadAssetAtPath<DspChainAsset>(path);
                 Assert.That(loaded != null, Is.True);
                 Assert.That(loaded, Is.Not.SameAs(authored));
-                Assert.That(loaded.Count, Is.EqualTo(fit.Bands.Length));
+                Assert.That(loaded.Count, Is.EqualTo(fit.Bands.Count));
                 DspChainAsset.DrawnEqSettings settings = DspEqCurveAsset.ReadSettings(loaded);
                 Assert.That(settings.Target, Is.EqualTo(target));
                 Assert.That(settings.SampleRate, Is.EqualTo(sampleRate));
@@ -268,7 +268,7 @@ namespace WallstopStudios.DxAudio.Tests.Editor
 
                 DspChain chain = loaded.CreateChain();
                 Assert.That(chain.TryPrepare(sampleRate, BlockFrames, 1), Is.True);
-                int last = fit.PreviewDecibels.Length - 1;
+                int last = fit.Preview.Length - 1;
                 int interval = last / (DspEqCurveFit.SampleCount - 1);
                 int[] positions = endpointSpike
                     ? new[] { last - interval, last - (interval / 2), last - (interval / 4), last }
@@ -280,7 +280,7 @@ namespace WallstopStudios.DxAudio.Tests.Editor
                     float frequency = (float)(DspEqCurveFit.MinimumFrequencyHz * Math.Pow(span, position / (double)last));
                     float measured = MeasureToneDecibels(chain, frequency, sampleRate);
                     maximumMeasuredChange = Math.Max(maximumMeasuredChange, Math.Abs(measured));
-                    Assert.That(measured, Is.EqualTo(fit.PreviewDecibels[position]).Within(0.015f), $"{frequency:0.##} Hz at {sampleRate} Hz");
+                    Assert.That(measured, Is.EqualTo(fit.Preview[position]).Within(0.015f), $"{frequency:0.##} Hz at {sampleRate} Hz");
                 }
 
                 Assert.That(maximumMeasuredChange, Is.GreaterThan(3f), "the exported chain shapes a tone away from unity");
@@ -313,17 +313,17 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             float[] target = new float[DspEqCurveFit.SampleCount];
             target[target.Length - 4] = -18f;
             DspEqCurveFit.Result fit = DspEqCurveFit.FitDrawing(target, SampleRate, 1);
-            Assert.That(fit.Bands, Has.Length.EqualTo(1));
-            Assert.That(fit.PreviewDecibels.Length, Is.GreaterThan(target.Length));
+            Assert.That(fit.Bands, Has.Count.EqualTo(1));
+            Assert.That(fit.Preview.Length, Is.GreaterThan(target.Length));
 
-            (float difference, _, int sample) = MeasureCurveError(fit.ResponseDecibels, fit.PreviewDecibels);
+            (float difference, _, int sample) = MeasureCurveError(fit.ResponseDecibels, fit.Preview);
             Assert.That(difference, Is.GreaterThan(1f), "the dense preview exposes detail between target points");
             double span = DspEqCurveFit.GetMaximumFrequencyHz(SampleRate) / (double)DspEqCurveFit.MinimumFrequencyHz;
-            float frequency = (float)(DspEqCurveFit.MinimumFrequencyHz * Math.Pow(span, sample / (fit.PreviewDecibels.Length - 1d)));
+            float frequency = (float)(DspEqCurveFit.MinimumFrequencyHz * Math.Pow(span, sample / (fit.Preview.Length - 1d)));
             float measured = MeasureToneDecibels(PrepareBell(fit.Bands[0], SampleRate), frequency, SampleRate);
 
-            Assert.That(measured, Is.EqualTo(fit.PreviewDecibels[sample]).Within(0.015f), $"{frequency:0.##} Hz");
-            (float maximum, float rms, _) = MeasureCurveError(target, fit.PreviewDecibels);
+            Assert.That(measured, Is.EqualTo(fit.Preview[sample]).Within(0.015f), $"{frequency:0.##} Hz");
+            (float maximum, float rms, _) = MeasureCurveError(target, fit.Preview);
             Assert.That(fit.MaximumErrorDecibels, Is.GreaterThanOrEqualTo(maximum - 0.0001f));
             Assert.That(fit.RmsErrorDecibels, Is.EqualTo(rms).Within(0.0001f));
         }
@@ -368,7 +368,7 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             double endHz = DspEqCurveFit.GetMaximumFrequencyHz(SampleRate);
             double endPosition = (target.Length - 1) * Math.Log(endHz / 20d, 1_000d);
             double expectedEndpoint = gain * (1d - Math.Abs(SpikeIndex - endPosition));
-            double endpointError = Math.Abs(expectedEndpoint - fit.PreviewDecibels[fit.PreviewDecibels.Length - 1]);
+            double endpointError = Math.Abs(expectedEndpoint - fit.Preview[fit.Preview.Length - 1]);
 
             Assert.That(endpointError, Is.LessThan(11f), "interpolated target at the cropped boundary");
             Assert.That(fit.MaximumErrorDecibels, Is.LessThan(11f));
@@ -407,8 +407,8 @@ namespace WallstopStudios.DxAudio.Tests.Editor
 
             DspEqCurveFit.Result fit = DspEqCurveFit.FitDrawing(target, sampleRate, bandLimit);
             float endpoint = gain * DspEqCurveFit.GetFitWidth(sampleRate);
-            float endpointError = Math.Abs(endpoint - fit.PreviewDecibels[fit.PreviewDecibels.Length - 1]);
-            Assert.That(fit.Bands, Has.Length.EqualTo(bandLimit));
+            float endpointError = Math.Abs(endpoint - fit.Preview[fit.Preview.Length - 1]);
+            Assert.That(fit.Bands, Has.Count.EqualTo(bandLimit));
             Assert.That(endpointError, Is.LessThan(errorLimit), "error at the interpolated preview edge");
             Assert.That(fit.MaximumErrorDecibels, Is.LessThan(errorLimit));
             Assert.That(fit.RmsErrorDecibels, Is.LessThan(rmsLimit));
@@ -462,7 +462,7 @@ namespace WallstopStudios.DxAudio.Tests.Editor
         public void AReopenedInspectorUsesTheSavedRateAndBandLimit()
         {
             const int CustomRate = 72_000;
-            float[] target = DspEqCurveAuthoring.CreateTarget(1, 48_000);
+            float[] target = DspEqCurveFit.CreateTarget(DspEqCurveFit.Preset.BroadLowShelf);
             string path = AssetDatabase.GenerateUniqueAssetPath("Assets/DxAudioEqInspectorTest.asset");
             try
             {
@@ -488,10 +488,10 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             string chainPath = AssetDatabase.GenerateUniqueAssetPath("Assets/DxAudioEqRefitTest.asset");
             string otherPath = AssetDatabase.GenerateUniqueAssetPath("Assets/DxAudioEqReferenceTest.asset");
             float[] original = SampleTarget(InitialRate, new DspEqCurveFit.Band(1_000f, 0.8f, 9f));
-            float[] updated = DspEqCurveAuthoring.CreateTarget(3, 48_000);
+            float[] updated = DspEqCurveFit.CreateTarget(DspEqCurveFit.Preset.OverlappingBoosts);
             DspEqCurveFit.Result originalFit = DspEqCurveFit.FitDrawing(original, InitialRate, 1);
             DspEqCurveFit.Result updatedFit = DspEqCurveFit.FitDrawing(updated, UpdatedRate, 3);
-            Assert.That(updatedFit.Bands.Length, Is.GreaterThan(1));
+            Assert.That(updatedFit.Bands.Count, Is.GreaterThan(1));
 
             DspFilterAsset manual = DspFilterAsset.Create();
             try
@@ -511,7 +511,7 @@ namespace WallstopStudios.DxAudio.Tests.Editor
                 }
 
                 DspEqCurveAsset.ApplyFit(chain, updated, UpdatedRate, 3, updatedFit);
-                int grownEffectCount = updatedFit.Bands.Length + 1;
+                int grownEffectCount = updatedFit.Bands.Count + 1;
                 Assert.That(chain.Count, Is.EqualTo(grownEffectCount));
                 Assert.That(GetFileId(chain.Effects[0]), Is.EqualTo(firstId));
                 Assert.That(chain.Effects[grownEffectCount - 1] == manual, Is.True);
@@ -599,9 +599,9 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             const int Rate = 48_000;
             const int BandLimit = 3;
             string path = AssetDatabase.GenerateUniqueAssetPath("Assets/DxAudioEqOrderTest.asset");
-            float[] target = DspEqCurveAuthoring.CreateTarget(3, Rate);
+            float[] target = DspEqCurveFit.CreateTarget(DspEqCurveFit.Preset.OverlappingBoosts);
             DspEqCurveFit.Result fit = DspEqCurveFit.FitDrawing(target, Rate, BandLimit);
-            Assert.That(fit.Bands.Length, Is.EqualTo(BandLimit));
+            Assert.That(fit.Bands.Count, Is.EqualTo(BandLimit));
             DspDistortionAsset manual = DspDistortionAsset.Create(4f);
             try
             {
@@ -674,7 +674,7 @@ namespace WallstopStudios.DxAudio.Tests.Editor
         {
             const int Rate = 48_000;
             string path = AssetDatabase.GenerateUniqueAssetPath("Assets/DxAudioEqMalformedTest.asset");
-            float[] target = DspEqCurveAuthoring.CreateTarget(1, Rate);
+            float[] target = DspEqCurveFit.CreateTarget(DspEqCurveFit.Preset.BroadLowShelf);
             DspEqCurveFit.Result fit = DspEqCurveFit.FitDrawing(target, Rate, 1);
             try
             {

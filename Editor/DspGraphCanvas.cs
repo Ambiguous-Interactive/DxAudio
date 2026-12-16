@@ -29,6 +29,9 @@ namespace WallstopStudios.DxAudio.Editor
         private static readonly CustomStyleProperty<float> MarqueeOpacity = new("--dxa-marquee-opacity");
         internal Action ChainChanged { get; set; }
 
+        internal Vector2 Pan => _pan;
+        internal float ViewZoom => _zoom;
+
         private readonly DspGraphAsset _asset;
         private readonly DspGraphEdits _edits;
         private readonly DspAuditionPanel _audition;
@@ -640,9 +643,36 @@ namespace WallstopStudios.DxAudio.Editor
             card.userData = severity;
         }
 
+        internal bool IsNodeSelected(int index)
+        {
+            return _selection.Contains(index);
+        }
+
+        internal bool TrySetView(Vector2 pan, float zoom)
+        {
+            if (!AudioMath.IsFinite(pan.x) || !AudioMath.IsFinite(pan.y) || !AudioMath.IsFinite(zoom) || zoom < MinimumZoom || MaximumZoom < zoom)
+            {
+                return false;
+            }
+
+            _pan = pan;
+            _zoom = zoom;
+            SaveView();
+            UpdateCards();
+            return true;
+        }
+
         internal void SelectNode(int index)
         {
-            _selection.Clear();
+            SelectNode(index, add: false);
+        }
+
+        internal void SelectNode(int index, bool add)
+        {
+            if (!add)
+            {
+                _selection.Clear();
+            }
             _edge = -1;
             if (0 <= index && index < _positions.Length)
             {

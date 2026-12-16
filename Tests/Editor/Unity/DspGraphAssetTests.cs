@@ -104,7 +104,7 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             CheckOutput(2f, 1);
             AssertRenderDoesNotAllocate(Render);
 
-            panel.SetGraphNodeBypassed(left.Name, true);
+            _ = panel.TrySetGraphNodeBypassed(left.Name, true);
             Assert.That(panel.CreateGraphNodeBypassToggle(left).value, Is.True);
             Assert.That(panel.TryCreateAuditionGraph(asset, out DspGraph bypassed, out _, out _), Is.True);
             Publish(bypassed, 2);
@@ -115,12 +115,12 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             Publish(authored, 3);
             CheckOutput(2f, 3);
 
-            panel.SetGraphNodeBypassed(left.Name, false);
+            _ = panel.TrySetGraphNodeBypassed(left.Name, false);
             Assert.That(panel.TryCreateAuditionGraph(asset, out DspGraph restored, out _, out _), Is.True);
             Publish(restored, 4);
             CheckOutput(2f, 4);
 
-            panel.SetGraphNodeBypassed(left.Name, true);
+            _ = panel.TrySetGraphNodeBypassed(left.Name, true);
             panel.SetTarget(null);
             panel.SetTarget(asset);
             Assert.That(panel.CreateGraphNodeBypassToggle(left).value, Is.False);
@@ -138,7 +138,7 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             panel.SetTarget(asset);
             DspGraphEdits edits = new(asset);
             edits.Changed += panel.RefreshGraphAudition;
-            panel.SetGraphNodeBypassed("branch", true);
+            _ = panel.TrySetGraphNodeBypassed("branch", true);
 
             Assert.That(edits.TryDelete(new[] { 0 }, Array.Empty<int>(), out string firstError), Is.True, firstError);
             Assert.That(panel.CreateGraphNodeBypassToggle(asset.Nodes[0]).value, Is.True);
@@ -207,7 +207,7 @@ namespace WallstopStudios.DxAudio.Tests.Editor
 
             Assert.That(soloStatus.style.display.value, Is.EqualTo(DisplayStyle.None));
             CheckAudition(1.25f, 1);
-            panel.SetGraphNodeSolo(left.Name, true);
+            _ = panel.TrySetGraphNodeSolo(left.Name, true);
             Assert.That(panel.CreateGraphNodeSoloToggle(left).value, Is.True);
             Assert.That(soloStatus.style.display.value, Is.EqualTo(DisplayStyle.Flex));
             Assert.That(soloStatus.text, Is.EqualTo("Solo: left"));
@@ -222,11 +222,11 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             }
             AllocationCounter.AssertNoAllocations(Render, 128, "A graph canvas render");
 
-            panel.SetGraphNodeBypassed(left.Name, true);
+            _ = panel.TrySetGraphNodeBypassed(left.Name, true);
             CheckAudition(0.25f, 3);
             Assert.That(edges[2].text, Is.EqualTo("Bypassed"));
-            panel.SetGraphNodeBypassed(left.Name, false);
-            panel.SetGraphNodeSolo(right.Name, true);
+            _ = panel.TrySetGraphNodeBypassed(left.Name, false);
+            _ = panel.TrySetGraphNodeSolo(right.Name, true);
             Assert.That(panel.CreateGraphNodeSoloToggle(left).value, Is.False);
             Assert.That(soloStatus.text, Is.EqualTo("Solo: right"));
             CheckAudition(0.25f, 4);
@@ -245,7 +245,7 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             canvas.DisplayMeters(null);
             Assert.That(canvas.Q<DspGraphNodeMeter>().style.display.value, Is.EqualTo(DisplayStyle.None));
             edits.Changed += panel.RefreshGraphAudition;
-            panel.SetGraphNodeSolo(right.Name, true);
+            _ = panel.TrySetGraphNodeSolo(right.Name, true);
             Assert.That(edits.TryDelete(new[] { 2 }, Array.Empty<int>(), out string deleteError), Is.True, deleteError);
             Assert.That(edits.TryAdd("right", null, Vector2.zero, out string addError), Is.True, addError);
             Assert.That(panel.CreateGraphNodeSoloToggle(asset.Nodes[3]).value, Is.False);
@@ -458,7 +458,7 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             panel.SetTarget(asset);
             if (solo)
             {
-                panel.SetGraphNodeSolo("dry", true);
+                Assert.That(panel.TrySetGraphNodeSolo("dry", true), Is.True);
             }
 
             DspGraphSpectrumTap spectrum = new(48_000, 8);

@@ -2,7 +2,6 @@ namespace WallstopStudios.DxAudio.Editor
 {
     using System;
     using System.Collections.Generic;
-    using System.IO;
     using UnityEditor;
     using UnityEngine;
 
@@ -113,7 +112,7 @@ namespace WallstopStudios.DxAudio.Editor
             Undo.SetCurrentGroupName(UndoLabel);
             try
             {
-                while (selected.Count < fit.Bands.Length)
+                while (selected.Count < fit.Bands.Count)
                 {
                     DspFilterAsset stage = CreateBand(fit.Bands[selected.Count], generated.Count);
                     try
@@ -138,10 +137,10 @@ namespace WallstopStudios.DxAudio.Editor
                 }
 
                 Undo.RegisterCompleteObjectUndo(chain, UndoLabel);
-                List<DspEffectAsset> effects = new(manual.Count + fit.Bands.Length);
+                List<DspEffectAsset> effects = new(manual.Count + fit.Bands.Count);
                 for (int position = 0; position <= manual.Count; ++position)
                 {
-                    for (int index = 0; index < fit.Bands.Length; ++index)
+                    for (int index = 0; index < fit.Bands.Count; ++index)
                     {
                         DspChainAsset.DrawnEqStage entry = generated[selected[index]];
                         if (Mathf.Clamp(entry.PrecedingManualStages, 0, manual.Count) == position)
@@ -180,20 +179,13 @@ namespace WallstopStudios.DxAudio.Editor
 
         internal static DspChainAsset SaveChain(string path, float[] target, int sampleRate, int bandLimit, DspEqCurveFit.Result result)
         {
-            if (
-                string.IsNullOrEmpty(path)
-                || !path.StartsWith("Assets/", StringComparison.Ordinal)
-                || !path.EndsWith(".asset", StringComparison.OrdinalIgnoreCase)
-                || !AssetDatabase.IsValidFolder(path.Substring(0, path.LastIndexOf('/')))
-                || File.Exists(path)
-                || AssetDatabase.LoadMainAssetAtPath(path) != null
-            )
+            if (!DspAuthoringPath.TryGetNewAssetName(path, out _, out string error))
             {
-                throw new ArgumentException("Choose a new .asset file under Assets.", nameof(path));
+                throw new ArgumentException(error, nameof(path));
             }
 
-            List<DspEffectAsset> effects = new(result.Bands.Length);
-            DspChainAsset.DrawnEqStage[] generated = new DspChainAsset.DrawnEqStage[result.Bands.Length];
+            List<DspEffectAsset> effects = new(result.Bands.Count);
+            DspChainAsset.DrawnEqStage[] generated = new DspChainAsset.DrawnEqStage[result.Bands.Count];
             DspChainAsset chain = null;
             string createdGuid = null;
             try

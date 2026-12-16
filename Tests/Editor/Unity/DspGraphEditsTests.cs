@@ -341,6 +341,36 @@ namespace WallstopStudios.DxAudio.Tests.Editor
         }
 
         [Test]
+        public void WirePreviewChecksTheSelectedPortWithoutCommitting()
+        {
+            using MadeObjects made = new();
+            DspClockAsset clock = made.Track(DspClockAsset.Create());
+            DspKickDrumAsset kick = made.Track(DspKickDrumAsset.Create());
+            DspGraphAsset graph = made.Track(
+                DspGraphAsset.CreateSourceGraph(new[] { DspGraphNode.ForSource("clock", clock), DspGraphNode.ForSource("kick", kick), new DspGraphNode("out", null) }, null, "out")
+            );
+            DspGraphEdits edits = new(graph);
+            int changes = 0;
+            edits.Changed += () => ++changes;
+
+            Assert.That(edits.CanConnect(0, 2, out string reason), Is.False);
+            Assert.That(edits.TryConnect(0, 2, out string error), Is.False);
+            Assert.That(reason, Is.Not.Empty.And.EqualTo(error));
+            Assert.That(edits.CanConnect(1, 2, out reason), Is.True, reason);
+            DspGraphEdge wire = DspGraphEdge.ForModulation("clock", "kick", "trigger");
+            Assert.That(edits.CanConnect(wire, out reason), Is.True, reason);
+            Assert.That(graph.EdgeCount, Is.Zero);
+            Assert.That(changes, Is.Zero);
+
+            Assert.That(edits.TryConnect(wire, out error), Is.True, error);
+            Assert.That(edits.CanConnect(wire, out reason), Is.False);
+            Assert.That(edits.TryConnect(wire, out error), Is.False);
+            Assert.That(reason, Is.Not.Empty.And.EqualTo(error));
+            Assert.That(changes, Is.EqualTo(1));
+            Assert.That(graph.EdgeCount, Is.EqualTo(1));
+        }
+
+        [Test]
         public void ARejectedCycleLeavesTheOriginalEdgeIntact()
         {
             using MadeObjects made = new();

@@ -2,13 +2,15 @@ namespace WallstopStudios.DxAudio.Editor
 {
     using System;
     using System.Collections.Generic;
+    using UnityEngine;
 
-    internal static class DspEqCurveFit
+    /// <summary>Fit the Inspector drawing or measure the generated Bell filters of a saved chain.</summary>
+    public static class DspEqCurveFit
     {
-        internal const int SampleCount = 257;
-        internal const int PreviewSampleCount = ((SampleCount - 1) * PreviewSubdivisions) + 1;
-        internal const int MaximumBandCount = 11;
-        internal const float MinimumFrequencyHz = 20f;
+        public const int SampleCount = 257;
+        public const int PreviewSampleCount = ((SampleCount - 1) * PreviewSubdivisions) + 1;
+        public const int MaximumBandCount = 11;
+        public const float MinimumFrequencyHz = 20f;
 
         private const int CenterStride = 4;
         private const int FitSubdivisions = 2;
@@ -22,6 +24,77 @@ namespace WallstopStudios.DxAudio.Editor
         private const double MaximumEdgeWeight = 8d;
         private static readonly float[] Qualities = { 0.1f, 0.2f, 0.4f, 0.8f, 1.6f, 3.2f, 6.4f, 12.8f, DspFilter.MaximumQuality };
 
+        /// <summary>Get the frequency of a target point. The drawing covers 20 Hz through 20 kHz at every rate.</summary>
+        public static float GetTargetFrequencyHz(int index)
+        {
+            return GetFrequency(index, SampleCount, DspFilter.MaximumFrequencyHz);
+        }
+
+        /// <summary>Load an editable copy of an example drawing. The values are gains in dB.</summary>
+        public static float[] CreateTarget(Preset preset)
+        {
+            float[] samples = new float[SampleCount];
+            if (preset == Preset.Flat)
+            {
+                return samples;
+            }
+
+            for (int index = 0, samplesLength = samples.Length; index < samplesLength; ++index)
+            {
+                float frequency = GetTargetFrequencyHz(index);
+                switch (preset)
+                {
+                    case Preset.BroadLowShelf:
+                        samples[index] = 6f * (1f - Mathf.SmoothStep(0f, 1f, (Mathf.Log(frequency / 250f, 2f) + 1f) * 0.5f));
+                        break;
+                    case Preset.NarrowNotch:
+                        samples[index] = -12f * Gaussian(frequency, 2_000f, 0.07f);
+                        break;
+                    case Preset.OverlappingBoosts:
+                        samples[index] = (7f * Gaussian(frequency, 650f, 0.48f)) + (6f * Gaussian(frequency, 1_100f, 0.60f));
+                        break;
+                    default:
+                        throw new ArgumentOutOfRangeException(nameof(preset));
+                }
+            }
+
+            return samples;
+        }
+
+        /// <summary>Fit up to the requested number of Bells. Supply 257 log-spaced target values in the range of ±24 dB.</summary>
+        public static bool TryFit(IReadOnlyList<float> targetDecibels, int sampleRate, int bandLimit, out Result fit, out string error)
+        {
+            if (!TryCopyTarget(targetDecibels, sampleRate, bandLimit, out float[] drawing, out error))
+            {
+                fit = null;
+                return false;
+            }
+
+            fit = FitDrawing(drawing, sampleRate, bandLimit);
+            return true;
+        }
+
+        /// <summary>Read the saved drawing and measure its active generated Bells at the saved rate. Manual effects are excluded.</summary>
+        public static bool TryRead(DspChainAsset chain, out Result current, out string error)
+        {
+            DspChainAsset.DrawnEqSettings settings = chain == null ? null : DspEqCurveAsset.ReadSettings(chain);
+            if (settings == null)
+            {
+                current = null;
+                error = "Choose a chain with a saved EQ drawing.";
+                return false;
+            }
+
+            if (!TryCopyTarget(settings.Target, settings.SampleRate, settings.BandLimit, out float[] drawing, out error))
+            {
+                current = null;
+                return false;
+            }
+
+            current = MeasureFit(drawing, DspEqCurveAsset.ReadCurrentBands(chain, settings), settings.SampleRate, settings.BandLimit, false);
+            return true;
+        }
+
         internal static float GetMaximumFrequencyHz(int sampleRate)
         {
             return Math.Min(DspFilter.MaximumFrequencyHz, 0.49f * sampleRate);
@@ -33,37 +106,8 @@ namespace WallstopStudios.DxAudio.Editor
             return (float)Math.Log(GetMaximumFrequencyHz(sampleRate) / (double)MinimumFrequencyHz, fullSpan);
         }
 
-        internal static float FrequencyAt(int index, int sampleRate)
+        internal static Result FitDrawing(float[] drawing, int sampleRate, int bandCount)
         {
-            double span = GetMaximumFrequencyHz(sampleRate) / (double)MinimumFrequencyHz;
-            return (float)(MinimumFrequencyHz * Math.Pow(span, index / (SampleCount - 1d)));
-        }
-
-        internal static Result FitDrawing(IReadOnlyList<float> drawing, int sampleRate, int bandCount)
-        {
-            if (drawing == null || drawing.Count != SampleCount)
-            {
-                throw new ArgumentException($"Supply {SampleCount} target samples.", nameof(drawing));
-            }
-
-            if (GetMaximumFrequencyHz(sampleRate) <= MinimumFrequencyHz)
-            {
-                throw new ArgumentOutOfRangeException(nameof(sampleRate));
-            }
-
-            if (bandCount < 1 || MaximumBandCount < bandCount)
-            {
-                throw new ArgumentOutOfRangeException(nameof(bandCount));
-            }
-
-            for (int index = 0; index < SampleCount; ++index)
-            {
-                if (!AudioMath.IsFinite(drawing[index]))
-                {
-                    throw new ArgumentException("Target samples must be finite.", nameof(drawing));
-                }
-            }
-
             float[] frequencies = new float[FitSampleCount];
             double[] warped = new double[FitSampleCount];
             double[] residual = new double[FitSampleCount];
@@ -112,7 +156,7 @@ namespace WallstopStudios.DxAudio.Editor
                     : null;
 
             GrowBands(bands, bandCount, frequencies, warped, residual, shape, weights, sampleRate, squaredError, responses);
-            Result greedy = MeasureFit(drawing, bands.ToArray(), sampleRate);
+            Result greedy = MeasureFit(drawing, bands.ToArray(), sampleRate, bandCount, true);
             double endpointResidual = residual[FitSampleCount - 1];
             if (pairedResidual == null || endpoint * endpointResidual <= 0d || Math.Abs(endpointResidual) <= greedy.RmsErrorDecibels)
             {
@@ -135,7 +179,7 @@ namespace WallstopStudios.DxAudio.Editor
             pairedError = GrowBands(pairedBands, bandCount, frequencies, warped, pairedResidual, shape, weights, sampleRate, pairedError, responses);
             RefineBands(pairedBands, warped, pairedResidual, shape, weights, sampleRate, pairedError, responses);
 
-            Result paired = MeasureFit(drawing, pairedBands.ToArray(), sampleRate);
+            Result paired = MeasureFit(drawing, pairedBands.ToArray(), sampleRate, bandCount, true);
             if (
                 Math.Abs(pairedResidual[FitSampleCount - 1]) < Math.Abs(endpointResidual)
                 && paired.MaximumErrorDecibels < greedy.MaximumErrorDecibels
@@ -149,7 +193,7 @@ namespace WallstopStudios.DxAudio.Editor
             return greedy;
         }
 
-        internal static Result MeasureFit(IReadOnlyList<float> targetDecibels, Band[] bands, int sampleRate)
+        internal static Result MeasureFit(float[] targetDecibels, Band[] bands, int sampleRate, int bandLimit, bool fitted)
         {
             double drawingWidth = GetFitWidth(sampleRate);
             float[] response = new float[SampleCount];
@@ -159,7 +203,7 @@ namespace WallstopStudios.DxAudio.Editor
             double squaredError = 0d;
             for (int index = 0; index < PreviewSampleCount; ++index)
             {
-                float frequencyHz = (float)(MinimumFrequencyHz * Math.Pow(span, index / (PreviewSampleCount - 1d)));
+                float frequencyHz = GetFrequency(index, PreviewSampleCount, GetMaximumFrequencyHz(sampleRate));
                 preview[index] = MeasureResponse(bands, frequencyHz, sampleRate);
                 if (index % PreviewSubdivisions == 0)
                 {
@@ -197,7 +241,64 @@ namespace WallstopStudios.DxAudio.Editor
                 maximumError = Math.Max(maximumError, Math.Abs(error));
             }
 
-            return new Result(bands, response, preview, (float)maximumError, (float)Math.Sqrt(squaredError / PreviewSampleCount));
+            return new Result(targetDecibels, sampleRate, bandLimit, fitted, bands, response, preview, (float)maximumError, (float)Math.Sqrt(squaredError / PreviewSampleCount));
+        }
+
+        private static float Gaussian(float frequency, float center, float widthOctaves)
+        {
+            float offset = Mathf.Log(frequency / center, 2f) / widthOctaves;
+            return Mathf.Exp(-0.5f * offset * offset);
+        }
+
+        private static float GetFrequency(int index, int count, float maximumHz)
+        {
+            if (index < 0 || count <= index)
+            {
+                throw new ArgumentOutOfRangeException(nameof(index));
+            }
+
+            double span = maximumHz / (double)MinimumFrequencyHz;
+            return (float)(MinimumFrequencyHz * Math.Pow(span, index / (count - 1d)));
+        }
+
+        private static bool TryCopyTarget(IReadOnlyList<float> target, int sampleRate, int bandLimit, out float[] copy, out string error)
+        {
+            if (target == null || target.Count != SampleCount)
+            {
+                copy = null;
+                error = $"Supply {SampleCount} target values.";
+                return false;
+            }
+            if (GetMaximumFrequencyHz(sampleRate) <= MinimumFrequencyHz)
+            {
+                copy = null;
+                error = "Choose a sample rate that covers frequencies above 20 Hz.";
+                return false;
+            }
+            if (bandLimit < 1 || MaximumBandCount < bandLimit)
+            {
+                copy = null;
+                error = $"Choose a band limit from 1 to {MaximumBandCount}.";
+                return false;
+            }
+
+            float[] values = new float[SampleCount];
+            for (int index = 0; index < SampleCount; ++index)
+            {
+                float value = target[index];
+                if (!AudioMath.IsFinite(value) || value < DspFilter.MinimumPeakDecibels || DspFilter.MaximumPeakDecibels < value)
+                {
+                    copy = null;
+                    error = $"Target {index} needs a finite value from -24 to 24 dB.";
+                    return false;
+                }
+
+                values[index] = value;
+            }
+
+            copy = values;
+            error = string.Empty;
+            return true;
         }
 
         private static bool HasBroadEdge(IReadOnlyList<float> drawing, double edge, double endpoint)
@@ -236,14 +337,14 @@ namespace WallstopStudios.DxAudio.Editor
         private static float MeasurePeak(Result fit, int sampleRate)
         {
             float peak = 0f;
-            foreach (float gain in fit.PreviewDecibels)
+            foreach (float gain in fit.Preview)
             {
                 peak = Math.Max(peak, Math.Abs(gain));
             }
 
-            foreach (Band band in fit.Bands)
+            foreach (Band band in fit.BandData)
             {
-                peak = Math.Max(peak, Math.Abs(MeasureResponse(fit.Bands, band.FrequencyHz, sampleRate)));
+                peak = Math.Max(peak, Math.Abs(MeasureResponse(fit.BandData, band.FrequencyHz, sampleRate)));
             }
 
             const int TailIntervals = 32;
@@ -252,8 +353,8 @@ namespace WallstopStudios.DxAudio.Editor
             for (int index = 1; index < TailIntervals; ++index)
             {
                 float fraction = index / (float)TailIntervals;
-                peak = Math.Max(peak, Math.Abs(MeasureResponse(fit.Bands, MinimumFrequencyHz * fraction, sampleRate)));
-                peak = Math.Max(peak, Math.Abs(MeasureResponse(fit.Bands, previewEnd + (upperSpan * fraction), sampleRate)));
+                peak = Math.Max(peak, Math.Abs(MeasureResponse(fit.BandData, MinimumFrequencyHz * fraction, sampleRate)));
+                peak = Math.Max(peak, Math.Abs(MeasureResponse(fit.BandData, previewEnd + (upperSpan * fraction), sampleRate)));
             }
 
             return peak;
@@ -578,6 +679,17 @@ namespace WallstopStudios.DxAudio.Editor
             return 10d * Math.Log10((shape + gain) / (shape + (1d / gain)));
         }
 
+        /// <summary>Examples from the Drawn EQ panel.</summary>
+        public enum Preset
+        {
+            [Obsolete("Select a target drawing.", true)]
+            Unknown = 0,
+            Flat = 1,
+            BroadLowShelf = 2,
+            NarrowNotch = 3,
+            OverlappingBoosts = 4,
+        }
+
         private sealed class BandResponses
         {
             internal double[][] Active { get; }
@@ -598,17 +710,33 @@ namespace WallstopStudios.DxAudio.Editor
             }
         }
 
-        internal readonly struct Band
+        /// <summary>One Bell, in signal order.</summary>
+        public readonly struct Band : IEquatable<Band>
         {
-            internal float FrequencyHz { get; }
-            internal float Quality { get; }
-            internal float GainDecibels { get; }
+            public float FrequencyHz { get; }
+            public float Quality { get; }
+            public float GainDecibels { get; }
 
             internal Band(float frequencyHz, float quality, float gainDecibels)
             {
                 FrequencyHz = frequencyHz;
                 Quality = quality;
                 GainDecibels = gainDecibels;
+            }
+
+            public bool Equals(Band other)
+            {
+                return FrequencyHz.Equals(other.FrequencyHz) && Quality.Equals(other.Quality) && GainDecibels.Equals(other.GainDecibels);
+            }
+
+            public override bool Equals(object obj)
+            {
+                return obj is Band other && Equals(other);
+            }
+
+            public override int GetHashCode()
+            {
+                return HashCode.Combine(FrequencyHz, Quality, GainDecibels);
             }
 
             internal float GetResponseDecibels(float frequencyHz, int sampleRate)
@@ -619,21 +747,100 @@ namespace WallstopStudios.DxAudio.Editor
             }
         }
 
-        internal sealed class Result
+        /// <summary>A snapshot of the drawing and the measured response. Only new fits can write assets.</summary>
+        public sealed class Result
         {
-            internal Band[] Bands { get; }
-            internal float[] ResponseDecibels { get; }
-            internal float[] PreviewDecibels { get; }
-            internal float MaximumErrorDecibels { get; }
-            internal float RmsErrorDecibels { get; }
+            public int SampleRate { get; }
+            public int BandLimit { get; }
+            public bool IsFit { get; }
+            public IReadOnlyList<float> TargetDecibels { get; }
+            public IReadOnlyList<Band> Bands { get; }
+            public IReadOnlyList<float> PreviewDecibels { get; }
+            public float MaximumErrorDecibels { get; }
+            public float RmsErrorDecibels { get; }
 
-            internal Result(Band[] bands, float[] responseDecibels, float[] previewDecibels, float maximumErrorDecibels, float rmsErrorDecibels)
+            internal Band[] BandData { get; }
+            internal float[] Preview { get; }
+            internal float[] ResponseDecibels { get; }
+
+            private readonly float[] _drawing;
+
+            internal Result(
+                float[] drawing,
+                int sampleRate,
+                int limit,
+                bool fitted,
+                Band[] bands,
+                float[] responseDecibels,
+                float[] previewDecibels,
+                float maximumErrorDecibels,
+                float rmsErrorDecibels
+            )
             {
-                Bands = bands;
+                _drawing = drawing;
+                SampleRate = sampleRate;
+                BandLimit = limit;
+                IsFit = fitted;
+                TargetDecibels = Array.AsReadOnly(drawing);
+                Bands = Array.AsReadOnly(bands);
+                PreviewDecibels = Array.AsReadOnly(previewDecibels);
+                BandData = bands;
+                Preview = previewDecibels;
                 ResponseDecibels = responseDecibels;
-                PreviewDecibels = previewDecibels;
                 MaximumErrorDecibels = maximumErrorDecibels;
                 RmsErrorDecibels = rmsErrorDecibels;
+            }
+
+            /// <summary>Get one preview frequency. Low sample rates crop the preview at 49% of the rate.</summary>
+            public float GetPreviewFrequencyHz(int index)
+            {
+                return GetFrequency(index, PreviewSampleCount, GetMaximumFrequencyHz(SampleRate));
+            }
+
+            /// <summary>Save a fit and its drawing in a new .asset file under Assets.</summary>
+            public bool TrySaveAs(string path, out DspChainAsset chain, out string error)
+            {
+                if (!IsFit)
+                {
+                    chain = null;
+                    error = "Fit the target before saving a new chain.";
+                    return false;
+                }
+
+                try
+                {
+                    chain = DspEqCurveAsset.SaveChain(path, _drawing, SampleRate, BandLimit, this);
+                    error = string.Empty;
+                    return true;
+                }
+                catch (Exception exception)
+                {
+                    chain = null;
+                    error = exception.Message;
+                    return false;
+                }
+            }
+
+            /// <summary>Apply this fit to an editable drawn EQ chain. Undo restores the drawing and its generated Bells.</summary>
+            public bool TryApplyTo(DspChainAsset chain, out string error)
+            {
+                if (!IsFit || chain == null)
+                {
+                    error = "Fit the target and choose a chain with a saved EQ drawing.";
+                    return false;
+                }
+
+                try
+                {
+                    DspEqCurveAsset.ApplyFit(chain, _drawing, SampleRate, BandLimit, this);
+                    error = string.Empty;
+                    return true;
+                }
+                catch (Exception exception)
+                {
+                    error = exception.Message;
+                    return false;
+                }
             }
         }
     }

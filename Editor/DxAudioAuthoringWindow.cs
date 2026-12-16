@@ -9,7 +9,8 @@ namespace WallstopStudios.DxAudio.Editor
     using static DxAudioValidation;
     using Object = UnityEngine.Object;
 
-    internal sealed class DxAudioAuthoringWindow : EditorWindow
+    /// <summary>Browse and audition DxAudio assets and edit the current signal graph in the Unity editor.</summary>
+    public sealed class DxAudioAuthoringWindow : EditorWindow
     {
         private static readonly Type[] AssetTypes =
         {
@@ -22,6 +23,36 @@ namespace WallstopStudios.DxAudio.Editor
             typeof(SfxLibrary),
             typeof(MusicLibrary),
         };
+
+        /// <summary>Asset shown in the work area, including an unsaved asset or scene mix bus.</summary>
+        public Object SelectedAsset => _target;
+
+        /// <summary>Matching project assets in display order. This view updates with the search.</summary>
+        public IReadOnlyList<Object> Results { get; private set; }
+
+        /// <summary>Current search text.</summary>
+        public string FilterText => _search?.value ?? string.Empty;
+
+        /// <summary>Audition controls for the asset in the work area.</summary>
+        public DspAuditionPanel Audition => _audition;
+
+        /// <summary>Index of the graph node shown in the inspector, or -1.</summary>
+        public int SelectedNode => _selectedNode;
+
+        /// <summary>Index of the graph wire shown in the inspector, or -1.</summary>
+        public int SelectedEdge => _selectedEdge;
+
+        /// <summary>Translation of the graph canvas in panel points.</summary>
+        public Vector2 Pan => _canvas != null ? _canvas.Pan : Vector2.zero;
+
+        /// <summary>View scale of the current graph, or zero outside the graph view.</summary>
+        public float Zoom => _canvas != null ? _canvas.ViewZoom : 0f;
+
+        /// <summary>Number of steps back to the root graph.</summary>
+        public int ModuleDepth => _modulePath.Count;
+
+        /// <summary>The latest feedback from a graph operation.</summary>
+        public string Status => _status?.text ?? string.Empty;
 
         [SerializeField]
         private Object _target;
@@ -48,25 +79,47 @@ namespace WallstopStudios.DxAudio.Editor
         private int _selectedNode = -1;
         private int _selectedEdge = -1;
 
-        internal static void Open(Object asset)
+        /// <summary>Show an asset in the shared Authoring window. Pass a zero-based chain slot to reveal that stage.</summary>
+        /// <remarks>With no argument, keep the existing selection. Call this on the editor thread.</remarks>
+        public static DxAudioAuthoringWindow ShowAsset(Object asset = null, int chainSlot = -1)
         {
-            Open(asset, -1);
-        }
+            if (!ReferenceEquals(asset, null) && !CanShow(asset))
+            {
+                throw new ArgumentException("Choose a DxAudio asset or scene mix bus.", nameof(asset));
+            }
+            if (chainSlot < -1 || (0 <= chainSlot && (asset is not DspChainAsset chain || chain.Count <= chainSlot)))
+            {
+                throw new ArgumentOutOfRangeException(nameof(chainSlot));
+            }
 
-        internal static void Open(Object asset, int chainSlot)
-        {
             DxAudioAuthoringWindow window = GetWindow<DxAudioAuthoringWindow>();
             window.titleContent = new GUIContent("DxAudio Authoring");
             window.minSize = new Vector2(680, 400);
             window.Show();
+            if (window._work == null)
+            {
+                window.CreateGUI();
+            }
             if (asset != null)
             {
                 window.SetTarget(asset);
                 if (0 <= chainSlot)
                 {
-                    window.rootVisualElement.schedule.Execute(() => window._work?.Q<DspChainRack>()?.RevealStage(chainSlot));
+                    window.rootVisualElement.schedule.Execute(() =>
+                    {
+                        if (window != null && asset != null && window._target == asset)
+                        {
+                            window._work.Q<DspChainRack>()?.RevealStage(chainSlot);
+                        }
+                    });
                 }
             }
+            return window;
+        }
+
+        internal static void Open(Object asset)
+        {
+            _ = ShowAsset(asset);
         }
 
         internal static void CollectAssets(List<Object> assets)
@@ -140,7 +193,12 @@ namespace WallstopStudios.DxAudio.Editor
                 selected = gameObject.GetComponent<AudioMixBus>();
             }
 
-            Open(selected is DspGraphAsset || selected is DspChainAsset || DxAudioAssetDetails.Supports(selected) ? selected : null);
+            Open(CanShow(selected) ? selected : null);
+        }
+
+        private static bool CanShow(Object asset)
+        {
+            return asset != null && (asset is DspGraphAsset or DspChainAsset || DxAudioAssetDetails.Supports(asset));
         }
 
         private static string TypeLabel(Object asset)
@@ -168,8 +226,161 @@ namespace WallstopStudios.DxAudio.Editor
             return field;
         }
 
+        /// <summary>Filter the browser by name or type. The work area keeps its current asset.</summary>
+        public void Search(string query)
+        {
+            _search.SetValueWithoutNotify(query ?? string.Empty);
+            Filter();
+        }
+
+        /// <summary>Show a project asset, an unsaved asset or a scene mix bus. A rejected selection leaves playback alone.</summary>
+        public bool TrySelect(Object target)
+        {
+            if (!CanShow(target))
+            {
+                return false;
+            }
+
+            SetTarget(target);
+            return true;
+        }
+
+        /// <summary>Select a node by its exact name and show it in the inspector.</summary>
+        public bool TrySelectNode(string nodeName)
+        {
+            return _graph != null && _edits != null && TrySelectNode(_edits.Resolve(nodeName));
+        }
+
+        /// <summary>Select a node by index. Pass add to extend the current selection.</summary>
+        public bool TrySelectNode(int index, bool add = false)
+        {
+            if (_graph == null || _canvas == null || index < 0 || _graph.NodeCount <= index || _graph.Nodes[index] == null)
+            {
+                return false;
+            }
+
+            _canvas.SelectNode(index, add);
+            return true;
+        }
+
+        /// <summary>Test whether a node is part of the current selection.</summary>
+        public bool IsNodeSelected(int index)
+        {
+            return _graph != null && _canvas != null && _canvas.IsNodeSelected(index);
+        }
+
+        /// <summary>Select a connection by its index in the graph.</summary>
+        public bool TrySelectEdge(int index)
+        {
+            if (_graph == null || _canvas == null || index < 0 || _graph.EdgeCount <= index || _graph.Edges[index] == null)
+            {
+                return false;
+            }
+
+            _canvas.SelectEdge(index);
+            return true;
+        }
+
+        /// <summary>Select the next wire on a port, cycling through its visible connections.</summary>
+        public bool TrySelectNextWire(int node, bool output)
+        {
+            return _graph != null && _canvas != null && 0 <= node && node < _graph.NodeCount && _canvas.SelectNextWire(node, output);
+        }
+
+        /// <summary>Clear graph selection. FrameSelection then fits the whole graph.</summary>
+        public void ClearGraphSelection()
+        {
+            if (_graph != null)
+            {
+                _canvas?.SelectNode(-1);
+            }
+        }
+
+        /// <summary>Set the canvas position in panel points and the scale within the zoom limits.</summary>
+        public bool TrySetView(Vector2 pan, float zoom)
+        {
+            return _graph != null && _canvas != null && _canvas.TrySetView(pan, zoom);
+        }
+
+        /// <summary>Frame the selected nodes or wire. With no selection, fit the graph.</summary>
+        public void FrameSelection()
+        {
+            _canvas?.FrameSelection();
+        }
+
+        /// <summary>Arrange nodes by their connections. Undo restores the previous positions.</summary>
+        public void Arrange()
+        {
+            _canvas?.Arrange();
+        }
+
+        /// <summary>Separate overlapping nodes in the current graph.</summary>
+        public void SpaceNodes()
+        {
+            _canvas?.SpaceNodes();
+        }
+
+        /// <summary>Enter a module in the current graph and keep the breadcrumb path.</summary>
+        public bool TryOpenModule(int index)
+        {
+            if (_graph == null || index < 0 || _graph.NodeCount <= index)
+            {
+                return false;
+            }
+
+            DspGraphAsset module = _graph.Nodes[index]?.Module;
+            if (module == null || module == _graph)
+            {
+                return false;
+            }
+
+            OpenModule(module);
+            return true;
+        }
+
+        /// <summary>Follow a graph breadcrumb. Zero returns to the root.</summary>
+        public bool TryReturnToGraph(int depth)
+        {
+            if (depth < 0 || _modulePath.Count <= depth || _modulePath[depth] == null)
+            {
+                return false;
+            }
+
+            BackToModule(depth);
+            return true;
+        }
+
+        /// <summary>Scroll to the selected cue's playback variation and focus its first field.</summary>
+        /// <returns>False if the target is not a cue or its inspector has not finished binding.</returns>
+        public bool TryShowPlaybackSettings()
+        {
+            if (_target is not SfxCue cue || cue == null || _work == null)
+            {
+                return false;
+            }
+
+            VisualElement variation = _work.Q<VisualElement>("DxAudioSfxVariation");
+            VisualElement field = variation?.Q<VisualElement>(className: "unity-base-field");
+            ScrollView scroll = variation?.GetFirstAncestorOfType<ScrollView>();
+            if (field == null || scroll == null || scroll.panel == null)
+            {
+                return false;
+            }
+
+            scroll.ScrollTo(variation);
+            field.Focus();
+            return true;
+        }
+
+        /// <summary>Build the editor window. Unity invokes this when the window opens.</summary>
         public void CreateGUI()
         {
+            if (_work != null && _work.parent != null && _work.panel != null)
+            {
+                return;
+            }
+
+            Results = _matches.AsReadOnly();
             VisualElement root = rootVisualElement;
             root.Clear();
             DxAudioEditorTheme.Apply(root);
@@ -243,7 +454,7 @@ namespace WallstopStudios.DxAudio.Editor
             _status = new Label();
             _status.style.whiteSpace = WhiteSpace.Normal;
             content.Add(_status);
-            _audition = new DspAuditionPanel(SetTarget, ShowCueVariation);
+            _audition = new DspAuditionPanel(SetTarget, () => TryShowPlaybackSettings());
             content.Add(_audition);
             body.Add(content);
 
@@ -271,7 +482,7 @@ namespace WallstopStudios.DxAudio.Editor
                 _edits.Changed -= GraphChanged;
             }
 
-            _audition?.Stop();
+            _audition?.StopOwnPreview();
         }
 
         private void BindAsset(VisualElement row, int index)
@@ -463,17 +674,6 @@ namespace WallstopStudios.DxAudio.Editor
             else
             {
                 scroll.Add(DxAudioAssetDetails.Build(_target, SetTarget));
-            }
-        }
-
-        private void ShowCueVariation()
-        {
-            VisualElement variation = _work.Q<VisualElement>("DxAudioSfxVariation");
-            if (variation != null)
-            {
-                variation.GetFirstAncestorOfType<ScrollView>()?.ScrollTo(variation);
-                VisualElement field = variation.Q<VisualElement>(className: "unity-base-field");
-                field?.Focus();
             }
         }
 
@@ -701,9 +901,9 @@ namespace WallstopStudios.DxAudio.Editor
             actions.AddToClassList("dxa-graph-actions");
             actions.Add(new Button(() => _canvas.AddNode()) { text = "Add Node…" });
             actions.Add(new Button(() => _canvas.FindNode()) { text = "Find Node…" });
-            actions.Add(new Button(() => _canvas.FrameSelection()) { text = "Frame Selection" });
-            actions.Add(new Button(() => _canvas.Arrange()) { text = "Arrange Nodes", tooltip = "Lay out nodes in signal order." });
-            actions.Add(new Button(() => _canvas.SpaceNodes()) { text = "Space Nodes", tooltip = "Save the spacing shown on the canvas. Undo restores the saved positions." });
+            actions.Add(new Button(FrameSelection) { text = "Frame Selection" });
+            actions.Add(new Button(Arrange) { text = "Arrange Nodes", tooltip = "Lay out nodes in signal order." });
+            actions.Add(new Button(SpaceNodes) { text = "Space Nodes", tooltip = "Save the spacing shown on the canvas. Undo restores the saved positions." });
             _details.Add(actions);
 
             List<string> uniqueNames = new() { string.Empty };
@@ -796,6 +996,7 @@ namespace WallstopStudios.DxAudio.Editor
             {
                 if (!_edits.TrySetEndpoint(input, selector.index == 0 ? -1 : _edits.Resolve(evt.newValue), out string error))
                 {
+                    selector.SetValueWithoutNotify(evt.previousValue);
                     Report(error);
                 }
             });
@@ -883,7 +1084,7 @@ namespace WallstopStudios.DxAudio.Editor
                 {
                     if (_edits.TryDelete(new[] { index }, Array.Empty<int>(), out string error))
                     {
-                        _canvas.SelectNode(-1);
+                        ClearGraphSelection();
                     }
                     else
                     {

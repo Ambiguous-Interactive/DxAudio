@@ -1,6 +1,5 @@
 namespace WallstopStudios.DxAudio.Editor
 {
-    using System;
     using System.Collections.Generic;
     using UnityEditor;
     using UnityEditor.UIElements;
@@ -9,6 +8,7 @@ namespace WallstopStudios.DxAudio.Editor
     internal sealed class DspChainRack : VisualElement
     {
         private readonly DspChainAsset _chain;
+        private readonly DspChainEdits _edits;
         private readonly VisualElement _stages = new();
         private readonly VisualElement _problems = new();
         private readonly List<DspEffectAsset> _shown = new();
@@ -16,6 +16,7 @@ namespace WallstopStudios.DxAudio.Editor
         internal DspChainRack(DspChainAsset chain, bool showTitle = true)
         {
             _chain = chain;
+            _edits = new DspChainEdits(chain);
             if (showTitle)
             {
                 Add(new Label(chain.name) { enableRichText = false });
@@ -28,12 +29,7 @@ namespace WallstopStudios.DxAudio.Editor
             {
                 if (evt.newValue is DspEffectAsset effect && effect != null)
                 {
-                    Edit("Add DSP Effect", effects =>
-                    {
-                        int index = effects.arraySize;
-                        ++effects.arraySize;
-                        effects.GetArrayElementAtIndex(index).objectReferenceValue = effect;
-                    });
+                    Edited(_edits.TryInsert(_chain.Count, effect, out string error), error);
                     addStage.SetValueWithoutNotify(null);
                 }
             });
@@ -79,13 +75,13 @@ namespace WallstopStudios.DxAudio.Editor
                 int slot = index;
                 VisualElement row = new();
                 row.style.flexDirection = FlexDirection.Row;
-                Button up = new(() => Move(slot, slot - 1)) { text = "↑", tooltip = "Move effect earlier" };
+                Button up = new(() => Edited(_edits.TryMove(slot, slot - 1, out string error), error)) { text = "↑", tooltip = "Move effect earlier" };
                 up.SetEnabled(editable && 0 < slot);
                 row.Add(up);
-                Button down = new(() => Move(slot, slot + 1)) { text = "↓", tooltip = "Move effect later" };
+                Button down = new(() => Edited(_edits.TryMove(slot, slot + 1, out string error), error)) { text = "↓", tooltip = "Move effect later" };
                 down.SetEnabled(editable && slot + 1 < effects.Count);
                 row.Add(down);
-                Button remove = new(() => Remove(slot)) { text = "Remove" };
+                Button remove = new(() => Edited(_edits.TryRemove(slot, out string error), error)) { text = "Remove" };
                 remove.SetEnabled(editable);
                 row.Add(remove);
 
@@ -135,45 +131,16 @@ namespace WallstopStudios.DxAudio.Editor
             return true;
         }
 
-        private void Move(int from, int to)
+        private void Edited(bool changed, string error)
         {
-            Edit("Reorder DSP Effect", effects =>
-            {
-                effects.MoveArrayElement(from, to);
-            });
-        }
-
-        private void Remove(int index)
-        {
-            Edit("Remove DSP Effect", effects =>
-            {
-                int before = effects.arraySize;
-                effects.DeleteArrayElementAtIndex(index);
-                if (effects.arraySize == before)
-                {
-                    effects.DeleteArrayElementAtIndex(index);
-                }
-            });
-        }
-
-        private void Edit(string label, Action<SerializedProperty> edit)
-        {
-            if (!AssetDatabase.IsOpenForEdit(_chain))
-            {
-                return;
-            }
-
-            using SerializedObject serialized = new(_chain);
-            edit(serialized.FindProperty("_effects"));
-            Undo.IncrementCurrentGroup();
-            int group = Undo.GetCurrentGroup();
-            Undo.SetCurrentGroupName(label);
-            if (serialized.ApplyModifiedProperties())
+            if (changed)
             {
                 RefreshStages();
             }
-
-            Undo.CollapseUndoOperations(group);
+            else
+            {
+                _problems.Add(new HelpBox(error, HelpBoxMessageType.Error));
+            }
         }
     }
 }

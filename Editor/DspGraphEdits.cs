@@ -5,14 +5,19 @@ namespace WallstopStudios.DxAudio.Editor
     using UnityEditor;
     using UnityEngine;
 
-    internal sealed partial class DspGraphEdits
+    /// <summary>Edits a graph with the same validation and Undo operations as DxAudio Authoring.</summary>
+    /// <remarks>Use this on the Unity editor thread. Indices are zero-based. Resolve names again after changing the node list.
+    /// A graph can be incomplete between edits. Call <see cref="DspGraphAsset.FindProblems"/> before playback.</remarks>
+    public sealed partial class DspGraphEdits
     {
-        internal event Action Changed;
+        /// <summary>Raised after this instance applies a change. Undo and edits in other windows have separate notifications.</summary>
+        public event Action Changed;
         private readonly DspGraphAsset _asset;
 
-        internal DspGraphEdits(DspGraphAsset asset)
+        /// <summary>Edits a saved or in-memory graph.</summary>
+        public DspGraphEdits(DspGraphAsset asset)
         {
-            _asset = asset;
+            _asset = asset != null ? asset : throw new ArgumentNullException(nameof(asset));
         }
 
         internal static bool TryFindExposedKnob(DspGraphAsset module, string name, out DspExposedKnob exposed)
@@ -28,6 +33,30 @@ namespace WallstopStudios.DxAudio.Editor
 
             exposed = new();
             return false;
+        }
+
+        private static bool CanPlace(Vector2 position, out string error)
+        {
+            if (!AudioMath.IsFinite(position.x) || !AudioMath.IsFinite(position.y))
+            {
+                error = "Choose finite coordinates for the node.";
+                return false;
+            }
+
+            error = string.Empty;
+            return true;
+        }
+
+        private static bool CanReceiveAudio(DspGraphNode node, out string error)
+        {
+            if (node.IsSource || (node.Module != null && string.IsNullOrWhiteSpace(node.Module.InputNode)))
+            {
+                error = "This node has no audio input.";
+                return false;
+            }
+
+            error = string.Empty;
+            return true;
         }
 
         private static SerializedProperty Append(SerializedProperty array)
@@ -85,12 +114,14 @@ namespace WallstopStudios.DxAudio.Editor
             return !string.IsNullOrEmpty(name) && path != null && (string.Equals(name, path, StringComparison.Ordinal) || path.StartsWith(name + "/", StringComparison.Ordinal));
         }
 
-        internal bool TryAdd(string name, DspChainAsset chain, Vector2 position, out string error)
+        /// <summary>Adds a chain or a junction when the chain is null.</summary>
+        public bool TryAdd(string name, DspChainAsset chain, Vector2 position, out string error)
         {
             return TryAddNode(name, chain, position, -1, -1, out error);
         }
 
-        internal bool TryAddSource(string name, DspSourceAsset source, Vector2 position, out string error)
+        /// <summary>Adds a source. A saved graph adopts an unsaved source as a subasset.</summary>
+        public bool TryAddSource(string name, DspSourceAsset source, Vector2 position, out string error)
         {
             if (IsReadOnly())
             {
@@ -99,7 +130,7 @@ namespace WallstopStudios.DxAudio.Editor
             }
 
             name = name?.Trim();
-            if (!CanName(name, -1, out error))
+            if (!CanPlace(position, out error) || !CanName(name, -1, out error))
             {
                 return false;
             }
@@ -151,7 +182,8 @@ namespace WallstopStudios.DxAudio.Editor
             );
         }
 
-        internal string NextName(string basename)
+        /// <summary>Returns a name unused by nodes or unresolved references.</summary>
+        public string NextName(string basename)
         {
             basename = string.IsNullOrWhiteSpace(basename) ? "Node" : basename.Trim();
             string name = basename;
@@ -164,7 +196,8 @@ namespace WallstopStudios.DxAudio.Editor
             return name;
         }
 
-        internal bool CanAddModule(DspGraphAsset module, out string error)
+        /// <summary>Checks the node limit and rejects a recursive module reference.</summary>
+        public bool CanAddModule(DspGraphAsset module, out string error)
         {
             if (module == null || IsReadOnly())
             {
@@ -205,9 +238,10 @@ namespace WallstopStudios.DxAudio.Editor
             return true;
         }
 
-        internal bool TryAddModule(DspGraphAsset module, Vector2 position, out string error)
+        /// <summary>Inserts a reference to a graph at the chosen position.</summary>
+        public bool TryAddModule(DspGraphAsset module, Vector2 position, out string error)
         {
-            if (!CanAddModule(module, out error))
+            if (!CanPlace(position, out error) || !CanAddModule(module, out error))
             {
                 return false;
             }
@@ -229,7 +263,8 @@ namespace WallstopStudios.DxAudio.Editor
             );
         }
 
-        internal bool TrySetModuleKnob(int index, string name, float? value, out string error)
+        /// <summary>Sets one exposed knob. Pass null to restore the value from the module.</summary>
+        public bool TrySetModuleKnob(int index, string name, float? value, out string error)
         {
             DspGraphAsset module = 0 <= index && index < _asset.NodeCount ? _asset.Nodes[index]?.Module : null;
             if (module == null)
@@ -287,7 +322,8 @@ namespace WallstopStudios.DxAudio.Editor
             );
         }
 
-        internal bool TryAddConnected(int from, string name, DspChainAsset chain, Vector2 position, out string error)
+        /// <summary>Adds a chain or junction to an audio output.</summary>
+        public bool TryAddConnected(int from, string name, DspChainAsset chain, Vector2 position, out string error)
         {
             if (!CanUseNode(from))
             {
@@ -298,7 +334,8 @@ namespace WallstopStudios.DxAudio.Editor
             return TryAddNode(name, chain, position, from, -1, out error);
         }
 
-        internal bool TryInsert(int edge, string name, DspChainAsset chain, Vector2 position, out string error)
+        /// <summary>Splits an audio connection with a chain or junction.</summary>
+        public bool TryInsert(int edge, string name, DspChainAsset chain, Vector2 position, out string error)
         {
             if (edge < 0 || _asset.EdgeCount <= edge)
             {
@@ -315,12 +352,14 @@ namespace WallstopStudios.DxAudio.Editor
             return TryAddNode(name, chain, position, -1, edge, out error);
         }
 
-        internal bool TryConnect(int from, int to, out string error)
+        /// <summary>Adds an audio connection between two node indices.</summary>
+        public bool TryConnect(int from, int to, out string error)
         {
             return TryWire(-1, from, to, out error);
         }
 
-        internal bool TrySetEdge(int edge, int from, int to, out string error)
+        /// <summary>Moves an existing connection to new endpoints and keeps its modulation settings.</summary>
+        public bool TrySetEdge(int edge, int from, int to, out string error)
         {
             if (edge < 0)
             {
@@ -331,12 +370,33 @@ namespace WallstopStudios.DxAudio.Editor
             return TryWire(edge, from, to, out error);
         }
 
-        internal bool CanConnect(int from, int to, out string error)
+        /// <summary>Checks a named audio or modulation connection without editing the graph.</summary>
+        /// <remarks>This can create sources or effects to check their ports. The actual edit checks the ports again.</remarks>
+        public bool CanConnect(DspGraphEdge connection, out string error)
         {
-            return CanConnect(-1, from, to, out error);
+            return CanConnect(-1, Resolve(connection?.From), Resolve(connection?.To), out error, connection);
         }
 
-        internal bool TryRename(int index, string name, out string error)
+        /// <summary>Adds a named audio or modulation connection, including any effect index and control settings.</summary>
+        public bool TryConnect(DspGraphEdge connection, out string error)
+        {
+            return TryWire(-1, Resolve(connection?.From), Resolve(connection?.To), out error, connection);
+        }
+
+        /// <summary>Replaces an entire connection, including the control socket and settings.</summary>
+        public bool TrySetEdge(int edge, DspGraphEdge connection, out string error)
+        {
+            if (edge < 0)
+            {
+                error = "Choose the connection to repair.";
+                return false;
+            }
+
+            return TryWire(edge, Resolve(connection?.From), Resolve(connection?.To), out error, connection);
+        }
+
+        /// <summary>Renames a node and its local references together.</summary>
+        public bool TryRename(int index, string name, out string error)
         {
             name = name?.Trim();
             if (!CanName(name, index, out error))
@@ -395,12 +455,31 @@ namespace WallstopStudios.DxAudio.Editor
             );
         }
 
-        internal bool TrySetEndpoint(bool input, int index, out string error)
+        /// <summary>Sets the external input or the output. An index of -1 clears the endpoint.</summary>
+        public bool TrySetEndpoint(bool input, int index, out string error)
         {
             if (index != -1 && !CanUseNode(index))
             {
                 error = "Choose a node with a unique name.";
                 return false;
+            }
+
+            if (input && 0 <= index)
+            {
+                DspGraphNode node = _asset.Nodes[index];
+                if (!CanReceiveAudio(node, out error))
+                {
+                    return false;
+                }
+
+                foreach (DspGraphEdge edge in _asset.Edges)
+                {
+                    if (edge != null && !edge.IsModulation && string.Equals(edge.To, node.Name, StringComparison.Ordinal))
+                    {
+                        error = "The graph input cannot take incoming audio connections.";
+                        return false;
+                    }
+                }
             }
 
             return Commit(
@@ -413,11 +492,25 @@ namespace WallstopStudios.DxAudio.Editor
             );
         }
 
-        internal bool TrySetChain(int index, DspChainAsset chain, out string error)
+        /// <summary>Changes the chain at a node. Null restores a junction.</summary>
+        public bool TrySetChain(int index, DspChainAsset chain, out string error)
         {
             if (index < 0 || _asset.NodeCount <= index || _asset.Nodes[index] == null)
             {
                 error = "Select a node first.";
+                return false;
+            }
+
+            DspGraphNode node = _asset.Nodes[index];
+            if (chain != null && (node.IsSource || node.Module != null))
+            {
+                error = "Choose a junction or chain node.";
+                return false;
+            }
+
+            if (!ReferenceEquals(chain, null) && chain == null)
+            {
+                error = "The selected chain no longer exists.";
                 return false;
             }
 
@@ -431,11 +524,23 @@ namespace WallstopStudios.DxAudio.Editor
             );
         }
 
-        internal bool TryMove(IReadOnlyDictionary<int, Vector2> positions, out string error)
+        /// <summary>Moves the specified nodes in graph coordinates in one Undo step.</summary>
+        public bool TryMove(IReadOnlyDictionary<int, Vector2> positions, out string error)
         {
+            if (positions == null)
+            {
+                error = "Provide the node positions to move.";
+                return false;
+            }
+
             foreach (KeyValuePair<int, Vector2> placement in positions)
             {
-                if (placement.Key < 0 || _asset.NodeCount <= placement.Key)
+                if (!CanPlace(placement.Value, out error))
+                {
+                    return false;
+                }
+
+                if (placement.Key < 0 || _asset.NodeCount <= placement.Key || _asset.Nodes[placement.Key] == null)
                 {
                     error = "The selected node no longer exists.";
                     return false;
@@ -456,8 +561,15 @@ namespace WallstopStudios.DxAudio.Editor
             );
         }
 
-        internal bool TryDelete(IReadOnlyCollection<int> nodes, IReadOnlyCollection<int> edges, out string error)
+        /// <summary>Removes the selected nodes, their wires and any other listed connections. Supply empty collections to keep the other selection.</summary>
+        public bool TryDelete(IReadOnlyCollection<int> nodes, IReadOnlyCollection<int> edges, out string error)
         {
+            if (nodes == null || edges == null)
+            {
+                error = "Provide the nodes and connections to delete.";
+                return false;
+            }
+
             HashSet<int> removedNodes = new(nodes);
             HashSet<int> removedEdges = new(edges);
             foreach (int index in removedEdges)
@@ -530,7 +642,8 @@ namespace WallstopStudios.DxAudio.Editor
             );
         }
 
-        internal int Resolve(string name)
+        /// <summary>Returns the node index or -1 for a missing or ambiguous name.</summary>
+        public int Resolve(string name)
         {
             if (string.IsNullOrWhiteSpace(name))
             {
@@ -552,6 +665,13 @@ namespace WallstopStudios.DxAudio.Editor
             }
 
             return match;
+        }
+
+        /// <summary>Checks the same audio connection as dragging a wire on the canvas, without editing the graph.</summary>
+        /// <remarks>This can create a source to check its output port. The actual edit checks the ports again.</remarks>
+        public bool CanConnect(int from, int to, out string error)
+        {
+            return CanConnect(-1, from, to, out error);
         }
 
         private bool OwnsPath(string name, string path)
@@ -613,8 +733,14 @@ namespace WallstopStudios.DxAudio.Editor
         private bool TryAddNode(string name, DspChainAsset chain, Vector2 position, int from, int edge, out string error)
         {
             name = name?.Trim();
-            if (!CanName(name, -1, out error))
+            if (!CanPlace(position, out error) || !CanName(name, -1, out error))
             {
+                return false;
+            }
+
+            if (!ReferenceEquals(chain, null) && chain == null)
+            {
+                error = "The selected chain no longer exists.";
                 return false;
             }
 
@@ -674,9 +800,9 @@ namespace WallstopStudios.DxAudio.Editor
             );
         }
 
-        private bool TryWire(int edge, int from, int to, out string error)
+        private bool TryWire(int edge, int from, int to, out string error, DspGraphEdge requested = null)
         {
-            if (!CanConnect(edge, from, to, out error))
+            if (!CanConnect(edge, from, to, out error, requested))
             {
                 return false;
             }
@@ -684,11 +810,7 @@ namespace WallstopStudios.DxAudio.Editor
             string source = _asset.Nodes[from].Name;
             string target = _asset.Nodes[to].Name;
             DspGraphEdge previous = edge < 0 ? null : _asset.Edges[edge];
-            DspGraphEdge connection = previous?.CopyTo(source, target) ?? new DspGraphEdge(source, target);
-            if (!CanRoute(edge, _asset.Nodes[from], _asset.Nodes[to], connection, out error))
-            {
-                return false;
-            }
+            DspGraphEdge connection = requested ?? previous?.CopyTo(source, target) ?? new DspGraphEdge(source, target);
 
             return Commit(
                 edge < 0 ? "Connect DSP Nodes" : "Repair DSP Connection",
@@ -771,7 +893,7 @@ namespace WallstopStudios.DxAudio.Editor
             return ports.TryAddModulationEdge(from, to, wire.ParameterKey, wire.Attenuator, wire.Offset, wire.TargetEffectIndex);
         }
 
-        private bool CanConnect(int edge, int from, int to, out string error)
+        private bool CanConnect(int edge, int from, int to, out string error, DspGraphEdge requested = null)
         {
             if (IsReadOnly())
             {
@@ -797,17 +919,10 @@ namespace WallstopStudios.DxAudio.Editor
                 return false;
             }
 
-            bool modulation = 0 <= edge && _asset.Edges[edge]?.IsModulation == true;
-            if (!modulation && _asset.Nodes[to].IsSource)
+            DspGraphEdge connection = requested ?? (0 <= edge ? _asset.Edges[edge] : null);
+            bool modulation = connection?.IsModulation == true;
+            if (!modulation && !CanReceiveAudio(_asset.Nodes[to], out error))
             {
-                error = "A source node has no audio input.";
-                return false;
-            }
-
-            DspGraphAsset module = _asset.Nodes[to].Module;
-            if (!modulation && module != null && string.IsNullOrWhiteSpace(module.InputNode))
-            {
-                error = "This module has no audio input.";
                 return false;
             }
 
@@ -842,8 +957,7 @@ namespace WallstopStudios.DxAudio.Editor
                 return false;
             }
 
-            error = string.Empty;
-            return true;
+            return CanRoute(edge, _asset.Nodes[from], _asset.Nodes[to], connection, out error);
         }
 
         private bool CanUseNode(int index)
@@ -966,7 +1080,7 @@ namespace WallstopStudios.DxAudio.Editor
 
         private bool IsReadOnly()
         {
-            return AssetDatabase.Contains(_asset) && !AssetDatabase.IsOpenForEdit(_asset);
+            return _asset == null || (AssetDatabase.Contains(_asset) && !AssetDatabase.IsOpenForEdit(_asset));
         }
     }
 }
