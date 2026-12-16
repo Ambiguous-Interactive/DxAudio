@@ -353,6 +353,24 @@ namespace WallstopStudios.DxAudio
             return TryResolve(key, out SfxCue cue) && Play(cue, position);
         }
 
+        /// <summary>Plays a take matching gameplay <paramref name="context"/> from the cue listed under <paramref name="key"/>, flat.</summary>
+        public bool Play(string key, string context)
+        {
+#if UNITY_EDITOR
+            using MixMonitorPerformanceCapture.PlayScope measurement = MixMonitorPerformanceCapture.MeasurePlay(this);
+#endif
+            return TryResolve(key, out SfxCue cue) && Play(cue, context);
+        }
+
+        /// <summary>Plays a take matching gameplay <paramref name="context"/> from the cue listed under <paramref name="key"/>, at <paramref name="position"/>.</summary>
+        public bool Play(string key, string context, Vector3 position)
+        {
+#if UNITY_EDITOR
+            using MixMonitorPerformanceCapture.PlayScope measurement = MixMonitorPerformanceCapture.MeasurePlay(this);
+#endif
+            return TryResolve(key, out SfxCue cue) && Play(cue, context, position);
+        }
+
         /// <summary>Plays a one-shot cue, flat.</summary>
         /// <returns>Whether it started. <see cref="CueDropped"/> says why not.</returns>
         public bool Play(SfxCue cue)
@@ -372,6 +390,26 @@ namespace WallstopStudios.DxAudio
             return TryStart(cue, PlaybackMode.OneShot, position, out _);
         }
 
+        /// <summary>Plays a take of <paramref name="cue"/> matching gameplay <paramref name="context"/>, flat.</summary>
+        /// <returns>Whether a matching take started. Returns <see langword="false"/> when no playable take matches <paramref name="context"/>.</returns>
+        public bool Play(SfxCue cue, string context)
+        {
+#if UNITY_EDITOR
+            using MixMonitorPerformanceCapture.PlayScope measurement = MixMonitorPerformanceCapture.MeasurePlay(this);
+#endif
+            return TryStart(cue, PlaybackMode.OneShot, position: null, out _, context: context ?? string.Empty);
+        }
+
+        /// <summary>Plays a take of <paramref name="cue"/> matching gameplay <paramref name="context"/> at <paramref name="position"/>.</summary>
+        /// <returns>Whether a matching take started. Returns <see langword="false"/> when no playable take matches <paramref name="context"/>.</returns>
+        public bool Play(SfxCue cue, string context, Vector3 position)
+        {
+#if UNITY_EDITOR
+            using MixMonitorPerformanceCapture.PlayScope measurement = MixMonitorPerformanceCapture.MeasurePlay(this);
+#endif
+            return TryStart(cue, PlaybackMode.OneShot, position, out _, context: context ?? string.Empty);
+        }
+
         /// <summary>Starts a looping cue that holds its voice until <see cref="StopLoop"/> is given the handle.</summary>
         public bool TryPlayLooping(SfxCue cue, out SfxLoopHandle handle)
         {
@@ -382,6 +420,18 @@ namespace WallstopStudios.DxAudio
         public bool TryPlayLooping(SfxCue cue, Vector3 position, out SfxLoopHandle handle)
         {
             return TryStart(cue, PlaybackMode.Continuous, position, out handle);
+        }
+
+        /// <summary>Starts a held loop choosing from takes matching gameplay <paramref name="context"/>.</summary>
+        public bool TryPlayLooping(SfxCue cue, string context, out SfxLoopHandle handle)
+        {
+            return TryStart(cue, PlaybackMode.Continuous, position: null, out handle, context: context ?? string.Empty);
+        }
+
+        /// <summary>Starts a held loop at a world position choosing from takes matching gameplay <paramref name="context"/>.</summary>
+        public bool TryPlayLooping(SfxCue cue, string context, Vector3 position, out SfxLoopHandle handle)
+        {
+            return TryStart(cue, PlaybackMode.Continuous, position, out handle, context: context ?? string.Empty);
         }
 
         /// <summary>Starts one pass of a looping cue at the take's offset. Keeps its voice for the next signal.</summary>
@@ -398,6 +448,18 @@ namespace WallstopStudios.DxAudio
         public bool TryPlayDrivenLoop(SfxCue cue, Vector3 position, out SfxLoopHandle handle)
         {
             return TryStart(cue, PlaybackMode.Driven, position, out handle);
+        }
+
+        /// <summary>Starts a driven loop choosing from takes matching gameplay <paramref name="context"/>.</summary>
+        public bool TryPlayDrivenLoop(SfxCue cue, string context, out SfxLoopHandle handle)
+        {
+            return TryStart(cue, PlaybackMode.Driven, null, out handle, context: context ?? string.Empty);
+        }
+
+        /// <summary>Starts a driven loop at a world position choosing from takes matching gameplay <paramref name="context"/>.</summary>
+        public bool TryPlayDrivenLoop(SfxCue cue, string context, Vector3 position, out SfxLoopHandle handle)
+        {
+            return TryStart(cue, PlaybackMode.Driven, position, out handle, context: context ?? string.Empty);
         }
 
         /// <summary>Restarts the same take at its stored offset without drawing new variation or taking another voice.</summary>
@@ -705,7 +767,7 @@ namespace WallstopStudios.DxAudio
             return Drop(null, SfxDropReason.NotPlayable);
         }
 
-        private bool TryStart(SfxCue cue, PlaybackMode mode, Vector3? position, out SfxLoopHandle handle)
+        private bool TryStart(SfxCue cue, PlaybackMode mode, Vector3? position, out SfxLoopHandle handle, string context = null)
         {
             bool looping = mode != PlaybackMode.OneShot;
             if (_preparing)
@@ -714,7 +776,8 @@ namespace WallstopStudios.DxAudio
                 return Drop(cue, SfxDropReason.NoVoice);
             }
 
-            if (cue == null || !cue.IsPlayable)
+            bool playable = cue != null && (context == null ? cue.IsPlayable : cue.HasPlayableVariantFor(context));
+            if (!playable)
             {
                 handle = new();
                 return Drop(cue, SfxDropReason.NotPlayable);
@@ -797,7 +860,7 @@ namespace WallstopStudios.DxAudio
                 }
 
                 seeded = !_seedPending && !_rebuildPending;
-                resolved = seeded && _playback.TryResolve(cue, ref _pendingClip, out play) && VoiceClip.CanStart(play.Clip);
+                resolved = seeded && _playback.TryResolve(cue, context, ref _pendingClip, out play) && VoiceClip.CanStart(play.Clip);
                 if (resolved && !_rebuildPending && voice != null)
                 {
                     // A stopped one-shot cannot resume, even if a cold effect cancels its replacement.

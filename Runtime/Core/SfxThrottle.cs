@@ -12,6 +12,9 @@ namespace WallstopStudios.DxAudio
     /// equality: <c>SfxPlayer</c> uses the cue asset itself. The key is a type parameter, so a game that keys
     /// cues by a struct does not box one per sound played.
     ///
+    /// A non-finite time or interval returns false and leaves the previous window unchanged.
+    /// A finite interval of zero or less lets each call start a new window.
+    ///
     /// The <see langword="double"/> overloads keep a short window exact when a game has run for hours. A
     /// <see langword="float"/> clock cannot represent a millisecond step at a large elapsed time, so the window
     /// shrinks. The <see langword="float"/> overloads remain for callers that already hold a float clock.
@@ -66,7 +69,7 @@ namespace WallstopStudios.DxAudio
         /// </remarks>
         public bool IsReady(TKey key, double now, double minimumIntervalSeconds)
         {
-            if (TypeTraits<TKey>.CanBeNull && key == null)
+            if ((TypeTraits<TKey>.CanBeNull && key == null) || !AudioMath.IsFinite(now) || !AudioMath.IsFinite(minimumIntervalSeconds))
             {
                 return false;
             }
@@ -80,7 +83,7 @@ namespace WallstopStudios.DxAudio
         /// </summary>
         public bool IsReady(TKey key, float now, float minimumIntervalSeconds)
         {
-            if (TypeTraits<TKey>.CanBeNull && key == null)
+            if ((TypeTraits<TKey>.CanBeNull && key == null) || !AudioMath.IsFinite(now) || !AudioMath.IsFinite(minimumIntervalSeconds))
             {
                 return false;
             }

@@ -82,15 +82,17 @@ namespace WallstopStudios.DxAudio
         /// would not be a one-block glitch: the effect would stay dead until it is reset. Setters refuse one rather
         /// than pass it on.
         /// </remarks>
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public static bool IsFinite(float value)
         {
-            return !float.IsNaN(value) && !float.IsInfinity(value);
+            return float.NegativeInfinity < value && value < float.PositiveInfinity;
         }
 
         /// <summary>Whether <paramref name="value"/> is a finite double-precision number.</summary>
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public static bool IsFinite(double value)
         {
-            return !double.IsNaN(value) && !double.IsInfinity(value);
+            return double.NegativeInfinity < value && value < double.PositiveInfinity;
         }
 
         /// <summary>Converts raw <see cref="Stopwatch"/> ticks into milliseconds.</summary>

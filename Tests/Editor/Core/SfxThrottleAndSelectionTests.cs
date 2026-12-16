@@ -34,6 +34,42 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             Assert.That(throttle.TryBegin("step", second, 0.05f), Is.EqualTo(expected));
         }
 
+        [TestCase(float.NaN, false, TestName = "A float clock refuses NaN without changing the window")]
+        [TestCase(float.PositiveInfinity, false, TestName = "A float clock refuses positive infinity without changing the window")]
+        [TestCase(float.NegativeInfinity, false, TestName = "A float clock refuses negative infinity without changing the window")]
+        [TestCase(float.NaN, true, TestName = "A double clock refuses NaN without changing the window")]
+        [TestCase(float.PositiveInfinity, true, TestName = "A double clock refuses positive infinity without changing the window")]
+        [TestCase(float.NegativeInfinity, true, TestName = "A double clock refuses negative infinity without changing the window")]
+        public void AThrottleRefusesNonFiniteTimesAndIntervals(float invalid, bool useDouble)
+        {
+            SfxThrottle<string> throttle = new();
+            AssertRefused(invalid, 1f);
+            AssertRefused(2f, invalid);
+            Assert.That(throttle.TryBegin("step", 1d, 1d), Is.True, "a fresh key still starts");
+            AssertRefused(invalid, 0f);
+            AssertRefused(1.5f, invalid);
+            Assert.That(throttle.IsReady("step", 1.5d, 1d), Is.False, "the original window still applies");
+            Assert.That(throttle.TryBegin("step", 2d, 1d), Is.True, "the original deadline still works");
+
+            void AssertRefused(float now, float interval)
+            {
+                bool ready = useDouble ? throttle.IsReady("step", (double)now, interval) : throttle.IsReady("step", now, interval);
+                bool started = useDouble ? throttle.TryBegin("step", (double)now, interval) : throttle.TryBegin("step", now, interval);
+                Assert.That(ready, Is.False, $"IsReady at {now} with interval {interval}");
+                Assert.That(started, Is.False, $"TryBegin at {now} with interval {interval}");
+            }
+        }
+
+        [Test]
+        public void AThrottleAcceptsBothEndsOfEachFiniteClock()
+        {
+            SfxThrottle<int> throttle = new();
+            Assert.That(throttle.TryBegin(0, float.MinValue, float.MaxValue), Is.True);
+            Assert.That(throttle.TryBegin(0, float.MaxValue, float.MinValue), Is.True);
+            Assert.That(throttle.TryBegin(1, double.MinValue, double.MaxValue), Is.True);
+            Assert.That(throttle.TryBegin(1, double.MaxValue, double.MinValue), Is.True);
+        }
+
         [Test]
         public void ThrottleKeepsKeysApartAndZeroIntervalsOpen()
         {

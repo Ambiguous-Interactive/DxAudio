@@ -328,6 +328,54 @@ namespace WallstopStudios.DxAudio
             return false;
         }
 
+        /// <summary>How many playable takes belong to gameplay <paramref name="context"/>.</summary>
+        public int PlayableVariantCountFor(string context)
+        {
+            int count = 0;
+            foreach (SfxVariant variant in _variants)
+            {
+                if (variant != null && variant.IsPlayable && variant.MatchesContext(context))
+                {
+                    ++count;
+                }
+            }
+
+            return count;
+        }
+
+        /// <summary>Whether any playable take belongs to gameplay <paramref name="context"/>. Stops at the first match.</summary>
+        public bool HasPlayableVariantFor(string context)
+        {
+            return TryGetPlayableVariantFor(context, 0, out _);
+        }
+
+        /// <summary>The <paramref name="playableIndex"/>-th playable take belonging to gameplay <paramref name="context"/>.</summary>
+        public bool TryGetPlayableVariantFor(string context, int playableIndex, out SfxVariant variant)
+        {
+            if (0 <= playableIndex)
+            {
+                int seen = 0;
+                foreach (SfxVariant candidate in _variants)
+                {
+                    if (candidate == null || !candidate.IsPlayable || !candidate.MatchesContext(context))
+                    {
+                        continue;
+                    }
+
+                    if (seen == playableIndex)
+                    {
+                        variant = candidate;
+                        return true;
+                    }
+
+                    ++seen;
+                }
+            }
+
+            variant = null;
+            return false;
+        }
+
         /// <summary>Where a one-shot or continuous loop of <paramref name="variant"/> begins, in seconds.</summary>
         /// <remarks>
         /// <c>AudioSource.loop</c> restarts at sample zero, so an engine-looped cue starts there too: trimming

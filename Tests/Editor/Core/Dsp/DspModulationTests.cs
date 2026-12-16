@@ -735,5 +735,95 @@ namespace WallstopStudios.DxAudio.Tests
                 Assert.That(chosen == 0 || chosen == 1, Is.True, $"Zero-probability index {chosen} must never be chosen");
             }
         }
+
+        [TestCase(1, false, TestName = "A trigger pair fires in connection order at the new level")]
+        [TestCase(1, true, TestName = "Swapping trigger wires reverses the hits")]
+        [TestCase(32, true, TestName = "All 128 wires work after a short block and after solo")]
+        public void ASharedClockDeliversBothHitsAtTheNewLevel(int voices, bool reverse)
+        {
+            DspGraph graph = new();
+            Assert.That(graph.TryAddSource(new PulseTrain(), out int clock), Is.True);
+            Assert.That(graph.TryAddNode(new DspChain(), out int bus), Is.True);
+            int voice = -1;
+            for (int i = 0; i < voices; ++i)
+            {
+                Assert.That(graph.TryAddSource(new HitPair(), out voice), Is.True);
+                Assert.That(graph.TryAddModulationEdge(clock, voice, reverse ? "b" : "a"), Is.True);
+                Assert.That(graph.TryAddEdge(voice, bus), Is.True);
+                Assert.That(graph.TryAddModulationEdge(clock, voice, "level", 0.5f), Is.True);
+                Assert.That(graph.TryAddModulationEdge(clock, voice, reverse ? "a" : "b"), Is.True);
+            }
+
+            CheckHits(bus, voices);
+            Assert.That(graph.TryPrepare(0, BlockFrames, 1, bus), Is.False);
+            Assert.That(graph.TrySolo(-1, bus, voice, out _, out int solo), Is.True);
+            CheckHits(solo, 1);
+
+            void CheckHits(int outputNode, int count)
+            {
+                Assert.That(graph.TryPrepare(96_000, BlockFrames, 1, outputNode, out string error), Is.True, error);
+                const int Frames = 48;
+                float[] samples = new float[Frames];
+                graph.Process(samples, 0, 13, 1);
+                graph.Process(samples, 13, Frames - 13, 1);
+                float hit = count * (reverse ? 21 : 12) * 0.5f / 512f;
+                for (int frame = 0; frame < Frames; ++frame)
+                {
+                    Assert.That(samples[frame], Is.EqualTo(frame == 11 || frame == 32 ? hit : 0f), $"frame {frame} with {count} voices");
+                }
+            }
+        }
+
+        private sealed class PulseTrain : DspSource
+        {
+            public override string DisplayName => "Pulse train";
+            public override DspPortKind OutputKind => DspPortKind.Control;
+
+            private int _frame;
+
+            public override void Reset()
+            {
+                _frame = 0;
+            }
+
+            public override void Process(float[] buffer, int offset, int count, int channels)
+            {
+                // The invalid sample in the middle of the first pulse must not cause another rise.
+                for (int i = 0; i < count; ++i, ++_frame)
+                {
+                    bool high = (11 <= _frame && _frame <= 14) || _frame == 32;
+                    buffer[offset + i] =
+                        _frame == 13 ? float.NaN
+                        : high ? 1f
+                        : 0f;
+                }
+            }
+
+            protected override void PrepareCore(int sampleRate, int maxBlockSize, int channels) { }
+        }
+
+        private sealed class HitPair : DspSource
+        {
+            public override string DisplayName => "Hit pair";
+
+            private float _level;
+            private float _hit;
+
+            public HitPair()
+            {
+                RegisterParameter("level", () => _level, value => _level = value);
+                RegisterWriteOnlyParameter("a", value => _hit = (_hit * 10f) + _level);
+                RegisterWriteOnlyParameter("b", value => _hit = (_hit * 10f) + (2f * _level));
+            }
+
+            public override void Process(float[] buffer, int offset, int count, int channels)
+            {
+                Array.Clear(buffer, offset, count);
+                buffer[offset] = _hit / 512f;
+                _hit = 0f;
+            }
+
+            protected override void PrepareCore(int sampleRate, int maxBlockSize, int channels) { }
+        }
     }
 }

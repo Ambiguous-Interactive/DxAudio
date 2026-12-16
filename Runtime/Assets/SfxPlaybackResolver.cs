@@ -10,8 +10,8 @@ namespace WallstopStudios.DxAudio
     {
         internal DspWarmClipCache WarmClips => _warmClips;
 
-        private readonly SfxSelection<SfxCue> _selection = new();
-        private readonly Dictionary<SfxCue, SfxShuffleBag> _bags = new();
+        private readonly SfxSelection<SelectionKey> _selection = new(SelectionKeyComparer.Instance);
+        private readonly Dictionary<SelectionKey, SfxShuffleBag> _bags = new(SelectionKeyComparer.Instance);
         private readonly DspWarmClipCache _warmClips = new();
         private ISfxRandom _takeAndPitch;
         private ISfxRandom _level;
@@ -56,7 +56,19 @@ namespace WallstopStudios.DxAudio
             int variantCount = variants.Count;
             if (cue.Variation.UseShuffle)
             {
-                BagFor(cue).Reserve(variantCount);
+                BagFor(new SelectionKey(cue)).Reserve(variantCount);
+                for (int index = 0; index < variantCount; ++index)
+                {
+                    SfxVariant candidate = variants[index];
+                    if (candidate != null && candidate.IsPlayable && 0 < candidate.Context.Length)
+                    {
+                        SelectionKey contextKey = new(cue, candidate.Context);
+                        if (!_bags.ContainsKey(contextKey))
+                        {
+                            BagFor(contextKey).Reserve(cue.PlayableVariantCountFor(candidate.Context));
+                        }
+                    }
+                }
             }
 
             bool allReady = true;
@@ -112,23 +124,29 @@ namespace WallstopStudios.DxAudio
 
         internal bool TryResolve(SfxCue cue, ref AudioClip pending, out SfxPlayback play)
         {
+            return TryResolve(cue, context: null, ref pending, out play);
+        }
+
+        internal bool TryResolve(SfxCue cue, string context, ref AudioClip pending, out SfxPlayback play)
+        {
             if (cue == null)
             {
                 play = new();
                 return false;
             }
 
-            return TryResolve(cue, cue.TakeRevision, cue.Variation, cue.PitchJitter, cue.Volume, null, ref pending, out play);
+            return TryResolve(cue, context, cue.TakeRevision, cue.Variation, cue.PitchJitter, cue.Volume, null, ref pending, out play);
         }
 
         internal bool TryResolve(SfxCue cue, int takeRevision, SfxVariation variation, float legacyJitter, float cueVolume, float[] takeGains, out SfxPlayback play)
         {
             AudioClip pending = null;
-            return TryResolve(cue, takeRevision, variation, legacyJitter, cueVolume, takeGains, ref pending, out play);
+            return TryResolve(cue, context: null, takeRevision, variation, legacyJitter, cueVolume, takeGains, ref pending, out play);
         }
 
         private bool TryResolve(
             SfxCue cue,
+            string context,
             int takeRevision,
             SfxVariation variation,
             float legacyJitter,
@@ -138,35 +156,46 @@ namespace WallstopStudios.DxAudio
             out SfxPlayback play
         )
         {
-            int count = cue == null ? 0 : cue.PlayableVariantCount;
+            bool filtered = context != null;
+            int count = cue == null ? 0 : (filtered ? cue.PlayableVariantCountFor(context) : cue.PlayableVariantCount);
             if (count == 0)
             {
                 play = new();
                 return false;
             }
 
-            bool followed = _selection.TryFollow(cue, cue.FollowsTakeOf, count, out int index);
+            SelectionKey key = filtered ? new SelectionKey(cue, context) : new SelectionKey(cue);
+            SfxCue leader = cue.FollowsTakeOf;
+            bool followed = false;
+            int index = 0;
+            if (leader != null)
+            {
+                SelectionKey leaderKey = filtered ? new SelectionKey(leader, context) : new SelectionKey(leader);
+                followed = _selection.TryFollow(key, leaderKey, count, out index);
+            }
+
             if (followed)
             {
-                RestartBag(cue);
+                RestartBag(key);
             }
             else if (variation.UseShuffle)
             {
-                int previous = _selection.TryGetLast(cue, out int last) ? last : -1;
-                index = BagFor(cue).Next(count, takeRevision, previous, Draw(_takeAndPitch));
-                _selection.Remember(cue, index);
+                int previous = _selection.TryGetLast(key, out int last) ? last : -1;
+                index = BagFor(key).Next(count, takeRevision, previous, Draw(_takeAndPitch));
+                _selection.Remember(key, index);
             }
             else
             {
-                RestartBag(cue);
-                if (!_selection.TryNext(cue, count, Draw(_takeAndPitch), out index))
+                RestartBag(key);
+                if (!_selection.TryNext(key, count, Draw(_takeAndPitch), out index))
                 {
                     play = new();
                     return false;
                 }
             }
 
-            if (!cue.TryGetPlayableVariant(index, out SfxVariant variant))
+            bool found = filtered ? cue.TryGetPlayableVariantFor(context, index, out SfxVariant variant) : cue.TryGetPlayableVariant(index, out variant);
+            if (!found)
             {
                 play = new();
                 return false;
@@ -194,22 +223,83 @@ namespace WallstopStudios.DxAudio
             return true;
         }
 
-        private SfxShuffleBag BagFor(SfxCue cue)
+        private SfxShuffleBag BagFor(in SelectionKey key)
         {
-            if (!_bags.TryGetValue(cue, out SfxShuffleBag bag))
+            if (!_bags.TryGetValue(key, out SfxShuffleBag bag))
             {
                 bag = new SfxShuffleBag();
-                _bags.Add(cue, bag);
+                _bags.Add(key, bag);
             }
 
             return bag;
         }
 
-        private void RestartBag(SfxCue cue)
+        private void RestartBag(in SelectionKey key)
         {
-            if (0 < _bags.Count && _bags.TryGetValue(cue, out SfxShuffleBag bag))
+            if (0 < _bags.Count && _bags.TryGetValue(key, out SfxShuffleBag bag))
             {
                 bag.Restart();
+            }
+        }
+
+        private readonly struct SelectionKey : IEquatable<SelectionKey>
+        {
+            public readonly SfxCue Cue;
+            public readonly string Context;
+            public readonly bool Filtered;
+
+            public SelectionKey(SfxCue cue)
+            {
+                Cue = cue;
+                Context = null;
+                Filtered = false;
+            }
+
+            public SelectionKey(SfxCue cue, string context)
+            {
+                Cue = cue;
+                Context = context ?? string.Empty;
+                Filtered = true;
+            }
+
+            public bool Equals(SelectionKey other)
+            {
+                return ReferenceEquals(Cue, other.Cue) && Filtered == other.Filtered && string.Equals(Context, other.Context, StringComparison.Ordinal);
+            }
+
+            public override bool Equals(object obj)
+            {
+                return obj is SelectionKey other && Equals(other);
+            }
+
+            public override int GetHashCode()
+            {
+                unchecked
+                {
+                    int hash = !ReferenceEquals(Cue, null) ? Cue.GetHashCode() : 0;
+                    hash = (hash * 397) ^ (Filtered ? 1 : 0);
+                    if (Context != null)
+                    {
+                        hash = (hash * 397) ^ StringComparer.Ordinal.GetHashCode(Context);
+                    }
+
+                    return hash;
+                }
+            }
+        }
+
+        private sealed class SelectionKeyComparer : IEqualityComparer<SelectionKey>
+        {
+            public static readonly SelectionKeyComparer Instance = new();
+
+            public bool Equals(SelectionKey x, SelectionKey y)
+            {
+                return x.Equals(y);
+            }
+
+            public int GetHashCode(SelectionKey obj)
+            {
+                return obj.GetHashCode();
             }
         }
 

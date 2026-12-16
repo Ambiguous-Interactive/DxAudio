@@ -19,7 +19,7 @@ doc_type: reference
 | Field                        | Does                                                                                                              |
 | ---------------------------- | ----------------------------------------------------------------------------------------------------------------- |
 | **Key**                      | The name `Play(string)` looks up in the library. Optional for cues played by reference.                           |
-| **Takes**                    | The recordings. Each has its own start offset and level reduction from -24 to 0 dB.                               |
+| **Takes**                    | The recordings. Each has its own start offset, level reduction from -24 to 0 dB, and optional gameplay context.   |
 | **Shuffle Takes**            | Plays each available take once per cycle. With this off, a draw excludes only the last take.                      |
 | **Volume**                   | Gain for this cue, applied on the voice.                                                                          |
 | **Pitch Jitter**             | Legacy random pitch around the recording's original pitch.                                                        |
@@ -37,6 +37,16 @@ doc_type: reference
 | **Follows Take Of**          | Plays the same take number as another cue, so two halves of one performance match.                                |
 
 The playback call controls looping. An `AudioClip` has no loop flag.
+
+### Rate limits in code
+
+Use `SfxThrottle<TKey>` to share a cooldown across calls with the same key. Pass the current time and
+minimum interval in seconds. `IsReady` checks the key without starting a window. `TryBegin` starts
+one if the key is ready. A zero or negative interval allows every finite start. Both methods reject
+NaN and infinity in either argument and leave the last start intact.
+
+For long sessions, use a `double` clock. The `float` overload compares elapsed time in single
+precision, so adding a short interval to a large timestamp can round down to an earlier time.
 
 ## Duck fields
 
