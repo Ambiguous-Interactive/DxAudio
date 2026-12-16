@@ -5,11 +5,11 @@
     "dsp-graph": [1920, 1080]
   },
   "provenance": {
-    "revision": "23cbf8cc5abe44a3bb228866e988866683e16d83",
+    "revision": "1f4e1e82d65db7024c7f0e93953e88fae7e46409",
     "unity": "6000.5.2f1",
     "skin": "dark",
     "graphicsApi": "Direct3D12",
-    "capturedAt": "2026-12-16T23:17:27Z"
+    "capturedAt": "2026-12-16T23:45:21Z"
   },
   "sources": {
     ".net-tests/UnityValidation/GraphCanvasCapture.cs": "bc5aabf7e6f08bb4d7481e092cfd768efcd1ace9f453c2cb2d079b1cb883cdc9",
@@ -25,15 +25,15 @@
     "Editor/DxAudioValidation.cs": "9a0acd540cd295e3f7f8c53f43006f7cd7ae219dcac4fac9950afd8e4bae9ca0",
     "Editor/DxAudioProblemSettings.cs": "2819f01c92116fc513c0a5314ab89acdf79c9177dcafea0ae781f59029d663ae",
     "Editor/SfxCueEditor.cs": "becf227bd1d719c01e1d74f8ce7343ed5dd793454e5e086aa8473605850697fe",
-    "Editor/DxAudioAuthoringWindow.cs": "7fd17b7a2fb47e2d91dba4fe791a922fc4352cb0b4e086a647e18dc6fe9087cf",
+    "Editor/DxAudioAuthoringWindow.cs": "482a02b2741177837616255030347bf2af3986d8f3c716430bea6d6eb71f4457",
     "Editor/DspGraphBudgetBar.cs": "5eb667d67eb85df5fd586805b37db91d4172be21e1457268510ac8463246dc2c",
-    "Editor/DspGraphCanvas.cs": "96672bb3c786ae4192e9e011db2ba35fa65ac2a8dd36aa0a09040d8e48cc7d14",
+    "Editor/DspGraphCanvas.cs": "34f6c9062aaf41d234c4c0cd6f96293cfa2b0d5b1a3d148701f1466298cfb05c",
     "Editor/DspGraphWireRouter.cs": "be239276e0daeacd060ed19d92f7915ec50f5e9d6c615051a3c0b24670541600",
-    "Editor/DspGraphEdits.cs": "b65bb990e5ab19292e793a1a2284a3dae02edf9c67c3b4bfaefa51d566b66119",
+    "Editor/DspGraphEdits.cs": "7ae49db0bedc37c6f6f481d6717fc6578423baaa91bf243ca7c9be81ad0bfe83",
     "Editor/DspGraphMinimap.cs": "9ea283be2657616153baa4a37b46c471cb56b8ce63a77cc570c932483515c76d",
     "Editor/DspGraphSpectrumView.cs": "376f091fc33a81adac11cb62c532c11ea6eec302159b3ee845c2a25d550f5543",
     "Editor/DspGraphNodeMeter.cs": "3e1a82162a5385d31c8e2154e4860e525999ea8b8a3cb81b3b1050e63e98dd1d",
-    "Editor/DspAuditionPanel.cs": "515758dc779d13a05578d788f28244a3c864e00c9746b5f2976da8a402d6c783"
+    "Editor/DspAuditionPanel.cs": "9f151736a156a4c7d53bef698596e30cb7d2726d7afda4aa44162eb40f367e49"
   },
   "sha256": {
     "cue-authoring.png": "a7972ffa4dff9d0ca8949bda86eeb429066b189ef22f2fa094aa3d3c83e21c2a",
