@@ -181,6 +181,51 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             }
         }
 
+        private static IEnumerator CheckStudioPeak(MadeObjects made)
+        {
+            int rate = AudioSettings.outputSampleRate;
+            AudioClip clip = made.Track(AudioClip.Create("Right channel", 2 * rate, 2, rate, false));
+            float[] pcm = new float[clip.samples * 2];
+            for (int index = 0; index < clip.samples; ++index)
+            {
+                pcm[2 * index + 1] = 0.5f * (float)Math.Sin(2d * Math.PI * 440d * index / rate);
+            }
+            Assert.That(clip.SetData(pcm, 0), Is.True);
+            SfxCue cue = made.Track(SfxCue.Create(new[] { new SfxVariant(clip) }));
+            SfxLibrary bank = made.Track(SfxLibrary.Create(new[] { cue }));
+            DxAudioStudio studio = new();
+            AudioLayout layout = new();
+            layout.Refresh();
+            studio.Load(new UnityEngine.Object[] { bank });
+            Assert.That(studio.TrySelect(cue, bank), Is.True);
+            try
+            {
+                Assert.That(studio.Play() != null, Is.True);
+                float source = 0f;
+                float output = 0f;
+                for (int frame = 0; frame < 20; ++frame)
+                {
+                    yield return null;
+                    float rendered = RenderPeak(layout.Channels, out int frames);
+                    if (5 <= frame && 0 < frames)
+                    {
+                        Assert.That(studio.TrySamplePeak(out float peak), Is.True);
+                        source = Math.Max(source, peak);
+                        output = Math.Max(output, rendered);
+                    }
+                }
+                TestContext.Out.WriteLine($"Studio right channel source peak {source:F6} and output peak {output:F6}.");
+                Assert.That(output, Is.GreaterThan(0.1f));
+                Assert.That(source, Is.EqualTo(output).Within(0.01f));
+            }
+            finally
+            {
+                studio.Stop();
+            }
+            Assert.That(studio.TrySamplePeak(out float after), Is.False);
+            Assert.That(after, Is.Zero);
+        }
+
         private static AudioClip CreateStereoTone(MadeObjects made)
         {
             const int sampleCount = MixMonitorPlayerMeter.SampleCount;
@@ -382,6 +427,7 @@ namespace WallstopStudios.DxAudio.Tests.Editor
                 {
                     yield return CheckDuckResponse(made);
                     yield return CheckSfxPan(made);
+                    yield return CheckStudioPeak(made);
                 }
                 finally
                 {
