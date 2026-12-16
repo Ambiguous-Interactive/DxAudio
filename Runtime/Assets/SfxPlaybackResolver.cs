@@ -60,7 +60,7 @@ namespace WallstopStudios.DxAudio
                 for (int index = 0; index < variantCount; ++index)
                 {
                     SfxVariant candidate = variants[index];
-                    if (candidate != null && candidate.IsPlayable && 0 < candidate.Context.Length)
+                    if (candidate != null && candidate.IsPlayable)
                     {
                         SelectionKey contextKey = new(cue, candidate.Context);
                         if (!_bags.ContainsKey(contextKey))

@@ -1057,11 +1057,11 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             int played = 0;
             void Step()
             {
-                if (player.Play(footstep, "wood/walk"))
+                if (player.PlayForContext(footstep, "wood/walk"))
                 {
                     ++played;
                 }
-                if (player.Play(footstep, "tile/walk"))
+                if (player.PlayForContext(footstep, "tile/walk"))
                 {
                     ++played;
                 }
