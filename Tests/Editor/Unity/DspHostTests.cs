@@ -921,6 +921,288 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             Assert.That(Peak(mono), Is.EqualTo(0.1f).Within(0.001f), "a new play clears every width, not only the one its first block used");
         }
 
+        [TestCase(false)]
+        [TestCase(true)]
+        public void AReentrantFactorySelectionWinsOnHostAndListener(bool clearToNull)
+        {
+            using MadeObjects made = new();
+            CallbackGainAsset secondAsset = made.Track(ScriptableObject.CreateInstance<CallbackGainAsset>());
+            secondAsset.Gain = 0.75f;
+            DspChainAsset secondChain = Chain(made, secondAsset);
+            DspGraphAsset secondGraph = Graph(made, secondAsset);
+
+            CallbackGainAsset firstAsset = made.Track(ScriptableObject.CreateInstance<CallbackGainAsset>());
+            firstAsset.Gain = 0.5f;
+            DspChainAsset firstChain = Chain(made, firstAsset);
+            DspGraphAsset firstGraph = Graph(made, firstAsset);
+
+            AudioFilterHost host = Host(made, null);
+            bool switched = false;
+            firstAsset.OnCreate = () =>
+            {
+                if (!switched)
+                {
+                    switched = true;
+                    host.Chain = clearToNull ? null : secondChain;
+                }
+            };
+            host.Chain = firstChain;
+            Assert.That(host.Chain == (clearToNull ? null : secondChain), Is.True);
+            float[] block = FullScale(host.ChannelCount * 4);
+            host.ProcessBuffer(block, host.ChannelCount);
+            Assert.That(block[0], Is.EqualTo(clearToNull ? 1f : 0.75f).Within(0.0001f));
+
+            AudioFilterHost busHost = Host(made, null);
+            switched = false;
+            firstAsset.OnCreate = () =>
+            {
+                if (!switched)
+                {
+                    switched = true;
+                    busHost.BusChain = clearToNull ? null : secondChain;
+                }
+            };
+            busHost.BusChain = firstChain;
+            Assert.That(busHost.BusChain == (clearToNull ? null : secondChain), Is.True);
+            block = FullScale(busHost.ChannelCount * 4);
+            busHost.ProcessBuffer(block, busHost.ChannelCount);
+            Assert.That(block[0], Is.EqualTo(clearToNull ? 1f : 0.75f).Within(0.0001f));
+
+            AudioFilterHost graphHost = Host(made, null);
+            switched = false;
+            firstAsset.OnCreate = () =>
+            {
+                if (!switched)
+                {
+                    switched = true;
+                    graphHost.Graph = clearToNull ? null : secondGraph;
+                }
+            };
+            graphHost.Graph = firstGraph;
+            Assert.That(graphHost.Graph == (clearToNull ? null : secondGraph), Is.True);
+            block = FullScale(graphHost.ChannelCount * 4);
+            graphHost.ProcessBuffer(block, graphHost.ChannelCount);
+            Assert.That(block[0], Is.EqualTo(clearToNull ? 1f : 0.75f).Within(0.0001f));
+
+            AudioMixBus mixBus = made.Track(new GameObject("listener")).AddComponent<AudioMixBus>();
+            switched = false;
+            firstAsset.OnCreate = () =>
+            {
+                if (!switched)
+                {
+                    switched = true;
+                    mixBus.Chain = clearToNull ? null : secondChain;
+                }
+            };
+            mixBus.Chain = firstChain;
+            Assert.That(mixBus.Chain == (clearToNull ? null : secondChain), Is.True);
+            block = FullScale(mixBus.ChannelCount * 4);
+            mixBus.ProcessBuffer(block, mixBus.ChannelCount);
+            Assert.That(block[0], Is.EqualTo(clearToNull ? 1f : 0.75f).Within(0.0001f));
+        }
+
+        [Test]
+        public void ADeviceRefreshDuringEffectSetupRebuildsHostAndListener()
+        {
+            using MadeObjects made = new();
+            CallbackGainAsset effectAsset = made.Track(ScriptableObject.CreateInstance<CallbackGainAsset>());
+            DspChainAsset chain = Chain(made, effectAsset);
+            DspGraphAsset graph = Graph(made, effectAsset);
+
+            AudioFilterHost host = Host(made, null);
+            int calls = 0;
+            effectAsset.Gain = 0.5f;
+            effectAsset.OnCreate = () =>
+            {
+                if (++calls == 1)
+                {
+                    effectAsset.Gain = 0.25f;
+                    host.OnAudioConfigurationChanged(deviceChanged: true);
+                }
+            };
+            host.Chain = chain;
+            Assert.That(host.Chain == chain, Is.True);
+            Assert.That(host.ChannelCount < calls, Is.True);
+            float[] block = FullScale(host.ChannelCount * 4);
+            host.ProcessBuffer(block, host.ChannelCount);
+            Assert.That(block[0], Is.EqualTo(0.25f).Within(0.0001f));
+
+            AudioFilterHost graphHost = Host(made, null);
+            calls = 0;
+            effectAsset.Gain = 0.5f;
+            effectAsset.OnCreate = () =>
+            {
+                if (++calls == 1)
+                {
+                    effectAsset.Gain = 0.25f;
+                    graphHost.OnAudioConfigurationChanged(deviceChanged: true);
+                }
+            };
+            graphHost.Graph = graph;
+            Assert.That(graphHost.Graph == graph, Is.True);
+            Assert.That(graphHost.ChannelCount < calls, Is.True);
+            block = FullScale(graphHost.ChannelCount * 4);
+            graphHost.ProcessBuffer(block, graphHost.ChannelCount);
+            Assert.That(block[0], Is.EqualTo(0.25f).Within(0.0001f));
+
+            AudioMixBus mixBus = made.Track(new GameObject("listener-refresh")).AddComponent<AudioMixBus>();
+            calls = 0;
+            effectAsset.Gain = 0.5f;
+            effectAsset.OnCreate = () =>
+            {
+                if (++calls == 1)
+                {
+                    effectAsset.Gain = 0.25f;
+                    mixBus.OnAudioConfigurationChanged(deviceChanged: true);
+                }
+            };
+            mixBus.Chain = chain;
+            Assert.That(mixBus.Chain == chain, Is.True);
+            Assert.That(mixBus.ChannelCount < calls, Is.True);
+            block = FullScale(mixBus.ChannelCount * 4);
+            mixBus.ProcessBuffer(block, mixBus.ChannelCount);
+            Assert.That(block[0], Is.EqualTo(0.25f).Within(0.0001f));
+        }
+
+        [Test]
+        public void AFailedReplacementAfterDeviceRefreshKeepsThePreviousStageRunning()
+        {
+            using MadeObjects made = new();
+            CallbackGainAsset keptAsset = made.Track(ScriptableObject.CreateInstance<CallbackGainAsset>());
+            keptAsset.Gain = 0.5f;
+            DspChainAsset keptChain = Chain(made, keptAsset);
+            DspGraphAsset keptGraph = Graph(made, keptAsset);
+
+            CallbackGainAsset failingAsset = made.Track(ScriptableObject.CreateInstance<CallbackGainAsset>());
+            DspChainAsset failingChain = Chain(made, failingAsset);
+            DspGraphAsset failingGraph = Graph(made, failingAsset);
+
+            AudioFilterHost host = Host(made, keptChain);
+            failingAsset.OnCreate = () =>
+            {
+                host.OnAudioConfigurationChanged(deviceChanged: true);
+                throw new InvalidOperationException("replacement failed");
+            };
+            Assert.Throws<InvalidOperationException>(() => host.Chain = failingChain);
+            Assert.That(host.Chain == keptChain, Is.True);
+            float[] block = FullScale(host.ChannelCount * 4);
+            host.ProcessBuffer(block, host.ChannelCount);
+            Assert.That(block[0], Is.EqualTo(0.5f).Within(0.0001f));
+
+            AudioFilterHost graphHost = Host(made, null);
+            graphHost.Graph = keptGraph;
+            failingAsset.OnCreate = () =>
+            {
+                graphHost.OnAudioConfigurationChanged(deviceChanged: true);
+                throw new InvalidOperationException("graph replacement failed");
+            };
+            Assert.Throws<InvalidOperationException>(() => graphHost.Graph = failingGraph);
+            Assert.That(graphHost.Graph == keptGraph, Is.True);
+            block = FullScale(graphHost.ChannelCount * 4);
+            graphHost.ProcessBuffer(block, graphHost.ChannelCount);
+            Assert.That(block[0], Is.EqualTo(0.5f).Within(0.0001f));
+
+            AudioMixBus mixBus = made.Track(new GameObject("listener-recovery")).AddComponent<AudioMixBus>();
+            mixBus.Chain = keptChain;
+            failingAsset.OnCreate = () =>
+            {
+                mixBus.OnAudioConfigurationChanged(deviceChanged: true);
+                throw new InvalidOperationException("bus replacement failed");
+            };
+            Assert.Throws<InvalidOperationException>(() => mixBus.Chain = failingChain);
+            Assert.That(mixBus.Chain == keptChain, Is.True);
+            block = FullScale(mixBus.ChannelCount * 4);
+            mixBus.ProcessBuffer(block, mixBus.ChannelCount);
+            Assert.That(block[0], Is.EqualTo(0.5f).Within(0.0001f));
+        }
+
+        [Test]
+        public void ADestroyedEffectAssetDuringSetupIsNotCachedOrPublished()
+        {
+            using MadeObjects made = new();
+            CallbackGainAsset doomedAsset = made.Track(ScriptableObject.CreateInstance<CallbackGainAsset>());
+            doomedAsset.Gain = 0.25f;
+            DspChainAsset doomedChain = Chain(made, doomedAsset);
+            DspGraphAsset doomedGraph = Graph(made, doomedAsset);
+
+            AudioFilterHost host = Host(made, null);
+            doomedAsset.OnCreate = () =>
+            {
+                if (doomedChain != null)
+                {
+                    made.DestroyNow(doomedChain);
+                }
+            };
+            host.Chain = doomedChain;
+            Assert.That(host.Chain == null, Is.True);
+            Assert.That(host.LiveChain == null, Is.True);
+
+            AudioFilterHost graphHost = Host(made, null);
+            doomedAsset.OnCreate = () =>
+            {
+                if (doomedGraph != null)
+                {
+                    made.DestroyNow(doomedGraph);
+                }
+            };
+            graphHost.Graph = doomedGraph;
+            Assert.That(graphHost.Graph == null, Is.True);
+            Assert.That(graphHost.LiveGraph == null, Is.True);
+
+            DspChainAsset doomedBusChain = Chain(made, doomedAsset);
+            AudioMixBus mixBus = made.Track(new GameObject("listener-destroyed")).AddComponent<AudioMixBus>();
+            doomedAsset.OnCreate = () =>
+            {
+                if (doomedBusChain != null)
+                {
+                    made.DestroyNow(doomedBusChain);
+                }
+            };
+            mixBus.Chain = doomedBusChain;
+            Assert.That(mixBus.Chain == null, Is.True);
+            Assert.That(mixBus.LiveChain == null, Is.True);
+        }
+
+        private sealed class CallbackGainAsset : DspEffectAsset
+        {
+            public float Gain { get; set; } = 1f;
+            public Action OnCreate { get; set; }
+
+            public override DspEffect CreateEffect()
+            {
+                OnCreate?.Invoke();
+                return new GainEffect(Gain);
+            }
+
+            public override string Describe()
+            {
+                return "Callback Gain";
+            }
+        }
+
+        private sealed class GainEffect : DspEffect
+        {
+            public override string DisplayName => "Gain";
+
+            private readonly float _gain;
+
+            public GainEffect(float gain)
+            {
+                _gain = gain;
+            }
+
+            public override void Process(float[] buffer, int offset, int count, int channels)
+            {
+                int end = offset + count;
+                for (int index = offset; index < end; ++index)
+                {
+                    buffer[index] *= _gain;
+                }
+            }
+
+            protected override void PrepareCore(int sampleRate, int maxBlockSize, int channels) { }
+        }
+
         // In this test the main thread drives ProcessBuffer, so it can send a real signal during the old block.
         private sealed class SignalOnce : DspEffect
         {

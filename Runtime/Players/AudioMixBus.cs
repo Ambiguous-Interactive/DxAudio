@@ -31,12 +31,10 @@ namespace WallstopStudios.DxAudio
             get => _chain;
             set
             {
-                if (_chain == value)
+                if (!_selection.Active && _chain == value && (_running == null) == (value == null))
                 {
                     return;
                 }
-
-                _chain = value;
                 Select(value);
             }
         }
@@ -89,6 +87,7 @@ namespace WallstopStudios.DxAudio
         // Written on the main thread, read on the audio thread. Volatile makes a swap visible to the next block.
         private volatile DspChainSlot _running;
         private int _liveChannels;
+        private AudioLayout.Selection<DspChainAsset> _selection;
         private int _skippedBlocks;
 
 #if UNITY_EDITOR
@@ -98,7 +97,7 @@ namespace WallstopStudios.DxAudio
         /// <summary>Prepares <paramref name="asset" />'s chain now, so the first block that meets it allocates nothing.</summary>
         public void Warm(DspChainAsset asset)
         {
-            _ = SlotFor(asset);
+            Select(asset, warm: true);
         }
 
         /// <summary>Whether <paramref name="asset" />'s chain is prepared here, so a switch to it cannot allocate.</summary>
@@ -175,16 +174,23 @@ namespace WallstopStudios.DxAudio
         /// </remarks>
         internal void OnAudioConfigurationChanged(bool deviceChanged)
         {
-            _layout.Invalidate();
-            _liveChannels = 0;
-            _slots.Clear();
-            Select(_chain);
-#if UNITY_EDITOR
-            StereoPeakTap tap = _peakTap;
-            if (tap != null)
+            try
             {
-                _layout.Refresh();
-                tap.SetSampleRate(_layout.SampleRate);
+                _layout.Rebuild(Rebuild);
+            }
+            catch
+            {
+                _slots.Clear();
+                _running = null;
+                throw;
+            }
+#if UNITY_EDITOR
+            finally
+            {
+                if (!_layout.Rebuilding)
+                {
+                    _peakTap?.SetSampleRate(_layout.SampleRate);
+                }
             }
 #endif
         }
@@ -216,6 +222,17 @@ namespace WallstopStudios.DxAudio
             }
         }
 #endif
+
+        private void Rebuild()
+        {
+            _liveChannels = 0;
+            _slots.Clear();
+            _running = null;
+            if (!_selection.Selecting)
+            {
+                Select(_chain);
+            }
+        }
 
         private void OnAudioFilterRead(float[] data, int channels)
         {
@@ -261,19 +278,49 @@ namespace WallstopStudios.DxAudio
         }
 
         /// <summary>Publishes the prepared slot for <paramref name="asset" />, owing it a clear first.</summary>
-        private void Select(DspChainAsset asset)
+        private void Select(DspChainAsset asset, bool warm = false)
         {
-            DspChainSlot prepared = SlotFor(asset);
+            DspChainSlot cached = SlotFor(asset, prepare: false);
+            if (!_selection.Active && (cached != null || asset == null))
+            {
+                if (!warm)
+                {
+                    SetMix(cached);
+                }
+                return;
+            }
+            try
+            {
+                _selection.Run(this, asset, static (owner, value) => owner.SlotFor(value), static (owner, prepared) => owner.SetMix(prepared), warm);
+            }
+            finally
+            {
+                if (!warm && !_selection.Active && _chain != null && _running == null && _chain != asset)
+                {
+                    try
+                    {
+                        Select(_chain);
+                    }
+                    catch
+                    {
+                        // Keep the original replacement exception while leaving the bus safe.
+                    }
+                }
+            }
+        }
+
+        private void SetMix(DspChainSlot prepared)
+        {
+            _chain = prepared?.Asset;
             if (prepared != null)
             {
                 prepared.RequestClear();
             }
-
             _running = prepared;
         }
 
         /// <summary>The prepared chain for <paramref name="asset" /> in one slot, built the first time this bus meets it.</summary>
-        private DspChainSlot SlotFor(DspChainAsset asset)
+        private DspChainSlot SlotFor(DspChainAsset asset, bool prepare = true)
         {
             if (asset == null)
             {
@@ -288,9 +335,18 @@ namespace WallstopStudios.DxAudio
                 }
             }
 
-            _layout.Refresh();
+            if (!prepare)
+            {
+                return null;
+            }
+
             DspChainSlot created = new(asset);
-            created.Prepare(_layout.SampleRate, _layout.BlockSize, _layout.Channels);
+            _layout.Prepare(created);
+            if (asset == null)
+            {
+                return null;
+            }
+
             _slots.Add(created);
             return created;
         }

@@ -21,6 +21,8 @@ All notable changes to this package are documented here. The format follows [Kee
 
 ### Fixed
 
+- Rebuild voice chains, graphs and listener buses when the output device changes during effect setup ([#404](https://github.com/Ambiguous-Interactive/DxAudio/issues/404)).
+- Honor the newest effect chain, graph or bus chosen inside an effect factory on voices and the listener ([#405](https://github.com/Ambiguous-Interactive/DxAudio/issues/405)).
 - Apply the latest selected music bus to every voice, even when an effect factory changes or destroys the bus ([#396](https://github.com/Ambiguous-Interactive/DxAudio/issues/396)).
 - Keep the playing track's gain and playhead when a matching track asset replaces a destroyed one ([#407](https://github.com/Ambiguous-Interactive/DxAudio/issues/407)).
 - Index live parameter lookups so large shuffled and reverse-bound control batches drain faster without warmed allocations ([#421](https://github.com/Ambiguous-Interactive/DxAudio/issues/421)).
