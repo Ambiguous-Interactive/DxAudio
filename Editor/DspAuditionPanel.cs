@@ -19,6 +19,10 @@ namespace WallstopStudios.DxAudio.Editor
         private static readonly HashSet<DspGraphAsset> GraphHashVisited = new();
         private static DspAuditionPanel _playing;
 
+        internal DspGraphBudgetBar GraphBudgets { get; } = new();
+
+        private readonly Label _graphName = new() { enableRichText = false };
+        private readonly Label _graphState = new();
         private readonly SfxPlaybackResolver _resolver = new();
         private readonly SfxPlaybackResolver _compareResolver = new();
         private readonly IntegerField _seed = new("Preview seed") { value = DefaultSeed, isDelayed = true };
@@ -108,6 +112,12 @@ namespace WallstopStudios.DxAudio.Editor
             _playB = new Button(() => PlayComparison(useBaseline: false)) { text = "Play B", tooltip = "Play current settings from the same preview seed." };
             VisualElement transport = DxAudioInspectorUi.Row();
             transport.style.flexWrap = Wrap.Wrap;
+            _play.AddToClassList("dxa-play");
+            _stop.AddToClassList("dxa-stop");
+            _graphName.AddToClassList("dxa-graph-heading");
+            _graphState.AddToClassList("dxa-graph-state");
+            _graphSoloStatus.enableRichText = false;
+            _graphBypassStatus.enableRichText = false;
             transport.Add(_play);
             transport.Add(_series);
             transport.Add(_replay);
@@ -115,8 +125,14 @@ namespace WallstopStudios.DxAudio.Editor
             transport.Add(_loop);
             transport.Add(_dry);
             transport.Add(_graphSoloStatus);
-            Add(_clip);
-            Add(transport);
+            transport.Add(_graphName);
+            transport.Add(_graphState);
+            VisualElement inputs = new();
+            inputs.AddToClassList("dxa-audition-inputs");
+            _clip.AddToClassList("dxa-graph-clip");
+            inputs.Add(transport);
+            inputs.Add(_clip);
+            Add(inputs);
             _graphBypassStatus.style.whiteSpace = WhiteSpace.Normal;
             _graphBypassStatus.style.display = DisplayStyle.None;
             Add(_graphBypassStatus);
@@ -139,8 +155,14 @@ namespace WallstopStudios.DxAudio.Editor
             _cueControls.Add(_draw);
             _draw.style.whiteSpace = WhiteSpace.Normal;
             Add(_cueControls);
-            Add(_volume);
-            Add(_meter);
+            VisualElement levels = new();
+            levels.AddToClassList("dxa-audition-levels");
+            _volume.AddToClassList("dxa-monitor-gain");
+            _meter.AddToClassList("dxa-monitor-peak");
+            levels.Add(_volume);
+            levels.Add(_meter);
+            levels.Add(GraphBudgets);
+            Add(levels);
             Add(_status);
             _status.style.whiteSpace = WhiteSpace.Normal;
 
@@ -390,6 +412,11 @@ namespace WallstopStudios.DxAudio.Editor
             _comparisonStatus.text = string.Empty;
             _draw.text = string.Empty;
             style.display = _asset != null ? DisplayStyle.Flex : DisplayStyle.None;
+            bool graphMode = _asset is DspGraphAsset;
+            EnableInClassList("dxa-graph-transport", graphMode);
+            _graphName.style.display = graphMode ? DisplayStyle.Flex : DisplayStyle.None;
+            _graphState.style.display = _graphName.style.display;
+            GraphBudgets.style.display = _graphName.style.display;
             bool cueMode = _asset is SfxCue;
             _clip.style.display = cueMode ? DisplayStyle.None : DisplayStyle.Flex;
             _loop.style.display = cueMode ? DisplayStyle.None : DisplayStyle.Flex;
@@ -480,6 +507,9 @@ namespace WallstopStudios.DxAudio.Editor
 
         internal void RefreshGraphAudition()
         {
+            _graphName.text = _asset is DspGraphAsset && _asset != null ? _asset.name : string.Empty;
+            _graphName.tooltip = _graphName.text;
+
             if (_meterRevision != null && ContentHash() != _observedHash)
             {
                 _meterRevision = null;
@@ -1074,7 +1104,14 @@ namespace WallstopStudios.DxAudio.Editor
 
         private void UpdateStopButton()
         {
-            _stop.SetEnabled(_source != null || SfxAudition.IsPlaying(_asset));
+            bool active = _source != null || SfxAudition.IsPlaying(_asset);
+            _stop.SetEnabled(active);
+            if (_asset is DspGraphAsset)
+            {
+                _graphState.text = active ? "Auditioning" : "Ready";
+                _graphState.EnableInClassList("dxa-auditioning", active);
+                _stop.EnableInClassList("dxa-auditioning", active);
+            }
         }
 
         private void UpdatePlayButton()

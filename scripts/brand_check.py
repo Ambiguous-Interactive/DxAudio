@@ -72,6 +72,11 @@ def editor_stylesheet(colors: dict[str, str], skins: dict[str, dict[str, str]]) 
                 for signal in ("target", "fit", "saved", "rejected", "warning", "info")
             ]
             + [
+                ("highlight", "signal-in"),
+                ("fit", "signal-through"),
+                ("target", "signal-out"),
+            ]
+            + [
                 (ink, background)
                 for ink in ("text", "secondary")
                 for background in ("error-surface", "warning-surface", "info-surface")

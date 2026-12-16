@@ -35,7 +35,6 @@ namespace WallstopStudios.DxAudio.Editor
         private ListView _list;
         private VisualElement _work;
         private ScrollView _details;
-        private DspGraphBudgetBar _budgets;
         private DxAudioInspectorUi.ProblemList _graphProblems;
         private Label _status;
         private Label _problemCount;
@@ -212,6 +211,7 @@ namespace WallstopStudios.DxAudio.Editor
 
             VisualElement browser = new();
             browser.style.minWidth = 145;
+            browser.AddToClassList("dxa-authoring-browser");
             _search = new ToolbarSearchField { tooltip = "Search DxAudio assets by name or type" };
             _search.style.marginTop = 4;
             _search.style.marginBottom = 4;
@@ -303,7 +303,9 @@ namespace WallstopStudios.DxAudio.Editor
                 row.Add(DxAudioInspectorUi.ProblemList.Badge(highest));
             }
 
-            DxAudioInspectorUi.AddText(row, $"{asset.name}  ·  {type}");
+            Label entry = DxAudioInspectorUi.AddText(row, $"{asset.name}  ·  {type}");
+            entry.enableRichText = false;
+            entry.AddToClassList("dxa-authoring-entry");
         }
 
         private List<Finding> AssetProblems(Object asset)
@@ -348,6 +350,7 @@ namespace WallstopStudios.DxAudio.Editor
             {
                 UpdateProblemCount();
                 RefreshModuleUsage();
+                _audition?.RefreshGraphAudition();
             }
         }
 
@@ -427,10 +430,10 @@ namespace WallstopStudios.DxAudio.Editor
             _edits = null;
             _work.Unbind();
             _work.Clear();
-            _budgets = null;
             _graphProblems = null;
             _moduleUsageLabel = null;
             Report(string.Empty);
+            _work.parent.EnableInClassList("dxa-graph-workspace", _graph != null);
             _audition.SetTarget(_target);
             if (_graph == null)
             {
@@ -566,8 +569,6 @@ namespace WallstopStudios.DxAudio.Editor
 
             _edits = new DspGraphEdits(_graph);
             _edits.Changed += GraphChanged;
-            _budgets = new DspGraphBudgetBar();
-            _work.Add(_budgets);
             TwoPaneSplitView split = new(1, 260, TwoPaneSplitViewOrientation.Horizontal);
             split.style.flexGrow = 1;
             split.style.minHeight = 0;
@@ -577,6 +578,7 @@ namespace WallstopStudios.DxAudio.Editor
             graphArea.style.minWidth = 160;
             graphArea.style.minHeight = 0;
             _canvas = new DspGraphCanvas(_graph, _edits, _audition, SelectNode, SelectEdge, Report, OpenModule);
+            _canvas.ChainChanged = RefreshGraph;
             graphArea.Add(_canvas);
 
             VisualElement strip = new() { name = "DxAudioGraphProblems" };
@@ -592,6 +594,7 @@ namespace WallstopStudios.DxAudio.Editor
             graphArea.Add(strip);
             split.Add(graphArea);
             _details = new ScrollView();
+            _details.AddToClassList("dxa-graph-inspector");
             _details.style.minWidth = 200;
             _details.contentContainer.style.paddingLeft = 8;
             _details.contentContainer.style.paddingRight = 8;
@@ -637,12 +640,12 @@ namespace WallstopStudios.DxAudio.Editor
                 fixes.Add(0 <= node || 0 <= edge ? () => FocusFinding(node, edge) : null);
                 if (0 <= node && settings.IsVisible(finding))
                 {
-                    _canvas.MarkProblem(node, settings.SeverityFor(finding.Rule));
+                    _canvas.MarkProblem(node, settings.SeverityFor(finding.Rule), finding.Label);
                 }
             });
             _browserProblems[_graph] = findings;
             RefreshProblemBadges();
-            _budgets.Refresh(_graph, _prepared);
+            _audition.GraphBudgets.Refresh(_graph, _prepared);
             _graphProblems.SetFindings(findings, index => fixes[index]);
             BuildGraphDetails();
         }
@@ -670,15 +673,32 @@ namespace WallstopStudios.DxAudio.Editor
         private void BuildGraphDetails()
         {
             _details.Clear();
-            Label title = new(_graph.name);
+            string heading = "Signal routing";
+            if (0 <= _selectedNode && _selectedNode < _graph.NodeCount)
+            {
+                heading = _graph.Nodes[_selectedNode]?.Name ?? "Missing node";
+            }
+            else if (0 <= _selectedEdge && _selectedEdge < _graph.EdgeCount)
+            {
+                DspGraphEdge edge = _graph.Edges[_selectedEdge];
+                heading = edge != null ? $"{edge.From} → {edge.To}" : "Missing connection";
+            }
+            Label title = new(heading) { enableRichText = false };
+            title.AddToClassList("dxa-graph-heading");
             title.style.unityFontStyleAndWeight = FontStyle.Bold;
             title.style.marginBottom = 6;
             title.style.whiteSpace = WhiteSpace.Normal;
             _details.Add(title);
+            if (0 <= _selectedNode && _selectedNode < _graph.NodeCount && _graph.Nodes[_selectedNode] != null)
+            {
+                AddAuditionDetails(_graph.Nodes[_selectedNode]);
+            }
+
             VisualElement actions = new();
             actions.style.flexDirection = FlexDirection.Row;
             actions.style.flexWrap = Wrap.Wrap;
             actions.style.marginBottom = 6;
+            actions.AddToClassList("dxa-graph-actions");
             actions.Add(new Button(() => _canvas.AddNode()) { text = "Add Node…" });
             actions.Add(new Button(() => _canvas.FindNode()) { text = "Find Node…" });
             actions.Add(new Button(() => _canvas.FrameSelection()) { text = "Frame Selection" });
@@ -701,9 +721,6 @@ namespace WallstopStudios.DxAudio.Editor
             if (0 <= _selectedNode && _selectedNode < _graph.NodeCount)
             {
                 BuildNodeDetails(_selectedNode, uniqueNames);
-                _spectrum ??= new DspGraphSpectrumView(_graph, _audition);
-                _details.Add(_spectrum);
-                _spectrum.Select(_selectedNode);
             }
 
             if (0 <= _selectedEdge && _selectedEdge < _graph.EdgeCount)
@@ -716,7 +733,7 @@ namespace WallstopStudios.DxAudio.Editor
             {
                 int row = index;
                 string name = _graph.Nodes[index]?.Name;
-                nodes.Add(new Button(() => FocusFinding(row, -1)) { text = string.IsNullOrWhiteSpace(name) ? $"Unnamed node {row + 1}" : name });
+                nodes.Add(new Button(() => FocusFinding(row, -1)) { enableRichText = false, text = string.IsNullOrWhiteSpace(name) ? $"Unnamed node {row + 1}" : name });
             }
 
             _details.Add(nodes);
@@ -725,7 +742,9 @@ namespace WallstopStudios.DxAudio.Editor
             {
                 int row = index;
                 DspGraphEdge edge = _graph.Edges[index];
-                connections.Add(new Button(() => FocusFinding(-1, row)) { text = edge == null ? $"Empty connection {row + 1}" : $"{edge.From} → {edge.To}" });
+                connections.Add(
+                    new Button(() => FocusFinding(-1, row)) { enableRichText = false, text = edge == null ? $"Empty connection {row + 1}" : $"{edge.From} → {edge.To}" }
+                );
             }
 
             _details.Add(connections);
@@ -740,6 +759,34 @@ namespace WallstopStudios.DxAudio.Editor
                     _details.Add(new Label($"Selected branch · {nodeLatency} samples"));
                 }
             }
+        }
+
+        private void AddAuditionDetails(DspGraphNode node)
+        {
+            VisualElement listen = new();
+            listen.AddToClassList("dxa-graph-listen");
+            listen.Add(_audition.CreateGraphNodeSoloToggle(node));
+            DspChainAsset chain = node.Chain;
+            if (chain != null)
+            {
+                listen.Add(_audition.CreateGraphNodeBypassToggle(node));
+                listen.Add(new Button(() => SetTarget(chain)) { text = "Open Chain" });
+            }
+
+            _details.Add(listen);
+            _spectrum ??= new DspGraphSpectrumView(_graph, _audition);
+            _details.Add(_spectrum);
+            _spectrum.Select(_selectedNode);
+            if (chain != null)
+            {
+                Foldout effects = new() { text = $"Chain Effects ({chain.Count})", value = chain.Count <= 3 };
+                effects.Add(new DspChainRack(chain, showTitle: false));
+                _details.Add(effects);
+            }
+
+            Label hint = new("Solo and Bypass affect only this audition. Peak markers and CLIP stay lit for two seconds.");
+            hint.AddToClassList("dxa-graph-hint");
+            _details.Add(hint);
         }
 
         private void AddEndpoint(string label, string current, List<string> names, bool input)
@@ -847,16 +894,6 @@ namespace WallstopStudios.DxAudio.Editor
                     text = "Remove Node",
                 }
             );
-
-            _details.Add(_audition.CreateGraphNodeSoloToggle(node));
-            if (node.Chain != null)
-            {
-                _details.Add(_audition.CreateGraphNodeBypassToggle(node));
-                _details.Add(new Button(() => SetTarget(node.Chain)) { text = "Open Chain" });
-                Foldout effects = new() { text = "Chain Effects", value = false };
-                effects.Add(new DspChainRack(node.Chain, showTitle: false));
-                _details.Add(effects);
-            }
         }
 
         private void BuildConnectionDetails(List<string> names)

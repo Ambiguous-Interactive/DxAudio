@@ -605,7 +605,14 @@ def editor_command(editor_path: Path, unity_args: Sequence[str]) -> list[str]:
     if editor_path.suffix.lower() == ".py":
         return [sys.executable, str(editor_path), *unity_args]
     if editor_path.suffix.lower() == ".ps1":
-        return ["pwsh", "-NoProfile", "-NonInteractive", "-File", str(editor_path), *unity_args]
+        return [
+            "pwsh",
+            "-NoProfile",
+            "-NonInteractive",
+            "-File",
+            str(editor_path),
+            *unity_args,
+        ]
     return [str(editor_path), *unity_args]
 
 
@@ -870,7 +877,10 @@ def _stage_unity_helpers(project_path: Path, staged_package: Path) -> dict[str, 
 
 
 def _check_receipt(
-    log_path: Path, receipt: str, import_smoke: bool, receipt_kind: str = "player script"
+    log_path: Path,
+    receipt: str,
+    import_smoke: bool,
+    receipt_kind: str = "player script",
 ) -> None:
     lines = log_path.read_text(encoding="utf-8", errors="replace").splitlines()
     if any(line == receipt for line in lines):
@@ -904,7 +914,10 @@ def _validate_webgl_build(build_path: Path) -> None:
         if path.is_file():
             file_count += 1
             total_bytes += path.stat().st_size
-    print(f"WebGL build inventory: {file_count} file(s), {total_bytes} byte(s).", flush=True)
+    print(
+        f"WebGL build inventory: {file_count} file(s), {total_bytes} byte(s).",
+        flush=True,
+    )
     for path in (index_path, wasm_files[0], data_files[0]):
         print(f"  | {path.name}: {path.stat().st_size} byte(s)", flush=True)
 
@@ -1067,7 +1080,10 @@ def _run_smoke(
         source = package_root / ".net-tests/UnityValidation/UnityPackageSmoke.cs"
         (editor_path / source.name).write_bytes(source.read_bytes())
         return (
-            ["-executeMethod", "WallstopStudios.DxAudio.Validation.UnityPackageSmoke.Run"],
+            [
+                "-executeMethod",
+                "WallstopStudios.DxAudio.Validation.UnityPackageSmoke.Run",
+            ],
             "DxAudio Unity import validation passed.",
             float(min(options.editor_timeout_seconds, 300)),
         )
@@ -1239,7 +1255,9 @@ def _stage_allocation_player(
     _write_json(
         rig / "Editor" / f"{rig_name}.Editor.asmdef",
         _assembly_definition(
-            f"{rig_name}.Editor", ("UnityEngine.TestRunner", "UnityEditor.TestRunner"), ("Editor",)
+            f"{rig_name}.Editor",
+            ("UnityEngine.TestRunner", "UnityEditor.TestRunner"),
+            ("Editor",),
         ),
     )
     _write_json(
@@ -1293,7 +1311,10 @@ def _validate_il2cpp_build(build_path: Path, log_path: Path, editor_seconds: flo
     print(f"IL2CPP build editor time: {editor_seconds:.0f} s.", flush=True)
     files = [path for path in build_path.rglob("*") if path.is_file()]
     total_bytes = sum(path.stat().st_size for path in files)
-    print(f"IL2CPP build inventory: {len(files)} file(s), {total_bytes} byte(s).", flush=True)
+    print(
+        f"IL2CPP build inventory: {len(files)} file(s), {total_bytes} byte(s).",
+        flush=True,
+    )
 
 
 def _validate_android_build(build_path: Path, log_path: Path, editor_seconds: float) -> None:
@@ -1473,7 +1494,10 @@ def _run_allocation_player(build_path: Path, artifacts_path: Path) -> None:
         0,
         False,
     )
-    print(f"IL2CPP allocation player time: {time.monotonic() - started:.0f} s.", flush=True)
+    print(
+        f"IL2CPP allocation player time: {time.monotonic() - started:.0f} s.",
+        flush=True,
+    )
     if observation.origin == "wall-timeout":
         write_redacted_tail(log_path)
         raise ValidationFailure(
@@ -1565,7 +1589,10 @@ MANUAL_SOURCES = (
     "Editor/DspGraphNodeMeter.cs",
     "Editor/DspAuditionPanel.cs",
 )
-MANUAL_CAPTURES = {"cue-authoring.png": "cue-authoring.png", "dsp-graph.png": "overview.png"}
+MANUAL_CAPTURES = {
+    "cue-authoring.png": "cue-authoring.png",
+    "dsp-graph.png": "overview.png",
+}
 MANUAL_DIMENSIONS = (1920, 1080)
 
 
@@ -1679,7 +1706,11 @@ def _graph_capture_report(directory: Path) -> dict[str, object]:
             field = report.get(key)
             if not isinstance(field, str) or not field.strip():
                 raise ValueError(f"missing {key}")
-        if (report.get("nodes"), report.get("edges"), report.get("modules")) != (16, 32, 8):
+        if (report.get("nodes"), report.get("edges"), report.get("modules")) != (
+            16,
+            32,
+            8,
+        ):
             raise ValueError("the fixture needs 16 nodes, 32 edges, and eight modules")
         for name in ("overview.png", "module.png"):
             _validate_capture_png(directory / name, (report.get("width"), report.get("height")))
@@ -1833,7 +1864,10 @@ def _validate_studio_view(name: str, images: dict[str, dict[str, _StudioBounds]]
     inside(_StudioBounds(0, 0, width, height), ("viewport",))
     inside(_StudioBounds(0, 0, width, viewport.top), header)
     inside(boxes["tabs"], tabs)
-    inside(_StudioBounds(viewport.left, content.top, viewport.right, content.bottom), ("content",))
+    inside(
+        _StudioBounds(viewport.left, content.top, viewport.right, content.bottom),
+        ("content",),
+    )
     if content.top > viewport.top + 0.5 or (
         name != "problems.png" and content.top < viewport.top - 0.5
     ):
@@ -1873,7 +1907,14 @@ def _validate_studio(directory: Path) -> None:
     try:
         with (directory / "studio-bounds.csv").open(encoding="utf-8-sig", newline="") as stream:
             reader = csv.reader(stream, strict=True)
-            if next(reader, None) != ["image", "control", "left", "top", "right", "bottom"]:
+            if next(reader, None) != [
+                "image",
+                "control",
+                "left",
+                "top",
+                "right",
+                "bottom",
+            ]:
                 raise ValueError("missing Studio layout header")
             for row in reader:
                 if len(row) != 6:
@@ -1948,9 +1989,10 @@ def _check_monitor_mix(frame: dict[str, object], index: int) -> None:
         or frame["omittedDuckHolds"] != 0
         or any(type(hold.get(k)) is not int for hold in holds for k in ("id", "row"))
         or holds
-        != [{"row": 1, "reason": "Dialogue", "id": 1}, {"row": 2, "reason": "Pause", "id": 2}][
-            :count
-        ]
+        != [
+            {"row": 1, "reason": "Dialogue", "id": 1},
+            {"row": 2, "reason": "Pause", "id": 2},
+        ][:count]
     ):
         raise ValueError(f"unexpected active ducks at frame {index}")
 
@@ -2082,7 +2124,15 @@ def monitor_capture_hashes(directory: Path) -> dict[str, str]:
 def compare_graph_canvas(options: argparse.Namespace) -> int:
     before = _graph_capture_report(Path(options.before))
     after = _graph_capture_report(Path(options.after))
-    for key in ("unity", "graphicsApi", "graphicsDevice", "processor", "skin", "width", "height"):
+    for key in (
+        "unity",
+        "graphicsApi",
+        "graphicsDevice",
+        "processor",
+        "skin",
+        "width",
+        "height",
+    ):
         if before[key] != after[key]:
             raise ValidationFailure(f"Graph canvas captures differ in {key}.")
     if before["revision"] == after["revision"]:
@@ -2269,7 +2319,8 @@ def run(options: argparse.Namespace) -> int:
     docs_inputs = {}
     if not (import_smoke or build or capture_mode):
         docs_inputs = _documentation_inputs(
-            assets_path / "DocSnippets", with_integration=bool(options.dxmessaging_version)
+            assets_path / "DocSnippets",
+            with_integration=bool(options.dxmessaging_version),
         )
     _write_json(packages_path / "manifest.json", manifest)
     (settings_path / "ProjectVersion.txt").write_text(
@@ -2305,7 +2356,11 @@ def run(options: argparse.Namespace) -> int:
         editor_timeout = smoke_timeout
     elif capture_mode:
         unity_args.extend(
-            ["-executeMethod", "WallstopStudios.DxAudio.Validation.GraphCanvasCapture.Run", "-quit"]
+            [
+                "-executeMethod",
+                "WallstopStudios.DxAudio.Validation.GraphCanvasCapture.Run",
+                "-quit",
+            ]
         )
         editor_timeout = float(options.editor_timeout_seconds)
     elif build:
@@ -2391,7 +2446,12 @@ def run(options: argparse.Namespace) -> int:
     has_log = log_path.is_file()
     log_text = log_path.read_text(encoding="utf-8", errors="replace") if has_log else ""
     if in_process and edit_mode:
-        prefixes = ("EditMode started", "EditMode ready", "EditMode startup", "EditMode cleanup")
+        prefixes = (
+            "EditMode started",
+            "EditMode ready",
+            "EditMode startup",
+            "EditMode cleanup",
+        )
         for line in log_text.splitlines():
             if line.startswith(prefixes):
                 print(safe_report(line), flush=True)
@@ -2409,7 +2469,9 @@ def run(options: argparse.Namespace) -> int:
         _check_receipt(log_path, receipt, import_smoke)
         if player_smoke:
             _check_documentation(
-                project_path, docs_inputs, with_integration=bool(options.dxmessaging_version)
+                project_path,
+                docs_inputs,
+                with_integration=bool(options.dxmessaging_version),
             )
         return 0
     if build:
@@ -2433,6 +2495,8 @@ def run(options: argparse.Namespace) -> int:
             raise ValidationFailure(
                 "Graph capture evidence does not match the requested editor and revision."
             )
+        if (staged_package / "Tests/Editor/GraphSignalFixture.cs").is_file():
+            _validate_capture_png(canvas / "signal-graph.png", (1440, 860))
         if monitor_staged:
             report["monitor"] = monitor_capture_hashes(canvas)
             _write_json(canvas / "report.json", report)
@@ -2588,7 +2652,8 @@ def _stop(worker: Worker) -> bool:
         # On POSIX, finding the editor's separate session was best effort.
         if sys.platform != "win32":
             print(
-                f"::error::Forced the {worker.label} run to stop. Editor exit unknown.", flush=True
+                f"::error::Forced the {worker.label} run to stop. Editor exit unknown.",
+                flush=True,
             )
         return sys.platform == "win32"
     print(f"::error::Could not stop the {worker.label} run and its editor.", flush=True)
@@ -2745,7 +2810,10 @@ def drive(options: argparse.Namespace) -> int:
     """Serve one built WebGL player and drive it in a headless browser."""
     if not options.build_dir:
         raise ValidationFailure("The WebGL drive needs --build-dir pointing at the built player.")
-    for name, value in (("port", int(options.port)), ("cdp_port", int(options.cdp_port))):
+    for name, value in (
+        ("port", int(options.port)),
+        ("cdp_port", int(options.cdp_port)),
+    ):
         if not 0 <= value <= 65535:
             raise ValidationFailure(f"The WebGL drive needs {name} in 0..65535; got {value}.")
     timeout_seconds = float(options.timeout_seconds)
@@ -2850,7 +2918,8 @@ def build_parser() -> argparse.ArgumentParser:
     compare_parser.add_argument("--after", required=True)
     compare_parser.set_defaults(handler=compare_graph_canvas)
     manual_parser = subparsers.add_parser(
-        "check-manual-captures", help="verify the manual's screenshots and editor sources"
+        "check-manual-captures",
+        help="verify the manual's screenshots and editor sources",
     )
     manual_parser.add_argument("--package-root", default=TOOLING_ROOT)
     manual_parser.set_defaults(handler=check_manual_captures)

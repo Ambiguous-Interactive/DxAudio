@@ -27,6 +27,8 @@ namespace WallstopStudios.DxAudio.Editor
         private static readonly CustomStyleProperty<Color>[] WireColors = { new("--dxa-theme-wire"), new("--dxa-theme-target"), new("--dxa-theme-fit"), new("--dxa-theme-text") };
         private static readonly CustomStyleProperty<Color> RejectedColor = new("--dxa-theme-rejected");
         private static readonly CustomStyleProperty<float> MarqueeOpacity = new("--dxa-marquee-opacity");
+        internal Action ChainChanged { get; set; }
+
         private readonly DspGraphAsset _asset;
         private readonly DspGraphEdits _edits;
         private readonly DspAuditionPanel _audition;
@@ -59,6 +61,7 @@ namespace WallstopStudios.DxAudio.Editor
         private List<Vector2> _preview;
         private DspGraphNodeMeter[] _nodeMeters = Array.Empty<DspGraphNodeMeter>();
         private bool _showMeters;
+        private bool _externalMeters;
         private Vector2 _pan = new(38f, 48f);
         private float _zoom = 1f;
         private int _input = -1;
@@ -398,7 +401,7 @@ namespace WallstopStudios.DxAudio.Editor
             card.AddToClassList("dxaudio-graph-card");
             foreach (string text in new[] { title, subtitle, ports })
             {
-                Label label = new(text) { pickingMode = PickingMode.Ignore };
+                Label label = new(text) { pickingMode = PickingMode.Ignore, enableRichText = false };
                 label.AddToClassList("dxaudio-graph-text");
                 label.EnableInClassList("dxaudio-graph-title", card.childCount == 0);
                 card.Add(label);
@@ -482,6 +485,7 @@ namespace WallstopStudios.DxAudio.Editor
             _requested = AutomaticPositions();
             _nodeMeters = new DspGraphNodeMeter[_requested.Length];
             _cards.Clear();
+            HashSet<DspChainAsset> tracked = new();
             _empty.style.display = _asset.NodeCount == 0 ? DisplayStyle.Flex : DisplayStyle.None;
             _input = _edits.Resolve(_asset.InputNode);
             _output = _edits.Resolve(_asset.OutputNode);
@@ -505,6 +509,7 @@ namespace WallstopStudios.DxAudio.Editor
                 DspGraphAsset module = node?.Module;
                 string subtitle =
                     module != null ? $"Module {module.name}"
+                    : node != null && node.IsSource ? $"Source · {node.Source.name}"
                     : chain != null ? chain.name
                     : "Junction";
                 string ports = (index == _input ? "Input     " : "") + (index == _output ? "Output     " : "");
@@ -513,10 +518,32 @@ namespace WallstopStudios.DxAudio.Editor
                     ports += $"Sum {incoming[index]} inputs";
                 }
 
+                if (chain != null && module == null && !node.IsSource && 0 < chain.Count)
+                {
+                    subtitle = DxAudioInspectorUi.StageTitle(0, chain.Effects[0]);
+                    if (ports.Length == 0)
+                    {
+                        ports = chain.Count switch
+                        {
+                            1 => chain.name,
+                            2 => DxAudioInspectorUi.StageTitle(1, chain.Effects[1]),
+                            _ => $"+ {chain.Count - 1} more effects",
+                        };
+                    }
+                }
                 VisualElement card = MakeCard(title, subtitle, ports);
+                card.AddToClassList(
+                    index == _input ? "dxa-input"
+                    : index == _output ? "dxa-output"
+                    : "dxa-stage"
+                );
                 DspGraphNodeMeter meter = new();
                 _nodeMeters[index] = meter;
                 card.Add(meter);
+                if (ChainChanged != null && chain != null && tracked.Add(chain))
+                {
+                    card.TrackSerializedObjectValue(new SerializedObject(chain), _ => ChainChanged?.Invoke());
+                }
                 if (module != null && NodeHeight < _nodeHeights[index])
                 {
                     AddModuleKnobs(card, node, index, module);
@@ -545,6 +572,7 @@ namespace WallstopStudios.DxAudio.Editor
 
         internal void DisplayMeters(DspGraphMeterTap tap)
         {
+            _externalMeters = tap != null && !ReferenceEquals(tap, _audition.GetGraphMeters(_asset));
             if (_showMeters != (tap != null))
             {
                 _showMeters = tap != null;
@@ -586,7 +614,7 @@ namespace WallstopStudios.DxAudio.Editor
             }
         }
 
-        internal void MarkProblem(int node, DxAudioValidation.Severity severity)
+        internal void MarkProblem(int node, DxAudioValidation.Severity severity, string message = null)
         {
             VisualElement card = _cards[node];
             if (card.userData is DxAudioValidation.Severity current && (int)current <= (int)severity)
@@ -594,7 +622,14 @@ namespace WallstopStudios.DxAudio.Editor
                 return;
             }
 
-            card.Q<Image>(ProblemBadgeName)?.RemoveFromHierarchy();
+            if (card.userData is DxAudioValidation.Severity prior)
+            {
+                card.RemoveFromClassList(DxAudioInspectorUi.ProblemList.Role(prior));
+                card.Q<Image>(ProblemBadgeName)?.RemoveFromHierarchy();
+            }
+            card.AddToClassList(DxAudioInspectorUi.ProblemList.Role(severity));
+            card.AddToClassList("dxa-graph-finding");
+            card.tooltip = message ?? severity.ToString();
 
             Image badge = DxAudioInspectorUi.ProblemList.Badge(severity);
             badge.name = ProblemBadgeName;
@@ -698,6 +733,31 @@ namespace WallstopStudios.DxAudio.Editor
 
             _zoom = Mathf.Clamp(Mathf.Min((contentRect.width - 64f) / bounds.width, (contentRect.height - 64f) / bounds.height), MinimumZoom, 1.15f);
             _pan = contentRect.center - bounds.center * _zoom;
+            // Keep the selected card and its ports clear of the minimap without losing rows to a lower zoom.
+            if (_selection.Count == 1)
+            {
+                Rect map = _minimap.layout;
+                Vector2 middle = contentRect.center;
+                float halfWidth = bounds.width * _zoom * 0.5f + 10f * PortScale(_zoom);
+                float halfHeight = DisplayHeight(bounds.height, _zoom) * _zoom * 0.5f;
+                float bottom = _pan.y + bounds.yMin * _zoom + 2f * halfHeight;
+                if (0f < map.width && 0f < map.height && map.xMin < middle.x + halfWidth && map.yMin < bottom)
+                {
+                    if (2f * halfWidth + 8f <= map.xMin)
+                    {
+                        _pan.x -= middle.x + halfWidth - map.xMin + 4f;
+                    }
+                    else if (2f * halfHeight + 8f <= map.yMin)
+                    {
+                        _pan.y -= bottom - map.yMin + 4f;
+                    }
+                    else
+                    {
+                        _minimap.EnableInClassList("dxa-short-map", true);
+                        _pan.y = contentRect.yMin + 4f - bounds.yMin * _zoom;
+                    }
+                }
+            }
             SaveView();
             UpdateCards();
         }
@@ -1062,6 +1122,10 @@ namespace WallstopStudios.DxAudio.Editor
 
         private void RefreshMinimap()
         {
+            if (_selection.Count != 1)
+            {
+                _minimap.EnableInClassList("dxa-short-map", false);
+            }
             _minimap.Refresh(_positions.Length, GraphViewport(), _input, _output);
         }
 
@@ -1080,7 +1144,13 @@ namespace WallstopStudios.DxAudio.Editor
 
         private void UpdateMeters()
         {
-            DisplayMeters(_zoom < 0.58f ? null : _audition.GetGraphMeters(_asset));
+            DspGraphMeterTap live = _zoom < 0.58f ? null : _audition.GetGraphMeters(_asset);
+            if (_externalMeters && live == null)
+            {
+                return;
+            }
+
+            DisplayMeters(live);
         }
 
         private Rect CardRect(int index)
@@ -1732,7 +1802,7 @@ namespace WallstopStudios.DxAudio.Editor
                     }
                 }
 
-                _minimap.SetColors(_accent, _wireColors[0], _wireColors[3]);
+                _minimap.SetColors(_accent, _wireColors[2], _wireColors[1], _wireColors[3]);
             }
 
             _graphLayer.MarkDirtyRepaint();

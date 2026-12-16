@@ -5,38 +5,38 @@
     "dsp-graph": [1920, 1080]
   },
   "provenance": {
-    "revision": "72b7b659a3b4de991b86de30d2b4ca4aa66619ae",
+    "revision": "305726a88564a00da5cb58cb872ccf934a24d3d4",
     "unity": "6000.5.2f1",
     "skin": "dark",
     "graphicsApi": "Direct3D12",
-    "capturedAt": "2026-12-16T21:55:51Z"
+    "capturedAt": "2026-12-16T22:25:56Z"
   },
   "sources": {
-    ".net-tests/UnityValidation/GraphCanvasCapture.cs": "06bade768b91a74432aae9efcc57ebfa199678b1aed05fb1d3332c798eb0ae42",
-    "Editor/DxAudio.uss": "7af3aea2592166f2943399461d674b991e2b2a72520bfcbba2ca109d99e59000",
+    ".net-tests/UnityValidation/GraphCanvasCapture.cs": "bc5aabf7e6f08bb4d7481e092cfd768efcd1ace9f453c2cb2d079b1cb883cdc9",
+    "Editor/DxAudio.uss": "adca924ae2ce7c5bdaadd3693acabaa412cdcc22d21d71dc22ae9703529d94c2",
     "Editor/DxAudioEditorTheme.cs": "6704536cdf3dcce5ea900ae669581ac688472c77e624ac402fe063b09e143233",
     "Editor/DxAudioStudioWindow.cs": "2a58596e46e41690943da987968f0737a854c5ddb4749c2b464e27ae59a40be1",
     "Editor/StudioTakes.cs": "84332fcbd434d75a34658c4013416d344db2ac865a8df0dbb5d954a5c25a48c3",
     "Editor/StudioVariation.cs": "17ace6fd1ad2c2796a74bb9a2dccd27953130d657d1a2c4124e1784bcd04b4e5",
     "Editor/StudioAudition.cs": "127759594dcbcfc55b5f816b8db730457c1ef45be62591ba042b46501ba20573",
     "Editor/MixMonitorWaveforms.cs": "22712fc2968387b00aea525cde856f1042e82f1a8c91d9cda7b445d13f217cd5",
-    "Editor/DxAudioInspectorUi.cs": "0e6634be45885ecde55527af75162e8465f49e3b6f24b0c07c31c39ee5d0d4a1",
+    "Editor/DxAudioInspectorUi.cs": "1ca33c6fcb72700769187e766e49474908176a86435bb385a846e538853c52ff",
     "Editor/DxAudioAssetDetails.cs": "b8c5e18af171eebe1edc29538e5f0adaa808bc4114f24fe7af8039395a134992",
     "Editor/DxAudioValidation.cs": "9a0acd540cd295e3f7f8c53f43006f7cd7ae219dcac4fac9950afd8e4bae9ca0",
     "Editor/DxAudioProblemSettings.cs": "2819f01c92116fc513c0a5314ab89acdf79c9177dcafea0ae781f59029d663ae",
     "Editor/SfxCueEditor.cs": "becf227bd1d719c01e1d74f8ce7343ed5dd793454e5e086aa8473605850697fe",
-    "Editor/DxAudioAuthoringWindow.cs": "0103b805bc1b346d4e06cee159714d57e7bf130c386b4be0611fe3884a69570e",
+    "Editor/DxAudioAuthoringWindow.cs": "4994c05f80fd8832989414de8eea957fe6e42f276a3d85a71964a77709de09f1",
     "Editor/DspGraphBudgetBar.cs": "5eb667d67eb85df5fd586805b37db91d4172be21e1457268510ac8463246dc2c",
-    "Editor/DspGraphCanvas.cs": "0d43ed4e9a6de2a4d73f8da6f71274f82c667c701456f97b376aaf379e56089e",
+    "Editor/DspGraphCanvas.cs": "5596fc7b11c5821f55bbd632144a2caac95c5abd6da8ca251d320f027df10af1",
     "Editor/DspGraphWireRouter.cs": "be239276e0daeacd060ed19d92f7915ec50f5e9d6c615051a3c0b24670541600",
     "Editor/DspGraphEdits.cs": "13e17c5acbe602cc944ebec52e96312afad4403457c3019645d695be84c8e8a9",
-    "Editor/DspGraphMinimap.cs": "e037f3cda4ffae084aed3958aff40c1a22cdd009bd4d0ca58aa9018612b7944a",
-    "Editor/DspGraphSpectrumView.cs": "6d48684c4d36e0d4b7c7d36c5ddb6ac1bbdc69104403dddb7315997e5ddddcb5",
-    "Editor/DspGraphNodeMeter.cs": "2d2165b947c0125ba788129370db2c74ab698a638f64f053bccc5eee513b4b17",
-    "Editor/DspAuditionPanel.cs": "0386e63c5e3241b478bb4ff63b8c3c0cec6f4b93de40d06f12a897805a237d4d"
+    "Editor/DspGraphMinimap.cs": "9ea283be2657616153baa4a37b46c471cb56b8ce63a77cc570c932483515c76d",
+    "Editor/DspGraphSpectrumView.cs": "376f091fc33a81adac11cb62c532c11ea6eec302159b3ee845c2a25d550f5543",
+    "Editor/DspGraphNodeMeter.cs": "3e1a82162a5385d31c8e2154e4860e525999ea8b8a3cb81b3b1050e63e98dd1d",
+    "Editor/DspAuditionPanel.cs": "46b510863c4042640278732eda44455786178e8d338ab63a8316e72ac4ab21d3"
   },
   "sha256": {
-    "cue-authoring.png": "e387ea6e29f450e81c7d58cf067fc2cb186f1ed9111996de844af0d8273d4b72",
-    "dsp-graph.png": "86bc7c91d0f9c5b310618019c759c9b13b432851cc11f667433d456bacab183f"
+    "cue-authoring.png": "a7972ffa4dff9d0ca8949bda86eeb429066b189ef22f2fa094aa3d3c83e21c2a",
+    "dsp-graph.png": "3c0cf8ae1edd44fa321fa08ef78031f28321ec4dcc96c69bc511e0e7c8b70814"
   }
 }
