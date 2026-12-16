@@ -25,6 +25,8 @@ namespace WallstopStudios.DxAudio
         public TTrack ContextTrack => _contextTrack;
 
         public bool IsOverridden => _activeId != MusicOverrideLease.NoneId;
+        internal Action<TTrack, TTrack> OnEquivalentTrack { private get; set; }
+
         private readonly IEqualityComparer<TTrack> _sameMusic;
         private readonly Action<TTrack> _onSelectionChanged;
         private readonly Func<TTrack, bool> _isPlayable;
@@ -120,6 +122,12 @@ namespace WallstopStudios.DxAudio
             bool unchanged = previous == null ? current == null : current != null && _sameMusic.Equals(previous, current);
             if (unchanged)
             {
+                if (!ReferenceEquals(previous, current))
+                {
+                    _announced = current;
+                    OnEquivalentTrack?.Invoke(previous, current);
+                }
+
                 return false;
             }
 

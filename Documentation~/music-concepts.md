@@ -14,10 +14,20 @@ Returning to a track during its fade brings the same voice back up, even during 
 voice before cutting the quietest outgoing track short. A completed one-shot starts again on the next request.
 You can start a new track from `Stopped`. A later `Stop` reaches that track.
 
-A track's effect factory can request another track. The player waits for the factory to return before handling the
-change. If factories keep making new requests, the player limits the work in one call. The context can keep
+### Changing effects during playback
+
+Set `MusicPlayer.BusChain` to change the effects on all three voices. The player prepares the new chain on
+each voice before switching any of them. Destroying the requested chain during setup clears that bus
+on all three voices.
+
+If a bus factory throws, the player rejects that bus and reports the error. The previous bus stays active
+unless the factory requested a replacement. That request can take effect before the error reaches the caller
+or wait for the next play or bus assignment.
+
+A factory can request another track or bus. The player finishes the factory call before handling the change.
+If factories keep making new requests, the player limits the work in one call. The context can keep
 playing while a change waits. An override that no longer belongs to the selection or context fades out.
-Call `Play` again after the factories settle to finish the pending change.
+Call `Play` or assign the bus again after the factories settle to finish the pending change.
 
 ## Clip load type
 

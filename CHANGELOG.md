@@ -21,6 +21,8 @@ All notable changes to this package are documented here. The format follows [Kee
 
 ### Fixed
 
+- Apply the latest selected music bus to every voice, even when an effect factory changes or destroys the bus ([#396](https://github.com/Ambiguous-Interactive/DxAudio/issues/396)).
+- Keep the playing track's gain and playhead when a matching track asset replaces a destroyed one ([#407](https://github.com/Ambiguous-Interactive/DxAudio/issues/407)).
 - Index live parameter lookups so large shuffled and reverse-bound control batches drain faster without warmed allocations ([#421](https://github.com/Ambiguous-Interactive/DxAudio/issues/421)).
 - Reject scheduled DSP parameter edits inside the in-progress render block, bound same-frame rescheduling, and expose `NextSchedulableFrame` ([#424](https://github.com/Ambiguous-Interactive/DxAudio/issues/424)).
 - Refuse graph and module setup inside DSP control callbacks while preserving active buffers ([#425](https://github.com/Ambiguous-Interactive/DxAudio/issues/425)).

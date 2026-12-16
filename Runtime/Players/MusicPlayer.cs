@@ -46,18 +46,21 @@ namespace WallstopStudios.DxAudio
         }
 
         /// <summary>The chain every music voice runs after its track's own. Setting it reaches the voices already built.</summary>
+        /// <remarks>
+        /// A change inside an effect factory waits until it returns. If the replacement also changes,
+        /// a later play or bus assignment can finish the switch. A failed bus leaves the previous one playing
+        /// unless its factory requested a replacement. That request can take effect before the error reaches the caller.
+        /// </remarks>
         public DspChainAsset BusChain
         {
             get => _busChain;
             set
             {
                 _busChain = value;
-                foreach (Voice voice in _voices)
+                _busPending = true;
+                if (_voices[0] != null)
                 {
-                    if (voice != null && voice.host != null)
-                    {
-                        voice.host.BusChain = value;
-                    }
+                    PrepareVoices();
                 }
             }
         }
@@ -94,7 +97,7 @@ namespace WallstopStudios.DxAudio
 
                 foreach (Voice voice in _voices)
                 {
-                    if (voice != null && voice.source != null && voice.track != null)
+                    if (voice != null && InUse(voice) && voice.source != null)
                     {
                         _volumeRamp = _volumeRamp.Retarget(volume, VolumeRampSeconds, MusicEase.Linear);
                         return;
@@ -136,8 +139,7 @@ namespace WallstopStudios.DxAudio
                         voice.source.UnPause();
                     }
                     else if (
-                        voice.track != null
-                        && (VoiceClip.HasLostSound(voice.source) || (!replay && Finished(voice, out _) && voice.source.clip.loadState == AudioDataLoadState.Loaded))
+                        InUse(voice) && (VoiceClip.HasLostSound(voice.source) || (!replay && Finished(voice, out _) && voice.source.clip.loadState == AudioDataLoadState.Loaded))
                     )
                     {
                         if (voice == _current)
@@ -188,7 +190,8 @@ namespace WallstopStudios.DxAudio
         /// <summary>Whether the current music is audible, rather than stopped or on its way out.</summary>
         public bool IsPlaying => _current != null && VoiceClip.IsSounding(_current.source);
 
-        private MusicOverride<MusicTrack> Selection => _selection ??= new MusicOverride<MusicTrack>(OnSelectionChanged, SameMusicComparer.Instance, IsPlayable);
+        private MusicOverride<MusicTrack> Selection =>
+            _selection ??= new MusicOverride<MusicTrack>(OnSelectionChanged, SameMusicComparer.Instance, IsPlayable) { OnEquivalentTrack = KeepVoice };
 
         [SerializeField]
         private MusicLibrary _library;
@@ -208,9 +211,11 @@ namespace WallstopStudios.DxAudio
         private readonly MusicDuckStack _ducks = new();
         private bool _paused;
         private readonly Voice[] _voices = new Voice[VoiceCount];
+        private readonly AudioFilterHost[] _hosts = new AudioFilterHost[VoiceCount];
         private MusicOverride<MusicTrack> _selection;
         private bool _preparing;
         private bool _checkOnResume;
+        private bool _busPending;
         private bool _selectionPending;
         private Voice _current;
         private MusicAttenuation _rampFrom = MusicAttenuation.Unattenuated;
@@ -265,7 +270,7 @@ namespace WallstopStudios.DxAudio
         /// <summary>Sets the context's music, clearing any override. Null fades to silence.</summary>
         public void Play(MusicTrack track)
         {
-            if (!Selection.SetContextTrack(track != null && track.IsPlayable ? track : null) || _selectionPending)
+            if (!Selection.SetContextTrack(track != null && track.IsPlayable ? track : null) || _busPending || _selectionPending)
             {
                 Resume();
             }
@@ -434,12 +439,12 @@ namespace WallstopStudios.DxAudio
             bool replay = false;
             foreach (Voice voice in _voices)
             {
-                if (voice == null || voice.source == null)
+                if (voice == null || !InUse(voice) || voice.source == null)
                 {
                     continue;
                 }
 
-                if (voice.track != null && VoiceClip.HasLostSound(voice.source))
+                if (VoiceClip.HasLostSound(voice.source))
                 {
                     if (voice == _current)
                     {
@@ -509,16 +514,43 @@ namespace WallstopStudios.DxAudio
             }
         }
 
+        private void KeepVoice(MusicTrack previous, MusicTrack next)
+        {
+            // The owner may destroy the previous asset as soon as the selection changes.
+            KeepPreparedVoices(next);
+        }
+
         private void OnSelectionChanged(MusicTrack next)
         {
             _selectionPending = true;
             PrepareVoices();
         }
 
+        private void KeepPreparedVoices(MusicTrack next)
+        {
+            if (next == null)
+            {
+                return;
+            }
+
+            // Keep the playhead even if a callback retires the old asset before returning.
+            foreach (Voice voice in _voices)
+            {
+                if (voice != null && MusicTrack.SameMusic(voice.track, next))
+                {
+                    voice.track = next;
+                }
+            }
+        }
+
         private void PrepareVoices()
         {
             if (_preparing)
             {
+                if (_selectionPending)
+                {
+                    KeepPreparedVoices(Current);
+                }
                 return;
             }
             Voice prepared = null;
@@ -532,16 +564,32 @@ namespace WallstopStudios.DxAudio
                 */
                 for (int pass = 0; pass < 8; ++pass)
                 {
+                    bool select = _selectionPending;
                     try
                     {
-                        prepared = PrepareSelection();
-                        _selectionPending = true;
+                        if (select)
+                        {
+                            prepared = PrepareSelection();
+                            _selectionPending = true;
+                        }
+                        else
+                        {
+                            AudioFilterHost.ApplyBus(_hosts, ref _busChain, ref _busPending);
+                            if (!_selectionPending && firstError == null)
+                            {
+                                return;
+                            }
+                        }
                     }
                     catch (Exception error)
                     {
                         firstError ??= ExceptionDispatchInfo.Capture(error);
                         // Honor a new request and finish a stop. A failed track needs another play.
-                        _selectionPending = _selectionPending || Current == null;
+                        _selectionPending = _selectionPending || (select && Current == null);
+                        if (select && _busPending)
+                        {
+                            continue;
+                        }
                     }
                     if (prepared != null || !_selectionPending || Current == null)
                     {
@@ -555,7 +603,7 @@ namespace WallstopStudios.DxAudio
             }
 
             // Stopping needs no new effects, even if the last preparation threw.
-            if (_selectionPending && (Current == null || prepared != null))
+            if (_selectionPending && (Current == null || (prepared != null && !_busPending)))
             {
                 _selectionPending = false;
                 StartSelection(Current, prepared);
@@ -580,36 +628,46 @@ namespace WallstopStudios.DxAudio
             }
             // Keep the request pending through Stopped. Later failures need a fresh request.
             _selectionPending = false;
+            Voice voice = null;
+            AudioFilterHost host = null;
+            int configuration = 0;
             MusicTrack requested = Current;
-            if (requested == null)
+            if (requested != null)
             {
-                return null;
-            }
-            EnsureVoices();
-            if (!ReferenceEquals(requested, Current))
-            {
-                return null;
-            }
-            // Keep the same voice through preparation and playback. A fade can end inside a factory.
-            Voice voice = CanContinue(_current, requested, out _) ? _current : FindFadingOut(requested) ?? FreeVoice();
-            if (voice.host != null)
-            {
-                int configuration = voice.host.ConfigurationVersion;
-                voice.host.Warm(requested.Chain);
-                voice.host.Warm(requested.Graph);
-                // A graph factory can reset the device and discard the chain we just prepared.
-                if (configuration != voice.host.ConfigurationVersion)
+                EnsureVoices();
+                if (!ReferenceEquals(requested, Current))
                 {
                     return null;
                 }
+                // Keep the same voice through preparation and playback. A fade can end inside a factory.
+                voice = CanContinue(_current, requested, out _) ? _current : FindFadingOut(requested) ?? FreeVoice();
+                if (requested.Chain != null || requested.Graph != null)
+                {
+                    host = _hosts[voice.index];
+                    if (host != null)
+                    {
+                        configuration = host.ConfigurationVersion;
+                        host.Warm(requested.Chain);
+                        host.Warm(requested.Graph);
+                    }
+                }
             }
-            return ReferenceEquals(requested, Current) ? voice : null;
+            if (_busPending)
+            {
+                AudioFilterHost.ApplyBus(_hosts, ref _busChain, ref _busPending);
+            }
+            // A graph or bus factory can refresh the device and discard this voice's prepared effects.
+            return ReferenceEquals(requested, Current) && (host == null || configuration == host.ConfigurationVersion) ? voice : null;
         }
 
         private void StartSelection(MusicTrack next, Voice voice)
         {
             // A factory may ask for the original track again while it is paused.
             bool reuse = CanContinue(voice, next, out _checkOnResume);
+            if (reuse)
+            {
+                voice.track = next;
+            }
             bool sameAsSounding = reuse && voice == _current;
             bool reclaim = reuse && voice.fadingOut;
             if (next == null || !VoiceClip.CanStart(next.Clip))
@@ -659,9 +717,9 @@ namespace WallstopStudios.DxAudio
                 _selectionPending = true;
                 return;
             }
-            if (_selectionPending)
+            if (_busPending || _selectionPending)
             {
-                PrepareVoices();
+                OnSelectionChanged(Current);
                 return;
             }
             MusicTrack track = Selection.Current;
@@ -686,7 +744,7 @@ namespace WallstopStudios.DxAudio
             source.mute = _muted;
             source.ignoreListenerPause = _playsWhilePaused;
             source.outputAudioMixerGroup = _library != null ? _library.MixerGroup : null;
-            AudioFilterHost host = voice.host;
+            AudioFilterHost host = _hosts[voice.index];
             if (host != null)
             {
                 host.Chain = track.Chain;
@@ -724,6 +782,7 @@ namespace WallstopStudios.DxAudio
         private void Silence(Voice voice)
         {
             voice.source.Stop();
+            voice.source.volume = 0f;
             voice.track = null;
             voice.waitingToPlay = false;
             voice.fadingOut = false;
@@ -733,6 +792,11 @@ namespace WallstopStudios.DxAudio
                 _current = null;
                 Stopped?.Invoke();
             }
+        }
+
+        private bool InUse(Voice voice)
+        {
+            return voice == _current || voice.fadingOut;
         }
 
         // The source might finish or lose its clip just before a request, before Tick can retire it.
@@ -772,7 +836,7 @@ namespace WallstopStudios.DxAudio
                     continue;
                 }
 
-                if (voice.track == null || !HasPlayback(voice, out _))
+                if (!voice.fadingOut || !HasPlayback(voice, out _))
                 {
                     return voice;
                 }
@@ -813,8 +877,12 @@ namespace WallstopStudios.DxAudio
 
         private void ApplyVolume(Voice voice, float fade, float volume)
         {
-            float trim = voice.track != null ? voice.track.VolumeScale : 1f;
-            float gain = trim * fade * Attenuation.volumeScale * volume;
+            // The track asset can be gone while its clip is still fading out.
+            if (voice.track != null)
+            {
+                voice.trim = voice.track.VolumeScale;
+            }
+            float gain = voice.trim * fade * Attenuation.volumeScale * volume;
 #if UNITY_EDITOR
             gain *= _auditionGain;
 #endif
@@ -841,21 +909,21 @@ namespace WallstopStudios.DxAudio
                 source.spatialBlend = 0f;
                 source.mute = _muted;
                 AudioFilterHost host = child.AddComponent<AudioFilterHost>();
-                Voice voice = new(source, child.AddComponent<AudioLowPassFilter>(), child.AddComponent<AudioHighPassFilter>(), host);
+                Voice voice = new(source, child.AddComponent<AudioLowPassFilter>(), child.AddComponent<AudioHighPassFilter>(), index);
                 /*
                     Registered before the warm pass, so a chain that throws while preparing cannot leave an untracked
                     child behind and make the next attempt create another.
                 */
                 _voices[index] = voice;
-                host.BusChain = _busChain;
+                _hosts[index] = host;
+                _busPending = true;
                 WarmChains(host);
             }
         }
 
-        /// <summary>Prepares the bus and every listed track's chain and graph on <paramref name="host" />, so a play of them allocates nothing.</summary>
+        /// <summary>Prepares every listed track's chain and graph on <paramref name="host" />, so a play of them allocates nothing.</summary>
         private void WarmChains(AudioFilterHost host)
         {
-            host.Warm(_busChain);
             if (_library == null)
             {
                 return;
@@ -878,20 +946,21 @@ namespace WallstopStudios.DxAudio
             public readonly AudioSource source;
             public readonly AudioLowPassFilter lowPass;
             public readonly AudioHighPassFilter highPass;
-            public readonly AudioFilterHost host;
+            public readonly int index;
             public MusicTrack track;
+            public float trim;
             public MusicRamp fade = MusicRamp.At(0f);
             public bool fadingOut;
 
             // The player paused a live voice or started it while playback was deferred.
             public bool waitingToPlay;
 
-            public Voice(AudioSource source, AudioLowPassFilter lowPass, AudioHighPassFilter highPass, AudioFilterHost host)
+            public Voice(AudioSource source, AudioLowPassFilter lowPass, AudioHighPassFilter highPass, int index)
             {
                 this.source = source;
                 this.lowPass = lowPass;
                 this.highPass = highPass;
-                this.host = host;
+                this.index = index;
                 lowPass.enabled = false;
                 highPass.enabled = false;
             }

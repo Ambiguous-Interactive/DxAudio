@@ -1169,7 +1169,7 @@ namespace WallstopStudios.DxAudio
             {
                 if (_busPending && !_rebuildPending)
                 {
-                    ApplyBus();
+                    AudioFilterHost.ApplyBus(_hosts, ref _busChain, ref _busPending);
                 }
             }
             finally
@@ -1185,50 +1185,6 @@ namespace WallstopStudios.DxAudio
                 }
             }
             return rebuilt;
-        }
-
-        private void ApplyBus()
-        {
-            // An effect factory can replace this bus. Finish all callbacks before publishing it on any voice.
-            for (int pass = 0; pass < 2; ++pass)
-            {
-                DspChainAsset bus = _busChain;
-                foreach (AudioFilterHost host in _hosts)
-                {
-                    if (host != null)
-                    {
-                        try
-                        {
-                            host.WarmBus(bus);
-                        }
-                        catch
-                        {
-                            if (ReferenceEquals(bus, _busChain))
-                            {
-                                _busChain = host.BusChain;
-                                _busPending = false;
-                            }
-                            throw;
-                        }
-                    }
-                    if (!ReferenceEquals(bus, _busChain))
-                    {
-                        break;
-                    }
-                }
-                if (ReferenceEquals(bus, _busChain))
-                {
-                    foreach (AudioFilterHost host in _hosts)
-                    {
-                        if (host != null)
-                        {
-                            host.BusChain = bus;
-                        }
-                    }
-                    _busPending = false;
-                    return;
-                }
-            }
         }
 
         private void BuildVoices(bool clearWarmClips = false)
@@ -1343,7 +1299,7 @@ namespace WallstopStudios.DxAudio
             }
 
             _busPending = true;
-            ApplyBus();
+            AudioFilterHost.ApplyBus(_hosts, ref _busChain, ref _busPending);
         }
 
         private enum PlaybackMode
