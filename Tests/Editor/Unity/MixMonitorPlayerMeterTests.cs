@@ -7,7 +7,6 @@ namespace WallstopStudios.DxAudio.Tests.Editor
     using UnityEngine;
 #endif
 
-
     public sealed class MixMonitorPlayerMeterTests
     {
 #if UNITY_5_3_OR_NEWER
