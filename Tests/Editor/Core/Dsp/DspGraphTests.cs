@@ -139,6 +139,125 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             Assert.That(graph.EdgeCount, Is.EqualTo(6));
         }
 
+        [TestCase(false)]
+        [TestCase(true)]
+        public void ModuleMetersFollowTheExternalPortsAfterSolo(bool solo)
+        {
+            DspModuleDefinition module = new(
+                "Return",
+                new[]
+                {
+                    DspModuleNodeDefinition.ForChain("end", () => ChainOf(new DelayEffect(3) { Gain = 0.5f })),
+                    DspModuleNodeDefinition.ForChain("start", () => ChainOf(new DelayEffect(2) { Gain = 0.25f })),
+                },
+                new[] { DspModuleEdgeDefinition.ForAudio("start", "end") },
+                "start",
+                "end"
+            );
+            DspModuleDefinition root = new(
+                "Mix",
+                new[]
+                {
+                    DspModuleNodeDefinition.ForJunction("in"),
+                    DspModuleNodeDefinition.ForModule("rack", module),
+                    DspModuleNodeDefinition.ForChain("dry", () => ChainOf(new DelayEffect(0) { Gain = 0.25f })),
+                    DspModuleNodeDefinition.ForJunction("out"),
+                },
+                new[]
+                {
+                    DspModuleEdgeDefinition.ForAudio("rack", "out"),
+                    DspModuleEdgeDefinition.ForAudio("in", "rack"),
+                    DspModuleEdgeDefinition.ForAudio("in", "dry"),
+                    DspModuleEdgeDefinition.ForAudio("dry", "out"),
+                },
+                "in",
+                "out"
+            );
+            Assert.That(DspModuleFlattener.TryFlatten(root, out DspGraph graph, out DspModuleFlattenResult result), Is.True);
+            DspGraphSpectrumTap spectrum = new(SampleRate, 8);
+            DspGraphMeterTap meters = new(SampleRate, spectrum) { Layout = graph.Layout };
+            int start = result.InputNode;
+            int end = result.OutputNode;
+            if (solo)
+            {
+                Assert.That(result.TryResolvePath("dry", out int dry), Is.True);
+                Assert.That(graph.TrySolo(start, end, dry, out start, out end, meters), Is.True);
+            }
+            Assert.That(graph.TryPrepare(SampleRate, 4, 1, start, end), Is.True);
+            float[] first = Impulse(4, 1, 0, 0.5f);
+            float[] second = new float[4];
+            float[] input = new float[16];
+            float[] output = new float[16];
+            spectrum.Select(1);
+            graph.Process(first, 0, first.Length, 1, meters);
+            Assert.That(meters.ReadEdge(1).Active, Is.EqualTo(!solo));
+            Assert.That(meters.ReadEdge(1).Left, Is.EqualTo(solo ? 0f : 0.5f));
+            Assert.That(meters.ReadEdge(3).Left, Is.EqualTo(solo ? 0.125f : 0f));
+            Assert.That(meters.ReadNode(2).Left, Is.EqualTo(0.125f));
+            graph.Process(second, 0, second.Length, 1, meters);
+            Assert.That(meters.ReadNode(1).Active, Is.EqualTo(!solo));
+            Assert.That(meters.ReadNode(1).Left, Is.EqualTo(solo ? 0f : 0.0625f));
+            Assert.That(meters.ReadNode(3).Left, Is.EqualTo(solo ? 0f : 0.1875f));
+            Assert.That(meters.ReadEdge(0).Left, Is.EqualTo(solo ? 0f : 0.0625f));
+            Assert.That(meters.ReadEdge(3).Left, Is.EqualTo(solo ? 0f : 0.125f));
+            Assert.That(spectrum.TryRead(input, output), Is.EqualTo(!solo));
+            if (solo)
+            {
+                Assert.That(first[0], Is.EqualTo(0.125f));
+                Assert.That(second, Is.All.Zero);
+            }
+            else
+            {
+                Assert.That(second[1], Is.EqualTo(0.1875f));
+                Assert.That(input, Is.EqualTo(Impulse(8, 2, 0, 0.5f)));
+                Assert.That(output, Is.EqualTo(Impulse(8, 2, 5, 0.0625f)));
+                Assert.That(graph.TryGetAuthoredLatency(1, out int moduleDelay), Is.True);
+                Assert.That(moduleDelay, Is.EqualTo(5));
+                Assert.That(graph.TryGetAuthoredLatency(2, out int dryDelay), Is.True);
+                Assert.That(dryDelay, Is.Zero);
+                Assert.That(graph.TryGetAuthoredLatency(3, out int total), Is.True);
+                Assert.That(total, Is.EqualTo(graph.LatencySamples));
+                Assert.That(graph.TryGetAuthoredLatency(4, out _), Is.False);
+            }
+        }
+
+        [Test]
+        public void ASourceModuleHasNoSpectrumInputAfterChangingSelection()
+        {
+            ImpulseSource source = new(0, 0.75f);
+            DspModuleDefinition voice = new(
+                "Voice",
+                new[] { DspModuleNodeDefinition.ForSource("strike", () => source), DspModuleNodeDefinition.ForChain("shape", () => ChainOf(new DelayEffect(0) { Gain = 0.5f })) },
+                new[] { DspModuleEdgeDefinition.ForAudio("strike", "shape") },
+                string.Empty,
+                "shape"
+            );
+            DspModuleDefinition root = new(
+                "Root",
+                new[] { DspModuleNodeDefinition.ForModule("voice", voice), DspModuleNodeDefinition.ForJunction("mix") },
+                new[] { DspModuleEdgeDefinition.ForAudio("voice", "mix") },
+                string.Empty,
+                "mix"
+            );
+            Assert.That(DspModuleFlattener.TryFlatten(root, out DspGraph graph, out DspModuleFlattenResult result), Is.True);
+            Assert.That(graph.TryPrepare(SampleRate, 4, 2, result.InputNode, result.OutputNode), Is.True);
+            DspGraphSpectrumTap spectrum = new(SampleRate, 4);
+            DspGraphMeterTap meters = new(SampleRate, spectrum) { Layout = graph.Layout };
+            float[] block = new float[8];
+            float[] input = new float[8];
+            float[] output = new float[8];
+            for (int selected = 1; 0 <= selected; --selected)
+            {
+                spectrum.Select(selected);
+                source.Trigger();
+                graph.Process(block, 0, block.Length, 2, meters);
+                Assert.That(spectrum.TryRead(input, output), Is.True);
+                Assert.That(input, Is.EqualTo(Impulse(4, 2, 0, selected == 1 ? 0.375f : 0f)));
+                Assert.That(output, Is.EqualTo(Impulse(4, 2, 0, 0.375f)));
+                Assert.That(block, Is.EqualTo(output));
+            }
+        }
+
         [Test]
         public void GraphMetersShowStereoNodeOutputAndTheSignalAnAlignedEdgeCarries()
         {

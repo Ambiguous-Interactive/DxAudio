@@ -518,6 +518,11 @@ namespace WallstopStudios.DxAudio.Editor
                 return false;
             }
 
+            if (meters != null)
+            {
+                meters.Layout = candidate.Layout;
+            }
+
             int start = flatten.InputNode;
             int end = flatten.OutputNode;
             if (directAudition && _soloedGraphNode != null)

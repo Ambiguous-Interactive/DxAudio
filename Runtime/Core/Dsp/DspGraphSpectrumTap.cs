@@ -17,6 +17,7 @@ namespace WallstopStudios.DxAudio
         private int _written;
         private int _copySamples;
         private int _ready;
+        private (int Input, int Output) _ports = (-1, -1);
 
         internal DspGraphSpectrumTap(int sampleRate, int frames)
         {
@@ -46,7 +47,15 @@ namespace WallstopStudios.DxAudio
             bool current = Interlocked.Read(ref _capturedSelection) == Interlocked.Read(ref _selection);
             if (current)
             {
-                Array.Copy(_input, input, _input.Length);
+                if (_ports.Input < 0)
+                {
+                    // A generator has no external input. Clear the reader's window on the editor thread.
+                    Array.Clear(input, 0, _input.Length);
+                }
+                else
+                {
+                    Array.Copy(_input, input, _input.Length);
+                }
                 Array.Copy(_output, output, _output.Length);
             }
 
@@ -55,11 +64,11 @@ namespace WallstopStudios.DxAudio
             return current;
         }
 
-        internal int BeginBlock(DspGraphMeterTap meters, int frames)
+        internal (int Input, int Output) BeginBlock(DspGraphMeterTap meters, int frames)
         {
             if (Volatile.Read(ref _ready) != 0)
             {
-                return -1;
+                return (-1, -1);
             }
 
             long selection = Interlocked.Read(ref _selection);
@@ -68,16 +77,18 @@ namespace WallstopStudios.DxAudio
                 // The _ready handshake serializes this field; Interlocked keeps the 64-bit compare whole.
                 Interlocked.Exchange(ref _capturedSelection, selection);
                 _written = 0;
+                // Both the expansion and Solo map are fixed for the lifetime of this audition.
+                int authored = unchecked((int)selection);
+                _ports = 0 <= authored && authored < DspGraph.MaximumNodes ? meters.PreparedPorts(authored) : (-1, -1);
             }
 
-            int authored = unchecked((int)selection);
-            if (authored < 0 || DspGraph.MaximumNodes <= authored)
+            if (_ports.Output < 0)
             {
-                return -1;
+                return (-1, -1);
             }
 
             _copySamples = Math.Min(2 * frames, _input.Length - _written);
-            return meters.PreparedNode(authored);
+            return _ports;
         }
 
         internal void CaptureInput(float[] samples, int channels)

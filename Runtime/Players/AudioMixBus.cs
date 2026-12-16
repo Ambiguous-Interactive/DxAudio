@@ -196,6 +196,11 @@ namespace WallstopStudios.DxAudio
         }
 
 #if UNITY_EDITOR
+        internal DspChain MeterChain(DspChainAsset asset)
+        {
+            return _running?.ForMeter(asset, ReadingChannels);
+        }
+
         // The editor owns attachment and reads. The audio thread can finish a block on a detached tap.
         internal bool TryAttachPeakTap(out StereoPeakTap tap)
         {

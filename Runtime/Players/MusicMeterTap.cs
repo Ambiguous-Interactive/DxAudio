@@ -12,6 +12,7 @@ namespace WallstopStudios.DxAudio
 
         private SampleWindow _window;
         private int _readers;
+        private int _revision;
 
         internal static MusicMeterTap Attach(AudioSource source, int sampleCount)
         {
@@ -42,23 +43,45 @@ namespace WallstopStudios.DxAudio
         internal bool TryRead(float[] left, float[] right, double now)
         {
             SampleWindow window = Volatile.Read(ref _window);
-            return window != null && window.TryRead(left, right, now);
+            return window != null && window.TryRead(left, right, now, Volatile.Read(ref _revision));
         }
 
-        private void OnAudioFilterRead(float[] samples, int channels)
+        internal void OnAudioConfigurationChanged(bool deviceChanged)
+        {
+            // Do not carry samples from a previous output rate into the next transform.
+            Interlocked.Increment(ref _revision);
+        }
+
+        internal void OnAudioFilterRead(float[] samples, int channels)
         {
             SampleWindow window = Volatile.Read(ref _window);
-            if (window != null && 0 < channels)
+            if (window != null && samples != null && 0 < channels && channels <= samples.Length)
             {
-                window.Observe(samples, channels, AudioSettings.dspTime);
+                window.Observe(samples, channels, Volatile.Read(ref _revision), AudioSettings.dspTime);
             }
+        }
+
+        private void OnEnable()
+        {
+            AudioSettings.OnAudioConfigurationChanged += OnAudioConfigurationChanged;
+        }
+
+        private void OnDisable()
+        {
+            AudioSettings.OnAudioConfigurationChanged -= OnAudioConfigurationChanged;
+            OnAudioConfigurationChanged(false);
         }
 
         private sealed class SampleWindow
         {
             private readonly float[] _left;
             private readonly float[] _right;
+
+            // Only the audio writer touches this flag. A contended block leaves a gap in the samples.
+            private bool _missedBlock;
             private int _busy;
+            private int _capturedRevision;
+            private int _channels;
             private int _next;
             private int _count;
 
@@ -71,30 +94,48 @@ namespace WallstopStudios.DxAudio
                 _right = new float[sampleCount];
             }
 
-            internal void Observe(float[] samples, int channels, double now)
+            internal void Observe(float[] samples, int channels, int revision, double now)
             {
                 // Skip a contended window. The audio callback must never wait for the editor.
                 if (Interlocked.CompareExchange(ref _busy, 1, 0) != 0)
                 {
+                    _missedBlock = true;
                     return;
                 }
 
                 try
                 {
                     int size = _left.Length;
+                    if (_missedBlock || _capturedRevision != revision || _channels != channels || now < _observedAt || SignalTimeoutSeconds < now - _observedAt)
+                    {
+                        _missedBlock = false;
+                        _capturedRevision = revision;
+                        _channels = channels;
+                        _count = 0;
+                        _next = 0;
+                    }
                     int frames = samples.Length / channels;
                     int first = Math.Max(0, frames - size) * channels;
-                    int end = frames * channels;
                     int rightChannel = channels == 1 ? 0 : 1;
-                    for (int index = first; index < end; index += channels)
+                    int index = first;
+                    int next = _next;
+                    int remaining = Math.Min(size, frames);
+                    while (0 < remaining)
                     {
-                        _left[_next] = samples[index];
-                        _right[_next] = samples[index + rightChannel];
-                        if (++_next == size)
+                        int length = Math.Min(remaining, size - next);
+                        int limit = next + length;
+                        for (; next < limit; ++next, index += channels)
                         {
-                            _next = 0;
+                            _left[next] = samples[index];
+                            _right[next] = samples[index + rightChannel];
+                        }
+                        remaining -= length;
+                        if (next == size)
+                        {
+                            next = 0;
                         }
                     }
+                    _next = next;
                     _count = Math.Min(size, _count + frames);
                     _observedAt = now;
                 }
@@ -104,7 +145,7 @@ namespace WallstopStudios.DxAudio
                 }
             }
 
-            internal bool TryRead(float[] left, float[] right, double now)
+            internal bool TryRead(float[] left, float[] right, double now, int revision)
             {
                 if (Interlocked.CompareExchange(ref _busy, 1, 0) != 0)
                 {
@@ -114,7 +155,7 @@ namespace WallstopStudios.DxAudio
                 try
                 {
                     int size = _left.Length;
-                    if (_count < size || SignalTimeoutSeconds < now - _observedAt)
+                    if (_capturedRevision != revision || _count < size || SignalTimeoutSeconds < now - _observedAt)
                     {
                         return false;
                     }

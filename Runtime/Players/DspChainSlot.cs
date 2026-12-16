@@ -23,6 +23,10 @@ namespace WallstopStudios.DxAudio
         public int ClearedGeneration;
 
         private DspChain[] _chains = Array.Empty<DspChain>();
+#if UNITY_EDITOR
+        private DspEffectAsset[] _meterStages = Array.Empty<DspEffectAsset>();
+        private int _meterVersion;
+#endif
 
         public DspChainSlot(DspChainAsset asset)
         {
@@ -51,12 +55,40 @@ namespace WallstopStudios.DxAudio
         /// <summary>Builds one chain for every block shape up to <paramref name="shapes" /> channels.</summary>
         public void Prepare(int sampleRate, int blockSize, int shapes)
         {
+            if (Asset == null)
+            {
+                _chains = Array.Empty<DspChain>();
+#if UNITY_EDITOR
+                _meterStages = Array.Empty<DspEffectAsset>();
+                _meterVersion = 0;
+#endif
+                return;
+            }
+
+#if UNITY_EDITOR
+            // Capture stage identity once per slot. Several voices can have prepared different edits of the same asset.
+            int slots = Asset.Count;
+            _meterStages = new DspEffectAsset[slots];
+            int stage = 0;
+            for (int slot = 0; slot < slots; ++slot)
+            {
+                DspEffectAsset effect = Asset.Effects[slot];
+                if (effect != null)
+                {
+                    _meterStages[stage++] = effect;
+                }
+            }
+#endif
             _chains = new DspChain[shapes];
             for (int index = 0; index < shapes; ++index)
             {
                 if (Asset == null)
                 {
                     _chains = Array.Empty<DspChain>();
+#if UNITY_EDITOR
+                    _meterStages = Array.Empty<DspEffectAsset>();
+                    _meterVersion = 0;
+#endif
                     return;
                 }
 
@@ -64,6 +96,9 @@ namespace WallstopStudios.DxAudio
                 _ = chain.TryPrepare(sampleRate, blockSize, index + 1);
                 _chains[index] = chain;
             }
+#if UNITY_EDITOR
+            _meterVersion = shapes == 0 ? 0 : _chains[0].StructureVersion;
+#endif
         }
 
         /// <summary>The chain prepared for <paramref name="channels" />, or null when that shape is wider than the layout.</summary>
@@ -89,5 +124,45 @@ namespace WallstopStudios.DxAudio
                 chain.Reset();
             }
         }
+
+#if UNITY_EDITOR
+        /// <summary>Use only readings that still belong to the authored stages, in order. Empty rows can move.</summary>
+        internal DspChain ForMeter(DspChainAsset asset, int channels)
+        {
+            if (asset == null || Asset != asset)
+            {
+                return null;
+            }
+
+            DspChain chain = For(channels);
+            if (chain == null)
+            {
+                return null;
+            }
+
+            int stages = chain.Count;
+            if (stages == 0 || chain.StructureVersion != _meterVersion)
+            {
+                return null;
+            }
+
+            int stage = 0;
+            int slots = asset.Count;
+            for (int slot = 0; slot < slots; ++slot)
+            {
+                DspEffectAsset effect = asset.Effects[slot];
+                if (effect != null)
+                {
+                    if (stages <= stage || _meterStages.Length <= stage || _meterStages[stage] != effect)
+                    {
+                        return null;
+                    }
+                    ++stage;
+                }
+            }
+
+            return stage == stages ? chain : null;
+        }
+#endif
     }
 }

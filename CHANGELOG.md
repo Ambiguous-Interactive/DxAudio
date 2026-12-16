@@ -22,6 +22,9 @@ All notable changes to this package are documented here. The format follows [Kee
 
 ### Fixed
 
+- Map graph meters, paired spectra, and selected-node latency through expanded modules and Solo/Bypass without player-build overhead ([#401](https://github.com/Ambiguous-Interactive/DxAudio/issues/401)).
+- Discard pre-change samples in `MusicMeterTap` across output device, rate, layout, and continuity transitions until a fresh 1,024-frame window arrives ([#408](https://github.com/Ambiguous-Interactive/DxAudio/issues/408)).
+- Read live gain reduction across every active voice, bus, and mix-bus pass of a shared chain while skipping reordered or mutated stages via `DspChainMeter` ([#435](https://github.com/Ambiguous-Interactive/DxAudio/issues/435)).
 - Reject non-finite timestamps and intervals in `SfxThrottle` without modifying the previous cue window ([#436](https://github.com/Ambiguous-Interactive/DxAudio/issues/436)).
 - Index per-node DSP control wires and skip unchanged trigger frames so wide clock and trigger graphs stay inside the block at high sample rates ([#437](https://github.com/Ambiguous-Interactive/DxAudio/issues/437)).
 - Rebuild voice chains, graphs and listener buses when the output device changes during effect setup ([#404](https://github.com/Ambiguous-Interactive/DxAudio/issues/404)).

@@ -406,6 +406,18 @@ namespace WallstopStudios.DxAudio
             }
         }
 
+#if UNITY_EDITOR
+        internal DspChain MeterChain(DspChainAsset asset)
+        {
+            return _running?.slot.ForMeter(asset, ReadingChannels);
+        }
+
+        internal DspChain MeterBusChain(DspChainAsset asset)
+        {
+            return _bus?.slot.ForMeter(asset, ReadingChannels);
+        }
+#endif
+
         // Keep the prepared effects and their settings. The audio thread clears history at the next block.
         internal void RestartEffects()
         {
