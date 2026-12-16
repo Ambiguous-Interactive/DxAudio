@@ -163,6 +163,165 @@ namespace WallstopStudios.DxAudio.Tests.Editor
         }
 
         [Test]
+        public void AToolCanSelectAndInspectAGraphWithoutChangingTheAsset()
+        {
+            using MadeObjects made = new();
+            DspChainAsset chain = made.Track(DspChainAsset.Create(new[] { made.Track(DspBitCrusherAsset.Create(bits: 1)) }));
+            DspGraphAsset graph = made.Track(
+                DspGraphAsset.Create(
+                    new[] { new DspGraphNode("in", null), new DspGraphNode("fx", chain), new DspGraphNode("out", null) },
+                    new[] { new DspGraphEdge("in", "fx"), new DspGraphEdge("fx", "out") },
+                    "in",
+                    "out"
+                )
+            );
+            string before = EditorJsonUtility.ToJson(graph);
+            DxAudioAuthoringWindow window = made.Track(ScriptableObject.CreateInstance<DxAudioAuthoringWindow>());
+            window.CreateGUI();
+            Assert.That(window.TrySelect(graph), Is.True);
+            Assert.That(window.TryShowPlaybackSettings(), Is.False);
+            window.Search("no matching asset");
+            Assert.That(window.Results, Is.Empty);
+            Assert.That(window.SelectedAsset == graph, Is.True);
+            Assert.That(window.TrySelectNode("fx"), Is.True);
+            Assert.That(window.TrySelectNode(2, add: true), Is.True);
+            Assert.That(window.IsNodeSelected(1), Is.True);
+            Assert.That(window.SelectedNode, Is.EqualTo(2));
+            Assert.That(window.TrySelectNode("bad"), Is.False);
+            Assert.That(window.TrySelectEdge(2), Is.False);
+            Assert.That(window.SelectedNode, Is.EqualTo(2));
+            Assert.That(window.TrySelectEdge(1), Is.True);
+            Assert.That(window.IsNodeSelected(1), Is.False);
+            Assert.That(window.SelectedEdge, Is.EqualTo(1));
+            Assert.That(window.TrySelectNextWire(1, output: false), Is.True);
+            Assert.That(window.SelectedEdge, Is.Zero);
+            Assert.That(window.TrySelectNextWire(-1, output: true), Is.False);
+            Assert.That(window.SelectedEdge, Is.Zero);
+            Assert.That(window.TrySelectNextWire(1, output: true), Is.True);
+            Assert.That(window.SelectedEdge, Is.EqualTo(1));
+            window.ClearGraphSelection();
+            Assert.That(window.SelectedEdge, Is.EqualTo(-1));
+            Assert.That(window.SelectedNode, Is.EqualTo(-1));
+            Assert.That(window.TrySelectNode(1), Is.True);
+            window.ClearGraphSelection();
+            Assert.That(window.IsNodeSelected(1), Is.False);
+            Vector2 pan = new(50f, 60f);
+            Assert.That(window.TrySetView(pan, 0.75f), Is.True);
+            Assert.That(window.TrySetView(new Vector2(float.NaN, 2f), 1f), Is.False);
+            Assert.That(window.TrySetView(Vector2.zero, 0f), Is.False);
+            Assert.That(window.Pan, Is.EqualTo(pan));
+            Assert.That(window.Zoom, Is.EqualTo(0.75f));
+            Assert.That(window.TrySelectNode(1), Is.True);
+            DspAuditionPanel panel = window.Audition;
+            Assert.That(panel.Target == graph, Is.True);
+            Assert.That(panel.TryPlaySeries(), Is.False);
+            Assert.That(panel.TrySetGraphNodeSolo("in", true), Is.False);
+            Assert.That(panel.TrySetGraphNodeSolo("fx", true), Is.True);
+            Assert.That(panel.SoloedGraphNode, Is.EqualTo("fx"));
+            Assert.That(panel.TrySetGraphNodeBypassed("out", true), Is.False);
+            Assert.That(panel.TrySetGraphNodeBypassed("fx", true), Is.True);
+            Assert.That(panel.IsGraphNodeBypassed("fx"), Is.True);
+            panel.Dry = true;
+            panel.Loop = false;
+            panel.Monitor = 2f;
+            Assert.That(panel.Monitor, Is.EqualTo(1f));
+            Assert.Throws<System.ArgumentOutOfRangeException>(() => panel.Monitor = float.NaN);
+            Assert.That(EditorJsonUtility.ToJson(graph), Is.EqualTo(before));
+            DspGraphEdits externalEdits = new(graph);
+            Assert.That(externalEdits.TryAdd("extra", null, Vector2.zero, out string addError), Is.True, addError);
+            Assert.That(window.TrySelectNode(3), Is.True);
+            Assert.That(window.IsNodeSelected(3), Is.True);
+            Assert.DoesNotThrow(window.Arrange);
+            Assert.That(window.TrySelect(chain), Is.True);
+            Assert.That(panel.IsGraphNodeBypassed("fx"), Is.False);
+            Assert.That(panel.SoloedGraphNode == null, Is.True);
+            Assert.That(window.TrySelectNode(0), Is.False);
+            Assert.That(window.SelectedEdge, Is.EqualTo(-1));
+        }
+
+        [TestCase(-127)]
+        [TestCase(81)]
+        public void AuditionCommandsUseOneSeedAndCleanUpTheirOwnPlayback(int seed)
+        {
+            using MadeObjects made = new();
+            SceneView view = FindOrCreateSceneView(made);
+            bool sceneAudio = view.audioPlay;
+            AudioClip clip = made.Track(AudioClip.Create("Preview", 48_000, 1, 48_000, false));
+            SfxVariation variation = new(true, 600f, 1_200f, -6f, -3f);
+            SfxCue cue = made.Track(SfxCue.CreateWithVariation(new[] { new SfxVariant(clip) }, variation, volume: 0.5f));
+            DxAudioAuthoringWindow window = made.Track(ScriptableObject.CreateInstance<DxAudioAuthoringWindow>());
+            window.CreateGUI();
+            Assert.That(window.TrySelect(cue), Is.True);
+            DspAuditionPanel panel = window.Audition;
+            panel.Seed = seed;
+            panel.ResetSeed();
+            SfxPlaybackResolver expected = new();
+            expected.Reset(seed);
+            Assert.That(expected.TryResolve(cue, out SfxPlayback first), Is.True);
+            Assert.That(expected.TryResolve(cue, out SfxPlayback second), Is.True);
+            try
+            {
+                Assert.That(panel.CanPlay, Is.True);
+                Assert.That(panel.CanPlaySeries, Is.True);
+                Assert.That(panel.CanPlayComparison, Is.False);
+                Assert.That(panel.CanReplay, Is.False);
+                Assert.That(panel.TryPlayComparison(useBaseline: false), Is.False);
+                Assert.That(panel.TryReplay(), Is.False);
+                Assert.That(panel.TryCaptureBaseline(), Is.True);
+                Assert.That(panel.CanPlayComparison, Is.True);
+                Assert.That(panel.TryPlaySeries(), Is.True, panel.Status);
+                Assert.That(panel.CanPlay, Is.False);
+                Assert.That(panel.CanStop, Is.True);
+                Assert.That(panel.IsPlaying, Is.True);
+                Assert.That(panel.ShownClip == clip, Is.True);
+                Assert.That(panel.SeriesRemaining, Is.EqualTo(7));
+                Assert.That(panel.Volume, Is.EqualTo(first.Volume));
+                Assert.That(panel.Pitch, Is.EqualTo(first.Pitch));
+                Assert.That(panel.LowPassHertz, Is.EqualTo(first.LowPassHertz));
+                Assert.That(panel.TryPlay(), Is.False);
+                Assert.That(panel.TryCaptureBaseline(), Is.False);
+                AudioSource playing = FindPreviewSource(clip);
+                panel.Loop = true;
+                Assert.That(playing.loop, Is.False);
+                panel.Loop = false;
+                panel.Stop();
+                Assert.That(panel.CanStop, Is.False);
+                Assert.That(panel.CanReplay, Is.True);
+                Assert.That(playing == null, Is.True);
+                Assert.That(view.audioPlay, Is.EqualTo(sceneAudio));
+                panel.BypassVariationOnReplay = true;
+                Assert.That(panel.TryReplay(), Is.True);
+                Assert.That(panel.Volume, Is.EqualTo(cue.Volume));
+                Assert.That(panel.Pitch, Is.EqualTo(1f));
+                panel.Stop();
+                Assert.That(panel.TryPlayComparison(useBaseline: true), Is.True);
+                AssertPreview(first);
+                panel.Stop();
+                Assert.That(panel.TryPlayComparison(useBaseline: false), Is.True);
+                AssertPreview(first);
+                panel.Stop();
+                Assert.That(panel.TryPlay(), Is.True);
+                AssertPreview(second);
+                panel.ResetSeed();
+                Assert.That(panel.IsPlaying, Is.False);
+                Assert.That(panel.TryReplay(), Is.False);
+                Assert.That(panel.TryPlay(), Is.True);
+                AssertPreview(first);
+                Assert.That(window.TrySelect(null), Is.False);
+                Assert.That(panel.IsPlaying, Is.True);
+                Assert.That(window.TrySelect(made.Track(SfxCue.Create(null))), Is.True);
+                Assert.That(panel.IsPlaying, Is.False);
+                Assert.That(panel.TryPlay(), Is.False);
+                Assert.That(view.audioPlay, Is.EqualTo(sceneAudio));
+            }
+            finally
+            {
+                panel.Stop();
+                view.audioPlay = sceneAudio;
+            }
+        }
+
+        [Test]
         public void CueReplayCanBypassVariationAndLeavesTheSeededSequenceInPlace()
         {
             using MadeObjects made = new();
@@ -754,8 +913,18 @@ namespace WallstopStudios.DxAudio.Tests.Editor
                 Assert.That(cuePreview == null, Is.True);
                 Assert.That(quickPreview != null, Is.True);
                 Assert.That(active.audioPlay, Is.True);
-                SfxAudition.Stop();
+                Assert.That(panel.IsPlaying, Is.False);
+                Assert.That(panel.CanStop, Is.True);
+                panel.Stop();
+                Assert.That(quickPreview.isPlaying, Is.False);
                 Assert.That(active.audioPlay, Is.False);
+
+                SfxCue other = made.Track(SfxCue.Create(new[] { take }));
+                AudioSource independent = SfxAudition.Play(other, take);
+                Assert.That(panel.CanStop, Is.False);
+                panel.Stop();
+                Assert.That(independent.isPlaying, Is.True);
+                Assert.That(active.audioPlay, Is.True);
             }
             finally
             {

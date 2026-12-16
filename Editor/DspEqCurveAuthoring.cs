@@ -90,7 +90,7 @@ namespace WallstopStudios.DxAudio.Editor
             exampleRow.Add(
                 new Button(() =>
                 {
-                    _target = CreateTarget(Array.IndexOf(Presets, preset.value), DefaultSampleRate);
+                    _target = DspEqCurveFit.CreateTarget((DspEqCurveFit.Preset)(1 + preset.index));
                     InvalidateFit();
                 })
                 {
@@ -125,35 +125,6 @@ namespace WallstopStudios.DxAudio.Editor
                 ObjectChangeEvents.changesPublished -= OnAssetsChanged;
             });
             RefreshSavedAsset();
-        }
-
-        internal static float[] CreateTarget(int preset, int sampleRate)
-        {
-            float[] samples = new float[DspEqCurveFit.SampleCount];
-            for (int index = 0, samplesLength = samples.Length; index < samplesLength; ++index)
-            {
-                float frequency = DspEqCurveFit.FrequencyAt(index, sampleRate);
-                switch (preset)
-                {
-                    case 1:
-                        samples[index] = 6f * (1f - Mathf.SmoothStep(0f, 1f, (Mathf.Log(frequency / 250f, 2f) + 1f) * 0.5f));
-                        break;
-                    case 2:
-                        samples[index] = -12f * Gaussian(frequency, 2_000f, 0.07f);
-                        break;
-                    case 3:
-                        samples[index] = (7f * Gaussian(frequency, 650f, 0.48f)) + (6f * Gaussian(frequency, 1_100f, 0.60f));
-                        break;
-                }
-            }
-
-            return samples;
-        }
-
-        private static float Gaussian(float frequency, float center, float widthOctaves)
-        {
-            float offset = Mathf.Log(frequency / center, 2f) / widthOctaves;
-            return Mathf.Exp(-0.5f * offset * offset);
         }
 
         private static string FormatRate(int rate)
@@ -236,7 +207,9 @@ namespace WallstopStudios.DxAudio.Editor
         private void RefreshCurrentResponse()
         {
             _savedResponse =
-                _loadedSettings == null ? null : DspEqCurveFit.MeasureFit(_target, DspEqCurveAsset.ReadCurrentBands(_chain, _loadedSettings), _sampleRate).PreviewDecibels;
+                _loadedSettings == null
+                    ? null
+                    : DspEqCurveFit.MeasureFit(_target, DspEqCurveAsset.ReadCurrentBands(_chain, _loadedSettings), _sampleRate, _loadedSettings.BandLimit, false).Preview;
         }
 
         private void InvalidateFit()
@@ -247,13 +220,17 @@ namespace WallstopStudios.DxAudio.Editor
 
         private void Fit()
         {
-            _fit = DspEqCurveFit.FitDrawing(_target, _sampleRate, _bandLimit);
+            if (!DspEqCurveFit.TryFit(_target, _sampleRate, _bandLimit, out _fit, out string error))
+            {
+                _status.text = error;
+                return;
+            }
             RefreshPreview();
         }
 
         private void RefreshPreview()
         {
-            _plot.Show(_target, _fit?.PreviewDecibels, _savedResponse, _sampleRate);
+            _plot.Show(_target, _fit?.Preview, _savedResponse, _sampleRate);
             _savedLegend.style.display = _loadedSettings == null ? DisplayStyle.None : DisplayStyle.Flex;
             _applyButton.style.display = _loadedSettings == null ? DisplayStyle.None : DisplayStyle.Flex;
             _fitButton.SetEnabled(0 < _bandLimit);
@@ -272,8 +249,8 @@ namespace WallstopStudios.DxAudio.Editor
                 return;
             }
 
-            string stageLabel = _fit.Bands.Length == 1 ? "band" : "bands";
-            _status.text = $"{coverage}{_fit.Bands.Length} {stageLabel} | RMS error {_fit.RmsErrorDecibels:0.00} dB | Sampled max error {_fit.MaximumErrorDecibels:0.00} dB";
+            string stageLabel = _fit.Bands.Count == 1 ? "band" : "bands";
+            _status.text = $"{coverage}{_fit.Bands.Count} {stageLabel} | RMS error {_fit.RmsErrorDecibels:0.00} dB | Sampled max error {_fit.MaximumErrorDecibels:0.00} dB";
         }
 
         private void Save()
@@ -284,28 +261,26 @@ namespace WallstopStudios.DxAudio.Editor
                 return;
             }
 
-            try
+            if (_fit.TrySaveAs(path, out DspChainAsset saved, out string error))
             {
-                EditorGUIUtility.PingObject(DspEqCurveAsset.SaveChain(path, _target, _sampleRate, _bandLimit, _fit));
+                EditorGUIUtility.PingObject(saved);
             }
-            catch (Exception exception)
+            else
             {
-                EditorUtility.DisplayDialog("Could not save EQ chain", exception.Message, "OK");
+                EditorUtility.DisplayDialog("Could not save EQ chain", error, "OK");
             }
         }
 
         private void Apply()
         {
-            try
+            if (!_fit.TryApplyTo(_chain, out string error))
             {
-                DspEqCurveAsset.ApplyFit(_chain, _target, _sampleRate, _bandLimit, _fit);
-                _fit = null;
-                RefreshSavedAsset();
+                EditorUtility.DisplayDialog("Could not apply EQ fit", error, "OK");
+                return;
             }
-            catch (Exception exception)
-            {
-                EditorUtility.DisplayDialog("Could not apply EQ fit", exception.Message, "OK");
-            }
+
+            _fit = null;
+            RefreshSavedAsset();
         }
     }
 }

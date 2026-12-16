@@ -9,7 +9,8 @@ namespace WallstopStudios.DxAudio.Editor
     using Object = UnityEngine.Object;
 
     /// <summary>Controls a single temporary audition at the editor's output layout.</summary>
-    internal sealed class DspAuditionPanel : VisualElement
+    /// <remarks>Get the current panel from <see cref="DxAudioAuthoringWindow.Audition"/>. Use the editor thread.</remarks>
+    public sealed class DspAuditionPanel : VisualElement
     {
         private const double StartupSeconds = 1.25d;
         private const double SeriesGapSeconds = 0.15d;
@@ -19,7 +20,112 @@ namespace WallstopStudios.DxAudio.Editor
         private static readonly HashSet<DspGraphAsset> GraphHashVisited = new();
         private static DspAuditionPanel _playing;
 
+        /// <summary>The chain, graph or cue being auditioned, or null for other assets.</summary>
+        public Object Target => _asset;
+
+        /// <summary>Input for a graph or chain. Null uses the built-in test signal. Changing it stops playback.</summary>
+        public AudioClip Clip
+        {
+            get => _clip.value as AudioClip;
+            set => _clip.value = value;
+        }
+
+        /// <summary>Loop the test signal or input clip. Cue playback follows the cue's own setting.</summary>
+        public bool Loop
+        {
+            get => _loop.value;
+            set => _loop.value = value;
+        }
+
+        /// <summary>Bypass processing. Cue variation stays active.</summary>
+        public bool Dry
+        {
+            get => _dry.value;
+            set => _dry.value = value;
+        }
+
+        /// <summary>Linear audition gain after the meter, clamped to [0, 1].</summary>
+        public float Monitor
+        {
+            get => _volume.value;
+            set
+            {
+                if (!AudioMath.IsFinite(value))
+                {
+                    throw new ArgumentOutOfRangeException(nameof(value));
+                }
+
+                _volume.value = Mathf.Clamp01(value);
+            }
+        }
+
+        /// <summary>Seed for cue draws and A/B comparisons. Changing it resets the sequence.</summary>
+        public int Seed
+        {
+            get => _seed.value;
+            set => _seed.value = value;
+        }
+
+        /// <summary>Disable the pitch, volume and low-pass variations on replay.</summary>
+        public bool BypassVariationOnReplay
+        {
+            get => _bypassVariation.value;
+            set => _bypassVariation.value = value;
+        }
+
+        /// <summary>Whether this panel owns the preview, including gaps between takes.</summary>
+        public bool IsPlaying => _playing == this && _source != null;
+
+        /// <summary>Whether Play can start a preview attempt. The device and graph are checked on play.</summary>
+        public bool CanPlay => Idle && _asset != null && (_asset is not SfxCue || PlayableCue);
+
+        /// <summary>Whether Stop can end the panel's playback or a take preview of its selected cue.</summary>
+        public bool CanStop => _source != null || (!_detached && SfxAudition.IsPlaying(_asset));
+
+        /// <summary>Whether the selected cue can start a series or capture A.</summary>
+        public bool CanPlaySeries => Idle && PlayableCue;
+
+        /// <summary>Whether a comparison is available for the current takes.</summary>
+        public bool CanPlayComparison => CanPlaySeries && _baseline != null && _baseline.Matches((SfxCue)_asset);
+
+        /// <summary>Whether there is a previous cue draw to replay now.</summary>
+        public bool CanReplay => Idle && _lastClip != null && _asset is SfxCue cue && cue != null;
+
+        /// <summary>How many draws remain after the current take in a series or comparison.</summary>
+        public int SeriesRemaining => _seriesRemaining;
+
+        /// <summary>The most recent successful cue draw, including comparisons and replay.</summary>
+        public AudioClip ShownClip => _shownClip;
+
+        /// <summary>The displayed take's pitch factor, including the replay setting.</summary>
+        public float Pitch { get; private set; }
+
+        /// <summary>The displayed take's linear level before monitor gain.</summary>
+        public float Volume { get; private set; }
+
+        /// <summary>Offset into the displayed take in seconds.</summary>
+        public float StartSeconds { get; private set; }
+
+        /// <summary>Low-pass cutoff in hertz for the current preview. Zero means off.</summary>
+        public float LowPassHertz => _lowPassHertz;
+
+        /// <summary>Latest displayed linear peak before monitor gain. Values above one indicate overload.</summary>
+        public float Peak { get; private set; }
+
+        /// <summary>The latest playback status or error shown in the panel.</summary>
+        public string Status => _status.text;
+
+        /// <summary>The current A/B status, including changes that invalidate a capture.</summary>
+        public string ComparisonStatus => _comparisonStatus.text;
+
+        /// <summary>The node heard in isolation in the wet graph, or null for the full graph.</summary>
+        public string SoloedGraphNode => _soloedGraphNode;
+
         internal DspGraphBudgetBar GraphBudgets { get; } = new();
+
+        private bool Idle => !_detached && _source == null && _seriesRemaining == 0;
+
+        private bool PlayableCue => _asset is SfxCue cue && cue != null && cue.IsPlayable;
 
         private readonly Label _graphName = new() { enableRichText = false };
         private readonly Label _graphState = new();
@@ -59,6 +165,8 @@ namespace WallstopStudios.DxAudio.Editor
         private Object _asset;
         private string _soloedGraphNode;
         private Toggle _graphSoloToggle;
+        private Toggle _graphBypassToggle;
+        private bool _detached;
         private SfxPlayback _lastTake;
         private AudioClip _lastClip;
         private AudioClip _shownClip;
@@ -97,19 +205,19 @@ namespace WallstopStudios.DxAudio.Editor
             {
                 tooltip = "Locate the selected recording in the Project window.",
             };
-            _play = new Button(Play) { text = "Play" };
-            _stop = new Button(StopAudition) { text = "Stop" };
-            _graphSoloStatus = new Button(() => SetGraphNodeSolo(_soloedGraphNode, false))
+            _play = new Button(() => TryPlay()) { text = "Play" };
+            _stop = new Button(Stop) { text = "Stop" };
+            _graphSoloStatus = new Button(() => TrySetGraphNodeSolo(_soloedGraphNode, false))
             {
                 name = "graph-solo-status",
                 tooltip = "Clear Solo and hear all paths in wet audition.",
             };
             _graphSoloStatus.style.display = DisplayStyle.None;
-            _series = new Button(PlaySeries) { text = "Play Series", tooltip = "Play eight sequential draws, with a short gap between takes." };
-            _replay = new Button(Replay) { text = "Replay Last", tooltip = "Play the last Cue or Series draw again." };
-            _capture = new Button(CaptureBaseline) { text = "Capture A", tooltip = "Save the cue's current playback settings for comparison." };
-            _playA = new Button(() => PlayComparison(useBaseline: true)) { text = "Play A", tooltip = "Play the captured settings from the preview seed." };
-            _playB = new Button(() => PlayComparison(useBaseline: false)) { text = "Play B", tooltip = "Play current settings from the same preview seed." };
+            _series = new Button(() => TryPlaySeries()) { text = "Play Series", tooltip = "Play eight sequential draws, with a short gap between takes." };
+            _replay = new Button(() => TryReplay()) { text = "Replay Last", tooltip = "Play the last Cue or Series draw again." };
+            _capture = new Button(() => TryCaptureBaseline()) { text = "Capture A", tooltip = "Save the cue's current playback settings for comparison." };
+            _playA = new Button(() => TryPlayComparison(useBaseline: true)) { text = "Play A", tooltip = "Play the captured settings from the preview seed." };
+            _playB = new Button(() => TryPlayComparison(useBaseline: false)) { text = "Play B", tooltip = "Play current settings from the same preview seed." };
             VisualElement transport = DxAudioInspectorUi.Row();
             transport.style.flexWrap = Wrap.Wrap;
             _play.AddToClassList("dxa-play");
@@ -166,11 +274,11 @@ namespace WallstopStudios.DxAudio.Editor
             Add(_status);
             _status.style.whiteSpace = WhiteSpace.Normal;
 
-            _clip.RegisterValueChangedCallback(_ => Stop());
+            _clip.RegisterValueChangedCallback(_ => StopOwnPreview());
             _seed.RegisterValueChangedCallback(_ => ResetSeed());
             _loop.RegisterValueChangedCallback(change =>
             {
-                if (_source != null)
+                if (_source != null && (_asset is DspGraphAsset || _asset is DspChainAsset))
                 {
                     _source.loop = change.newValue;
                 }
@@ -186,7 +294,7 @@ namespace WallstopStudios.DxAudio.Editor
 
         internal static void StopCurrent()
         {
-            _playing?.Stop();
+            _playing?.StopOwnPreview();
         }
 
         internal static bool TryEnableSceneAudio(out SceneView enabled)
@@ -371,8 +479,8 @@ namespace WallstopStudios.DxAudio.Editor
 
         private static bool CanBypassGraphNode(DspGraphAsset graph, string nodeName)
         {
-            int index = graph.IndexOfNode(nodeName);
-            return 0 <= index && graph.Nodes[index].Chain != null;
+            int index = graph != null ? graph.IndexOfNode(nodeName) : -1;
+            return 0 <= index && graph.Nodes[index]?.Chain != null;
         }
 
         private static bool CanSoloGraphNode(DspGraphAsset graph, string nodeName)
@@ -390,6 +498,206 @@ namespace WallstopStudios.DxAudio.Editor
                 && !string.Equals(nodeName, graph.OutputNode, StringComparison.Ordinal);
         }
 
+        /// <summary>Audition the selected cue, graph or chain. Check Status if the preview cannot start.</summary>
+        public bool TryPlay()
+        {
+            if (!CanPlay)
+            {
+                return false;
+            }
+
+            BeginTransport();
+            if (_asset is SfxCue)
+            {
+                PlayNextTake();
+                return IsPlaying;
+            }
+
+            return StartClip(Clip, 0f, 1f, 1f, Loop);
+        }
+
+        /// <summary>Play eight sequential cue draws with a short gap between them.</summary>
+        public bool TryPlaySeries()
+        {
+            if (!CanPlaySeries)
+            {
+                return false;
+            }
+
+            BeginTransport();
+            _seriesRemaining = SeriesLength;
+            PlayNextTake();
+            return IsPlaying;
+        }
+
+        /// <summary>Capture the cue's settings as A without consuming a draw.</summary>
+        public bool TryCaptureBaseline()
+        {
+            if (!CanPlaySeries)
+            {
+                return false;
+            }
+
+            _baseline = new Comparison((SfxCue)_asset);
+            _comparisonStatus.text = "A captured";
+            UpdatePlayButton();
+            return true;
+        }
+
+        /// <summary>Start eight draws from the preview seed using captured settings (A) or current settings (B).</summary>
+        public bool TryPlayComparison(bool useBaseline)
+        {
+            ValidateComparison();
+            if (!CanPlaySeries || _baseline == null)
+            {
+                return false;
+            }
+
+            BeginTransport();
+            _comparison = useBaseline ? _baseline : new Comparison((SfxCue)_asset);
+            _compareResolver.Reset(Seed);
+            _seriesRemaining = SeriesLength;
+            _comparisonStatus.text = useBaseline ? "Playing A" : "Playing B";
+            PlayNextTake();
+            return IsPlaying;
+        }
+
+        /// <summary>Repeat the most recent cue or series draw without advancing the sequence.</summary>
+        public bool TryReplay()
+        {
+            if (!CanReplay)
+            {
+                return false;
+            }
+
+            BeginTransport();
+            return PlayTake((SfxCue)_asset, _lastClip, _lastTake, _lastLoop, BypassVariationOnReplay);
+        }
+
+        /// <summary>Stop playback, rewind the cue sequence to Seed and clear replay history.</summary>
+        public void ResetSeed()
+        {
+            StopOwnPreview();
+            _resolver.Reset(Seed);
+            _lastTake = new();
+            _lastClip = null;
+            _shownClip = null;
+            _take.text = "Take";
+            _draw.text = string.Empty;
+            UpdateControls();
+        }
+
+        /// <summary>Isolate a node in wet playback. Input, output and module nodes cannot be soloed.</summary>
+        public bool TrySetGraphNodeSolo(string nodeName, bool solo)
+        {
+            bool matches = string.Equals(nodeName, _soloedGraphNode, StringComparison.Ordinal);
+            if (string.IsNullOrEmpty(nodeName) || (solo ? !CanSoloGraphNode(_asset as DspGraphAsset, nodeName) : !matches))
+            {
+                return false;
+            }
+
+            if (!matches || !solo)
+            {
+                _soloedGraphNode = solo ? nodeName : null;
+                _graphSoloStatus.text = solo ? "Solo: " + nodeName : string.Empty;
+                _graphSoloStatus.style.display = solo ? DisplayStyle.Flex : DisplayStyle.None;
+                if (_graphSoloToggle != null)
+                {
+                    _graphSoloToggle.SetValueWithoutNotify(solo && string.Equals(nodeName, _graphSoloToggle.userData as string, StringComparison.Ordinal));
+                }
+
+                _recheck = true;
+            }
+            return true;
+        }
+
+        /// <summary>Pass the input through one chain node in wet playback. The graph asset stays unchanged.</summary>
+        public bool TrySetGraphNodeBypassed(string nodeName, bool bypassed)
+        {
+            if (string.IsNullOrEmpty(nodeName) || !CanBypassGraphNode(_asset as DspGraphAsset, nodeName))
+            {
+                return false;
+            }
+
+            if (bypassed ? _bypassedGraphNodes.Add(nodeName) : _bypassedGraphNodes.Remove(nodeName))
+            {
+                if (_graphBypassToggle != null && string.Equals(nodeName, _graphBypassToggle.userData as string, StringComparison.Ordinal))
+                {
+                    _graphBypassToggle.SetValueWithoutNotify(bypassed);
+                }
+                _recheck = true;
+                RefreshGraphAudition();
+            }
+            return true;
+        }
+
+        /// <summary>Whether this panel bypasses the named node during wet playback.</summary>
+        public bool IsGraphNodeBypassed(string name)
+        {
+            return _bypassedGraphNodes.Contains(name);
+        }
+
+        /// <summary>Stop this panel or the selected cue's take preview, as the Stop button does. Keep replay and A/B history.</summary>
+        public void Stop()
+        {
+            if (!_detached && SfxAudition.IsPlaying(_asset))
+            {
+                SfxAudition.Stop();
+            }
+            StopOwnPreview();
+        }
+
+        // Closing the window or changing selection must leave previews started elsewhere alone.
+        internal void StopOwnPreview()
+        {
+            _seriesRemaining = 0;
+            if (_comparison != null)
+            {
+                _comparison = null;
+                _comparisonStatus.text = "A captured";
+            }
+            if (_source != null)
+            {
+                _source.Stop();
+            }
+
+            if (_filter != null)
+            {
+                _filter.SetProcessor(null);
+                Object.DestroyImmediate(_filter.gameObject);
+            }
+            else if (_source != null)
+            {
+                Object.DestroyImmediate(_source.gameObject);
+            }
+
+            if (_tone != null)
+            {
+                Object.DestroyImmediate(_tone);
+            }
+
+            if (_enabledSceneAudio != null)
+            {
+                _enabledSceneAudio.audioPlay = false;
+                _enabledSceneAudio = null;
+            }
+
+            if (_playing == this)
+            {
+                _playing = null;
+            }
+
+            _source = null;
+            _filter = null;
+            _tone = null;
+            _processor = null;
+            _meterRevision = null;
+            _take.style.unityFontStyleAndWeight = FontStyle.Normal;
+            ShowPeak(0f);
+            _status.text = string.Empty;
+            UpdateControls();
+        }
+
         internal void SetTarget(Object asset)
         {
             if (_asset == asset)
@@ -397,12 +705,13 @@ namespace WallstopStudios.DxAudio.Editor
                 return;
             }
 
-            Stop();
+            StopOwnPreview();
             ReleaseWarmClips();
             _asset = asset is DspChainAsset or DspGraphAsset or SfxCue ? asset : null;
             _bypassedGraphNodes.Clear();
             _graphSoloToggle = null;
-            SetGraphNodeSolo(_soloedGraphNode, false);
+            _graphBypassToggle = null;
+            _ = TrySetGraphNodeSolo(_soloedGraphNode, false);
             RefreshGraphAudition();
             _compareResolver.ClearShuffleBags();
             _lastTake = new();
@@ -445,7 +754,9 @@ namespace WallstopStudios.DxAudio.Editor
             string nodeName = node.Name;
             Toggle bypass = new("Bypass") { value = _bypassedGraphNodes.Contains(nodeName), tooltip = "Pass this node's input through during wet graph audition." };
             bypass.SetEnabled(_asset is DspGraphAsset graph && CanBypassGraphNode(graph, nodeName));
-            bypass.RegisterValueChangedCallback(change => SetGraphNodeBypassed(nodeName, change.newValue));
+            bypass.RegisterValueChangedCallback(change => TrySetGraphNodeBypassed(nodeName, change.newValue));
+            bypass.userData = nodeName;
+            _graphBypassToggle = bypass;
             return bypass;
         }
 
@@ -458,36 +769,10 @@ namespace WallstopStudios.DxAudio.Editor
                 tooltip = "Hear only paths through this node in wet audition.",
             };
             toggle.SetEnabled(CanSoloGraphNode(_asset as DspGraphAsset, nodeName));
-            toggle.RegisterValueChangedCallback(change => SetGraphNodeSolo(nodeName, change.newValue));
+            toggle.RegisterValueChangedCallback(change => TrySetGraphNodeSolo(nodeName, change.newValue));
+            toggle.userData = nodeName;
             _graphSoloToggle = toggle;
             return toggle;
-        }
-
-        internal void SetGraphNodeSolo(string nodeName, bool solo)
-        {
-            bool matchesCurrent = string.Equals(nodeName, _soloedGraphNode, StringComparison.Ordinal);
-            if (solo ? matchesCurrent || !CanSoloGraphNode(_asset as DspGraphAsset, nodeName) : !matchesCurrent || nodeName == null)
-            {
-                return;
-            }
-
-            _soloedGraphNode = solo ? nodeName : null;
-            _graphSoloStatus.text = solo ? "Solo: " + nodeName : string.Empty;
-            _graphSoloStatus.style.display = solo ? DisplayStyle.Flex : DisplayStyle.None;
-            if (!solo)
-            {
-                _graphSoloToggle?.SetValueWithoutNotify(false);
-            }
-            _recheck = true;
-        }
-
-        internal void SetGraphNodeBypassed(string nodeName, bool bypassed)
-        {
-            if (_asset is DspGraphAsset graph && CanBypassGraphNode(graph, nodeName) && (bypassed ? _bypassedGraphNodes.Add(nodeName) : _bypassedGraphNodes.Remove(nodeName)))
-            {
-                _recheck = true;
-                RefreshGraphAudition();
-            }
         }
 
         internal DspGraphMeterTap GetGraphMeters(DspGraphAsset graph)
@@ -498,11 +783,6 @@ namespace WallstopStudios.DxAudio.Editor
             }
 
             return _meterRevision.For(_processor.Channels)?.GraphMeters;
-        }
-
-        internal bool IsGraphNodeBypassed(string name)
-        {
-            return _bypassedGraphNodes.Contains(name);
         }
 
         internal void RefreshGraphAudition()
@@ -517,7 +797,7 @@ namespace WallstopStudios.DxAudio.Editor
 
             if (_soloedGraphNode != null && !CanSoloGraphNode(_asset as DspGraphAsset, _soloedGraphNode))
             {
-                SetGraphNodeSolo(_soloedGraphNode, false);
+                _ = TrySetGraphNodeSolo(_soloedGraphNode, false);
             }
 
             if (_asset is DspGraphAsset graph && 0 < _bypassedGraphNodes.Count)
@@ -572,67 +852,9 @@ namespace WallstopStudios.DxAudio.Editor
             return true;
         }
 
-        internal void Stop()
-        {
-            _seriesRemaining = 0;
-            if (_comparison != null)
-            {
-                _comparison = null;
-                _comparisonStatus.text = "A captured";
-            }
-            if (_source != null)
-            {
-                _source.Stop();
-            }
-
-            if (_filter != null)
-            {
-                _filter.SetProcessor(null);
-                Object.DestroyImmediate(_filter.gameObject);
-            }
-            else if (_source != null)
-            {
-                Object.DestroyImmediate(_source.gameObject);
-            }
-
-            if (_tone != null)
-            {
-                Object.DestroyImmediate(_tone);
-            }
-
-            if (_enabledSceneAudio != null)
-            {
-                _enabledSceneAudio.audioPlay = false;
-                _enabledSceneAudio = null;
-            }
-
-            if (_playing == this)
-            {
-                _playing = null;
-            }
-
-            _source = null;
-            _filter = null;
-            _tone = null;
-            _processor = null;
-            _meterRevision = null;
-            _take.style.unityFontStyleAndWeight = FontStyle.Normal;
-            ShowPeak(0f);
-            _status.text = string.Empty;
-            UpdateControls();
-        }
-
-        private void StopAudition()
-        {
-            if (SfxAudition.IsPlaying(_asset))
-            {
-                SfxAudition.Stop();
-            }
-            Stop();
-        }
-
         private void Subscribe()
         {
+            _detached = false;
             AssemblyReloadEvents.beforeAssemblyReload += OnBeforeAssemblyReload;
             EditorApplication.playModeStateChanged += ModeChanged;
             EditorApplication.projectChanged += QueueRecheck;
@@ -642,18 +864,19 @@ namespace WallstopStudios.DxAudio.Editor
 
         private void Unsubscribe()
         {
+            _detached = true;
             AudioSettings.OnAudioConfigurationChanged -= DeviceChanged;
             Undo.undoRedoPerformed -= QueueRecheck;
             EditorApplication.projectChanged -= QueueRecheck;
             EditorApplication.playModeStateChanged -= ModeChanged;
             AssemblyReloadEvents.beforeAssemblyReload -= OnBeforeAssemblyReload;
-            Stop();
+            StopOwnPreview();
             ReleaseWarmClips();
         }
 
         private void OnBeforeAssemblyReload()
         {
-            Stop();
+            StopOwnPreview();
             ReleaseWarmClips();
         }
 
@@ -667,7 +890,7 @@ namespace WallstopStudios.DxAudio.Editor
 
         private void ModeChanged(PlayModeStateChange change)
         {
-            Stop();
+            StopOwnPreview();
             if (change.IsExitingMode())
             {
                 ReleaseWarmClips();
@@ -678,7 +901,7 @@ namespace WallstopStudios.DxAudio.Editor
         {
             if (_source != null)
             {
-                Stop();
+                StopOwnPreview();
                 _status.text = "The audio device changed. Press Play to audition on the new device.";
             }
         }
@@ -688,51 +911,6 @@ namespace WallstopStudios.DxAudio.Editor
             _recheck = true;
         }
 
-        private void Play()
-        {
-            BeginTransport();
-            if (_asset is SfxCue)
-            {
-                PlayNextTake();
-                return;
-            }
-
-            StartClip(_clip.value as AudioClip, 0f, 1f, 1f, _loop.value);
-        }
-
-        private void PlaySeries()
-        {
-            BeginTransport();
-            _seriesRemaining = SeriesLength;
-            PlayNextTake();
-        }
-
-        private void CaptureBaseline()
-        {
-            if (_asset is SfxCue cue && cue != null && cue.IsPlayable)
-            {
-                _baseline = new Comparison(cue);
-                _comparisonStatus.text = "A captured";
-                UpdatePlayButton();
-            }
-        }
-
-        private void PlayComparison(bool useBaseline)
-        {
-            ValidateComparison();
-            if (_baseline == null || _asset is not SfxCue cue || cue == null)
-            {
-                return;
-            }
-
-            BeginTransport();
-            _comparison = useBaseline ? _baseline : new Comparison(cue);
-            _compareResolver.Reset(_seed.value);
-            _seriesRemaining = SeriesLength;
-            _comparisonStatus.text = useBaseline ? "Playing A" : "Playing B";
-            PlayNextTake();
-        }
-
         private void ValidateComparison()
         {
             if (_baseline != null && (_asset is not SfxCue cue || cue == null || !_baseline.Matches(cue)))
@@ -740,32 +918,11 @@ namespace WallstopStudios.DxAudio.Editor
                 _baseline = null;
                 if (_comparison != null)
                 {
-                    Stop();
+                    StopOwnPreview();
                 }
                 _comparisonStatus.text = "Takes changed. Capture A again.";
                 UpdatePlayButton();
             }
-        }
-
-        private void Replay()
-        {
-            BeginTransport();
-            if (_asset is SfxCue cue && _lastClip != null)
-            {
-                PlayTake(cue, _lastClip, _lastTake, _lastLoop, _bypassVariation.value);
-            }
-        }
-
-        private void ResetSeed()
-        {
-            Stop();
-            _resolver.Reset(_seed.value);
-            _lastTake = new();
-            _lastClip = null;
-            _shownClip = null;
-            _take.text = "Take";
-            _draw.text = string.Empty;
-            UpdateControls();
         }
 
         private void BeginTransport()
@@ -774,7 +931,7 @@ namespace WallstopStudios.DxAudio.Editor
             {
                 StopCurrent();
             }
-            Stop();
+            StopOwnPreview();
             SfxAudition.Stop();
         }
 
@@ -782,7 +939,7 @@ namespace WallstopStudios.DxAudio.Editor
         {
             if (_asset is not SfxCue cue || cue == null || !TryResolveTake(cue, out SfxPlayback playback))
             {
-                Stop();
+                StopOwnPreview();
                 _status.text = "Add a playable take to audition this cue.";
                 return;
             }
@@ -821,6 +978,9 @@ namespace WallstopStudios.DxAudio.Editor
             }
 
             _shownClip = clip;
+            Pitch = pitch;
+            Volume = volume;
+            StartSeconds = playback.StartSeconds;
             _take.text = clip.name;
             _take.SetEnabled(true);
             _take.style.unityFontStyleAndWeight = FontStyle.Bold;
@@ -841,6 +1001,19 @@ namespace WallstopStudios.DxAudio.Editor
 
         private bool StartClip(AudioClip clip, float trim, float pitch, float volume, bool loop, float lowPassHertz = 0f)
         {
+            try
+            {
+                return BeginClip(clip, trim, pitch, volume, loop, lowPassHertz);
+            }
+            catch
+            {
+                StopOwnPreview();
+                throw;
+            }
+        }
+
+        private bool BeginClip(AudioClip clip, float trim, float pitch, float volume, bool loop, float lowPassHertz)
+        {
             _lowPassHertz = lowPassHertz;
             _layout.Invalidate();
             _layout.Refresh();
@@ -850,14 +1023,14 @@ namespace WallstopStudios.DxAudio.Editor
             _recheck = false;
             if (!TryPrepare(out DspAuditionProcessor.Revision revision, out string problem))
             {
-                Stop();
+                StopOwnPreview();
                 _status.text = problem;
                 return false;
             }
 
             if (!TryEnableSceneAudio(out SceneView enabled))
             {
-                Stop();
+                StopOwnPreview();
                 _status.text = "Open a Scene view or enter Play Mode to audition.";
                 return false;
             }
@@ -922,7 +1095,7 @@ namespace WallstopStudios.DxAudio.Editor
 
             if (_asset == null || _source == null || _source.clip == null)
             {
-                Stop();
+                StopOwnPreview();
                 return;
             }
 
@@ -931,7 +1104,7 @@ namespace WallstopStudios.DxAudio.Editor
                 bool unsupported = 0 < _processor.UnsupportedChannels;
                 bool failedEditMode = !unsupported && !EditorApplication.isPlaying;
                 _editModeFailed = failedEditMode;
-                Stop();
+                StopOwnPreview();
                 _status.text =
                     unsupported ? "This layout exceeds the DSP audition budget. Try a clip with fewer channels."
                     : failedEditMode ? "Unity sent no Edit Mode audio. Enter Play Mode to audition."
@@ -941,7 +1114,7 @@ namespace WallstopStudios.DxAudio.Editor
 
             if (0 < _processor.ProcessedBlocks && 0 < _processor.UnsupportedChannels)
             {
-                Stop();
+                StopOwnPreview();
                 _status.text = "The preview audio layout changed. Press Play to restart audition.";
                 return;
             }
@@ -951,7 +1124,7 @@ namespace WallstopStudios.DxAudio.Editor
                 if (_seriesRemaining == 0)
                 {
                     float peak = _asset is SfxCue ? _processor.PeakSinceStart : 0f;
-                    Stop();
+                    StopOwnPreview();
                     ShowPeak(peak);
                 }
                 else
@@ -998,6 +1171,7 @@ namespace WallstopStudios.DxAudio.Editor
 
         private void ShowPeak(float peak)
         {
+            Peak = peak;
             _meter.value = Math.Min(1f, peak);
             _meter.title = 1f < peak ? PeakCaption + " · Above 0 dBFS" : PeakCaption;
         }
@@ -1104,7 +1278,7 @@ namespace WallstopStudios.DxAudio.Editor
 
         private void UpdateStopButton()
         {
-            bool active = _source != null || SfxAudition.IsPlaying(_asset);
+            bool active = CanStop;
             _stop.SetEnabled(active);
             if (_asset is DspGraphAsset)
             {
@@ -1118,19 +1292,19 @@ namespace WallstopStudios.DxAudio.Editor
         {
             bool needsSceneAudio = _source == null && !EditorApplication.isPlaying && !HasSceneAudio();
             SfxCue cue = _asset as SfxCue;
-            bool idle = _source == null && _seriesRemaining == 0;
-            bool playable = cue != null && cue.IsPlayable;
+            bool play = CanPlay;
+            bool series = play && cue != null;
             _play.text =
                 cue != null ? "Play Cue"
                 : needsSceneAudio ? "Play with Scene Audio"
                 : "Play";
             _play.tooltip = needsSceneAudio ? "Enable Scene view audio until audition stops." : "Audition the selected asset.";
-            _play.SetEnabled(_asset != null && idle && (cue == null || playable));
-            _series.SetEnabled(idle && playable);
-            _replay.SetEnabled(idle && _lastClip != null);
-            _capture.SetEnabled(idle && playable);
-            _playA.SetEnabled(idle && playable && _baseline != null);
-            _playB.SetEnabled(idle && playable && _baseline != null);
+            _play.SetEnabled(play);
+            _series.SetEnabled(series);
+            _replay.SetEnabled(CanReplay);
+            _capture.SetEnabled(series);
+            _playA.SetEnabled(series && _baseline != null);
+            _playB.SetEnabled(series && _baseline != null);
             _take.SetEnabled(_shownClip != null);
         }
 

@@ -29,6 +29,11 @@ namespace WallstopStudios.DxAudio.Editor
         private static readonly CustomStyleProperty<float> MarqueeOpacity = new("--dxa-marquee-opacity");
         internal Action ChainChanged { get; set; }
 
+        internal Vector2 Pan => _pan;
+        internal float ViewZoom => _zoom;
+        internal bool IsStale =>
+            _asset != null && (_assetDirtyCount != EditorUtility.GetDirtyCount(_asset) || _positions.Length != _asset.NodeCount || _wires.Length != _asset.EdgeCount);
+
         private readonly DspGraphAsset _asset;
         private readonly DspGraphEdits _edits;
         private readonly DspAuditionPanel _audition;
@@ -64,6 +69,7 @@ namespace WallstopStudios.DxAudio.Editor
         private bool _externalMeters;
         private Vector2 _pan = new(38f, 48f);
         private float _zoom = 1f;
+        private int _assetDirtyCount = -1;
         private int _input = -1;
         private int _output = -1;
         private int _edge = -1;
@@ -556,6 +562,7 @@ namespace WallstopStudios.DxAudio.Editor
             _order = new int[_requested.Length];
             _dragPositions = new Vector2[_requested.Length];
             _positions = (Vector2[])_requested.Clone();
+            _assetDirtyCount = EditorUtility.GetDirtyCount(_asset);
             SpacePositions(_positions, _nodeHeights, _order);
             UpdateCards();
             if (focusedRow?.userData is string focusedName)
@@ -640,9 +647,37 @@ namespace WallstopStudios.DxAudio.Editor
             card.userData = severity;
         }
 
+        internal bool IsNodeSelected(int index)
+        {
+            return _selection.Contains(index);
+        }
+
+        internal bool TrySetView(Vector2 pan, float zoom)
+        {
+            if (!AudioMath.IsFinite(pan.x) || !AudioMath.IsFinite(pan.y) || !AudioMath.IsFinite(zoom) || zoom < MinimumZoom || MaximumZoom < zoom)
+            {
+                return false;
+            }
+
+            UnregisterCallback<GeometryChangedEvent>(FrameOnOpen);
+            _pan = pan;
+            _zoom = zoom;
+            SaveView();
+            UpdateCards();
+            return true;
+        }
+
         internal void SelectNode(int index)
         {
-            _selection.Clear();
+            SelectNode(index, add: false);
+        }
+
+        internal void SelectNode(int index, bool add)
+        {
+            if (!add)
+            {
+                _selection.Clear();
+            }
             _edge = -1;
             if (0 <= index && index < _positions.Length)
             {

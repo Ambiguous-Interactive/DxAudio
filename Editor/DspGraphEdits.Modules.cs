@@ -2,12 +2,11 @@ namespace WallstopStudios.DxAudio.Editor
 {
     using System;
     using System.Collections.Generic;
-    using System.IO;
     using UnityEditor;
     using UnityEngine;
     using Object = UnityEngine.Object;
 
-    internal sealed partial class DspGraphEdits
+    public sealed partial class DspGraphEdits
     {
         private static string AddPort(List<DspGraphNode> nodes, HashSet<string> reserved, string basename)
         {
@@ -53,24 +52,24 @@ namespace WallstopStudios.DxAudio.Editor
             return problems.Count == 0;
         }
 
-        internal bool TryEncapsulate(IReadOnlyCollection<int> selection, string assetPath, Vector2 position, out int index, out string error)
+        /// <summary>Saves selected nodes to a new module under Assets and returns its node index. Undo restores the parent graph and keeps the saved asset.</summary>
+        public bool TryEncapsulate(IReadOnlyCollection<int> selection, string assetPath, Vector2 position, out int index, out string error)
         {
-            if (IsReadOnly() || selection.Count == 0)
+            if (!CanPlace(position, out error))
+            {
+                index = -1;
+                return false;
+            }
+
+            if (IsReadOnly() || selection == null || selection.Count == 0)
             {
                 error = IsReadOnly() ? "The graph is read-only." : "Select nodes to encapsulate.";
                 index = -1;
                 return false;
             }
 
-            if (
-                string.IsNullOrWhiteSpace(assetPath)
-                || !assetPath.StartsWith("Assets/", StringComparison.Ordinal)
-                || !assetPath.EndsWith(".asset", StringComparison.OrdinalIgnoreCase)
-                || File.Exists(assetPath)
-                || AssetDatabase.LoadMainAssetAtPath(assetPath) != null
-            )
+            if (!DspAuthoringPath.TryGetNewAssetName(assetPath, out string assetName, out error))
             {
-                error = "Choose a new module asset path in Assets.";
                 index = -1;
                 return false;
             }
@@ -85,15 +84,15 @@ namespace WallstopStudios.DxAudio.Editor
                     return false;
                 }
 
-                names.Add(_asset.Nodes[row].Name);
-            }
+                DspGraphNode selectedNode = _asset.Nodes[row];
+                if (selectedNode.IsSource && !AssetDatabase.Contains(selectedNode.Source))
+                {
+                    error = "Save the graph before encapsulating an unsaved source node.";
+                    index = -1;
+                    return false;
+                }
 
-            string assetName = Path.GetFileNameWithoutExtension(assetPath);
-            if (string.IsNullOrWhiteSpace(assetName))
-            {
-                error = "Enter a module asset name.";
-                index = -1;
-                return false;
+                names.Add(selectedNode.Name);
             }
 
             string moduleName = NextName(assetName);
@@ -267,8 +266,14 @@ namespace WallstopStudios.DxAudio.Editor
             }
         }
 
-        internal bool TryUnpack(int index, Vector2 position, out string error)
+        /// <summary>Replaces a module node with its contents without editing the module asset.</summary>
+        public bool TryUnpack(int index, Vector2 position, out string error)
         {
+            if (!CanPlace(position, out error))
+            {
+                return false;
+            }
+
             DspGraphNode instance = 0 <= index && index < _asset.NodeCount ? _asset.Nodes[index] : null;
             DspGraphAsset module = instance?.Module;
             if (IsReadOnly() || module == null || !CanUseNode(index))

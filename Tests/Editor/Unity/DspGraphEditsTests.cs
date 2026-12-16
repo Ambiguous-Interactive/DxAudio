@@ -341,6 +341,36 @@ namespace WallstopStudios.DxAudio.Tests.Editor
         }
 
         [Test]
+        public void WirePreviewChecksTheSelectedPortWithoutCommitting()
+        {
+            using MadeObjects made = new();
+            DspClockAsset clock = made.Track(DspClockAsset.Create());
+            DspKickDrumAsset kick = made.Track(DspKickDrumAsset.Create());
+            DspGraphAsset graph = made.Track(
+                DspGraphAsset.CreateSourceGraph(new[] { DspGraphNode.ForSource("clock", clock), DspGraphNode.ForSource("kick", kick), new DspGraphNode("out", null) }, null, "out")
+            );
+            DspGraphEdits edits = new(graph);
+            int changes = 0;
+            edits.Changed += () => ++changes;
+
+            Assert.That(edits.CanConnect(0, 2, out string reason), Is.False);
+            Assert.That(edits.TryConnect(0, 2, out string error), Is.False);
+            Assert.That(reason, Is.Not.Empty.And.EqualTo(error));
+            Assert.That(edits.CanConnect(1, 2, out reason), Is.True, reason);
+            DspGraphEdge wire = DspGraphEdge.ForModulation("clock", "kick", "trigger");
+            Assert.That(edits.CanConnect(wire, out reason), Is.True, reason);
+            Assert.That(graph.EdgeCount, Is.Zero);
+            Assert.That(changes, Is.Zero);
+
+            Assert.That(edits.TryConnect(wire, out error), Is.True, error);
+            Assert.That(edits.CanConnect(wire, out reason), Is.False);
+            Assert.That(edits.TryConnect(wire, out error), Is.False);
+            Assert.That(reason, Is.Not.Empty.And.EqualTo(error));
+            Assert.That(changes, Is.EqualTo(1));
+            Assert.That(graph.EdgeCount, Is.EqualTo(1));
+        }
+
+        [Test]
         public void ARejectedCycleLeavesTheOriginalEdgeIntact()
         {
             using MadeObjects made = new();
@@ -552,6 +582,29 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             Undo.PerformUndo();
             Assert.That(rhythm.OutputNode, Is.EqualTo("Out"));
             Assert.That(PlayRhythm(rhythm), Is.EqualTo(expected));
+        }
+
+        [Test]
+        public void SourceNodesRejectNullChainAndUnsavedEncapsulation()
+        {
+            using MadeObjects made = new();
+            DspGraphAsset rhythm = Rhythm(made);
+            DspGraphEdits edits = new(rhythm);
+            string path = AssetDatabase.GenerateUniqueAssetPath("Assets/DxAudioUnsavedSourceModule.asset");
+            try
+            {
+                Assert.That(edits.TrySetChain(0, null, out string chainError), Is.False);
+                Assert.That(chainError, Does.Contain("junction or chain"));
+                Assert.That(rhythm.Nodes[0].IsSource, Is.True);
+
+                Assert.That(edits.TryEncapsulate(new[] { 1 }, path, Vector2.zero, out _, out string moduleError), Is.False);
+                Assert.That(moduleError, Does.Contain("unsaved source"));
+                Assert.That(AssetDatabase.LoadMainAssetAtPath(path) == null, Is.True);
+            }
+            finally
+            {
+                AssetDatabase.DeleteAsset(path);
+            }
         }
     }
 }

@@ -43,7 +43,7 @@ namespace WallstopStudios.DxAudio.Editor
             {
                 problems.Clear();
                 List<DxAudioValidation.Finding> findings = DxAudioValidation.Find(asset);
-                problems.Add(new DxAudioInspectorUi.ProblemList(findings, fix: index => () => DxAudioAuthoringWindow.Open(asset, findings[index].Slot)));
+                problems.Add(new DxAudioInspectorUi.ProblemList(findings, fix: index => () => DxAudioAuthoringWindow.ShowAsset(asset, findings[index].Slot)));
             }
 
             RefreshProblems();

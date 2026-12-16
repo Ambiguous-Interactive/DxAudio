@@ -282,7 +282,7 @@ namespace WallstopStudios.DxAudio.Editor
                 throw new ArgumentOutOfRangeException(nameof(chainSlot));
             }
 
-            DxAudioAuthoringWindow.Open(asset, chainSlot);
+            DxAudioAuthoringWindow.ShowAsset(asset, chainSlot);
         }
 
         private static int PageOf(Object asset)
