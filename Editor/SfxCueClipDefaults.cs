@@ -6,7 +6,7 @@ namespace WallstopStudios.DxAudio.Editor
     using UnityEngine;
 
     /// <summary>Suggests safe relative levels for short, readable one-shot clips.</summary>
-    internal static class SfxCueClipDefaults
+    public static class SfxCueClipDefaults
     {
         private const int MaximumDurationSeconds = 10;
         private const int MaximumSamples = 2_000_000;
@@ -18,14 +18,40 @@ namespace WallstopStudios.DxAudio.Editor
         private static readonly ArrayPool<float> SampleBuffers = ArrayPool<float>.Create(BlockSamples, maxArraysPerBucket: 1);
         private static readonly ArrayPool<double> PowerBuffers = ArrayPool<double>.Create(BlockSamples, maxArraysPerBucket: 1);
 
-        internal static float[] AttenuationsFor(IReadOnlyList<AudioClip> clips)
+        /// <summary>Returns the suggested attenuation in decibels for each input, in the original order.</summary>
+        /// <remarks>Missing, silent and unreadable clips receive zero. Null returns an empty array.</remarks>
+        public static float[] AttenuationsFor(IReadOnlyList<AudioClip> clips)
         {
-            float[] attenuation = new float[clips.Count];
-            float[] levels = new float[clips.Count];
-            float targetLevel = float.PositiveInfinity;
-            for (int index = 0; index < clips.Count; ++index)
+            return Calculate(clips, null);
+        }
+
+        /// <summary>Returns the same cuts and tells you why a clip kept its original level, without a second read.</summary>
+        public static float[] AttenuationsFor(IReadOnlyList<AudioClip> clips, out LevelStatus[] status)
+        {
+            status = clips == null ? Array.Empty<LevelStatus>() : new LevelStatus[clips.Count];
+            return Calculate(clips, status);
+        }
+
+        private static float[] Calculate(IReadOnlyList<AudioClip> clips, LevelStatus[] status)
+        {
+            int count = clips?.Count ?? 0;
+            if (count == 0)
             {
-                if (TryMeasure(clips[index], out float level, out float peak))
+                return Array.Empty<float>();
+            }
+
+            float[] attenuation = new float[count];
+            float[] levels = new float[count];
+            float targetLevel = float.PositiveInfinity;
+            for (int index = 0; index < count; ++index)
+            {
+                LevelStatus result = Measure(clips[index], out float level, out float peak);
+                if (status != null)
+                {
+                    status[index] = result;
+                }
+
+                if (result == LevelStatus.Measured)
                 {
                     levels[index] = level;
                     attenuation[index] = Math.Min(0f, AudioLoudness.DefaultPeakCeilingDbfs - peak);
@@ -49,24 +75,42 @@ namespace WallstopStudios.DxAudio.Editor
             return attenuation;
         }
 
-        private static bool TryMeasure(AudioClip clip, out float level, out float peak)
+        private static LevelStatus Measure(AudioClip clip, out float level, out float peak)
         {
-            if (clip == null || clip.loadType != AudioClipLoadType.DecompressOnLoad || clip.loadState != AudioDataLoadState.Loaded)
+            if (clip == null)
             {
                 level = 0f;
                 peak = 0f;
-                return false;
+                return LevelStatus.Missing;
+            }
+            if (clip.loadType != AudioClipLoadType.DecompressOnLoad)
+            {
+                level = 0f;
+                peak = 0f;
+                return LevelStatus.UnsupportedImport;
+            }
+            if (clip.loadState != AudioDataLoadState.Loaded)
+            {
+                level = 0f;
+                peak = 0f;
+                return LevelStatus.NotLoaded;
             }
 
             int frequency = clip.frequency;
             int channels = clip.channels;
             int frames = clip.samples;
             long count = (long)frames * channels;
-            if (frequency <= 0 || channels <= 0 || frames <= 0 || MaximumSamples < count || (long)frequency * MaximumDurationSeconds < frames)
+            if (frequency <= 0 || channels <= 0 || frames <= 0)
             {
                 level = 0f;
                 peak = 0f;
-                return false;
+                return LevelStatus.Unreadable;
+            }
+            if (MaximumSamples < count || (long)frequency * MaximumDurationSeconds < frames)
+            {
+                level = 0f;
+                peak = 0f;
+                return LevelStatus.TooLarge;
             }
 
             int windowFrames = Math.Min(frames, Math.Max(1, frequency / WindowsPerSecond));
@@ -89,7 +133,7 @@ namespace WallstopStudios.DxAudio.Editor
                     {
                         level = 0f;
                         peak = 0f;
-                        return false;
+                        return LevelStatus.Unreadable;
                     }
 
                     int readFrames = Math.Min(blockFrames, frames - start);
@@ -126,16 +170,36 @@ namespace WallstopStudios.DxAudio.Editor
             }
 
             double rms = Math.Sqrt(loudest / (windowFrames * channels));
-            if (!(SilenceRms <= rms) || !AudioMath.IsFinite(peakPower))
+            if (!AudioMath.IsFinite(peakPower))
             {
                 level = 0f;
                 peak = 0f;
-                return false;
+                return LevelStatus.Unreadable;
+            }
+            if (rms < SilenceRms)
+            {
+                level = 0f;
+                peak = 0f;
+                return LevelStatus.BelowThreshold;
             }
 
             level = AudioMath.LinearToDecibels((float)rms);
             peak = AudioMath.LinearToDecibels((float)Math.Sqrt(peakPower));
-            return true;
+            return LevelStatus.Measured;
+        }
+
+        /// <summary>Result for one input to the clip level calculation.</summary>
+        public enum LevelStatus
+        {
+            [Obsolete("Use the result of AttenuationsFor.", true)]
+            Unknown = 0,
+            Measured = 1,
+            Missing = 2,
+            UnsupportedImport = 3,
+            NotLoaded = 4,
+            TooLarge = 5,
+            Unreadable = 6,
+            BelowThreshold = 7,
         }
     }
 }

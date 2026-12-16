@@ -320,7 +320,7 @@ def run_contract_controls(root: Path, staged: Path) -> None:
         'anchorFile: "Runtime/Core/DataStructure/Adapters/SerializableDictionary.cs",\n    anchorMethod: "TryGetValue"':
             'anchorFile: "Runtime/Core/SfxVoiceArbiter.cs",\n    anchorMethod: "TryChoose"',
         'anchorFile: "Editor/CustomDrawers/SerializableDictionaryPropertyDrawer.cs",\n    anchorMethod: "TryResolveKeyValueTypes"':
-            'anchorFile: "Editor/SfxCueClipDefaults.cs",\n    anchorMethod: "TryMeasure"',
+            'anchorFile: "Editor/SfxCueEdit.cs",\n    anchorMethod: "TryApply"',
     }
     for expected, replacement in replacements.items():
         if text.count(expected) != 1:

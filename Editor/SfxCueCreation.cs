@@ -7,11 +7,14 @@ namespace WallstopStudios.DxAudio.Editor
     using UnityEngine;
     using Object = UnityEngine.Object;
 
-    internal static class SfxCueCreation
+    /// <summary>Builds a cue with the same defaults as Create Cue from Selected Clips.</summary>
+    public static class SfxCueCreation
     {
         private const string MenuPath = "Assets/Wallstop Studios/DxAudio/Create Cue from Selected Clips";
 
-        internal static SfxCue Build(IReadOnlyList<AudioClip> clips)
+        /// <summary>Balances unique clips in asset order and enables shuffle for more than one take.</summary>
+        /// <remarks>Returns an unsaved cue, or null if no clip remains. Save or destroy it when done.</remarks>
+        public static SfxCue Build(IReadOnlyList<AudioClip> clips, string key = null)
         {
             if (clips == null || clips.Count == 0)
             {
@@ -42,7 +45,7 @@ namespace WallstopStudios.DxAudio.Editor
             }
 
             SfxVariation variation = new(usePitchCents: true, 0f, 0f, 0f, 0f) { UseShuffle = 1 < takes.Length };
-            return SfxCue.CreateWithVariation(takes, variation);
+            return SfxCue.CreateWithVariation(takes, variation, key);
         }
 
         [MenuItem(MenuPath, true)]
