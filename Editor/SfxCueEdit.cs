@@ -34,6 +34,7 @@ namespace WallstopStudios.DxAudio.Editor
         public DspGraphAsset Graph;
 
         private readonly int _revision;
+        private readonly string _snapshot;
 
         /// <summary>Copies the authored settings of a live cue. Leaves the asset untouched.</summary>
         public SfxCueEdit(SfxCue cue)
@@ -45,6 +46,7 @@ namespace WallstopStudios.DxAudio.Editor
 
             Target = cue;
             _revision = cue.TakeRevision;
+            _snapshot = EditorJsonUtility.ToJson(cue);
             Takes = new List<SfxVariant>(cue.Variants);
             Key = cue.Key;
             Volume = cue.Volume;
@@ -105,7 +107,7 @@ namespace WallstopStudios.DxAudio.Editor
         /// </summary>
         public bool TryApply(out string error)
         {
-            if (Target == null || Target.TakeRevision != _revision)
+            if (Target == null || Target.TakeRevision != _revision || !string.Equals(EditorJsonUtility.ToJson(Target), _snapshot, StringComparison.Ordinal))
             {
                 error = "The cue has changed or was removed. Start with a fresh draft.";
                 return false;

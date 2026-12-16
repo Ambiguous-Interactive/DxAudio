@@ -83,11 +83,7 @@ namespace WallstopStudios.DxAudio
         public SfxVariant(AudioClip clip, float startTimeSeconds, float attenuationDecibels, string context)
             : this(clip, startTimeSeconds, attenuationDecibels, null, context) { }
 
-        /// <summary>Sets both sources. The clip plays when present and the recipe provides a fallback.</summary>
-        public SfxVariant(AudioClip clip, float startTimeSeconds, float attenuationDecibels, SfxRenderRecipe recipe)
-            : this(clip, startTimeSeconds, attenuationDecibels, recipe, null) { }
-
-        /// <summary>Sets both sources and an optional gameplay context group.</summary>
+        /// <summary>Sets both sources and an optional gameplay context group. The clip plays when present and the recipe provides a fallback.</summary>
         public SfxVariant(AudioClip clip, float startTimeSeconds, float attenuationDecibels, SfxRenderRecipe recipe, string context)
         {
             _recipe = recipe;

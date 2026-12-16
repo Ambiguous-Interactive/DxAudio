@@ -376,7 +376,7 @@ namespace WallstopStudios.DxAudio.Tests.Editor
                 Priority = SfxPriority.High,
                 IgnoresListenerPause = true,
             };
-            edit.Takes.Insert(0, new SfxVariant(extra, 0.05f, -1f, recipe));
+            edit.Takes.Insert(0, new SfxVariant(extra, 0.05f, -1f, recipe, null));
             edit.Takes.Add(SfxVariant.FromRecipe(recipe, 0.01f));
             edit.AddClips(new[] { extra, null, extra });
             edit.Variation = new SfxVariation(true, -30f, 60f, -3f, -1f) { UseShuffle = true };
@@ -438,6 +438,24 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             Assert.That(edit.TryApply(out error), Is.True, error);
             Assert.That(cue.FalloffEndUnits, Is.EqualTo(2f));
             Assert.That(cue.Key, Is.EqualTo("new"));
+        }
+
+        [Test]
+        public void AStaleCueDraftRejectsOverwritingANewerNonTakeSetting()
+        {
+            using MadeObjects made = new();
+            SfxCue cue = made.Track(SfxCue.Create(new[] { new SfxVariant(null, 0f, 0f, null) }, "keep", volume: 0.5f));
+            SfxCueEdit stale = new(cue) { Key = "overwrite" };
+            using (SerializedObject serialized = new(cue))
+            {
+                serialized.FindProperty("_volume").floatValue = 0.25f;
+                serialized.ApplyModifiedPropertiesWithoutUndo();
+            }
+
+            Assert.That(stale.TryApply(out string error), Is.False);
+            Assert.That(error, Is.Not.Empty);
+            Assert.That(cue.Volume, Is.EqualTo(0.25f));
+            Assert.That(cue.Key, Is.EqualTo("keep"));
         }
 
         [Test]
