@@ -191,7 +191,7 @@ namespace WallstopStudios.DxAudio
         public bool IsPlaying => _current != null && VoiceClip.IsSounding(_current.source);
 
         private MusicOverride<MusicTrack> Selection =>
-            _selection ??= new MusicOverride<MusicTrack>(OnSelectionChanged, SameMusicComparer.Instance, IsPlayable) { OnEquivalentTrack = KeepVoice };
+            _selection ??= new MusicOverride<MusicTrack>(OnSelectionChanged, new SameMusicComparer(this), IsPlayable) { OnEquivalentTrack = KeepVoice };
 
         [SerializeField]
         private MusicLibrary _library;
@@ -1017,11 +1017,22 @@ namespace WallstopStudios.DxAudio
 
         private sealed class SameMusicComparer : System.Collections.Generic.IEqualityComparer<MusicTrack>
         {
-            public static readonly SameMusicComparer Instance = new();
+            private readonly MusicPlayer _player;
+
+            public SameMusicComparer(MusicPlayer player)
+            {
+                _player = player;
+            }
 
             public bool Equals(MusicTrack first, MusicTrack second)
             {
-                return MusicTrack.SameMusic(first, second);
+                if (MusicTrack.SameMusic(first, second))
+                {
+                    return true;
+                }
+
+                Voice current = _player._current;
+                return first == null && second != null && current != null && ReferenceEquals(current.track, first) && current.identity.Matches(second);
             }
 
             public int GetHashCode(MusicTrack track)

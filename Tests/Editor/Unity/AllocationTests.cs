@@ -213,12 +213,16 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             Measure("Tick", () => player.Tick(1f / 60f));
             Assert.That(player.IsPlaying, Is.True);
 
+            MusicTrack retired = made.Track(MusicTrack.Create(town.Clip, "town-retired", volumeScale: town.VolumeScale));
             MusicTrack equivalent = made.Track(MusicTrack.Create(town.Clip, "town-copy", volumeScale: town.VolumeScale));
             DspChainAsset alternateBus = made.Track(DspChainAsset.Create(new[] { made.Track(DspDistortionAsset.Create()) }));
             player.BusChain = alternateBus;
             player.BusChain = filter;
             player.BusChain = null;
-            Measure("equivalent track and warmed bus switch", () =>
+            player.Play(retired);
+            made.DestroyNow(retired);
+            player.Play(town);
+            Measure("equivalent track after retirement and warmed bus switch", () =>
             {
                 player.BusChain = filter;
                 player.Play(equivalent);

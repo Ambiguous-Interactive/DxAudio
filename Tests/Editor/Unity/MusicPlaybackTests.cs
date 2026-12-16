@@ -876,7 +876,7 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             made.DestroyNow(old);
             if (releaseOverride)
             {
-                player.ReleaseOverride(active);
+                Assert.That(player.ReleaseOverride(active), Is.False);
             }
             else
             {
