@@ -1541,7 +1541,7 @@ namespace WallstopStudios.DxAudio.Tests.Editor
                 cameraAObject.transform.position = new Vector3(1f, 0f, 0f);
                 cameraAObject.transform.rotation = Quaternion.identity;
                 _ = cameraAObject.AddComponent<Camera>();
-                AudioListener listenerA = cameraAObject.AddComponent<AudioListener>();
+                AudioListener listenerA = made.Track(cameraAObject.AddComponent<AudioListener>());
 
                 Assert.That(player.Play(oneShot, new Vector3(4f, 4f, 0f)), Is.True);
                 AudioSource voice0 = player.GetMonitorSource(0);
@@ -1576,7 +1576,7 @@ namespace WallstopStudios.DxAudio.Tests.Editor
                 GameObject explicitObject = made.Track(new GameObject("Explicit Listener"));
                 explicitObject.transform.position = new Vector3(-10f, 0f, 0f);
                 explicitObject.transform.rotation = Quaternion.identity;
-                AudioListener explicitListener = explicitObject.AddComponent<AudioListener>();
+                AudioListener explicitListener = made.Track(explicitObject.AddComponent<AudioListener>());
                 player.Listener = explicitListener;
 
                 Assert.That(player.Play(oneShot, new Vector3(-7f, 4f, 0f)), Is.True);
@@ -1666,7 +1666,7 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             Assert.That(voices[2].isPlaying, Is.True);
 
             // Destroy voice 1 while voices 0 and 2 remain playing: full-pool arbitration skips unusable voice 1 and steals for higher priority.
-            made.DestroyNow(voices[1].gameObject);
+            made.DestroyNow(made.Track(voices[1].gameObject));
             Assert.That(idlePlayer.Play(lowOneShot), Is.False);
             Assert.That(idlePlayer.Play(highOneShot), Is.True);
             Assert.That(idlePlayer.TryGetVoiceState(1, out SfxVoiceState missingState, out _), Is.True);
