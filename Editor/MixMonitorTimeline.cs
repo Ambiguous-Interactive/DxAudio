@@ -7,6 +7,9 @@ namespace WallstopStudios.DxAudio.Editor
         where TTrack : class
     {
         internal const double HistorySeconds = 10d;
+
+        // Admit half a clock tick when subtraction lands just beyond an editor time boundary.
+        internal const double TimeTolerance = 0.5d / TimeSpan.TicksPerSecond;
         private const double MaximumAudioClipPitch = 3d;
 
         internal int Count { get; private set; }
@@ -83,7 +86,7 @@ namespace WallstopStudios.DxAudio.Editor
             }
 
             int evicted = 0;
-            while (0 < Count && (Count == _frames.Length || _frames[_oldest].time < time - HistorySeconds))
+            while (0 < Count && (Count == _frames.Length || HistorySeconds + TimeTolerance < time - _frames[_oldest].time))
             {
                 Array.Clear(_voices, _oldest * VoiceCount, VoiceCount);
                 Array.Clear(_decks, _oldest * DeckCount, DeckCount);
@@ -230,7 +233,7 @@ namespace WallstopStudios.DxAudio.Editor
 
         internal bool CanJoin(int frame, double maxGapSeconds)
         {
-            return 0 < frame && !StartsSegment(frame) && Time(frame) - Time(frame - 1) <= maxGapSeconds;
+            return 0 < frame && !StartsSegment(frame) && Time(frame) - Time(frame - 1) <= maxGapSeconds + TimeTolerance;
         }
 
         internal SfxDropCounts Drops(int frame)
@@ -269,6 +272,49 @@ namespace WallstopStudios.DxAudio.Editor
             return _voices[Slot(frame) * VoiceCount + voice].peaks;
         }
 
+        internal bool HasRecordedVoice(int voice)
+        {
+            for (int frame = Count - 1; 0 <= frame; --frame)
+            {
+                ref readonly SfxVoiceState state = ref Voice(frame, voice);
+                if (state.isUsable && !state.IsFree)
+                {
+                    return true;
+                }
+            }
+
+            return false;
+        }
+
+        internal bool ContinuesVoice(int frame, int voice, double maxGapSeconds)
+        {
+            if (!CanJoin(frame, maxGapSeconds))
+            {
+                return false;
+            }
+
+            int now = Slot(frame) * VoiceCount + voice;
+            int before = Slot(frame - 1) * VoiceCount + voice;
+            ref readonly SfxVoiceState first = ref _voices[before].state;
+            ref readonly SfxVoiceState second = ref _voices[now].state;
+            return first.isUsable
+                && !first.IsFree
+                && second.isUsable
+                && !second.IsFree
+                && _voices[before].playbackId == _voices[now].playbackId
+                && EqualityComparer<TClip>.Default.Equals(_voices[before].clip, _voices[now].clip);
+        }
+
+        internal int VoiceStart(int frame, int voice, double maxGapSeconds)
+        {
+            while (ContinuesVoice(frame, voice, maxGapSeconds))
+            {
+                --frame;
+            }
+
+            return frame;
+        }
+
         internal bool VoiceWasStolen(int frame, int voice, double maxGapSeconds)
         {
             int nextFrame = frame + 1;
@@ -281,7 +327,7 @@ namespace WallstopStudios.DxAudio.Editor
             return victim != 0 && victim == _voices[Slot(nextFrame) * VoiceCount + voice].stolenPlaybackId;
         }
 
-        internal float VoiceClipEnd(int frame, int voice, float duration, double maxGapSeconds)
+        internal float VoiceClipEnd(int frame, int voice, float duration, int frequency, double maxGapSeconds)
         {
             int offset = Slot(frame) * VoiceCount + voice;
             float seconds = _voices[offset].clipSeconds;
@@ -303,15 +349,16 @@ namespace WallstopStudios.DxAudio.Editor
                 return seconds;
             }
 
-            float nextSeconds = _voices[next].clipSeconds;
+            double nextSeconds = _voices[next].clipSeconds;
             if (nextSeconds < seconds && first.isHeld && second.isHeld)
             {
                 nextSeconds += duration;
             }
 
-            // Allow the full capture gap for audio buffer timing, even if the editor ticks sooner.
-            double maxAdvance = MaximumAudioClipPitch * maxGapSeconds;
-            return seconds <= nextSeconds && nextSeconds - seconds <= maxAdvance ? nextSeconds : seconds;
+            // Compare whole samples across a full capture gap so float rounding at a loop cannot hide a valid interval.
+            double maxFrames = MaximumAudioClipPitch * maxGapSeconds * frequency;
+            int frames = (int)((nextSeconds - seconds) * frequency + 0.5d);
+            return seconds <= nextSeconds && frames <= maxFrames ? (float)nextSeconds : seconds;
         }
 
         private int Slot(int frame)

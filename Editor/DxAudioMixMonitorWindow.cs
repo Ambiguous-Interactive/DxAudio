@@ -6,7 +6,9 @@ namespace WallstopStudios.DxAudio.Editor
     using UnityEngine;
     using UnityEngine.UIElements;
 
-    internal sealed class DxAudioMixMonitorWindow : EditorWindow
+    /// <summary>Capture player history, audition a mix and export diagnostics from the Unity editor thread.</summary>
+    /// <remarks>Frame and voice indices start at zero. In the exported report voice slots start at one.</remarks>
+    public sealed class DxAudioMixMonitorWindow : EditorWindow
     {
         private const int SamplesPerSecond = 20;
         private const double SampleIntervalSeconds = 1d / SamplesPerSecond;
@@ -14,7 +16,9 @@ namespace WallstopStudios.DxAudio.Editor
         private const double HistorySeconds = MixMonitorTimeline<AudioClip, MusicTrack>.HistorySeconds;
         private const int HistoryCapacity = 1 + (int)(SamplesPerSecond * HistorySeconds);
         private const int DuckHoldCapacity = 32;
-        private const float TrackLabelWidth = 125f;
+        private const float TrackLabelWidth = 200f;
+        private const float VoiceHeight = 33f;
+        private const float InspectorWidth = 288f;
         private const float TrackHeight = 19f;
 
         private static readonly CustomStyleProperty<Color> PlayingColorRole = new("--dxa-theme-accent");
@@ -23,10 +27,12 @@ namespace WallstopStudios.DxAudio.Editor
         private static readonly CustomStyleProperty<Color> DropColorRole = new("--dxa-theme-fit");
         private static readonly CustomStyleProperty<Color> CutColorRole = new("--dxa-theme-rejected");
         private static readonly CustomStyleProperty<Color> TrackColorRole = new("--dxa-theme-surface");
+        private static readonly CustomStyleProperty<Color> CanvasColorRole = new("--dxa-theme-canvas");
+        private static readonly CustomStyleProperty<Color> LoopColorRole = new("--dxa-theme-highlight");
         private static readonly CustomStyleProperty<Color> CursorColorRole = new("--dxa-theme-text");
-        private static readonly GUIContent PlayerSoloLabel = new("Solo in Monitor", "Silence the other player selected in this window.");
+        private static readonly GUIContent PlayerSoloLabel = new("Solo", "Silence the other player selected in this window.");
         private static readonly GUIContent PlayerPeakLabel = new(
-            "Sampled source peaks (dBFS)",
+            "Source peaks (dBFS)",
             "Shows short output windows from the selected player's voices. Peaks between reads can be missed."
         );
         private static readonly GUIContent FollowLabel = new("Follow", "Move the cursor to each new capture sample.");
@@ -34,17 +40,91 @@ namespace WallstopStudios.DxAudio.Editor
         private static readonly GUIContent PerformanceLabel = new("Measure", "Measure Play allocations and managed DxAudio DSP time during live capture.");
         private static DxAudioMixMonitorWindow _auditionOwner;
 
-        internal MixMonitorDropCapture Capture { get; } = new();
-        internal MixMonitorTimeline<AudioClip, MusicTrack> Timeline { get; } = new(HistoryCapacity, MusicPlayer.VoiceCount, DuckHoldCapacity);
-        internal bool HasPlayerSolo => _sfxAudition.solo || _musicAudition.solo;
-        internal bool Follow { get; private set; } = true;
-        internal bool IsHistoryLooping => _loopOrigin.HasValue;
-        internal int Cursor { get; private set; } = -1;
-        internal long? PlayAllocationEvents { get; private set; }
-        internal double DspMilliseconds { get; private set; }
+        /// <summary>Scene player whose voices and drop counts are recorded.</summary>
+        public SfxPlayer Sfx => _player;
 
+        /// <summary>Scene player whose decks and duck holds are recorded.</summary>
+        public MusicPlayer Music => _music;
+
+        /// <summary>Selected listener bus. Check MasterMeter.IsAttached before auditioning it.</summary>
+        public AudioMixBus Master => _masterBus;
+
+        /// <summary>Live effect peaks. The effects meter does not compute a spectrum.</summary>
+        public MixMonitorPlayerMeter SfxMeter => _sfxMeter;
+
+        /// <summary>Live music peaks and spectrum.</summary>
+        public MixMonitorPlayerMeter MusicMeter => _musicMeter;
+
+        /// <summary>Live listener readings and temporary fader.</summary>
+        public MixMonitorMasterMeter MasterMeter => _masterMeter;
+
+        /// <summary>Current preview settings for effects.</summary>
+        public (float decibels, bool muted, bool solo) SfxAudition => _sfxAudition;
+
+        /// <summary>Current preview settings for music.</summary>
+        public (float decibels, bool muted, bool solo) MusicAudition => _musicAudition;
+
+        /// <summary>Number of retained history frames, oldest first.</summary>
+        public int FrameCount => Timeline.Count;
+
+        /// <summary>Number of available effect voice slots per frame.</summary>
+        public int VoiceCount => Timeline.VoiceCount;
+
+        /// <summary>Number of music decks per frame.</summary>
+        public int DeckCount => Timeline.DeckCount;
+
+        /// <summary>Number of visible duck rows per frame.</summary>
+        public int DuckCapacity => Timeline.DuckCapacity;
+
+        /// <summary>Selected effect voice index, or -1 for no clip selection.</summary>
+        public int SelectedVoice => _selectedVoice;
+
+        /// <summary>First visible frame of the current play, or -1 without a selection.</summary>
+        public int SelectedVoiceStart => _selectedVoice < 0 ? -1 : Timeline.VoiceStart(Cursor, _selectedVoice, MaxSampleGapSeconds);
+
+        /// <summary>Whether history replay is available.</summary>
+        public bool CanLoopHistory => Capture.Paused && 1 < Timeline.Count && Timeline.Time(0) < Timeline.Time(Timeline.Count - 1);
+
+        /// <summary>Whether the monitor measures performance while recording.</summary>
+        public bool MeasurePerformance => _measurePerformance;
+
+        /// <summary>Expand the effect tracks.</summary>
+        public bool ShowVoices { get; set; } = true;
+
+        /// <summary>Include effect voices with no activity in the retained history.</summary>
+        public bool ShowIdleVoices { get; set; }
+
+        /// <summary>Expand the music deck tracks.</summary>
+        public bool ShowMusic { get; set; } = true;
+
+        /// <summary>Expand the duck tracks.</summary>
+        public bool ShowDucks { get; set; } = true;
+
+        /// <summary>Current pause state, drop counts and filters.</summary>
+        public MixMonitorDropCapture Capture { get; } = new();
+
+        /// <summary>Whether an audition solos one player.</summary>
+        public bool HasPlayerSolo => _sfxAudition.solo || _musicAudition.solo;
+
+        /// <summary>Whether new samples advance the cursor.</summary>
+        public bool Follow { get; private set; } = true;
+
+        /// <summary>Whether the cursor cycles through the paused history.</summary>
+        public bool IsHistoryLooping => _loopOrigin.HasValue;
+
+        /// <summary>Selected frame index or -1 for empty history.</summary>
+        public int Cursor { get; private set; } = -1;
+
+        /// <summary>Measured Play allocation events, or null if there is no measurement.</summary>
+        public long? PlayAllocationEvents { get; private set; }
+
+        /// <summary>Measured DSP time in milliseconds during the latest sample.</summary>
+        public double DspMilliseconds { get; private set; }
+
+        internal MixMonitorTimeline<AudioClip, MusicTrack> Timeline { get; } = new(HistoryCapacity, MusicPlayer.VoiceCount, DuckHoldCapacity);
+
+        private bool Wide => _content != null && 880f <= _content.contentRect.width;
         private bool HasSfx => _player != null || 0 < Timeline.VoiceCount || 0 < Capture.Counts.Total;
-        private bool CanLoopHistory => Capture.Paused && 1 < Timeline.Count && Timeline.Time(0) < Timeline.Time(Timeline.Count - 1);
 
         [SerializeField]
         private SfxPlayer _player;
@@ -76,9 +156,10 @@ namespace WallstopStudios.DxAudio.Editor
         private double _nextSample;
         private double? _loopOrigin;
         private int _selectedVoice = -1;
-        private bool _showVoices = true;
-        private bool _showMusic = true;
-        private bool _showDucks = true;
+        private GUIStyle _clipText;
+        private Color _waveColor;
+        private Color _canvasColor;
+        private Color _loopColor;
         private Vector2 _scroll;
         private IMGUIContainer _content;
         private Color _playingColor;
@@ -89,6 +170,12 @@ namespace WallstopStudios.DxAudio.Editor
         private Color _trackColor;
         private Color _cursorColor;
         private bool _themeReady;
+
+        /// <summary>Open or focus the Mix Monitor. Use SelectPlayers and SelectMaster to set its sources.</summary>
+        public static DxAudioMixMonitorWindow ShowMonitor()
+        {
+            return GetWindow<DxAudioMixMonitorWindow>("Mix Monitor");
+        }
 
         internal static string DuckName(IMusicDuckReason reason)
         {
@@ -186,13 +273,13 @@ namespace WallstopStudios.DxAudio.Editor
         [MenuItem("Tools/Wallstop Studios/DxAudio/Mix Monitor")]
         private static void Open()
         {
-            DxAudioMixMonitorWindow window = GetWindow<DxAudioMixMonitorWindow>("Mix Monitor");
+            DxAudioMixMonitorWindow window = ShowMonitor();
             GameObject selected = Selection.activeGameObject;
             if (selected != null)
             {
                 if (window._masterBus == null)
                 {
-                    window._masterBus = selected.GetComponent<AudioMixBus>();
+                    window.SelectMaster(selected.GetComponent<AudioMixBus>());
                 }
 
                 window.SelectPlayers(
@@ -239,6 +326,16 @@ namespace WallstopStudios.DxAudio.Editor
             return double.IsNegativeInfinity(lufs.Value) ? "-\u221e" : lufs.Value.ToString("0.0");
         }
 
+        private static void DrawReading(string name, string value, string unit)
+        {
+            using (new EditorGUILayout.VerticalScope(EditorStyles.helpBox, GUILayout.ExpandWidth(true)))
+            {
+                GUILayout.Label(name, EditorStyles.miniLabel);
+                GUILayout.Label(value, EditorStyles.boldLabel);
+                GUILayout.Label(unit, EditorStyles.miniLabel);
+            }
+        }
+
         private static void DrawMasterInserts(DspChain chain)
         {
             if (chain == null || chain.Count == 0)
@@ -266,11 +363,162 @@ namespace WallstopStudios.DxAudio.Editor
             rootVisualElement.Add(_content);
         }
 
-        internal void SetPlayerAudition(bool forSfx, float decibels, bool muted, bool solo)
+        /// <summary>Select a scene listener bus, or pass null to release the current bus. Rejects persistent assets.</summary>
+        public bool SelectMaster(AudioMixBus bus)
         {
-            if ((forSfx ? _player == null : _music == null) || !AudioMath.IsFinite(decibels))
+            if (bus != null && EditorUtility.IsPersistent(bus))
             {
-                return;
+                return false;
+            }
+
+            if (bus != _masterBus)
+            {
+                _masterMeter.Clear();
+                _masterBus = bus;
+            }
+
+            return true;
+        }
+
+        /// <summary>Refresh meters and sample the selected players immediately in Play Mode. Paused history stays frozen.</summary>
+        public bool Sample()
+        {
+            if (!EditorApplication.isPlaying)
+            {
+                return false;
+            }
+
+            Sample(EditorApplication.timeSinceStartup);
+            return true;
+        }
+
+        /// <summary>Freeze the current history or resume it with a new segment.</summary>
+        public void SetPaused(bool paused)
+        {
+            if (Capture.Paused != paused)
+            {
+                ToggleCapture();
+                Repaint();
+            }
+        }
+
+        /// <summary>Loop through the paused frames without replaying sound. Returns false if there is no duration to replay.</summary>
+        public bool SetHistoryLoop(bool loop)
+        {
+            if (loop != IsHistoryLooping)
+            {
+                SetHistoryLoop(loop, EditorApplication.timeSinceStartup);
+            }
+
+            return IsHistoryLooping == loop;
+        }
+
+        /// <summary>Export the same history, selection and filters as Copy JSON without changing the clipboard.</summary>
+        /// <remarks>Frame indices start at zero. Slots and duck rows in the JSON start at one, as in the window.</remarks>
+        public string ExportJson()
+        {
+            return JsonUtility.ToJson(new MixMonitorCaptureExport(Timeline, Capture, Cursor));
+        }
+
+        /// <summary>Read one retained sample, including time from the start of capture and omitted duck holds.</summary>
+        public bool TryGetFrame(int frame, out (double seconds, bool startsSegment, SfxDropCounts drops, int voices, float? duckGain, int omittedDuckHolds) sample)
+        {
+            if (frame < 0 || FrameCount <= frame)
+            {
+                sample = (0d, false, SfxDropCounts.None, 0, null, 0);
+                return false;
+            }
+
+            sample = (
+                Timeline.ElapsedSeconds(frame),
+                frame == 0 || Timeline.StartsSegment(frame),
+                Timeline.Drops(frame),
+                Timeline.OccupiedVoiceCount(frame),
+                Timeline.DuckGain(frame),
+                Timeline.OmittedDuckHolds(frame)
+            );
+            return true;
+        }
+
+        /// <summary>Read the state, clip position in seconds and cut edge of a recorded voice. Empty slots return false.</summary>
+        /// <remarks>Continues links to the previous frame of the same play. Stolen marks its last frame before a voice steal.</remarks>
+        public bool TryGetVoice(int frame, int voice, out (SfxVoiceState state, AudioClip clip, float seconds, bool continues, bool stolen) sample)
+        {
+            if (frame < 0 || FrameCount <= frame || voice < 0 || VoiceCount <= voice)
+            {
+                sample = (new SfxVoiceState(), null, 0f, false, false);
+                return false;
+            }
+
+            ref readonly SfxVoiceState state = ref Timeline.Voice(frame, voice);
+            if (!state.isUsable || state.IsFree)
+            {
+                sample = (new SfxVoiceState(), null, 0f, false, false);
+                return false;
+            }
+
+            (AudioClip clip, float seconds) = Timeline.Clip(frame, voice);
+            sample = (state, clip, seconds, Timeline.ContinuesVoice(frame, voice, MaxSampleGapSeconds), Timeline.VoiceWasStolen(frame, voice, MaxSampleGapSeconds));
+            return true;
+        }
+
+        /// <summary>Read the music track and fade at a frame and deck index. Empty decks return false.</summary>
+        public bool TryGetDeck(int frame, int deck, out (MusicTrack track, float fade) sample)
+        {
+            if (frame < 0 || FrameCount <= frame || deck < 0 || DeckCount <= deck)
+            {
+                sample = (null, 0f);
+                return false;
+            }
+
+            sample = Timeline.Deck(frame, deck);
+            return sample.track != null;
+        }
+
+        /// <summary>Read a duck hold by frame and row. Empty rows return false.</summary>
+        public bool TryGetDuckHold(int frame, int row, out (IMusicDuckReason reason, long id) hold)
+        {
+            if (frame < 0 || FrameCount <= frame || row < 0 || DuckCapacity <= row)
+            {
+                hold = (null, 0L);
+                return false;
+            }
+
+            hold = Timeline.DuckHold(frame, row);
+            return hold.reason != null;
+        }
+
+        /// <summary>Ping the selected clip in Unity. Returns false when the clip is unavailable.</summary>
+        public bool PingSelectedClip()
+        {
+            AudioClip clip = SelectedClip().clip;
+            if (clip == null)
+            {
+                return false;
+            }
+
+            EditorGUIUtility.PingObject(clip);
+            return true;
+        }
+
+        /// <summary>Read the selected voice's waveform until the next sample. Empty if no waveform is available.</summary>
+        public ReadOnlySpan<float> SelectedWaveform()
+        {
+            if (_selectedVoice < 0)
+            {
+                return ReadOnlySpan<float>.Empty;
+            }
+
+            return Timeline.VoicePeaks(Cursor, _selectedVoice);
+        }
+
+        /// <summary>Set audition gain from -60 to 0 dB, mute and solo. Solo requires both players.</summary>
+        /// <returns>False for a missing player, unavailable solo or nonfinite level. The prior settings remain active.</returns>
+        public bool SetPlayerAudition(bool forSfx, float decibels, bool muted, bool solo)
+        {
+            if ((forSfx ? _player == null : _music == null) || !AudioMath.IsFinite(decibels) || (solo && (_player == null || _music == null)))
+            {
+                return false;
             }
 
             DxAudioMixMonitorWindow previous = _auditionOwner;
@@ -282,7 +530,6 @@ namespace WallstopStudios.DxAudio.Editor
 
             _auditionOwner = this;
             decibels = Mathf.Clamp(decibels, MixMonitorMasterMeter.MinimumFaderDecibels, 0f);
-            solo = solo && _player != null && _music != null;
             if (forSfx)
             {
                 _sfxAudition = (decibels, muted, solo);
@@ -295,23 +542,26 @@ namespace WallstopStudios.DxAudio.Editor
             }
 
             ApplyPlayerAudition();
+            return true;
         }
 
-        internal void SelectPlayers(SfxPlayer sfx, MusicPlayer music)
+        /// <summary>Select scene players. Pass null for an unused player. A change starts a new history.</summary>
+        /// <returns>False for a persistent asset or a change to a paused capture.</returns>
+        public bool SelectPlayers(SfxPlayer sfx, MusicPlayer music)
         {
-            if (sfx != null && EditorUtility.IsPersistent(sfx))
+            if ((sfx != null && EditorUtility.IsPersistent(sfx)) || (music != null && EditorUtility.IsPersistent(music)))
             {
-                sfx = _player;
+                return false;
             }
 
-            if (music != null && EditorUtility.IsPersistent(music))
+            if (sfx == _player && music == _music)
             {
-                music = _music;
+                return true;
             }
 
-            if (Capture.Paused || (sfx == _player && music == _music))
+            if (Capture.Paused)
             {
-                return;
+                return false;
             }
 
             ClearPlayerAudition();
@@ -336,6 +586,72 @@ namespace WallstopStudios.DxAudio.Editor
             ResetHistory(sfx == null ? 0 : sfx.VoiceCount);
             _scroll = Vector2.zero;
             SamplePlayer();
+            return true;
+        }
+
+        /// <summary>Start or stop measuring Play allocations and DSP time. Recording cannot start while paused.</summary>
+        public void SetPerformanceCapture(bool enabled)
+        {
+            if (enabled && Capture.Paused)
+            {
+                return;
+            }
+
+            _performanceCapture?.Detach();
+            _performanceCapture = enabled ? MixMonitorPerformanceCapture.Attach(_player) : null;
+            _measurePerformance = _performanceCapture != null;
+            PlayAllocationEvents = null;
+            DspMilliseconds = 0d;
+        }
+
+        /// <summary>Choose whether to follow the latest frame. Paused captures keep their current setting.</summary>
+        public void SetFollow(bool follow)
+        {
+            if (Capture.Paused || follow == Follow)
+            {
+                return;
+            }
+
+            Follow = follow;
+            if (follow)
+            {
+                Cursor = Timeline.Count - 1;
+            }
+        }
+
+        /// <summary>Select a paused frame and clear the clip selection. Returns false while live or outside the history.</summary>
+        public bool Scrub(int frame)
+        {
+            if (!Capture.Paused || frame < 0 || Timeline.Count <= frame)
+            {
+                return false;
+            }
+
+            _loopOrigin = null;
+            Cursor = frame;
+            _selectedVoice = -1;
+            return true;
+        }
+
+        /// <summary>Pause on a recorded clip at a zero-based frame and voice. Returns false without changing state for an empty or invalid cell.</summary>
+        public bool SelectClip(int frame, int voice)
+        {
+            if (frame < 0 || Timeline.Count <= frame || voice < 0 || Timeline.VoiceCount <= voice || Timeline.Clip(frame, voice).clip == null)
+            {
+                return false;
+            }
+
+            SetPaused(true);
+            Scrub(frame);
+            _selectedVoice = voice;
+            Repaint();
+            return true;
+        }
+
+        /// <summary>Read the selected clip and position in seconds. Returns a null clip when nothing is selected.</summary>
+        public (AudioClip clip, float seconds) SelectedClip()
+        {
+            return 0 <= _selectedVoice ? Timeline.Clip(Cursor, _selectedVoice) : (null, 0f);
         }
 
         internal void RefreshPlayerAudition()
@@ -462,29 +778,6 @@ namespace WallstopStudios.DxAudio.Editor
             }
         }
 
-        internal void SetPerformanceCapture(bool enabled)
-        {
-            _performanceCapture?.Detach();
-            _performanceCapture = enabled ? MixMonitorPerformanceCapture.Attach(_player) : null;
-            _measurePerformance = _performanceCapture != null;
-            PlayAllocationEvents = null;
-            DspMilliseconds = 0d;
-        }
-
-        internal void SetFollow(bool follow)
-        {
-            if (Capture.Paused || follow == Follow)
-            {
-                return;
-            }
-
-            Follow = follow;
-            if (follow)
-            {
-                Cursor = Timeline.Count - 1;
-            }
-        }
-
         internal void SetHistoryLoop(bool loop, double now)
         {
             if (!loop)
@@ -507,44 +800,17 @@ namespace WallstopStudios.DxAudio.Editor
             if (_loopOrigin.HasValue)
             {
                 double first = Timeline.Time(0);
-                double duration = Timeline.Time(Timeline.Count - 1) - first + SampleIntervalSeconds;
-                Cursor = Timeline.FrameAt(first + Math.Max(0d, now - _loopOrigin.Value) % duration);
+                double end = Timeline.Time(Timeline.Count - 1);
+                double duration = (Math.Floor(end) - Math.Floor(first)) + Math.Round(end % 1d, 9) - Math.Round(first % 1d, 9) + SampleIntervalSeconds;
+                // A double subtraction can round an exact frame boundary back into the previous interval.
+                double elapsed = Math.Max(0d, now - _loopOrigin.Value);
+                Cursor = Timeline.FrameAt(first + (elapsed + MixMonitorTimeline<AudioClip, MusicTrack>.TimeTolerance) % duration);
             }
-        }
-
-        internal void Scrub(int frame)
-        {
-            _loopOrigin = null;
-            Cursor = frame;
-            _selectedVoice = -1;
         }
 
         internal void CopyCapture()
         {
-            EditorGUIUtility.systemCopyBuffer = JsonUtility.ToJson(new MixMonitorCaptureExport(Timeline, Capture, Cursor));
-        }
-
-        internal bool SelectClip(int frame, int voice)
-        {
-            if (Timeline.Clip(frame, voice).clip == null)
-            {
-                return false;
-            }
-
-            if (!Capture.Paused)
-            {
-                ToggleCapture();
-            }
-
-            Scrub(frame);
-            _selectedVoice = voice;
-            Repaint();
-            return true;
-        }
-
-        internal (AudioClip clip, float seconds) SelectedClip()
-        {
-            return 0 <= _selectedVoice ? Timeline.Clip(Cursor, _selectedVoice) : (null, 0f);
+            EditorGUIUtility.systemCopyBuffer = ExportJson();
         }
 
         private void ResetHistory(int voiceCount)
@@ -555,16 +821,19 @@ namespace WallstopStudios.DxAudio.Editor
             _selectedVoice = -1;
         }
 
-        private Rect ReserveTrack(string name)
+        private Rect ReserveTrack(string name, float height = TrackHeight, Color? accent = null)
         {
-            Rect row = EditorGUILayout.GetControlRect(false, TrackHeight);
-            GUI.Label(new Rect(row.x, row.y, TrackLabelWidth, row.height), name, EditorStyles.miniLabel);
-            Rect track = new(row.x + TrackLabelWidth, row.y, Mathf.Max(1f, row.width - TrackLabelWidth), row.height);
+            Rect row = EditorGUILayout.GetControlRect(false, height);
+            float labels = Mathf.Min(TrackLabelWidth, row.width * 0.38f);
+            Rect track = new(row.x + labels, row.y, Mathf.Max(1f, row.width - labels), row.height);
             if (_themeReady && Event.current.type == EventType.Repaint)
             {
-                EditorGUI.DrawRect(track, _trackColor);
+                EditorGUI.DrawRect(row, _trackColor);
+                EditorGUI.DrawRect(new Rect(row.x + 6f, row.y + 4f, 3f, row.height - 8f), accent ?? _heldColor);
+                EditorGUI.DrawRect(new Rect(track.x - 1f, row.y, 1f, row.height), _canvasColor);
             }
 
+            GUI.Label(new Rect(row.x + 16f, row.y, Mathf.Max(1f, labels - 20f), row.height), name, EditorStyles.miniLabel);
             return track;
         }
 
@@ -584,7 +853,16 @@ namespace WallstopStudios.DxAudio.Editor
                 && style.TryGetValue(DropColorRole, out _dropColor)
                 && style.TryGetValue(CutColorRole, out _cutColor)
                 && style.TryGetValue(TrackColorRole, out _trackColor)
+                && style.TryGetValue(CanvasColorRole, out _canvasColor)
+                && style.TryGetValue(LoopColorRole, out _loopColor)
                 && style.TryGetValue(CursorColorRole, out _cursorColor);
+            if (_themeReady)
+            {
+                _clipText = null;
+                _waveColor = _canvasColor;
+                _waveColor.a = 0.64f;
+                _content.style.backgroundColor = _canvasColor;
+            }
             _content.MarkDirtyRepaint();
         }
 
@@ -632,6 +910,11 @@ namespace WallstopStudios.DxAudio.Editor
                 return;
             }
 
+            Sample(now);
+        }
+
+        private void Sample(double now)
+        {
             _nextSample = now + SampleIntervalSeconds;
             RefreshPlayerAudition();
             _masterMeter.Sample(_masterBus, now);
@@ -710,15 +993,16 @@ namespace WallstopStudios.DxAudio.Editor
 
         private void DrawWindow()
         {
-            using (new EditorGUI.DisabledScope(Capture.Paused))
+            if (Wide)
             {
-                SfxPlayer sfx = (SfxPlayer)EditorGUILayout.ObjectField("SFX Player", _player, typeof(SfxPlayer), allowSceneObjects: true);
-                MusicPlayer music = (MusicPlayer)EditorGUILayout.ObjectField("Music Player", _music, typeof(MusicPlayer), allowSceneObjects: true);
-                if (sfx != _player || music != _music)
+                using (new EditorGUILayout.HorizontalScope())
                 {
-                    SelectPlayers(sfx, music);
-                    GUIUtility.ExitGUI();
+                    DrawPlayerFields();
                 }
+            }
+            else
+            {
+                DrawPlayerFields();
             }
 
             if (!EditorApplication.isPlaying && !(Capture.Paused && 0 < Timeline.Count))
@@ -745,42 +1029,61 @@ namespace WallstopStudios.DxAudio.Editor
 
             DrawTransport();
 
-            if (Capture.Paused && 0 <= _selectedVoice)
-            {
-                DrawSelectedClip();
-            }
-
             using (EditorGUILayout.ScrollViewScope scroll = new(_scroll))
             {
                 _scroll = scroll.scrollPosition;
-                if (0 < Timeline.Count)
+                if (Wide && HasSfx)
                 {
-                    DrawTimeline();
-                }
-
-                if (HasSfx)
-                {
-                    foreach (SfxDropReason reason in MixMonitorDropCapture.Reasons)
+                    using (new EditorGUILayout.HorizontalScope())
                     {
-                        DrawDrop(reason);
+                        using (new EditorGUILayout.VerticalScope(GUILayout.ExpandWidth(true)))
+                        {
+                            if (0 < Timeline.Count)
+                            {
+                                DrawTimeline();
+                            }
+                        }
+
+                        using (new EditorGUILayout.VerticalScope(GUILayout.Width(InspectorWidth)))
+                        {
+                            DrawInspector();
+                        }
+                    }
+                }
+                else
+                {
+                    if (0 < Timeline.Count)
+                    {
+                        DrawTimeline();
+                    }
+
+                    if (HasSfx)
+                    {
+                        DrawInspector();
                     }
                 }
 
-                if (_player != null)
-                {
-                    DrawPlayerStrip("SFX", forSfx: true, _sfxAudition);
-                }
+                DrawMixer();
+            }
+        }
 
-                if (_music != null)
+        private void DrawPlayerFields()
+        {
+            using (new EditorGUI.DisabledScope(Capture.Paused))
+            {
+                SfxPlayer sfx = (SfxPlayer)EditorGUILayout.ObjectField("SFX Player", _player, typeof(SfxPlayer), allowSceneObjects: true);
+                MusicPlayer music = (MusicPlayer)EditorGUILayout.ObjectField("Music Player", _music, typeof(MusicPlayer), allowSceneObjects: true);
+                if (sfx != _player || music != _music)
                 {
-                    DrawPlayerStrip("Music", forSfx: false, _musicAudition);
+                    SelectPlayers(sfx, music);
+                    GUIUtility.ExitGUI();
                 }
+            }
 
-                DrawMaster();
-                if (_music != null)
-                {
-                    DrawMusicSpectrum();
-                }
+            AudioMixBus bus = (AudioMixBus)EditorGUILayout.ObjectField("Listener Bus", _masterBus, typeof(AudioMixBus), allowSceneObjects: true);
+            if (bus != _masterBus && SelectMaster(bus))
+            {
+                GUIUtility.ExitGUI();
             }
         }
 
@@ -790,8 +1093,7 @@ namespace WallstopStudios.DxAudio.Editor
             {
                 if (GUILayout.Button(Capture.Paused ? "Resume" : "Pause", EditorStyles.toolbarButton, GUILayout.Width(65f)))
                 {
-                    ToggleCapture();
-                    Repaint();
+                    SetPaused(!Capture.Paused);
                     GUIUtility.ExitGUI();
                 }
 
@@ -809,8 +1111,13 @@ namespace WallstopStudios.DxAudio.Editor
                     bool loop = GUILayout.Toggle(IsHistoryLooping, LoopLabel, EditorStyles.toolbarButton, GUILayout.Width(50f));
                     if (loop != IsHistoryLooping)
                     {
-                        SetHistoryLoop(loop, EditorApplication.timeSinceStartup);
+                        SetHistoryLoop(loop);
                     }
+                }
+                if (Wide)
+                {
+                    GUILayout.Space(10f);
+                    GUILayout.Label(Capture.Paused ? "Paused" : "Capturing", EditorStyles.miniBoldLabel);
                 }
                 GUILayout.FlexibleSpace();
                 using (new EditorGUI.DisabledScope(Timeline.Count == 0))
@@ -822,65 +1129,181 @@ namespace WallstopStudios.DxAudio.Editor
                 }
             }
 
-            using (new EditorGUILayout.HorizontalScope())
+            using (new EditorGUILayout.HorizontalScope(EditorStyles.helpBox))
             {
+                string clock = "--:--.---";
                 if (0 <= Cursor)
                 {
-                    GUILayout.Label($"Time: {Timeline.ElapsedSeconds(Cursor):F2} s", EditorStyles.miniLabel);
+                    double seconds = Timeline.ElapsedSeconds(Cursor);
+                    long millis = (long)Math.Round(seconds * 1000d);
+                    clock = $"{millis / 60000:00}:{millis / 1000 % 60:00}.{millis % 1000:000}";
                 }
+                GUILayout.Label(clock, EditorStyles.boldLabel, GUILayout.Width(92f));
+                if (Wide && 0 <= Cursor)
+                {
+                    GUILayout.Label($"Sample {Cursor + 1} of {Timeline.Count}", EditorStyles.miniLabel);
+                }
+                GUILayout.FlexibleSpace();
                 if (HasSfx)
                 {
-                    if (0 <= Cursor)
-                    {
-                        GUILayout.Label($"Voices: {Timeline.OccupiedVoiceCount(Cursor)}/{Timeline.VoiceCount}", EditorStyles.miniLabel);
-                    }
-                    GUILayout.Label($"Drops: {Capture.VisibleCount}  |  Silenced: {Capture.SilencedCount}", EditorStyles.miniLabel);
+                    int active = 0 <= Cursor ? Timeline.OccupiedVoiceCount(Cursor) : 0;
+                    GUILayout.Label($"Voices {active}/{Timeline.VoiceCount}", EditorStyles.miniLabel);
+                    GUILayout.Label($"Drops {Capture.VisibleCount}   +{Capture.SilencedCount} hidden", EditorStyles.miniLabel);
+                }
+
+                if (Wide && _measurePerformance)
+                {
+                    DrawPerformance();
                 }
             }
-            if (_measurePerformance)
+
+            if (!Wide && _measurePerformance)
             {
                 using (new EditorGUILayout.HorizontalScope())
                 {
-                    string allocations = PlayAllocationEvents switch
-                    {
-                        null => "-",
-                        0 => "0 B",
-                        1 => "1 event",
-                        long count => $"{count:N0} events",
-                    };
-                    GUILayout.Label(
-                        new GUIContent($"Play() allocations {allocations}", "Managed allocation events in the selected SFX player's one-shot Play calls."),
-                        EditorStyles.miniLabel
-                    );
-                    GUILayout.Label(
-                        new GUIContent($"DSP time {DspMilliseconds:F3} ms", "Time spent in DxAudio voice and master filters since the previous sample."),
-                        EditorStyles.miniLabel
-                    );
+                    DrawPerformance();
                 }
             }
         }
 
-        private void DrawPlayerStrip(string title, bool forSfx, (float decibels, bool muted, bool solo) audition)
+        private void DrawPerformance()
         {
-            EditorGUILayout.LabelField(title, EditorStyles.boldLabel);
-            EditorGUILayout.LabelField(new GUIContent("Bus Inserts"), PlayerInsertLabel(forSfx));
-            EditorGUI.BeginChangeCheck();
-            float decibels = EditorGUILayout.Slider("Audition Fader (dB)", audition.decibels, MixMonitorMasterMeter.MinimumFaderDecibels, 0f);
-            bool muted = EditorGUILayout.Toggle("Audition Mute", audition.muted);
-            using (new EditorGUI.DisabledScope(_player == null || _music == null))
+            string allocations = PlayAllocationEvents switch
             {
-                audition.solo = EditorGUILayout.Toggle(PlayerSoloLabel, audition.solo);
+                null => "No reading",
+                0 => "0 B",
+                1 => "1 event",
+                long count => $"{count:N0} events",
+            };
+            GUILayout.Label(
+                new GUIContent($"Play() {allocations}", "Managed allocation events in the selected SFX player's one-shot Play calls during capture."),
+                EditorStyles.miniLabel
+            );
+            GUILayout.Label(new GUIContent($"DSP {DspMilliseconds:F3} ms", "Time spent in DxAudio voice and master filters since the previous sample."), EditorStyles.miniLabel);
+        }
+
+        private void DrawMixer()
+        {
+            bool live = _masterBus != null && MixMonitorMasterMeter.CanMonitor(_masterBus) && _masterMeter.IsAttached;
+            using EditorGUILayout.HorizontalScope row = Wide ? new() : null;
+            if (_player != null)
+            {
+                DrawStrip("SFX", true, _sfxAudition, _playingColor);
+            }
+            if (_music != null)
+            {
+                DrawStrip("Music", false, _musicAudition, _heldColor);
+            }
+            if (live)
+            {
+                DrawStrip("Master", null, (_masterMeter.FaderDecibels, _masterMeter.Muted, false), _loopColor);
+            }
+
+            using (new EditorGUILayout.VerticalScope(EditorStyles.helpBox, GUILayout.ExpandWidth(true)))
+            {
+                if (live)
+                {
+                    EditorGUILayout.LabelField(_masterMeter.HasSignal ? "Listener" : "Waiting for listener audio", EditorStyles.boldLabel);
+                    using (new EditorGUILayout.HorizontalScope())
+                    {
+                        DrawReading("Short-term", FormatLoudness(_masterMeter.ShortTermLufs), "LUFS");
+                        DrawReading("Integrated", FormatLoudness(_masterMeter.IntegratedLufs), "LUFS");
+                        float peak = _masterMeter.TruePeak.GetValueOrDefault();
+                        string reading =
+                            _masterMeter.TruePeakOverrun ? "Audio gap"
+                            : 0f < peak ? (20f * Mathf.Log10(peak)).ToString("0.0")
+                            : "-";
+                        DrawReading("True peak", reading, "dBTP");
+                    }
+                }
+                else
+                {
+                    string message =
+                        _masterBus == null ? "Select the AudioMixBus on the active AudioListener."
+                        : !MixMonitorMasterMeter.CanMonitor(_masterBus) ? "Use an active listener bus on an object without an AudioSource."
+                        : "Waiting to connect to the listener bus.";
+                    EditorGUILayout.HelpBox(message, MessageType.Info);
+                }
+
+                if (_music != null)
+                {
+                    DrawMusicSpectrum();
+                }
+
+                if (live)
+                {
+                    DrawMasterInserts(_masterBus.LiveChain);
+                }
+            }
+        }
+
+        private void DrawStrip(string title, bool? forSfx, (float decibels, bool muted, bool solo) audition, Color accent)
+        {
+            using EditorGUILayout.VerticalScope strip = new(EditorStyles.helpBox, Wide ? GUILayout.Width(148f) : GUILayout.ExpandWidth(true));
+            Rect top = EditorGUILayout.GetControlRect(false, 3f);
+            if (_themeReady && Event.current.type == EventType.Repaint)
+            {
+                EditorGUI.DrawRect(top, accent);
+            }
+
+            EditorGUILayout.LabelField(title, EditorStyles.boldLabel);
+            if (forSfx.HasValue)
+            {
+                EditorGUILayout.LabelField(PlayerInsertLabel(forSfx.Value), EditorStyles.miniLabel);
+            }
+            else
+            {
+                EditorGUILayout.LabelField("AudioListener", EditorStyles.miniLabel);
+            }
+
+            EditorGUI.BeginChangeCheck();
+            Rect panel = EditorGUILayout.GetControlRect(false, 108f);
+            MixMonitorPlayerMeter meter = forSfx.GetValueOrDefault() ? _sfxMeter : _musicMeter;
+            float fader = GUI.VerticalSlider(new Rect(panel.x + 8f, panel.y, 20f, panel.height), audition.decibels, 0f, MixMonitorMasterMeter.MinimumFaderDecibels);
+            if (Event.current.type == EventType.Repaint)
+            {
+                DrawMeterChannel(panel, 0, "L", forSfx.HasValue ? meter.Left : _masterMeter.Left);
+                DrawMeterChannel(panel, 1, "R", forSfx.HasValue ? meter.Right : _masterMeter.Right);
+            }
+
+            using (new EditorGUILayout.HorizontalScope())
+            {
+                fader = EditorGUILayout.DelayedFloatField(fader, GUILayout.Width(52f));
+                GUILayout.Label("dB", EditorStyles.miniLabel);
+            }
+
+            using (new EditorGUILayout.HorizontalScope())
+            {
+                audition.muted = GUILayout.Toggle(audition.muted, "Mute", EditorStyles.miniButton);
+                if (forSfx.HasValue)
+                {
+                    using (new EditorGUI.DisabledScope(_player == null || _music == null))
+                    {
+                        audition.solo = GUILayout.Toggle(audition.solo, PlayerSoloLabel, EditorStyles.miniButton);
+                    }
+                }
             }
 
             if (EditorGUI.EndChangeCheck())
             {
-                SetPlayerAudition(forSfx, decibels, muted, audition.solo);
+                if (forSfx.HasValue)
+                {
+                    SetPlayerAudition(forSfx.Value, fader, audition.muted, audition.solo);
+                }
+                else
+                {
+                    _masterMeter.SetAudition(fader, audition.muted);
+                }
             }
 
-            MixMonitorPlayerMeter meter = forSfx ? _sfxMeter : _musicMeter;
-            EditorGUILayout.LabelField(PlayerPeakLabel, EditorStyles.miniLabel);
-            DrawMeterChannel("L", meter.Left);
-            DrawMeterChannel("R", meter.Right);
+            if (forSfx.HasValue)
+            {
+                EditorGUILayout.LabelField(PlayerPeakLabel, EditorStyles.miniLabel);
+            }
+            else
+            {
+                EditorGUILayout.LabelField("Live peaks (dBFS)", EditorStyles.miniLabel);
+            }
         }
 
         private void ApplyPlayerAudition()
@@ -911,87 +1334,34 @@ namespace WallstopStudios.DxAudio.Editor
             ApplyPlayerAudition();
         }
 
-        private void DrawMaster()
-        {
-            EditorGUILayout.LabelField("Master", EditorStyles.boldLabel);
-            AudioMixBus bus = (AudioMixBus)EditorGUILayout.ObjectField("Listener Bus", _masterBus, typeof(AudioMixBus), allowSceneObjects: true);
-            if (bus != _masterBus && (bus == null || !EditorUtility.IsPersistent(bus)))
-            {
-                _masterMeter.Clear();
-                _masterBus = bus;
-                GUIUtility.ExitGUI();
-            }
-
-            if (_masterBus == null)
-            {
-                EditorGUILayout.LabelField("Select the AudioMixBus on the active AudioListener.", EditorStyles.miniLabel);
-                return;
-            }
-
-            if (!MixMonitorMasterMeter.CanMonitor(_masterBus))
-            {
-                EditorGUILayout.LabelField("Use an active listener bus on an object without an AudioSource.", EditorStyles.miniLabel);
-                return;
-            }
-
-            if (!_masterMeter.IsAttached)
-            {
-                EditorGUILayout.LabelField("Waiting to connect to the listener bus.", EditorStyles.miniLabel);
-                return;
-            }
-
-            DrawMasterInserts(_masterBus.LiveChain);
-            EditorGUI.BeginChangeCheck();
-            float decibels = EditorGUILayout.Slider("Audition Fader (dB)", _masterMeter.FaderDecibels, MixMonitorMasterMeter.MinimumFaderDecibels, 0f);
-            bool muted = EditorGUILayout.Toggle("Audition Mute", _masterMeter.Muted);
-            if (EditorGUI.EndChangeCheck())
-            {
-                _masterMeter.SetAudition(decibels, muted);
-            }
-
-            EditorGUILayout.LabelField(_masterMeter.HasSignal ? "Live sample peaks (dBFS)" : "Waiting for listener audio", EditorStyles.miniLabel);
-            DrawMeterChannel("L", _masterMeter.Left);
-            DrawMeterChannel("R", _masterMeter.Right);
-
-            float? truePeak = _masterMeter.TruePeak;
-            string reading = _masterMeter.TruePeakOverrun ? "Audio gap" : "-";
-            if (0f < truePeak.GetValueOrDefault())
-            {
-                reading = (20f * Mathf.Log10(truePeak.Value)).ToString("0.0");
-            }
-            EditorGUILayout.LabelField("True peak (dBTP)", reading);
-            EditorGUILayout.LabelField("Short-term (LUFS)", FormatLoudness(_masterMeter.ShortTermLufs));
-            EditorGUILayout.LabelField("Integrated (LUFS)", FormatLoudness(_masterMeter.IntegratedLufs));
-        }
-
         private void DrawMusicSpectrum()
         {
             EditorGUILayout.LabelField("Music spectrum", EditorStyles.boldLabel);
-            Rect plot = GUILayoutUtility.GetRect(100f, 64f, GUILayout.ExpandWidth(true));
-            EditorGUI.DrawRect(plot, _trackColor);
-
-            ReadOnlySpan<float> spectrum = _musicMeter.Spectrum;
+            Rect plot = GUILayoutUtility.GetRect(100f, 84f, GUILayout.ExpandWidth(true));
             int sampleRate = _musicMeter.SpectrumSampleRate;
-            const int bands = 32;
-            int binCount = spectrum.Length;
-            float logMax = Mathf.Log(binCount - 1);
-            float width = plot.width / bands;
-            for (int band = 0; band < bands; ++band)
+            if (_themeReady && Event.current.type == EventType.Repaint)
             {
-                int first = Mathf.CeilToInt(Mathf.Exp(logMax * band / bands));
-                int end = band + 1 == bands ? binCount : Mathf.Max(first + 1, Mathf.CeilToInt(Mathf.Exp(logMax * (band + 1) / bands)));
-                float peak = 0f;
-                for (int bin = first; bin < end; ++bin)
+                EditorGUI.DrawRect(plot, _canvasColor);
+                ReadOnlySpan<float> spectrum = _musicMeter.Spectrum;
+                ReadOnlySpan<int> edges = MixMonitorPlayerMeter.SpectrumBandEdges;
+                int bands = edges.Length - 1;
+                float width = plot.width / bands;
+                for (int band = 0; band < bands; ++band)
                 {
-                    peak = Mathf.Max(peak, spectrum[bin]);
+                    float peak = 0f;
+                    for (int bin = edges[band]; bin < edges[band + 1]; ++bin)
+                    {
+                        peak = Mathf.Max(peak, spectrum[bin]);
+                    }
+                    float height = plot.height * Mathf.InverseLerp(AudioMath.SilentDecibels, 0f, AudioMath.LinearToDecibels(peak));
+                    Rect bar = new(plot.x + width * band, plot.yMax - height, Mathf.Max(1f, width - 1f), height);
+                    EditorGUI.DrawRect(bar, _heldColor);
                 }
-
-                float height = plot.height * Mathf.InverseLerp(AudioMath.SilentDecibels, 0f, AudioMath.LinearToDecibels(peak));
-                EditorGUI.DrawRect(new Rect(plot.x + width * band, plot.yMax - height, Mathf.Max(1f, width - 1f), height), _playingColor);
             }
 
             if (sampleRate <= 0)
             {
+                EditorGUILayout.LabelField("Waiting for music audio", EditorStyles.miniLabel);
                 return;
             }
 
@@ -1003,25 +1373,54 @@ namespace WallstopStudios.DxAudio.Editor
             }
         }
 
-        private void DrawMeterChannel(string label, MixMonitorPeakChannel channel)
+        private void DrawMeterChannel(Rect panel, int index, string side, (float Level, float Held) channel)
         {
             float decibels = AudioMath.LinearToDecibels(channel.Level);
             float fraction = Mathf.InverseLerp(AudioMath.SilentDecibels, 0f, decibels);
             float hold = Mathf.InverseLerp(AudioMath.SilentDecibels, 0f, AudioMath.LinearToDecibels(channel.Held));
-            using (new EditorGUILayout.HorizontalScope())
+            float x = panel.x + 38f + (panel.width - 38f) * index * 0.5f;
+            Rect well = new(x, panel.y, 12f, panel.height - 20f);
+            if (_themeReady)
             {
-                GUILayout.Label(label, GUILayout.Width(18f));
-                Rect rect = GUILayoutUtility.GetRect(40f, 10f, GUILayout.ExpandWidth(true));
-                rect.y += 4f;
-                EditorGUI.DrawRect(rect, _trackColor);
-                EditorGUI.DrawRect(new Rect(rect.x, rect.y, rect.width * fraction, rect.height), 1f < channel.Level ? _cutColor : _playingColor);
+                EditorGUI.DrawRect(well, _canvasColor);
+                float height = well.height * fraction;
+                EditorGUI.DrawRect(new Rect(x, well.yMax - height, well.width, height), 1f < channel.Level ? _cutColor : _playingColor);
                 if (0f < hold)
                 {
                     Color heldColor = 1f < channel.Held ? _cutColor : _cursorColor;
-                    EditorGUI.DrawRect(new Rect(rect.x + (rect.width - 1f) * hold, rect.y, 1f, rect.height), heldColor);
+                    EditorGUI.DrawRect(new Rect(x, well.y + (well.height - 2f) * (1f - hold), well.width, 2f), heldColor);
+                }
+            }
+
+            GUI.Label(new Rect(x + 16f, well.y, 16f, 18f), side, EditorStyles.miniBoldLabel);
+            GUI.Label(new Rect(x, well.yMax + 2f, 46f, 18f), channel.Level == 0f ? "-" : decibels.ToString("0.0"), EditorStyles.miniLabel);
+        }
+
+        private void DrawInspector()
+        {
+            using (new EditorGUILayout.VerticalScope(EditorStyles.helpBox, GUILayout.ExpandWidth(true)))
+            {
+                if (Capture.Paused && 0 <= _selectedVoice)
+                {
+                    DrawSelectedClip();
+                }
+                else
+                {
+                    EditorGUILayout.LabelField("Clip details", EditorStyles.boldLabel);
+                    EditorGUILayout.HelpBox("Select a clip to pause and inspect its recorded position.", MessageType.Info);
                 }
 
-                GUILayout.Label(channel.Level == 0f ? "-" : decibels.ToString("0.0"), EditorStyles.miniLabel, GUILayout.Width(45f));
+                GUILayout.Space(12f);
+                EditorGUILayout.LabelField($"Drop warnings   {Capture.VisibleCount} visible", EditorStyles.boldLabel);
+                foreach (SfxDropReason reason in MixMonitorDropCapture.Reasons)
+                {
+                    DrawDrop(reason);
+                }
+
+                if (0 < Timeline.Count)
+                {
+                    DrawEvents();
+                }
             }
         }
 
@@ -1030,25 +1429,88 @@ namespace WallstopStudios.DxAudio.Editor
             (AudioClip clip, float seconds) = SelectedClip();
             if (clip == null)
             {
-                EditorGUILayout.LabelField($"Voice {_selectedVoice + 1}", "No clip at this sample");
+                EditorGUILayout.LabelField($"Voice {_selectedVoice + 1}", "Clip no longer available");
                 return;
             }
 
-            string detail = $"{clip.name}  |  {seconds:F3} s  |  {Timeline.Voice(Cursor, _selectedVoice).priority} priority";
-            EditorGUILayout.LabelField(new GUIContent($"Voice {_selectedVoice + 1} clip"), new GUIContent(detail, detail));
+            ref readonly SfxVoiceState voice = ref Timeline.Voice(Cursor, _selectedVoice);
+            int first = SelectedVoiceStart;
+            EditorGUILayout.LabelField(clip.name, EditorStyles.boldLabel);
+            EditorGUILayout.LabelField($"Voice {_selectedVoice + 1:00}    {voice.priority} priority", EditorStyles.miniLabel);
             float[] peaks = Timeline.VoicePeaks(Cursor, _selectedVoice);
             if (peaks == null)
             {
-                return;
+                EditorGUILayout.HelpBox("Waveform unavailable for this clip.", MessageType.Info);
+            }
+            else
+            {
+                Rect preview = EditorGUILayout.GetControlRect(false, 56f);
+                if (_themeReady && Event.current.type == EventType.Repaint)
+                {
+                    EditorGUI.DrawRect(preview, _canvasColor);
+                    DrawWaveform(in preview, peaks, 0f, 1f, _playingColor);
+                    float x = Mathf.Lerp(preview.x, preview.xMax - 1f, seconds / Mathf.Max(clip.length, float.Epsilon));
+                    EditorGUI.DrawRect(new Rect(x, preview.y, 1f, preview.height), _cursorColor);
+                }
             }
 
-            Rect preview = EditorGUILayout.GetControlRect(false, 40f);
-            if (_themeReady && Event.current.type == EventType.Repaint)
+            EditorGUILayout.LabelField("Position", $"{seconds:F3} / {clip.length:F3} s");
+            EditorGUILayout.LabelField("First seen", $"{Timeline.ElapsedSeconds(first):F3} s");
+            EditorGUILayout.LabelField(
+                "Playback",
+                voice.isPaused ? "Paused"
+                    : voice.isHeld ? "Held loop"
+                    : "Playing"
+            );
+            if (0 < first && Timeline.VoiceWasStolen(first - 1, _selectedVoice, MaxSampleGapSeconds))
             {
-                EditorGUI.DrawRect(preview, _trackColor);
-                DrawWaveform(in preview, peaks, 0f, 1f, _playingColor);
-                float x = Mathf.Lerp(preview.x, preview.xMax - 1f, seconds / clip.length);
-                EditorGUI.DrawRect(new Rect(x, preview.y, 1f, preview.height), _cursorColor);
+                AudioClip previous = Timeline.Clip(first - 1, _selectedVoice).clip;
+                string name = previous == null ? "the previous clip" : previous.name;
+                EditorGUILayout.HelpBox($"Took this voice from {name}.", MessageType.Warning);
+            }
+
+            if (GUILayout.Button("Ping clip"))
+            {
+                PingSelectedClip();
+            }
+        }
+
+        private void DrawEvents()
+        {
+            GUILayout.Space(10f);
+            EditorGUILayout.LabelField("Recent drops", EditorStyles.boldLabel);
+            int shown = 0;
+            IReadOnlyList<SfxDropReason> reasons = MixMonitorDropCapture.Reasons;
+            for (int frame = Timeline.Count - 1; 0 <= frame && shown < 5; --frame)
+            {
+                SfxDropCounts drops = Timeline.Drops(frame);
+                if (drops.Total == 0)
+                {
+                    continue;
+                }
+
+                for (int index = 0; index < reasons.Count && shown < 5; ++index)
+                {
+                    SfxDropReason reason = reasons[index];
+                    if (drops[reason] <= 0 || Capture.IsSilenced(reason))
+                    {
+                        continue;
+                    }
+
+                    ++shown;
+                    if (GUILayout.Button($"{Timeline.ElapsedSeconds(frame):F2} s    {reason}    ×{drops[reason]}", EditorStyles.miniButton))
+                    {
+                        SetPaused(true);
+                        Scrub(frame);
+                        Repaint();
+                        GUIUtility.ExitGUI();
+                    }
+                }
+            }
+
+            if (shown == 0)
+            {
+                EditorGUILayout.LabelField("No visible drops in history.", EditorStyles.miniLabel);
             }
         }
 
@@ -1067,38 +1529,58 @@ namespace WallstopStudios.DxAudio.Editor
             }
 
             double cursor = Timeline.Time(Cursor);
-            EditorGUILayout.LabelField(cursor == end ? "Latest sample" : $"{cursor - end:F2} s from latest", EditorStyles.miniLabel);
-            Rect ruler = ReserveTrack("Time");
-            for (int tick = 0; tick <= 5; ++tick)
+            Rect ruler = ReserveTrack(cursor == end ? "Tracks" : $"Tracks    {cursor - end:F2} s");
+            int ticks = 510f <= ruler.width ? 10 : 5;
+            if (Event.current.type == EventType.Repaint)
             {
-                float x = Mathf.Lerp(ruler.x, ruler.xMax, tick / 5f);
-                if (tick == 5)
+                for (int tick = 0; tick <= ticks; ++tick)
                 {
-                    GUI.Label(new Rect(x - 26f, ruler.y, 26f, TrackHeight), "0 s", EditorStyles.miniLabel);
+                    float x = Mathf.Lerp(ruler.x, ruler.xMax, (float)tick / ticks);
+                    if (tick == ticks)
+                    {
+                        GUI.Label(new Rect(x - 27f, ruler.y, 27f, TrackHeight), "now", EditorStyles.miniLabel);
+                    }
+                    else
+                    {
+                        EditorGUI.DrawRect(new Rect(x, ruler.y, 1f, ruler.height), _canvasColor);
+                        GUI.Label(new Rect(x + 4f, ruler.y, 42f, TrackHeight), $"{(tick - ticks) * HistorySeconds / ticks:0} s", EditorStyles.miniLabel);
+                    }
                 }
-                else
-                {
-                    GUI.Label(new Rect(x, ruler.y, 42f, TrackHeight), $"{(tick - 5) * HistorySeconds / 5d:0} s", EditorStyles.miniLabel);
-                }
+
+                DrawCursor(in ruler, start, end, cursor);
             }
 
             if (HasSfx)
             {
                 DrawDropTrack(start, end, cursor);
-                _showVoices = EditorGUILayout.Foldout(_showVoices, "SFX voices", toggleOnLabelClick: true);
-                if (_showVoices)
+                ShowVoices = EditorGUILayout.Foldout(ShowVoices, $"SFX voices    {Timeline.OccupiedVoiceCount(Cursor)} busy", toggleOnLabelClick: true);
+                if (ShowVoices)
                 {
+                    int idle = 0;
                     for (int voice = 0; voice < Timeline.VoiceCount; ++voice)
                     {
+                        if (!Timeline.HasRecordedVoice(voice))
+                        {
+                            ++idle;
+                            if (!ShowIdleVoices)
+                            {
+                                continue;
+                            }
+                        }
+
                         DrawVoiceTrack(voice, start, end, cursor);
+                    }
+                    if (0 < idle)
+                    {
+                        ShowIdleVoices = EditorGUILayout.ToggleLeft($"Show {idle} idle voices", ShowIdleVoices, EditorStyles.miniLabel);
                     }
                 }
             }
 
             if (_music != null || Timeline.DuckGain(latest).HasValue)
             {
-                _showMusic = EditorGUILayout.Foldout(_showMusic, "Music", toggleOnLabelClick: true);
-                if (_showMusic)
+                ShowMusic = EditorGUILayout.Foldout(ShowMusic, "Music", toggleOnLabelClick: true);
+                if (ShowMusic)
                 {
                     for (int deck = 0; deck < Timeline.DeckCount; ++deck)
                     {
@@ -1108,8 +1590,8 @@ namespace WallstopStudios.DxAudio.Editor
                     }
                 }
 
-                _showDucks = EditorGUILayout.Foldout(_showDucks, "Ducks", toggleOnLabelClick: true);
-                if (_showDucks)
+                ShowDucks = EditorGUILayout.Foldout(ShowDucks, "Ducks", toggleOnLabelClick: true);
+                if (ShowDucks)
                 {
                     DrawDuckHolds(start, end, cursor);
                     float? gain = Timeline.DuckGain(Cursor);
@@ -1230,7 +1712,7 @@ namespace WallstopStudios.DxAudio.Editor
 
         private void DrawDropTrack(double start, double end, double cursor)
         {
-            Rect track = ReserveTrack("Drop markers");
+            Rect track = ReserveTrack("Drop markers", TrackHeight, _dropColor);
             if (_themeReady && Event.current.type == EventType.Repaint)
             {
                 IReadOnlyList<SfxDropReason> reasons = MixMonitorDropCapture.Reasons;
@@ -1251,15 +1733,6 @@ namespace WallstopStudios.DxAudio.Editor
 
                 DrawCursor(in track, start, end, cursor);
             }
-
-            SfxDropCounts selected = Timeline.Drops(Cursor);
-            foreach (SfxDropReason reason in MixMonitorDropCapture.Reasons)
-            {
-                if (0 < selected[reason] && !Capture.IsSilenced(reason))
-                {
-                    EditorGUILayout.LabelField(DropLabel(reason), new GUIContent(selected[reason].ToString()), EditorStyles.miniLabel);
-                }
-            }
         }
 
         private void DrawVoiceTrack(int voice, double start, double end, double cursor)
@@ -1271,7 +1744,7 @@ namespace WallstopStudios.DxAudio.Editor
                 : selected.isPlaying ? "Playing"
                 : selected.isUsable ? "Idle"
                 : "Unavailable";
-            Rect track = ReserveTrack($"{voice + 1}  {status}");
+            Rect track = ReserveTrack($"V{voice + 1:00}    {status}", VoiceHeight, _playingColor);
             Event evt = Event.current;
             bool draw = evt.type == EventType.Repaint;
             bool click = evt.type == EventType.MouseDown && evt.button == 0 && track.Contains(evt.mousePosition);
@@ -1282,6 +1755,8 @@ namespace WallstopStudios.DxAudio.Editor
 
             int hit = -1;
             int cuts = 0;
+            int first = -1;
+            float runLeft = 0f;
             for (int frame = 0; frame < Timeline.Count; ++frame)
             {
                 ref readonly SfxVoiceState state = ref Timeline.Voice(frame, voice);
@@ -1297,39 +1772,45 @@ namespace WallstopStudios.DxAudio.Editor
                     until = Math.Min(Timeline.Time(frame + 1), time + MaxSampleGapSeconds);
                 }
 
-                float left = TrackX(in track, start, end, time);
-                float right = TrackX(in track, start, end, until);
-                Rect cell = new(Mathf.Min(left, track.xMax - 1f), track.y + 3f, Mathf.Max(1f, right - left), track.height - 6f);
+                float left = Mathf.Min(Mathf.Round(TrackX(in track, start, end, time)), track.xMax - 1f);
+                float right = Mathf.Min(track.xMax, Mathf.Round(TrackX(in track, start, end, until)));
+                Rect cell = new(left, track.y + 3f, Mathf.Max(1f, right - left), track.height - 6f);
                 if (draw)
                 {
+                    if (first < 0)
+                    {
+                        first = frame;
+                        runLeft = cell.x;
+                    }
+
+                    (AudioClip clip, float seconds) = Timeline.Clip(frame, voice);
                     Color color =
                         state.isPaused ? _pausedColor
-                        : state.isHeld ? _heldColor
+                        : state.isHeld ? _loopColor
                         : _playingColor;
                     EditorGUI.DrawRect(cell, color);
                     float[] peaks = Timeline.VoicePeaks(frame, voice);
-                    if (peaks != null)
+                    if (peaks != null && clip != null)
                     {
-                        (AudioClip clip, float seconds) = Timeline.Clip(frame, voice);
-                        if (clip != null)
+                        float duration = clip.length;
+                        float untilSeconds = Timeline.VoiceClipEnd(frame, voice, duration, clip.frequency, MaxSampleGapSeconds);
+                        if (seconds < untilSeconds)
                         {
-                            float duration = clip.length;
-                            float untilSeconds = Timeline.VoiceClipEnd(frame, voice, duration, MaxSampleGapSeconds);
-                            if (seconds < untilSeconds)
-                            {
-                                DrawWaveform(in cell, peaks, seconds / duration, untilSeconds / duration, _trackColor);
-                            }
+                            Rect wave = new(cell.x, cell.y + 11f, cell.width, cell.height - 11f);
+                            DrawWaveform(in wave, peaks, seconds / duration, untilSeconds / duration, _waveColor);
                         }
                     }
 
-                    if (voice == _selectedVoice && frame == Cursor)
+                    if (frame + 1 == Timeline.Count || !Timeline.ContinuesVoice(frame + 1, voice, MaxSampleGapSeconds))
                     {
-                        EditorGUI.DrawRect(new Rect(cell.x, cell.yMax - 2f, cell.width, 2f), _cursorColor);
-                    }
+                        Rect bounds = new(runLeft, cell.y, cell.xMax - runLeft, cell.height);
+                        DrawTake(in bounds, clip, state.isHeld, voice == _selectedVoice && first <= Cursor && Cursor <= frame);
+                        if (Timeline.VoiceWasStolen(frame, voice, MaxSampleGapSeconds))
+                        {
+                            _cutEdges[cuts++] = cell.xMax;
+                        }
 
-                    if (Timeline.VoiceWasStolen(frame, voice, MaxSampleGapSeconds))
-                    {
-                        _cutEdges[cuts++] = cell.xMax;
+                        first = -1;
                     }
                 }
                 else if (cell.Contains(evt.mousePosition))
@@ -1343,7 +1824,7 @@ namespace WallstopStudios.DxAudio.Editor
                 DrawCursor(in track, start, end, cursor);
                 for (int cut = 0; cut < cuts; ++cut)
                 {
-                    float left = Mathf.Max(track.x, _cutEdges[cut] - 2f);
+                    float left = Mathf.Max(track.x, _cutEdges[cut] - 3f);
                     EditorGUI.DrawRect(new Rect(left, track.y + 3f, _cutEdges[cut] - left, track.height - 6f), _cutColor);
                 }
             }
@@ -1354,13 +1835,38 @@ namespace WallstopStudios.DxAudio.Editor
             }
         }
 
+        private void DrawTake(in Rect bounds, AudioClip clip, bool loop, bool selected)
+        {
+            if (24f < bounds.width && clip != null)
+            {
+                _clipText ??= new GUIStyle(EditorStyles.miniBoldLabel)
+                {
+                    richText = false,
+                    clipping = TextClipping.Clip,
+                    wordWrap = false,
+                    normal = { textColor = _canvasColor },
+                };
+                string title = loop ? $"{clip.name}  (loop)" : clip.name;
+                GUI.Label(new Rect(bounds.x + 4f, bounds.y, bounds.width - 8f, 14f), title, _clipText);
+            }
+
+            if (selected)
+            {
+                float line = Mathf.Min(2f, bounds.width);
+                EditorGUI.DrawRect(new Rect(bounds.x, bounds.y, bounds.width, line), _cursorColor);
+                EditorGUI.DrawRect(new Rect(bounds.x, bounds.yMax - line, bounds.width, line), _cursorColor);
+                EditorGUI.DrawRect(new Rect(bounds.x, bounds.y, line, bounds.height), _cursorColor);
+                EditorGUI.DrawRect(new Rect(bounds.xMax - line, bounds.y, line, bounds.height), _cursorColor);
+            }
+        }
+
         private void DrawDrop(SfxDropReason reason)
         {
             bool silenced = Capture.IsSilenced(reason);
             using (new EditorGUILayout.HorizontalScope())
             {
-                GUILayout.Label(DropLabel(reason), GUILayout.ExpandWidth(true));
-                GUILayout.Label(silenced ? "-" : Capture.Counts[reason].ToString(), GUILayout.Width(60f));
+                GUILayout.Label(DropLabel(reason), EditorStyles.miniLabel, GUILayout.ExpandWidth(true));
+                GUILayout.Label(Capture.Counts[reason].ToString(), EditorStyles.miniLabel, GUILayout.Width(32f));
                 if (GUILayout.Button(silenced ? "Show" : "Silence", GUILayout.Width(65f)))
                 {
                     Capture.SetSilenced(reason, !silenced);
