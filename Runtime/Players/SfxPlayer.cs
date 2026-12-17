@@ -2,6 +2,7 @@ namespace WallstopStudios.DxAudio
 {
     using System;
     using System.Collections.Generic;
+    using System.Runtime.CompilerServices;
     using UnityEngine;
 
     /// <summary>A claim on one voice held for a continuous or caller-driven loop.</summary>
@@ -169,7 +170,11 @@ namespace WallstopStudios.DxAudio
         public AudioListener Listener
         {
             get => _listener;
-            set => _listener = value;
+            set
+            {
+                _listener = value;
+                _fallbackListener = null;
+            }
         }
 
         /// <summary>The chain every voice runs after its cue's own. Setting it reaches the voices already built.</summary>
@@ -216,8 +221,9 @@ namespace WallstopStudios.DxAudio
                     if (value)
                     {
                         // Check even silent holds. Only playback distinguishes an unload from a pending start.
-                        bool playing = voice != null && voice.isPlaying;
-                        if ((playing || _plays[index].Held) && VoiceClip.HasLostSound(voice, requireData: playing))
+                        bool usable = voice != null;
+                        bool playing = usable && voice.isPlaying;
+                        if ((playing || _plays[index].Held) && (!usable || VoiceClip.HasLostSoundForSource(voice, playing)))
                         {
                             StopVoice(index);
                             continue;
@@ -284,6 +290,7 @@ namespace WallstopStudios.DxAudio
 
         private bool _paused;
         private Func<int, ISfxRandom> _randomFactory;
+        private AudioListener _fallbackListener;
 
         private readonly SfxThrottle<SfxCue> _throttle = new();
         private readonly SfxPlaybackResolver _playback = new();
@@ -703,20 +710,26 @@ namespace WallstopStudios.DxAudio
                 return false;
             }
 
+            state = ReadVoiceStateUnchecked(voice, repairLostSound);
+            lease = unchecked((int)_plays[voice].loop);
+            return true;
+        }
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        private SfxVoiceState ReadVoiceStateUnchecked(int voice, bool repairLostSound)
+        {
             AudioSource source = _voices[voice];
             ref VoicePlayback active = ref _plays[voice];
             bool usable = source != null;
             bool playing = usable && source.isPlaying;
-            bool lost = (playing || active.paused || active.Held) && VoiceClip.HasLostSound(source, requireData: playing);
+            bool lost = (playing || active.paused || active.Held) && (!usable || VoiceClip.HasLostSoundForSource(source, playing));
             // Stopping an unloaded source hides the lost data. Release its lease in the same operation.
             if (repairLostSound && lost)
             {
                 StopVoice(voice);
             }
 
-            state = new SfxVoiceState(usable, playing && !lost, active.Held, active.priority, active.startedAt, isPaused: usable && active.paused);
-            lease = unchecked((int)active.loop);
-            return true;
+            return new SfxVoiceState(usable, playing && !lost, active.Held, active.priority, active.startedAt, isPaused: usable && active.paused);
         }
 
         private void Awake()
@@ -742,6 +755,7 @@ namespace WallstopStudios.DxAudio
             }
 
             CueDropped = null;
+            _fallbackListener = null;
             DestroyVoices();
             _playback.SetClipInUsePredicate(null);
             _playback.ClearWarmClips();
@@ -821,17 +835,33 @@ namespace WallstopStudios.DxAudio
                 return Drop(cue, SfxDropReason.Throttled);
             }
 
-            if (looping && AtLoopLimit())
+            int loopLimit = looping ? (_library != null ? _library.LoopingVoiceLimit : _voices.Length) : 0;
+            if (looping && loopLimit <= 0)
             {
                 handle = new();
                 return Drop(cue, SfxDropReason.LoopLimit);
             }
 
-            ReadStates();
-            if (!SfxVoiceArbiter.TryChoose(_states, cue.Priority, _roundRobin, out int index, out bool interrupts))
+            int index;
+            bool interrupts;
+            if (!looping && _heldCount == 0 && TryPickIdleRoundRobinVoice(out index))
             {
-                handle = new();
-                return Drop(cue, SfxDropReason.NoVoice);
+                interrupts = false;
+            }
+            else
+            {
+                RefreshVoiceStates();
+                if (looping && loopLimit <= _heldCount)
+                {
+                    handle = new();
+                    return Drop(cue, SfxDropReason.LoopLimit);
+                }
+
+                if (!SfxVoiceArbiter.TryChoose(_states, cue.Priority, _roundRobin, out index, out interrupts))
+                {
+                    handle = new();
+                    return Drop(cue, SfxDropReason.NoVoice);
+                }
             }
 
             if (position.HasValue && cue.IsPositional)
@@ -864,8 +894,13 @@ namespace WallstopStudios.DxAudio
                 if (resolved && !_rebuildPending && voice != null)
                 {
                     // A stopped one-shot cannot resume, even if a cold effect cancels its replacement.
+                    bool wasPaused = _plays[index].paused;
                     _plays[index].paused = false;
-                    voice.Stop();
+                    if (interrupts || wasPaused)
+                    {
+                        voice.Stop();
+                    }
+
                     PrepareEffects(index, cue, play);
                 }
             }
@@ -1038,10 +1073,17 @@ namespace WallstopStudios.DxAudio
             AudioListener listener = _listener;
             if (listener == null)
             {
-                Camera main = Camera.main;
-                if (main == null || !main.TryGetComponent(out listener))
+                listener = _fallbackListener;
+                if (listener == null)
                 {
-                    return source;
+                    Camera main = Camera.main;
+                    if (main == null || !main.TryGetComponent(out listener))
+                    {
+                        _fallbackListener = null;
+                        return source;
+                    }
+
+                    _fallbackListener = listener;
                 }
             }
 
@@ -1051,23 +1093,30 @@ namespace WallstopStudios.DxAudio
             return origin + (heardFrom.forward * distance);
         }
 
-        private bool AtLoopLimit()
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        private bool TryPickIdleRoundRobinVoice(out int index)
         {
-            int limit = _library != null ? _library.LoopingVoiceLimit : _voices.Length;
-            if (_heldCount < limit)
+            int candidate = AudioMath.PositiveMod(_roundRobin, _voices.Length);
+            AudioSource source = _voices[candidate];
+            ref VoicePlayback active = ref _plays[candidate];
+            if (source != null && !active.Held && !active.paused && !source.isPlaying)
             {
-                return false;
+                index = candidate;
+                return true;
             }
 
-            ReclaimLostHolds();
-            return limit <= _heldCount;
+            index = 0;
+            return false;
         }
 
-        private void ReadStates()
+        /// <summary>Reclaims lost holds and snapshots every voice state in one pass over the pool.</summary>
+        private void RefreshVoiceStates()
         {
-            for (int index = 0; index < _voices.Length; ++index)
+            SfxVoiceState[] states = _states;
+            int count = _voices.Length;
+            for (int index = 0; index < count; ++index)
             {
-                _ = TryGetVoiceState(index, out _states[index], out _);
+                states[index] = ReadVoiceStateUnchecked(index, repairLostSound: true);
             }
         }
 
@@ -1089,7 +1138,7 @@ namespace WallstopStudios.DxAudio
                 active.loop = 0;
             }
 
-            active.paused = false;
+            active.ResetTransient();
             AudioSource source = _voices[index];
             if (source != null)
             {
@@ -1376,21 +1425,31 @@ namespace WallstopStudios.DxAudio
 
         private struct VoicePlayback
         {
-            public bool Held => loop != 0;
-            public float Gain => gain * scale;
+            public readonly bool Held => loop != 0;
+            public readonly float Gain => gain * scale;
 
+            // Lease identity.
             public long loop;
+
+            // Playback parameters and spatial state.
             public float gain;
             public float scale;
             public float blend;
-            public SfxPriority priority;
+            public float offset;
             public float startedAt;
             public int slot;
+            public SfxPriority priority;
+
+            // Lifecycle and placement flags.
             public bool paused;
             public bool centred;
             public bool placed;
             public bool driven;
-            public float offset;
+
+            public void ResetTransient()
+            {
+                paused = false;
+            }
         }
     }
 }

@@ -1,6 +1,7 @@
 namespace WallstopStudios.DxAudio.Tests.Editor
 {
     using System;
+    using System.Collections.Generic;
     using System.Text.RegularExpressions;
     using NUnit.Framework;
     using UnityEngine;
@@ -1079,6 +1080,165 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             played = 0;
             AllocationCounter.AssertNoAllocations(run, 500, useShuffle ? "context Play with shuffle" : "context Play");
             Assert.That(played, Is.EqualTo(1_000));
+        }
+
+        [Test]
+        public void PlayingOnASixteenVoicePoolAndCentredListenerDoesNotAllocate()
+        {
+            using MadeObjects made = new();
+            List<Camera> disabledMainCameras = new();
+            Camera existing = Camera.main;
+            while (existing != null)
+            {
+                disabledMainCameras.Add(existing);
+                existing.enabled = false;
+                existing = Camera.main;
+            }
+
+            try
+            {
+                GameObject cameraObject = made.Track(new GameObject("Allocation MainCamera"));
+                cameraObject.tag = "MainCamera";
+                cameraObject.transform.position = new Vector3(1f, 0f, 0f);
+                cameraObject.transform.rotation = Quaternion.identity;
+                _ = cameraObject.AddComponent<Camera>();
+                _ = cameraObject.AddComponent<AudioListener>();
+
+                SfxCue flat = Cue(made);
+                SfxCueOptions centredOptions = new(new[] { new SfxVariant(Clip(made)), new SfxVariant(Clip(made)) })
+                {
+                    MinimumIntervalSeconds = 0f,
+                    SpatialBlend = 1f,
+                    HeardCentred = true,
+                };
+                SfxCue centred = made.Track(SfxCue.Create(in centredOptions));
+                SfxPlayer player = SfxPlayer(made, SfxLibrary.Create(new[] { flat, centred }, voiceCount: 16));
+                AudioSource[] voices = player.GetComponentsInChildren<AudioSource>();
+                Assert.That(voices.Length, Is.EqualTo(16));
+
+                const int Batches = 100;
+                const int Calls = MeasuredCalls / Batches;
+                long[] flatDurations = new long[Batches];
+                long[] centredDurations = new long[Batches];
+                long[] legacyScanDurations = new long[Batches];
+                Vector3 sourcePosition = new(4f, 4f, 0f);
+                int voiceCursor = 0;
+                int flatStarted = 0;
+                int centredStarted = 0;
+                int legacyScans = 0;
+                int batch = 0;
+
+                void RunFlatBatch()
+                {
+                    long start = Stopwatch.GetTimestamp();
+                    for (int call = 0; call < Calls; ++call)
+                    {
+                        if (player.Play(flat))
+                        {
+                            ++flatStarted;
+                        }
+
+                        voices[voiceCursor].Stop();
+                        voiceCursor = (voiceCursor + 1) & 15;
+                    }
+
+                    flatDurations[batch] = Stopwatch.GetTimestamp() - start;
+                }
+
+                void RunCentredBatch()
+                {
+                    long start = Stopwatch.GetTimestamp();
+                    for (int call = 0; call < Calls; ++call)
+                    {
+                        if (player.Play(centred, sourcePosition))
+                        {
+                            ++centredStarted;
+                        }
+
+                        voices[voiceCursor].Stop();
+                        voiceCursor = (voiceCursor + 1) & 15;
+                    }
+
+                    centredDurations[batch] = Stopwatch.GetTimestamp() - start;
+                }
+
+                void RunLegacyControlBatch()
+                {
+                    long start = Stopwatch.GetTimestamp();
+                    for (int call = 0; call < Calls; ++call)
+                    {
+                        for (int index = 0; index < 16; ++index)
+                        {
+                            _ = player.TryGetVoiceState(index, out _, out _);
+                        }
+
+                        Camera main = Camera.main;
+                        if (main != null && main.TryGetComponent(out AudioListener _))
+                        {
+                            ++legacyScans;
+                        }
+                    }
+
+                    legacyScanDurations[batch] = Stopwatch.GetTimestamp() - start;
+                }
+
+                void MeasureBatch()
+                {
+                    bool flatFirst = batch % 2 == 0;
+                    if (flatFirst)
+                    {
+                        RunFlatBatch();
+                        RunCentredBatch();
+                        RunLegacyControlBatch();
+                    }
+                    else
+                    {
+                        RunLegacyControlBatch();
+                        RunCentredBatch();
+                        RunFlatBatch();
+                    }
+
+                    ++batch;
+                }
+
+                MeasureBatch();
+                Assert.That(flatStarted, Is.EqualTo(Calls));
+                Assert.That(centredStarted, Is.EqualTo(Calls));
+                Assert.That(legacyScans, Is.EqualTo(Calls));
+
+                batch = 0;
+                flatStarted = 0;
+                centredStarted = 0;
+                legacyScans = 0;
+                AllocationCounter.AssertNoAllocations(MeasureBatch, Batches, "16-voice flat and centred Play");
+                Assert.That(flatStarted, Is.EqualTo(MeasuredCalls));
+                Assert.That(centredStarted, Is.EqualTo(MeasuredCalls));
+                Assert.That(legacyScans, Is.EqualTo(MeasuredCalls));
+
+                Report("16-voice flat play", flatDurations);
+                Report("16-voice centred cached play", centredDurations);
+                Report("16-voice legacy scan + Camera.main lookup", legacyScanDurations);
+
+                static void Report(string operation, long[] durations)
+                {
+                    Array.Sort(durations);
+                    double perCall = 1_000_000d / Stopwatch.Frequency / Calls;
+                    double median = (durations[49] + durations[50]) * 0.5d * perCall;
+                    TestContext.Out.WriteLine(
+                        $"Sfx play timing for {operation} on {SystemInfo.processorType}, {Batches} batches of {Calls}. Median {median:F3} us, p95 {durations[94] * perCall:F3} us per call."
+                    );
+                }
+            }
+            finally
+            {
+                foreach (Camera disabledCamera in disabledMainCameras)
+                {
+                    if (disabledCamera != null)
+                    {
+                        disabledCamera.enabled = true;
+                    }
+                }
+            }
         }
 
         [Test]

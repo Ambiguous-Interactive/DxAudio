@@ -6,6 +6,7 @@ All notable changes to this package are documented here. The format follows [Kee
 
 ### Added
 
+- Add `SfxCueOptions` and `MusicTrackOptions` value-type builders with `SfxCue.Create(in SfxCueOptions)` and `MusicTrack.Create(in MusicTrackOptions)` ([#457](https://github.com/Ambiguous-Interactive/DxAudio/issues/457)).
 - Script DxAudio Studio, validation findings, cue, graph, chain, and EQ authoring, audition, and Mix Monitor from code through public editor APIs ([#121](https://github.com/Ambiguous-Interactive/DxAudio/issues/121)).
 - Select sound takes by gameplay context on `SfxVariant`, `SfxCue`, and `SfxPlayer`, keeping repeat history per group and rate limits per cue with zero warmed allocations ([#441](https://github.com/Ambiguous-Interactive/DxAudio/issues/441)).
 - Play the same take on each animation or dialogue signal with `TryPlayDrivenLoop` and `RestartLoop` ([#382](https://github.com/Ambiguous-Interactive/DxAudio/issues/382)).
@@ -16,6 +17,7 @@ All notable changes to this package are documented here. The format follows [Kee
 
 ### Changed
 
+- Merge `SfxPlayer` voice-state refresh and lost-hold reclamation into a single pass and cache the `Centred` fallback `AudioListener` with zero warmed play allocations ([#457](https://github.com/Ambiguous-Interactive/DxAudio/issues/457)).
 - Grow Mix Monitor loudness history in small batches so long captures keep exact readings without copying every block ([#383](https://github.com/Ambiguous-Interactive/DxAudio/issues/383)).
 - Stop checking a cue for eligibility at its first playable take ([#389](https://github.com/Ambiguous-Interactive/DxAudio/issues/389)).
 - Recommend streaming in Auto mode at exactly 30 seconds while preserving explicit preferences and existing imports ([#46](https://github.com/Ambiguous-Interactive/DxAudio/issues/46)).

@@ -1504,6 +1504,175 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             Assert.That(mixedPlayer.GetComponentsInChildren<AudioSource>()[1].clip == woodA, Is.False);
         }
 
+        [Test]
+        public void CentredCachesFallbackListenerAndReResolvesAfterDestruction()
+        {
+            using MadeObjects made = new();
+            List<Camera> disabledMainCameras = new();
+            Camera existing = Camera.main;
+            while (existing != null)
+            {
+                disabledMainCameras.Add(existing);
+                existing.enabled = false;
+                existing = Camera.main;
+            }
+
+            try
+            {
+                AudioClip clip = Clip(made);
+                SfxCueOptions oneShotOptions = new(new[] { new SfxVariant(clip) })
+                {
+                    MinimumIntervalSeconds = 0f,
+                    SpatialBlend = 1f,
+                    HeardCentred = true,
+                };
+                SfxCueOptions loopOptions = new(new[] { new SfxVariant(clip) })
+                {
+                    Loop = true,
+                    SpatialBlend = 1f,
+                    HeardCentred = true,
+                };
+                SfxCue oneShot = made.Track(SfxCue.Create(in oneShotOptions));
+                SfxCue loopCue = made.Track(SfxCue.Create(in loopOptions));
+                SfxPlayer player = SfxPlayer(made, SfxLibrary.Create(new[] { oneShot, loopCue }, voiceCount: 2, loopingVoiceLimit: 1));
+
+                GameObject cameraAObject = made.Track(new GameObject("Centred Camera A"));
+                cameraAObject.tag = "MainCamera";
+                cameraAObject.transform.position = new Vector3(1f, 0f, 0f);
+                cameraAObject.transform.rotation = Quaternion.identity;
+                _ = cameraAObject.AddComponent<Camera>();
+                AudioListener listenerA = made.Track(cameraAObject.AddComponent<AudioListener>());
+
+                Assert.That(player.Play(oneShot, new Vector3(4f, 4f, 0f)), Is.True);
+                AudioSource voice0 = player.GetMonitorSource(0);
+                Assert.That(voice0.transform.position, Is.EqualTo(new Vector3(1f, 0f, 5f)));
+                voice0.Stop();
+
+                // Swap MainCamera while listenerA stays alive: Centred must keep the cached fallback with zero Camera.main repeat.
+                cameraAObject.tag = "Untagged";
+                GameObject cameraBObject = made.Track(new GameObject("Centred Camera B"));
+                cameraBObject.tag = "MainCamera";
+                cameraBObject.transform.position = new Vector3(20f, 0f, 0f);
+                cameraBObject.transform.rotation = Quaternion.identity;
+                _ = cameraBObject.AddComponent<Camera>();
+                _ = cameraBObject.AddComponent<AudioListener>();
+
+                Assert.That(player.Play(oneShot, new Vector3(4f, 4f, 0f)), Is.True);
+                AudioSource voice1 = player.GetMonitorSource(1);
+                Assert.That(voice1.transform.position, Is.EqualTo(new Vector3(1f, 0f, 5f)));
+                voice1.Stop();
+
+                Assert.That(player.TryPlayLooping(loopCue, new Vector3(4f, 4f, 0f), out SfxLoopHandle held), Is.True);
+                AudioSource loopVoice = player.GetMonitorSource(held.voice);
+                Assert.That(loopVoice.transform.position, Is.EqualTo(new Vector3(1f, 0f, 5f)));
+
+                // Destroy listenerA: Unity == null detects destruction and re-resolves Camera.main (cameraB).
+                made.DestroyNow(listenerA);
+                Assert.That(player.TrySetLoopPosition(held, new Vector3(23f, 4f, 0f)), Is.True);
+                Assert.That(loopVoice.transform.position, Is.EqualTo(new Vector3(20f, 0f, 5f)));
+                Assert.That(player.StopLoop(held), Is.True);
+
+                // Explicit Listener clears the cached fallback so destroying it resolves the current Camera.main.
+                GameObject explicitObject = made.Track(new GameObject("Explicit Listener"));
+                explicitObject.transform.position = new Vector3(-10f, 0f, 0f);
+                explicitObject.transform.rotation = Quaternion.identity;
+                AudioListener explicitListener = made.Track(explicitObject.AddComponent<AudioListener>());
+                player.Listener = explicitListener;
+
+                Assert.That(player.Play(oneShot, new Vector3(-7f, 4f, 0f)), Is.True);
+                AudioSource explicitVoice = player.GetMonitorSource(1);
+                Assert.That(explicitVoice.transform.position, Is.EqualTo(new Vector3(-10f, 0f, 5f)));
+                explicitVoice.Stop();
+
+                cameraBObject.tag = "Untagged";
+                GameObject cameraCObject = made.Track(new GameObject("Centred Camera C"));
+                cameraCObject.tag = "MainCamera";
+                cameraCObject.transform.position = new Vector3(50f, 0f, 0f);
+                cameraCObject.transform.rotation = Quaternion.identity;
+                _ = cameraCObject.AddComponent<Camera>();
+                _ = cameraCObject.AddComponent<AudioListener>();
+
+                made.DestroyNow(explicitListener);
+                Assert.That(player.Play(oneShot, new Vector3(53f, 4f, 0f)), Is.True);
+                AudioSource restoredFallbackVoice = player.GetMonitorSource(0);
+                Assert.That(restoredFallbackVoice.transform.position, Is.EqualTo(new Vector3(50f, 0f, 5f)));
+                restoredFallbackVoice.Stop();
+
+                // Destroying cameraC with no remaining MainCamera returns the raw source position.
+                made.DestroyNow(cameraCObject);
+                Vector3 rawSource = new(7f, 2f, -3f);
+                Assert.That(player.Play(oneShot, rawSource), Is.True);
+                AudioSource rawVoice = player.GetMonitorSource(1);
+                Assert.That(rawVoice.transform.position, Is.EqualTo(rawSource));
+                rawVoice.Stop();
+            }
+            finally
+            {
+                foreach (Camera disabledCamera in disabledMainCameras)
+                {
+                    if (disabledCamera != null)
+                    {
+                        disabledCamera.enabled = true;
+                    }
+                }
+            }
+        }
+
+        [Test]
+        public void SinglePassRefreshReclaimsMultipleLostHoldsAtLoopLimitAndSpreadsIdleOneShots()
+        {
+            using MadeObjects made = new();
+            AudioClip lostClipA = Clip(made);
+            AudioClip lostClipB = Clip(made);
+            AudioClip liveClip = Clip(made);
+            SfxCue loopA = made.Track(SfxCue.Create(new[] { new SfxVariant(lostClipA) }, loop: true));
+            SfxCue loopB = made.Track(SfxCue.Create(new[] { new SfxVariant(lostClipB) }, loop: true));
+            SfxCue loopC = made.Track(SfxCue.Create(new[] { new SfxVariant(liveClip) }, loop: true));
+            SfxCue lowOneShot = made.Track(SfxCue.Create(new[] { new SfxVariant(liveClip) }, priority: SfxPriority.Low, minimumIntervalSeconds: 0f));
+            SfxCue highOneShot = made.Track(SfxCue.Create(new[] { new SfxVariant(liveClip) }, priority: SfxPriority.High, minimumIntervalSeconds: 0f));
+            SfxPlayer player = SfxPlayer(made, SfxLibrary.Create(new[] { loopA, loopB, loopC, lowOneShot, highOneShot }, voiceCount: 4, loopingVoiceLimit: 2));
+
+            Assert.That(player.TryPlayLooping(loopA, out SfxLoopHandle handleA), Is.True);
+            Assert.That(player.TryPlayLooping(loopB, out SfxLoopHandle handleB), Is.True);
+            Assert.That(player.HeldVoiceCount, Is.EqualTo(2));
+
+            // Destroy both loop clips without calling ReclaimLostHolds(); a single TryPlayLooping reclaims both in one pass.
+            made.DestroyNow(lostClipA);
+            made.DestroyNow(lostClipB);
+
+            Assert.That(player.TryPlayLooping(loopC, out SfxLoopHandle handleC), Is.True);
+            Assert.That(player.HeldVoiceCount, Is.EqualTo(1));
+            Assert.That(player.IsLoopHeld(handleA), Is.False);
+            Assert.That(player.IsLoopHeld(handleB), Is.False);
+            Assert.That(player.IsLoopHeld(handleC), Is.True);
+            Assert.That(player.StopLoop(handleC), Is.True);
+
+            // Zero looping voice limit drops immediately with LoopLimit.
+            SfxPlayer zeroLoopPlayer = SfxPlayer(made, SfxLibrary.Create(new[] { loopC }, voiceCount: 2, loopingVoiceLimit: 0));
+            List<SfxDropReason> drops = new();
+            zeroLoopPlayer.CueDropped += (_, reason) => drops.Add(reason);
+            Assert.That(zeroLoopPlayer.TryPlayLooping(loopC, out _), Is.False);
+            Assert.That(drops, Is.EqualTo(new[] { SfxDropReason.LoopLimit }));
+
+            // With no held loops, idle one-shots advance round-robin and fall back cleanly to arbitration when busy or destroyed.
+            player.StopAll();
+            SfxPlayer idlePlayer = SfxPlayer(made, SfxLibrary.Create(new[] { lowOneShot, highOneShot }, voiceCount: 3));
+            AudioSource[] voices = idlePlayer.GetComponentsInChildren<AudioSource>();
+            Assert.That(idlePlayer.Play(lowOneShot), Is.True);
+            Assert.That(voices[0].isPlaying, Is.True);
+            Assert.That(idlePlayer.Play(lowOneShot), Is.True);
+            Assert.That(voices[1].isPlaying, Is.True);
+            Assert.That(idlePlayer.Play(lowOneShot), Is.True);
+            Assert.That(voices[2].isPlaying, Is.True);
+
+            // Destroy voice 1 while voices 0 and 2 remain playing: full-pool arbitration skips unusable voice 1 and steals for higher priority.
+            made.DestroyNow(made.Track(voices[1].gameObject));
+            Assert.That(idlePlayer.Play(lowOneShot), Is.False);
+            Assert.That(idlePlayer.Play(highOneShot), Is.True);
+            Assert.That(idlePlayer.TryGetVoiceState(1, out SfxVoiceState missingState, out _), Is.True);
+            Assert.That(missingState.isUsable, Is.False);
+        }
+
         private sealed class ReleaseRecording : DspEffectAsset
         {
             internal System.Action release;
