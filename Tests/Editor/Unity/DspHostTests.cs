@@ -1613,7 +1613,7 @@ namespace WallstopStudios.DxAudio.Tests.Editor
                 reentrantWarmResult = player.Warm(extraChain, 1);
                 // Stop firstLoop and destroy secondLoop's host mid-rebuild.
                 _ = player.StopLoop(firstLoop);
-                made.DestroyNow(hosts[secondLoop.voice]);
+                made.DestroyNow(made.Track(hosts[secondLoop.voice]));
             };
 
             player.OnAudioConfigurationChanged(deviceChanged: true);
