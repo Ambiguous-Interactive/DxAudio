@@ -1608,11 +1608,11 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             }
             finally
             {
-                for (int index = 0; index < disabledMainCameras.Count; ++index)
+                foreach (Camera disabledCamera in disabledMainCameras)
                 {
-                    if (disabledMainCameras[index] != null)
+                    if (disabledCamera != null)
                     {
-                        disabledMainCameras[index].enabled = true;
+                        disabledCamera.enabled = true;
                     }
                 }
             }
