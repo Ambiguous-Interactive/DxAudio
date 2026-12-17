@@ -1242,6 +1242,143 @@ namespace WallstopStudios.DxAudio.Tests.Editor
         }
 
         [Test]
+        [Category(BaseCategory)]
+        public void DspVoicePoolWarmupSavingsAndWarmedPlayAllocateZeroBytes()
+        {
+            using MadeObjects made = new();
+            const int Voices = 16;
+            const int CueCount = 20;
+            AudioClip clip = Clip(made);
+
+            DspChainAsset[] chains = new DspChainAsset[CueCount];
+            SfxCue[] cues = new SfxCue[CueCount];
+            for (int index = 0; index < CueCount; ++index)
+            {
+                DspChainAsset chain = made.Track(
+                    DspChainAsset.Create(
+                        new DspEffectAsset[]
+                        {
+                            made.Track(DspDelayAsset.Create(0.25f, feedback: 0.3f, echoLevel: 0.4f)),
+                            made.Track(DspLimiterAsset.Create(ceilingDecibels: -1f, lookaheadSeconds: 0.005f)),
+                        }
+                    )
+                );
+                chains[index] = chain;
+                cues[index] = made.Track(SfxCue.Create(new[] { new SfxVariant(clip) }, minimumIntervalSeconds: 0f, chain: chain));
+            }
+
+            // Warm one throwaway host so first-time Unity component/DSP type init does not skew warm-up counts.
+            AudioFilterHost warmupHost = made.Track(new GameObject("warmup-dsp-host")).AddComponent<AudioFilterHost>();
+            warmupHost.Warm(chains[0]);
+            int channelCount = warmupHost.ChannelCount;
+
+            // Measure legacy per-voice warming (16 voices each warming all 20 chains = 320 slots).
+            AudioFilterHost[] legacyHosts = new AudioFilterHost[Voices];
+            for (int voice = 0; voice < Voices; ++voice)
+            {
+                legacyHosts[voice] = made.Track(new GameObject($"legacy-dsp-host-{voice}")).AddComponent<AudioFilterHost>();
+            }
+
+            long legacyAllocSamples = AllocationCounter.Count(
+                () =>
+                {
+                    for (int voice = 0; voice < Voices; ++voice)
+                    {
+                        for (int cue = 0; cue < CueCount; ++cue)
+                        {
+                            legacyHosts[voice].Warm(chains[cue]);
+                        }
+                    }
+                },
+                1
+            );
+            int legacyInstances = Voices * CueCount * channelCount;
+
+            // Measure pooled SfxPlayer warm-up (16 voices sharing DspVoicePool across 20 cues = 40 slots).
+            SfxLibrary library = made.Track(SfxLibrary.Create(cues, voiceCount: Voices));
+            SfxPlayer pooledPlayer = made.Track(new GameObject("pooled-dsp-sfx")).AddComponent<SfxPlayer>();
+            long pooledAllocSamples = AllocationCounter.Count(() => pooledPlayer.Library = library, 1);
+            int pooledSlots = pooledPlayer.DspPool.PreparedChainSlotCount;
+            int pooledInstances = pooledPlayer.DspPool.PreparedChainInstanceCount;
+
+            Assert.That(pooledSlots, Is.EqualTo(CueCount * 2), "pooled warm-up prepares 2 slots per cue instead of VoiceCount per cue");
+            Assert.That(pooledInstances, Is.EqualTo(CueCount * 2 * channelCount));
+            Assert.That(pooledInstances * 8, Is.EqualTo(legacyInstances));
+            Assert.That(pooledAllocSamples, Is.LessThan(legacyAllocSamples / 2), "pooled warm-up must reduce allocation count sharply");
+
+            TestContext.Out.WriteLine(
+                $"Dsp voice pool warm-up ({Voices} voices x {CueCount} cues x {channelCount}ch): legacy {legacyInstances} instances ({legacyAllocSamples:N0} {AllocationCounter.Unit}) -> pooled {pooledInstances} instances ({pooledAllocSamples:N0} {AllocationCounter.Unit})."
+            );
+
+            // Now verify 0-byte allocation on warmed Play, TryPlayLooping, dynamic Warm(chain/graph), and ProcessBuffer.
+            DspChainAsset dynamicChain = made.Track(DspChainAsset.Create(new DspEffectAsset[] { made.Track(DspLimiterAsset.Create()), made.Track(DspDistortionAsset.Create()) }));
+            DspChainAsset branch = made.Track(DspChainAsset.Create(new DspEffectAsset[] { made.Track(DspLimiterAsset.Create()) }));
+            DspGraphAsset dynamicGraph = made.Track(
+                DspGraphAsset.Create(
+                    new[] { new DspGraphNode("in", null), new DspGraphNode("branch", branch), new DspGraphNode("out", null) },
+                    new[] { new DspGraphEdge("in", "branch"), new DspGraphEdge("branch", "out") },
+                    "in",
+                    "out"
+                )
+            );
+            SfxCue dynamicCue = made.Track(SfxCue.CreateWithGraph(new[] { new SfxVariant(clip) }, graph: dynamicGraph, minimumIntervalSeconds: 0f, chain: dynamicChain));
+            SfxCue loopCue = made.Track(SfxCue.CreateWithGraph(new[] { new SfxVariant(clip) }, graph: dynamicGraph, loop: true, minimumIntervalSeconds: 0f, chain: dynamicChain));
+
+            SfxPlayer playPlayer = SfxPlayer(made, SfxLibrary.Create(new[] { cues[0] }, voiceCount: 4, loopingVoiceLimit: 2));
+            Assert.That(playPlayer.Warm(dynamicChain), Is.True);
+            Assert.That(playPlayer.Warm(dynamicGraph), Is.True);
+            Assert.That(playPlayer.DspPool.GetPreparedSlotCount(dynamicChain), Is.EqualTo(4));
+            Assert.That(playPlayer.DspPool.GetPreparedSlotCount(dynamicGraph), Is.EqualTo(4));
+
+            AudioSource[] playVoices = playPlayer.GetComponentsInChildren<AudioSource>();
+            AudioFilterHost[] playHosts = playPlayer.GetComponentsInChildren<AudioFilterHost>();
+            foreach (AudioFilterHost host in playHosts)
+            {
+                host.enabled = false;
+            }
+
+            float[] block = new float[channelCount * 32];
+            int started = 0;
+
+            void ExercisePooledPlayAndLoop()
+            {
+                if (playPlayer.Play(cues[0]))
+                {
+                    ++started;
+                }
+
+                if (playPlayer.Play(dynamicCue))
+                {
+                    ++started;
+                }
+
+                if (playPlayer.TryPlayLooping(loopCue, out SfxLoopHandle loop))
+                {
+                    ++started;
+                    playHosts[loop.voice].ProcessBuffer(block, channelCount);
+                    _ = playPlayer.StopLoop(loop);
+                }
+
+                for (int index = 0; index < playVoices.Length; ++index)
+                {
+                    playVoices[index].Stop();
+                }
+            }
+
+            Action exercise = ExercisePooledPlayAndLoop;
+            for (int warmup = 0; warmup < 64; ++warmup)
+            {
+                exercise();
+            }
+
+            Assert.That(started, Is.EqualTo(64 * 3));
+            started = 0;
+            const int Cycles = 2_000;
+            AllocationCounter.AssertNoAllocations(exercise, Cycles, "Warmed DspVoicePool Play, TryPlayLooping, and ProcessBuffer");
+            Assert.That(started, Is.EqualTo(Cycles * 3));
+        }
+
+        [Test]
         public void TheProfilerSeesASingleTransientAllocation()
         {
             Action allocate = static () => GC.KeepAlive(new byte[16]);

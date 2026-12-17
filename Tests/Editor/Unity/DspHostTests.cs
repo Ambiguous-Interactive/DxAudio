@@ -4,6 +4,8 @@ namespace WallstopStudios.DxAudio.Tests.Editor
     using System.Collections.Generic;
     using System.Diagnostics;
     using System.Runtime.InteropServices;
+    using System.Threading;
+    using System.Threading.Tasks;
     using NUnit.Framework;
     using UnityEngine;
 
@@ -1161,6 +1163,553 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             mixBus.Chain = doomedBusChain;
             Assert.That(mixBus.Chain == null, Is.True);
             Assert.That(mixBus.LiveChain == null, Is.True);
+        }
+
+        [Test]
+        public void DspVoicePoolWarmupReducesInstancesOnMultiCueLibraries()
+        {
+            using MadeObjects made = new();
+            const int Voices = 16;
+            const int CueCount = 20;
+            AudioClip clip = Clip(made);
+            SfxCue[] chainCues = new SfxCue[CueCount];
+            DspChainAsset[] chains = new DspChainAsset[CueCount];
+            for (int index = 0; index < CueCount; ++index)
+            {
+                DspChainAsset chain = Chain(made, made.Track(DspDelayAsset.Create(0.1f, feedback: 0.2f, echoLevel: 0.4f)), made.Track(DspLimiterAsset.Create()));
+                chains[index] = chain;
+                chainCues[index] = made.Track(SfxCue.Create(new[] { new SfxVariant(clip) }, minimumIntervalSeconds: 0f, chain: chain));
+            }
+
+            SfxPlayer chainPlayer = Player(made, SfxLibrary.Create(chainCues, voiceCount: Voices));
+            int channelCount = chainPlayer.DspPool.ChannelCount;
+            Assert.That(channelCount, Is.GreaterThan(0));
+            Assert.That(chainPlayer.DspPool.PreparedChainSlotCount, Is.EqualTo(CueCount * 2), "multi-cue warmup must pool 2 slots per cue rather than VoiceCount per cue");
+            Assert.That(chainPlayer.DspPool.PreparedChainInstanceCount, Is.EqualTo(CueCount * 2 * channelCount));
+            Assert.That(chainPlayer.DspPool.PreparedChainInstanceCount, Is.LessThan(Voices * CueCount * channelCount));
+
+            AudioFilterHost chainHost = HostOf(chainPlayer);
+            for (int index = 0; index < CueCount; ++index)
+            {
+                Assert.That(chainHost.IsPrepared(chains[index]), Is.True);
+                Assert.That(chainPlayer.DspPool.GetPreparedSlotCount(chains[index]), Is.EqualTo(2));
+            }
+
+            SfxCue[] graphCues = new SfxCue[CueCount];
+            DspGraphAsset[] graphs = new DspGraphAsset[CueCount];
+            for (int index = 0; index < CueCount; ++index)
+            {
+                DspGraphAsset graph = Graph(made, made.Track(DspDistortionAsset.Create(drive: 2f)));
+                graphs[index] = graph;
+                graphCues[index] = made.Track(SfxCue.CreateWithGraph(new[] { new SfxVariant(clip) }, graph: graph, minimumIntervalSeconds: 0f));
+            }
+
+            SfxPlayer graphPlayer = Player(made, SfxLibrary.Create(graphCues, voiceCount: Voices));
+            Assert.That(graphPlayer.DspPool.PreparedGraphSlotCount, Is.EqualTo(CueCount * 2));
+            Assert.That(graphPlayer.DspPool.PreparedGraphInstanceCount, Is.EqualTo(CueCount * 2 * graphPlayer.DspPool.ChannelCount));
+
+            AudioFilterHost graphHost = HostOf(graphPlayer);
+            for (int index = 0; index < CueCount; ++index)
+            {
+                Assert.That(graphHost.IsPrepared(graphs[index]), Is.True);
+                Assert.That(graphPlayer.DspPool.GetPreparedSlotCount(graphs[index]), Is.EqualTo(2));
+            }
+        }
+
+        [Test]
+        public void WarmChainAndWarmGraphRespectVoiceCountAndValidation()
+        {
+            using MadeObjects made = new();
+            DspChainAsset chain = Chain(made, made.Track(DspDistortionAsset.Create(drive: 3f)));
+            DspGraphAsset graph = Graph(made, made.Track(DspBitCrusherAsset.Create(bits: 4)));
+            SfxPlayer unready = made.Track(new GameObject("unready-sfx")).AddComponent<SfxPlayer>();
+
+            Assert.That(unready.Warm((DspChainAsset)null), Is.False);
+            Assert.That(unready.Warm((DspGraphAsset)null), Is.False);
+            Assert.That(unready.Warm(chain), Is.False, "no voices exist before assigning a library");
+            Assert.That(unready.Warm(graph), Is.False, "no voices exist before assigning a library");
+
+            SfxLibrary library = SfxLibrary.Create(Array.Empty<SfxCue>(), voiceCount: 6);
+            SfxPlayer player = Player(made, library);
+            Assert.That(player.Warm(chain, -1), Is.False);
+            Assert.That(player.Warm(graph, -1), Is.False);
+
+            Assert.That(player.Warm(chain, 3), Is.True);
+            Assert.That(player.DspPool.GetPreparedSlotCount(chain), Is.EqualTo(3));
+            Assert.That(player.Warm(chain, 1), Is.True);
+            Assert.That(player.DspPool.GetPreparedSlotCount(chain), Is.EqualTo(3), "Warm must never shrink already prepared slots");
+            Assert.That(player.Warm(chain), Is.True);
+            Assert.That(player.DspPool.GetPreparedSlotCount(chain), Is.EqualTo(6), "default voiceCount 0 warms every live voice");
+
+            Assert.That(player.Warm(graph, 2), Is.True);
+            Assert.That(player.DspPool.GetPreparedSlotCount(graph), Is.EqualTo(2));
+            Assert.That(player.Warm(graph), Is.True);
+            Assert.That(player.DspPool.GetPreparedSlotCount(graph), Is.EqualTo(6));
+
+            // Reentrant Warm, library swap during Warm, and destroyed asset during Warm all return false cleanly.
+            CallbackGainAsset reentrantEffect = made.Track(ScriptableObject.CreateInstance<CallbackGainAsset>());
+            DspChainAsset reentrantChain = Chain(made, reentrantEffect);
+            bool nestedWarmReturned = true;
+            reentrantEffect.OnCreate = () =>
+            {
+                nestedWarmReturned = player.Warm(chain, 1);
+            };
+            Assert.That(player.Warm(reentrantChain, 1), Is.True);
+            Assert.That(nestedWarmReturned, Is.False, "reentrant Warm inside a factory must be refused");
+
+            CallbackGainAsset swapEffect = made.Track(ScriptableObject.CreateInstance<CallbackGainAsset>());
+            DspChainAsset swapChain = Chain(made, swapEffect);
+            bool swapped = false;
+            swapEffect.OnCreate = () =>
+            {
+                if (!swapped)
+                {
+                    swapped = true;
+                    player.Library = library;
+                }
+            };
+            Assert.That(player.Warm(swapChain, 1), Is.False, "replacing the library during Warm invalidates the warmed pool");
+
+            CallbackGainAsset destroyEffect = made.Track(ScriptableObject.CreateInstance<CallbackGainAsset>());
+            DspChainAsset doomedChain = Chain(made, destroyEffect);
+            destroyEffect.OnCreate = () =>
+            {
+                if (doomedChain != null)
+                {
+                    made.DestroyNow(doomedChain);
+                }
+            };
+            Assert.That(player.Warm(doomedChain, 1), Is.False);
+            Assert.That(player.DspPool.IsPrepared(doomedChain), Is.False);
+        }
+
+        [Test]
+        public void ConcurrentProcessBufferPreventsLendingInFlightChainAndGraphSlots()
+        {
+            using MadeObjects made = new();
+            using ManualResetEventSlim entered = new(false);
+            using ManualResetEventSlim release = new(false);
+
+            BlockingGainAsset chainBlockingAsset = made.Track(ScriptableObject.CreateInstance<BlockingGainAsset>());
+            chainBlockingAsset.Entered = entered;
+            chainBlockingAsset.Release = release;
+            DspChainAsset chain = Chain(made, chainBlockingAsset);
+
+            BlockingGainAsset graphBlockingAsset = made.Track(ScriptableObject.CreateInstance<BlockingGainAsset>());
+            DspGraphAsset graph = Graph(made, graphBlockingAsset);
+
+            SfxCue cue = made.Track(SfxCue.CreateWithGraph(new[] { new SfxVariant(Clip(made)) }, graph: graph, loop: true, chain: chain));
+            SfxPlayer player = Player(made, SfxLibrary.Create(new[] { cue }, voiceCount: 2, loopingVoiceLimit: 2));
+            AudioFilterHost[] hosts = player.GetComponentsInChildren<AudioFilterHost>();
+            Assert.That(hosts.Length, Is.EqualTo(2));
+            foreach (AudioFilterHost host in hosts)
+            {
+                host.enabled = false;
+            }
+
+            Assert.That(player.DspPool.GetPreparedSlotCount(chain), Is.EqualTo(2));
+            Assert.That(player.DspPool.GetPreparedSlotCount(graph), Is.EqualTo(2));
+
+            Assert.That(player.TryPlayLooping(cue, out SfxLoopHandle firstLoop), Is.True);
+            AudioFilterHost firstHost = hosts[firstLoop.voice];
+            DspChain firstLiveChain = firstHost.LiveChain;
+            DspGraph firstLiveGraph = firstHost.LiveGraph;
+            Assert.That(firstLiveChain != null && firstLiveGraph != null, Is.True);
+
+            float[] block = FullScale(32);
+            Task audioBlock = Task.Run(() => firstHost.ProcessBuffer(block, 1));
+            try
+            {
+                Assert.That(entered.Wait(TimeSpan.FromSeconds(5)), Is.True, "background ProcessBuffer must enter the first slot");
+
+                // Stop voice 0 while ProcessBuffer is still in flight on slot 0.
+                Assert.That(player.StopLoop(firstLoop), Is.True);
+                Assert.That(firstHost.LiveChain == null, Is.True);
+                Assert.That(firstHost.LiveGraph == null, Is.True);
+
+                // Starting a new voice must skip busy slot 0 and lend slot 1 instead.
+                Assert.That(player.TryPlayLooping(cue, out SfxLoopHandle secondLoop), Is.True);
+                AudioFilterHost secondHost = hosts[secondLoop.voice];
+                Assert.That(secondHost.LiveChain != null, Is.True);
+                Assert.That(secondHost.LiveGraph != null, Is.True);
+                Assert.That(ReferenceEquals(firstLiveChain, secondHost.LiveChain), Is.False, "TryRent must not lend a chain slot while an audio block is in flight");
+                Assert.That(ReferenceEquals(firstLiveGraph, secondHost.LiveGraph), Is.False, "TryRent must not lend a graph slot while an audio block is in flight");
+                Assert.That(player.DspPool.GetPreparedSlotCount(chain), Is.EqualTo(2), "second pre-warmed slot must serve the concurrent play without allocating a third");
+                Assert.That(player.DspPool.GetPreparedSlotCount(graph), Is.EqualTo(2));
+
+                release.Set();
+                Assert.That(audioBlock.Wait(TimeSpan.FromSeconds(5)), Is.True);
+
+                // Once the first audio block completes, slot 0 is free and reusable without creating a third slot.
+                chainBlockingAsset.Entered = null;
+                chainBlockingAsset.Release = null;
+                Assert.That(player.TryPlayLooping(cue, out SfxLoopHandle thirdLoop), Is.True);
+                Assert.That(ReferenceEquals(firstLiveChain, hosts[thirdLoop.voice].LiveChain), Is.True, "slot 0 must be reused once its audio block finishes");
+                Assert.That(player.DspPool.GetPreparedSlotCount(chain), Is.EqualTo(2));
+                Assert.That(player.DspPool.GetPreparedSlotCount(graph), Is.EqualTo(2));
+
+                Assert.That(player.StopLoop(secondLoop), Is.True);
+                Assert.That(player.StopLoop(thirdLoop), Is.True);
+                Assert.That(player.DspPool.LentCount, Is.Zero);
+            }
+            finally
+            {
+                release.Set();
+                _ = audioBlock.Wait(TimeSpan.FromSeconds(5));
+                player.StopAll();
+            }
+        }
+
+        [Test]
+        public void ReleasedPooledSlotClearsDelayLinesAcrossWidthsBeforeAnotherVoiceReusesIt()
+        {
+            using MadeObjects made = new();
+            DspEffectAsset held = made.Track(DspLimiterAsset.Create(ceilingDecibels: -6f, lookaheadSeconds: 0f, releaseSeconds: 10f));
+            DspChainAsset chain = Chain(made, held);
+            DspGraphAsset graph = Graph(made, held);
+            SfxCue cue = made.Track(SfxCue.CreateWithGraph(new[] { new SfxVariant(Clip(made)) }, graph: graph, loop: true, chain: chain));
+            SfxPlayer player = Player(made, SfxLibrary.Create(Array.Empty<SfxCue>(), voiceCount: 2, loopingVoiceLimit: 2));
+            AudioFilterHost[] hosts = player.GetComponentsInChildren<AudioFilterHost>();
+            foreach (AudioFilterHost host in hosts)
+            {
+                host.enabled = false;
+            }
+
+            Assume.That(1 < hosts[0].ChannelCount, "two prepared widths are required to verify multi-shape reset");
+            Assert.That(player.Warm(chain, 1), Is.True);
+            Assert.That(player.Warm(graph, 1), Is.True);
+
+            Assert.That(player.TryPlayLooping(cue, out SfxLoopHandle first), Is.True);
+            AudioFilterHost firstHost = hosts[first.voice];
+            DspChain rentedChain = firstHost.LiveChain;
+            DspGraph rentedGraph = firstHost.LiveGraph;
+            firstHost.ProcessBuffer(FullScale(16), 1);
+            firstHost.ProcessBuffer(FullScale(firstHost.ChannelCount * 16), firstHost.ChannelCount);
+            Assert.That(player.StopLoop(first), Is.True);
+
+            Assert.That(player.TryPlayLooping(cue, out SfxLoopHandle second), Is.True);
+            Assert.That(second.voice, Is.Not.EqualTo(first.voice), "round-robin moves to the second voice");
+            AudioFilterHost secondHost = hosts[second.voice];
+            Assert.That(ReferenceEquals(rentedChain, secondHost.LiveChain), Is.True, "the second voice must reuse the single pooled chain slot");
+            Assert.That(ReferenceEquals(rentedGraph, secondHost.LiveGraph), Is.True, "the second voice must reuse the single pooled graph slot");
+
+            secondHost.ProcessBuffer(Quiet(0.1f, secondHost.ChannelCount * 16), secondHost.ChannelCount);
+            float[] mono = Quiet(0.1f, 16);
+            secondHost.ProcessBuffer(mono, 1);
+
+            Assert.That(Peak(mono), Is.EqualTo(0.1f).Within(0.001f), "reused pooled slots must clear delay and envelope history across all shapes");
+            Assert.That(player.StopLoop(second), Is.True);
+        }
+
+        [Test]
+        public void FinishedOneShotVoicesReclaimPooledDspSlotsOnDemand()
+        {
+            using MadeObjects made = new();
+            DspChainAsset chain = Chain(made, made.Track(DspDistortionAsset.Create(drive: 2f)));
+            SfxCue cue = made.Track(SfxCue.Create(new[] { new SfxVariant(Clip(made)) }, minimumIntervalSeconds: 0f, chain: chain));
+            SfxPlayer player = Player(made, SfxLibrary.Create(Array.Empty<SfxCue>(), voiceCount: 2));
+            Assert.That(player.Warm(chain, 1), Is.True);
+
+            Assert.That(player.Play(cue), Is.True);
+            Assert.That(player.DspPool.LentCount, Is.EqualTo(1));
+            player.GetMonitorSource(0).Stop();
+
+            // Playing again moves round-robin to voice 1 and must reclaim idle voice 0's slot rather than allocating a second.
+            Assert.That(player.Play(cue), Is.True);
+            Assert.That(player.DspPool.GetPreparedSlotCount(chain), Is.EqualTo(1));
+            Assert.That(player.DspPool.LentCount, Is.EqualTo(1));
+            player.StopAll();
+            Assert.That(player.DspPool.LentCount, Is.Zero);
+        }
+
+        [Test]
+        public void DeviceChangeRepreparesBothActiveAndIdlePooledSlots()
+        {
+            using MadeObjects made = new();
+            CallbackGainAsset activeChainEffect = made.Track(ScriptableObject.CreateInstance<CallbackGainAsset>());
+            activeChainEffect.Gain = 0.5f;
+            DspChainAsset activeChain = Chain(made, activeChainEffect);
+
+            CallbackGainAsset activeGraphEffect = made.Track(ScriptableObject.CreateInstance<CallbackGainAsset>());
+            activeGraphEffect.Gain = 0.5f;
+            DspGraphAsset activeGraph = Graph(made, activeGraphEffect);
+
+            CallbackGainAsset idleChainEffect = made.Track(ScriptableObject.CreateInstance<CallbackGainAsset>());
+            idleChainEffect.Gain = 0.8f;
+            DspChainAsset idleChain = Chain(made, idleChainEffect);
+
+            CallbackGainAsset idleGraphEffect = made.Track(ScriptableObject.CreateInstance<CallbackGainAsset>());
+            idleGraphEffect.Gain = 0.8f;
+            DspGraphAsset idleGraph = Graph(made, idleGraphEffect);
+
+            SfxCue activeCue = made.Track(SfxCue.CreateWithGraph(new[] { new SfxVariant(Clip(made)) }, graph: activeGraph, loop: true, chain: activeChain));
+            SfxCue idleCue = made.Track(SfxCue.CreateWithGraph(new[] { new SfxVariant(Clip(made)) }, graph: idleGraph, loop: true, chain: idleChain));
+
+            SfxPlayer player = Player(made, SfxLibrary.Create(new[] { activeCue }, voiceCount: 2, loopingVoiceLimit: 2));
+            AudioFilterHost[] hosts = player.GetComponentsInChildren<AudioFilterHost>();
+            foreach (AudioFilterHost host in hosts)
+            {
+                host.enabled = false;
+            }
+
+            Assert.That(player.Warm(idleChain, 2), Is.True);
+            Assert.That(player.Warm(idleGraph, 2), Is.True);
+
+            Assert.That(player.TryPlayLooping(activeCue, out SfxLoopHandle activeLoop), Is.True);
+            AudioFilterHost activeHost = hosts[activeLoop.voice];
+            DspChain oldChain = activeHost.LiveChain;
+            DspGraph oldGraph = activeHost.LiveGraph;
+
+            float[] beforeBlock = FullScale(activeHost.ChannelCount * 4);
+            activeHost.ProcessBuffer(beforeBlock, activeHost.ChannelCount);
+            Assert.That(beforeBlock[0], Is.EqualTo(0.25f).Within(0.0001f), "0.5 chain x 0.5 graph before device change");
+
+            activeChainEffect.Gain = 0.25f;
+            activeGraphEffect.Gain = 0.5f;
+            idleChainEffect.Gain = 0.4f;
+            idleGraphEffect.Gain = 0.5f;
+
+            player.OnAudioConfigurationChanged(deviceChanged: true);
+
+            Assert.That(activeHost.LiveChain != null && !ReferenceEquals(oldChain, activeHost.LiveChain), Is.True, "active chain slot must be replaced on device change");
+            Assert.That(activeHost.LiveGraph != null && !ReferenceEquals(oldGraph, activeHost.LiveGraph), Is.True, "active graph slot must be replaced on device change");
+            Assert.That(player.DspPool.GetPreparedSlotCount(idleChain), Is.EqualTo(2), "idle pooled chain slots must remain warmed after device change");
+            Assert.That(player.DspPool.GetPreparedSlotCount(idleGraph), Is.EqualTo(2), "idle pooled graph slots must remain warmed after device change");
+
+            float[] afterActive = FullScale(activeHost.ChannelCount * 4);
+            activeHost.ProcessBuffer(afterActive, activeHost.ChannelCount);
+            Assert.That(afterActive[0], Is.EqualTo(0.125f).Within(0.0001f), "rebuilt active chain (0.25) x rebuilt active graph (0.5)");
+
+            // Play the previously-idle warmed cue and confirm its idle slots were re-prepared with the updated gains.
+            Assert.That(player.TryPlayLooping(idleCue, out SfxLoopHandle idleLoop), Is.True);
+            AudioFilterHost idleHost = hosts[idleLoop.voice];
+            float[] afterIdle = FullScale(idleHost.ChannelCount * 4);
+            idleHost.ProcessBuffer(afterIdle, idleHost.ChannelCount);
+            Assert.That(afterIdle[0], Is.EqualTo(0.2f).Within(0.0001f), "rebuilt idle chain (0.4) x rebuilt idle graph (0.5)");
+            Assert.That(player.DspPool.GetPreparedSlotCount(idleChain), Is.EqualTo(2));
+            Assert.That(player.DspPool.GetPreparedSlotCount(idleGraph), Is.EqualTo(2));
+
+            // Nested device change inside a factory during rebuild converges to the latest layout.
+            int rebuildCalls = 0;
+            activeChainEffect.OnCreate = () =>
+            {
+                if (++rebuildCalls == 1)
+                {
+                    activeChainEffect.Gain = 0.75f;
+                    player.OnAudioConfigurationChanged(deviceChanged: true);
+                }
+            };
+            player.OnAudioConfigurationChanged(deviceChanged: true);
+            activeChainEffect.OnCreate = null;
+            float[] afterNested = FullScale(activeHost.ChannelCount * 4);
+            activeHost.ProcessBuffer(afterNested, activeHost.ChannelCount);
+            Assert.That(afterNested[0], Is.EqualTo(0.375f).Within(0.0001f), "nested device change must converge to 0.75 x 0.5");
+
+            // A failing factory during device rebuild detaches stale slots cleanly instead of leaving stale-rate DSP attached.
+            activeChainEffect.OnCreate = () => throw new InvalidOperationException("rebuild failure");
+            Assert.Throws<InvalidOperationException>(() => player.OnAudioConfigurationChanged(deviceChanged: true));
+            activeChainEffect.OnCreate = null;
+            Assert.That(activeHost.LiveChain == null, Is.True);
+            Assert.That(activeHost.LiveGraph == null, Is.True);
+            Assert.That(player.DspPool.PreparedChainSlotCount, Is.Zero);
+            Assert.That(player.DspPool.PreparedGraphSlotCount, Is.Zero);
+
+            player.StopAll();
+        }
+
+        [Test]
+        public void ColdOrPoolExhaustedCueWithBothChainAndGraphKeepsBothStagesAttached()
+        {
+            using MadeObjects made = new();
+            CallbackGainAsset chainEffect = made.Track(ScriptableObject.CreateInstance<CallbackGainAsset>());
+            chainEffect.Gain = 0.5f;
+            DspChainAsset chain = Chain(made, chainEffect);
+
+            CallbackGainAsset graphEffect = made.Track(ScriptableObject.CreateInstance<CallbackGainAsset>());
+            graphEffect.Gain = 0.5f;
+            DspGraphAsset graph = Graph(made, graphEffect);
+
+            // Cold reference cue with both Chain and Graph (not listed in library).
+            SfxCue coldCue = made.Track(SfxCue.CreateWithGraph(new[] { new SfxVariant(Clip(made)) }, graph: graph, minimumIntervalSeconds: 0f, chain: chain));
+            SfxPlayer coldPlayer = Player(made, SfxLibrary.Create(Array.Empty<SfxCue>(), voiceCount: 1));
+            AudioFilterHost coldHost = SyntheticVoiceHost(coldPlayer);
+            Assert.That(coldPlayer.Play(coldCue), Is.True);
+            Assert.That(coldHost.LiveChain != null, Is.True, "graph miss during cold play must not reclaim the just-attached chain");
+            Assert.That(coldHost.LiveGraph != null, Is.True);
+            float[] coldBlock = FullScale(coldHost.ChannelCount * 4);
+            coldHost.ProcessBuffer(coldBlock, coldHost.ChannelCount);
+            Assert.That(coldBlock[0], Is.EqualTo(0.25f).Within(0.0001f));
+            coldPlayer.StopAll();
+
+            // 3-voice library cue with both Chain and Graph: 3rd concurrent play exhausts the 2 prewarmed slots.
+            SfxCue listedLoop = made.Track(SfxCue.CreateWithGraph(new[] { new SfxVariant(Clip(made)) }, graph: graph, loop: true, chain: chain));
+            SfxPlayer pooledPlayer = Player(made, SfxLibrary.Create(new[] { listedLoop }, voiceCount: 3, loopingVoiceLimit: 3));
+            AudioFilterHost[] hosts = pooledPlayer.GetComponentsInChildren<AudioFilterHost>();
+            foreach (AudioFilterHost host in hosts)
+            {
+                host.enabled = false;
+            }
+
+            Assert.That(pooledPlayer.TryPlayLooping(listedLoop, out SfxLoopHandle first), Is.True);
+            Assert.That(pooledPlayer.TryPlayLooping(listedLoop, out SfxLoopHandle second), Is.True);
+            Assert.That(pooledPlayer.TryPlayLooping(listedLoop, out SfxLoopHandle third), Is.True);
+
+            AudioFilterHost thirdHost = hosts[third.voice];
+            Assert.That(thirdHost.LiveChain != null, Is.True, "3rd concurrent voice must keep its chain when graph allocation expands the pool");
+            Assert.That(thirdHost.LiveGraph != null, Is.True);
+            float[] thirdBlock = FullScale(thirdHost.ChannelCount * 4);
+            thirdHost.ProcessBuffer(thirdBlock, thirdHost.ChannelCount);
+            Assert.That(thirdBlock[0], Is.EqualTo(0.25f).Within(0.0001f));
+
+            Assert.That(pooledPlayer.StopLoop(first), Is.True);
+            Assert.That(pooledPlayer.StopLoop(second), Is.True);
+            Assert.That(pooledPlayer.StopLoop(third), Is.True);
+            Assert.That(pooledPlayer.DspPool.LentCount, Is.Zero);
+        }
+
+        [Test]
+        public void DeviceRebuildGuardsReentrantPlayerMutationsAndDestroyedHosts()
+        {
+            using MadeObjects made = new();
+            CallbackGainAsset effect = made.Track(ScriptableObject.CreateInstance<CallbackGainAsset>());
+            effect.Gain = 0.5f;
+            DspChainAsset chain = Chain(made, effect);
+            DspChainAsset extraChain = Chain(made, made.Track(DspDistortionAsset.Create()));
+            SfxCue loopCue = made.Track(SfxCue.Create(new[] { new SfxVariant(Clip(made)) }, loop: true, chain: chain));
+            SfxCue oneShot = made.Track(SfxCue.Create(new[] { new SfxVariant(Clip(made)) }, minimumIntervalSeconds: 0f));
+
+            SfxLibrary firstLibrary = SfxLibrary.Create(new[] { loopCue, oneShot }, voiceCount: 3, loopingVoiceLimit: 3);
+            SfxLibrary replacementLibrary = made.Track(SfxLibrary.Create(new[] { oneShot }, voiceCount: 1));
+            SfxPlayer player = Player(made, firstLibrary);
+            AudioFilterHost[] hosts = player.GetComponentsInChildren<AudioFilterHost>();
+            foreach (AudioFilterHost host in hosts)
+            {
+                host.enabled = false;
+            }
+
+            Assert.That(player.TryPlayLooping(loopCue, out SfxLoopHandle firstLoop), Is.True);
+            Assert.That(player.TryPlayLooping(loopCue, out SfxLoopHandle secondLoop), Is.True);
+            Assert.That(player.DspPool.LentCount, Is.EqualTo(2));
+
+            bool reentrantPlayResult = true;
+            bool reentrantWarmResult = true;
+            bool acted = false;
+            effect.OnCreate = () =>
+            {
+                if (acted)
+                {
+                    return;
+                }
+
+                acted = true;
+                reentrantPlayResult = player.Play(oneShot);
+                reentrantWarmResult = player.Warm(extraChain, 1);
+                // Stop firstLoop and destroy secondLoop's host mid-rebuild.
+                _ = player.StopLoop(firstLoop);
+                made.DestroyNow(hosts[secondLoop.voice]);
+            };
+
+            player.OnAudioConfigurationChanged(deviceChanged: true);
+            effect.OnCreate = null;
+
+            Assert.That(reentrantPlayResult, Is.False, "reentrant Play during device rebuild must be refused");
+            Assert.That(reentrantWarmResult, Is.False, "reentrant Warm during device rebuild must be refused");
+            Assert.That(hosts[firstLoop.voice].LiveChain == null, Is.True, "voice stopped mid-rebuild must not receive a rebuilt slot");
+            Assert.That(player.DspPool.LentCount, Is.Zero, "stopped and destroyed hosts must not leak lent slots during rebuild");
+
+            // Swapping Library during rebuild defers cleanly until FinishSetup runs.
+            Assert.That(player.TryPlayLooping(loopCue, out SfxLoopHandle swapLoop), Is.True);
+            bool swapped = false;
+            effect.OnCreate = () =>
+            {
+                if (!swapped)
+                {
+                    swapped = true;
+                    player.Library = replacementLibrary;
+                }
+            };
+            player.OnAudioConfigurationChanged(deviceChanged: true);
+            effect.OnCreate = null;
+            Assert.That(player.VoiceCount, Is.EqualTo(1), "deferred library replacement must take effect cleanly after rebuild");
+            Assert.That(player.DspPool.PreparedChainSlotCount, Is.Zero, "replacement library has no DSP cues");
+            Assert.That(player.StopLoop(swapLoop), Is.False, "old loop handle was invalidated by library rebuild");
+        }
+
+        [Test]
+        public void FailedColdGraphAndMidWarmupAssetDestructionLeakNoSlotsOrBuckets()
+        {
+            using MadeObjects made = new();
+            DspChainAsset goodChain = Chain(made, made.Track(DspDistortionAsset.Create()));
+            CallbackGainAsset throwingEffect = made.Track(ScriptableObject.CreateInstance<CallbackGainAsset>());
+            throwingEffect.OnCreate = () => throw new InvalidOperationException("cold graph failed");
+            DspGraphAsset throwingGraph = Graph(made, throwingEffect);
+            SfxCue brokenCue = made.Track(SfxCue.CreateWithGraph(new[] { new SfxVariant(Clip(made)) }, graph: throwingGraph, chain: goodChain));
+
+            SfxPlayer player = Player(made, SfxLibrary.Create(Array.Empty<SfxCue>(), voiceCount: 1));
+            Assert.That(player.Warm(goodChain, 1), Is.True);
+            AudioFilterHost host = HostOf(player);
+
+            Assert.Throws<InvalidOperationException>(() => player.Play(brokenCue));
+            Assert.That(host.LiveChain == null, Is.True, "chain attached before throwing graph must be detached");
+            Assert.That(host.LiveGraph == null, Is.True);
+            Assert.That(player.DspPool.LentCount, Is.Zero, "no lent slot may leak when PrepareEffects throws");
+
+            // Destroy an asset on the second slot of Warm(chain, 2) and confirm the partially built bucket is purged.
+            CallbackGainAsset destroyOnSecondSlot = made.Track(ScriptableObject.CreateInstance<CallbackGainAsset>());
+            DspChainAsset doomedChain = Chain(made, destroyOnSecondSlot);
+            int slotCreates = 0;
+            int shapes = host.ChannelCount;
+            destroyOnSecondSlot.OnCreate = () =>
+            {
+                if (++slotCreates == shapes + 1 && doomedChain != null)
+                {
+                    made.DestroyNow(doomedChain);
+                }
+            };
+            int slotsBefore = player.DspPool.PreparedChainSlotCount;
+            Assert.That(player.Warm(doomedChain, 2), Is.False);
+            Assert.That(player.DspPool.PreparedChainSlotCount, Is.EqualTo(slotsBefore), "destroying an asset mid-warmup must remove its partially prepared bucket");
+        }
+
+        private sealed class BlockingGainAsset : DspEffectAsset
+        {
+            public ManualResetEventSlim Entered { get; set; }
+            public ManualResetEventSlim Release { get; set; }
+
+            public override DspEffect CreateEffect()
+            {
+                return new BlockingGainEffect(this);
+            }
+
+            public override string Describe()
+            {
+                return "Blocking Gain";
+            }
+        }
+
+        private sealed class BlockingGainEffect : DspEffect
+        {
+            public override string DisplayName => "Blocking Gain";
+
+            private readonly BlockingGainAsset _owner;
+
+            public BlockingGainEffect(BlockingGainAsset owner)
+            {
+                _owner = owner;
+            }
+
+            public override void Process(float[] buffer, int offset, int count, int channels)
+            {
+                ManualResetEventSlim entered = _owner.Entered;
+                ManualResetEventSlim release = _owner.Release;
+                if (entered != null && release != null)
+                {
+                    entered.Set();
+                    _ = release.Wait(TimeSpan.FromSeconds(5));
+                }
+            }
+
+            protected override void PrepareCore(int sampleRate, int maxBlockSize, int channels) { }
         }
 
         private sealed class CallbackGainAsset : DspEffectAsset

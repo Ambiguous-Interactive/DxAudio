@@ -6,6 +6,7 @@ All notable changes to this package are documented here. The format follows [Kee
 
 ### Added
 
+- Add `SfxPlayer.Warm(DspChainAsset, int)` and `SfxPlayer.Warm(DspGraphAsset, int)` to pre-warm pooled DSP slots for dynamic per-playback chains and graphs ([#458](https://github.com/Ambiguous-Interactive/DxAudio/issues/458)).
 - Add `SfxCueOptions` and `MusicTrackOptions` value-type builders with `SfxCue.Create(in SfxCueOptions)` and `MusicTrack.Create(in MusicTrackOptions)` ([#457](https://github.com/Ambiguous-Interactive/DxAudio/issues/457)).
 - Script DxAudio Studio, validation findings, cue, graph, chain, and EQ authoring, audition, and Mix Monitor from code through public editor APIs ([#121](https://github.com/Ambiguous-Interactive/DxAudio/issues/121)).
 - Select sound takes by gameplay context on `SfxVariant`, `SfxCue`, and `SfxPlayer`, keeping repeat history per group and rate limits per cue with zero warmed allocations ([#441](https://github.com/Ambiguous-Interactive/DxAudio/issues/441)).
@@ -17,6 +18,7 @@ All notable changes to this package are documented here. The format follows [Kee
 
 ### Changed
 
+- Pool prepared DSP chain and graph slots across `SfxPlayer` voices with a 32-bit lock-free audio-thread busy fence, cutting multi-cue warm-up memory and rebuilding cleanly on device changes ([#458](https://github.com/Ambiguous-Interactive/DxAudio/issues/458)).
 - Merge `SfxPlayer` voice-state refresh and lost-hold reclamation into a single pass and cache the `Centred` fallback `AudioListener` with zero warmed play allocations ([#457](https://github.com/Ambiguous-Interactive/DxAudio/issues/457)).
 - Grow Mix Monitor loudness history in small batches so long captures keep exact readings without copying every block ([#383](https://github.com/Ambiguous-Interactive/DxAudio/issues/383)).
 - Stop checking a cue for eligibility at its first playable take ([#389](https://github.com/Ambiguous-Interactive/DxAudio/issues/389)).
