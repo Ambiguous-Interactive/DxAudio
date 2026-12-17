@@ -177,6 +177,12 @@ MEASUREMENTS: tuple[tuple[str, str | tuple[str, ...], str, bool], ...] = (
         False,
     ),
     (
+        "AllocationTests.DspVoicePoolWarmupSavingsAndWarmedPlayAllocateZeroBytes",
+        "Dsp voice pool warm-up ",
+        "DSP voice pool warm-up",
+        False,
+    ),
+    (
         "MixMonitorNativeAudioTests.MusicSpectrumRespondsToDucksAndSfxMeterFollowsPan",
         "Held loop output ",
         "Rendered loop output",
