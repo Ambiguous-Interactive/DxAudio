@@ -67,7 +67,9 @@ nav:
       - Cues: cue-concepts.md
       - Music: music-concepts.md
       - Ducks: duck-concepts.md
-  - Editor Tools: editor-tools.md
+  - Editor Tools:
+      - Windows and inspectors: editor-tools.md
+      - Editor API: editor-api.md
   - Reference:
       - Manual index: manual.md
       - API and assets: reference.md

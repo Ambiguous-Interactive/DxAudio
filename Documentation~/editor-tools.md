@@ -4,6 +4,8 @@ doc_type: how-to
 
 # Editor tools
 
+[Script the editor](editor-api.md) to audit assets, edit a cue or graph, compare previews and export history.
+
 ## Check a cue in Studio
 
 Open **Tools > Wallstop Studios > DxAudio > Studio**. Under **SFX**, choose a cue in its library.
@@ -228,5 +230,63 @@ by ear. The same setup works with other band counts or center frequencies.
 | 11    | 31, 63, 125, 250, 500, 1,000, 2,000, 4,000, 8,000, 12,000, 16,000 |
 
 See [EQ behavior and measurements](effects.md#multiband-equalizer).
+
+## Preview a temporary bank from code
+
+Save this file as `Assets/Editor/BankPreview.cs`. Keep one instance for the comparison. Call `Start`
+with a bank, a cue and a zero-based take index. The bank can be a temporary library built by a game.
+Call `ReadLevel` on a later editor update. Call `Dispose` when the comparison ends.
+
+<!-- snippet: editor file -->
+
+```csharp
+using System;
+using UnityEngine;
+using WallstopStudios.DxAudio;
+using WallstopStudios.DxAudio.Editor;
+
+public sealed class BankPreview : IDisposable
+{
+    private readonly DxAudioStudio _studio = new DxAudioStudio();
+
+    public bool Start(SfxLibrary bank, SfxCue cue, int take)
+    {
+        if (bank == null || cue == null)
+        {
+            return false;
+        }
+
+        _studio.Load(new UnityEngine.Object[] { bank });
+        _studio.Search(cue.Key);
+        return _studio.TrySelect(cue, bank)
+            && _studio.TrySelectTake(take)
+            && _studio.Play() != null;
+    }
+
+    public bool ReadLevel(out float linear)
+    {
+        return _studio.TrySamplePeak(out linear);
+    }
+
+    public void Dispose()
+    {
+        _studio.Stop();
+    }
+}
+```
+
+- To drive the open window, use `DxAudioStudio.Open()`. For a private scan, create a Studio and call
+  `Refresh()`. Use `Load` instead for a list of your own. Reload it after editing temporary assets.
+- Set `Page` to `StudioPage.Sfx`, `Music`, `Ducks` or `Effects`. `Search(null)` clears the filter.
+  `Libraries` and `Results` follow the current filter. Each result gives the library, target and
+  one-based slot. A missing member has a null target. A standalone asset has slot zero.
+- Pass the library when two results share a cue or track. A hidden or ambiguous selection returns
+  `false`. Check `SelectedAsset` and `SelectedLibrary` before editing. Use `ShowProblems()` to reveal
+  findings in the window or `DxAudioStudio.OpenInAuthoring(asset)` to open a graph or chain.
+- `Waveform` gives the selected take's linear peak bins. It can be empty. `PlayNext()` advances the
+  take and plays it. To hear music, select a track on the Music page and call `Play()`.
+- `Output` gives the effective mixer group. A null value means the default route. The source is
+  shared across tools. Sample it through `TrySamplePeak` and stop it through the Studio that started
+  it. Both respect the current preview owner. An active but silent source can return zero.
 
 _Snippet compiled in CI._
