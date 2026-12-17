@@ -1,6 +1,8 @@
 namespace WallstopStudios.DxAudio
 {
+    using System;
     using System.Collections.Generic;
+    using System.Runtime.CompilerServices;
     using UnityEngine.Audio;
 
     /// <summary>Additive authoring options for <see cref="SfxCue.Create(in SfxCueOptions)"/>.</summary>
@@ -9,7 +11,7 @@ namespace WallstopStudios.DxAudio
     /// values of <c>SfxCue.Create</c>. Assign any property explicitly, including zero, to
     /// override its default.
     /// </remarks>
-    public struct SfxCueOptions
+    public struct SfxCueOptions : IEquatable<SfxCueOptions>
     {
         /// <summary>Options matching the default parameters of <c>SfxCue.Create</c>.</summary>
         public static SfxCueOptions Default => new();
@@ -164,6 +166,95 @@ namespace WallstopStudios.DxAudio
         {
             this = new();
             _variants = variants;
+        }
+
+        public static bool operator ==(SfxCueOptions left, SfxCueOptions right)
+        {
+            return left.Equals(right);
+        }
+
+        public static bool operator !=(SfxCueOptions left, SfxCueOptions right)
+        {
+            return !left.Equals(right);
+        }
+
+        public readonly bool Equals(SfxCueOptions other)
+        {
+            return ReferenceEquals(Variants, other.Variants)
+                && string.Equals(Key, other.Key, StringComparison.Ordinal)
+                && Priority == other.Priority
+                && MinimumIntervalSeconds.Equals(other.MinimumIntervalSeconds)
+                && Loop == other.Loop
+                && Volume.Equals(other.Volume)
+                && PitchJitter.Equals(other.PitchJitter)
+                && VariationEquals(Variation, other.Variation)
+                && SpatialBlend.Equals(other.SpatialBlend)
+                && FalloffStartUnits.Equals(other.FalloffStartUnits)
+                && FalloffEndUnits.Equals(other.FalloffEndUnits)
+                && HeardCentred == other.HeardCentred
+                && FollowsTakeOf == other.FollowsTakeOf
+                && IgnoresListenerPause == other.IgnoresListenerPause
+                && MixerGroupOverride == other.MixerGroupOverride
+                && Chain == other.Chain
+                && Graph == other.Graph;
+        }
+
+        public override readonly bool Equals(object obj)
+        {
+            return obj is SfxCueOptions other && Equals(other);
+        }
+
+        public override readonly int GetHashCode()
+        {
+            unchecked
+            {
+                int hash = Variants != null ? RuntimeHelpers.GetHashCode(Variants) : 0;
+                hash = (hash * 397) ^ (Key != null ? StringComparer.Ordinal.GetHashCode(Key) : 0);
+                hash = (hash * 397) ^ (int)Priority;
+                hash = (hash * 397) ^ MinimumIntervalSeconds.GetHashCode();
+                hash = (hash * 397) ^ Loop.GetHashCode();
+                hash = (hash * 397) ^ Volume.GetHashCode();
+                hash = (hash * 397) ^ PitchJitter.GetHashCode();
+                hash = (hash * 397) ^ VariationHashCode(Variation);
+                hash = (hash * 397) ^ SpatialBlend.GetHashCode();
+                hash = (hash * 397) ^ FalloffStartUnits.GetHashCode();
+                hash = (hash * 397) ^ FalloffEndUnits.GetHashCode();
+                hash = (hash * 397) ^ HeardCentred.GetHashCode();
+                hash = (hash * 397) ^ (FollowsTakeOf != null ? FollowsTakeOf.GetHashCode() : 0);
+                hash = (hash * 397) ^ IgnoresListenerPause.GetHashCode();
+                hash = (hash * 397) ^ (MixerGroupOverride != null ? MixerGroupOverride.GetHashCode() : 0);
+                hash = (hash * 397) ^ (Chain != null ? Chain.GetHashCode() : 0);
+                return (hash * 397) ^ (Graph != null ? Graph.GetHashCode() : 0);
+            }
+        }
+
+        private static bool VariationEquals(in SfxVariation left, in SfxVariation right)
+        {
+            return left.UsePitchCents == right.UsePitchCents
+                && left.MinimumPitchCents.Equals(right.MinimumPitchCents)
+                && left.MaximumPitchCents.Equals(right.MaximumPitchCents)
+                && left.MinimumAttenuationDecibels.Equals(right.MinimumAttenuationDecibels)
+                && left.MaximumAttenuationDecibels.Equals(right.MaximumAttenuationDecibels)
+                && left.UseShuffle == right.UseShuffle
+                && left.UseLowPass == right.UseLowPass
+                && left.MinimumLowPassHertz.Equals(right.MinimumLowPassHertz)
+                && left.MaximumLowPassHertz.Equals(right.MaximumLowPassHertz);
+        }
+
+        private static int VariationHashCode(in SfxVariation variation)
+        {
+            unchecked
+            {
+                int hash = variation.UsePitchCents.GetHashCode();
+                hash = (hash * 397) ^ variation.MinimumPitchCents.GetHashCode();
+                hash = (hash * 397) ^ variation.MaximumPitchCents.GetHashCode();
+                hash = (hash * 397) ^ variation.MinimumAttenuationDecibels.GetHashCode();
+                hash = (hash * 397) ^ variation.MaximumAttenuationDecibels.GetHashCode();
+                hash = (hash * 397) ^ variation.UseShuffle.GetHashCode();
+                hash = (hash * 397) ^ variation.UseLowPass.GetHashCode();
+                hash = (hash * 397) ^ variation.MinimumLowPassHertz.GetHashCode();
+                return (hash * 397) ^ variation.MaximumLowPassHertz.GetHashCode();
+            }
         }
     }
 }

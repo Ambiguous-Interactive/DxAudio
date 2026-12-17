@@ -414,6 +414,19 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             Assert.That(fromFullOptions.MixerGroupOverride == legacyFull.MixerGroupOverride, Is.True);
             Assert.That(fromFullOptions.Chain == legacyFull.Chain, Is.True);
             Assert.That(fromFullOptions.Graph == legacyFull.Graph, Is.True);
+
+            SfxCueOptions explicitDefault = new()
+            {
+                Priority = SfxPriority.Medium,
+                MinimumIntervalSeconds = 0.05f,
+                Volume = 1f,
+                FalloffStartUnits = 10f,
+                FalloffEndUnits = 40f,
+            };
+            Assert.That(zeroOptions == defaultOptions, Is.True);
+            Assert.That(zeroOptions == explicitDefault, Is.True);
+            Assert.That(zeroOptions.GetHashCode(), Is.EqualTo(explicitDefault.GetHashCode()));
+            Assert.That(zeroOptions != explicitZero, Is.True);
         }
 
         [Test]
@@ -492,6 +505,17 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             MusicTrack clamped = made.Track(MusicTrack.Create(in negativeStart));
             Assert.That(clamped.StartTimeSeconds, Is.Zero);
             Assert.That(clamped.VolumeScale, Is.Zero);
+
+            MusicTrackOptions explicitDefault = new()
+            {
+                Loop = true,
+                VolumeScale = 1f,
+                ClipLoadType = MusicClipLoadType.Auto,
+            };
+            Assert.That(zeroOptions == defaultOptions, Is.True);
+            Assert.That(zeroOptions == explicitDefault, Is.True);
+            Assert.That(zeroOptions.GetHashCode(), Is.EqualTo(explicitDefault.GetHashCode()));
+            Assert.That(zeroOptions != explicitZero, Is.True);
         }
 
         private sealed class FixedRandom : ISfxRandom

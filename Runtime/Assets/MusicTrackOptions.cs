@@ -1,5 +1,6 @@
 namespace WallstopStudios.DxAudio
 {
+    using System;
     using UnityEngine;
 
     /// <summary>Additive authoring options for <see cref="MusicTrack.Create(in MusicTrackOptions)"/>.</summary>
@@ -8,7 +9,7 @@ namespace WallstopStudios.DxAudio
     /// values of <c>MusicTrack.Create</c>. Assign any property explicitly, including false or
     /// zero, to override its default.
     /// </remarks>
-    public struct MusicTrackOptions
+    public struct MusicTrackOptions : IEquatable<MusicTrackOptions>
     {
         /// <summary>Options matching the default parameters of <c>MusicTrack.Create</c>.</summary>
         public static MusicTrackOptions Default => new();
@@ -90,6 +91,48 @@ namespace WallstopStudios.DxAudio
         {
             this = new();
             _clip = clip;
+        }
+
+        public static bool operator ==(MusicTrackOptions left, MusicTrackOptions right)
+        {
+            return left.Equals(right);
+        }
+
+        public static bool operator !=(MusicTrackOptions left, MusicTrackOptions right)
+        {
+            return !left.Equals(right);
+        }
+
+        public readonly bool Equals(MusicTrackOptions other)
+        {
+            return Clip == other.Clip
+                && string.Equals(Context, other.Context, StringComparison.Ordinal)
+                && Loop == other.Loop
+                && VolumeScale.Equals(other.VolumeScale)
+                && StartTimeSeconds.Equals(other.StartTimeSeconds)
+                && ClipLoadType == other.ClipLoadType
+                && Chain == other.Chain
+                && Graph == other.Graph;
+        }
+
+        public override readonly bool Equals(object obj)
+        {
+            return obj is MusicTrackOptions other && Equals(other);
+        }
+
+        public override readonly int GetHashCode()
+        {
+            unchecked
+            {
+                int hash = Clip != null ? Clip.GetHashCode() : 0;
+                hash = (hash * 397) ^ (Context != null ? StringComparer.Ordinal.GetHashCode(Context) : 0);
+                hash = (hash * 397) ^ Loop.GetHashCode();
+                hash = (hash * 397) ^ VolumeScale.GetHashCode();
+                hash = (hash * 397) ^ StartTimeSeconds.GetHashCode();
+                hash = (hash * 397) ^ (int)ClipLoadType;
+                hash = (hash * 397) ^ (Chain != null ? Chain.GetHashCode() : 0);
+                return (hash * 397) ^ (Graph != null ? Graph.GetHashCode() : 0);
+            }
         }
     }
 }
