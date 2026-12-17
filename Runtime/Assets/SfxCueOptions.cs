@@ -168,14 +168,33 @@ namespace WallstopStudios.DxAudio
             _variants = variants;
         }
 
-        public static bool operator ==(SfxCueOptions left, SfxCueOptions right)
+        private static bool VariationEquals(in SfxVariation left, in SfxVariation right)
         {
-            return left.Equals(right);
+            return left.UsePitchCents == right.UsePitchCents
+                && left.MinimumPitchCents.Equals(right.MinimumPitchCents)
+                && left.MaximumPitchCents.Equals(right.MaximumPitchCents)
+                && left.MinimumAttenuationDecibels.Equals(right.MinimumAttenuationDecibels)
+                && left.MaximumAttenuationDecibels.Equals(right.MaximumAttenuationDecibels)
+                && left.UseShuffle == right.UseShuffle
+                && left.UseLowPass == right.UseLowPass
+                && left.MinimumLowPassHertz.Equals(right.MinimumLowPassHertz)
+                && left.MaximumLowPassHertz.Equals(right.MaximumLowPassHertz);
         }
 
-        public static bool operator !=(SfxCueOptions left, SfxCueOptions right)
+        private static int VariationHashCode(in SfxVariation variation)
         {
-            return !left.Equals(right);
+            unchecked
+            {
+                int hash = variation.UsePitchCents.GetHashCode();
+                hash = (hash * 397) ^ variation.MinimumPitchCents.GetHashCode();
+                hash = (hash * 397) ^ variation.MaximumPitchCents.GetHashCode();
+                hash = (hash * 397) ^ variation.MinimumAttenuationDecibels.GetHashCode();
+                hash = (hash * 397) ^ variation.MaximumAttenuationDecibels.GetHashCode();
+                hash = (hash * 397) ^ variation.UseShuffle.GetHashCode();
+                hash = (hash * 397) ^ variation.UseLowPass.GetHashCode();
+                hash = (hash * 397) ^ variation.MinimumLowPassHertz.GetHashCode();
+                return (hash * 397) ^ variation.MaximumLowPassHertz.GetHashCode();
+            }
         }
 
         public readonly bool Equals(SfxCueOptions other)
@@ -225,35 +244,6 @@ namespace WallstopStudios.DxAudio
                 hash = (hash * 397) ^ (MixerGroupOverride != null ? MixerGroupOverride.GetHashCode() : 0);
                 hash = (hash * 397) ^ (Chain != null ? Chain.GetHashCode() : 0);
                 return (hash * 397) ^ (Graph != null ? Graph.GetHashCode() : 0);
-            }
-        }
-
-        private static bool VariationEquals(in SfxVariation left, in SfxVariation right)
-        {
-            return left.UsePitchCents == right.UsePitchCents
-                && left.MinimumPitchCents.Equals(right.MinimumPitchCents)
-                && left.MaximumPitchCents.Equals(right.MaximumPitchCents)
-                && left.MinimumAttenuationDecibels.Equals(right.MinimumAttenuationDecibels)
-                && left.MaximumAttenuationDecibels.Equals(right.MaximumAttenuationDecibels)
-                && left.UseShuffle == right.UseShuffle
-                && left.UseLowPass == right.UseLowPass
-                && left.MinimumLowPassHertz.Equals(right.MinimumLowPassHertz)
-                && left.MaximumLowPassHertz.Equals(right.MaximumLowPassHertz);
-        }
-
-        private static int VariationHashCode(in SfxVariation variation)
-        {
-            unchecked
-            {
-                int hash = variation.UsePitchCents.GetHashCode();
-                hash = (hash * 397) ^ variation.MinimumPitchCents.GetHashCode();
-                hash = (hash * 397) ^ variation.MaximumPitchCents.GetHashCode();
-                hash = (hash * 397) ^ variation.MinimumAttenuationDecibels.GetHashCode();
-                hash = (hash * 397) ^ variation.MaximumAttenuationDecibels.GetHashCode();
-                hash = (hash * 397) ^ variation.UseShuffle.GetHashCode();
-                hash = (hash * 397) ^ variation.UseLowPass.GetHashCode();
-                hash = (hash * 397) ^ variation.MinimumLowPassHertz.GetHashCode();
-                return (hash * 397) ^ variation.MaximumLowPassHertz.GetHashCode();
             }
         }
     }

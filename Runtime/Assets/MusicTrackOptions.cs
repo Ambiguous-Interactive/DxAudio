@@ -93,16 +93,6 @@ namespace WallstopStudios.DxAudio
             _clip = clip;
         }
 
-        public static bool operator ==(MusicTrackOptions left, MusicTrackOptions right)
-        {
-            return left.Equals(right);
-        }
-
-        public static bool operator !=(MusicTrackOptions left, MusicTrackOptions right)
-        {
-            return !left.Equals(right);
-        }
-
         public readonly bool Equals(MusicTrackOptions other)
         {
             return Clip == other.Clip

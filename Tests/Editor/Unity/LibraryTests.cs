@@ -423,10 +423,10 @@ namespace WallstopStudios.DxAudio.Tests.Editor
                 FalloffStartUnits = 10f,
                 FalloffEndUnits = 40f,
             };
-            Assert.That(zeroOptions == defaultOptions, Is.True);
-            Assert.That(zeroOptions == explicitDefault, Is.True);
+            Assert.That(zeroOptions, Is.EqualTo(defaultOptions));
+            Assert.That(zeroOptions, Is.EqualTo(explicitDefault));
             Assert.That(zeroOptions.GetHashCode(), Is.EqualTo(explicitDefault.GetHashCode()));
-            Assert.That(zeroOptions != explicitZero, Is.True);
+            Assert.That(zeroOptions, Is.Not.EqualTo(explicitZero));
         }
 
         [Test]
@@ -512,10 +512,10 @@ namespace WallstopStudios.DxAudio.Tests.Editor
                 VolumeScale = 1f,
                 ClipLoadType = MusicClipLoadType.Auto,
             };
-            Assert.That(zeroOptions == defaultOptions, Is.True);
-            Assert.That(zeroOptions == explicitDefault, Is.True);
+            Assert.That(zeroOptions, Is.EqualTo(defaultOptions));
+            Assert.That(zeroOptions, Is.EqualTo(explicitDefault));
             Assert.That(zeroOptions.GetHashCode(), Is.EqualTo(explicitDefault.GetHashCode()));
-            Assert.That(zeroOptions != explicitZero, Is.True);
+            Assert.That(zeroOptions, Is.Not.EqualTo(explicitZero));
         }
 
         private sealed class FixedRandom : ISfxRandom
