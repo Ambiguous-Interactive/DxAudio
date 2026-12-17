@@ -33,13 +33,13 @@ namespace WallstopStudios.DxAudio
         /// <summary>Whether at least one prepared slot exists for <paramref name="key" />.</summary>
         public bool ContainsKey(TKey key)
         {
-            return key != null && !UnityObjects.IsDestroyed(key) && _byKey.TryGetValue(key, out Bucket bucket) && 0 < bucket.Slots.Count;
+            return !ReferenceEquals(key, null) && _byKey.TryGetValue(key, out Bucket bucket) && 0 < bucket.Slots.Count;
         }
 
         /// <summary>Total slots prepared for <paramref name="key" /> (lent and available).</summary>
         public int GetSlotCount(TKey key)
         {
-            if (key == null || UnityObjects.IsDestroyed(key) || !_byKey.TryGetValue(key, out Bucket bucket))
+            if (ReferenceEquals(key, null) || !_byKey.TryGetValue(key, out Bucket bucket))
             {
                 return 0;
             }
@@ -118,7 +118,7 @@ namespace WallstopStudios.DxAudio
         /// <summary>Removes every slot retained for <paramref name="key" />, used when an asset is destroyed mid-setup.</summary>
         public void RemoveBucket(TKey key)
         {
-            if (key == null || !_byKey.TryGetValue(key, out Bucket bucket))
+            if (ReferenceEquals(key, null) || !_byKey.TryGetValue(key, out Bucket bucket))
             {
                 return;
             }
@@ -159,13 +159,13 @@ namespace WallstopStudios.DxAudio
             _generation = nextGeneration == 0 ? 1 : nextGeneration;
         }
 
-        /// <summary>Appends each live bucket key and slot count to <paramref name="destination" /> for device rebuilds.</summary>
+        /// <summary>Appends each bucket key and slot count to <paramref name="destination" /> for device rebuilds.</summary>
         public void CopySnapshot(List<(TKey Key, int Count)> destination)
         {
             foreach (Bucket bucket in _buckets)
             {
                 int slotCount = bucket.Slots.Count;
-                if (0 < slotCount && !UnityObjects.IsGone(bucket.Key))
+                if (0 < slotCount && !ReferenceEquals(bucket.Key, null))
                 {
                     destination.Add((bucket.Key, slotCount));
                 }
