@@ -71,6 +71,7 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             int stopSignal = 0;
             int blocksProcessed = 0;
             int totalOverlaps = 0;
+            using ManualResetEventSlim processedOneBlock = new(false);
 
             Task[] audioWorkers = new Task[VoiceCount];
             for (int voice = 0; voice < VoiceCount; ++voice)
@@ -102,7 +103,10 @@ namespace WallstopStudios.DxAudio.Tests.Editor
 
                             Thread.SpinWait(16);
                             Interlocked.Decrement(ref slot.ConcurrentUsers);
-                            Interlocked.Increment(ref blocksProcessed);
+                            if (Interlocked.Increment(ref blocksProcessed) == 1)
+                            {
+                                processedOneBlock.Set();
+                            }
                         }
                         finally
                         {
@@ -130,6 +134,8 @@ namespace WallstopStudios.DxAudio.Tests.Editor
                     next.RequestClear();
                     Interlocked.Exchange(ref attached[voiceIndex], next);
                 }
+
+                _ = processedOneBlock.Wait(TimeSpan.FromSeconds(5));
             }
             finally
             {

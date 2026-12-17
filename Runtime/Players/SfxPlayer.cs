@@ -839,6 +839,7 @@ namespace WallstopStudios.DxAudio
         private void Awake()
         {
             EnsureLibraryUnloadSubscription();
+            EnsureAudioConfigurationSubscription();
             if (_library != null && _voices.Length == 0)
             {
                 BuildVoices();
@@ -848,24 +849,10 @@ namespace WallstopStudios.DxAudio
         private void OnEnable()
         {
             EnsureLibraryUnloadSubscription();
-            if (!_subscribedAudioConfig)
-            {
-                AudioSettings.OnAudioConfigurationChanged += OnAudioConfigurationChanged;
-                _subscribedAudioConfig = true;
-            }
-
+            EnsureAudioConfigurationSubscription();
             if (0 < _hosts.Length && !_dspPool.MatchesDevice())
             {
                 OnAudioConfigurationChanged(deviceChanged: true);
-            }
-        }
-
-        private void OnDisable()
-        {
-            if (_subscribedAudioConfig)
-            {
-                AudioSettings.OnAudioConfigurationChanged -= OnAudioConfigurationChanged;
-                _subscribedAudioConfig = false;
             }
         }
 
@@ -1205,17 +1192,9 @@ namespace WallstopStudios.DxAudio
 
             bool warmed = _playback.Warm(cue);
             int targetSlots = Math.Min(DefaultCuePrewarmSlots, liveHosts);
-            if (cue.Chain != null)
-            {
-                _ = _dspPool.WarmChain(cue.Chain, targetSlots);
-            }
-
-            if (cue.Graph != null)
-            {
-                _ = _dspPool.WarmGraph(cue.Graph, targetSlots);
-            }
-
-            return warmed;
+            bool chainWarmed = cue.Chain == null || _dspPool.WarmChain(cue.Chain, targetSlots);
+            bool graphWarmed = cue.Graph == null || _dspPool.WarmGraph(cue.Graph, targetSlots);
+            return warmed && chainWarmed && graphWarmed;
         }
 
         private void PrepareEffects(int index, SfxCue cue, SfxPlayback play)
@@ -1398,7 +1377,7 @@ namespace WallstopStudios.DxAudio
                 }
 
                 AudioSource voice = _voices[index];
-                if (voice == null || !voice.isPlaying)
+                if (voice == null || (!voice.isPlaying && voice.timeSamples == 0))
                 {
                     ReleaseVoiceDspSlots(index);
                 }
@@ -1588,6 +1567,15 @@ namespace WallstopStudios.DxAudio
             return _library != null && _library.DrawSeed != 0 ? _library.DrawSeed : Environment.TickCount;
         }
 
+        private void EnsureAudioConfigurationSubscription()
+        {
+            if (!_subscribedAudioConfig)
+            {
+                AudioSettings.OnAudioConfigurationChanged += OnAudioConfigurationChanged;
+                _subscribedAudioConfig = true;
+            }
+        }
+
         private void EnsureLibraryUnloadSubscription()
         {
             if (_clipInUsePredicate == null)
@@ -1685,6 +1673,7 @@ namespace WallstopStudios.DxAudio
         private void BuildVoices(bool clearWarmClips = false)
         {
             EnsureLibraryUnloadSubscription();
+            EnsureAudioConfigurationSubscription();
             SfxLibrary selected = _library;
             try
             {

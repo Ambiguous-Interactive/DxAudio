@@ -1282,11 +1282,11 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             long legacyAllocSamples = AllocationCounter.Count(
                 () =>
                 {
-                    for (int voice = 0; voice < Voices; ++voice)
+                    foreach (AudioFilterHost host in legacyHosts)
                     {
-                        for (int cue = 0; cue < CueCount; ++cue)
+                        foreach (DspChainAsset chain in chains)
                         {
-                            legacyHosts[voice].Warm(chains[cue]);
+                            host.Warm(chain);
                         }
                     }
                 },
@@ -1359,9 +1359,9 @@ namespace WallstopStudios.DxAudio.Tests.Editor
                     _ = playPlayer.StopLoop(loop);
                 }
 
-                for (int index = 0; index < playVoices.Length; ++index)
+                foreach (AudioSource voice in playVoices)
                 {
-                    playVoices[index].Stop();
+                    voice.Stop();
                 }
             }
 
@@ -1376,6 +1376,8 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             const int Cycles = 2_000;
             AllocationCounter.AssertNoAllocations(exercise, Cycles, "Warmed DspVoicePool Play, TryPlayLooping, and ProcessBuffer");
             Assert.That(started, Is.EqualTo(Cycles * 3));
+            Assert.That(playPlayer.DspPool.GetPreparedSlotCount(dynamicChain), Is.EqualTo(4), "warmed dynamic chain must not grow pool slots during play");
+            Assert.That(playPlayer.DspPool.GetPreparedSlotCount(dynamicGraph), Is.EqualTo(4), "warmed dynamic graph must not grow pool slots during play");
         }
 
         [Test]

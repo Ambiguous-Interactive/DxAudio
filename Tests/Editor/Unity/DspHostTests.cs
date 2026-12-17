@@ -1189,10 +1189,10 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             Assert.That(chainPlayer.DspPool.PreparedChainInstanceCount, Is.LessThan(Voices * CueCount * channelCount));
 
             AudioFilterHost chainHost = HostOf(chainPlayer);
-            for (int index = 0; index < CueCount; ++index)
+            foreach (DspChainAsset chain in chains)
             {
-                Assert.That(chainHost.IsPrepared(chains[index]), Is.True);
-                Assert.That(chainPlayer.DspPool.GetPreparedSlotCount(chains[index]), Is.EqualTo(2));
+                Assert.That(chainHost.IsPrepared(chain), Is.True);
+                Assert.That(chainPlayer.DspPool.GetPreparedSlotCount(chain), Is.EqualTo(2));
             }
 
             SfxCue[] graphCues = new SfxCue[CueCount];
@@ -1209,10 +1209,10 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             Assert.That(graphPlayer.DspPool.PreparedGraphInstanceCount, Is.EqualTo(CueCount * 2 * graphPlayer.DspPool.ChannelCount));
 
             AudioFilterHost graphHost = HostOf(graphPlayer);
-            for (int index = 0; index < CueCount; ++index)
+            foreach (DspGraphAsset graph in graphs)
             {
-                Assert.That(graphHost.IsPrepared(graphs[index]), Is.True);
-                Assert.That(graphPlayer.DspPool.GetPreparedSlotCount(graphs[index]), Is.EqualTo(2));
+                Assert.That(graphHost.IsPrepared(graph), Is.True);
+                Assert.That(graphPlayer.DspPool.GetPreparedSlotCount(graph), Is.EqualTo(2));
             }
         }
 
@@ -1316,8 +1316,9 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             DspGraph firstLiveGraph = firstHost.LiveGraph;
             Assert.That(firstLiveChain != null && firstLiveGraph != null, Is.True);
 
-            float[] block = FullScale(32);
-            Task audioBlock = Task.Run(() => firstHost.ProcessBuffer(block, 1));
+            int width = firstHost.ChannelCount;
+            float[] block = FullScale(width * 32);
+            Task audioBlock = Task.Run(() => firstHost.ProcessBuffer(block, width));
             try
             {
                 Assert.That(entered.Wait(TimeSpan.FromSeconds(5)), Is.True, "background ProcessBuffer must enter the first slot");
@@ -1365,8 +1366,9 @@ namespace WallstopStudios.DxAudio.Tests.Editor
         {
             using MadeObjects made = new();
             DspEffectAsset held = made.Track(DspLimiterAsset.Create(ceilingDecibels: -6f, lookaheadSeconds: 0f, releaseSeconds: 10f));
-            DspChainAsset chain = Chain(made, held);
-            DspGraphAsset graph = Graph(made, held);
+            DspEffectAsset delay = made.Track(DspDelayAsset.Create(DspDelay.MinimumDelaySeconds, feedback: 0f, echoLevel: 0.5f));
+            DspChainAsset chain = Chain(made, held, delay);
+            DspGraphAsset graph = Graph(made, held, delay);
             SfxCue cue = made.Track(SfxCue.CreateWithGraph(new[] { new SfxVariant(Clip(made)) }, graph: graph, loop: true, chain: chain));
             SfxPlayer player = Player(made, SfxLibrary.Create(Array.Empty<SfxCue>(), voiceCount: 2, loopingVoiceLimit: 2));
             AudioFilterHost[] hosts = player.GetComponentsInChildren<AudioFilterHost>();
@@ -1379,12 +1381,15 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             Assert.That(player.Warm(chain, 1), Is.True);
             Assert.That(player.Warm(graph, 1), Is.True);
 
+            int delayFrames = Math.Max(1, (int)Math.Round((double)DspDelay.MinimumDelaySeconds * OutputSampleRate(), MidpointRounding.AwayFromZero));
+            int width = hosts[0].ChannelCount;
+
             Assert.That(player.TryPlayLooping(cue, out SfxLoopHandle first), Is.True);
             AudioFilterHost firstHost = hosts[first.voice];
             DspChain rentedChain = firstHost.LiveChain;
             DspGraph rentedGraph = firstHost.LiveGraph;
-            firstHost.ProcessBuffer(FullScale(16), 1);
-            firstHost.ProcessBuffer(FullScale(firstHost.ChannelCount * 16), firstHost.ChannelCount);
+            firstHost.ProcessBuffer(FullScale(delayFrames), 1);
+            firstHost.ProcessBuffer(FullScale(width * delayFrames), width);
             Assert.That(player.StopLoop(first), Is.True);
 
             Assert.That(player.TryPlayLooping(cue, out SfxLoopHandle second), Is.True);
@@ -1393,11 +1398,13 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             Assert.That(ReferenceEquals(rentedChain, secondHost.LiveChain), Is.True, "the second voice must reuse the single pooled chain slot");
             Assert.That(ReferenceEquals(rentedGraph, secondHost.LiveGraph), Is.True, "the second voice must reuse the single pooled graph slot");
 
-            secondHost.ProcessBuffer(Quiet(0.1f, secondHost.ChannelCount * 16), secondHost.ChannelCount);
-            float[] mono = Quiet(0.1f, 16);
-            secondHost.ProcessBuffer(mono, 1);
+            float[] stereo = Quiet(0.1f, width * delayFrames);
+            secondHost.ProcessBuffer(stereo, width);
+            Assert.That(Peak(stereo), Is.EqualTo(0.1f).Within(0.001f), "reused pooled slots must clear stereo delay and envelope history");
 
-            Assert.That(Peak(mono), Is.EqualTo(0.1f).Within(0.001f), "reused pooled slots must clear delay and envelope history across all shapes");
+            float[] mono = Quiet(0.1f, delayFrames);
+            secondHost.ProcessBuffer(mono, 1);
+            Assert.That(Peak(mono), Is.EqualTo(0.1f).Within(0.001f), "reused pooled slots must clear mono delay and envelope history");
             Assert.That(player.StopLoop(second), Is.True);
         }
 
