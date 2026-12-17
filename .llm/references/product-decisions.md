@@ -164,6 +164,19 @@ vibe amounts separate nudging what exists from searching around it and from star
 **Reopen if:** Unity ships a managed audio path on Web, a measured game needs live synthesis whose render cost
 fits its platforms, or a serialized-data path replaces the schema without a second format to keep in sync.
 
+## Fluent builders on options structs
+
+**Decision:** every options struct (`SfxCueOptions`, `MusicTrackOptions`, `SfxPlayOptions`, `MusicPlayOptions`, and any
+future options struct) exposes non-mutating, zero-allocation `readonly` fluent `With*` methods covering every option
+property alongside standard property setters and object initializers ([#471](https://github.com/Ambiguous-Interactive/DxAudio/issues/471)).
+
+Each `With*` method copies `this`, assigns through the property setter so `_has*` default guards stay
+single-source-of-truth (explicit `false` or `0` overrides non-zero defaults), and returns the modified copy by value.
+Boolean `With*` methods default their parameter to `true`.
+
+**Reason:** callers can chain options inline or derive variants from a shared template without mutating the template or
+allocating managed memory, while existing object-initializer syntax composes seamlessly.
+
 ## MIT No Attribution
 
 **Decision:** MIT-0.

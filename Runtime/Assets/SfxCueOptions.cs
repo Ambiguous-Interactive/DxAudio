@@ -8,8 +8,9 @@ namespace WallstopStudios.DxAudio
     /// <summary>Additive authoring options for <see cref="SfxCue.Create(in SfxCueOptions)"/>.</summary>
     /// <remarks>
     /// Both <see cref="Default"/> and an uninitialized <c>new SfxCueOptions()</c> match the default
-    /// values of <c>SfxCue.Create</c>. Assign any property explicitly, including zero, to
-    /// override its default.
+    /// values of <c>SfxCue.Create</c>. Assign any property explicitly or chain a fluent <c>With*</c>
+    /// method, including false or zero, to override its default. Every <c>With*</c> method returns a
+    /// modified copy without mutating the source value.
     /// </remarks>
     public struct SfxCueOptions : IEquatable<SfxCueOptions>
     {
@@ -195,6 +196,125 @@ namespace WallstopStudios.DxAudio
                 hash = (hash * 397) ^ variation.MinimumLowPassHertz.GetHashCode();
                 return (hash * 397) ^ variation.MaximumLowPassHertz.GetHashCode();
             }
+        }
+
+        public readonly SfxCueOptions WithVariants(IEnumerable<SfxVariant> variants)
+        {
+            SfxCueOptions copy = this;
+            copy.Variants = variants;
+            return copy;
+        }
+
+        public readonly SfxCueOptions WithKey(string key)
+        {
+            SfxCueOptions copy = this;
+            copy.Key = key;
+            return copy;
+        }
+
+        public readonly SfxCueOptions WithPriority(SfxPriority priority)
+        {
+            SfxCueOptions copy = this;
+            copy.Priority = priority;
+            return copy;
+        }
+
+        public readonly SfxCueOptions WithMinimumIntervalSeconds(float minimumIntervalSeconds)
+        {
+            SfxCueOptions copy = this;
+            copy.MinimumIntervalSeconds = minimumIntervalSeconds;
+            return copy;
+        }
+
+        public readonly SfxCueOptions WithLoop(bool loop = true)
+        {
+            SfxCueOptions copy = this;
+            copy.Loop = loop;
+            return copy;
+        }
+
+        public readonly SfxCueOptions WithVolume(float volume)
+        {
+            SfxCueOptions copy = this;
+            copy.Volume = volume;
+            return copy;
+        }
+
+        public readonly SfxCueOptions WithPitchJitter(float pitchJitter)
+        {
+            SfxCueOptions copy = this;
+            copy.PitchJitter = pitchJitter;
+            return copy;
+        }
+
+        public readonly SfxCueOptions WithVariation(in SfxVariation variation)
+        {
+            SfxCueOptions copy = this;
+            copy.Variation = variation;
+            return copy;
+        }
+
+        public readonly SfxCueOptions WithSpatialBlend(float spatialBlend)
+        {
+            SfxCueOptions copy = this;
+            copy.SpatialBlend = spatialBlend;
+            return copy;
+        }
+
+        public readonly SfxCueOptions WithFalloffStartUnits(float falloffStartUnits)
+        {
+            SfxCueOptions copy = this;
+            copy.FalloffStartUnits = falloffStartUnits;
+            return copy;
+        }
+
+        public readonly SfxCueOptions WithFalloffEndUnits(float falloffEndUnits)
+        {
+            SfxCueOptions copy = this;
+            copy.FalloffEndUnits = falloffEndUnits;
+            return copy;
+        }
+
+        public readonly SfxCueOptions WithHeardCentred(bool heardCentred = true)
+        {
+            SfxCueOptions copy = this;
+            copy.HeardCentred = heardCentred;
+            return copy;
+        }
+
+        public readonly SfxCueOptions WithFollowsTakeOf(SfxCue followsTakeOf)
+        {
+            SfxCueOptions copy = this;
+            copy.FollowsTakeOf = followsTakeOf;
+            return copy;
+        }
+
+        public readonly SfxCueOptions WithIgnoresListenerPause(bool ignoresListenerPause = true)
+        {
+            SfxCueOptions copy = this;
+            copy.IgnoresListenerPause = ignoresListenerPause;
+            return copy;
+        }
+
+        public readonly SfxCueOptions WithMixerGroupOverride(AudioMixerGroup mixerGroupOverride)
+        {
+            SfxCueOptions copy = this;
+            copy.MixerGroupOverride = mixerGroupOverride;
+            return copy;
+        }
+
+        public readonly SfxCueOptions WithChain(DspChainAsset chain)
+        {
+            SfxCueOptions copy = this;
+            copy.Chain = chain;
+            return copy;
+        }
+
+        public readonly SfxCueOptions WithGraph(DspGraphAsset graph)
+        {
+            SfxCueOptions copy = this;
+            copy.Graph = graph;
+            return copy;
         }
 
         public readonly bool Equals(SfxCueOptions other)
