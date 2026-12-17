@@ -69,6 +69,21 @@ namespace WallstopStudios.DxAudio
         [Tooltip("A graph this track's voice runs after the chain, with its branches side by side. Empty runs no graph.")]
         private DspGraphAsset _graph;
 
+        /// <summary>Builds a track in code from additive options, for tests and runtime authoring.</summary>
+        public static MusicTrack Create(in MusicTrackOptions options)
+        {
+            MusicTrack track = CreateInstance<MusicTrack>();
+            track._clip = options.Clip;
+            track._context = options.Context;
+            track._loop = options.Loop;
+            track._volumeScale = Mathf.Clamp01(options.VolumeScale);
+            track._startTimeSeconds = Mathf.Max(0f, options.StartTimeSeconds);
+            track._clipLoadType = options.ClipLoadType;
+            track._chain = options.Chain;
+            track._graph = options.Graph;
+            return track;
+        }
+
         /// <summary>Builds a track in code, for tests and for games that author audio at runtime.</summary>
         public static MusicTrack Create(
             AudioClip clip,
@@ -80,15 +95,16 @@ namespace WallstopStudios.DxAudio
             DspChainAsset chain = null
         )
         {
-            MusicTrack track = CreateInstance<MusicTrack>();
-            track._clip = clip;
-            track._context = context;
-            track._loop = loop;
-            track._volumeScale = Mathf.Clamp01(volumeScale);
-            track._startTimeSeconds = Mathf.Max(0f, startTimeSeconds);
-            track._clipLoadType = clipLoadType;
-            track._chain = chain;
-            return track;
+            MusicTrackOptions options = new(clip)
+            {
+                Context = context,
+                Loop = loop,
+                VolumeScale = volumeScale,
+                StartTimeSeconds = startTimeSeconds,
+                ClipLoadType = clipLoadType,
+                Chain = chain,
+            };
+            return Create(in options);
         }
 
         /// <summary>Builds a track that runs a graph after its chain, for tests and for games that author audio at runtime.</summary>
@@ -107,9 +123,17 @@ namespace WallstopStudios.DxAudio
             DspChainAsset chain = null
         )
         {
-            MusicTrack track = Create(clip, context, loop, volumeScale, startTimeSeconds, clipLoadType, chain);
-            track._graph = graph;
-            return track;
+            MusicTrackOptions options = new(clip)
+            {
+                Context = context,
+                Loop = loop,
+                VolumeScale = volumeScale,
+                StartTimeSeconds = startTimeSeconds,
+                ClipLoadType = clipLoadType,
+                Chain = chain,
+                Graph = graph,
+            };
+            return Create(in options);
         }
 
         /// <summary>Whether two tracks would sound the same, so switching between them is not a change.</summary>

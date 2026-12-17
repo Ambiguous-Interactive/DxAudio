@@ -171,6 +171,12 @@ MEASUREMENTS: tuple[tuple[str, str | tuple[str, ...], str, bool], ...] = (
         False,
     ),
     (
+        "AllocationTests.PlayingOnASixteenVoicePoolAndCentredListenerDoesNotAllocate",
+        "Sfx play timing for ",
+        "Sfx play timings",
+        False,
+    ),
+    (
         "MixMonitorNativeAudioTests.MusicSpectrumRespondsToDucksAndSfxMeterFollowsPan",
         "Held loop output ",
         "Rendered loop output",

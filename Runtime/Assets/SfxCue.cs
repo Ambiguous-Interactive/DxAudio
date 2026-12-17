@@ -16,7 +16,9 @@ namespace WallstopStudios.DxAudio
     [CreateAssetMenu(fileName = "SfxCue", menuName = "Wallstop Studios/DxAudio/Sfx Cue")]
     public sealed class SfxCue : ScriptableObject
     {
-        private const float DefaultMinimumIntervalSeconds = 0.05f;
+        internal const float DefaultMinimumIntervalSeconds = 0.05f;
+        internal const float DefaultFalloffStartUnits = 10f;
+        internal const float DefaultFalloffEndUnits = 40f;
 
         public string Key => _key;
 
@@ -143,12 +145,12 @@ namespace WallstopStudios.DxAudio
         [Min(0f)]
         [SerializeField]
         [Tooltip("Distance within which a placed cue plays at full volume.")]
-        private float _falloffStartUnits = 10f;
+        private float _falloffStartUnits = DefaultFalloffStartUnits;
 
         [Min(0f)]
         [SerializeField]
         [Tooltip("Distance past which a placed cue is silent. Linear in between.")]
-        private float _falloffEndUnits = 40f;
+        private float _falloffEndUnits = DefaultFalloffEndUnits;
 
         [SerializeField]
         [Tooltip("A placed cue that still fades with distance but is never panned left or right.")]
@@ -181,6 +183,34 @@ namespace WallstopStudios.DxAudio
             return cue;
         }
 
+        /// <summary>Builds a cue in code from additive options, for tests and runtime authoring.</summary>
+        public static SfxCue Create(in SfxCueOptions options)
+        {
+            SfxCue cue = CreateInstance<SfxCue>();
+            cue._key = options.Key;
+            if (options.Variants != null)
+            {
+                cue._variants.AddRange(options.Variants);
+            }
+
+            cue._priority = options.Priority;
+            cue._minimumIntervalSeconds = options.MinimumIntervalSeconds;
+            cue._loop = options.Loop;
+            cue._volume = options.Volume;
+            cue._pitchJitter = options.PitchJitter;
+            cue._variation = options.Variation;
+            cue._spatialBlend = Mathf.Clamp01(options.SpatialBlend);
+            cue._falloffStartUnits = Mathf.Max(0f, options.FalloffStartUnits);
+            cue._falloffEndUnits = Mathf.Max(0f, options.FalloffEndUnits);
+            cue._heardCentred = options.HeardCentred;
+            cue._followsTakeOf = options.FollowsTakeOf;
+            cue._ignoresListenerPause = options.IgnoresListenerPause;
+            cue._mixerGroupOverride = options.MixerGroupOverride;
+            cue._chain = options.Chain;
+            cue._graph = options.Graph;
+            return cue;
+        }
+
         /// <summary>Builds a cue in code, for tests and for games that author cues at runtime.</summary>
         public static SfxCue Create(
             IEnumerable<SfxVariant> variants,
@@ -200,26 +230,24 @@ namespace WallstopStudios.DxAudio
             DspChainAsset chain = null
         )
         {
-            SfxCue cue = CreateInstance<SfxCue>();
-            cue._key = key;
-            if (variants != null)
+            SfxCueOptions options = new(variants)
             {
-                cue._variants.AddRange(variants);
-            }
-            cue._priority = priority;
-            cue._minimumIntervalSeconds = minimumIntervalSeconds;
-            cue._loop = loop;
-            cue._volume = volume;
-            cue._pitchJitter = pitchJitter;
-            cue._spatialBlend = Mathf.Clamp01(spatialBlend);
-            cue._falloffStartUnits = Mathf.Max(0f, falloffStartUnits);
-            cue._falloffEndUnits = Mathf.Max(0f, falloffEndUnits);
-            cue._heardCentred = heardCentred;
-            cue._followsTakeOf = followsTakeOf;
-            cue._ignoresListenerPause = ignoresListenerPause;
-            cue._mixerGroupOverride = mixerGroupOverride;
-            cue._chain = chain;
-            return cue;
+                Key = key,
+                Priority = priority,
+                MinimumIntervalSeconds = minimumIntervalSeconds,
+                Loop = loop,
+                Volume = volume,
+                PitchJitter = pitchJitter,
+                SpatialBlend = spatialBlend,
+                FalloffStartUnits = falloffStartUnits,
+                FalloffEndUnits = falloffEndUnits,
+                HeardCentred = heardCentred,
+                FollowsTakeOf = followsTakeOf,
+                IgnoresListenerPause = ignoresListenerPause,
+                MixerGroupOverride = mixerGroupOverride,
+                Chain = chain,
+            };
+            return Create(in options);
         }
 
         /// <summary>Builds a cue that runs a graph after its chain, for tests and for games that author audio at runtime.</summary>
@@ -246,25 +274,25 @@ namespace WallstopStudios.DxAudio
             DspChainAsset chain = null
         )
         {
-            SfxCue cue = Create(
-                variants,
-                key,
-                priority,
-                minimumIntervalSeconds,
-                loop,
-                volume,
-                pitchJitter,
-                spatialBlend,
-                falloffStartUnits,
-                falloffEndUnits,
-                heardCentred,
-                followsTakeOf,
-                ignoresListenerPause,
-                mixerGroupOverride,
-                chain
-            );
-            cue._graph = graph;
-            return cue;
+            SfxCueOptions options = new(variants)
+            {
+                Key = key,
+                Priority = priority,
+                MinimumIntervalSeconds = minimumIntervalSeconds,
+                Loop = loop,
+                Volume = volume,
+                PitchJitter = pitchJitter,
+                SpatialBlend = spatialBlend,
+                FalloffStartUnits = falloffStartUnits,
+                FalloffEndUnits = falloffEndUnits,
+                HeardCentred = heardCentred,
+                FollowsTakeOf = followsTakeOf,
+                IgnoresListenerPause = ignoresListenerPause,
+                MixerGroupOverride = mixerGroupOverride,
+                Chain = chain,
+                Graph = graph,
+            };
+            return Create(in options);
         }
 
         /// <summary>Builds a cue with opt-in per-play variation and optional effects.</summary>
@@ -288,26 +316,26 @@ namespace WallstopStudios.DxAudio
             DspGraphAsset graph = null
         )
         {
-            SfxCue cue = CreateWithGraph(
-                variants,
-                graph,
-                key,
-                priority,
-                minimumIntervalSeconds,
-                loop,
-                volume,
-                pitchJitter,
-                spatialBlend,
-                falloffStartUnits,
-                falloffEndUnits,
-                heardCentred,
-                followsTakeOf,
-                ignoresListenerPause,
-                mixerGroupOverride,
-                chain
-            );
-            cue._variation = variation;
-            return cue;
+            SfxCueOptions options = new(variants)
+            {
+                Key = key,
+                Priority = priority,
+                MinimumIntervalSeconds = minimumIntervalSeconds,
+                Loop = loop,
+                Volume = volume,
+                PitchJitter = pitchJitter,
+                Variation = variation,
+                SpatialBlend = spatialBlend,
+                FalloffStartUnits = falloffStartUnits,
+                FalloffEndUnits = falloffEndUnits,
+                HeardCentred = heardCentred,
+                FollowsTakeOf = followsTakeOf,
+                IgnoresListenerPause = ignoresListenerPause,
+                MixerGroupOverride = mixerGroupOverride,
+                Chain = chain,
+                Graph = graph,
+            };
+            return Create(in options);
         }
 
         internal static void AppendClips(List<SfxVariant> takes, IReadOnlyList<UnityEngine.Object> clips)

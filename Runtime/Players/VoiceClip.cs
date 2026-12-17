@@ -35,7 +35,12 @@ namespace WallstopStudios.DxAudio
         /// </remarks>
         internal static bool HasLostSound(AudioSource source, bool requireData = false)
         {
-            AudioClip clip = source != null ? source.clip : null;
+            if (source == null)
+            {
+                return true;
+            }
+
+            AudioClip clip = source.clip;
             if (clip == null)
             {
                 return true;
@@ -43,6 +48,19 @@ namespace WallstopStudios.DxAudio
 
             AudioDataLoadState state = clip.loadState;
             return state == AudioDataLoadState.Failed || (state == AudioDataLoadState.Unloaded && (requireData || source.isPlaying));
+        }
+
+        /// <summary>Checks clip availability when the caller has already verified a live source and read <c>isPlaying</c>.</summary>
+        internal static bool HasLostSoundForSource(AudioSource source, bool isPlaying)
+        {
+            AudioClip clip = source.clip;
+            if (clip == null)
+            {
+                return true;
+            }
+
+            AudioDataLoadState state = clip.loadState;
+            return state == AudioDataLoadState.Failed || (isPlaying && state == AudioDataLoadState.Unloaded);
         }
     }
 }
