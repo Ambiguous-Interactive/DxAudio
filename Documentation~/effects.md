@@ -318,7 +318,8 @@ or `TrySetGraphParameter` on the `AudioFilterHost`. `AudioMixBus.TrySetParameter
   that has it, or on one effect when you give its index. When a wire drives the parameter, a new play returns it to the
   knob under the wire.
 - Call them on the main thread. Each one returns `false` when the stage does not run, no effect has the key, or the value
-  is not finite. A warmed call allocates nothing.
+  is not finite. A warmed call allocates nothing for a parameter that its effect registers, so it counts in
+  `ParameterCount`. A custom effect that takes a key it does not register can allocate on the first change of that key.
 
 ## Limits
 
