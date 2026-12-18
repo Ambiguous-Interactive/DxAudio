@@ -346,6 +346,120 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             );
         }
 
+        [Test]
+        public void ASlotPutsBackTheAuthoredValueOfEveryParameterItChangedInEveryShape()
+        {
+            DspChain[] shapes = { FilterChain(1), FilterChain(2) };
+            PreparedChainSlot slot = new(shapes);
+            slot.NotePrepared();
+
+            Assert.That(slot.TrySetParameter(0, "frequencyHz", 900f), Is.True);
+            Assert.That(slot.TrySetParameter(0, "frequencyHz", 700f), Is.True);
+            Assert.That(slot.TrySetParameter(1, "quality", 2f), Is.True);
+            Assert.That(slot.TrySetParameter(0, "missing", 1f), Is.False);
+            Assert.That(slot.ChangedParameterCount, Is.EqualTo(2), "a parameter is remembered once, and a refused key not at all");
+            foreach (DspChain chain in shapes)
+            {
+                Assert.That(chain.TryGetParameter(0, "frequencyHz", out float frequency), Is.True);
+                Assert.That(frequency, Is.EqualTo(700f), "every shape takes the latest change");
+            }
+
+            slot.RestoreAuthoredParameters();
+
+            Assert.That(slot.ChangedParameterCount, Is.Zero);
+            foreach (DspChain chain in shapes)
+            {
+                Assert.That(chain.TryGetParameter(0, "frequencyHz", out float frequency), Is.True);
+                Assert.That(chain.TryGetParameter(1, "frequencyHz", out float untouched), Is.True);
+                Assert.That(chain.TryGetParameter(1, "quality", out float quality), Is.True);
+                Assert.That(frequency, Is.EqualTo(2_000f), "the value before the first change comes back, not a later one");
+                Assert.That(untouched, Is.EqualTo(4_000f));
+                Assert.That(quality, Is.EqualTo(0.7f).Within(1e-6f));
+            }
+
+            Action changeAndRestore = () =>
+            {
+                _ = slot.TrySetParameter(0, "frequencyHz", 800f);
+                _ = slot.TrySetParameter(1, "quality", 1.5f);
+                slot.RestoreAuthoredParameters();
+            };
+            for (int warm = 0; warm < 64; ++warm)
+            {
+                changeAndRestore();
+            }
+
+            AllocationCounter.AssertNoAllocations(changeAndRestore, 1_000, "a warmed slot changing and restoring parameters");
+
+            static DspChain FilterChain(int channels)
+            {
+                DspChain chain = new();
+                chain.Add(new DspFilter { FrequencyHz = 2_000f });
+                chain.Add(new DspFilter { FrequencyHz = 4_000f, Quality = 0.7f });
+                Assert.That(chain.TryPrepare(48_000, 256, channels), Is.True);
+                return chain;
+            }
+        }
+
+        [Test]
+        public void ASlotWhoseShapeLostAnEffectPutsNothingBackRatherThanReachTheWrongEffect()
+        {
+            DspChain[] shapes = { FilterChain(1), FilterChain(2) };
+            PreparedChainSlot slot = new(shapes);
+            slot.NotePrepared();
+            Assert.That(slot.TrySetParameter(0, "frequencyHz", 900f), Is.True);
+            Assert.That(slot.ChangedParameterCount, Is.EqualTo(1));
+
+            Assert.That(shapes[1].Remove(shapes[1][0]), Is.True);
+            Assert.That(slot.TrySetParameter(1, "quality", 2f), Is.True, "a change still reaches every shape that has the effect");
+            Assert.That(slot.ChangedParameterCount, Is.EqualTo(1), "a change after the edit is not remembered");
+
+            slot.RestoreAuthoredParameters();
+
+            Assert.That(slot.ChangedParameterCount, Is.Zero);
+            Assert.That(shapes[1].TryGetParameter(0, "frequencyHz", out float moved), Is.True);
+            Assert.That(moved, Is.EqualTo(4_000f), "the effect that moved to index 0 keeps its own value");
+            Assert.That(shapes[0].TryGetParameter(0, "frequencyHz", out float kept), Is.True);
+            Assert.That(kept, Is.EqualTo(900f), "nothing is written once an index can name another effect");
+
+            static DspChain FilterChain(int channels)
+            {
+                DspChain chain = new();
+                chain.Add(new DspFilter { FrequencyHz = 2_000f });
+                chain.Add(new DspFilter { FrequencyHz = 4_000f, Quality = 0.7f });
+                Assert.That(chain.TryPrepare(48_000, 256, channels), Is.True);
+                return chain;
+            }
+        }
+
+        [Test]
+        public void AChangeThatThrowsPartWayStillPutsTheAuthoredValueBack()
+        {
+            ThrowingLevel mono = new();
+            ThrowingLevel stereo = new() { Throws = true };
+            PreparedChainSlot slot = new(new[] { LevelChain(mono, 1), LevelChain(stereo, 2) });
+            slot.NotePrepared();
+
+            Assert.Throws<InvalidOperationException>(() => slot.TrySetParameter(0, "level", 0.2f));
+            Assert.That(mono.Level, Is.EqualTo(0.2f), "the first shape took the value before the second threw");
+            Assert.That(slot.ChangedParameterCount, Is.EqualTo(1), "the authored value is kept for the shape that changed");
+
+            stereo.Throws = false;
+            slot.RestoreAuthoredParameters();
+
+            Assert.That(mono.Level, Is.EqualTo(0.75f));
+            Assert.That(stereo.Level, Is.EqualTo(0.75f));
+            Assert.That(slot.TrySetParameter(0, "missing", 1f), Is.False);
+            Assert.That(slot.ChangedParameterCount, Is.Zero, "a key that no shape takes is not remembered");
+
+            static DspChain LevelChain(DspEffect effect, int channels)
+            {
+                DspChain chain = new();
+                chain.Add(effect);
+                Assert.That(chain.TryPrepare(48_000, 256, channels), Is.True);
+                return chain;
+            }
+        }
+
         private sealed class FakeKey
         {
             public string Name { get; }
@@ -366,6 +480,22 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             {
                 ++ResetCount;
             }
+
+            protected override bool TryReadFirstShape(int node, int effect, string parameterKey, out float value)
+            {
+                value = 0f;
+                return false;
+            }
+
+            protected override bool WriteEveryShape(int node, int effect, string parameterKey, float value)
+            {
+                return false;
+            }
+
+            protected override long ReadStructure()
+            {
+                return 0L;
+            }
         }
 
         private sealed class PreparedChainSlot : DspPoolSlot
@@ -377,6 +507,16 @@ namespace WallstopStudios.DxAudio.Tests.Editor
                 _shapes = shapes;
             }
 
+            public bool TrySetParameter(int effectIndex, string parameterKey, float value)
+            {
+                return SetEveryShape(-1, effectIndex, parameterKey, value);
+            }
+
+            public void NotePrepared()
+            {
+                NoteStructure();
+            }
+
             public override void Reset()
             {
                 foreach (DspChain chain in _shapes)
@@ -384,6 +524,69 @@ namespace WallstopStudios.DxAudio.Tests.Editor
                     chain.Reset();
                 }
             }
+
+            protected override bool TryReadFirstShape(int node, int effect, string parameterKey, out float value)
+            {
+                return _shapes[0].TryGetParameter(effect, parameterKey, out value);
+            }
+
+            protected override bool WriteEveryShape(int node, int effect, string parameterKey, float value)
+            {
+                bool updated = false;
+                foreach (DspChain chain in _shapes)
+                {
+                    if (chain.TrySetParameter(effect, parameterKey, value))
+                    {
+                        updated = true;
+                    }
+                }
+
+                return updated;
+            }
+
+            protected override long ReadStructure()
+            {
+                long structure = 0L;
+                foreach (DspChain chain in _shapes)
+                {
+                    structure += chain.StructureVersion;
+                }
+
+                return structure;
+            }
+        }
+
+        private sealed class ThrowingLevel : DspEffect
+        {
+            public override string DisplayName => "Throwing level";
+            public bool Throws { get; set; }
+            public float Level { get; private set; } = 0.75f;
+
+            public override bool TryGetParameter(string parameterKey, out float value)
+            {
+                value = Level;
+                return string.Equals(parameterKey, "level", StringComparison.Ordinal);
+            }
+
+            public override bool TrySetParameter(string parameterKey, float value)
+            {
+                if (!string.Equals(parameterKey, "level", StringComparison.Ordinal))
+                {
+                    return false;
+                }
+
+                if (Throws)
+                {
+                    throw new InvalidOperationException("This shape refuses the value part way through a write.");
+                }
+
+                Level = value;
+                return true;
+            }
+
+            public override void Process(float[] buffer, int offset, int count, int channels) { }
+
+            protected override void PrepareCore(int sampleRate, int maxBlockSize, int channels) { }
         }
     }
 }

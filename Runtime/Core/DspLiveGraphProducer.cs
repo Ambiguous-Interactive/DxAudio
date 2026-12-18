@@ -149,7 +149,7 @@ namespace WallstopStudios.DxAudio
             _draining = true;
             foreach (DspChain chain in _chains)
             {
-                ++chain.ParameterDepth;
+                chain.EnterParameterScope();
             }
 
             try
@@ -160,7 +160,7 @@ namespace WallstopStudios.DxAudio
             {
                 foreach (DspChain chain in _chains)
                 {
-                    --chain.ParameterDepth;
+                    chain.ExitParameterScope();
                 }
 
                 _draining = false;

@@ -1317,7 +1317,7 @@ namespace WallstopStudios.DxAudio
                     }
                     else if (_graph.TryGetChain(node, out chain))
                     {
-                        ++chain.ParameterDepth;
+                        chain.EnterParameterScope();
                         // A change in readability leaves the indexed key intact.
                         bool reuse = 0 <= existingCacheIndex && _resolvedTargets[existingCacheIndex].ChainVersion == chain.StructureVersion;
                         if (reuse)
@@ -1398,7 +1398,7 @@ namespace WallstopStudios.DxAudio
                 {
                     if (chain != null)
                     {
-                        --chain.ParameterDepth;
+                        chain.ExitParameterScope();
                     }
 
                     if (!resolved && start < _baselineCount)
@@ -1542,7 +1542,7 @@ namespace WallstopStudios.DxAudio
 
             if (_graph.TryGetChain(nodeIndex, out DspChain chain))
             {
-                ++chain.ParameterDepth;
+                chain.EnterParameterScope();
                 try
                 {
                     if (effectIndex < 0 && 1 < chain.Count)
@@ -1568,7 +1568,7 @@ namespace WallstopStudios.DxAudio
                 }
                 finally
                 {
-                    --chain.ParameterDepth;
+                    chain.ExitParameterScope();
                 }
             }
 

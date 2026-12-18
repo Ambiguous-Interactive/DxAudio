@@ -119,6 +119,28 @@ namespace WallstopStudios.DxAudio
             return false;
         }
 
+        /// <summary>Sets <paramref name="parameterKey" /> on every effect of the running <see cref="Chain" /> that accepts it.</summary>
+        /// <remarks>
+        /// Every prepared block shape takes the value, so a narrower block sounds the same. The change lasts while this
+        /// chain runs: assigning the same asset again keeps it, and a chain that is selected again after another one ran
+        /// starts from its authored values. A change of audio configuration, such as a new device, rebuilds the chain from
+        /// its asset, which also ends the change. Main thread only.
+        /// </remarks>
+        /// <returns><see langword="false" /> when no chain runs, no effect accepts the key, or the value is not finite.</returns>
+        public bool TrySetParameter(string parameterKey, float value)
+        {
+            DspChainSlot slot = _running;
+            return slot != null && slot.TrySetParameter(parameterKey, value);
+        }
+
+        /// <summary>Sets <paramref name="parameterKey" /> on the effect at <paramref name="effectIndex" /> of the running <see cref="Chain" />.</summary>
+        /// <remarks>Works as <see cref="TrySetParameter(string, float)" /> does, on one effect.</remarks>
+        public bool TrySetParameter(int effectIndex, string parameterKey, float value)
+        {
+            DspChainSlot slot = _running;
+            return slot != null && slot.TrySetParameter(effectIndex, parameterKey, value);
+        }
+
         /// <summary>Runs <paramref name="buffer" /> through the chain in place.</summary>
         /// <remarks>
         /// This is the entry point a test drives: it is what <see cref="OnAudioFilterRead" /> calls. A block no prepared
@@ -316,6 +338,7 @@ namespace WallstopStudios.DxAudio
 
         private void SetMix(DspChainSlot prepared)
         {
+            prepared?.RestoreAuthoredParameters();
             _chain = prepared?.Asset;
             if (prepared != null)
             {

@@ -756,6 +756,7 @@ namespace WallstopStudios.DxAudio
             {
                 host.Chain = track.Chain;
                 host.Graph = track.Graph;
+                host.PlayChain = null;
                 host.RestartEffects();
             }
 

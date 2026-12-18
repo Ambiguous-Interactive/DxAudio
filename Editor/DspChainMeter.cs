@@ -42,13 +42,17 @@ namespace WallstopStudios.DxAudio.Editor
             for (int index = 0; index < hostCount; ++index)
             {
                 AudioFilterHost host = hosts[index];
-                if (host == null || (host.Chain != asset && host.BusChain != asset) || !host.isActiveAndEnabled || !host.IsSounding)
+                if (host == null || (host.Chain != asset && host.PlayChain != asset && host.BusChain != asset) || !host.isActiveAndEnabled || !host.IsSounding)
                 {
                     continue;
                 }
                 if (host.Chain == asset)
                 {
                     Include(host.MeterChain(asset), effects, buffer, ref readings);
+                }
+                if (host.PlayChain == asset)
+                {
+                    Include(host.MeterPlayChain(asset), effects, buffer, ref readings);
                 }
                 if (host.BusChain == asset)
                 {

@@ -1496,6 +1496,149 @@ namespace WallstopStudios.DxAudio.Tests.Editor
         }
 
         [Test]
+        [Category(BaseCategory)]
+        public void PlayChainProcessBufferAndLiveParameterUpdatesAllocateZeroBytes()
+        {
+            using MadeObjects made = new();
+            DspChainAsset chain = made.Track(
+                DspChainAsset.Create(
+                    new[]
+                    {
+                        made.Track(DspFilterAsset.Create(DspFilterMode.LowPass, frequencyHz: 2_400f, quality: 0.7f)),
+                        made.Track(DspFilterAsset.Create(DspFilterMode.LowPass, frequencyHz: 4_200f, quality: 1.0f)),
+                    }
+                )
+            );
+            DspChainAsset playChain = made.Track(DspChainAsset.Create(new[] { made.Track(DspFilterAsset.Create(DspFilterMode.LowPass, frequencyHz: 3_000f, quality: 0.8f)) }));
+            DspChainAsset busChain = made.Track(DspChainAsset.Create(new[] { made.Track(DspFilterAsset.Create(DspFilterMode.LowPass, frequencyHz: 5_000f, quality: 0.9f)) }));
+            DspChainAsset branchChain = made.Track(DspChainAsset.Create(new[] { made.Track(DspFilterAsset.Create(DspFilterMode.LowPass, frequencyHz: 1_800f, quality: 0.75f)) }));
+            DspPolyBlepOscillatorAsset osc = made.Track(DspPolyBlepOscillatorAsset.Create(DspWaveform.Saw, frequencyHz: 220f, gain: 0.25f));
+            DspGraphAsset graph = made.Track(
+                DspGraphAsset.Create(
+                    new[] { new DspGraphNode("in", null), DspGraphNode.ForSource("osc", osc), new DspGraphNode("branch", branchChain), new DspGraphNode("out", null) },
+                    new[] { new DspGraphEdge("in", "branch"), new DspGraphEdge("osc", "branch"), new DspGraphEdge("branch", "out") },
+                    "in",
+                    "out"
+                )
+            );
+
+            AudioFilterHost host = made.Track(new GameObject("alloc-host")).AddComponent<AudioFilterHost>();
+            host.enabled = false;
+            host.PrepareCueLowPass();
+            host.SetCueLowPass(1_600f);
+            host.Chain = chain;
+            host.PlayChain = playChain;
+            host.Graph = graph;
+            host.BusChain = busChain;
+
+            AudioMixBus mixBus = made.Track(new GameObject("alloc-mixbus")).AddComponent<AudioMixBus>();
+            mixBus.enabled = false;
+            mixBus.Chain = playChain;
+            mixBus.Chain = busChain;
+
+            float[] stereoBlock = new float[128];
+            float[] monoBlock = new float[64];
+            int step = 0;
+            int updated = 0;
+
+            void Exercise()
+            {
+                float frequency = 600f + ((step & 15) * 100f);
+                float quality = 0.7f + ((step & 7) * 0.1f);
+                float gain = 0.1f + ((step & 7) * 0.05f);
+                bool ok =
+                    host.TrySetChainParameter("frequencyHz", frequency)
+                    && host.TrySetChainParameter(1, "quality", quality)
+                    && host.TrySetPlayChainParameter("frequencyHz", frequency)
+                    && host.TrySetPlayChainParameter(0, "quality", quality)
+                    && host.TrySetBusParameter("frequencyHz", frequency)
+                    && host.TrySetBusParameter(0, "quality", quality)
+                    && host.TrySetGraphParameter("branch", "frequencyHz", frequency)
+                    && host.TrySetGraphParameter("branch", 0, "quality", quality)
+                    && host.TrySetGraphParameter("osc", "gain", gain)
+                    && mixBus.TrySetParameter("frequencyHz", frequency)
+                    && mixBus.TrySetParameter(0, "quality", quality);
+
+                if (ok)
+                {
+                    ++updated;
+                }
+
+                stereoBlock[0] = 0.5f;
+                monoBlock[0] = 0.5f;
+                host.ProcessBuffer(stereoBlock, 2);
+                host.ProcessBuffer(monoBlock, 1);
+                mixBus.ProcessBuffer(stereoBlock, 2);
+                mixBus.ProcessBuffer(monoBlock, 1);
+
+                if ((step & 31) == 31)
+                {
+                    // A new play hands each stage back and restores what the calls above changed.
+                    host.Chain = chain;
+                    host.PlayChain = playChain;
+                    host.Graph = graph;
+                    host.BusChain = busChain;
+                    host.RestartEffects();
+                    mixBus.Chain = playChain;
+                    mixBus.Chain = busChain;
+                    host.ProcessBuffer(stereoBlock, 2);
+                }
+
+                ++step;
+            }
+
+            Action exercise = Exercise;
+            for (int warmup = 0; warmup < 128; ++warmup)
+            {
+                exercise();
+            }
+
+            Assert.That(updated, Is.EqualTo(128));
+            updated = 0;
+            const int Cycles = 2_000;
+            AllocationCounter.AssertNoAllocations(exercise, Cycles, "warmed play chain blocks, parameter calls on every shape, and restores on a new play");
+            Assert.That(updated, Is.EqualTo(Cycles));
+
+            /*
+                A host prepared just now has never recorded a change. Its first one must find room already made, so each
+                measured call goes to another fresh host. The first host warms the delegate and its literals.
+            */
+            const int FreshHosts = 9;
+            AudioFilterHost[] fresh = new AudioFilterHost[FreshHosts];
+            for (int index = 0; index < FreshHosts; ++index)
+            {
+                AudioFilterHost prepared = made.Track(new GameObject($"alloc-fresh-host-{index}")).AddComponent<AudioFilterHost>();
+                prepared.enabled = false;
+                prepared.Chain = chain;
+                prepared.PlayChain = playChain;
+                prepared.Graph = graph;
+                prepared.BusChain = busChain;
+                fresh[index] = prepared;
+            }
+
+            int nextFresh = 0;
+            int freshUpdated = 0;
+            Action firstChange = () =>
+            {
+                AudioFilterHost target = fresh[nextFresh++];
+                if (
+                    target.TrySetChainParameter("frequencyHz", 700f)
+                    && target.TrySetChainParameter("quality", 0.9f)
+                    && target.TrySetPlayChainParameter("frequencyHz", 700f)
+                    && target.TrySetBusParameter("frequencyHz", 700f)
+                    && target.TrySetGraphParameter("branch", "frequencyHz", 700f)
+                    && target.TrySetGraphParameter("osc", "gain", 0.3f)
+                )
+                {
+                    ++freshUpdated;
+                }
+            };
+            firstChange();
+            AllocationCounter.AssertNoAllocations(firstChange, FreshHosts - 1, "the first parameter changes on a freshly prepared host");
+            Assert.That(freshUpdated, Is.EqualTo(FreshHosts));
+        }
+
+        [Test]
         public void TheProfilerSeesASingleTransientAllocation()
         {
             Action allocate = static () => GC.KeepAlive(new byte[16]);
