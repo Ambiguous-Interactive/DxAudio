@@ -59,6 +59,25 @@ itself; the container keeps its environment outside the checkout instead. Prefer
 
 Regenerate the machine-local MCP configs any time with `npm run mcp:sync`.
 
+## Codex app-server daemon
+
+The `codex` TUI does not run the agent itself. It attaches to a managed app-server daemon, a second copy of Codex
+that Codex installs under `~/.codex/packages/app-server-daemon` and updates on its own. The daemon fetches the model
+list with its own version as `client_version`, so a daemon older than the CLI hides newer models. The npm refresh
+never touches that package, and `~/.codex` is a persisted volume. The daemon's updater runs only while the container
+is up: five minutes after the daemon starts, then hourly. Without help, a Codex release that lands while the
+container is stopped leaves the next start's first session on the previous daemon.
+
+`post_start.py` therefore runs `codex_daemon.py` after the npm refresh. It runs `codex app-server daemon update`,
+which installs the production release and keeps the daemon's hourly updates on. When that fails, times out, or
+leaves the daemon older than the CLI, it pins the CLI's own package with `--from-cli --yes`, and the next start
+returns the daemon to production updates. A daemon newer than the CLI stays, since the copy would downgrade it, and
+so does an equal one that can still update itself. A failure is a warning, never a boot failure. The update can start the
+daemon's updater loop, which passes its environment to every daemon it launches, so it runs with `.env.local`
+loaded. Check the versions with `codex app-server daemon version` while a session is open: `appServerVersion`
+should be at least `cliVersion`. To align by hand, run `python3 .devcontainer/codex_daemon.py`. That restarts a
+running daemon, so restart open `codex` sessions afterwards.
+
 ## Antigravity CLI (`agy`)
 
 The Antigravity CLI is a native single binary, not an npm package. The image bakes the vendor manifest's latest

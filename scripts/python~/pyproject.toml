@@ -83,6 +83,7 @@ include = [
     "../../.net-tests/UnityValidation/_fake_lifetime.py",
     "check.py",
     "../../.devcontainer/antigravity_cli.py",
+    "../../.devcontainer/codex_daemon.py",
     "../brand_check.py",
     "../dotnet_sdk_check.py",
     "../tests/test_dotnet_sdk_check.py",

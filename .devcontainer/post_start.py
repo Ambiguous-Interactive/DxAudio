@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
-"""Post-start script: refresh moving npm CLIs and regenerate MCP configs on every
-container start. This is what makes the setup durable across full rebuilds and
-fresh clones: everything machine-local is derived from committed scripts plus
-the gitignored .env.local.
+"""Post-start script: refresh moving npm CLIs, bring Codex's managed daemon up to
+the refreshed CLI, and regenerate MCP configs on every container start. This is
+what makes the setup durable across full rebuilds and fresh clones: everything
+machine-local is derived from committed scripts plus the gitignored .env.local.
 
 Typed Python port of ``post-start.sh`` (issue #171).
 """
@@ -67,6 +67,24 @@ def refresh_antigravity(workspace: Path) -> None:
     code = run_child([sys.executable, ".devcontainer/antigravity_cli.py"], workspace, env)
     if code != 0:
         print("⚠️  Antigravity CLI refresh failed; keeping the image-baked version.", file=sys.stderr)
+
+
+def align_codex_daemon(workspace: Path, environment: Dict[str, str]) -> None:
+    """Bring Codex's managed app-server daemon up to the refreshed CLI before the first session.
+
+    The ``codex`` TUI attaches to a daemon that lives in the persisted
+    ``~/.codex`` volume and updates itself only while the container runs, so a
+    release that landed while the container was stopped would serve the first
+    session from the previous daemon and hide the newer models. The update may
+    spawn the daemon's updater loop, which launches every later daemon with its
+    own environment, so it gets the .env.local-loaded one, like the opencode
+    warm attach. A failure warns and never stops the boot.
+    """
+    env: Dict[str, str] = dict(environment)
+    env["DXAUDIO_CODEX_DAEMON_UPDATE_TIMEOUT_SECONDS"] = environment.get("DXAUDIO_CODEX_DAEMON_UPDATE_TIMEOUT_SECONDS") or "90"
+    code = run_child([sys.executable, ".devcontainer/codex_daemon.py"], workspace, env)
+    if code != 0:
+        print("⚠️  Codex daemon alignment failed; the first codex session may use an older daemon.", file=sys.stderr)
 
 
 def repair_agent_config_ownership(home: Path) -> None:
@@ -210,6 +228,10 @@ def main(argv: Sequence[str]) -> int:
     env = child_env_with_env_local(workspace)
     repair_credential_aliases(workspace, env)
     run_child_strict([sys.executable, ".llm/mcp/sync_mcp.py", str(workspace)], workspace, env)
+
+    # After the sync, so a restarted daemon reads the regenerated config, and
+    # with the file reloaded, so a credential the repair rewrote reaches it.
+    align_codex_daemon(workspace, child_env_with_env_local(workspace))
 
     if shutil.which("opencode") is not None:
         recycle_stale_service(workspace)
