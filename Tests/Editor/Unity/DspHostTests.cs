@@ -1777,8 +1777,9 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             host.BusChain = Chain(made, busStage);
 
             int channels = host.ChannelCount;
-            float[] block = new float[128 * channels];
-            for (int index = 0; index < block.Length; ++index)
+            int samples = 128 * channels;
+            float[] block = new float[samples];
+            for (int index = 0; index < samples; ++index)
             {
                 block[index] = ((index / channels) & 1) == 0 ? 1f : -1f;
             }
