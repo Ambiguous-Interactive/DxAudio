@@ -1,0 +1,195 @@
+#!/usr/bin/env python3
+"""Keep Codex's managed app-server daemon at least as new as the npm CLI.
+
+The ``codex`` TUI does not run the agent itself. With the stable
+``daemon_auto_start`` feature it attaches to a managed app-server daemon: a
+second copy of Codex that Codex installs under
+``$CODEX_HOME/packages/app-server-daemon`` and updates on its own. The daemon,
+not the TUI, requests ``/models?client_version=<daemon version>``, so the model
+picker offers only what the daemon's version supports.
+
+``install_npm_tools.py`` refreshes the npm package and never touches that
+daemon. ``~/.codex`` is the ``dxaudio-codex-home`` volume, so the daemon
+package outlives restarts and rebuilds, and its updater runs only while the
+container is up: five minutes after the daemon starts, then hourly. A Codex
+release that lands while the container is stopped therefore leaves the next
+start's first session on the previous daemon, which hides the newer models
+until the updater restarts the daemon mid-session.
+
+This step runs on every start, after the npm refresh:
+
+1. ``codex app-server daemon update`` installs the production release and
+   leaves the package unpinned, so the daemon's hourly updater keeps running.
+2. When that fails, times out, installs nothing (a fresh volume reports
+   ``unsupported``), or leaves the daemon older than the CLI,
+   ``codex app-server daemon update --from-cli --yes`` copies the CLI's own
+   package and pins it. The next start's production update unpins it.
+
+``codex app-server daemon version`` needs a running daemon, and none runs at
+container start, so the step reads the ``installedVersion`` field of the
+JSON report each update prints. A missing CLI or a failed alignment is a
+warning, never a boot failure. Stdlib-only and typed, like the other
+lifecycle scripts (issue #171).
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import os
+import re
+import shutil
+import subprocess
+import sys
+from typing import TYPE_CHECKING, cast
+
+if TYPE_CHECKING:
+    from collections.abc import Sequence
+
+COMMAND = "codex"
+TIMEOUT_VARIABLE = "DXAUDIO_CODEX_DAEMON_UPDATE_TIMEOUT_SECONDS"
+DEFAULT_UPDATE_TIMEOUT_SECONDS = 300
+# The CLI copy is a local file copy; this bound only stops a wedged process.
+PIN_TIMEOUT_SECONDS = 120
+VERSION_PATTERN = re.compile(r"([0-9]+)\.([0-9]+)\.([0-9]+)([-+][0-9A-Za-z.-]+)?")
+PRODUCTION_UPDATE: tuple[str, ...] = ()
+PIN_FROM_CLI: tuple[str, ...] = ("--from-cli", "--yes")
+
+
+def update_timeout() -> int:
+    raw = os.environ.get(TIMEOUT_VARIABLE) or ""
+    if re.fullmatch(r"[1-9][0-9]*", raw) is None:
+        if raw:
+            print(
+                f"⚠️  {TIMEOUT_VARIABLE} must be a positive integer; using {DEFAULT_UPDATE_TIMEOUT_SECONDS}s.",
+                file=sys.stderr,
+            )
+        return DEFAULT_UPDATE_TIMEOUT_SECONDS
+    return int(raw)
+
+
+def version_key(text: str) -> tuple[int, int, int] | None:
+    """Return the numeric release of the first version in ``text``, if any."""
+    match = VERSION_PATTERN.search(text)
+    if match is None:
+        return None
+    return int(match.group(1)), int(match.group(2)), int(match.group(3))
+
+
+def probe_cli_version(resolved: str) -> str:
+    try:
+        completed = subprocess.run(  # noqa: S603 - resolved binary path with fixed flag.
+            [resolved, "--version"],
+            stdin=subprocess.DEVNULL,
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            check=False,
+            timeout=30,
+        )
+    except (OSError, subprocess.SubprocessError):
+        return ""
+    match = VERSION_PATTERN.search((completed.stdout or "") + (completed.stderr or ""))
+    return match.group(0) if match else ""
+
+
+def last_report(stdout: str) -> dict[str, object] | None:
+    """Return the last JSON object line the update printed, if any."""
+    for line in reversed(stdout.splitlines()):
+        candidate = line.strip()
+        if not candidate.startswith("{"):
+            continue
+        try:
+            parsed: object = json.loads(candidate)
+        except ValueError:
+            continue
+        if isinstance(parsed, dict):
+            return cast("dict[str, object]", parsed)
+    return None
+
+
+def run_update(resolved: str, arguments: Sequence[str], timeout: int) -> tuple[str, str]:
+    """Run one daemon package update; return (installed version, failure reason)."""
+    try:
+        # stdin is closed so the update never waits on a confirmation prompt.
+        completed = subprocess.run(  # noqa: S603 - resolved binary path with fixed subcommands.
+            [resolved, "app-server", "daemon", "update", *arguments],
+            stdin=subprocess.DEVNULL,
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            check=False,
+            timeout=timeout,
+        )
+    except subprocess.TimeoutExpired:
+        return "", f"timed out after {timeout}s"
+    except (OSError, subprocess.SubprocessError) as error:
+        return "", f"could not run ({error})"
+    if completed.returncode:
+        return "", f"exited {completed.returncode}"
+    report = last_report(completed.stdout or "")
+    if report is None:
+        return "", "printed no status report"
+    installed = report.get("installedVersion")
+    if isinstance(installed, str) and version_key(installed) is not None:
+        return installed, ""
+    status = report.get("status")
+    return "", f"installed nothing (status {status if isinstance(status, str) else 'unknown'})"
+
+
+def align() -> int:
+    if sys.platform != "win32" and os.geteuid() == 0:
+        print(
+            "⚠️  Skipping the Codex daemon alignment for root; the daemon belongs to the container user's ~/.codex.",
+            file=sys.stderr,
+        )
+        return 0
+    resolved = shutil.which(COMMAND)
+    if resolved is None:
+        print(
+            f"⚠️  Codex CLI ({COMMAND}) is not installed; skipping the daemon alignment. Run install_npm_tools.py or rebuild.",
+            file=sys.stderr,
+        )
+        return 0
+    cli = probe_cli_version(resolved)
+    cli_key = version_key(cli)
+    if cli_key is None:
+        print(
+            f"⚠️  {COMMAND} --version reported no version; skipping the daemon alignment.",
+            file=sys.stderr,
+        )
+        return 0
+    installed, failure = run_update(resolved, PRODUCTION_UPDATE, update_timeout())
+    installed_key = version_key(installed)
+    if installed_key is not None and installed_key >= cli_key:
+        print(f"   Codex daemon {installed} (production updates on; CLI {cli}).")
+        return 0
+    reason = failure or f"installed {installed}, older than CLI {cli}"
+    pinned, pin_failure = run_update(resolved, PIN_FROM_CLI, PIN_TIMEOUT_SECONDS)
+    pinned_key = version_key(pinned)
+    if pinned_key is not None and pinned_key >= cli_key:
+        print(
+            f"   Codex daemon pinned to CLI {pinned} because the production update {reason}; the next start retries production updates."
+        )
+        return 0
+    print(
+        f"⚠️  Codex daemon alignment failed: the production update {reason}, and the CLI copy "
+        f"{pin_failure or f'installed {pinned}, older than CLI {cli}'}. The first session may run an older "
+        f"daemon that hides newer models. Run '{COMMAND} app-server daemon update' to retry.",
+        file=sys.stderr,
+    )
+    return 0
+
+
+def main(argv: Sequence[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(
+        description="Bring Codex's managed app-server daemon up to at least the installed CLI version."
+    )
+    parser.parse_args(argv)
+    return align()
+
+
+if __name__ == "__main__":
+    sys.exit(main())

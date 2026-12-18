@@ -80,7 +80,13 @@ class Sandbox:
         shutil.copy(LIFECYCLE_DIR / "env-local.sh", self.ws / ".devcontainer" / "env-local.sh")
         for name in ("env_local.py", "recycle_stale_opencode_service.py"):
             shutil.copy(LIFECYCLE_DIR / name, self.ws / ".devcontainer" / name)
-        for relative in (".devcontainer/install_npm_tools.py", ".devcontainer/ai_backends.py", ".devcontainer/antigravity_cli.py", ".llm/mcp/sync_mcp.py"):
+        for relative in (
+            ".devcontainer/install_npm_tools.py",
+            ".devcontainer/ai_backends.py",
+            ".devcontainer/antigravity_cli.py",
+            ".devcontainer/codex_daemon.py",
+            ".llm/mcp/sync_mcp.py",
+        ):
             self.write_stub(self.ws / relative, STUB_RECORD)
         self.write_stub(self.stubs / "node", STUB_RECORD)
         # Credential-shaped variables are scrubbed from the child environment:
@@ -428,7 +434,7 @@ def case_post_start_replaces_block_and_loads_env() -> None:
         assert_bashrc(sandbox.zshrc(), sandbox.ws, sandbox.home, precedence=True, above_lines=[])
         calls = stub_calls(sandbox.marker_lines())
         envs = stub_envs(sandbox.marker_lines())
-        assert_true(len(calls) >= 5, f"expected the install, antigravity, backend, doctor, and sync calls, got {calls}")
+        assert_true(len(calls) >= 6, f"expected the install, antigravity, backend, doctor, sync, and codex daemon calls, got {calls}")
         assert_true(
             calls[0].startswith("STUB install_npm_tools.py|")
             and calls[1].startswith("STUB antigravity_cli.py|")
@@ -439,6 +445,25 @@ def case_post_start_replaces_block_and_loads_env() -> None:
         assert_true(calls[4].startswith("STUB sync_mcp.py|"), f"the sync runs after the doctor, got {calls}")
         assert_true("GITHUB_PERSONAL_ACCESS_TOKEN=stale-value;" in envs[0], f"children before the load see the exported value, got {envs[0]}")
         assert_true("GITHUB_PERSONAL_ACCESS_TOKEN=file-value;" in envs[4], f"children after the load see the file value, got {envs[4]}")
+        assert_true(
+            calls[5].startswith("STUB codex_daemon.py|"),
+            f"the Codex daemon alignment runs after the npm refresh and the sync, got {calls}",
+        )
+        assert_true(
+            "GITHUB_PERSONAL_ACCESS_TOKEN=file-value;" in envs[5],
+            f"the daemon updater it may spawn must carry the loaded credentials, got {envs[5]}",
+        )
+
+        sandbox.write_stub(sandbox.ws / ".devcontainer/codex_daemon.py", FAILING_STUB)
+        sandbox.marker.unlink()
+        code, output = sandbox.run("post_start.py")
+        assert_exit_code(0, "post_start should tolerate the Codex daemon alignment failing", code)
+        assert_true(
+            "Codex daemon alignment failed; the first codex session may use an older daemon." in output,
+            f"the post_start Codex daemon failure should warn, got:\n{output}",
+        )
+        assert_true("✅ DxAudio dev container ready." in output, f"post_start should finish after a Codex daemon warning, got:\n{output}")
+        sandbox.write_stub(sandbox.ws / ".devcontainer/codex_daemon.py", STUB_RECORD)
 
         sandbox.write_stub(sandbox.ws / ".devcontainer/antigravity_cli.py", FAILING_STUB)
         sandbox.marker.unlink()
@@ -515,6 +540,11 @@ def case_post_start_warms_with_repaired_credentials() -> None:
                 "GITHUB_PERSONAL_ACCESS_TOKEN=repaired-value;" in line,
                 f"the warm attach must carry the repaired credential, got: {line}",
             )
+        daemon_calls = [line for line in sandbox.marker_lines() if line.startswith("STUB codex_daemon.py|")]
+        assert_true(
+            len(daemon_calls) == 1 and "GITHUB_PERSONAL_ACCESS_TOKEN=repaired-value;" in daemon_calls[0],
+            f"the Codex daemon alignment must carry the repaired credential, got {daemon_calls}",
+        )
         print(output)
     finally:
         sandbox.cleanup()
@@ -536,6 +566,10 @@ AGY_STUB = (
 
 
 def run_antigravity_cli(sandbox: Sandbox, euid: int = 1000) -> Tuple[int, str]:
+    return run_refresh_tool(sandbox, "antigravity_cli.py", euid)
+
+
+def run_refresh_tool(sandbox: Sandbox, script_name: str, euid: int) -> Tuple[int, str]:
     # Isolate the effective UID inside the child process so root-run test
     # environments never trigger the root guard unintentionally and concurrent
     # cases in the parent process stay untouched.
@@ -547,7 +581,7 @@ def run_antigravity_cli(sandbox: Sandbox, euid: int = 1000) -> Tuple[int, str]:
         "runpy.run_path(script, run_name='__main__')\n"
     )
     completed = subprocess.run(
-        [sys.executable, "-c", runner, str(LIFECYCLE_DIR / "antigravity_cli.py")],
+        [sys.executable, "-c", runner, str(LIFECYCLE_DIR / script_name)],
         env=sandbox.env,
         capture_output=True,
         text=True,
@@ -630,6 +664,139 @@ def case_antigravity_refresh_updates_and_tolerates_failure() -> None:
         sandbox.cleanup()
 
 
+# Plays the shapes the real CLI prints (pinned from codex-cli 0.177.3): one
+# JSON report per update, a null installedVersion with status "unsupported"
+# on a volume with no daemon package yet, and a prompt-free pinned CLI copy.
+CODEX_STUB = r"""#!/usr/bin/env bash
+cli="${CODEX_CLI_VERSION:-0.177.3}"
+if [ "$1" = "--version" ]; then printf 'codex-cli %s\n' "$cli"; exit 0; fi
+if [ "$1 $2 $3" != "app-server daemon update" ]; then exit 2; fi
+shift 3
+printf 'STUB codex| update%s\n' "${*:+ $*}" >> "$MARKER"
+if [ "$*" = "--from-cli --yes" ]; then
+  mode="${CODEX_PIN_MODE:-ok}"; version="$cli"
+else
+  mode="${CODEX_PRODUCTION_MODE:-ok}"; version="${CODEX_PRODUCTION_VERSION:-$cli}"
+fi
+case "$mode" in
+  ok) printf 'progress line\n{"status":"updated","installedVersion":"%s","runningVersion":null}\n' "$version" ;;
+  unsupported) printf '{"status":"unsupported","installedVersion":null,"runningVersion":null}\n' ;;
+  silent) printf 'no report\n' ;;
+  fail) printf 'error: installer unavailable\n' >&2; exit 1 ;;
+  hang) exec sleep 5 ;;
+esac
+exit 0
+"""
+
+CODEX_MODE_KEYS = ("CODEX_CLI_VERSION", "CODEX_PRODUCTION_MODE", "CODEX_PRODUCTION_VERSION", "CODEX_PIN_MODE", "DXAUDIO_CODEX_DAEMON_UPDATE_TIMEOUT_SECONDS")
+
+
+def run_codex_daemon(sandbox: Sandbox, euid: int = 1000, **modes: str) -> Tuple[int, str, List[str]]:
+    """Run one alignment with fresh stub modes; return its exit code, output, and update calls."""
+    for key in CODEX_MODE_KEYS:
+        sandbox.env.pop(key, None)
+    sandbox.env.update(modes)
+    if sandbox.marker.is_file():
+        sandbox.marker.unlink()
+    code, output = run_refresh_tool(sandbox, "codex_daemon.py", euid)
+    return code, output, [line for line in sandbox.marker_lines() if line.startswith("STUB codex|")]
+
+
+PRODUCTION_CALL = "STUB codex| update"
+PIN_CALL = "STUB codex| update --from-cli --yes"
+
+
+def case_codex_daemon_skips_without_cli_or_as_root() -> None:
+    """No CLI, or a root run, is a warning that never touches a daemon package."""
+    sandbox = Sandbox()
+    try:
+        code, output, calls = run_codex_daemon(sandbox)
+        assert_exit_code(0, "a missing codex is a warning, never a boot failure", code)
+        assert_true("is not installed" in output, f"the missing CLI should warn with the remediation, got:\n{output}")
+        assert_true(calls == [], f"a missing CLI must not run an update, got {calls}")
+
+        sandbox.write_stub(sandbox.stubs / "codex", CODEX_STUB)
+        code, output, calls = run_codex_daemon(sandbox, euid=0)
+        assert_exit_code(0, "a root run skips the alignment cleanly", code)
+        assert_true("Skipping the Codex daemon alignment for root" in output, f"root should warn and skip, got:\n{output}")
+        assert_true(calls == [], f"a root run must not touch the daemon package, got {calls}")
+        print(output)
+    finally:
+        sandbox.cleanup()
+
+
+def case_codex_daemon_keeps_production_updates_when_current() -> None:
+    """A production release at or past the CLI stays unpinned, so its hourly updater keeps running."""
+    sandbox = Sandbox()
+    try:
+        sandbox.write_stub(sandbox.stubs / "codex", CODEX_STUB)
+        code, output, calls = run_codex_daemon(sandbox)
+        assert_exit_code(0, "a current production daemon exits zero", code)
+        assert_true(calls == [PRODUCTION_CALL], f"a current daemon must not be pinned, got {calls}")
+        assert_true(
+            "Codex daemon 0.177.3 (production updates on; CLI 0.177.3)." in output,
+            f"the aligned versions should be reported, got:\n{output}",
+        )
+
+        code, output, calls = run_codex_daemon(sandbox, CODEX_PRODUCTION_VERSION="0.178.0")
+        assert_exit_code(0, "a production daemon newer than the CLI exits zero", code)
+        assert_true(calls == [PRODUCTION_CALL], f"a newer production daemon must not be downgraded to the CLI, got {calls}")
+        assert_true("Codex daemon 0.178.0" in output, f"the newer daemon should be reported, got:\n{output}")
+        print(output)
+    finally:
+        sandbox.cleanup()
+
+
+def case_codex_daemon_pins_cli_when_production_falls_short() -> None:
+    """Every way the production update can leave the daemon behind the CLI pins the CLI's own package."""
+    sandbox = Sandbox()
+    try:
+        sandbox.write_stub(sandbox.stubs / "codex", CODEX_STUB)
+        shortfalls: Tuple[Tuple[Dict[str, str], str], ...] = (
+            ({"CODEX_PRODUCTION_VERSION": "0.174.0"}, "installed 0.174.0, older than CLI 0.177.3"),
+            ({"CODEX_PRODUCTION_MODE": "fail"}, "exited 1"),
+            ({"CODEX_PRODUCTION_MODE": "unsupported"}, "installed nothing (status unsupported)"),
+            ({"CODEX_PRODUCTION_MODE": "silent"}, "printed no status report"),
+            (
+                {"CODEX_PRODUCTION_MODE": "hang", "DXAUDIO_CODEX_DAEMON_UPDATE_TIMEOUT_SECONDS": "1"},
+                "timed out after 1s",
+            ),
+        )
+        for modes, reason in shortfalls:
+            code, output, calls = run_codex_daemon(sandbox, **modes)
+            assert_exit_code(0, f"a production shortfall ({reason}) still exits zero", code)
+            assert_true(calls == [PRODUCTION_CALL, PIN_CALL], f"a production shortfall ({reason}) should pin the CLI, got {calls}")
+            assert_true(
+                "Codex daemon pinned to CLI 0.177.3" in output and reason in output,
+                f"the pin should name its reason ({reason}), got:\n{output}",
+            )
+        print(output)
+    finally:
+        sandbox.cleanup()
+
+
+def case_codex_daemon_warns_when_alignment_fails() -> None:
+    """When neither update aligns the daemon, the boot continues with the retry command named."""
+    sandbox = Sandbox()
+    try:
+        sandbox.write_stub(sandbox.stubs / "codex", CODEX_STUB)
+        code, output, calls = run_codex_daemon(sandbox, CODEX_PRODUCTION_MODE="fail", CODEX_PIN_MODE="fail")
+        assert_exit_code(0, "a failed alignment is a warning, never a boot failure", code)
+        assert_true(calls == [PRODUCTION_CALL, PIN_CALL], f"both updates should be attempted, got {calls}")
+        assert_true(
+            "Codex daemon alignment failed" in output and "codex app-server daemon update" in output,
+            f"the failure should warn with the retry command, got:\n{output}",
+        )
+
+        code, output, calls = run_codex_daemon(sandbox, DXAUDIO_CODEX_DAEMON_UPDATE_TIMEOUT_SECONDS="not-a-number")
+        assert_exit_code(0, "an invalid timeout override still aligns", code)
+        assert_true("must be a positive integer" in output, f"an invalid timeout override should warn, got:\n{output}")
+        assert_true(calls == [PRODUCTION_CALL], f"the default timeout should still run the production update, got {calls}")
+        print(output)
+    finally:
+        sandbox.cleanup()
+
+
 def case_update_content_restores_and_syncs_only_when_present() -> None:
     sandbox = Sandbox()
     try:
@@ -697,6 +864,10 @@ def main() -> int:
         ("PostStart_WarmsWithRepairedCredentials", case_post_start_warms_with_repaired_credentials),
         ("AntigravityRefresh_WarnsWhenBinaryIsMissing", case_antigravity_refresh_warns_when_binary_is_missing),
         ("AntigravityRefresh_UpdatesAndToleratesFailure", case_antigravity_refresh_updates_and_tolerates_failure),
+        ("CodexDaemon_SkipsWithoutCliOrAsRoot", case_codex_daemon_skips_without_cli_or_as_root),
+        ("CodexDaemon_KeepsProductionUpdatesWhenCurrent", case_codex_daemon_keeps_production_updates_when_current),
+        ("CodexDaemon_PinsCliWhenProductionFallsShort", case_codex_daemon_pins_cli_when_production_falls_short),
+        ("CodexDaemon_WarnsWhenAlignmentFails", case_codex_daemon_warns_when_alignment_fails),
         ("UpdateContent_RestoresAndSyncsOnlyWhenPresent", case_update_content_restores_and_syncs_only_when_present),
         ("Lifecycle_MissingWorkspaceFailsForEveryEntry", case_missing_workspace_fails_for_every_entry),
     ])
