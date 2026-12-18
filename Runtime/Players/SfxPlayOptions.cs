@@ -115,10 +115,11 @@ namespace WallstopStudios.DxAudio
             set => _delaySeconds = value;
         }
 
-        /// <summary>The <c>AudioSettings.dspTime</c> to start the sound at, sample-accurate, as <c>AudioSource.PlayScheduled</c> does. Zero starts it at once.</summary>
+        /// <summary>The <c>AudioSettings.dspTime</c> to start the sound at, sample-accurate, as <c>AudioSource.PlayScheduled</c> does. Zero leaves the start to <see cref="DelaySeconds"/>.</summary>
         /// <remarks>
         /// The play claims its voice at once, and the voice counts as busy while it waits. A time already past starts the sound as soon as Unity
-        /// can. A negative time starts it at once, and a time that is not finite drops the play as <see cref="SfxDropReason.NotPlayable"/>.
+        /// can. A negative time counts as zero, since the DSP clock is never negative, and a time that is not finite drops the play as
+        /// <see cref="SfxDropReason.NotPlayable"/>.
         /// </remarks>
         public double StartDspTime
         {

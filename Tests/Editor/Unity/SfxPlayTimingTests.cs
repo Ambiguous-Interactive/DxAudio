@@ -329,6 +329,31 @@ namespace WallstopStudios.DxAudio.Tests.Editor
         }
 
         [Test]
+        public void ANegativeStartTimeCountsAsZeroSoItsDelayStillWaits()
+        {
+            using MadeObjects made = new();
+            SfxCue cue = Cue(made, OneShot(made));
+            SfxPlayer player = SfxPlayer(made, SfxLibrary.Create(new[] { cue }, voiceCount: 1));
+            AudioSource voice = OnlyVoice(player);
+
+            Assert.That(
+                player.Play(
+                    cue,
+                    new SfxPlayOptions
+                    {
+                        StartDspTime = -1d,
+                        DelaySeconds = LongWaitSeconds,
+                        FadeInSeconds = 1f,
+                    }
+                ),
+                Is.True
+            );
+            player.Tick(0.5f);
+            AssertLevel(voice, 0f, "the delay counts from now, as it does with no start time");
+            Assert.That(voice.isPlaying, Is.True, "the voice waits for its delay");
+        }
+
+        [Test]
         public void AFadeStartedThisFrameRisesFromTheNextFrame()
         {
             using MadeObjects made = new();
