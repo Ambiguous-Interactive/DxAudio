@@ -15,7 +15,7 @@ namespace WallstopStudios.DxAudio.Tooling
     /// names each use of <c>System.HashCode</c>; each <c>GetHashCode()</c> on a string, tuple, float, double, enum or the builder itself, or
     /// on a type that does not resolve here; all arithmetic in a method named <c>GetHashCode</c> or ending in <c>Hash</c>; and elsewhere a
     /// combine whose operand calls such a method. A bucket index from one finished hash, made with <c>&amp;</c>, <c>%</c> or <c>/</c>, is
-    /// not a combine. A hash kept in a local and combined later is beyond a syntax check.
+    /// not a combine, and neither is building a string. A hash kept in a local and combined later is beyond a syntax check.
     /// </remarks>
     internal static class HashCodes
     {
@@ -64,7 +64,7 @@ namespace WallstopStudios.DxAudio.Tooling
                 {
                     CheckHashCall(invocation, model, findings);
                 }
-                else if (IsCombine(node) && !IsCombine(Enclosing(node)))
+                else if (IsCombine(node, model) && !IsCombine(Enclosing(node), model))
                 {
                     findings.Add(
                         $"{SourceChecks.Location(node)}: [hash-combine] '{node}' combines hash codes by hand. "
@@ -122,7 +122,7 @@ namespace WallstopStudios.DxAudio.Tooling
             return symbol is INamedTypeSymbol { Name: "HashCode", ContainingNamespace: { Name: "System", ContainingNamespace: { IsGlobalNamespace: true } } };
         }
 
-        private static bool IsCombine(SyntaxNode node)
+        private static bool IsCombine(SyntaxNode node, SemanticModel model)
         {
             if (node == null)
             {
@@ -130,7 +130,7 @@ namespace WallstopStudios.DxAudio.Tooling
             }
 
             bool combines = Combines.Contains(node.Kind());
-            if (!combines && !Indexes.Contains(node.Kind()))
+            if ((!combines && !Indexes.Contains(node.Kind())) || model.GetTypeInfo(node).Type is { SpecialType: SpecialType.System_String })
             {
                 return false;
             }
@@ -140,7 +140,14 @@ namespace WallstopStudios.DxAudio.Tooling
                 return true;
             }
 
-            return combines && Operands(node).Any(operand => operand.DescendantNodesAndSelf().OfType<InvocationExpressionSyntax>().Any(call => IsHashName(CallName(call))));
+            return combines
+                && Operands(node).Any(operand => operand.DescendantNodesAndSelf(IsNotIndex).OfType<InvocationExpressionSyntax>().Any(call => IsHashName(CallName(call))));
+        }
+
+        // A bucket index made from a finished hash ends the search for a hash call, so an offset added to the index is not a combine.
+        private static bool IsNotIndex(SyntaxNode node)
+        {
+            return !Indexes.Contains(node.Kind());
         }
 
         private static IEnumerable<ExpressionSyntax> Operands(SyntaxNode node)

@@ -43,7 +43,9 @@ namespace WallstopStudios.DxAudio.Controls
             int custom = NodeHash(first) * 31; // flagged: hash-combine
             int bucket = (first.GetHashCode() & int.MaxValue) % slots.Length;
             int scaled = second.GetHashCode() / 2;
-            return mixed + shifted + custom + bucket + scaled + guarded;
+            int offset = ((first.GetHashCode() & int.MaxValue) % slots.Length) + 1;
+            string label = "hash " + first.GetHashCode();
+            return mixed + shifted + custom + bucket + scaled + guarded + offset + label.Length;
         }
 
         internal static int HelperForms(object first, string second, float third)
