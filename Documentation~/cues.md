@@ -87,12 +87,34 @@ _sfx.Play("door/creak", new SfxPlayOptions { PitchScale = 0.8f, PanStereo = -0.5
 | `MixerGroupOverride` | Sends the play to this group in place of the cue's override and the library's group.                    |
 | `PriorityOverride`   | Claims and keeps the voice with this priority in place of the cue's.                                    |
 | `Context`            | Chooses a take for a gameplay context, as `PlayForContext` does.                                        |
+| `FollowTarget`       | Moves a positional cue with this transform on each update, in place of `Position`.                      |
+| `DelaySeconds`       | Starts the sound this many seconds later, as `AudioSource.PlayDelayed` does.                            |
+| `StartDspTime`       | Starts the sound at this `AudioSettings.dspTime`, as `AudioSource.PlayScheduled` does.                  |
+| `FadeInSeconds`      | Raises the level from silence over this many seconds, from when the sound starts.                       |
+| `FadeInEase`         | Shapes the fade-in. The default is `Linear`.                                                            |
 
 `WithPitchSemitones` and `WithPitchCents` set `PitchScale` through `AudioPitchMath`. Each `With*` method
 returns a changed copy, so one template can serve many plays. NaN keeps the authored value. A positional
-cue with a position that is not finite, or a priority that names no `SfxPriority` value, drops the play as
-`NotPlayable`.
+cue with a position that is not finite, a priority that names no `SfxPriority` value, or a delay or start
+time that is not finite, drops the play as `NotPlayable`.
 Building and passing options allocates nothing.
+
+### Time and move one play
+
+<!-- snippet: unity statements SfxPlayer _sfx, SfxCue cue, Transform enemy -->
+
+```csharp
+_sfx.Play(cue, SfxPlayOptions.Default.WithFollowTarget(enemy).WithFadeInSeconds(0.5f)); // moves with the enemy
+_sfx.Play(cue, new SfxPlayOptions { DelaySeconds = 0.25f });                          // a quarter second late
+_sfx.Play(cue, new SfxPlayOptions { StartDspTime = AudioSettings.dspTime + 1.0 });    // on the audio clock
+```
+
+A follow stops, and the voice stays where it is, when the target is destroyed or `TrySetLoopPosition` places
+the voice. A delayed or scheduled play takes its voice at once, and the voice counts as busy while it waits.
+A fade-in starts with the sound and holds while the player or the listener is paused. `Volume` and
+`TrySetLoopGain` scale the rising level. `RestartLoop` starts a driven pass at once and keeps the fade where it
+is. Follows and fades move in `Update`, so they hold while the player is disabled, and `Update` does no work for
+a voice that does not follow or fade.
 
 ## Loops
 

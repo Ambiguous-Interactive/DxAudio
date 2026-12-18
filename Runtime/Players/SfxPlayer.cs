@@ -274,6 +274,9 @@ namespace WallstopStudios.DxAudio
 
         internal DspVoicePool DspPool => _dspPool;
 
+        /// <summary>How many voices fade or follow a target, so <c>Update</c> has per-voice work.</summary>
+        internal int AnimatedVoiceCount => _animatedCount;
+
         private float EffectiveVolume =>
 #if UNITY_EDITOR
             _volume * _auditionGain;
@@ -317,6 +320,7 @@ namespace WallstopStudios.DxAudio
 #endif
         private int[] _heldVoices = Array.Empty<int>();
         private int _heldCount;
+        private int _animatedCount;
         private bool _preparing;
         private AudioClip _pendingClip;
         private bool _reportingDrop;
@@ -350,6 +354,63 @@ namespace WallstopStudios.DxAudio
         private static float ChooseLowPassHertz(float requested, float drawn)
         {
             return 0f < requested ? AudioMath.Clamp(requested, SfxVariation.LowestLowPassHertz, SfxVariation.HighestLowPassHertz) : drawn;
+        }
+
+        /// <summary>Starts the sound now, after a delay, or at a DSP time, and records when it becomes audible.</summary>
+        /// <remarks>Unity reports a waiting source as playing, so the pool treats it as busy. Both times are finite here.</remarks>
+        private static void StartVoice(AudioSource voice, ref VoicePlayback active, float delaySeconds, double startDspTime)
+        {
+            float delay = 0f < delaySeconds ? delaySeconds : 0f;
+            if (0d < startDspTime)
+            {
+                double startAt = startDspTime + delay;
+                voice.PlayScheduled(startAt);
+                // A time already past starts the sound now, so its fade counts from now.
+                active.startsAt = Math.Max(startAt, AudioSettings.dspTime);
+            }
+            else if (0f < delay)
+            {
+                active.startsAt = AudioSettings.dspTime + delay;
+                voice.PlayDelayed(delay);
+            }
+            else
+            {
+                active.startsAt = 0d;
+                voice.Play();
+            }
+        }
+
+        /// <summary>Moves one voice's fade on, once its sound has started.</summary>
+        /// <param name="frame">The frame this update runs in.</param>
+        /// <param name="now">The DSP time of this update.</param>
+        private static void Fade(AudioSource voice, ref VoicePlayback active, float step, float volume, int frame, double now)
+        {
+            float advance = step;
+            if (0d < active.startsAt)
+            {
+                if (now < active.startsAt)
+                {
+                    return;
+                }
+
+                // Count only the part of this frame after the sound started.
+                advance = Math.Min(step, (float)(now - active.startsAt));
+                active.startsAt = 0d;
+            }
+            else if (active.startFrame == frame)
+            {
+                // This frame's time passed before the play, so the rise starts with the next frame.
+                return;
+            }
+
+            active.level = active.fade.Advance(advance);
+            if (active.fade.IsFinished)
+            {
+                active.fading = false;
+                active.level = 1f;
+            }
+
+            voice.volume = active.Gain * volume;
         }
 
         /// <summary>What voice <paramref name="voice"/> is doing, for a diagnostic.</summary>
@@ -582,7 +643,9 @@ namespace WallstopStudios.DxAudio
 #if UNITY_EDITOR
             _observedPlays[index].current = unchecked((int)NextLease());
 #endif
+            // A restart sounds now, even when the first pass still waits, and a fade carries on from its level.
             voice.Play();
+            active.startsAt = 0d;
             return true;
         }
 
@@ -654,6 +717,13 @@ namespace WallstopStudios.DxAudio
             {
                 voice.spatialBlend = active.blend;
                 active.placed = true;
+            }
+
+            // An explicit place replaces a follow target, so the next update does not move the voice back.
+            active.follow = null;
+            if (active.animated && !active.fading)
+            {
+                EndAnimation(ref active);
             }
             return true;
         }
@@ -816,6 +886,36 @@ namespace WallstopStudios.DxAudio
             }
         }
 
+        /// <summary>Ticks as the next frame's update would, at the current DSP time.</summary>
+        internal void Tick(float deltaSeconds)
+        {
+            Tick(deltaSeconds, unchecked(Time.frameCount + 1), AudioSettings.dspTime);
+        }
+
+        /// <summary>Frees lost holds and finished effects, and moves fades and follows on by <paramref name="deltaSeconds"/>. Called each frame.</summary>
+        /// <param name="deltaSeconds">The time since the last update.</param>
+        /// <param name="frame">The frame this update runs in. A fade that started earlier in it does not move yet.</param>
+        /// <param name="dspTime">The DSP time of this update, which tells when a delayed or scheduled sound starts.</param>
+        /// <remarks>Each step costs nothing per voice when it has nothing to do: no hold, no lent effect, no fade and no follow.</remarks>
+        internal void Tick(float deltaSeconds, int frame, double dspTime)
+        {
+            ReclaimLostHolds();
+            if (0 < _animatedCount)
+            {
+                AnimateVoices(MusicRamp.ClampDuration(deltaSeconds), frame, dspTime);
+            }
+
+            if (0 < _dspPool.LentCount)
+            {
+                ReclaimFinishedDspSlots();
+            }
+
+            if (0 < _playback.WarmClips.RetiredCount)
+            {
+                _playback.FlushRetiredWarmClips();
+            }
+        }
+
         /// <summary>Re-prepares every pooled and active DSP slot when the audio output device changes.</summary>
         internal void OnAudioConfigurationChanged(bool deviceChanged)
         {
@@ -958,15 +1058,7 @@ namespace WallstopStudios.DxAudio
 
         private void Update()
         {
-            ReclaimLostHolds();
-            if (0 < _dspPool.LentCount)
-            {
-                ReclaimFinishedDspSlots();
-            }
-            if (0 < _playback.WarmClips.RetiredCount)
-            {
-                _playback.FlushRetiredWarmClips();
-            }
+            Tick(Time.unscaledDeltaTime, Time.frameCount, AudioSettings.dspTime);
         }
 
         private bool TryResolve(string key, out SfxCue cue)
@@ -1017,6 +1109,14 @@ namespace WallstopStudios.DxAudio
             SfxPriority? requested = options.PriorityOverride;
             SfxPriority priority = requested.HasValue ? requested.GetValueOrDefault() : cue.Priority;
             if (requested.HasValue && priority != SfxPriority.Low && priority != SfxPriority.Medium && priority != SfxPriority.High)
+            {
+                handle = new();
+                return Drop(cue, SfxDropReason.NotPlayable);
+            }
+
+            float delaySeconds = options.DelaySeconds;
+            double startDspTime = options.StartDspTime;
+            if (!AudioMath.IsFinite(delaySeconds) || !AudioMath.IsFinite(startDspTime))
             {
                 handle = new();
                 return Drop(cue, SfxDropReason.NotPlayable);
@@ -1084,6 +1184,17 @@ namespace WallstopStudios.DxAudio
             }
 
             Vector3? position = options.Position;
+            Transform follow = options.FollowTarget;
+            if (!cue.IsPositional || follow == null)
+            {
+                // A destroyed target counts as none, so the voice never holds a dead reference.
+                follow = null;
+            }
+            else
+            {
+                position = follow.position;
+            }
+
             if (position.HasValue && cue.IsPositional)
             {
                 if (!TryPosition(position.GetValueOrDefault(), cue.IsHeardCentred, out Vector3 location))
@@ -1184,7 +1295,7 @@ namespace WallstopStudios.DxAudio
 
             _roundRobin = index + 1;
             // Publish the new loop and seek position only after callbacks that can stop or replace a voice.
-            Configure(index, cue, play, options, position, mode);
+            Configure(index, cue, play, options, position, follow, mode);
             ref VoicePlayback active = ref _plays[index];
             active.priority = priority;
             active.startedAt = (float)now;
@@ -1206,7 +1317,7 @@ namespace WallstopStudios.DxAudio
             history.current = looping ? started.lease : unchecked((int)NextLease());
 #endif
 
-            voice.Play();
+            StartVoice(voice, ref active, delaySeconds, startDspTime);
             if (_paused)
             {
                 voice.Pause();
@@ -1217,7 +1328,7 @@ namespace WallstopStudios.DxAudio
             return true;
         }
 
-        private void Configure(int index, SfxCue cue, SfxPlayback play, in SfxPlayOptions options, Vector3? position, PlaybackMode mode)
+        private void Configure(int index, SfxCue cue, SfxPlayback play, in SfxPlayOptions options, Vector3? position, Transform follow, PlaybackMode mode)
         {
             AudioSource voice = _voices[index];
             voice.clip = play.Clip;
@@ -1230,7 +1341,23 @@ namespace WallstopStudios.DxAudio
             float gain = AudioMath.Clamp01(play.Volume) * (float.IsNaN(volumeScale) ? 1f : AudioMath.Clamp01(volumeScale));
             active.gain = gain;
             active.scale = 1f;
-            voice.volume = gain * EffectiveVolume;
+
+            // The voice's last play may still be ticking. A fade starts from silence and rises in Tick.
+            EndAnimation(ref active);
+            float fadeSeconds = MusicRamp.ClampDuration(options.FadeInSeconds);
+            active.fading = 0f < fadeSeconds;
+            active.fade = new MusicRamp(0f, 1f, fadeSeconds, options.FadeInEase);
+            active.level = active.fading ? 0f : 1f;
+            active.startFrame = active.fading ? Time.frameCount : 0;
+            // A draw or effect callback may have destroyed the target since it placed the voice.
+            active.follow = follow != null ? follow : null;
+            if (active.fading || active.follow != null)
+            {
+                active.animated = true;
+                ++_animatedCount;
+            }
+
+            voice.volume = active.Gain * EffectiveVolume;
             voice.pitch = play.Pitch * AudioPitchMath.ClampPitchScale(options.PitchScale);
             float pan = options.PanStereo;
             voice.panStereo = float.IsNaN(pan) ? 0f : AudioMath.Clamp(pan, -1f, 1f);
@@ -1591,6 +1718,73 @@ namespace WallstopStudios.DxAudio
             return 0 <= index && index < _plays.Length && handle.Matches(_plays[index].loop);
         }
 
+        /// <summary>Moves every follow and fade on by <paramref name="step"/> seconds, and stops ticking a voice with neither left.</summary>
+        /// <remarks>
+        /// A fade waits for a delayed or scheduled sound to start, and holds while the player or the listener pauses its voice. A voice
+        /// that keeps playing past its follow target's destruction stays where the target was.
+        /// </remarks>
+        private void AnimateVoices(float step, int frame, double now)
+        {
+            float volume = EffectiveVolume;
+            bool listenerPaused = AudioListener.pause;
+            int count = _voices.Length;
+            for (int index = 0; index < count; ++index)
+            {
+                ref VoicePlayback active = ref _plays[index];
+                if (!active.animated)
+                {
+                    continue;
+                }
+
+                AudioSource voice = _voices[index];
+                if (voice == null)
+                {
+                    EndAnimation(ref active);
+                    continue;
+                }
+
+                // Unity reports a waiting source as playing, so only a finished one-shot reads as stopped.
+                bool halted = active.paused || (listenerPaused && !voice.ignoreListenerPause);
+                if (!halted && !active.Held && !voice.isPlaying)
+                {
+                    EndAnimation(ref active);
+                    continue;
+                }
+
+                Transform target = active.follow;
+                if (target == null)
+                {
+                    active.follow = null;
+                }
+                else if (TryPosition(target.position, active.centred, out Vector3 location))
+                {
+                    voice.transform.position = location;
+                }
+
+                if (active.fading && !halted)
+                {
+                    Fade(voice, ref active, step, volume, frame, now);
+                }
+
+                if (!active.fading && active.follow == null)
+                {
+                    EndAnimation(ref active);
+                }
+            }
+        }
+
+        private void EndAnimation(ref VoicePlayback active)
+        {
+            if (active.animated)
+            {
+                active.animated = false;
+                --_animatedCount;
+            }
+
+            active.follow = null;
+            active.fading = false;
+        }
+
         private void StopVoice(int index)
         {
             ref VoicePlayback active = ref _plays[index];
@@ -1603,6 +1797,7 @@ namespace WallstopStudios.DxAudio
                 active.loop = 0;
             }
 
+            EndAnimation(ref active);
             active.ResetTransient();
             AudioSource source = _voices[index];
             if (source != null)
@@ -1815,6 +2010,7 @@ namespace WallstopStudios.DxAudio
 #endif
             _heldVoices = new int[count];
             _heldCount = 0;
+            _animatedCount = 0;
             _roundRobin = 0;
         }
 
@@ -1908,14 +2104,23 @@ namespace WallstopStudios.DxAudio
         private struct VoicePlayback
         {
             public readonly bool Held => loop != 0;
-            public readonly float Gain => gain * scale;
+            public readonly float Gain => gain * scale * level;
 
             // Lease identity.
             public long loop;
 
-            // Playback parameters and spatial state.
+            // Motion and level over time. startsAt is the DSP time a delayed or scheduled sound starts, or zero.
+            public Transform follow;
+            public MusicRamp fade;
+            public double startsAt;
+
+            // The frame an immediate fade started in, which its first update skips.
+            public int startFrame;
+
+            // Playback parameters and spatial state. level is the fade-in's share of the gain.
             public float gain;
             public float scale;
+            public float level;
             public float blend;
             public float offset;
             public float startedAt;
@@ -1927,6 +2132,8 @@ namespace WallstopStudios.DxAudio
             public bool centred;
             public bool placed;
             public bool driven;
+            public bool fading;
+            public bool animated;
 
             public void ResetTransient()
             {

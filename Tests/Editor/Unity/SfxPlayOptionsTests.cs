@@ -158,6 +158,8 @@ namespace WallstopStudios.DxAudio.Tests.Editor
         [Test]
         public void FluentBuildersMatchObjectInitializersAndLeaveTheTemplateAsItWas()
         {
+            using MadeObjects made = new();
+            Transform target = made.Track(new GameObject("target")).transform;
             Vector3 where = new(1f, 2f, 3f);
             SfxPlayOptions template = SfxPlayOptions.Default.WithVolumeScale(0.5f).WithContext("template");
             SfxPlayOptions fluent = template
@@ -168,7 +170,12 @@ namespace WallstopStudios.DxAudio.Tests.Editor
                 .WithLowPassHertz(2_000f)
                 .WithMixerGroupOverride(null)
                 .WithPriorityOverride(SfxPriority.High)
-                .WithContext("wood");
+                .WithContext("wood")
+                .WithFollowTarget(target)
+                .WithDelaySeconds(0.25f)
+                .WithStartDspTime(12.5d)
+                .WithFadeInSeconds(0.5f)
+                .WithFadeInEase(MusicEase.OutSine);
             SfxPlayOptions initialized = new()
             {
                 VolumeScale = 0.25f,
@@ -179,6 +186,11 @@ namespace WallstopStudios.DxAudio.Tests.Editor
                 MixerGroupOverride = null,
                 PriorityOverride = SfxPriority.High,
                 Context = "wood",
+                FollowTarget = target,
+                DelaySeconds = 0.25f,
+                StartDspTime = 12.5d,
+                FadeInSeconds = 0.5f,
+                FadeInEase = MusicEase.OutSine,
             };
 
             Assert.That(fluent.Equals(initialized), Is.True);
@@ -187,6 +199,8 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             Assert.That(template.VolumeScale, Is.EqualTo(0.5f));
             Assert.That(template.PitchScale, Is.EqualTo(1f));
             Assert.That(template.Context, Is.EqualTo("template"));
+            Assert.That(template.FollowTarget == null, Is.True);
+            Assert.That(template.FadeInSeconds, Is.Zero);
 
             SfxPlayOptions explicitDefaults = initialized
                 .WithVolumeScale(1f)
@@ -195,7 +209,12 @@ namespace WallstopStudios.DxAudio.Tests.Editor
                 .WithPanStereo(0f)
                 .WithLowPassHertz(0f)
                 .WithPriorityOverride(null)
-                .WithContext(null);
+                .WithContext(null)
+                .WithFollowTarget(null)
+                .WithDelaySeconds(0f)
+                .WithStartDspTime(0d)
+                .WithFadeInSeconds(0f)
+                .WithFadeInEase(MusicEase.Linear);
             Assert.That(explicitDefaults.Equals(SfxPlayOptions.Default), Is.True);
             Assert.That(SfxPlayOptions.Default.WithPitchSemitones(12f).PitchScale, Is.EqualTo(2f).Within(Tolerance));
             Assert.That(SfxPlayOptions.Default.WithPitchCents(-1_200f).PitchScale, Is.EqualTo(0.5f).Within(Tolerance));
@@ -209,6 +228,11 @@ namespace WallstopStudios.DxAudio.Tests.Editor
                 SfxPlayOptions.Default.WithLowPassHertz(1_000f),
                 SfxPlayOptions.Default.WithPriorityOverride(SfxPriority.Low),
                 SfxPlayOptions.Default.WithContext(string.Empty),
+                SfxPlayOptions.Default.WithFollowTarget(target),
+                SfxPlayOptions.Default.WithDelaySeconds(1f),
+                SfxPlayOptions.Default.WithStartDspTime(1d),
+                SfxPlayOptions.Default.WithFadeInSeconds(1f),
+                SfxPlayOptions.Default.WithFadeInEase(MusicEase.InQuad),
             };
             for (int index = 0; index < singles.Length; ++index)
             {

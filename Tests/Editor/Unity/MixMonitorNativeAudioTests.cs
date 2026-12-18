@@ -226,6 +226,55 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             Assert.That(after, Is.Zero);
         }
 
+        private static IEnumerator CheckTimedStarts(MadeObjects made)
+        {
+            int rate = AudioSettings.outputSampleRate;
+            int length = rate * 2;
+            float[] pcm = new float[length];
+            for (int index = 0; index < length; ++index)
+            {
+                pcm[index] = 0.5f * (float)Math.Sin(2d * Math.PI * 440d * index / rate);
+            }
+            AudioClip clip = made.Track(AudioClip.Create("Timed tone", length, 1, rate, stream: false));
+            Assert.That(clip.SetData(pcm, 0), Is.True);
+            SfxCue cue = made.Track(SfxCue.Create(new[] { new SfxVariant(clip) }, minimumIntervalSeconds: 0f));
+            SfxPlayer sfx = made.Track(new GameObject("Timed SFX")).AddComponent<SfxPlayer>();
+            sfx.Library = made.Track(SfxLibrary.Create(new[] { cue }, voiceCount: 2));
+            AudioLayout layout = new();
+            layout.Refresh();
+            const float Wait = 0.5f;
+            long expected = rate / 2;
+            long tolerance = rate / 10;
+            long[] starts = new long[2];
+
+            // The left voice starts at once and the right one waits, so the gap between their first samples cancels render latency.
+            IEnumerator Measure(SfxPlayOptions waiting)
+            {
+                starts[0] = -1;
+                starts[1] = -1;
+                Assert.That(sfx.Play(cue, new SfxPlayOptions { PanStereo = -1f }), Is.True);
+                Assert.That(sfx.Play(cue, waiting.WithPanStereo(1f)), Is.True);
+                long rendered = 0;
+                for (int frame = 0; frame < 45 && (starts[0] < 0 || starts[1] < 0); ++frame)
+                {
+                    yield return null;
+                    rendered += RenderStarts(layout.Channels, rendered, starts);
+                }
+
+                sfx.StopAll();
+                Assert.That(starts[0], Is.Not.Negative, "The immediate voice must sound.");
+                Assert.That(starts[1], Is.Not.Negative, "The waiting voice must sound within 1.5 s.");
+            }
+
+            yield return Measure(SfxPlayOptions.Default.WithDelaySeconds(Wait));
+            long delayed = starts[1] - starts[0];
+            yield return Measure(SfxPlayOptions.Default.WithStartDspTime(AudioSettings.dspTime + Wait));
+            long scheduled = starts[1] - starts[0];
+            TestContext.Out.WriteLine($"Timed start gaps at {rate} Hz: {delayed} samples for a {Wait} s delay and {scheduled} for a DSP start {Wait} s ahead.");
+            Assert.That(delayed, Is.EqualTo(expected).Within(tolerance), "PlayDelayed must start the voice after the delay.");
+            Assert.That(scheduled, Is.EqualTo(expected).Within(tolerance), "PlayScheduled must start the voice at the DSP time.");
+        }
+
         private static AudioClip CreateStereoTone(MadeObjects made)
         {
             const int sampleCount = MixMonitorPlayerMeter.SampleCount;
@@ -258,6 +307,31 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             }
             renderedSamples = count;
             return peak;
+        }
+
+        /// <summary>Renders one capture frame and records the first sample at which each stereo side sounds.</summary>
+        private static int RenderStarts(int channels, long rendered, long[] starts)
+        {
+            int count = AudioRenderer.GetSampleCountForCaptureFrame();
+            using NativeArray<float> output = new(count * channels, Allocator.Temp);
+            bool done = AudioRenderer.Render(output);
+            if (0 < count)
+            {
+                Assert.That(done, Is.True);
+            }
+
+            for (int sample = 0; sample < count; ++sample)
+            {
+                for (int side = 0; side < 2; ++side)
+                {
+                    if (starts[side] < 0 && 0.001f < Math.Abs(output[(sample * channels) + side]))
+                    {
+                        starts[side] = rendered + sample;
+                    }
+                }
+            }
+
+            return count;
         }
 
         private static IEnumerator RenderAndSample(DxAudioMixMonitorWindow window, MethodInfo poll, MixMonitorPlayerMeter meter, float[] peaks, int channels)
@@ -428,6 +502,7 @@ namespace WallstopStudios.DxAudio.Tests.Editor
                     yield return CheckDuckResponse(made);
                     yield return CheckSfxPan(made);
                     yield return CheckStudioPeak(made);
+                    yield return CheckTimedStarts(made);
                 }
                 finally
                 {

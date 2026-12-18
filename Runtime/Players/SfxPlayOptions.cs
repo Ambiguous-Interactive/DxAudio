@@ -92,16 +92,80 @@ namespace WallstopStudios.DxAudio
             set => _context = value;
         }
 
+        /// <summary>A transform the voice follows while it plays, in place of <see cref="Position"/>. Null leaves the voice where it starts.</summary>
+        /// <remarks>
+        /// A positional cue starts at the target and moves to it on every update of an enabled player, still heard centred when the cue says so. The voice
+        /// stops following, and stays where it is, when the target is destroyed or <see cref="SfxPlayer.TrySetLoopPosition"/> places it. A cue
+        /// with no spatial blend ignores it, and a destroyed target counts as none.
+        /// </remarks>
+        public Transform FollowTarget
+        {
+            readonly get => _followTarget;
+            set => _followTarget = value;
+        }
+
+        /// <summary>Seconds to wait before the sound starts, as <c>AudioSource.PlayDelayed</c> does. Zero starts it at once.</summary>
+        /// <remarks>
+        /// The play claims its voice at once, and the voice counts as busy while it waits. A negative delay starts the sound at once, and a delay
+        /// that is not finite drops the play as <see cref="SfxDropReason.NotPlayable"/>. With a <see cref="StartDspTime"/>, the delay counts from it.
+        /// </remarks>
+        public float DelaySeconds
+        {
+            readonly get => _delaySeconds;
+            set => _delaySeconds = value;
+        }
+
+        /// <summary>The <c>AudioSettings.dspTime</c> to start the sound at, sample-accurate, as <c>AudioSource.PlayScheduled</c> does. Zero leaves the start to <see cref="DelaySeconds"/>.</summary>
+        /// <remarks>
+        /// The play claims its voice at once, and the voice counts as busy while it waits. A time already past starts the sound as soon as Unity
+        /// can. A negative time counts as zero, since the DSP clock is never negative, and a time that is not finite drops the play as
+        /// <see cref="SfxDropReason.NotPlayable"/>.
+        /// </remarks>
+        public double StartDspTime
+        {
+            readonly get => _startDspTime;
+            set => _startDspTime = value;
+        }
+
+        /// <summary>Seconds over which the level rises from silence to the play's level. Zero starts at the full level.</summary>
+        /// <remarks>
+        /// The rise starts with the sound, after any delay, and holds while the player or the listener is paused. It moves in the player's
+        /// update, so it also holds while the player is disabled. A zero, negative or non-finite time starts at the full level.
+        /// <see cref="SfxPlayer.Volume"/> and <see cref="SfxPlayer.TrySetLoopGain"/> scale the rising level.
+        /// </remarks>
+        public float FadeInSeconds
+        {
+            readonly get => _fadeInSeconds;
+            set => _fadeInSeconds = value;
+        }
+
+        /// <summary>The shape of the fade-in. Defaults to <see cref="MusicEase.Linear"/>.</summary>
+        public MusicEase FadeInEase
+        {
+            readonly get => _hasFadeInEase ? _fadeInEase : MusicEase.Linear;
+            set
+            {
+                _fadeInEase = value;
+                _hasFadeInEase = true;
+            }
+        }
+
         private Vector3? _position;
         private AudioMixerGroup _mixerGroupOverride;
         private string _context;
+        private Transform _followTarget;
         private SfxPriority? _priorityOverride;
+        private double _startDspTime;
         private float _volumeScale;
         private float _pitchScale;
         private float _panStereo;
         private float _lowPassHertz;
+        private float _delaySeconds;
+        private float _fadeInSeconds;
+        private MusicEase _fadeInEase;
         private bool _hasVolumeScale;
         private bool _hasPitchScale;
+        private bool _hasFadeInEase;
 
         public readonly SfxPlayOptions WithVolumeScale(float volumeScale)
         {
@@ -175,6 +239,41 @@ namespace WallstopStudios.DxAudio
             return copy;
         }
 
+        public readonly SfxPlayOptions WithFollowTarget(Transform followTarget)
+        {
+            SfxPlayOptions copy = this;
+            copy.FollowTarget = followTarget;
+            return copy;
+        }
+
+        public readonly SfxPlayOptions WithDelaySeconds(float delaySeconds)
+        {
+            SfxPlayOptions copy = this;
+            copy.DelaySeconds = delaySeconds;
+            return copy;
+        }
+
+        public readonly SfxPlayOptions WithStartDspTime(double startDspTime)
+        {
+            SfxPlayOptions copy = this;
+            copy.StartDspTime = startDspTime;
+            return copy;
+        }
+
+        public readonly SfxPlayOptions WithFadeInSeconds(float fadeInSeconds)
+        {
+            SfxPlayOptions copy = this;
+            copy.FadeInSeconds = fadeInSeconds;
+            return copy;
+        }
+
+        public readonly SfxPlayOptions WithFadeInEase(MusicEase fadeInEase)
+        {
+            SfxPlayOptions copy = this;
+            copy.FadeInEase = fadeInEase;
+            return copy;
+        }
+
         public readonly bool Equals(SfxPlayOptions other)
         {
             return VolumeScale.Equals(other.VolumeScale)
@@ -185,7 +284,12 @@ namespace WallstopStudios.DxAudio
                 && _lowPassHertz.Equals(other._lowPassHertz)
                 && _mixerGroupOverride == other._mixerGroupOverride
                 && _priorityOverride == other._priorityOverride
-                && string.Equals(_context, other._context, StringComparison.Ordinal);
+                && string.Equals(_context, other._context, StringComparison.Ordinal)
+                && _followTarget == other._followTarget
+                && _delaySeconds.Equals(other._delaySeconds)
+                && _startDspTime.Equals(other._startDspTime)
+                && _fadeInSeconds.Equals(other._fadeInSeconds)
+                && FadeInEase == other.FadeInEase;
         }
 
         public override readonly bool Equals(object obj)
@@ -204,7 +308,12 @@ namespace WallstopStudios.DxAudio
                 hash = (hash * 397) ^ _lowPassHertz.GetHashCode();
                 hash = (hash * 397) ^ (_mixerGroupOverride != null ? _mixerGroupOverride.GetHashCode() : 0);
                 hash = (hash * 397) ^ (_priorityOverride.HasValue ? (int)_priorityOverride.GetValueOrDefault() : 0);
-                return (hash * 397) ^ (_context != null ? StringComparer.Ordinal.GetHashCode(_context) : 0);
+                hash = (hash * 397) ^ (_context != null ? StringComparer.Ordinal.GetHashCode(_context) : 0);
+                hash = (hash * 397) ^ (_followTarget != null ? _followTarget.GetHashCode() : 0);
+                hash = (hash * 397) ^ _delaySeconds.GetHashCode();
+                hash = (hash * 397) ^ _startDspTime.GetHashCode();
+                hash = (hash * 397) ^ _fadeInSeconds.GetHashCode();
+                return (hash * 397) ^ (int)FadeInEase;
             }
         }
     }

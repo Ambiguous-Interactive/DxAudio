@@ -6,6 +6,7 @@ All notable changes to this package are documented here. The format follows [Kee
 
 ### Added
 
+- Add `SfxPlayOptions` `FollowTarget`, `DelaySeconds`, `StartDspTime`, `FadeInSeconds` and `FadeInEase` to move one play with a transform, start it late or on the DSP clock, or fade it in ([#478](https://github.com/Ambiguous-Interactive/DxAudio/issues/478)).
 - Add `SfxPlayOptions` and `AudioPitchMath`, and `SfxPlayer` `Play`, `TryPlayLooping` and `TryPlayDrivenLoop` overloads that take them or a library key, to change one play's level, pitch, place, pan, low-pass, group, priority or context ([#460](https://github.com/Ambiguous-Interactive/DxAudio/issues/460)).
 - Add `AudioFilterHost.PlayChain` for one play's extra chain, `TrySet*Parameter` calls on `AudioFilterHost` and `AudioMixBus` that change a setting in every block shape until the stage starts another play or chain, or the audio configuration changes, and `SfxDspOverrideMode` ([#459](https://github.com/Ambiguous-Interactive/DxAudio/issues/459)).
 - Add `SfxPlayer.Warm(DspChainAsset, int)` and `SfxPlayer.Warm(DspGraphAsset, int)` to pre-warm pooled DSP slots for dynamic per-playback chains and graphs ([#458](https://github.com/Ambiguous-Interactive/DxAudio/issues/458)).
