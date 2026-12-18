@@ -344,6 +344,11 @@ namespace WallstopStudios.DxAudio
             return mode == SfxDspOverrideMode.UseCue || mode == SfxDspOverrideMode.ReplaceCue || mode == SfxDspOverrideMode.BypassCue;
         }
 
+        private static bool Holds(DspChainSlot slot, DspChainAsset asset)
+        {
+            return slot != null && asset != null && ReferenceEquals(slot.Asset, asset);
+        }
+
         private static void AttachChain(AudioFilterHost host, DspChainSlot slot, bool insert)
         {
             if (insert)
@@ -1496,8 +1501,7 @@ namespace WallstopStudios.DxAudio
                 Call Warm(cue) or Warm(chain/graph) before playing unlisted DSP assets to move cold setup off this path.
             */
             host.SetCueLowPass(lowPassHertz);
-            // Free the old insert before the chain stage rents, so a stolen voice can move its own slot between stages.
-            ReturnUnkeptChain(index, host, insert, insert: true);
+            KeepVoiceChains(index, host, chain, insert);
             AttachVoiceChain(index, host, chain, insert: false);
             if (host == null)
             {
@@ -1522,24 +1526,46 @@ namespace WallstopStudios.DxAudio
             host.RestartEffects();
         }
 
-        /// <summary>Detaches and returns the voice's chain or play-chain <paramref name="insert" /> lease unless it is for <paramref name="asset" />.</summary>
-        private void ReturnUnkeptChain(int index, AudioFilterHost host, DspChainAsset asset, bool insert)
+        /// <summary>Gives each chain stage the slot the voice already holds for its asset, and returns the others to the pool.</summary>
+        /// <remarks>
+        /// A stolen voice can still be in an audio block, and the pool lends no busy slot. Only this voice's host can be running
+        /// the slots it holds, so a slot moves to whichever of its stages now needs its asset without a trip through the pool.
+        /// </remarks>
+        private void KeepVoiceChains(int index, AudioFilterHost host, DspChainAsset chain, DspChainAsset insert)
         {
-            DspChainSlot held = (insert ? _voicePlayChainSlots : _voiceChainSlots)[index];
-            if (held == null || (asset != null && ReferenceEquals(held.Asset, asset)))
+            DspChainSlot heldChain = _voiceChainSlots[index];
+            DspChainSlot heldInsert = _voicePlayChainSlots[index];
+            DspChainSlot keptChain =
+                Holds(heldChain, chain) ? heldChain
+                : Holds(heldInsert, chain) ? heldInsert
+                : null;
+            DspChainSlot keptInsert =
+                !ReferenceEquals(heldInsert, keptChain) && Holds(heldInsert, insert) ? heldInsert
+                : !ReferenceEquals(heldChain, keptChain) && Holds(heldChain, insert) ? heldChain
+                : null;
+            if (ReferenceEquals(keptChain, heldChain) && ReferenceEquals(keptInsert, heldInsert))
             {
                 return;
             }
 
-            AttachChain(host, null, insert);
-            (insert ? _voicePlayChainSlots : _voiceChainSlots)[index] = null;
-            _dspPool.ReturnChain(held);
+            host.AttachExternalPlayChain(null);
+            host.AttachExternalChain(null);
+            _voiceChainSlots[index] = keptChain;
+            _voicePlayChainSlots[index] = keptInsert;
+            if (heldChain != null && !ReferenceEquals(heldChain, keptChain) && !ReferenceEquals(heldChain, keptInsert))
+            {
+                _dspPool.ReturnChain(heldChain);
+            }
+
+            if (heldInsert != null && !ReferenceEquals(heldInsert, keptChain) && !ReferenceEquals(heldInsert, keptInsert))
+            {
+                _dspPool.ReturnChain(heldInsert);
+            }
         }
 
-        /// <summary>Attaches a pooled slot for <paramref name="asset" /> as the voice's chain, or as its play-chain <paramref name="insert" />.</summary>
+        /// <summary>Attaches the slot <see cref="KeepVoiceChains" /> kept for this stage, or rents one for <paramref name="asset" />.</summary>
         private void AttachVoiceChain(int index, AudioFilterHost host, DspChainAsset asset, bool insert)
         {
-            ReturnUnkeptChain(index, host, asset, insert);
             DspChainSlot current = (insert ? _voicePlayChainSlots : _voiceChainSlots)[index];
             if (current != null || asset == null)
             {

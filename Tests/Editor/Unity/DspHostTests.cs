@@ -1965,40 +1965,70 @@ namespace WallstopStudios.DxAudio.Tests.Editor
         }
 
         [Test]
-        public void AStolenVoiceMovesAChainBetweenStagesWithoutANewSlot()
+        public void AStolenVoiceMovesItsOwnBusyChainsBetweenStagesWithoutANewSlot()
         {
             using MadeObjects made = new();
+            using ManualResetEventSlim entered = new(false);
+            using ManualResetEventSlim release = new(false);
             List<string> trace = new();
-            DspChainAsset first = Chain(made, Stage(made, "X", trace));
+            BlockingGainAsset blocker = made.Track(ScriptableObject.CreateInstance<BlockingGainAsset>());
+            DspChainAsset first = Chain(made, Stage(made, "X", trace), blocker);
             DspChainAsset second = Chain(made, Stage(made, "Y", trace));
             SfxCue firstCue = made.Track(SfxCue.Create(new[] { new SfxVariant(Clip(made)) }, minimumIntervalSeconds: 0f, chain: first));
             SfxCue secondCue = made.Track(SfxCue.Create(new[] { new SfxVariant(Clip(made)) }, minimumIntervalSeconds: 0f, chain: second));
             SfxPlayer player = Player(made, SfxLibrary.Create(new[] { firstCue, secondCue }, voiceCount: 1));
             AudioFilterHost host = SyntheticVoiceHost(player);
+            int width = host.ChannelCount;
             Assert.That(player.DspPool.GetPreparedSlotCount(first), Is.EqualTo(1));
             Assert.That(player.DspPool.GetPreparedSlotCount(second), Is.EqualTo(1));
 
-            // Each play steals the last one's voice, which still holds both of its chains.
+            // Each play after the first steals the voice while an audio block still holds both of its chains.
             (SfxCue Cue, DspChainAsset Option, SfxDspOverrideMode Mode, SfxPriority Priority, string Expected)[] plays =
             {
                 (firstCue, second, SfxDspOverrideMode.AppendAfterCue, SfxPriority.Low, "X,Y"),
                 (secondCue, first, SfxDspOverrideMode.AppendAfterCue, SfxPriority.Medium, "Y,X"),
                 (secondCue, first, SfxDspOverrideMode.ReplaceCue, SfxPriority.High, "X"),
             };
-            foreach ((SfxCue cue, DspChainAsset option, SfxDspOverrideMode mode, SfxPriority priority, string expected) in plays)
+            Task audioBlock = Task.CompletedTask;
+            try
             {
-                trace.Clear();
-                SfxPlayOptions options = new()
+                foreach ((SfxCue cue, DspChainAsset option, SfxDspOverrideMode mode, SfxPriority priority, string expected) in plays)
                 {
-                    Chain = option,
-                    ChainMode = mode,
-                    PriorityOverride = priority,
-                };
-                Assert.That(player.Play(cue, options), Is.True, expected);
-                host.ProcessBuffer(FullScale(host.ChannelCount * 4), host.ChannelCount);
-                Assert.That(string.Join(",", trace), Is.EqualTo(expected));
-                Assert.That(player.DspPool.GetPreparedSlotCount(first), Is.EqualTo(1), expected + ": the voice's own slot moves stages");
-                Assert.That(player.DspPool.GetPreparedSlotCount(second), Is.EqualTo(1), expected + ": the voice's own slot moves stages");
+                    bool stealing = 0 < trace.Count;
+                    if (stealing)
+                    {
+                        entered.Reset();
+                        release.Reset();
+                        blocker.Entered = entered;
+                        blocker.Release = release;
+                        float[] inFlight = FullScale(width * 4);
+                        audioBlock = Task.Run(() => host.ProcessBuffer(inFlight, width));
+                        Assert.That(entered.Wait(TimeSpan.FromSeconds(5)), Is.True, "the last play's block holds both of its chains");
+                    }
+
+                    SfxPlayOptions options = new()
+                    {
+                        Chain = option,
+                        ChainMode = mode,
+                        PriorityOverride = priority,
+                    };
+                    Assert.That(player.Play(cue, options), Is.True, expected);
+                    Assert.That(player.DspPool.GetPreparedSlotCount(first), Is.EqualTo(1), expected + ": the voice's own busy slot moves stages");
+                    Assert.That(player.DspPool.GetPreparedSlotCount(second), Is.EqualTo(1), expected + ": the voice's own busy slot moves stages");
+                    release.Set();
+                    Assert.That(audioBlock.Wait(TimeSpan.FromSeconds(5)), Is.True);
+                    blocker.Entered = null;
+                    blocker.Release = null;
+
+                    trace.Clear();
+                    host.ProcessBuffer(FullScale(width * 4), width);
+                    Assert.That(string.Join(",", trace), Is.EqualTo(expected));
+                }
+            }
+            finally
+            {
+                release.Set();
+                _ = audioBlock.Wait(TimeSpan.FromSeconds(5));
             }
 
             player.StopAll();
