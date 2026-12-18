@@ -450,6 +450,74 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             AllocationCounter.AssertNoAllocations(play, MeasuredCalls, "Keyed Play");
         }
 
+        [Test]
+        [Category(BaseCategory)]
+        public void PlayingWithOptionsAndKeyedLoopsDoesNotAllocate()
+        {
+            using MadeObjects made = new();
+            SfxCue footstep = made.Track(
+                SfxCue.Create(
+                    new SfxCueOptions(new[] { new SfxVariant(Clip(made), 0f, 0f, "wood"), new SfxVariant(Clip(made), 0f, -3f, "wood") })
+                    {
+                        Key = "step",
+                        MinimumIntervalSeconds = 0f,
+                        SpatialBlend = 1f,
+                    }
+                )
+            );
+            SfxCue hum = made.Track(SfxCue.Create(new[] { new SfxVariant(Clip(made)) }, key: "hum", loop: true, spatialBlend: 1f));
+            SfxCue strike = made.Track(SfxCue.Create(new[] { new SfxVariant(Clip(made)) }, key: "strike", loop: true));
+            SfxPlayer player = SfxPlayer(made, SfxLibrary.Create(new[] { footstep, hum, strike }, voiceCount: 1, loopingVoiceLimit: 1));
+            AudioSource voice = player.GetComponentInChildren<AudioSource>();
+            SfxPlayOptions template = SfxPlayOptions.Default.WithContext("wood").WithPriorityOverride(SfxPriority.High);
+            Vector3 where = new(2f, 0f, 1f);
+            int started = 0;
+
+            void PlayChangedAndKeyedLoops()
+            {
+                SfxPlayOptions options = template
+                    .WithVolumeScale(0.5f)
+                    .WithPitchSemitones(3f)
+                    .WithPosition(where)
+                    .WithPanStereo(-0.25f)
+                    .WithLowPassHertz(2_000f)
+                    .WithMixerGroupOverride(null);
+                if (player.Play(footstep, options))
+                {
+                    ++started;
+                }
+
+                voice.Stop();
+                if (player.Play("step", options))
+                {
+                    ++started;
+                }
+
+                voice.Stop();
+                SfxPlayOptions looped = options.WithContext(null);
+                if (player.TryPlayLooping("hum", looped, out SfxLoopHandle loop) && player.StopLoop(loop))
+                {
+                    ++started;
+                }
+
+                if (player.TryPlayDrivenLoop("strike", looped.WithPosition(null), out SfxLoopHandle driven) && player.RestartLoop(driven) && player.StopLoop(driven))
+                {
+                    ++started;
+                }
+            }
+
+            Action exercise = PlayChangedAndKeyedLoops;
+            for (int index = 0; index < WarmupCalls; ++index)
+            {
+                exercise();
+            }
+
+            Assert.That(started, Is.EqualTo(4 * WarmupCalls));
+            started = 0;
+            AllocationCounter.AssertNoAllocations(exercise, MeasuredCalls, "Plays and keyed loops with SfxPlayOptions");
+            Assert.That(started, Is.EqualTo(4 * MeasuredCalls), "every measured start must reach a voice");
+        }
+
         [TestCase("Distortion")]
         [TestCase("Delay")]
         [TestCase("Noise Gate")]
