@@ -39,7 +39,7 @@ namespace WallstopStudios.DxAudio
         private DspSlotPool<DspChainAsset, DspChainSlot> _chains = new();
         private DspSlotPool<DspGraphAsset, DspGraphSlot> _graphs = new();
 
-        private static void DetachAll(AudioFilterHost[] hosts, DspChainSlot[] voiceChainSlots, DspGraphSlot[] voiceGraphSlots)
+        private static void DetachAll(AudioFilterHost[] hosts, DspChainSlot[] voiceChainSlots, DspChainSlot[] voicePlayChainSlots, DspGraphSlot[] voiceGraphSlots)
         {
             if (hosts == null)
             {
@@ -55,16 +55,36 @@ namespace WallstopStudios.DxAudio
                     host.DetachExternalSlots();
                 }
 
-                if (voiceChainSlots != null && index < voiceChainSlots.Length)
-                {
-                    voiceChainSlots[index] = null;
-                }
+                Forget(voiceChainSlots, index);
+                Forget(voicePlayChainSlots, index);
+                Forget(voiceGraphSlots, index);
+            }
+        }
 
-                if (voiceGraphSlots != null && index < voiceGraphSlots.Length)
+        private static void Forget<TSlot>(TSlot[] leases, int index)
+            where TSlot : class
+        {
+            if (leases != null && index < leases.Length)
+            {
+                leases[index] = null;
+            }
+        }
+
+        /// <summary>The chain asset each live voice holds in <paramref name="leases" />, or null.</summary>
+        private static DspChainAsset[] HeldChains(AudioFilterHost[] hosts, DspChainSlot[] leases)
+        {
+            int hostCount = hosts != null ? hosts.Length : 0;
+            DspChainAsset[] held = hostCount == 0 ? Array.Empty<DspChainAsset>() : new DspChainAsset[hostCount];
+            for (int index = 0; index < hostCount; ++index)
+            {
+                DspChainSlot lease = hosts[index] != null && leases != null && index < leases.Length ? leases[index] : null;
+                if (lease != null && lease.Asset != null)
                 {
-                    voiceGraphSlots[index] = null;
+                    held[index] = lease.Asset;
                 }
             }
+
+            return held;
         }
 
         /// <summary>Whether at least one prepared chain slot exists for <paramref name="asset" />.</summary>
@@ -235,7 +255,8 @@ namespace WallstopStudios.DxAudio
         /// Re-prepares every pooled and active slot into fresh instances for the current audio device layout, then
         /// atomically swaps active voice hosts so audio blocks in flight keep reading their previous slots safely.
         /// </summary>
-        public void Rebuild(AudioFilterHost[] hosts, DspChainSlot[] voiceChainSlots, DspGraphSlot[] voiceGraphSlots)
+        /// <remarks>A voice's play-chain insert rents from the chain slots, so it is rebuilt with them.</remarks>
+        public void Rebuild(AudioFilterHost[] hosts, DspChainSlot[] voiceChainSlots, DspChainSlot[] voicePlayChainSlots, DspGraphSlot[] voiceGraphSlots)
         {
             List<(DspChainAsset Key, int Count)> chainBuckets = new();
             _chains.CopySnapshot(chainBuckets);
@@ -244,22 +265,14 @@ namespace WallstopStudios.DxAudio
             _graphs.CopySnapshot(graphBuckets);
 
             int hostCount = hosts != null ? hosts.Length : 0;
-            DspChainAsset[] activeChains = hostCount == 0 ? Array.Empty<DspChainAsset>() : new DspChainAsset[hostCount];
+            DspChainAsset[] activeChains = HeldChains(hosts, voiceChainSlots);
+            DspChainAsset[] activePlayChains = HeldChains(hosts, voicePlayChainSlots);
             DspGraphAsset[] activeGraphs = hostCount == 0 ? Array.Empty<DspGraphAsset>() : new DspGraphAsset[hostCount];
             for (int index = 0; index < hostCount; ++index)
             {
                 if (hosts[index] == null)
                 {
                     continue;
-                }
-
-                if (voiceChainSlots != null && index < voiceChainSlots.Length)
-                {
-                    DspChainSlot currentChain = voiceChainSlots[index];
-                    if (currentChain != null && currentChain.Asset != null)
-                    {
-                        activeChains[index] = currentChain.Asset;
-                    }
                 }
 
                 if (voiceGraphSlots != null && index < voiceGraphSlots.Length)
@@ -274,11 +287,13 @@ namespace WallstopStudios.DxAudio
 
             try
             {
-                _layout.Rebuild(() => RebuildPass(chainBuckets, graphBuckets, hosts, activeChains, activeGraphs, voiceChainSlots, voiceGraphSlots));
+                _layout.Rebuild(() =>
+                    RebuildPass(chainBuckets, graphBuckets, hosts, activeChains, activePlayChains, activeGraphs, voiceChainSlots, voicePlayChainSlots, voiceGraphSlots)
+                );
             }
             catch
             {
-                DetachAll(hosts, voiceChainSlots, voiceGraphSlots);
+                DetachAll(hosts, voiceChainSlots, voicePlayChainSlots, voiceGraphSlots);
                 Clear();
                 throw;
             }
@@ -289,8 +304,10 @@ namespace WallstopStudios.DxAudio
             List<(DspGraphAsset Key, int Count)> graphBuckets,
             AudioFilterHost[] hosts,
             DspChainAsset[] activeChains,
+            DspChainAsset[] activePlayChains,
             DspGraphAsset[] activeGraphs,
             DspChainSlot[] voiceChainSlots,
+            DspChainSlot[] voicePlayChainSlots,
             DspGraphSlot[] voiceGraphSlots
         )
         {
@@ -355,6 +372,7 @@ namespace WallstopStudios.DxAudio
 
             int hostCount = hosts != null ? hosts.Length : 0;
             DspChainSlot[] nextChains = hostCount == 0 ? Array.Empty<DspChainSlot>() : new DspChainSlot[hostCount];
+            DspChainSlot[] nextPlayChains = hostCount == 0 ? Array.Empty<DspChainSlot>() : new DspChainSlot[hostCount];
             DspGraphSlot[] nextGraphs = hostCount == 0 ? Array.Empty<DspGraphSlot>() : new DspGraphSlot[hostCount];
             for (int index = 0; index < hostCount; ++index)
             {
@@ -363,29 +381,12 @@ namespace WallstopStudios.DxAudio
                     continue;
                 }
 
-                DspChainAsset chainAsset = activeChains[index];
-                if (chainAsset != null)
+                if (
+                    !TryRentRebuilt(rebuiltChains, activeChains[index], passVersion, out nextChains[index])
+                    || !TryRentRebuilt(rebuiltChains, activePlayChains[index], passVersion, out nextPlayChains[index])
+                )
                 {
-                    if (!rebuiltChains.TryRent(chainAsset, out DspChainSlot replacement))
-                    {
-                        replacement = new DspChainSlot(chainAsset);
-                        replacement.Prepare(sampleRate, blockSize, channels);
-                        if (passVersion != _layout.Version)
-                        {
-                            return;
-                        }
-
-                        if (chainAsset != null)
-                        {
-                            rebuiltChains.AddLent(chainAsset, replacement);
-                        }
-                        else
-                        {
-                            replacement = null;
-                        }
-                    }
-
-                    nextChains[index] = replacement;
+                    return;
                 }
 
                 DspGraphAsset graphAsset = activeGraphs[index];
@@ -422,60 +423,81 @@ namespace WallstopStudios.DxAudio
             for (int index = 0; index < hostCount; ++index)
             {
                 AudioFilterHost host = hosts[index];
-                DspChainSlot nextChain = nextChains[index];
+                // A factory may have stopped a voice during rebuild; return any slot that voice no longer holds.
+                bool live = host != null;
+                DspChainSlot nextChain = KeepChain(voiceChainSlots, index, nextChains[index], live);
+                DspChainSlot nextPlayChain = KeepChain(voicePlayChainSlots, index, nextPlayChains[index], live);
                 DspGraphSlot nextGraph = nextGraphs[index];
-                if (host != null)
+                bool keepGraph = live && voiceGraphSlots != null && index < voiceGraphSlots.Length && voiceGraphSlots[index] != null;
+                if (!keepGraph && nextGraph != null)
                 {
-                    // A factory may have stopped a voice during rebuild; return any slot that voice no longer holds.
-                    bool keepChain = voiceChainSlots != null && index < voiceChainSlots.Length && voiceChainSlots[index] != null;
-                    bool keepGraph = voiceGraphSlots != null && index < voiceGraphSlots.Length && voiceGraphSlots[index] != null;
-                    if (!keepChain && nextChain != null)
-                    {
-                        _chains.Return(nextChain);
-                        nextChain = null;
-                    }
-
-                    if (!keepGraph && nextGraph != null)
-                    {
-                        _graphs.Return(nextGraph);
-                        nextGraph = null;
-                    }
-
-                    if (voiceChainSlots != null && index < voiceChainSlots.Length)
-                    {
-                        voiceChainSlots[index] = nextChain;
-                    }
-
-                    if (voiceGraphSlots != null && index < voiceGraphSlots.Length)
-                    {
-                        voiceGraphSlots[index] = nextGraph;
-                    }
-
-                    host.ReplaceExternalSlots(nextChain, nextGraph);
+                    _graphs.Return(nextGraph);
+                    nextGraph = null;
                 }
-                else
+
+                if (voiceGraphSlots != null && index < voiceGraphSlots.Length)
                 {
-                    if (nextChain != null)
-                    {
-                        _chains.Return(nextChain);
-                    }
+                    voiceGraphSlots[index] = nextGraph;
+                }
 
-                    if (nextGraph != null)
-                    {
-                        _graphs.Return(nextGraph);
-                    }
-
-                    if (voiceChainSlots != null && index < voiceChainSlots.Length)
-                    {
-                        voiceChainSlots[index] = null;
-                    }
-
-                    if (voiceGraphSlots != null && index < voiceGraphSlots.Length)
-                    {
-                        voiceGraphSlots[index] = null;
-                    }
+                if (live)
+                {
+                    host.ReplaceExternalSlots(nextChain, nextPlayChain, nextGraph);
                 }
             }
+        }
+
+        /// <summary>Rents a rebuilt slot for a voice that held <paramref name="asset" />, preparing one if none is idle.</summary>
+        /// <returns><see langword="false" /> when a factory moved the layout on, so the pass must stop.</returns>
+        private bool TryRentRebuilt(DspSlotPool<DspChainAsset, DspChainSlot> rebuilt, DspChainAsset asset, int passVersion, out DspChainSlot replacement)
+        {
+            if (asset == null)
+            {
+                replacement = null;
+                return true;
+            }
+
+            if (rebuilt.TryRent(asset, out DspChainSlot rented))
+            {
+                replacement = rented;
+                return true;
+            }
+
+            DspChainSlot prepared = new(asset);
+            prepared.Prepare(_layout.SampleRate, _layout.BlockSize, _layout.Channels);
+            if (passVersion != _layout.Version)
+            {
+                replacement = null;
+                return false;
+            }
+
+            if (asset == null)
+            {
+                replacement = null;
+                return true;
+            }
+
+            rebuilt.AddLent(asset, prepared);
+            replacement = prepared;
+            return true;
+        }
+
+        /// <summary>Stores <paramref name="next" /> as the voice's lease, or returns it when the voice no longer holds one.</summary>
+        private DspChainSlot KeepChain(DspChainSlot[] leases, int index, DspChainSlot next, bool live)
+        {
+            bool held = live && leases != null && index < leases.Length && leases[index] != null;
+            if (!held && next != null)
+            {
+                _chains.Return(next);
+                next = null;
+            }
+
+            if (leases != null && index < leases.Length)
+            {
+                leases[index] = next;
+            }
+
+            return next;
         }
     }
 }

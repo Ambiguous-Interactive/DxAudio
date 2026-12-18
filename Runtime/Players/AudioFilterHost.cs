@@ -43,7 +43,8 @@ namespace WallstopStudios.DxAudio
         /// <remarks>
         /// It adds an effect, such as a muffle or a radio band, to one play without editing the cue's chain or the bus that
         /// every voice shares. Assigning starts a new play of it: like <see cref="Chain" />, it is cleared at its next
-        /// block, never here, but the bus keeps its history. A player clears it on every play.
+        /// block, never here, but the bus keeps its history. A player sets it on every play, to the chain an
+        /// <see cref="SfxDspOverrideMode.AppendAfterCue" /> play option names, or to none.
         /// </remarks>
         public DspChainAsset PlayChain
         {
@@ -232,6 +233,7 @@ namespace WallstopStudios.DxAudio
         private DspChainSlot _warmedBus;
         private DspVoicePool _pool;
         private bool _externalChain;
+        private bool _externalPlayChain;
         private bool _externalGraph;
         private AudioLayout.Selection<DspChainAsset> _chooseChain;
         private AudioLayout.Selection<DspChainAsset> _choosePlayChain;
@@ -606,6 +608,12 @@ namespace WallstopStudios.DxAudio
             Volatile.Read(ref _bus)?.RequestClear();
         }
 
+        internal void AttachExternalPlayChain(DspChainSlot slot)
+        {
+            SetPlayChain(slot);
+            _externalPlayChain = slot != null;
+        }
+
         internal void AttachExternalGraph(DspGraphSlot slot)
         {
             slot?.RestoreAuthoredParameters();
@@ -624,6 +632,11 @@ namespace WallstopStudios.DxAudio
                 _ = Interlocked.Exchange(ref _running, null);
             }
 
+            if (_externalPlayChain)
+            {
+                SetPlayChain(null);
+            }
+
             if (_externalGraph)
             {
                 _externalGraph = false;
@@ -632,13 +645,19 @@ namespace WallstopStudios.DxAudio
             }
         }
 
-        internal void ReplaceExternalSlots(DspChainSlot chain, DspGraphSlot graph)
+        internal void ReplaceExternalSlots(DspChainSlot chain, DspChainSlot playChain, DspGraphSlot graph)
         {
             _liveChannels = 0;
             _externalChain = chain != null;
             _chain = chain?.Asset;
             chain?.RequestClear();
             _ = Interlocked.Exchange(ref _running, chain);
+
+            // A chain the game set on the host since the play started stays, and the player keeps its lease until the voice stops.
+            if (_externalPlayChain)
+            {
+                AttachExternalPlayChain(playChain);
+            }
 
             _externalGraph = graph != null;
             _graph = graph?.Asset;
@@ -738,7 +757,11 @@ namespace WallstopStudios.DxAudio
                     _ = Interlocked.Exchange(ref _running, null);
                 }
 
-                _ = Interlocked.Exchange(ref _runningPlayChain, null);
+                if (!_externalPlayChain)
+                {
+                    _ = Interlocked.Exchange(ref _runningPlayChain, null);
+                }
+
                 _chainSlots.Clear();
                 _playChainSlots.Clear();
                 _busSlots.Clear();
@@ -778,10 +801,14 @@ namespace WallstopStudios.DxAudio
                 }
             }
 
-            _ = Interlocked.Exchange(ref _runningPlayChain, null);
-            if (!_choosePlayChain.Selecting)
+            // A player's pool rebuilds the insert it lent, as it does the chain and graph.
+            if (!_externalPlayChain)
             {
-                PlayChain = _playChain;
+                _ = Interlocked.Exchange(ref _runningPlayChain, null);
+                if (!_choosePlayChain.Selecting)
+                {
+                    PlayChain = _playChain;
+                }
             }
 
             _ = Interlocked.Exchange(ref _bus, null);
@@ -884,6 +911,7 @@ namespace WallstopStudios.DxAudio
         {
             // Unlike Chain, a play chain can change during a play, so the bus keeps its history.
             prepared?.RestoreAuthoredParameters();
+            _externalPlayChain = false;
             _playChain = prepared?.Asset;
             prepared?.RequestClear();
             _ = Interlocked.Exchange(ref _runningPlayChain, prepared);

@@ -121,6 +121,11 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             Assert.That(unset.MixerGroupOverride == null, Is.True);
             Assert.That(unset.PriorityOverride.HasValue, Is.False);
             Assert.That(unset.Context == null, Is.True);
+            Assert.That(unset.VariantIndex.HasValue, Is.False);
+            Assert.That(unset.Chain == null, Is.True);
+            Assert.That(unset.ChainMode, Is.EqualTo(SfxDspOverrideMode.UseCue));
+            Assert.That(unset.Graph == null, Is.True);
+            Assert.That(unset.GraphMode, Is.EqualTo(SfxDspOverrideMode.UseCue));
 
             SfxVariation variation = new(true, -300f, 300f, -6f, 0f)
             {
@@ -160,6 +165,10 @@ namespace WallstopStudios.DxAudio.Tests.Editor
         {
             using MadeObjects made = new();
             Transform target = made.Track(new GameObject("target")).transform;
+            DspChainAsset chain = made.Track(DspChainAsset.Create(new[] { made.Track(DspLimiterAsset.Create()) }));
+            DspGraphAsset graph = made.Track(
+                DspGraphAsset.Create(new[] { new DspGraphNode("in", null), new DspGraphNode("out", null) }, new[] { new DspGraphEdge("in", "out") }, "in", "out")
+            );
             Vector3 where = new(1f, 2f, 3f);
             SfxPlayOptions template = SfxPlayOptions.Default.WithVolumeScale(0.5f).WithContext("template");
             SfxPlayOptions fluent = template
@@ -175,7 +184,12 @@ namespace WallstopStudios.DxAudio.Tests.Editor
                 .WithDelaySeconds(0.25f)
                 .WithStartDspTime(12.5d)
                 .WithFadeInSeconds(0.5f)
-                .WithFadeInEase(MusicEase.OutSine);
+                .WithFadeInEase(MusicEase.OutSine)
+                .WithVariantIndex(1)
+                .WithChain(chain)
+                .WithChainMode(SfxDspOverrideMode.AppendAfterCue)
+                .WithGraph(graph)
+                .WithGraphMode(SfxDspOverrideMode.ReplaceCue);
             SfxPlayOptions initialized = new()
             {
                 VolumeScale = 0.25f,
@@ -191,6 +205,11 @@ namespace WallstopStudios.DxAudio.Tests.Editor
                 StartDspTime = 12.5d,
                 FadeInSeconds = 0.5f,
                 FadeInEase = MusicEase.OutSine,
+                VariantIndex = 1,
+                Chain = chain,
+                ChainMode = SfxDspOverrideMode.AppendAfterCue,
+                Graph = graph,
+                GraphMode = SfxDspOverrideMode.ReplaceCue,
             };
 
             Assert.That(fluent.Equals(initialized), Is.True);
@@ -201,6 +220,9 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             Assert.That(template.Context, Is.EqualTo("template"));
             Assert.That(template.FollowTarget == null, Is.True);
             Assert.That(template.FadeInSeconds, Is.Zero);
+            Assert.That(template.VariantIndex.HasValue, Is.False);
+            Assert.That(template.Chain == null, Is.True);
+            Assert.That(template.GraphMode, Is.EqualTo(SfxDspOverrideMode.UseCue));
 
             SfxPlayOptions explicitDefaults = initialized
                 .WithVolumeScale(1f)
@@ -214,7 +236,12 @@ namespace WallstopStudios.DxAudio.Tests.Editor
                 .WithDelaySeconds(0f)
                 .WithStartDspTime(0d)
                 .WithFadeInSeconds(0f)
-                .WithFadeInEase(MusicEase.Linear);
+                .WithFadeInEase(MusicEase.Linear)
+                .WithVariantIndex(null)
+                .WithChain(null)
+                .WithChainMode(SfxDspOverrideMode.UseCue)
+                .WithGraph(null)
+                .WithGraphMode(SfxDspOverrideMode.UseCue);
             Assert.That(explicitDefaults.Equals(SfxPlayOptions.Default), Is.True);
             Assert.That(SfxPlayOptions.Default.WithPitchSemitones(12f).PitchScale, Is.EqualTo(2f).Within(Tolerance));
             Assert.That(SfxPlayOptions.Default.WithPitchCents(-1_200f).PitchScale, Is.EqualTo(0.5f).Within(Tolerance));
@@ -233,6 +260,11 @@ namespace WallstopStudios.DxAudio.Tests.Editor
                 SfxPlayOptions.Default.WithStartDspTime(1d),
                 SfxPlayOptions.Default.WithFadeInSeconds(1f),
                 SfxPlayOptions.Default.WithFadeInEase(MusicEase.InQuad),
+                SfxPlayOptions.Default.WithVariantIndex(0),
+                SfxPlayOptions.Default.WithChain(chain),
+                SfxPlayOptions.Default.WithChainMode(SfxDspOverrideMode.BypassCue),
+                SfxPlayOptions.Default.WithGraph(graph),
+                SfxPlayOptions.Default.WithGraphMode(SfxDspOverrideMode.BypassCue),
             };
             for (int index = 0; index < singles.Length; ++index)
             {
@@ -474,6 +506,116 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             Assert.That(player.Play(footstep, new SfxPlayOptions { Context = string.Empty }), Is.False, "an empty context names the takes with no context");
             Assert.That(drops, Is.EqualTo(new[] { SfxDropReason.NotPlayable, SfxDropReason.NotPlayable }));
             Assert.That(player.Play(footstep, SfxPlayOptions.Default), Is.True, "no context draws from every take");
+        }
+
+        [Test]
+        public void AVariantIndexPlaysThatAuthoredTakeAndIgnoresTheContext()
+        {
+            using MadeObjects made = new();
+            AudioClip wood = Clip(made);
+            AudioClip tile = Clip(made);
+            SfxVariant[] takes = { new SfxVariant(wood, 0f, 0f, "wood"), new SfxVariant(), new SfxVariant(tile, 0f, 0f, "tile") };
+            SfxCue footstep = Cue(made, new SfxCueOptions(takes) { Key = "footstep", MinimumIntervalSeconds = 0f });
+            SfxCue hum = Cue(made, new SfxCueOptions(takes) { Key = "hum", Loop = true });
+            SfxPlayer player = SfxPlayer(made, SfxLibrary.Create(new[] { footstep, hum }, voiceCount: 1, loopingVoiceLimit: 1));
+            AudioSource voice = OnlyVoice(player);
+
+            for (int play = 0; play < 4; ++play)
+            {
+                Assert.That(player.Play(footstep, new SfxPlayOptions { VariantIndex = 2 }), Is.True);
+                Assert.That(voice.clip == tile, Is.True, "the index counts every authored take, an empty one included");
+                voice.Stop();
+                Assert.That(player.Play("footstep", SfxPlayOptions.Default.WithVariantIndex(0).WithContext("tile")), Is.True);
+                Assert.That(voice.clip == wood, Is.True, "an explicit take ignores the context");
+                voice.Stop();
+            }
+
+            Assert.That(player.TryPlayLooping("hum", SfxPlayOptions.Default.WithVariantIndex(2), out SfxLoopHandle loop), Is.True);
+            Assert.That(voice.clip == tile, Is.True, "a loop plays the explicit take too");
+            Assert.That(player.StopLoop(loop), Is.True);
+            Assert.That(player.DropCounts.Total, Is.Zero);
+        }
+
+        [TestCase(-1)]
+        [TestCase(1)]
+        [TestCase(3)]
+        [TestCase(int.MaxValue)]
+        [TestCase(int.MinValue)]
+        public void AVariantIndexOutsideTheTakesOrOnAnEmptyTakeDropsThePlay(int index)
+        {
+            using MadeObjects made = new();
+            SfxVariant[] takes = { new SfxVariant(Clip(made)), new SfxVariant(), new SfxVariant(Clip(made)) };
+            SfxCue cue = Cue(made, new SfxCueOptions(takes) { MinimumIntervalSeconds = 0f });
+            SfxCue hum = Cue(made, new SfxCueOptions(takes) { Loop = true });
+            SfxPlayer player = SfxPlayer(made, SfxLibrary.Create(new[] { cue, hum }, voiceCount: 1, loopingVoiceLimit: 1));
+            List<SfxDropReason> drops = new();
+            player.CueDropped += (_, reason) => drops.Add(reason);
+            SfxPlayOptions options = SfxPlayOptions.Default.WithVariantIndex(index);
+
+            Assert.That(player.Play(cue, options), Is.False);
+            Assert.That(player.TryPlayLooping(hum, options, out SfxLoopHandle loop), Is.False);
+            Assert.That(loop.Equals(new SfxLoopHandle()), Is.True);
+            Assert.That(drops, Is.EqualTo(new[] { SfxDropReason.NotPlayable, SfxDropReason.NotPlayable }));
+            Assert.That(OnlyVoice(player).isPlaying, Is.False);
+            Assert.That(player.Play(cue, options.WithVariantIndex(null)), Is.True, "no index draws a take");
+        }
+
+        [Test]
+        public void AnExplicitTakeLeavesTheShuffleBagTheTakeHistoryAndFollowersAlone()
+        {
+            using MadeObjects made = new();
+            AudioClip[] clips = { Clip(made), Clip(made), Clip(made), Clip(made) };
+            SfxVariant[] takes = { new SfxVariant(clips[0]), new SfxVariant(clips[1]), new SfxVariant(clips[2]), new SfxVariant(clips[3]) };
+            SfxCue shuffled = Cue(
+                made,
+                new SfxCueOptions(takes)
+                {
+                    MinimumIntervalSeconds = 0f,
+                    Variation = new SfxVariation { UseShuffle = true },
+                }
+            );
+            AudioClip[] answers = { Clip(made), Clip(made), Clip(made), Clip(made) };
+            SfxVariant[] answerTakes = { new SfxVariant(answers[0]), new SfxVariant(answers[1]), new SfxVariant(answers[2]), new SfxVariant(answers[3]) };
+            SfxCue answer = Cue(made, new SfxCueOptions(answerTakes) { MinimumIntervalSeconds = 0f, FollowsTakeOf = shuffled });
+            SfxPlayer player = SfxPlayer(made, SfxLibrary.Create(new[] { shuffled, answer }, voiceCount: 1, drawSeed: 11));
+            AudioSource voice = OnlyVoice(player);
+
+            int PlayedTake(SfxCue cue, AudioClip[] from, in SfxPlayOptions options)
+            {
+                Assert.That(player.Play(cue, options), Is.True);
+                int played = Array.IndexOf(from, voice.clip);
+                voice.Stop();
+                Assert.That(played, Is.Not.EqualTo(-1), "the play used one of the cue's takes");
+                return played;
+            }
+
+            int last = -1;
+            for (int cycle = 0; cycle < 16; ++cycle)
+            {
+                bool[] drawn = new bool[clips.Length];
+                int first = PlayedTake(shuffled, clips, SfxPlayOptions.Default);
+                Assert.That(first, Is.Not.EqualTo(last), "a new cycle never repeats the last drawn take");
+                drawn[first] = true;
+                int second = PlayedTake(shuffled, clips, SfxPlayOptions.Default);
+                drawn[second] = true;
+                int waiting = 0;
+                while (drawn[waiting])
+                {
+                    ++waiting;
+                }
+
+                int explicitTake = cycle % 2 == 0 ? waiting : first;
+                Assert.That(PlayedTake(shuffled, clips, SfxPlayOptions.Default.WithVariantIndex(explicitTake)), Is.EqualTo(explicitTake));
+                Assert.That(PlayedTake(answer, answers, SfxPlayOptions.Default), Is.EqualTo(second), "a following cue follows the last drawn take, not the explicit one");
+                int third = PlayedTake(shuffled, clips, SfxPlayOptions.Default);
+                drawn[third] = true;
+                last = PlayedTake(shuffled, clips, SfxPlayOptions.Default);
+                drawn[last] = true;
+                foreach (bool seen in drawn)
+                {
+                    Assert.That(seen, Is.True, $"cycle {cycle} draws every take once, though take {explicitTake} also played by index");
+                }
+            }
         }
 
         [Test]

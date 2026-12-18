@@ -595,6 +595,98 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             Assert.That(player.AnimatedVoiceCount, Is.Zero, "every tick ends when its voice stops");
         }
 
+        [Test]
+        [Category(BaseCategory)]
+        public void PlayingATakeWithPerPlayChainsAndGraphsDoesNotAllocate()
+        {
+            using MadeObjects made = new();
+            DspChainAsset cueChain = made.Track(DspChainAsset.Create(new[] { made.Track(DspLimiterAsset.Create()) }));
+            DspChainAsset insert = made.Track(DspChainAsset.Create(new[] { made.Track(DspFilterAsset.Create(DspFilterMode.LowPass, frequencyHz: 1_200f, quality: 0.7f)) }));
+            DspChainAsset branch = made.Track(DspChainAsset.Create(new[] { made.Track(DspDistortionAsset.Create()) }));
+            DspGraphAsset cueGraph = made.Track(
+                DspGraphAsset.Create(new[] { new DspGraphNode("in", null), new DspGraphNode("out", null) }, new[] { new DspGraphEdge("in", "out") }, "in", "out")
+            );
+            DspGraphAsset radio = made.Track(
+                DspGraphAsset.Create(
+                    new[] { new DspGraphNode("in", null), new DspGraphNode("branch", branch), new DspGraphNode("out", null) },
+                    new[] { new DspGraphEdge("in", "branch"), new DspGraphEdge("branch", "out") },
+                    "in",
+                    "out"
+                )
+            );
+            SfxCue cue = made.Track(
+                SfxCue.CreateWithGraph(new[] { new SfxVariant(Clip(made)), new SfxVariant(Clip(made)) }, graph: cueGraph, minimumIntervalSeconds: 0f, chain: cueChain)
+            );
+            SfxCue hum = made.Track(SfxCue.CreateWithGraph(new[] { new SfxVariant(Clip(made)) }, graph: cueGraph, loop: true, chain: cueChain));
+            SfxPlayer player = SfxPlayer(made, SfxLibrary.Create(new[] { cue, hum }, voiceCount: 2, loopingVoiceLimit: 1));
+            Assert.That(player.Warm(insert), Is.True);
+            Assert.That(player.Warm(radio), Is.True);
+            AudioSource[] voices = player.GetComponentsInChildren<AudioSource>();
+            AudioFilterHost[] hosts = player.GetComponentsInChildren<AudioFilterHost>();
+            foreach (AudioFilterHost host in hosts)
+            {
+                host.enabled = false;
+            }
+
+            int channels = hosts[0].ChannelCount;
+            float[] block = new float[channels * 32];
+            SfxPlayOptions appended = SfxPlayOptions.Default.WithChain(insert).WithChainMode(SfxDspOverrideMode.AppendAfterCue).WithVariantIndex(1);
+            SfxPlayOptions replaced = SfxPlayOptions
+                .Default.WithChain(insert)
+                .WithChainMode(SfxDspOverrideMode.ReplaceCue)
+                .WithGraph(radio)
+                .WithGraphMode(SfxDspOverrideMode.ReplaceCue);
+            SfxPlayOptions bypassed = SfxPlayOptions.Default.WithChainMode(SfxDspOverrideMode.BypassCue).WithGraphMode(SfxDspOverrideMode.BypassCue).WithVariantIndex(0);
+            int started = 0;
+
+            void PlayEachMode()
+            {
+                if (player.Play(cue, appended))
+                {
+                    ++started;
+                }
+
+                if (player.Play(cue, replaced))
+                {
+                    ++started;
+                }
+
+                hosts[0].ProcessBuffer(block, channels);
+                hosts[1].ProcessBuffer(block, channels);
+                voices[0].Stop();
+                voices[1].Stop();
+                if (player.Play(cue, bypassed))
+                {
+                    ++started;
+                }
+
+                if (player.TryPlayLooping(hum, appended.WithVariantIndex(null), out SfxLoopHandle loop))
+                {
+                    hosts[loop.voice].ProcessBuffer(block, channels);
+                    if (player.StopLoop(loop))
+                    {
+                        ++started;
+                    }
+                }
+
+                voices[0].Stop();
+                voices[1].Stop();
+            }
+
+            Action exercise = PlayEachMode;
+            for (int index = 0; index < WarmupCalls; ++index)
+            {
+                exercise();
+            }
+
+            Assert.That(started, Is.EqualTo(4 * WarmupCalls));
+            started = 0;
+            AllocationCounter.AssertNoAllocations(exercise, MeasuredCalls, "Plays with VariantIndex and per-play DSP modes");
+            Assert.That(started, Is.EqualTo(4 * MeasuredCalls), "every measured start must reach a voice");
+            Assert.That(player.DspPool.GetPreparedSlotCount(insert), Is.EqualTo(2), "the warmed insert serves every play without a new slot");
+            Assert.That(player.DspPool.GetPreparedSlotCount(radio), Is.EqualTo(2), "the warmed graph serves every play without a new slot");
+        }
+
         [TestCase("Distortion")]
         [TestCase("Delay")]
         [TestCase("Noise Gate")]
