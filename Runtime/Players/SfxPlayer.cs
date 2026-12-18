@@ -363,8 +363,10 @@ namespace WallstopStudios.DxAudio
             float delay = 0f < delaySeconds ? delaySeconds : 0f;
             if (0d < startDspTime)
             {
-                active.startsAt = startDspTime + delay;
-                voice.PlayScheduled(active.startsAt);
+                double startAt = startDspTime + delay;
+                voice.PlayScheduled(startAt);
+                // A time already past starts the sound now, so its fade counts from now.
+                active.startsAt = Math.Max(startAt, AudioSettings.dspTime);
             }
             else if (0f < delay)
             {
@@ -379,12 +381,13 @@ namespace WallstopStudios.DxAudio
         }
 
         /// <summary>Moves one voice's fade on, once its sound has started.</summary>
-        private static void Fade(AudioSource voice, ref VoicePlayback active, float step, float volume)
+        /// <param name="frame">The frame this update runs in.</param>
+        /// <param name="now">The DSP time of this update.</param>
+        private static void Fade(AudioSource voice, ref VoicePlayback active, float step, float volume, int frame, double now)
         {
             float advance = step;
             if (0d < active.startsAt)
             {
-                double now = AudioSettings.dspTime;
                 if (now < active.startsAt)
                 {
                     return;
@@ -393,6 +396,11 @@ namespace WallstopStudios.DxAudio
                 // Count only the part of this frame after the sound started.
                 advance = Math.Min(step, (float)(now - active.startsAt));
                 active.startsAt = 0d;
+            }
+            else if (active.startFrame == frame)
+            {
+                // This frame's time passed before the play, so the rise starts with the next frame.
+                return;
             }
 
             active.level = active.fade.Advance(advance);
@@ -878,14 +886,23 @@ namespace WallstopStudios.DxAudio
             }
         }
 
-        /// <summary>Frees lost holds and finished effects, and moves fades and follows on by <paramref name="deltaSeconds"/>. Called each frame.</summary>
-        /// <remarks>Each step costs nothing per voice when it has nothing to do: no hold, no lent effect, no fade and no follow.</remarks>
+        /// <summary>Ticks as the next frame's update would, at the current DSP time.</summary>
         internal void Tick(float deltaSeconds)
+        {
+            Tick(deltaSeconds, unchecked(Time.frameCount + 1), AudioSettings.dspTime);
+        }
+
+        /// <summary>Frees lost holds and finished effects, and moves fades and follows on by <paramref name="deltaSeconds"/>. Called each frame.</summary>
+        /// <param name="deltaSeconds">The time since the last update.</param>
+        /// <param name="frame">The frame this update runs in. A fade that started earlier in it does not move yet.</param>
+        /// <param name="dspTime">The DSP time of this update, which tells when a delayed or scheduled sound starts.</param>
+        /// <remarks>Each step costs nothing per voice when it has nothing to do: no hold, no lent effect, no fade and no follow.</remarks>
+        internal void Tick(float deltaSeconds, int frame, double dspTime)
         {
             ReclaimLostHolds();
             if (0 < _animatedCount)
             {
-                AnimateVoices(MusicRamp.ClampDuration(deltaSeconds));
+                AnimateVoices(MusicRamp.ClampDuration(deltaSeconds), frame, dspTime);
             }
 
             if (0 < _dspPool.LentCount)
@@ -1041,7 +1058,7 @@ namespace WallstopStudios.DxAudio
 
         private void Update()
         {
-            Tick(Time.unscaledDeltaTime);
+            Tick(Time.unscaledDeltaTime, Time.frameCount, AudioSettings.dspTime);
         }
 
         private bool TryResolve(string key, out SfxCue cue)
@@ -1331,6 +1348,7 @@ namespace WallstopStudios.DxAudio
             active.fading = 0f < fadeSeconds;
             active.fade = new MusicRamp(0f, 1f, fadeSeconds, options.FadeInEase);
             active.level = active.fading ? 0f : 1f;
+            active.startFrame = active.fading ? Time.frameCount : 0;
             // A draw or effect callback may have destroyed the target since it placed the voice.
             active.follow = follow != null ? follow : null;
             if (active.fading || active.follow != null)
@@ -1705,7 +1723,7 @@ namespace WallstopStudios.DxAudio
         /// A fade waits for a delayed or scheduled sound to start, and holds while the player or the listener pauses its voice. A voice
         /// that keeps playing past its follow target's destruction stays where the target was.
         /// </remarks>
-        private void AnimateVoices(float step)
+        private void AnimateVoices(float step, int frame, double now)
         {
             float volume = EffectiveVolume;
             bool listenerPaused = AudioListener.pause;
@@ -1745,7 +1763,7 @@ namespace WallstopStudios.DxAudio
 
                 if (active.fading && !halted)
                 {
-                    Fade(voice, ref active, step, volume);
+                    Fade(voice, ref active, step, volume, frame, now);
                 }
 
                 if (!active.fading && active.follow == null)
@@ -2095,6 +2113,9 @@ namespace WallstopStudios.DxAudio
             public Transform follow;
             public MusicRamp fade;
             public double startsAt;
+
+            // The frame an immediate fade started in, which its first update skips.
+            public int startFrame;
 
             // Playback parameters and spatial state. level is the fade-in's share of the gain.
             public float gain;

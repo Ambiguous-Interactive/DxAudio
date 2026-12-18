@@ -94,7 +94,7 @@ namespace WallstopStudios.DxAudio
 
         /// <summary>A transform the voice follows while it plays, in place of <see cref="Position"/>. Null leaves the voice where it starts.</summary>
         /// <remarks>
-        /// A positional cue starts at the target and moves to it on every player update, still heard centred when the cue says so. The voice
+        /// A positional cue starts at the target and moves to it on every update of an enabled player, still heard centred when the cue says so. The voice
         /// stops following, and stays where it is, when the target is destroyed or <see cref="SfxPlayer.TrySetLoopPosition"/> places it. A cue
         /// with no spatial blend ignores it, and a destroyed target counts as none.
         /// </remarks>
@@ -128,8 +128,9 @@ namespace WallstopStudios.DxAudio
 
         /// <summary>Seconds over which the level rises from silence to the play's level. Zero starts at the full level.</summary>
         /// <remarks>
-        /// The rise starts with the sound, after any delay, and holds while the player or the listener is paused. A zero, negative or non-finite
-        /// time starts at the full level. <see cref="SfxPlayer.Volume"/> and <see cref="SfxPlayer.TrySetLoopGain"/> scale the rising level.
+        /// The rise starts with the sound, after any delay, and holds while the player or the listener is paused. It moves in the player's
+        /// update, so it also holds while the player is disabled. A zero, negative or non-finite time starts at the full level.
+        /// <see cref="SfxPlayer.Volume"/> and <see cref="SfxPlayer.TrySetLoopGain"/> scale the rising level.
         /// </remarks>
         public float FadeInSeconds
         {

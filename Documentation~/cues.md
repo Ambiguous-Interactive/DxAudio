@@ -113,7 +113,8 @@ A follow stops, and the voice stays where it is, when the target is destroyed or
 the voice. A delayed or scheduled play takes its voice at once, and the voice counts as busy while it waits.
 A fade-in starts with the sound and holds while the player or the listener is paused. `Volume` and
 `TrySetLoopGain` scale the rising level. `RestartLoop` starts a driven pass at once and keeps the fade where it
-is. `Update` does no work for a voice that does not follow or fade.
+is. Follows and fades move in `Update`, so they hold while the player is disabled, and `Update` does no work for
+a voice that does not follow or fade.
 
 ## Loops
 

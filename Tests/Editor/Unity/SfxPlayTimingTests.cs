@@ -328,6 +328,103 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             AssertLevel(voice, CueVolume * 0.5f, "a play that starts at once fades at once");
         }
 
+        [Test]
+        public void AFadeStartedThisFrameRisesFromTheNextFrame()
+        {
+            using MadeObjects made = new();
+            SfxCue cue = Cue(made, OneShot(made));
+            SfxPlayer player = SfxPlayer(made, SfxLibrary.Create(new[] { cue }, voiceCount: 1));
+            AudioSource voice = OnlyVoice(player);
+            int frame = Time.frameCount;
+            double now = AudioSettings.dspTime;
+
+            Assert.That(player.Play(cue, new SfxPlayOptions { FadeInSeconds = 0.1f }), Is.True);
+            player.Tick(1f, frame, now);
+            AssertLevel(voice, 0f, "the play's own frame passed before it, so even a long frame leaves it silent");
+            Assert.That(player.AnimatedVoiceCount, Is.EqualTo(1));
+            player.Tick(0.05f, unchecked(frame + 1), now);
+            AssertLevel(voice, CueVolume * 0.5f, "the next frame moves the fade on");
+        }
+
+        [Test]
+        public void AScheduledFadeCountsOnlyTheTimeAfterItsSoundStarts()
+        {
+            using MadeObjects made = new();
+            SfxCue cue = Cue(made, OneShot(made));
+            SfxPlayer player = SfxPlayer(made, SfxLibrary.Create(new[] { cue }, voiceCount: 1));
+            AudioSource voice = OnlyVoice(player);
+            int frame = Time.frameCount;
+            double start = AudioSettings.dspTime + LongWaitSeconds;
+
+            Assert.That(
+                player.Play(
+                    cue,
+                    new SfxPlayOptions
+                    {
+                        StartDspTime = start,
+                        DelaySeconds = 0.5f,
+                        FadeInSeconds = 1f,
+                    }
+                ),
+                Is.True
+            );
+            player.Tick(0.25f, unchecked(frame + 1), start + 0.25d);
+            AssertLevel(voice, 0f, "the delay counts from the start time");
+            player.Tick(0.25f, unchecked(frame + 2), start + 0.6d);
+            AssertLevel(voice, CueVolume * 0.1f, "only the part of the update after the sound started counts");
+            player.Tick(0.25f, unchecked(frame + 3), start + 0.85d);
+            AssertLevel(voice, CueVolume * 0.35f, "once the sound plays, each update moves the fade a whole step");
+        }
+
+        [Test]
+        public void AScheduleAlreadyPastFadesFromThePlayNotFromItsStartTime()
+        {
+            using MadeObjects made = new();
+            SfxCue cue = Cue(made, OneShot(made));
+            SfxPlayer player = SfxPlayer(made, SfxLibrary.Create(new[] { cue }, voiceCount: 1));
+            AudioSource voice = OnlyVoice(player);
+            int frame = Time.frameCount;
+            double before = AudioSettings.dspTime;
+
+            Assert.That(player.Play(cue, new SfxPlayOptions { StartDspTime = double.Epsilon, FadeInSeconds = 1f }), Is.True);
+            double after = AudioSettings.dspTime;
+            player.Tick(0.5f, unchecked(frame + 1), after + 0.25d);
+            float latest = CueVolume * (0.25f + (float)(after - before));
+            Assert.That(voice.volume, Is.InRange(CueVolume * 0.25f - Tolerance, latest + Tolerance), "a past start sounds at the play, so only the time since counts");
+        }
+
+        [Test]
+        public void ATakenOrReusedVoiceCountsOnlyItsNewPlay()
+        {
+            using MadeObjects made = new();
+            SfxCue low = Cue(made, OneShot(made).WithSpatialBlend(1f).WithPriority(SfxPriority.Low));
+            SfxCue high = Cue(made, OneShot(made).WithSpatialBlend(1f).WithPriority(SfxPriority.High));
+            SfxPlayer player = SfxPlayer(made, SfxLibrary.Create(new[] { low, high }, voiceCount: 1));
+            AudioSource voice = OnlyVoice(player);
+            Transform target = Target(made, new Vector3(1f, 0f, 0f));
+            SfxPlayOptions animated = new() { FollowTarget = target, FadeInSeconds = 1f };
+
+            Assert.That(player.Play(low, animated), Is.True);
+            Assert.That(player.AnimatedVoiceCount, Is.EqualTo(1));
+            Assert.That(player.Play(high), Is.True, "a higher priority takes the fading, following voice");
+            Assert.That(player.AnimatedVoiceCount, Is.Zero, "the taken play's fade and follow end with it");
+            AssertLevel(voice, CueVolume, "the new play starts at its full level");
+            Vector3 kept = voice.transform.position;
+            target.position = new Vector3(5f, 0f, 0f);
+            player.Tick(Tick);
+            AssertAt(voice, kept, "the new play does not follow the old target");
+
+            voice.Stop();
+            Assert.That(player.Play(low, animated), Is.True);
+            voice.Stop();
+            Assert.That(player.Play(low, animated), Is.True, "a finished voice is reused before any update sees it stop");
+            Assert.That(player.AnimatedVoiceCount, Is.EqualTo(1), "a reused voice counts once");
+            player.Tick(Tick);
+            AssertAt(voice, new Vector3(5f, 0f, 0f), "the reused voice follows its new play's target");
+            player.StopAll();
+            Assert.That(player.AnimatedVoiceCount, Is.Zero);
+        }
+
         [TestCase(float.NaN, 0d)]
         [TestCase(float.PositiveInfinity, 0d)]
         [TestCase(float.NegativeInfinity, 0d)]
