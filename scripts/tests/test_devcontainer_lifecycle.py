@@ -697,6 +697,8 @@ def run_codex_daemon(sandbox: Sandbox, euid: int = 1000, **modes: str) -> Tuple[
     """Run one alignment with fresh stub modes; return its exit code, output, and update calls."""
     for key in CODEX_MODE_KEYS:
         sandbox.env.pop(key, None)
+    # The container may set CODEX_HOME; the alignment must only ever see the sandbox's.
+    sandbox.env["CODEX_HOME"] = str(sandbox.home / ".codex")
     sandbox.env.update(modes)
     if sandbox.marker.is_file():
         sandbox.marker.unlink()
@@ -811,6 +813,24 @@ def case_codex_daemon_warns_when_alignment_fails() -> None:
             "Codex daemon alignment failed" in output and "codex app-server daemon update" in output,
             f"the failure should warn with the retry command, got:\n{output}",
         )
+
+        # A failed update names no version, so the installed daemon's own binary decides whether the CLI copy would downgrade it.
+        current = sandbox.home / ".codex" / "packages" / "app-server-daemon" / "current"
+        for layout in ("bin/codex", "codex"):
+            for daemon, pins in (("0.180.0", False), ("0.174.0", True)):
+                binary = current / layout
+                binary.parent.mkdir(parents=True, exist_ok=True)
+                sandbox.write_stub(binary, f"#!/usr/bin/env bash\nprintf 'codex-cli {daemon}\\n'\n")
+                code, output, calls = run_codex_daemon(sandbox, CODEX_PRODUCTION_MODE="fail")
+                binary.unlink()
+                assert_exit_code(0, f"a failed update over daemon {daemon} ({layout}) exits zero", code)
+                expected = [PRODUCTION_CALL, PIN_CALL] if pins else [PRODUCTION_CALL]
+                assert_true(calls == expected, f"daemon {daemon} at current/{layout} should {'' if pins else 'not '}be pinned, got {calls}")
+                if not pins:
+                    assert_true(
+                        f"Codex daemon {daemon} kept" in output and "exited 1" in output,
+                        f"the kept daemon and the failed update should be reported, got:\n{output}",
+                    )
 
         # A CLI copy that reports unsupported has not pinned anything, whatever version it names.
         code, output, calls = run_codex_daemon(sandbox, CODEX_PRODUCTION_MODE="fail", CODEX_PIN_MODE="unsupported-installed")

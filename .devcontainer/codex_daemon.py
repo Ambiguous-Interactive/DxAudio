@@ -28,7 +28,8 @@ This step runs on every start, after the npm refresh:
 
 ``codex app-server daemon version`` needs a running daemon, and none runs at
 container start, so the step reads the ``installedVersion`` field of the
-JSON report each update prints. A missing CLI or a failed alignment is a
+JSON report each update prints, or after a failed update the installed
+binary's own ``--version``. A missing CLI or a failed alignment is a
 warning, never a boot failure. Stdlib-only and typed, like the other
 lifecycle scripts (issue #171).
 """
@@ -42,6 +43,7 @@ import re
 import shutil
 import subprocess
 import sys
+from pathlib import Path
 from typing import TYPE_CHECKING, cast
 
 if TYPE_CHECKING:
@@ -97,7 +99,8 @@ def version_key(text: str) -> VersionKey | None:
     )
 
 
-def probe_cli_version(resolved: str) -> str:
+def probe_version(resolved: str) -> str:
+    """Return the version ``resolved --version`` prints, or an empty string."""
     try:
         completed = subprocess.run(  # noqa: S603 - resolved binary path with fixed flag.
             [resolved, "--version"],
@@ -113,6 +116,28 @@ def probe_cli_version(resolved: str) -> str:
         return ""
     match = VERSION_PATTERN.search((completed.stdout or "") + (completed.stderr or ""))
     return match.group(0) if match else ""
+
+
+def installed_daemon_version() -> str:
+    """Return the installed daemon package's own version, or an empty string when none is installed.
+
+    Codex keeps a new daemon's package under
+    ``$CODEX_HOME/packages/app-server-daemon/current``, with the binary in
+    ``bin/`` or, for an older layout, beside it. Only a failed update needs
+    this, because a successful one reports the version itself.
+    """
+    configured = os.environ.get("CODEX_HOME", "")
+    current = (
+        (Path(configured) if configured else Path.home() / ".codex")
+        / "packages"
+        / "app-server-daemon"
+        / "current"
+    )
+    name = "codex.exe" if sys.platform == "win32" else "codex"
+    for candidate in (current / "bin" / name, current / name):
+        if candidate.is_file():
+            return probe_version(str(candidate))
+    return ""
 
 
 def last_report(stdout: str) -> dict[str, object] | None:
@@ -178,7 +203,7 @@ def align() -> int:
             file=sys.stderr,
         )
         return 0
-    cli = probe_cli_version(resolved)
+    cli = probe_version(resolved)
     cli_key = version_key(cli)
     if cli_key is None:
         print(
@@ -187,6 +212,9 @@ def align() -> int:
         )
         return 0
     installed, failure = run_update(resolved, PRODUCTION_UPDATE, update_timeout())
+    if failure and not installed:
+        # A failed update names no version, so read the installed daemon's own before the CLI copy can replace it.
+        installed = installed_daemon_version()
     installed_key = version_key(installed)
     if not failure and installed_key is not None and cli_key <= installed_key:
         print(f"   Codex daemon {installed} (production updates on; CLI {cli}).")
