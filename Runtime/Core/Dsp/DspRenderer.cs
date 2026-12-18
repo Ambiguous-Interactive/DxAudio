@@ -1297,8 +1297,15 @@ namespace WallstopStudios.DxAudio
             bool fits = 0 <= existingCacheIndex || _resolvedTargetCount < MaximumParameterBaselines;
             if (!_resolvingParameter && (!requireCacheEntry || fits) && _graph.TryFindNode(nodePath, out int node))
             {
-                DspChain chain = null;
                 using DspGraph.ControlScope controls = DspGraph.ControlScope.Enter(_graph);
+                DspChain chain = null;
+                bool fromSource = _graph.TryGetSource(node, out DspSource source);
+                if (!fromSource && _graph.TryGetChain(node, out DspChain found))
+                {
+                    chain = found;
+                }
+
+                using DspChain.ParameterScope stages = new(chain);
                 int start = _baselineCount;
                 bool resolved = false;
                 _resolvingParameter = true;
@@ -1309,15 +1316,14 @@ namespace WallstopStudios.DxAudio
                     bool supported = false;
                     int firstBaseline = start;
                     bool valid = false;
-                    if (_graph.TryGetSource(node, out DspSource source))
+                    if (fromSource)
                     {
                         (bool accepts, float? sample, bool declared) = FindControl(source, null, key);
                         supported = accepts;
                         valid = supported && TryCaptureBaseline(source, null, key, sample, node, declared: declared);
                     }
-                    else if (_graph.TryGetChain(node, out chain))
+                    else if (chain != null)
                     {
-                        chain.EnterParameterScope();
                         // A change in readability leaves the indexed key intact.
                         bool reuse = 0 <= existingCacheIndex && _resolvedTargets[existingCacheIndex].ChainVersion == chain.StructureVersion;
                         if (reuse)
@@ -1396,11 +1402,6 @@ namespace WallstopStudios.DxAudio
                 }
                 finally
                 {
-                    if (chain != null)
-                    {
-                        chain.ExitParameterScope();
-                    }
-
                     if (!resolved && start < _baselineCount)
                     {
                         Array.Clear(_baselines, start, _baselineCount - start);
@@ -1542,34 +1543,27 @@ namespace WallstopStudios.DxAudio
 
             if (_graph.TryGetChain(nodeIndex, out DspChain chain))
             {
-                chain.EnterParameterScope();
-                try
+                using DspChain.ParameterScope stages = new(chain);
+                if (effectIndex < 0 && 1 < chain.Count)
                 {
-                    if (effectIndex < 0 && 1 < chain.Count)
-                    {
-                        bool retry = false;
-                        Broadcast direct = new();
-                        return TryBroadcast(chain, parameterKey, value, null, LiveParameterKind.Hit, ref retry, ref direct);
-                    }
-
-                    int stage = Math.Max(0, effectIndex);
-                    if (checkAtWrite && stage < chain.Count && !CaptureBeforeWrite(null, chain[stage], parameterKey))
-                    {
-                        return false;
-                    }
-
-                    bool changed = 0 <= effectIndex ? chain.TrySetParameter(effectIndex, parameterKey, value) : chain.TrySetParameter(parameterKey, value);
-                    if (changed && TrackLiveParameters)
-                    {
-                        MarkApplied(null, chain[stage], parameterKey, target);
-                    }
-
-                    return changed;
+                    bool retry = false;
+                    Broadcast direct = new();
+                    return TryBroadcast(chain, parameterKey, value, null, LiveParameterKind.Hit, ref retry, ref direct);
                 }
-                finally
+
+                int stage = Math.Max(0, effectIndex);
+                if (checkAtWrite && stage < chain.Count && !CaptureBeforeWrite(null, chain[stage], parameterKey))
                 {
-                    chain.ExitParameterScope();
+                    return false;
                 }
+
+                bool changed = 0 <= effectIndex ? chain.TrySetParameter(effectIndex, parameterKey, value) : chain.TrySetParameter(parameterKey, value);
+                if (changed && TrackLiveParameters)
+                {
+                    MarkApplied(null, chain[stage], parameterKey, target);
+                }
+
+                return changed;
             }
 
             return false;

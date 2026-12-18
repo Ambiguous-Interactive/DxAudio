@@ -1336,6 +1336,63 @@ namespace WallstopStudios.DxAudio.Tests
             Assert.That(restored, Is.EqualTo(1f));
         }
 
+        [TestCase(false, TestName = "A live write that throws still closes its chain's parameter scope")]
+        [TestCase(true, TestName = "A live read that throws still closes its chain's parameter scope")]
+        public void AThrowingLiveParameterCallLeavesItsChainOpenForEdits(bool throwOnRead)
+        {
+            HitEffect effect = new();
+            DspChain chain = new();
+            chain.Add(effect);
+            DspGraph graph = new();
+            Assert.That(graph.TryAddSource(new HitSource(), "note", out int note), Is.True);
+            Assert.That(graph.TryAddNode(chain, "rack", out int rack), Is.True);
+            Assert.That(graph.TryAddEdge(note, rack), Is.True);
+            DspRenderer renderer = new();
+            Assert.That(renderer.TryPrepare(graph, -1, rack, 48_000, 32, 1, 7UL, long.MaxValue, out string error), Is.True, error);
+            if (throwOnRead)
+            {
+                effect.OnRead = Fail;
+            }
+            else
+            {
+                effect.OnWrite = Fail;
+            }
+
+            _ = Assert.Throws<InvalidOperationException>(() => renderer.TryApplyParameterNow("rack", "gain", 0.5f));
+            effect.OnRead = null;
+            effect.OnWrite = null;
+
+            Assert.DoesNotThrow(() => chain.Add(new HitEffect()), "an edit after the failed call is allowed");
+            Assert.That(renderer.TryApplyParameterNow("rack", "gain", 0.5f), Is.True, "the next call lands");
+
+            static void Fail()
+            {
+                throw new InvalidOperationException("A planted parameter failure.");
+            }
+        }
+
+        [Test]
+        public void ADrainThatThrowsLeavesEveryChainOpenForEdits()
+        {
+            HitEffect effect = new();
+            DspChain chain = new();
+            chain.Add(effect);
+            DspGraph graph = new();
+            Assert.That(graph.TryAddSource(new HitSource(), "note", out int note), Is.True);
+            Assert.That(graph.TryAddNode(chain, "rack", out int rack), Is.True);
+            Assert.That(graph.TryAddEdge(note, rack), Is.True);
+            DspLiveGraphProducer producer = new();
+            Assert.That(producer.TryPrepare(graph, -1, rack, 48_000, 32, 1, 7UL, long.MaxValue, out string error), Is.True, error);
+            DspLiveParameterChannel channel = new(2);
+            Assert.That(channel.TryWrite("rack", "gain", 0.5f), Is.True);
+            effect.OnWrite = () => throw new InvalidOperationException("A planted parameter failure.");
+
+            _ = Assert.Throws<InvalidOperationException>(() => producer.DrainParameters(channel));
+            effect.OnWrite = null;
+
+            Assert.DoesNotThrow(() => chain.Add(new HitEffect()), "an edit after the failed drain is allowed");
+        }
+
         [Test]
         public void ControlCallbacksRefuseGraphAndModuleSetupWithoutLosingBuffers()
         {

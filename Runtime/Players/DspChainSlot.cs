@@ -33,10 +33,9 @@ namespace WallstopStudios.DxAudio
         private static int CountParameters(DspChain chain)
         {
             int parameters = 0;
-            int effects = chain.Count;
-            for (int effect = 0; effect < effects; ++effect)
+            foreach (DspEffect effect in chain)
             {
-                parameters += chain[effect].ParameterCount;
+                parameters += effect.ParameterCount;
             }
 
             return parameters;
@@ -160,7 +159,14 @@ namespace WallstopStudios.DxAudio
 
         protected override bool TryReadFirstShape(int node, int effect, string parameterKey, out float value)
         {
-            return _chains[0].TryGetParameter(effect, parameterKey, out value);
+            if (_chains[0].TryGetParameter(effect, parameterKey, out float authored) && AudioMath.IsFinite(authored))
+            {
+                value = authored;
+                return true;
+            }
+
+            value = 0f;
+            return false;
         }
 
         // Stage edits only ever add to a chain's version, so the sum moves whenever any shape changes.

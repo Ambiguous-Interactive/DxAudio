@@ -583,6 +583,32 @@ namespace WallstopStudios.DxAudio.Tests
             Assert.That(problems.Count, Is.EqualTo(3));
         }
 
+        [TestCase("gain", false, TestName = "AStageCannotEditItsChainFromAFlattenParameterCall(every stage, write)")]
+        [TestCase("0.gain", false, TestName = "AStageCannotEditItsChainFromAFlattenParameterCall(one stage, write)")]
+        [TestCase("gain", true, TestName = "AStageCannotEditItsChainFromAFlattenParameterCall(every stage, read)")]
+        [TestCase("0.gain", true, TestName = "AStageCannotEditItsChainFromAFlattenParameterCall(one stage, read)")]
+        public void AStageCannotEditItsChainFromAFlattenParameterCall(string parameterKey, bool onRead)
+        {
+            ChainEditingEffect stage = new();
+            DspChain built = null;
+            DspModuleDefinition tone = new("Tone", new[] { DspModuleNodeDefinition.ForJunction("in"), DspModuleNodeDefinition.ForChain("tone", () =>
+                    {
+                        built = new DspChain();
+                        built.Add(stage);
+                        stage.Chain = built;
+                        return built;
+                    }) }, new[] { DspModuleEdgeDefinition.ForAudio("in", "tone") }, "in", "tone", onRead ? new[] { new DspExposedKnob("level", "tone", parameterKey, 1f, 0f, 2f) } : null);
+            if (!onRead)
+            {
+                tone.InitialParameters = new[] { ("tone", parameterKey, 0.5f) };
+            }
+
+            Assert.That(DspModuleFlattener.TryFlatten(tone, out DspGraph graph, out DspModuleFlattenResult result), Is.True, string.Join("; ", result.Problems));
+            Assert.That(graph != null, Is.True);
+            Assert.That(stage.Refused, Is.True, "the chain refuses an edit from its own parameter call");
+            Assert.That(built.Count, Is.EqualTo(1));
+        }
+
         [Test]
         public void BypassingNodeDoesNotFailExposedKnobValidation()
         {
@@ -643,6 +669,44 @@ namespace WallstopStudios.DxAudio.Tests
             Assert.Throws<ArgumentNullException>(() => DspModuleNodeDefinition.ForChain("c", null));
             Assert.Throws<ArgumentNullException>(() => DspModuleNodeDefinition.ForSource("s", null));
             Assert.Throws<ArgumentNullException>(() => DspModuleNodeDefinition.ForModule("m", null));
+        }
+
+        private sealed class ChainEditingEffect : DspEffect
+        {
+            public override string DisplayName => "Chain editing";
+
+            public DspChain Chain { get; set; }
+
+            public bool Refused { get; private set; }
+
+            public override bool TrySetParameter(string parameterKey, float value)
+            {
+                TryEditChain();
+                return true;
+            }
+
+            public override bool TryGetParameter(string parameterKey, out float value)
+            {
+                TryEditChain();
+                value = 1f;
+                return true;
+            }
+
+            public override void Process(float[] buffer, int offset, int count, int channels) { }
+
+            protected override void PrepareCore(int sampleRate, int maxBlockSize, int channels) { }
+
+            private void TryEditChain()
+            {
+                try
+                {
+                    Chain.Add(new DspLimiter());
+                }
+                catch (InvalidOperationException)
+                {
+                    Refused = true;
+                }
+            }
         }
     }
 }

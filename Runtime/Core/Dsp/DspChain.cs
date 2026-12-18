@@ -129,6 +129,16 @@ namespace WallstopStudios.DxAudio
             ++StructureVersion;
         }
 
+        /// <summary>Walks the effects in signal order without allocating, for a <see langword="foreach"/> over the chain.</summary>
+        /// <remarks>
+        /// Adding or removing a stage while the walk runs throws <see cref="InvalidOperationException"/> at the next step,
+        /// as a <see cref="List{T}"/> walk does.
+        /// </remarks>
+        public Enumerator GetEnumerator()
+        {
+            return new Enumerator(this);
+        }
+
         /// <summary>Prepares every effect for the same rate, block size and channel count.</summary>
         /// <remarks>
         /// A chain that refuses a layout, or that was never prepared, passes every block through. The effects may hold
@@ -392,12 +402,12 @@ namespace WallstopStudios.DxAudio
             return -1;
         }
 
-        internal void EnterParameterScope()
+        private void EnterParameterScope()
         {
             _ = Interlocked.Increment(ref _parameterDepth);
         }
 
-        internal void ExitParameterScope()
+        private void ExitParameterScope()
         {
             _ = Interlocked.Decrement(ref _parameterDepth);
         }
@@ -429,6 +439,97 @@ namespace WallstopStudios.DxAudio
                 {
                     _chain.ExitParameterScope();
                 }
+            }
+        }
+
+        /// <summary>Holds the parameter scope of every chain in a set for one batch, as <see cref="ParameterScope"/> holds one chain's.</summary>
+        internal readonly struct ParameterScopes : IDisposable
+        {
+            private readonly DspChain[] _chains;
+
+            public ParameterScopes(DspChain[] chains)
+            {
+                _chains = chains;
+                foreach (DspChain chain in chains)
+                {
+                    chain.EnterParameterScope();
+                }
+            }
+
+            public void Dispose()
+            {
+                foreach (DspChain chain in _chains)
+                {
+                    chain.ExitParameterScope();
+                }
+            }
+        }
+
+        /// <summary>A walk over a chain's effects in signal order.</summary>
+        /// <remarks>
+        /// A struct, so a <see langword="foreach"/> never boxes it, and a coroutine can walk a chain. Two walks are equal
+        /// when they are at the same step of the same chain. A walk made with <see langword="new"/> has no chain and walks
+        /// nothing.
+        /// </remarks>
+        public struct Enumerator : IEquatable<Enumerator>
+        {
+            /// <summary>The effect at the current step.</summary>
+            public DspEffect Current => _current;
+
+            private readonly DspChain _chain;
+            private readonly int _version;
+            private int _index;
+            private DspEffect _current;
+
+            internal Enumerator(DspChain chain)
+            {
+                _chain = chain;
+                _version = chain.StructureVersion;
+                _index = 0;
+                _current = null;
+            }
+
+            /// <summary>Steps to the next effect, answering <see langword="false"/> after the last.</summary>
+            /// <exception cref="InvalidOperationException">A stage was added or removed since the walk began.</exception>
+            public bool MoveNext()
+            {
+                if (_chain == null)
+                {
+                    return false;
+                }
+
+                if (_chain.StructureVersion != _version)
+                {
+                    throw new InvalidOperationException("A stage was added or removed while the chain was being walked.");
+                }
+
+                if (_chain._effects.Count <= _index)
+                {
+                    _current = null;
+                    return false;
+                }
+
+                _current = _chain._effects[_index++];
+                return true;
+            }
+
+            public bool Equals(Enumerator other)
+            {
+                return ReferenceEquals(_chain, other._chain) && _version == other._version && _index == other._index;
+            }
+
+            public override bool Equals(object obj)
+            {
+                return obj is Enumerator other && Equals(other);
+            }
+
+            public override int GetHashCode()
+            {
+                HashCode hash = new();
+                hash.Add(_chain);
+                hash.Add(_version);
+                hash.Add(_index);
+                return hash.ToHashCode();
             }
         }
     }

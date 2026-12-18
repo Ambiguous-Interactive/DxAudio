@@ -1,6 +1,7 @@
 namespace WallstopStudios.DxAudio.Tests.Editor
 {
     using System;
+    using System.Collections.Generic;
     using NUnit.Framework;
 
     public sealed class DspChainTests
@@ -125,6 +126,123 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             Assert.That(chain.Remove(null), Is.False, "a null stage is not held");
             chain.Clear();
             Assert.That(chain.Count, Is.Zero);
+        }
+
+        [Test]
+        public void AWalkMeetsEveryStageInSignalOrder()
+        {
+            DspCompressor compressor = new();
+            DspLimiter limiter = new();
+            DspChain chain = new();
+            Assert.That(Walk(chain), Is.Empty, "an empty chain walks nothing");
+
+            chain.Add(compressor);
+            chain.Add(limiter);
+            chain.Add(compressor);
+
+            Assert.That(Walk(chain), Is.EqualTo(new DspEffect[] { compressor, limiter, compressor }), "a stage held twice is met twice");
+
+            static List<DspEffect> Walk(DspChain walked)
+            {
+                List<DspEffect> stages = new();
+                foreach (DspEffect stage in walked)
+                {
+                    stages.Add(stage);
+                }
+
+                return stages;
+            }
+        }
+
+        [Test]
+        public void ACoroutineCanWalkAChain()
+        {
+            DspLimiter limiter = new();
+            DspChain chain = new();
+            chain.Add(limiter);
+
+            List<DspEffect> stages = new();
+            foreach (DspEffect stage in Stages(chain))
+            {
+                stages.Add(stage);
+            }
+
+            Assert.That(stages, Is.EqualTo(new DspEffect[] { limiter }));
+
+            static IEnumerable<DspEffect> Stages(DspChain walked)
+            {
+                foreach (DspEffect stage in walked)
+                {
+                    yield return stage;
+                }
+            }
+        }
+
+        [Test]
+        public void TwoWalksAreEqualOnlyAtTheSameStepOfTheSameChain()
+        {
+            DspChain chain = new();
+            chain.Add(new DspLimiter());
+            DspChain other = new();
+            other.Add(new DspLimiter());
+
+            DspChain.Enumerator first = chain.GetEnumerator();
+            DspChain.Enumerator second = chain.GetEnumerator();
+            Assert.That(first.Equals(second), Is.True);
+            Assert.That(first.GetHashCode(), Is.EqualTo(second.GetHashCode()));
+            Assert.That(first.Equals((object)second), Is.True);
+            Assert.That(first.Equals(other.GetEnumerator()), Is.False, "another chain");
+
+            Assert.That(first.MoveNext(), Is.True);
+            Assert.That(first.Equals(second), Is.False, "another step");
+            Assert.That(second.MoveNext(), Is.True);
+            Assert.That(first.Equals(second), Is.True);
+        }
+
+        [Test]
+        public void AWalkWithNoChainWalksNothing()
+        {
+            DspChain.Enumerator walk = new();
+
+            Assert.That(walk.MoveNext(), Is.False);
+            Assert.That(walk.Current == null, Is.True);
+        }
+
+        [Test]
+        public void EditingAChainDuringAWalkThrowsAtTheNextStep()
+        {
+            DspChain chain = new();
+            chain.Add(new DspLimiter());
+            chain.Add(new DspCompressor());
+
+            _ = Assert.Throws<InvalidOperationException>(() =>
+            {
+                foreach (DspEffect stage in chain)
+                {
+                    Assert.That(chain.Remove(stage), Is.True);
+                }
+            });
+        }
+
+        [Test]
+        public void WalkingAChainDoesNotAllocate()
+        {
+            DspChain chain = new();
+            chain.Add(new DspLimiter());
+            chain.Add(new DspCompressor());
+            int met = 0;
+            Action walk = () =>
+            {
+                foreach (DspEffect stage in chain)
+                {
+                    met += stage.ParameterCount + 1;
+                }
+            };
+            walk();
+
+            AllocationCounter.AssertNoAllocations(walk, 10_000, "a walk over a chain");
+
+            Assert.That(0 < met, Is.True);
         }
 
         [Test]

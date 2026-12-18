@@ -2113,9 +2113,9 @@ namespace WallstopStudios.DxAudio
 
                 if (module is DspChain rack)
                 {
-                    for (int slot = 0; slot < rack.Count; ++slot)
+                    foreach (DspEffect stage in rack)
                     {
-                        if (Uses(rack[slot]))
+                        if (Uses(stage))
                         {
                             return true;
                         }

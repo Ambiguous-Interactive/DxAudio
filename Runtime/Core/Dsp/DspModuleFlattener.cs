@@ -672,16 +672,16 @@ namespace WallstopStudios.DxAudio
                     return false;
                 }
 
+                // As in the chain's own parameter calls, a stage cannot edit the chain while one runs.
+                using DspChain.ParameterScope stages = new(chain);
                 if (0 <= effectIndex)
                 {
                     DspEffect effect = chain[effectIndex];
                     return effect.TryGetParameterDescriptor(resolvedKey, out _) || effect.TryGetParameter(resolvedKey, out _);
                 }
 
-                int effectCount = chain.Count;
-                for (int i = 0; i < effectCount; ++i)
+                foreach (DspEffect effect in chain)
                 {
-                    DspEffect effect = chain[i];
                     if (effect.TryGetParameterDescriptor(resolvedKey, out _) || effect.TryGetParameter(resolvedKey, out _))
                     {
                         return true;
@@ -711,15 +711,16 @@ namespace WallstopStudios.DxAudio
                     return false;
                 }
 
+                // As in the chain's own parameter calls, a stage cannot edit the chain while one runs.
+                using DspChain.ParameterScope stages = new(chain);
                 if (0 <= effectIndex)
                 {
                     return chain[effectIndex].TrySetParameter(resolvedKey, value);
                 }
 
-                int effectCount = chain.Count;
-                for (int i = 0; i < effectCount; ++i)
+                foreach (DspEffect effect in chain)
                 {
-                    if (chain[i].TrySetParameter(resolvedKey, value))
+                    if (effect.TrySetParameter(resolvedKey, value))
                     {
                         return true;
                     }

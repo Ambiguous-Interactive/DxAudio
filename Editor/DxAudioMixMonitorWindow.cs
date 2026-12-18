@@ -347,9 +347,9 @@ namespace WallstopStudios.DxAudio.Editor
             EditorGUILayout.LabelField("Inserts", EditorStyles.miniBoldLabel);
             using (new EditorGUI.IndentLevelScope())
             {
-                for (int index = 0; index < chain.Count; ++index)
+                foreach (DspEffect effect in chain)
                 {
-                    EditorGUILayout.LabelField(chain[index].DisplayName);
+                    EditorGUILayout.LabelField(effect.DisplayName);
                 }
             }
         }

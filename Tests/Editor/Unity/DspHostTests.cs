@@ -2229,6 +2229,27 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             Assert.That(GraphChainValue(host.LiveGraph, "branch", 0, "frequencyHz"), Is.EqualTo(3_500f).Within(1e-3f), "the graph effect that moved keeps its value");
         }
 
+        [TestCase(float.NaN, 0, TestName = "A chain or graph slot does not remember a NaN authored value")]
+        [TestCase(float.PositiveInfinity, 0, TestName = "A chain or graph slot does not remember an infinite authored value")]
+        [TestCase(float.NegativeInfinity, 0, TestName = "A chain or graph slot does not remember a negative infinite authored value")]
+        [TestCase(0.25f, 1, TestName = "A chain or graph slot remembers a finite authored value")]
+        public void ASlotRemembersOnlyAFiniteAuthoredValue(float authored, int remembered)
+        {
+            using MadeObjects made = new();
+            CustomParamAsset stage = made.Track(ScriptableObject.CreateInstance<CustomParamAsset>());
+            stage.InitialValue = authored;
+            DspChainSlot chainSlot = new(Chain(made, stage));
+            chainSlot.Prepare(48_000, 256, 2);
+            DspGraphSlot graphSlot = new(Graph(made, stage));
+            graphSlot.Prepare(48_000, 256, 2);
+
+            Assert.That(chainSlot.TrySetParameter(0, "customGain", 0.5f), Is.True, "the chain change lands");
+            Assert.That(graphSlot.TrySetParameter("branch", 0, "customGain", 0.5f), Is.True, "the graph change lands");
+
+            Assert.That(chainSlot.ChangedParameterCount, Is.EqualTo(remembered), "the chain slot");
+            Assert.That(graphSlot.ChangedParameterCount, Is.EqualTo(remembered), "the graph slot");
+        }
+
         [Test]
         public void ARestoreReturnsAWiredGraphParameterToItsKnobRatherThanTheWiredValue()
         {
