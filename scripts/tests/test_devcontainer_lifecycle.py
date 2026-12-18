@@ -755,6 +755,15 @@ def case_codex_daemon_keeps_production_updates_when_current() -> None:
             code, output, calls = run_codex_daemon(sandbox, CODEX_CLI_VERSION=cli, CODEX_PRODUCTION_VERSION=production)
             assert_exit_code(0, f"production {production} at or past CLI {cli} exits zero", code)
             assert_true(calls == [PRODUCTION_CALL], f"production {production} is not older than CLI {cli}, so it must not be pinned, got {calls}")
+
+        # An unsupported update still names the installed daemon, and pinning the CLI would downgrade a newer one.
+        code, output, calls = run_codex_daemon(sandbox, CODEX_PRODUCTION_MODE="unsupported-installed", CODEX_PRODUCTION_VERSION="0.180.0")
+        assert_exit_code(0, "an unsupported update of a newer daemon exits zero", code)
+        assert_true(calls == [PRODUCTION_CALL], f"a daemon newer than the CLI must not be downgraded, got {calls}")
+        assert_true(
+            "Codex daemon 0.180.0 kept" in output and "reported status unsupported" in output,
+            f"the kept daemon and the unsupported update should be reported, got:\n{output}",
+        )
         print(output)
     finally:
         sandbox.cleanup()
@@ -801,6 +810,15 @@ def case_codex_daemon_warns_when_alignment_fails() -> None:
         assert_true(
             "Codex daemon alignment failed" in output and "codex app-server daemon update" in output,
             f"the failure should warn with the retry command, got:\n{output}",
+        )
+
+        # A CLI copy that reports unsupported has not pinned anything, whatever version it names.
+        code, output, calls = run_codex_daemon(sandbox, CODEX_PRODUCTION_MODE="fail", CODEX_PIN_MODE="unsupported-installed")
+        assert_exit_code(0, "an unsupported CLI copy is a warning, never a boot failure", code)
+        assert_true(calls == [PRODUCTION_CALL, PIN_CALL], f"both updates should be attempted, got {calls}")
+        assert_true(
+            "Codex daemon alignment failed" in output and "reported status unsupported" in output and "pinned" not in output,
+            f"an unsupported CLI copy should warn, not claim a pin, got:\n{output}",
         )
 
         code, output, calls = run_codex_daemon(sandbox, DXAUDIO_CODEX_DAEMON_UPDATE_TIMEOUT_SECONDS="not-a-number")
