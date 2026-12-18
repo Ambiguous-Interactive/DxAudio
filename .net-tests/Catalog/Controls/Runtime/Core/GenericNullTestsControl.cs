@@ -54,7 +54,7 @@ namespace WallstopStudios.DxAudio.Controls
             where TBase : UnityEngine.Object
             where TDerived : TBase
         {
-            return a == null || ReferenceEquals(a, null) || b == null || c == null || d is null || e == null || f is null;
+            return a == null || ReferenceEquals(a, null) || b == null || c == null || d is null || e == null || f is null; // flagged: WUH003
         }
 
         internal static bool UnityClasses<TBehaviour, TScript, TTransform, TGroup>(TBehaviour a, TScript b, TTransform c, TGroup d)
@@ -93,30 +93,30 @@ namespace WallstopStudios.DxAudio.Controls
         internal bool Forms(T key, KeyValuePair<T, int> pair, object item)
         {
             bool result = key == null; // flagged: null-test
-            result |= null != key; // flagged: null-test
-            result |= (key) == (null); // flagged: null-test
-            result |= (object)key == null; // flagged: null-test
-            result |= (T)item == null; // flagged: null-test
-            result |= (key as object) == null; // flagged: null-test
-            result |= key is null; // flagged: null-test
-            result |= key is not null; // flagged: null-test
-            result |= key is NoName; // flagged: null-test
-            result |= key is not NoName; // flagged: null-test
-            result |= (object)key is null; // flagged: null-test
-            result |= key is { }; // flagged: null-test
-            result |= key is not { }; // flagged: null-test
-            result |= key is object; // flagged: null-test
-            result |= key is object boxed; // flagged: null-test
-            result |= key is not object; // flagged: null-test
-            result |= pair is { Key: null }; // flagged: null-test
-            result |= ReferenceEquals(key, null); // flagged: null-test
-            result |= ReferenceEquals(key, (object)null); // flagged: null-test
-            result |= Equals(null, key); // flagged: null-test
-            result |= ReferenceEquals(key, null as object); // flagged: null-test
-            result |= ReferenceEquals(key, default(object)); // flagged: null-test, default
-            result |= ReferenceEquals(key, (object)(int?)null); // flagged: null-test
-            result |= Equals(key, default); // flagged: null-test, default
-            result |= _value == null; // flagged: null-test
+            result = result || null != key; // flagged: null-test
+            result = result || (key) == (null); // flagged: null-test
+            result = result || (object)key == null; // flagged: null-test
+            result = result || (T)item == null; // flagged: null-test
+            result = result || (key as object) == null; // flagged: null-test
+            result = result || key is null; // flagged: null-test
+            result = result || key is not null; // flagged: null-test
+            result = result || key is NoName; // flagged: null-test
+            result = result || key is not NoName; // flagged: null-test
+            result = result || (object)key is null; // flagged: null-test
+            result = result || key is { }; // flagged: null-test
+            result = result || key is not { }; // flagged: null-test
+            result = result || key is object; // flagged: null-test
+            result = result || key is object boxed; // flagged: null-test
+            result = result || key is not object; // flagged: null-test
+            result = result || pair is { Key: null }; // flagged: null-test
+            result = result || ReferenceEquals(key, null); // flagged: null-test
+            result = result || ReferenceEquals(key, (object)null); // flagged: null-test
+            result = result || Equals(null, key); // flagged: null-test
+            result = result || ReferenceEquals(key, null as object); // flagged: null-test
+            result = result || ReferenceEquals(key, default(object)); // flagged: null-test, default
+            result = result || ReferenceEquals(key, (object)(int?)null); // flagged: null-test
+            result = result || Equals(key, default); // flagged: null-test, default
+            result = result || _value == null; // flagged: null-test
             switch (key)
             {
                 case null: // flagged: null-test
@@ -159,18 +159,18 @@ namespace WallstopStudios.DxAudio.Controls
         internal bool Guards(T key, T other, bool ready, KeyValuePair<T, int> pair)
         {
             bool result = TypeTraits<T>.CanBeNull && key == null;
-            result |= TypeTraits<T>.CanBeNull && (key == null || other is null);
-            result |= ready && (TypeTraits<T>.CanBeNull) && !(key != null);
-            result |= (ready && TypeTraits<T>.CanBeNull) && key is { };
-            result |= TypeTraits<T>.CanBeNull && pair is { Key: null };
-            result |= TypeTraits<T>.CanBeNull && (key, other) is (null, _);
-            result |= TypeTraits<T>.CanBeNull && ReferenceEquals(key, null as object);
-            result |= !TypeTraits<T>.CanBeNull && key == null; // flagged: null-test
-            result |= TypeTraits<T>.CanBeNull || key == null; // flagged: null-test
-            result |= key == null && TypeTraits<T>.CanBeNull; // flagged: null-test
-            result |= key == null && TypeTraits<T>.CanBeNull && ready; // flagged: null-test
-            result |= TypeTraits<T>.IsReferenceType && key == null; // flagged: null-test
-            result |= TypeTraits<T>.IsReferenceType && pair is { Key: null }; // flagged: null-test
+            result = result || TypeTraits<T>.CanBeNull && (key == null || other is null);
+            result = result || ready && (TypeTraits<T>.CanBeNull) && !(key != null);
+            result = result || (ready && TypeTraits<T>.CanBeNull) && key is { };
+            result = result || TypeTraits<T>.CanBeNull && pair is { Key: null };
+            result = result || TypeTraits<T>.CanBeNull && (key, other) is (null, _);
+            result = result || TypeTraits<T>.CanBeNull && ReferenceEquals(key, null as object);
+            result = result || !TypeTraits<T>.CanBeNull && key == null; // flagged: null-test
+            result = result || TypeTraits<T>.CanBeNull || key == null; // flagged: null-test
+            result = result || key == null && TypeTraits<T>.CanBeNull; // flagged: null-test
+            result = result || key == null && TypeTraits<T>.CanBeNull && ready; // flagged: null-test
+            result = result || TypeTraits<T>.IsReferenceType && key == null; // flagged: null-test
+            result = result || TypeTraits<T>.IsReferenceType && pair is { Key: null }; // flagged: null-test
             return result;
         }
 
@@ -182,7 +182,7 @@ namespace WallstopStudios.DxAudio.Controls
         internal bool UserConversion(T key)
         {
             bool result = ReferenceEquals(key, (Sentinel)(string)null);
-            result |= ReferenceEquals(key, (Sentinel)null); // flagged: null-test
+            result = result || ReferenceEquals(key, (Sentinel)null); // flagged: null-test
             return result;
         }
 

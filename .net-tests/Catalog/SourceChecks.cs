@@ -10,9 +10,9 @@ namespace WallstopStudios.DxAudio.Tooling
 
     /// <summary>Compiles the C# files it is given once per preprocessor configuration and runs the source rules on them.</summary>
     /// <remarks>
-    /// Each finding reads <c>path:line:column: [rule] message</c>. Unity, NUnit and optional-package types do not resolve here, so
-    /// <see cref="UnityTypes"/> declares the Unity types a rule must see. Each <c>#if</c> branch must be active in one of
-    /// <see cref="Configurations"/>, or the check names it.
+    /// Each finding reads <c>path:line:column: [rule] message</c>. Unity and optional-package types do not resolve here, so
+    /// <see cref="UnityTypes"/> declares the Unity types and members a rule must see; NUnit resolves through the project's reference. Each
+    /// <c>#if</c> branch must be active in one of <see cref="Configurations"/>, or the check names it.
     /// </remarks>
     internal static class SourceChecks
     {
@@ -24,12 +24,51 @@ namespace WallstopStudios.DxAudio.Tooling
         public string name { get; set; }
     }
 
-    public class Component : Object { }
-    public sealed class GameObject : Object { }
+    public class Component : Object
+    {
+        public T GetComponent<T>() => throw null;
+        public bool TryGetComponent<T>(out T component) => throw null;
+    }
+
+    public sealed class GameObject : Object
+    {
+        public T GetComponent<T>() => throw null;
+        public bool TryGetComponent<T>(out T component) => throw null;
+    }
+
     public class Behaviour : Component { }
     public class MonoBehaviour : Behaviour { }
     public class ScriptableObject : Object { }
     public class Transform : Component { }
+    public class AudioBehaviour : Behaviour { }
+    public sealed class AudioSource : AudioBehaviour { }
+    public sealed class AudioListener : AudioBehaviour { }
+    public sealed class AudioLowPassFilter : Behaviour { }
+    public sealed class AudioHighPassFilter : Behaviour { }
+    public sealed class AudioClip : Audio.AudioResource { }
+    public sealed class Camera : Behaviour { }
+    public sealed class GUISkin : ScriptableObject { }
+    public class Texture : Object { }
+    public sealed class Texture2D : Texture { }
+
+    public sealed class SerializeField : System.Attribute { }
+    public sealed class SerializeReference : System.Attribute { }
+
+    public struct Rect
+    {
+        public float xMin { get; set; }
+        public float xMax { get; set; }
+        public float yMin { get; set; }
+        public float yMax { get; set; }
+    }
+
+    public static class Random
+    {
+        public static float value => 0f;
+        public static float Range(float minInclusive, float maxInclusive) => minInclusive;
+        public static int Range(int minInclusive, int maxExclusive) => minInclusive;
+    }
+
     public static class Mathf
     {
         public static int FloorToInt(float f) => 0;
@@ -48,13 +87,32 @@ namespace WallstopStudios.DxAudio.Tooling
 
 namespace UnityEngine.Audio
 {
+    public abstract class AudioResource : UnityEngine.Object { }
+    public class AudioMixer : UnityEngine.Object { }
     public class AudioMixerGroup : UnityEngine.Object { }
+}
+
+namespace UnityEngine.UIElements
+{
+    public class StyleSheet : UnityEngine.ScriptableObject { }
 }
 
 namespace UnityEditor
 {
     public class Editor : UnityEngine.ScriptableObject { }
     public class EditorWindow : UnityEngine.ScriptableObject { }
+    public class SearchableEditorWindow : EditorWindow { }
+    public class SceneView : SearchableEditorWindow { }
+    public class ScriptableSingleton<T> : UnityEngine.ScriptableObject { }
+    public class EditorUserBuildSettings : UnityEngine.Object { }
+    public class AssetImporter : UnityEngine.Object { }
+    public sealed class AudioImporter : AssetImporter { }
+    public sealed class TextureImporter : AssetImporter { }
+}
+
+namespace UnityEditor.Build.Reporting
+{
+    public sealed class BuildReport : UnityEngine.Object { }
 }
 
 namespace WallstopStudios.UnityHelpers.Core.Random
@@ -86,18 +144,30 @@ namespace WallstopStudios.UnityHelpers.Core.Random
     }
 }";
 
-        // Plain .NET Debug IL, Android dev + DxMessaging player, 2021.3 WebGL player, standalone player, and Windows editor + DxMessaging.
+        /*
+            Plain .NET Debug IL, Android dev player with the optional packages, 2021.3 WebGL player, standalone player, and Windows editor
+            with the optional packages and the tests. Unity CI compiles the integrations with DxMessaging and Unity Helpers installed.
+        */
         private static readonly string[][] Configurations =
         {
             new[] { "DEBUG" },
-            new[] { "UNITY_5_3_OR_NEWER", "UNITY_ANDROID", "UNITY_2022_3_OR_NEWER", "DXMESSAGING_PRESENT", "DEBUG" },
+            new[] { "UNITY_5_3_OR_NEWER", "UNITY_ANDROID", "UNITY_2022_3_OR_NEWER", "DXMESSAGING_PRESENT", "WALLSTOP_UNITY_HELPERS_PRESENT", "DEBUG" },
             new[] { "UNITY_5_3_OR_NEWER", "UNITY_WEBGL" },
             new[] { "UNITY_5_3_OR_NEWER", "UNITY_STANDALONE" },
-            new[] { "UNITY_5_3_OR_NEWER", "UNITY_EDITOR", "UNITY_EDITOR_WIN", "UNITY_2022_3_OR_NEWER", "DXMESSAGING_PRESENT" },
+            new[]
+            {
+                "UNITY_5_3_OR_NEWER",
+                "UNITY_EDITOR",
+                "UNITY_EDITOR_WIN",
+                "UNITY_2022_3_OR_NEWER",
+                "DXMESSAGING_PRESENT",
+                "WALLSTOP_UNITY_HELPERS_PRESENT",
+                "UNITY_INCLUDE_TESTS",
+            },
         };
 
         // listed names the files to read, relative to root, and the checks read no other. For the package, run_checks.py passes the .cs files that git lists outside the control tree.
-        public static int Run(string root, string[] listed)
+        public static int Run(string root, string[] listed, UnityAnalyzers analyzers)
         {
             string[] paths = listed.OrderBy(path => path, StringComparer.Ordinal).ToArray();
             MetadataReference[] references = ((string)AppContext.GetData("TRUSTED_PLATFORM_ASSEMBLIES"))
@@ -154,8 +224,14 @@ namespace WallstopStudios.UnityHelpers.Core.Random
 
                     StructDefaults.Check(tree, model, findings, kept);
                 }
+
+                if (symbols.Contains("UNITY_5_3_OR_NEWER", StringComparer.Ordinal))
+                {
+                    analyzers.Check(root, compilation, symbols, findings);
+                }
             }
 
+            analyzers.ReportUnchecked(paths, findings);
             findings.UnionWith(branches.Where(branch => !branch.Value).Select(branch => branch.Key));
             foreach (string finding in findings)
             {
@@ -170,7 +246,7 @@ namespace WallstopStudios.UnityHelpers.Core.Random
             }
 
             Console.WriteLine(
-                $"Checked {paths.Length} files: no null test on a type parameter that can be a struct, no default that rule 18 replaces, no 64-bit Interlocked on a player path, no unguarded float-to-integer cast, and, where HashCodes.Scope reaches, no hash code made outside DxAudioHashCode."
+                $"Checked {paths.Length} files: no null test on a type parameter that can be a struct, no default that rule 18 replaces, no 64-bit Interlocked on a player path, no unguarded float-to-integer cast, where HashCodes.Scope reaches, no hash code made outside DxAudioHashCode, and no finding from the analyzers Unity loads."
             );
             return 0;
         }

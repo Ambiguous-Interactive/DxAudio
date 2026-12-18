@@ -15,15 +15,15 @@ namespace WallstopStudios.DxAudio.Controls
             return default; // flagged: default
         }
 
-        private static TClip Clip<TClip>()
-            where TClip : AudioClip
+        private static TCollider Collider<TCollider>()
+            where TCollider : Collider
         {
             return default; // flagged: default
         }
 
         private static TFirst Chained<TFirst, TSecond>()
             where TFirst : TSecond
-            where TSecond : AudioClip
+            where TSecond : Collider
         {
             return default; // flagged: default
         }
