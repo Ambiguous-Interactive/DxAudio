@@ -54,6 +54,8 @@ PIN_TIMEOUT_SECONDS = 120
 VERSION_PATTERN = re.compile(r"([0-9]+)\.([0-9]+)\.([0-9]+)([-+][0-9A-Za-z.-]+)?")
 PRODUCTION_UPDATE: tuple[str, ...] = ()
 PIN_FROM_CLI: tuple[str, ...] = ("--from-cli", "--yes")
+# (major, minor, patch, 1 for a release or 0 for a prerelease, prerelease identifiers).
+VersionKey = tuple[int, int, int, int, tuple[tuple[int, int, str], ...]]
 
 
 def update_timeout() -> int:
@@ -68,12 +70,30 @@ def update_timeout() -> int:
     return int(raw)
 
 
-def version_key(text: str) -> tuple[int, int, int] | None:
-    """Return the numeric release of the first version in ``text``, if any."""
+def version_key(text: str) -> VersionKey | None:
+    """Return the SemVer precedence key of the first version in ``text``, if any.
+
+    A release ranks above its prereleases (``0.177.3`` above ``0.177.3-rc.1``),
+    numeric prerelease identifiers compare as numbers and rank below
+    alphanumeric ones, and build metadata after ``+`` is ignored.
+    """
     match = VERSION_PATTERN.search(text)
     if match is None:
         return None
-    return int(match.group(1)), int(match.group(2)), int(match.group(3))
+    suffix = match.group(4) or ""
+    prerelease = suffix[1:] if suffix.startswith("-") else ""
+    identifiers = tuple(
+        (0, int(part), "") if part.isdigit() else (1, 0, part)
+        for part in prerelease.split(".")
+        if prerelease
+    )
+    return (
+        int(match.group(1)),
+        int(match.group(2)),
+        int(match.group(3)),
+        0 if prerelease else 1,
+        identifiers,
+    )
 
 
 def probe_cli_version(resolved: str) -> str:

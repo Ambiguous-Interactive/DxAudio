@@ -742,6 +742,12 @@ def case_codex_daemon_keeps_production_updates_when_current() -> None:
         assert_exit_code(0, "a production daemon newer than the CLI exits zero", code)
         assert_true(calls == [PRODUCTION_CALL], f"a newer production daemon must not be downgraded to the CLI, got {calls}")
         assert_true("Codex daemon 0.178.0" in output, f"the newer daemon should be reported, got:\n{output}")
+
+        # SemVer ranks a release above its prereleases, and a later prerelease above an earlier one.
+        for cli, production in (("0.178.0-alpha.2", "0.178.0"), ("0.178.0-alpha.2", "0.178.0-alpha.10"), ("0.178.0-alpha.2", "0.178.0-beta")):
+            code, output, calls = run_codex_daemon(sandbox, CODEX_CLI_VERSION=cli, CODEX_PRODUCTION_VERSION=production)
+            assert_exit_code(0, f"production {production} past CLI {cli} exits zero", code)
+            assert_true(calls == [PRODUCTION_CALL], f"production {production} is newer than CLI {cli}, so it must not be pinned, got {calls}")
         print(output)
     finally:
         sandbox.cleanup()
@@ -754,6 +760,7 @@ def case_codex_daemon_pins_cli_when_production_falls_short() -> None:
         sandbox.write_stub(sandbox.stubs / "codex", CODEX_STUB)
         shortfalls: Tuple[Tuple[Dict[str, str], str], ...] = (
             ({"CODEX_PRODUCTION_VERSION": "0.174.0"}, "installed 0.174.0, older than CLI 0.177.3"),
+            ({"CODEX_PRODUCTION_VERSION": "0.177.3-rc.1"}, "installed 0.177.3-rc.1, older than CLI 0.177.3"),
             ({"CODEX_PRODUCTION_MODE": "fail"}, "exited 1"),
             ({"CODEX_PRODUCTION_MODE": "unsupported"}, "installed nothing (status unsupported)"),
             ({"CODEX_PRODUCTION_MODE": "silent"}, "printed no status report"),
