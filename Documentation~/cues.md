@@ -92,11 +92,15 @@ _sfx.Play("door/creak", new SfxPlayOptions { PitchScale = 0.8f, PanStereo = -0.5
 | `StartDspTime`       | Starts the sound at this `AudioSettings.dspTime`, as `AudioSource.PlayScheduled` does.                  |
 | `FadeInSeconds`      | Raises the level from silence over this many seconds, from when the sound starts.                       |
 | `FadeInEase`         | Shapes the fade-in. The default is `Linear`.                                                            |
+| `VariantIndex`       | Plays the take at this position in `SfxCue.Variants` in place of a drawn one.                           |
+| `Chain`, `ChainMode` | Replaces the cue's chain, adds a chain after it, or skips it. The default mode runs the cue's chain.    |
+| `Graph`, `GraphMode` | Replaces the cue's graph or skips it. The default mode runs the cue's graph.                            |
 
 `WithPitchSemitones` and `WithPitchCents` set `PitchScale` through `AudioPitchMath`. Each `With*` method
 returns a changed copy, so one template can serve many plays. NaN keeps the authored value. A positional
-cue with a position that is not finite, a priority that names no `SfxPriority` value, or a delay or start
-time that is not finite, drops the play as `NotPlayable`.
+cue with a position that is not finite, a priority that names no `SfxPriority` value, a delay or start
+time that is not finite, a take index that names no playable take, or a DSP mode the stage cannot run,
+drops the play as `NotPlayable`.
 Building and passing options allocates nothing.
 
 ### Time and move one play
@@ -115,6 +119,36 @@ A fade-in starts with the sound and holds while the player or the listener is pa
 `TrySetLoopGain` scale the rising level. `RestartLoop` starts a driven pass at once and keeps the fade where it
 is. Follows and fades move in `Update`, so they hold while the player is disabled, and `Update` does no work for
 a voice that does not follow or fade.
+
+### Choose the take and the effects of one play
+
+<!-- snippet: unity statements SfxPlayer _sfx, SfxCue cue, DspChainAsset underwater, DspGraphAsset radio -->
+
+```csharp
+_sfx.Warm(underwater);                                         // once, before the first play that uses it
+_sfx.Warm(radio);
+_sfx.Play(cue, SfxPlayOptions.Default.WithVariantIndex(2));    // the third take in the list
+_sfx.Play(cue, SfxPlayOptions.Default.WithChain(underwater).WithChainMode(SfxDspOverrideMode.AppendAfterCue));
+_sfx.Play(cue, new SfxPlayOptions { Graph = radio, GraphMode = SfxDspOverrideMode.ReplaceCue });
+```
+
+`VariantIndex` counts every take in `SfxCue.Variants`, an empty one included. The take keeps the cue's pitch,
+level and brightness draws, and `Context` has no effect on it. It leaves the shuffle bag and the take history
+alone, so the next drawn play, and a cue that follows this one's take, see only drawn takes.
+
+| Mode             | `ChainMode`                                      | `GraphMode`                             |
+| ---------------- | ------------------------------------------------ | --------------------------------------- |
+| `UseCue`         | The cue's chain. The default.                    | The cue's graph. The default.           |
+| `ReplaceCue`     | `Chain` in place of the cue's chain.             | `Graph` in place of the cue's graph.    |
+| `AppendAfterCue` | The cue's chain, then `Chain`, before the graph. | Drops the play: a voice runs one graph. |
+| `BypassCue`      | No chain.                                        | No graph.                               |
+
+A voice runs its stages in this order: the cue's low-pass, the chain, the appended chain, the graph, then the
+player's `BusChain`. `ReplaceCue` with no `Chain` or `Graph` runs none. The appended chain fills
+`AudioFilterHost.PlayChain` for the play, and clears when the play ends or the voice's next play starts. A chain or graph that
+options name comes from the same pool as a cue's, so `Warm(chain)` or `Warm(graph)` prepares it, and a warmed
+play allocates nothing. `Warm` prepares one slot for each voice. A play that appends the cue's own chain runs
+it twice, so warm that chain with `Warm(chain, 2 * _sfx.VoiceCount)`.
 
 ## Loops
 

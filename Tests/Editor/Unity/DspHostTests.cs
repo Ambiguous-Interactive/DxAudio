@@ -116,6 +116,14 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             return player;
         }
 
+        private static DspEffectAsset Stage(MadeObjects made, string tag, List<string> trace)
+        {
+            StageRecorderAsset stage = made.Track(ScriptableObject.CreateInstance<StageRecorderAsset>());
+            stage.Tag = tag;
+            stage.Trace = trace;
+            return stage;
+        }
+
         private static float[] FullScale(int count)
         {
             float[] block = new float[count];
@@ -1872,6 +1880,181 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             host.PlayChain = null;
             Assert.That(host.LivePlayChain == null, Is.True);
             Assert.That(host.LatencySamples, Is.Zero);
+        }
+
+        [TestCase(SfxDspOverrideMode.UseCue, SfxDspOverrideMode.UseCue, "CueChain,CueGraph,Bus")]
+        [TestCase(SfxDspOverrideMode.ReplaceCue, SfxDspOverrideMode.UseCue, "OptionChain,CueGraph,Bus")]
+        [TestCase(SfxDspOverrideMode.AppendAfterCue, SfxDspOverrideMode.UseCue, "CueChain,OptionChain,CueGraph,Bus")]
+        [TestCase(SfxDspOverrideMode.BypassCue, SfxDspOverrideMode.UseCue, "CueGraph,Bus")]
+        [TestCase(SfxDspOverrideMode.UseCue, SfxDspOverrideMode.ReplaceCue, "CueChain,OptionGraph,Bus")]
+        [TestCase(SfxDspOverrideMode.UseCue, SfxDspOverrideMode.BypassCue, "CueChain,Bus")]
+        [TestCase(SfxDspOverrideMode.AppendAfterCue, SfxDspOverrideMode.ReplaceCue, "CueChain,OptionChain,OptionGraph,Bus")]
+        [TestCase(SfxDspOverrideMode.BypassCue, SfxDspOverrideMode.BypassCue, "Bus")]
+        public void PerPlayDspModesRunTheirStagesInSignalOrder(SfxDspOverrideMode chainMode, SfxDspOverrideMode graphMode, string expected)
+        {
+            using MadeObjects made = new();
+            List<string> trace = new();
+            DspChainAsset cueChain = Chain(made, Stage(made, "CueChain", trace));
+            DspChainAsset optionChain = Chain(made, Stage(made, "OptionChain", trace));
+            DspGraphAsset cueGraph = Graph(made, Stage(made, "CueGraph", trace));
+            DspGraphAsset optionGraph = Graph(made, Stage(made, "OptionGraph", trace));
+            SfxCue cue = made.Track(SfxCue.CreateWithGraph(new[] { new SfxVariant(Clip(made)) }, graph: cueGraph, minimumIntervalSeconds: 0f, chain: cueChain));
+            SfxPlayer player = Player(made, SfxLibrary.Create(new[] { cue }, voiceCount: 1));
+            player.BusChain = Chain(made, Stage(made, "Bus", trace));
+            AudioFilterHost host = SyntheticVoiceHost(player);
+            SfxPlayOptions options = new()
+            {
+                Chain = optionChain,
+                ChainMode = chainMode,
+                Graph = optionGraph,
+                GraphMode = graphMode,
+            };
+
+            Assert.That(player.Play(cue, options), Is.True);
+            host.ProcessBuffer(FullScale(host.ChannelCount * 4), host.ChannelCount);
+            Assert.That(string.Join(",", trace), Is.EqualTo(expected));
+            bool appended = chainMode == SfxDspOverrideMode.AppendAfterCue;
+            Assert.That(host.PlayChain == (appended ? optionChain : null), Is.True, "only AppendAfterCue fills the play-chain insert");
+
+            // Unset modes run the cue as authored, and so does the voice's next default play.
+            foreach (
+                SfxPlayOptions authored in new[]
+                {
+                    new SfxPlayOptions { Chain = optionChain, Graph = optionGraph },
+                    SfxPlayOptions.Default,
+                }
+            )
+            {
+                player.StopAll();
+                trace.Clear();
+                Assert.That(player.Play(cue, authored), Is.True);
+                host.ProcessBuffer(FullScale(host.ChannelCount * 4), host.ChannelCount);
+                Assert.That(string.Join(",", trace), Is.EqualTo("CueChain,CueGraph,Bus"));
+                Assert.That(host.LivePlayChain == null, Is.True, "a play without an insert clears the last one");
+            }
+
+            player.StopAll();
+            Assert.That(player.DspPool.LentCount, Is.Zero, "every stage returns its slot");
+        }
+
+        [TestCase(SfxDspOverrideMode.UseCue, SfxDspOverrideMode.AppendAfterCue)]
+        [TestCase((SfxDspOverrideMode)0, SfxDspOverrideMode.UseCue)]
+        [TestCase((SfxDspOverrideMode)99, SfxDspOverrideMode.UseCue)]
+        [TestCase(SfxDspOverrideMode.UseCue, (SfxDspOverrideMode)(-1))]
+        public void AGraphAppendOrAModeThatNamesNoMemberDropsThePlay(SfxDspOverrideMode chainMode, SfxDspOverrideMode graphMode)
+        {
+            using MadeObjects made = new();
+            DspChainAsset chain = Chain(made, made.Track(DspDistortionAsset.Create()));
+            DspGraphAsset graph = Graph(made, made.Track(DspDistortionAsset.Create()));
+            SfxCue cue = made.Track(SfxCue.CreateWithGraph(new[] { new SfxVariant(Clip(made)) }, graph: graph, minimumIntervalSeconds: 0f, chain: chain));
+            SfxPlayer player = Player(made, SfxLibrary.Create(new[] { cue }, voiceCount: 1));
+            List<SfxDropReason> drops = new();
+            player.CueDropped += (_, reason) => drops.Add(reason);
+            SfxPlayOptions options = new()
+            {
+                Chain = chain,
+                ChainMode = chainMode,
+                Graph = graph,
+                GraphMode = graphMode,
+            };
+
+            Assert.That(player.Play(cue, options), Is.False);
+            Assert.That(drops, Is.EqualTo(new[] { SfxDropReason.NotPlayable }));
+            Assert.That(player.DspPool.LentCount, Is.Zero);
+            Assert.That(HostOf(player).LiveChain == null, Is.True, "a dropped play claims no voice");
+        }
+
+        [Test]
+        public void AStolenVoiceMovesAChainBetweenStagesWithoutANewSlot()
+        {
+            using MadeObjects made = new();
+            List<string> trace = new();
+            DspChainAsset first = Chain(made, Stage(made, "X", trace));
+            DspChainAsset second = Chain(made, Stage(made, "Y", trace));
+            SfxCue firstCue = made.Track(SfxCue.Create(new[] { new SfxVariant(Clip(made)) }, minimumIntervalSeconds: 0f, chain: first));
+            SfxCue secondCue = made.Track(SfxCue.Create(new[] { new SfxVariant(Clip(made)) }, minimumIntervalSeconds: 0f, chain: second));
+            SfxPlayer player = Player(made, SfxLibrary.Create(new[] { firstCue, secondCue }, voiceCount: 1));
+            AudioFilterHost host = SyntheticVoiceHost(player);
+            Assert.That(player.DspPool.GetPreparedSlotCount(first), Is.EqualTo(1));
+            Assert.That(player.DspPool.GetPreparedSlotCount(second), Is.EqualTo(1));
+
+            // Each play steals the last one's voice, which still holds both of its chains.
+            (SfxCue Cue, DspChainAsset Option, SfxDspOverrideMode Mode, SfxPriority Priority, string Expected)[] plays =
+            {
+                (firstCue, second, SfxDspOverrideMode.AppendAfterCue, SfxPriority.Low, "X,Y"),
+                (secondCue, first, SfxDspOverrideMode.AppendAfterCue, SfxPriority.Medium, "Y,X"),
+                (secondCue, first, SfxDspOverrideMode.ReplaceCue, SfxPriority.High, "X"),
+            };
+            foreach ((SfxCue cue, DspChainAsset option, SfxDspOverrideMode mode, SfxPriority priority, string expected) in plays)
+            {
+                trace.Clear();
+                SfxPlayOptions options = new()
+                {
+                    Chain = option,
+                    ChainMode = mode,
+                    PriorityOverride = priority,
+                };
+                Assert.That(player.Play(cue, options), Is.True, expected);
+                host.ProcessBuffer(FullScale(host.ChannelCount * 4), host.ChannelCount);
+                Assert.That(string.Join(",", trace), Is.EqualTo(expected));
+                Assert.That(player.DspPool.GetPreparedSlotCount(first), Is.EqualTo(1), expected + ": the voice's own slot moves stages");
+                Assert.That(player.DspPool.GetPreparedSlotCount(second), Is.EqualTo(1), expected + ": the voice's own slot moves stages");
+            }
+
+            player.StopAll();
+            Assert.That(player.DspPool.LentCount, Is.Zero);
+        }
+
+        [Test]
+        public void APerPlayChainRentsPooledSlotsThatSurviveADeviceChangeAndReturnOnStop()
+        {
+            using MadeObjects made = new();
+            CallbackGainAsset cueEffect = made.Track(ScriptableObject.CreateInstance<CallbackGainAsset>());
+            cueEffect.Gain = 0.5f;
+            DspChainAsset cueChain = Chain(made, cueEffect);
+            CallbackGainAsset insertEffect = made.Track(ScriptableObject.CreateInstance<CallbackGainAsset>());
+            insertEffect.Gain = 0.5f;
+            DspChainAsset insert = Chain(made, insertEffect);
+            SfxCue hum = made.Track(SfxCue.Create(new[] { new SfxVariant(Clip(made)) }, loop: true, chain: cueChain));
+            SfxCue sameChain = made.Track(SfxCue.Create(new[] { new SfxVariant(Clip(made)) }, loop: true, chain: insert));
+            SfxPlayer player = Player(made, SfxLibrary.Create(new[] { hum }, voiceCount: 1, loopingVoiceLimit: 1));
+            AudioFilterHost host = SyntheticVoiceHost(player);
+            Assert.That(player.Warm(insert, 2), Is.True);
+            SfxPlayOptions appended = SfxPlayOptions.Default.WithChain(insert).WithChainMode(SfxDspOverrideMode.AppendAfterCue);
+
+            Assert.That(player.TryPlayLooping(hum, appended, out SfxLoopHandle loop), Is.True);
+            Assert.That(player.DspPool.GetPreparedSlotCount(insert), Is.EqualTo(2), "a warmed slot serves the insert");
+            Assert.That(player.DspPool.LentCount, Is.EqualTo(2), "the cue's chain and the insert");
+            float[] before = FullScale(host.ChannelCount * 4);
+            host.ProcessBuffer(before, host.ChannelCount);
+            Assert.That(before[0], Is.EqualTo(0.25f).Within(0.0001f), "0.5 chain x 0.5 insert");
+
+            // The player's handler and the host's own may run in either order; neither may detach the pooled insert.
+            DspChain oldInsert = host.LivePlayChain;
+            insertEffect.Gain = 0.25f;
+            player.OnAudioConfigurationChanged(deviceChanged: true);
+            host.OnAudioConfigurationChanged(deviceChanged: true);
+            Assert.That(host.LivePlayChain != null && !ReferenceEquals(oldInsert, host.LivePlayChain), Is.True, "a device change rebuilds the insert");
+            Assert.That(host.PlayChain == insert, Is.True);
+            float[] after = FullScale(host.ChannelCount * 4);
+            host.ProcessBuffer(after, host.ChannelCount);
+            Assert.That(after[0], Is.EqualTo(0.125f).Within(0.0001f), "0.5 chain x rebuilt 0.25 insert");
+            Assert.That(player.DspPool.GetPreparedSlotCount(insert), Is.EqualTo(2));
+            Assert.That(player.DspPool.LentCount, Is.EqualTo(2));
+
+            Assert.That(player.StopLoop(loop), Is.True);
+            Assert.That(player.DspPool.LentCount, Is.Zero, "stopping returns the insert's slot");
+            Assert.That(host.LivePlayChain == null, Is.True);
+
+            // A cue that names the insert's own chain gives each stage a separate slot, so their states never mix.
+            Assert.That(player.TryPlayLooping(sameChain, appended, out SfxLoopHandle twice), Is.True);
+            Assert.That(host.LiveChain != null && host.LivePlayChain != null && !ReferenceEquals(host.LiveChain, host.LivePlayChain), Is.True);
+            Assert.That(player.DspPool.GetPreparedSlotCount(insert), Is.EqualTo(2), "the two warmed slots serve both stages");
+            float[] stacked = FullScale(host.ChannelCount * 4);
+            host.ProcessBuffer(stacked, host.ChannelCount);
+            Assert.That(stacked[0], Is.EqualTo(0.0625f).Within(0.0001f), "0.25 chain x 0.25 insert");
+            Assert.That(player.StopLoop(twice), Is.True);
+            Assert.That(player.DspPool.LentCount, Is.Zero);
         }
 
         [Test]

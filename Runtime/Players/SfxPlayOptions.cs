@@ -150,11 +150,82 @@ namespace WallstopStudios.DxAudio
             }
         }
 
+        /// <summary>The position in <see cref="SfxCue.Variants"/> of the take to play, in place of a drawn one. Null draws a take as the cue says.</summary>
+        /// <remarks>
+        /// The index counts every authored take, an empty one included. An index outside the list, or on a take with no clip or renderable
+        /// recipe, drops the play as <see cref="SfxDropReason.NotPlayable"/>. The take keeps the cue's pitch, level and brightness draws, and
+        /// <see cref="Context"/> has no effect on it. It leaves the cue's shuffle bag and take history alone, so the next drawn play, and a cue
+        /// that follows this one's take, see only drawn takes.
+        /// </remarks>
+        public int? VariantIndex
+        {
+            readonly get => _variantIndex;
+            set => _variantIndex = value;
+        }
+
+        /// <summary>The chain <see cref="ChainMode"/> runs in place of the cue's chain or after it. Null runs none.</summary>
+        /// <remarks>
+        /// Only <see cref="SfxDspOverrideMode.ReplaceCue"/> and <see cref="SfxDspOverrideMode.AppendAfterCue"/> run it. Call
+        /// <see cref="SfxPlayer.Warm(DspChainAsset, int)"/> before the first play, so the play takes a prepared slot and allocates nothing.
+        /// A play that appends the cue's own chain runs it twice, so it needs two slots for each voice.
+        /// </remarks>
+        public DspChainAsset Chain
+        {
+            readonly get => _chain;
+            set => _chain = value;
+        }
+
+        /// <summary>How <see cref="Chain"/> combines with the cue's chain. Defaults to <see cref="SfxDspOverrideMode.UseCue"/>.</summary>
+        /// <remarks>
+        /// <see cref="SfxDspOverrideMode.ReplaceCue"/> runs <see cref="Chain"/> in the cue chain's place, <see cref="SfxDspOverrideMode.AppendAfterCue"/>
+        /// runs it after the cue's chain and before the graph, as <see cref="AudioFilterHost.PlayChain"/>, and <see cref="SfxDspOverrideMode.BypassCue"/>
+        /// runs no chain. A value that names no mode drops the play as <see cref="SfxDropReason.NotPlayable"/>.
+        /// </remarks>
+        public SfxDspOverrideMode ChainMode
+        {
+            readonly get => _hasChainMode ? _chainMode : SfxDspOverrideMode.UseCue;
+            set
+            {
+                _chainMode = value;
+                _hasChainMode = true;
+            }
+        }
+
+        /// <summary>The graph <see cref="GraphMode"/> runs in place of the cue's graph. Null runs none.</summary>
+        /// <remarks>
+        /// Only <see cref="SfxDspOverrideMode.ReplaceCue"/> runs it. Call <see cref="SfxPlayer.Warm(DspGraphAsset, int)"/> before the first play,
+        /// so the play takes a prepared slot and allocates nothing.
+        /// </remarks>
+        public DspGraphAsset Graph
+        {
+            readonly get => _graph;
+            set => _graph = value;
+        }
+
+        /// <summary>How <see cref="Graph"/> combines with the cue's graph. Defaults to <see cref="SfxDspOverrideMode.UseCue"/>.</summary>
+        /// <remarks>
+        /// <see cref="SfxDspOverrideMode.ReplaceCue"/> runs <see cref="Graph"/> in the cue graph's place, and <see cref="SfxDspOverrideMode.BypassCue"/>
+        /// runs no graph. A voice runs one graph, so <see cref="SfxDspOverrideMode.AppendAfterCue"/>, like a value that names no mode, drops the
+        /// play as <see cref="SfxDropReason.NotPlayable"/>.
+        /// </remarks>
+        public SfxDspOverrideMode GraphMode
+        {
+            readonly get => _hasGraphMode ? _graphMode : SfxDspOverrideMode.UseCue;
+            set
+            {
+                _graphMode = value;
+                _hasGraphMode = true;
+            }
+        }
+
         private Vector3? _position;
         private AudioMixerGroup _mixerGroupOverride;
         private string _context;
         private Transform _followTarget;
+        private DspChainAsset _chain;
+        private DspGraphAsset _graph;
         private SfxPriority? _priorityOverride;
+        private int? _variantIndex;
         private double _startDspTime;
         private float _volumeScale;
         private float _pitchScale;
@@ -163,9 +234,13 @@ namespace WallstopStudios.DxAudio
         private float _delaySeconds;
         private float _fadeInSeconds;
         private MusicEase _fadeInEase;
+        private SfxDspOverrideMode _chainMode;
+        private SfxDspOverrideMode _graphMode;
         private bool _hasVolumeScale;
         private bool _hasPitchScale;
         private bool _hasFadeInEase;
+        private bool _hasChainMode;
+        private bool _hasGraphMode;
 
         public readonly SfxPlayOptions WithVolumeScale(float volumeScale)
         {
@@ -274,6 +349,41 @@ namespace WallstopStudios.DxAudio
             return copy;
         }
 
+        public readonly SfxPlayOptions WithVariantIndex(int? variantIndex)
+        {
+            SfxPlayOptions copy = this;
+            copy.VariantIndex = variantIndex;
+            return copy;
+        }
+
+        public readonly SfxPlayOptions WithChain(DspChainAsset chain)
+        {
+            SfxPlayOptions copy = this;
+            copy.Chain = chain;
+            return copy;
+        }
+
+        public readonly SfxPlayOptions WithChainMode(SfxDspOverrideMode chainMode)
+        {
+            SfxPlayOptions copy = this;
+            copy.ChainMode = chainMode;
+            return copy;
+        }
+
+        public readonly SfxPlayOptions WithGraph(DspGraphAsset graph)
+        {
+            SfxPlayOptions copy = this;
+            copy.Graph = graph;
+            return copy;
+        }
+
+        public readonly SfxPlayOptions WithGraphMode(SfxDspOverrideMode graphMode)
+        {
+            SfxPlayOptions copy = this;
+            copy.GraphMode = graphMode;
+            return copy;
+        }
+
         public readonly bool Equals(SfxPlayOptions other)
         {
             return VolumeScale.Equals(other.VolumeScale)
@@ -289,7 +399,12 @@ namespace WallstopStudios.DxAudio
                 && _delaySeconds.Equals(other._delaySeconds)
                 && _startDspTime.Equals(other._startDspTime)
                 && _fadeInSeconds.Equals(other._fadeInSeconds)
-                && FadeInEase == other.FadeInEase;
+                && FadeInEase == other.FadeInEase
+                && _variantIndex == other._variantIndex
+                && _chain == other._chain
+                && ChainMode == other.ChainMode
+                && _graph == other._graph
+                && GraphMode == other.GraphMode;
         }
 
         public override readonly bool Equals(object obj)
@@ -313,7 +428,12 @@ namespace WallstopStudios.DxAudio
                 hash = (hash * 397) ^ _delaySeconds.GetHashCode();
                 hash = (hash * 397) ^ _startDspTime.GetHashCode();
                 hash = (hash * 397) ^ _fadeInSeconds.GetHashCode();
-                return (hash * 397) ^ (int)FadeInEase;
+                hash = (hash * 397) ^ (int)FadeInEase;
+                hash = (hash * 397) ^ (_variantIndex.HasValue ? _variantIndex.GetValueOrDefault() : -1);
+                hash = (hash * 397) ^ (_chain != null ? _chain.GetHashCode() : 0);
+                hash = (hash * 397) ^ (int)ChainMode;
+                hash = (hash * 397) ^ (_graph != null ? _graph.GetHashCode() : 0);
+                return (hash * 397) ^ (int)GraphMode;
             }
         }
     }

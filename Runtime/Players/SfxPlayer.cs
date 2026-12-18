@@ -312,6 +312,7 @@ namespace WallstopStudios.DxAudio
         private float _volume = 1f;
         private AudioFilterHost[] _hosts = Array.Empty<AudioFilterHost>();
         private DspChainSlot[] _voiceChainSlots = Array.Empty<DspChainSlot>();
+        private DspChainSlot[] _voicePlayChainSlots = Array.Empty<DspChainSlot>();
         private DspGraphSlot[] _voiceGraphSlots = Array.Empty<DspGraphSlot>();
         private SfxVoiceState[] _states = Array.Empty<SfxVoiceState>();
 #if UNITY_EDITOR
@@ -337,6 +338,23 @@ namespace WallstopStudios.DxAudio
         private bool _subscribedLibraryUnload;
         private bool _subscribedAudioConfig;
         private Func<AudioClip, bool> _clipInUsePredicate;
+
+        private static bool RunsInPlace(SfxDspOverrideMode mode)
+        {
+            return mode == SfxDspOverrideMode.UseCue || mode == SfxDspOverrideMode.ReplaceCue || mode == SfxDspOverrideMode.BypassCue;
+        }
+
+        private static void AttachChain(AudioFilterHost host, DspChainSlot slot, bool insert)
+        {
+            if (insert)
+            {
+                host.AttachExternalPlayChain(slot);
+            }
+            else
+            {
+                host.AttachExternalChain(slot);
+            }
+        }
 
         // Reserve a zero generation for the public constructor and a zero lease for a free voice.
         private static long NextLease()
@@ -926,7 +944,7 @@ namespace WallstopStudios.DxAudio
             _warming = true;
             try
             {
-                _dspPool.Rebuild(_hosts, _voiceChainSlots, _voiceGraphSlots);
+                _dspPool.Rebuild(_hosts, _voiceChainSlots, _voicePlayChainSlots, _voiceGraphSlots);
             }
             finally
             {
@@ -1093,7 +1111,14 @@ namespace WallstopStudios.DxAudio
             }
 
             string context = options.Context;
-            bool playable = cue != null && (context == null ? cue.IsPlayable : cue.HasPlayableVariantFor(context));
+            int? take = options.VariantIndex;
+            bool playable =
+                cue != null
+                && (
+                    take.HasValue ? SfxPlaybackResolver.TryGetTake(cue, take.GetValueOrDefault(), out _)
+                    : context == null ? cue.IsPlayable
+                    : cue.HasPlayableVariantFor(context)
+                );
             if (!playable)
             {
                 handle = new();
@@ -1109,6 +1134,15 @@ namespace WallstopStudios.DxAudio
             SfxPriority? requested = options.PriorityOverride;
             SfxPriority priority = requested.HasValue ? requested.GetValueOrDefault() : cue.Priority;
             if (requested.HasValue && priority != SfxPriority.Low && priority != SfxPriority.Medium && priority != SfxPriority.High)
+            {
+                handle = new();
+                return Drop(cue, SfxDropReason.NotPlayable);
+            }
+
+            // A voice has one graph, so only a chain can follow the cue's own.
+            SfxDspOverrideMode chainMode = options.ChainMode;
+            SfxDspOverrideMode graphMode = options.GraphMode;
+            if ((chainMode != SfxDspOverrideMode.AppendAfterCue && !RunsInPlace(chainMode)) || !RunsInPlace(graphMode))
             {
                 handle = new();
                 return Drop(cue, SfxDropReason.NotPlayable);
@@ -1223,7 +1257,14 @@ namespace WallstopStudios.DxAudio
                 }
 
                 seeded = !_seedPending && !_rebuildPending;
-                resolved = seeded && _playback.TryResolve(cue, context, ref _pendingClip, out play) && VoiceClip.CanStart(play.Clip);
+                resolved =
+                    seeded
+                    && (
+                        take.HasValue
+                            ? _playback.TryResolveTake(cue, take.GetValueOrDefault(), ref _pendingClip, out play)
+                            : _playback.TryResolve(cue, context, ref _pendingClip, out play)
+                    )
+                    && VoiceClip.CanStart(play.Clip);
                 if (resolved && !_rebuildPending && voice != null)
                 {
                     // A stopped one-shot cannot resume, even if a cold effect cancels its replacement.
@@ -1235,7 +1276,7 @@ namespace WallstopStudios.DxAudio
                     }
 
                     effectsEntered = true;
-                    PrepareEffects(index, cue, ChooseLowPassHertz(options.LowPassHertz, play.LowPassHertz));
+                    PrepareEffects(index, cue, options, ChooseLowPassHertz(options.LowPassHertz, play.LowPassHertz));
                 }
             }
             catch
@@ -1428,7 +1469,7 @@ namespace WallstopStudios.DxAudio
             return warmed && chainWarmed && graphWarmed;
         }
 
-        private void PrepareEffects(int index, SfxCue cue, float lowPassHertz)
+        private void PrepareEffects(int index, SfxCue cue, in SfxPlayOptions options, float lowPassHertz)
         {
             AudioFilterHost host = _hosts[index];
             if (host == null)
@@ -1437,55 +1478,73 @@ namespace WallstopStudios.DxAudio
                 return;
             }
 
+            // TryStart has refused any other mode.
+            SfxDspOverrideMode chainMode = options.ChainMode;
+            DspChainAsset chain =
+                chainMode == SfxDspOverrideMode.ReplaceCue ? options.Chain
+                : chainMode == SfxDspOverrideMode.BypassCue ? null
+                : cue.Chain;
+            DspChainAsset insert = chainMode == SfxDspOverrideMode.AppendAfterCue ? options.Chain : null;
+            SfxDspOverrideMode graphMode = options.GraphMode;
+            DspGraphAsset graph =
+                graphMode == SfxDspOverrideMode.ReplaceCue ? options.Graph
+                : graphMode == SfxDspOverrideMode.BypassCue ? null
+                : cue.Graph;
+
             /*
                 Assign every stage, even a missing one, to clear the previous sound and its bus history.
                 Call Warm(cue) or Warm(chain/graph) before playing unlisted DSP assets to move cold setup off this path.
             */
             host.SetCueLowPass(lowPassHertz);
-            AttachVoiceChain(index, host, cue.Chain);
+            // Free the old insert before the chain stage rents, so a stolen voice can move its own slot between stages.
+            ReturnUnkeptChain(index, host, insert, insert: true);
+            AttachVoiceChain(index, host, chain, insert: false);
             if (host == null)
             {
                 ReleaseVoiceDspSlots(index);
                 return;
             }
 
-            AttachVoiceGraph(index, host, cue.Graph);
+            AttachVoiceChain(index, host, insert, insert: true);
             if (host == null)
             {
                 ReleaseVoiceDspSlots(index);
                 return;
             }
 
-            host.PlayChain = null;
+            AttachVoiceGraph(index, host, graph);
+            if (host == null)
+            {
+                ReleaseVoiceDspSlots(index);
+                return;
+            }
+
             host.RestartEffects();
         }
 
-        private void AttachVoiceChain(int index, AudioFilterHost host, DspChainAsset asset)
+        /// <summary>Detaches and returns the voice's chain or play-chain <paramref name="insert" /> lease unless it is for <paramref name="asset" />.</summary>
+        private void ReturnUnkeptChain(int index, AudioFilterHost host, DspChainAsset asset, bool insert)
         {
-            DspChainSlot current = _voiceChainSlots[index];
-            if (asset == null)
+            DspChainSlot held = (insert ? _voicePlayChainSlots : _voiceChainSlots)[index];
+            if (held == null || (asset != null && ReferenceEquals(held.Asset, asset)))
             {
-                host.AttachExternalChain(null);
-                if (current != null)
-                {
-                    _voiceChainSlots[index] = null;
-                    _dspPool.ReturnChain(current);
-                }
-
                 return;
             }
 
-            if (current != null && ReferenceEquals(current.Asset, asset))
-            {
-                host.AttachExternalChain(current);
-                return;
-            }
+            AttachChain(host, null, insert);
+            (insert ? _voicePlayChainSlots : _voiceChainSlots)[index] = null;
+            _dspPool.ReturnChain(held);
+        }
 
-            if (current != null)
+        /// <summary>Attaches a pooled slot for <paramref name="asset" /> as the voice's chain, or as its play-chain <paramref name="insert" />.</summary>
+        private void AttachVoiceChain(int index, AudioFilterHost host, DspChainAsset asset, bool insert)
+        {
+            ReturnUnkeptChain(index, host, asset, insert);
+            DspChainSlot current = (insert ? _voicePlayChainSlots : _voiceChainSlots)[index];
+            if (current != null || asset == null)
             {
-                host.AttachExternalChain(null);
-                _voiceChainSlots[index] = null;
-                _dspPool.ReturnChain(current);
+                AttachChain(host, current, insert);
+                return;
             }
 
             if (!_dspPool.TryRentChain(asset, out DspChainSlot next))
@@ -1503,8 +1562,8 @@ namespace WallstopStudios.DxAudio
                 return;
             }
 
-            _voiceChainSlots[index] = next;
-            host.AttachExternalChain(next);
+            (insert ? _voicePlayChainSlots : _voiceChainSlots)[index] = next;
+            AttachChain(host, next, insert);
         }
 
         private void AttachVoiceGraph(int index, AudioFilterHost host, DspGraphAsset asset)
@@ -1562,8 +1621,9 @@ namespace WallstopStudios.DxAudio
             }
 
             DspChainSlot chain = _voiceChainSlots[index];
+            DspChainSlot insert = _voicePlayChainSlots[index];
             DspGraphSlot graph = _voiceGraphSlots[index];
-            if (chain == null && graph == null)
+            if (chain == null && insert == null && graph == null)
             {
                 return;
             }
@@ -1578,6 +1638,12 @@ namespace WallstopStudios.DxAudio
             {
                 _voiceChainSlots[index] = null;
                 _dspPool.ReturnChain(chain);
+            }
+
+            if (insert != null)
+            {
+                _voicePlayChainSlots[index] = null;
+                _dspPool.ReturnChain(insert);
             }
 
             if (graph != null)
@@ -1597,7 +1663,7 @@ namespace WallstopStudios.DxAudio
                     continue;
                 }
 
-                if (_voiceChainSlots[index] == null && _voiceGraphSlots[index] == null)
+                if (_voiceChainSlots[index] == null && _voicePlayChainSlots[index] == null && _voiceGraphSlots[index] == null)
                 {
                     continue;
                 }
@@ -1630,6 +1696,11 @@ namespace WallstopStudios.DxAudio
                 if (index < _voiceChainSlots.Length)
                 {
                     _voiceChainSlots[index] = null;
+                }
+
+                if (index < _voicePlayChainSlots.Length)
+                {
+                    _voicePlayChainSlots[index] = null;
                 }
 
                 if (index < _voiceGraphSlots.Length)
@@ -2003,6 +2074,7 @@ namespace WallstopStudios.DxAudio
             _plays = new VoicePlayback[count];
             _hosts = new AudioFilterHost[count];
             _voiceChainSlots = new DspChainSlot[count];
+            _voicePlayChainSlots = new DspChainSlot[count];
             _voiceGraphSlots = new DspGraphSlot[count];
             _states = new SfxVoiceState[count];
 #if UNITY_EDITOR

@@ -177,6 +177,18 @@ Boolean `With*` methods default their parameter to `true`.
 **Reason:** callers can chain options inline or derive variants from a shared template without mutating the template or
 allocating managed memory, while existing object-initializer syntax composes seamlessly.
 
+## Per-play DSP rents from the player's pool
+
+**Decision:** `SfxPlayOptions` `ChainMode` and `GraphMode` pick each stage of one play from the cue and the options. A
+play-chain insert (`AppendAfterCue`) rents a chain slot from the same `DspVoicePool` bucket as a cue's chain, so
+`SfxPlayer.Warm(DspChainAsset)` prepares both stages. A voice runs one graph, so `GraphMode = AppendAfterCue` drops the
+play as `NotPlayable` instead of running a graph silently in another place ([#479](https://github.com/Ambiguous-Interactive/DxAudio/issues/479)).
+
+**Reason:** one pool keeps warm-up and device rebuilds on one path, and a refused mode is visible in `DropCounts`,
+where an ignored one is not.
+
+**Reopen if:** a game needs two graphs on one voice; that needs a second graph stage on `AudioFilterHost`.
+
 ## MIT No Attribution
 
 **Decision:** MIT-0.

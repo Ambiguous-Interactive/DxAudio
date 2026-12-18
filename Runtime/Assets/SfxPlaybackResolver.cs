@@ -17,6 +17,14 @@ namespace WallstopStudios.DxAudio
         private ISfxRandom _level;
         private ISfxRandom _brightness;
 
+        /// <summary>Whether <paramref name="cue"/> has a playable take at <paramref name="variantIndex"/> in <see cref="SfxCue.Variants"/>.</summary>
+        internal static bool TryGetTake(SfxCue cue, int variantIndex, out SfxVariant variant)
+        {
+            IReadOnlyList<SfxVariant> variants = cue != null ? cue.Variants : null;
+            variant = variants != null && 0 <= variantIndex && variantIndex < variants.Count ? variants[variantIndex] : null;
+            return variant != null && variant.IsPlayable;
+        }
+
         private static float Draw(ISfxRandom source)
         {
             double draw = source.NextDouble();
@@ -138,6 +146,19 @@ namespace WallstopStudios.DxAudio
             return TryResolve(cue, context, cue.TakeRevision, cue.Variation, cue.PitchJitter, cue.Volume, null, ref pending, out play);
         }
 
+        /// <summary>Resolves the take at <paramref name="variantIndex"/> in <see cref="SfxCue.Variants"/>, with no draw for the take.</summary>
+        /// <remarks>The take history and shuffle bags stay as they are, so later draws and followers never see this take.</remarks>
+        internal bool TryResolveTake(SfxCue cue, int variantIndex, ref AudioClip pending, out SfxPlayback play)
+        {
+            if (!TryGetTake(cue, variantIndex, out SfxVariant variant))
+            {
+                play = new();
+                return false;
+            }
+
+            return TryPlay(cue, variant, cue.Variation, cue.PitchJitter, cue.Volume * variant.Gain, followed: false, ref pending, out play);
+        }
+
         internal bool TryResolve(SfxCue cue, int takeRevision, SfxVariation variation, float legacyJitter, float cueVolume, float[] takeGains, out SfxPlayback play)
         {
             AudioClip pending = null;
@@ -201,6 +222,21 @@ namespace WallstopStudios.DxAudio
                 return false;
             }
 
+            float baseVolume = cueVolume * (takeGains == null ? variant.Gain : takeGains[index]);
+            return TryPlay(cue, variant, variation, legacyJitter, baseVolume, followed, ref pending, out play);
+        }
+
+        private bool TryPlay(
+            SfxCue cue,
+            SfxVariant variant,
+            SfxVariation variation,
+            float legacyJitter,
+            float baseVolume,
+            bool followed,
+            ref AudioClip pending,
+            out SfxPlayback play
+        )
+        {
             AudioClip clip = variant.Clip;
             if (clip == null)
             {
@@ -216,7 +252,6 @@ namespace WallstopStudios.DxAudio
 
             float startSeconds = cue.IsLooping ? 0f : AudioClipStart.Clamped(clip, variant.StartTimeSeconds);
             float pitch = variation.Pitch(legacyJitter, Draw(_takeAndPitch));
-            float baseVolume = cueVolume * (takeGains == null ? variant.Gain : takeGains[index]);
             float volume = variation.Volume(baseVolume, Draw(_level), out float decibels);
             float cutoff = variation.UseLowPass ? variation.LowPassHertz(Draw(_brightness)) : 0f;
             play = new SfxPlayback(variant, clip, startSeconds, pitch, baseVolume, volume, decibels, cutoff, followed);
