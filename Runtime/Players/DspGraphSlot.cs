@@ -37,10 +37,9 @@ namespace WallstopStudios.DxAudio
                 }
                 else if (graph.TryGetChain(node, out DspChain chain))
                 {
-                    int effects = chain.Count;
-                    for (int effect = 0; effect < effects; ++effect)
+                    foreach (DspEffect effect in chain)
                     {
-                        parameters += chain[effect].ParameterCount;
+                        parameters += effect.ParameterCount;
                     }
                 }
             }
@@ -200,6 +199,12 @@ namespace WallstopStudios.DxAudio
                 {
                     break;
                 }
+            }
+
+            if (!AudioMath.IsFinite(knob))
+            {
+                value = 0f;
+                return false;
             }
 
             value = knob;

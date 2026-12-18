@@ -146,23 +146,14 @@ namespace WallstopStudios.DxAudio
             }
 
             using DspGraph.ControlScope controls = _renderer.EnterControls();
+            using DspChain.ParameterScopes stages = new(_chains);
             _draining = true;
-            foreach (DspChain chain in _chains)
-            {
-                chain.EnterParameterScope();
-            }
-
             try
             {
                 return channel.Drain(_renderer);
             }
             finally
             {
-                foreach (DspChain chain in _chains)
-                {
-                    chain.ExitParameterScope();
-                }
-
                 _draining = false;
             }
         }

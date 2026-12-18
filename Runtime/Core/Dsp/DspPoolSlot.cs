@@ -114,7 +114,8 @@ namespace WallstopStudios.DxAudio
             {
                 foreach (ChangedParameter changed in _changed)
                 {
-                    _ = WriteEveryShape(changed.Node, changed.Effect, changed.Key, changed.Authored);
+                    ParameterAddress address = changed.Address;
+                    _ = WriteEveryShape(address.Node, address.Effect, address.Key, changed.Authored);
                 }
             }
 
@@ -124,24 +125,21 @@ namespace WallstopStudios.DxAudio
         /// <summary>Sets one parameter in every prepared block shape, keeping its authored value the first time it moves.</summary>
         /// <remarks>
         /// Main thread only. The authored value is read before the first change since the slot was last assigned: a value
-        /// read after a change would be a tweak. A parameter with no readable, finite value takes the change and is not put
-        /// back, because there is nothing to restore it to.
+        /// read after a change would be a tweak. A parameter that <see cref="TryReadFirstShape" /> cannot read takes the
+        /// change and is not put back, because there is nothing to restore it to.
         /// </remarks>
         /// <param name="node">The graph node, or -1 for a slot that holds a chain.</param>
         /// <param name="effect">The effect index in the chain, or -1 for a graph source node.</param>
         protected bool SetEveryShape(int node, int effect, string parameterKey, float value)
         {
+            ParameterAddress address = new(node, effect, parameterKey);
             float authored = 0f;
-            bool remember =
-                ReadStructure() == _preparedStructure
-                && !IsChanged(node, effect, parameterKey)
-                && TryReadFirstShape(node, effect, parameterKey, out authored)
-                && AudioMath.IsFinite(authored);
+            bool remember = ReadStructure() == _preparedStructure && !IsChanged(in address) && TryReadFirstShape(node, effect, parameterKey, out authored);
 
             // Recorded before the write, so a shape that throws after another took the value still leaves the way back.
             if (remember)
             {
-                _changed.Add(new ChangedParameter(node, effect, parameterKey, authored));
+                _changed.Add(new ChangedParameter(address, authored));
             }
 
             if (WriteEveryShape(node, effect, parameterKey, value))
@@ -180,7 +178,8 @@ namespace WallstopStudios.DxAudio
             _preparedStructure = ReadStructure();
         }
 
-        /// <summary>Reads one parameter from the first prepared shape, which holds the value every shape shares.</summary>
+        /// <summary>Reads one parameter's finite value from the first prepared shape, which holds the value every shape shares.</summary>
+        /// <returns><see langword="false" /> when the shape has no such parameter or its value is not finite.</returns>
         protected abstract bool TryReadFirstShape(int node, int effect, string parameterKey, out float value);
 
         /// <summary>Writes one parameter to every prepared shape, answering whether any shape took it.</summary>
@@ -189,11 +188,11 @@ namespace WallstopStudios.DxAudio
         /// <summary>Reads a stamp that changes whenever any prepared shape gains or loses an effect or node.</summary>
         protected abstract long ReadStructure();
 
-        private bool IsChanged(int node, int effect, string parameterKey)
+        private bool IsChanged(in ParameterAddress address)
         {
             foreach (ChangedParameter changed in _changed)
             {
-                if (changed.Node == node && changed.Effect == effect && string.Equals(changed.Key, parameterKey, StringComparison.Ordinal))
+                if (changed.Address.Equals(address))
                 {
                     return true;
                 }
@@ -202,18 +201,49 @@ namespace WallstopStudios.DxAudio
             return false;
         }
 
-        private readonly struct ChangedParameter
+        /// <summary>Names one parameter of a prepared shape by its node, its effect and its key.</summary>
+        private readonly struct ParameterAddress : IEquatable<ParameterAddress>
         {
             public readonly int Node;
             public readonly int Effect;
             public readonly string Key;
-            public readonly float Authored;
 
-            public ChangedParameter(int node, int effect, string key, float authored)
+            public ParameterAddress(int node, int effect, string key)
             {
                 Node = node;
                 Effect = effect;
                 Key = key;
+            }
+
+            public bool Equals(ParameterAddress other)
+            {
+                return Node == other.Node && Effect == other.Effect && string.Equals(Key, other.Key, StringComparison.Ordinal);
+            }
+
+            public override bool Equals(object obj)
+            {
+                return obj is ParameterAddress other && Equals(other);
+            }
+
+            public override int GetHashCode()
+            {
+                HashCode hash = new();
+                hash.Add(Node);
+                hash.Add(Effect);
+                hash.Add(Key ?? string.Empty, StringComparer.Ordinal);
+                return hash.ToHashCode();
+            }
+        }
+
+        /// <summary>One parameter a live change moved, with the authored value it had before.</summary>
+        private readonly struct ChangedParameter
+        {
+            public readonly ParameterAddress Address;
+            public readonly float Authored;
+
+            public ChangedParameter(ParameterAddress address, float authored)
+            {
+                Address = address;
                 Authored = authored;
             }
         }

@@ -460,6 +460,25 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             }
         }
 
+        [TestCase(float.NaN, TestName = "A change of a NaN authored value lands and is not remembered")]
+        [TestCase(float.PositiveInfinity, TestName = "A change of an infinite authored value lands and is not remembered")]
+        public void AChangeOfAParameterWithNoFiniteValueLandsAndIsNotRemembered(float authored)
+        {
+            ThrowingLevel level = new(authored);
+            DspChain chain = new();
+            chain.Add(level);
+            Assert.That(chain.TryPrepare(48_000, 256, 1), Is.True);
+            PreparedChainSlot slot = new(new[] { chain });
+            slot.NotePrepared();
+
+            Assert.That(slot.TrySetParameter(0, "level", 0.2f), Is.True);
+            Assert.That(slot.ChangedParameterCount, Is.Zero, "there is no finite value to put back");
+
+            slot.RestoreAuthoredParameters();
+
+            Assert.That(level.Level, Is.EqualTo(0.2f), "the change stays");
+        }
+
         private sealed class FakeKey
         {
             public string Name { get; }
@@ -527,7 +546,14 @@ namespace WallstopStudios.DxAudio.Tests.Editor
 
             protected override bool TryReadFirstShape(int node, int effect, string parameterKey, out float value)
             {
-                return _shapes[0].TryGetParameter(effect, parameterKey, out value);
+                if (_shapes[0].TryGetParameter(effect, parameterKey, out float authored) && AudioMath.IsFinite(authored))
+                {
+                    value = authored;
+                    return true;
+                }
+
+                value = 0f;
+                return false;
             }
 
             protected override bool WriteEveryShape(int node, int effect, string parameterKey, float value)
@@ -560,7 +586,12 @@ namespace WallstopStudios.DxAudio.Tests.Editor
         {
             public override string DisplayName => "Throwing level";
             public bool Throws { get; set; }
-            public float Level { get; private set; } = 0.75f;
+            public float Level { get; private set; }
+
+            public ThrowingLevel(float level = 0.75f)
+            {
+                Level = level;
+            }
 
             public override bool TryGetParameter(string parameterKey, out float value)
             {
