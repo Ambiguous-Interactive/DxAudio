@@ -71,8 +71,8 @@ container is stopped leaves the next start's first session on the previous daemo
 `post_start.py` therefore runs `codex_daemon.py` after the npm refresh. It runs `codex app-server daemon update`,
 which installs the production release and keeps the daemon's hourly updates on. When that fails, times out, or
 leaves the daemon older than the CLI, it pins the CLI's own package with `--from-cli --yes`, and the next start
-returns the daemon to production updates. A daemon already newer than the CLI stays, since the copy would downgrade
-it. A failure is a warning, never a boot failure. The update can start the
+returns the daemon to production updates. A daemon newer than the CLI stays, since the copy would downgrade it, and
+so does an equal one that can still update itself. A failure is a warning, never a boot failure. The update can start the
 daemon's updater loop, which passes its environment to every daemon it launches, so it runs with `.env.local`
 loaded. Check the versions with `codex app-server daemon version` while a session is open: `appServerVersion`
 should be at least `cliVersion`. To align by hand, run `python3 .devcontainer/codex_daemon.py`. That restarts a

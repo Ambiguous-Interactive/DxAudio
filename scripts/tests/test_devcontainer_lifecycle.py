@@ -817,7 +817,7 @@ def case_codex_daemon_warns_when_alignment_fails() -> None:
         # A failed update names no version, so the installed daemon's own binary decides whether the CLI copy would downgrade it.
         current = sandbox.home / ".codex" / "packages" / "app-server-daemon" / "current"
         for layout in ("bin/codex", "codex"):
-            for daemon, pins in (("0.180.0", False), ("0.174.0", True)):
+            for daemon, pins in (("0.180.0", False), ("0.177.3", False), ("0.174.0", True)):
                 binary = current / layout
                 binary.parent.mkdir(parents=True, exist_ok=True)
                 sandbox.write_stub(binary, f"#!/usr/bin/env bash\nprintf 'codex-cli {daemon}\\n'\n")

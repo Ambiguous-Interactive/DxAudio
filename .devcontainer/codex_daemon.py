@@ -24,7 +24,8 @@ This step runs on every start, after the npm refresh:
    ``unsupported``), or leaves the daemon older than the CLI,
    ``codex app-server daemon update --from-cli --yes`` copies the CLI's own
    package and pins it. The next start's production update unpins it. A
-   daemon already newer than the CLI stays, since the copy would downgrade it.
+   daemon newer than the CLI stays, since the copy would downgrade it, and
+   so does an equal one that can still update itself.
 
 ``codex app-server daemon version`` needs a running daemon, and none runs at
 container start, so the step reads the ``installedVersion`` field of the
@@ -57,6 +58,7 @@ PIN_TIMEOUT_SECONDS = 120
 VERSION_PATTERN = re.compile(r"([0-9]+)\.([0-9]+)\.([0-9]+)([-+][0-9A-Za-z.-]+)?")
 PRODUCTION_UPDATE: tuple[str, ...] = ()
 PIN_FROM_CLI: tuple[str, ...] = ("--from-cli", "--yes")
+UNSUPPORTED = "reported status unsupported"
 # (major, minor, patch, 1 for a release or 0 for a prerelease, prerelease identifiers).
 VersionKey = tuple[int, int, int, int, tuple[tuple[int, int, str], ...]]
 
@@ -183,7 +185,7 @@ def run_update(resolved: str, arguments: Sequence[str], timeout: int) -> tuple[s
     version = installed if isinstance(installed, str) and version_key(installed) is not None else ""
     if status == "unsupported":
         # Codex still names the version already installed, though nothing was updated.
-        return version, "reported status unsupported"
+        return version, UNSUPPORTED
     if version:
         return version, ""
     return "", f"installed nothing (status {status if isinstance(status, str) else 'unknown'})"
@@ -219,10 +221,13 @@ def align() -> int:
     if not failure and installed_key is not None and cli_key <= installed_key:
         print(f"   Codex daemon {installed} (production updates on; CLI {cli}).")
         return 0
-    if installed_key is not None and cli_key < installed_key:
-        # The CLI's copy would be a downgrade, so a daemon newer than the CLI stays even when it cannot update.
+    # The CLI's copy would downgrade a newer daemon, and pinning an equal one stops its hourly updates. Only an
+    # unsupported package, which cannot update itself, gains from the copy at the CLI's own version.
+    if installed_key is not None and (
+        cli_key < installed_key or (failure != UNSUPPORTED and cli_key == installed_key)
+    ):
         print(
-            f"   Codex daemon {installed} kept: it is newer than CLI {cli}, though the production update {failure}."
+            f"   Codex daemon {installed} kept at or past CLI {cli}, though the production update {failure}."
         )
         return 0
     reason = failure or f"installed {installed}, older than CLI {cli}"
