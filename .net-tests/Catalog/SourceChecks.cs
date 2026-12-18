@@ -19,8 +19,13 @@ namespace WallstopStudios.DxAudio.Tooling
         private const string UnityTypes =
             @"namespace UnityEngine
 {
-    public class Object { }
+    public class Object
+    {
+        public string name { get; set; }
+    }
+
     public class Component : Object { }
+    public sealed class GameObject : Object { }
     public class Behaviour : Component { }
     public class MonoBehaviour : Behaviour { }
     public class ScriptableObject : Object { }

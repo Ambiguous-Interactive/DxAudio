@@ -520,6 +520,36 @@ namespace WallstopStudios.DxAudio.Tests.Editor
 
         [Test]
         [Category(BaseCategory)]
+        public void HashingOptionsWithLiveAndDestroyedObjectsDoesNotAllocate()
+        {
+            using MadeObjects made = new();
+            GameObject live = made.Track(new GameObject("live"));
+            GameObject gone = made.Track(new GameObject("gone"));
+            SfxPlayOptions following = SfxPlayOptions.Default.WithFollowTarget(live.transform).WithContext("wood").WithPosition(new Vector3(1f, 2f, 3f));
+            SfxPlayOptions orphaned = SfxPlayOptions.Default.WithFollowTarget(gone.transform).WithVariantIndex(1);
+            made.DestroyNow(gone);
+            SfxCueOptions cue = new SfxCueOptions(new[] { new SfxVariant(Clip(made)) }).WithKey("hit").WithFollowsTakeOf(Cue(made));
+            MusicTrackOptions track = new MusicTrackOptions().WithClip(Clip(made)).WithContext("calm");
+            SfxRenderKnob knob = new("osc", "frequency", 440f);
+            int[] hashes = new int[5];
+            Action hash = () =>
+            {
+                hashes[0] = following.GetHashCode();
+                hashes[1] = orphaned.GetHashCode();
+                hashes[2] = cue.GetHashCode();
+                hashes[3] = track.GetHashCode();
+                hashes[4] = knob.GetHashCode();
+            };
+            for (int index = 0; index < WarmupCalls; ++index)
+            {
+                hash();
+            }
+
+            AllocationCounter.AssertNoAllocations(hash, MeasuredCalls, "Hashing options and a render knob, with live and destroyed objects");
+        }
+
+        [Test]
+        [Category(BaseCategory)]
         public void PlayingWithTimingOptionsAndTickingDoesNotAllocate()
         {
             using MadeObjects made = new();

@@ -15,8 +15,8 @@ namespace WallstopStudios.DxAudio
     /// NaN, which is how <c>Equals</c> treats them. A string adds its length and its UTF-16 code units, which ordinal comparison reads, and
     /// never the string's own hash, which .NET seeds in each process. A reference adds 0 when it is null or a destroyed Unity object, which
     /// Unity's <c>==</c> treats as null, and its own hash code when it is not. <see cref="AddReference{T}"/> adds an identity hash instead,
-    /// for a field that equality compares with <c>ReferenceEquals</c>. An enum has no overload, so cast it to its underlying type. A struct
-    /// adds its own <c>GetHashCode()</c>. No overload boxes or allocates.
+    /// for a field that equality compares with <c>ReferenceEquals</c>. An enum has no overload, so cast it to its underlying type. A
+    /// non-primitive struct adds its own <c>GetHashCode()</c>. No overload boxes or allocates.
     /// </remarks>
     internal struct DxAudioHashCode
     {

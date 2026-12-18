@@ -35,13 +35,15 @@ namespace WallstopStudios.DxAudio.Controls
 
         internal static int CombineForms(object first, object second, int[] slots)
         {
+            int guarded = (slots.Length * 397) ^ (first != null ? first.GetHashCode() : 0); // flagged: hash-combine
+            guarded ^= second?.GetHashCode() ?? 0; // flagged: hash-combine
             int mixed = (first.GetHashCode() * 397) ^ second.GetHashCode(); // flagged: hash-combine
             mixed += RuntimeHelpers.GetHashCode(first); // flagged: hash-combine
             int shifted = unchecked((int)((uint)first.GetHashCode() >> 3)); // flagged: hash-combine
             int custom = NodeHash(first) * 31; // flagged: hash-combine
             int bucket = (first.GetHashCode() & int.MaxValue) % slots.Length;
             int scaled = second.GetHashCode() / 2;
-            return mixed + shifted + custom + bucket + scaled;
+            return mixed + shifted + custom + bucket + scaled + guarded;
         }
 
         internal static int HelperForms(object first, string second, float third)
@@ -51,12 +53,33 @@ namespace WallstopStudios.DxAudio.Controls
             hash.Add(second);
             hash.Add(third);
             hash.Add(first.GetHashCode());
+            hash.Add((int)StringComparison.Ordinal);
             return hash.ToHashCode();
+        }
+
+        internal static int OwnHashForms(DxAudioHashCode hash, float level, double time, UnityEngine.ScriptableObject asset, UnknownUnityType unresolved)
+        {
+            int boxed = hash.GetHashCode(); // flagged: helper-hash
+            int paired = (level, time).GetHashCode(); // flagged: system-hashcode
+            int single = level.GetHashCode(); // flagged: value-hash
+            int wide = time.GetHashCode(); // flagged: value-hash
+            int kind = StringComparison.Ordinal.GetHashCode(); // flagged: value-hash
+            int named = asset.name.GetHashCode(); // flagged: string-hash
+            int unknown = unresolved.GetHashCode(); // flagged: unresolved-hash
+            int[] all = { boxed, paired, single, wide, kind, named, unknown };
+            return all.Length;
         }
 
         private static int NodeHash(object node)
         {
             return node.GetHashCode();
+        }
+
+        private static int VariationHash(bool flag, int count)
+        {
+            int hash = count;
+            hash = (hash * 397) ^ (flag ? 1 : 0); // flagged: hash-combine
+            return hash;
         }
 
         public bool Equals(HashCodesControl other)
@@ -72,7 +95,7 @@ namespace WallstopStudios.DxAudio.Controls
         public override int GetHashCode()
         {
             int hash = _count;
-            hash = (hash * 397) ^ _level.GetHashCode(); // flagged: hash-combine
+            hash = (hash * 397) ^ _level.GetHashCode(); // flagged: hash-combine, value-hash
             hash ^= _owner.GetHashCode(); // flagged: hash-combine
             hash = (hash * 397) ^ StringComparer.Ordinal.GetHashCode(_name); // flagged: hash-combine, string-hash
             hash = unchecked((int)((uint)hash % 7U)); // flagged: hash-combine

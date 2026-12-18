@@ -188,7 +188,7 @@ namespace WallstopStudios.DxAudio.Tests.Editor
                 hash.Add(text);
                 hash.Add(reference);
                 hash.AddReference(reference);
-                _sink += hash.ToHashCode();
+                _sink = hash.ToHashCode();
             };
             hashAll();
 

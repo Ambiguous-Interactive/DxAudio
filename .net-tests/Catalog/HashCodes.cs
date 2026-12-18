@@ -7,14 +7,15 @@ namespace WallstopStudios.DxAudio.Tooling
     using Microsoft.CodeAnalysis.CSharp;
     using Microsoft.CodeAnalysis.CSharp.Syntax;
 
-    /// <summary>Refuses a hash code that does not come from <c>DxAudioHashCode</c> (#484).</summary>
+    /// <summary>Refuses a hash code that does not come from <c>DxAudioHashCode</c> (#490).</summary>
     /// <remarks>
-    /// <c>System.HashCode</c> takes a random seed in each process, and on .NET so does a string's own hash, so a hash made from either
-    /// changes from run to run. A hand-written combine, such as <c>(hash * 397) ^ field.GetHashCode()</c>, skips the helper's rules for
-    /// floats, strings and destroyed Unity objects. The check names each use of <c>System.HashCode</c>, each direct hash of a string, all
-    /// arithmetic in a <c>GetHashCode</c> method, and elsewhere a combine whose operand is a call named <c>...Hash</c> or <c>...HashCode</c>.
-    /// A hash kept in a local and combined later is beyond a syntax check.
-    /// A bucket index from one finished hash, made with <c>&amp;</c>, <c>%</c> or <c>/</c>, is not a combine.
+    /// <c>System.HashCode</c> takes a random seed in each process, and on .NET so do a string's and a tuple's own hashes, so a hash made from
+    /// any of them changes from run to run. A float's or a double's own hash can split both zeros or two NaNs, an enum's boxes under Mono,
+    /// and a hand-written combine such as <c>(hash * 397) ^ field.GetHashCode()</c> skips the helper's rules for all of these. The check
+    /// names each use of <c>System.HashCode</c>; each <c>GetHashCode()</c> on a string, tuple, float, double, enum or the builder itself, or
+    /// on a type that does not resolve here; all arithmetic in a method named <c>GetHashCode</c> or ending in <c>Hash</c>; and elsewhere a
+    /// combine whose operand calls such a method. A bucket index from one finished hash, made with <c>&amp;</c>, <c>%</c> or <c>/</c>, is
+    /// not a combine. A hash kept in a local and combined later is beyond a syntax check.
     /// </remarks>
     internal static class HashCodes
     {
@@ -56,39 +57,69 @@ namespace WallstopStudios.DxAudio.Tooling
                 {
                     findings.Add(
                         $"{SourceChecks.Location(node)}: [system-hashcode] '{name}' is System.HashCode, which takes a random seed in each process. "
-                            + "Build the hash with DxAudioHashCode (#484)."
+                            + "Build the hash with DxAudioHashCode (#490)."
                     );
                 }
-                else if (node is InvocationExpressionSyntax invocation && IsStringHash(model.GetSymbolInfo(invocation).Symbol))
+                else if (node is InvocationExpressionSyntax invocation && CallName(invocation) == "GetHashCode")
                 {
-                    findings.Add(
-                        $"{SourceChecks.Location(node)}: [string-hash] '{invocation}' hashes a string with a hash that .NET seeds in each process. "
-                            + "Add the string to a DxAudioHashCode, which hashes its characters (#484)."
-                    );
+                    CheckHashCall(invocation, model, findings);
                 }
                 else if (IsCombine(node) && !IsCombine(Enclosing(node)))
                 {
                     findings.Add(
                         $"{SourceChecks.Location(node)}: [hash-combine] '{node}' combines hash codes by hand. "
-                            + "Add each value to a DxAudioHashCode and return its ToHashCode() (#484)."
+                            + "Add each value to a DxAudioHashCode and return its ToHashCode() (#490)."
                     );
                 }
+            }
+        }
+
+        private static void CheckHashCall(InvocationExpressionSyntax invocation, SemanticModel model, ISet<string> findings)
+        {
+            ExpressionSyntax receiver = Receiver(invocation);
+            ITypeSymbol type = receiver != null ? model.GetTypeInfo(receiver).Type : null;
+            ISymbol symbol = model.GetSymbolInfo(invocation).Symbol;
+            string location = SourceChecks.Location(invocation);
+            if (type is { Name: "DxAudioHashCode" })
+            {
+                findings.Add($"{location}: [helper-hash] '{invocation}' boxes the builder and hashes it, not its value. Call ToHashCode() (#490).");
+            }
+            else if (
+                symbol is IMethodSymbol method
+                && (
+                    method.ContainingType.SpecialType == SpecialType.System_String
+                    || (method.Parameters.Length == 1 && method.Parameters[0].Type.SpecialType == SpecialType.System_String)
+                )
+            )
+            {
+                findings.Add(
+                    $"{location}: [string-hash] '{invocation}' hashes a string with a hash that .NET seeds in each process. "
+                        + "Add the string to a DxAudioHashCode, which hashes its characters (#490)."
+                );
+            }
+            else if (type is { IsTupleType: true })
+            {
+                findings.Add($"{location}: [system-hashcode] '{invocation}' hashes a tuple, whose GetHashCode uses System.HashCode. Add each element to a DxAudioHashCode (#490).");
+            }
+            else if (type is { SpecialType: SpecialType.System_Single or SpecialType.System_Double } or { TypeKind: TypeKind.Enum })
+            {
+                findings.Add(
+                    $"{location}: [value-hash] '{invocation}' uses a {type.ToDisplayString()}'s own hash, which can split both zeros or two NaNs, or box an enum under Mono. "
+                        + "Add the value to a DxAudioHashCode, with an enum cast to its underlying type (#490)."
+                );
+            }
+            else if (symbol == null && receiver != null)
+            {
+                findings.Add(
+                    $"{location}: [unresolved-hash] '{invocation}' hashes '{Unresolved(receiver, model)}', which does not resolve here, so the check cannot tell whether "
+                        + "it is a string. Declare its type in SourceChecks.UnityTypes (#490)."
+                );
             }
         }
 
         private static bool IsSystemHashCode(ISymbol symbol)
         {
             return symbol is INamedTypeSymbol { Name: "HashCode", ContainingNamespace: { Name: "System", ContainingNamespace: { IsGlobalNamespace: true } } };
-        }
-
-        // A string's own GetHashCode, or a comparer's GetHashCode(string), such as StringComparer.Ordinal's.
-        private static bool IsStringHash(ISymbol symbol)
-        {
-            return symbol is IMethodSymbol { Name: "GetHashCode" } method
-                && (
-                    method.ContainingType.SpecialType == SpecialType.System_String
-                    || (method.Parameters.Length == 1 && method.Parameters[0].Type.SpecialType == SpecialType.System_String)
-                );
         }
 
         private static bool IsCombine(SyntaxNode node)
@@ -104,12 +135,12 @@ namespace WallstopStudios.DxAudio.Tooling
                 return false;
             }
 
-            if (node.Ancestors().OfType<MethodDeclarationSyntax>().Any(method => method.Identifier.ValueText == "GetHashCode"))
+            if (node.Ancestors().OfType<MethodDeclarationSyntax>().Any(method => IsHashName(method.Identifier.ValueText)))
             {
                 return true;
             }
 
-            return combines && Operands(node).Any(IsHashCall);
+            return combines && Operands(node).Any(operand => operand.DescendantNodesAndSelf().OfType<InvocationExpressionSyntax>().Any(call => IsHashName(CallName(call))));
         }
 
         private static IEnumerable<ExpressionSyntax> Operands(SyntaxNode node)
@@ -122,40 +153,45 @@ namespace WallstopStudios.DxAudio.Tooling
             };
         }
 
-        /* A call whose name ends in Hash or HashCode, such as GetHashCode or a local GraphHash. It reads the name, so a call on a Unity type that does not resolve here still counts. */
-        private static bool IsHashCall(ExpressionSyntax operand)
+        // GetHashCode, ToHashCode or a method such as GraphHash. Names are read from syntax, so a call on a type that does not resolve here still counts.
+        private static bool IsHashName(string name)
         {
-            ExpressionSyntax expression = Unwrapped(operand);
-            string name = expression is InvocationExpressionSyntax invocation
-                ? invocation.Expression switch
-                {
-                    MemberAccessExpressionSyntax member => member.Name.Identifier.ValueText,
-                    SimpleNameSyntax simple => simple.Identifier.ValueText,
-                    _ => string.Empty,
-                }
-                : string.Empty;
             return name.EndsWith("Hash", StringComparison.Ordinal) || name.EndsWith("HashCode", StringComparison.Ordinal);
         }
 
-        private static ExpressionSyntax Unwrapped(ExpressionSyntax expression)
+        private static string CallName(InvocationExpressionSyntax invocation)
         {
-            while (true)
+            return invocation.Expression switch
             {
-                switch (expression)
-                {
-                    case ParenthesizedExpressionSyntax parenthesized:
-                        expression = parenthesized.Expression;
-                        break;
-                    case CastExpressionSyntax cast:
-                        expression = cast.Expression;
-                        break;
-                    case CheckedExpressionSyntax checkedExpression:
-                        expression = checkedExpression.Expression;
-                        break;
-                    default:
-                        return expression;
-                }
+                MemberAccessExpressionSyntax member => member.Name.Identifier.ValueText,
+                MemberBindingExpressionSyntax binding => binding.Name.Identifier.ValueText,
+                SimpleNameSyntax simple => simple.Identifier.ValueText,
+                _ => string.Empty,
+            };
+        }
+
+        // The value a GetHashCode call hashes: the left of a member access, or the target of a ?. access. A bare call hashes this, which the check skips.
+        private static ExpressionSyntax Receiver(InvocationExpressionSyntax invocation)
+        {
+            return invocation.Expression switch
+            {
+                MemberAccessExpressionSyntax member => member.Expression,
+                MemberBindingExpressionSyntax => invocation.Ancestors().OfType<ConditionalAccessExpressionSyntax>().FirstOrDefault()?.Expression,
+                _ => null,
+            };
+        }
+
+        // Names the first part of the receiver whose type does not resolve, such as the undeclared Unity type in 'clip.name'.
+        private static string Unresolved(ExpressionSyntax receiver, SemanticModel model)
+        {
+            ExpressionSyntax current = receiver;
+            while (current is MemberAccessExpressionSyntax member && model.GetTypeInfo(member.Expression).Type is { TypeKind: TypeKind.Error })
+            {
+                current = member.Expression;
             }
+
+            ITypeSymbol type = model.GetTypeInfo(current).Type;
+            return type is { Name: not "" } ? type.ToDisplayString() : current.ToString();
         }
 
         // The arithmetic that holds this node, through parentheses, casts and checked or unchecked, so only the outer combine is named.
