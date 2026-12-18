@@ -46,7 +46,10 @@ namespace WallstopStudios.DxAudio
 
         public override int GetHashCode()
         {
-            return (voice * 397) ^ lease;
+            DxAudioHashCode hash = new();
+            hash.Add(voice);
+            hash.Add(lease);
+            return hash.ToHashCode();
         }
 
         internal bool Matches(long current)

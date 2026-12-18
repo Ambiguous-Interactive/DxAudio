@@ -414,27 +414,32 @@ namespace WallstopStudios.DxAudio
 
         public override readonly int GetHashCode()
         {
-            unchecked
-            {
-                int hash = VolumeScale.GetHashCode();
-                hash = (hash * 397) ^ PitchScale.GetHashCode();
-                hash = (hash * 397) ^ (_position.HasValue ? _position.GetValueOrDefault().GetHashCode() : 0);
-                hash = (hash * 397) ^ _panStereo.GetHashCode();
-                hash = (hash * 397) ^ _lowPassHertz.GetHashCode();
-                hash = (hash * 397) ^ (_mixerGroupOverride != null ? _mixerGroupOverride.GetHashCode() : 0);
-                hash = (hash * 397) ^ (_priorityOverride.HasValue ? (int)_priorityOverride.GetValueOrDefault() : 0);
-                hash = (hash * 397) ^ (_context != null ? StringComparer.Ordinal.GetHashCode(_context) : 0);
-                hash = (hash * 397) ^ (_followTarget != null ? _followTarget.GetHashCode() : 0);
-                hash = (hash * 397) ^ _delaySeconds.GetHashCode();
-                hash = (hash * 397) ^ _startDspTime.GetHashCode();
-                hash = (hash * 397) ^ _fadeInSeconds.GetHashCode();
-                hash = (hash * 397) ^ (int)FadeInEase;
-                hash = (hash * 397) ^ (_variantIndex.HasValue ? _variantIndex.GetValueOrDefault() : -1);
-                hash = (hash * 397) ^ (_chain != null ? _chain.GetHashCode() : 0);
-                hash = (hash * 397) ^ (int)ChainMode;
-                hash = (hash * 397) ^ (_graph != null ? _graph.GetHashCode() : 0);
-                return (hash * 397) ^ (int)GraphMode;
-            }
+            DxAudioHashCode hash = new();
+            hash.Add(VolumeScale);
+            hash.Add(PitchScale);
+            hash.Add(_position.HasValue);
+            Vector3 position = _position.GetValueOrDefault();
+            hash.Add(position.x);
+            hash.Add(position.y);
+            hash.Add(position.z);
+            hash.Add(_panStereo);
+            hash.Add(_lowPassHertz);
+            hash.Add(_mixerGroupOverride);
+            hash.Add(_priorityOverride.HasValue);
+            hash.Add((int)_priorityOverride.GetValueOrDefault());
+            hash.Add(_context);
+            hash.Add(_followTarget);
+            hash.Add(_delaySeconds);
+            hash.Add(_startDspTime);
+            hash.Add(_fadeInSeconds);
+            hash.Add((int)FadeInEase);
+            hash.Add(_variantIndex.HasValue);
+            hash.Add(_variantIndex.GetValueOrDefault());
+            hash.Add(_chain);
+            hash.Add((int)ChainMode);
+            hash.Add(_graph);
+            hash.Add((int)GraphMode);
+            return hash.ToHashCode();
         }
     }
 }

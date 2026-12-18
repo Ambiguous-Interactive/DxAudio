@@ -1038,7 +1038,9 @@ namespace WallstopStudios.DxAudio
 
             public int GetHashCode(MusicTrack track)
             {
-                return track == null || track.Clip == null ? 0 : track.Clip.GetHashCode();
+                DxAudioHashCode hash = new();
+                hash.Add(track == null ? null : track.Clip);
+                return hash.ToHashCode();
             }
         }
     }
