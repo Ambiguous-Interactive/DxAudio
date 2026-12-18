@@ -61,6 +61,13 @@ namespace WallstopStudios.DxAudio.Controls
 
         internal static int OwnHashForms(DxAudioHashCode hash, float level, double time, UnityEngine.ScriptableObject asset, UnknownUnityType unresolved)
         {
+            float? maybeLevel = level;
+            double? maybeTime = time;
+            StringComparison? maybeKind = StringComparison.Ordinal;
+            int optionalLevel = maybeLevel.GetHashCode(); // flagged: value-hash
+            int optionalTime = maybeTime.GetHashCode(); // flagged: value-hash
+            int optionalKind = maybeKind.GetHashCode(); // flagged: value-hash
+            int lifted = maybeLevel?.GetHashCode() ?? 0; // flagged: value-hash
             int boxed = hash.GetHashCode(); // flagged: helper-hash
             int paired = (level, time).GetHashCode(); // flagged: system-hashcode
             int single = level.GetHashCode(); // flagged: value-hash
@@ -68,7 +75,7 @@ namespace WallstopStudios.DxAudio.Controls
             int kind = StringComparison.Ordinal.GetHashCode(); // flagged: value-hash
             int named = asset.name.GetHashCode(); // flagged: string-hash
             int unknown = unresolved.GetHashCode(); // flagged: unresolved-hash
-            int[] all = { boxed, paired, single, wide, kind, named, unknown };
+            int[] all = { boxed, paired, single, wide, kind, named, unknown, optionalLevel, optionalTime, optionalKind, lifted };
             return all.Length;
         }
 

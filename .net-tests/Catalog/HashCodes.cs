@@ -13,7 +13,7 @@ namespace WallstopStudios.DxAudio.Tooling
     /// any of them changes from run to run. A float's or a double's own hash can split both zeros or two NaNs, an enum's boxes under Mono,
     /// and a hand-written combine such as <c>(hash * 397) ^ field.GetHashCode()</c> skips the helper's rules for all of these. The check
     /// names each use of <c>System.HashCode</c>; each <c>GetHashCode()</c> on a string, tuple, float, double, enum or the builder itself, or
-    /// on a type that does not resolve here; all arithmetic in a method named <c>GetHashCode</c> or ending in <c>Hash</c>; and elsewhere a
+    /// a nullable one, or on a type that does not resolve here; all arithmetic in a method named <c>GetHashCode</c> or ending in <c>Hash</c>; and elsewhere a
     /// combine whose operand calls such a method. A bucket index from one finished hash, made with <c>&amp;</c>, <c>%</c> or <c>/</c>, is
     /// not a combine, and neither is building a string. A hash kept in a local and combined later is beyond a syntax check.
     /// </remarks>
@@ -78,6 +78,11 @@ namespace WallstopStudios.DxAudio.Tooling
         {
             ExpressionSyntax receiver = Receiver(invocation);
             ITypeSymbol type = receiver != null ? model.GetTypeInfo(receiver).Type : null;
+            if (type is INamedTypeSymbol { OriginalDefinition: { SpecialType: SpecialType.System_Nullable_T } } nullable)
+            {
+                type = nullable.TypeArguments[0];
+            }
+
             ISymbol symbol = model.GetSymbolInfo(invocation).Symbol;
             string location = SourceChecks.Location(invocation);
             if (type is { Name: "DxAudioHashCode" })
