@@ -1599,26 +1599,43 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             AllocationCounter.AssertNoAllocations(exercise, Cycles, "warmed play chain blocks, parameter calls on every shape, and restores on a new play");
             Assert.That(updated, Is.EqualTo(Cycles));
 
-            // A voice prepared just now has never recorded a change. Its first one must find room already made.
-            AudioFilterHost fresh = made.Track(new GameObject("alloc-fresh-host")).AddComponent<AudioFilterHost>();
-            fresh.enabled = false;
-            fresh.Chain = chain;
-            fresh.PlayChain = playChain;
-            fresh.Graph = graph;
-            fresh.BusChain = busChain;
-            bool freshUpdated = false;
+            /*
+                A host prepared just now has never recorded a change. Its first one must find room already made, so each
+                measured call goes to another fresh host. The first host warms the delegate and its literals.
+            */
+            const int FreshHosts = 9;
+            AudioFilterHost[] fresh = new AudioFilterHost[FreshHosts];
+            for (int index = 0; index < FreshHosts; ++index)
+            {
+                AudioFilterHost prepared = made.Track(new GameObject($"alloc-fresh-host-{index}")).AddComponent<AudioFilterHost>();
+                prepared.enabled = false;
+                prepared.Chain = chain;
+                prepared.PlayChain = playChain;
+                prepared.Graph = graph;
+                prepared.BusChain = busChain;
+                fresh[index] = prepared;
+            }
+
+            int nextFresh = 0;
+            int freshUpdated = 0;
             Action firstChange = () =>
             {
-                freshUpdated =
-                    fresh.TrySetChainParameter("frequencyHz", 700f)
-                    && fresh.TrySetChainParameter("quality", 0.9f)
-                    && fresh.TrySetPlayChainParameter("frequencyHz", 700f)
-                    && fresh.TrySetBusParameter("frequencyHz", 700f)
-                    && fresh.TrySetGraphParameter("branch", "frequencyHz", 700f)
-                    && fresh.TrySetGraphParameter("osc", "gain", 0.3f);
+                AudioFilterHost target = fresh[nextFresh++];
+                if (
+                    target.TrySetChainParameter("frequencyHz", 700f)
+                    && target.TrySetChainParameter("quality", 0.9f)
+                    && target.TrySetPlayChainParameter("frequencyHz", 700f)
+                    && target.TrySetBusParameter("frequencyHz", 700f)
+                    && target.TrySetGraphParameter("branch", "frequencyHz", 700f)
+                    && target.TrySetGraphParameter("osc", "gain", 0.3f)
+                )
+                {
+                    ++freshUpdated;
+                }
             };
-            AllocationCounter.AssertNoAllocations(firstChange, 1, "the first parameter changes on a freshly prepared host");
-            Assert.That(freshUpdated, Is.True);
+            firstChange();
+            AllocationCounter.AssertNoAllocations(firstChange, FreshHosts - 1, "the first parameter changes on a freshly prepared host");
+            Assert.That(freshUpdated, Is.EqualTo(FreshHosts));
         }
 
         [Test]

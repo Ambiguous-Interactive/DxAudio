@@ -123,8 +123,8 @@ namespace WallstopStudios.DxAudio
         /// <remarks>
         /// Every prepared block shape takes the value, so a narrower block sounds the same. The change lasts while this
         /// chain runs: assigning the same asset again keeps it, and a chain that is selected again after another one ran
-        /// starts from its authored values. A change of audio device rebuilds the chain from its asset, which also ends
-        /// the change. Main thread only.
+        /// starts from its authored values. A change of audio configuration, such as a new device, rebuilds the chain from
+        /// its asset, which also ends the change. Main thread only.
         /// </remarks>
         /// <returns><see langword="false" /> when no chain runs, no effect accepts the key, or the value is not finite.</returns>
         public bool TrySetParameter(string parameterKey, float value)

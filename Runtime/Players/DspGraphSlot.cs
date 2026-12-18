@@ -10,6 +10,8 @@ namespace WallstopStudios.DxAudio
     /// </remarks>
     internal sealed class DspGraphSlot : DspPoolSlot, AudioLayout.IStage
     {
+        private const int MaxKnobReads = 4;
+
         /// <summary>The asset every graph in this slot was built from.</summary>
         public DspGraphAsset Asset { get; }
 
@@ -179,14 +181,26 @@ namespace WallstopStudios.DxAudio
         protected override bool TryReadFirstShape(int node, int effect, string parameterKey, out float value)
         {
             DspGraph graph = _graphs[0];
-            if (!TryRead(graph, node, effect, parameterKey, out float live))
+            DspEffect stage = 0 <= effect && graph.TryGetChain(node, out DspChain chain) ? chain[effect] : null;
+            float knob = 0f;
+            for (int attempt = 0; attempt < MaxKnobReads; ++attempt)
             {
-                value = 0f;
-                return false;
+                if (!TryRead(graph, node, effect, parameterKey, out float live))
+                {
+                    value = 0f;
+                    return false;
+                }
+
+                knob = graph.UnmodulatedValue(node, stage, parameterKey, live) ?? live;
+
+                // The audio thread can apply the wire between the two reads. Read again until the value holds still.
+                if (TryRead(graph, node, effect, parameterKey, out float again) && again == live)
+                {
+                    break;
+                }
             }
 
-            DspEffect stage = 0 <= effect && graph.TryGetChain(node, out DspChain chain) ? chain[effect] : null;
-            value = graph.UnmodulatedValue(node, stage, parameterKey, live) ?? live;
+            value = knob;
             return true;
         }
 

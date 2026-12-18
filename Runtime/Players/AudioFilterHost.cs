@@ -367,7 +367,8 @@ namespace WallstopStudios.DxAudio
         /// <remarks>
         /// Every prepared block shape takes the value, so a narrower block sounds the same. The change lasts until the stage
         /// is next assigned, which a player does on every play, and then the authored value comes back. A change of audio
-        /// device rebuilds the stage from its asset, which also ends the change. Main thread only.
+        /// configuration, such as a new device, rebuilds the stage from its asset, which also ends the change. Main thread
+        /// only.
         /// </remarks>
         /// <returns><see langword="false" /> when no chain runs, no effect accepts the key, or the value is not finite.</returns>
         public bool TrySetChainParameter(string parameterKey, float value)

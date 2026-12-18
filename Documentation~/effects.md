@@ -312,7 +312,8 @@ or `TrySetGraphParameter` on the `AudioFilterHost`. `AudioMixBus.TrySetParameter
 - The value goes into every block shape the host prepared, so a mono block and a stereo block sound the same.
 - A change lasts until the stage is assigned again. A player assigns the chain and the graph and clears the play chain
   on every play, so the next play starts from the asset's values. The bus keeps a change until `BusChain` is assigned
-  again. A change of audio device rebuilds every stage from its asset, which also ends a change.
+  again. A change of audio configuration, such as a new device, rebuilds every stage from its asset, which also ends a
+  change.
 - A graph call names the node by its path. A source node takes the key itself. A chain node sets the key on each effect
   that has it, or on one effect when you give its index. When a wire drives the parameter, a new play returns it to the
   knob under the wire.

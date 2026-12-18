@@ -1972,7 +1972,7 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             Assert.That(host.TrySetChainParameter(0, "frequencyHz", 900f), Is.True);
             Assert.That(host.TrySetBusParameter("frequencyHz", 610f), Is.True);
             host.OnAudioConfigurationChanged(deviceChanged: true);
-            AssertStages(host, new StageValues(2_400f, 0.75f, 3_200f, 4_800f, 1_500f, 0.25f), "a device change rebuilds every stage from its asset");
+            AssertStages(host, new StageValues(2_400f, 0.75f, 3_200f, 4_800f, 1_500f, 0.25f), "a configuration change rebuilds every stage from its asset");
         }
 
         [Test]
