@@ -184,7 +184,7 @@ MEASUREMENTS: tuple[tuple[str, str | tuple[str, ...], str, bool], ...] = (
     ),
     (
         "MixMonitorNativeAudioTests.MusicSpectrumRespondsToDucksAndSfxMeterFollowsPan",
-        "Held loop output ",
+        ("Held loop output ", "Timed start "),
         "Rendered loop output",
         False,
     ),

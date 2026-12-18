@@ -1248,7 +1248,9 @@ class TimingTests(unittest.TestCase):
             'result="Passed" duration="0.400"><output>DxAudio Distortion samples: 0,1/2/3</output></test-case>'
             '<test-case fullname="WallstopStudios.DxAudio.Tests.Editor.MixMonitorNativeAudioTests.'
             'MusicSpectrumRespondsToDucksAndSfxMeterFollowsPan" result="Passed" duration="0.330">'
-            "<output>Held loop output peak ratio 0.500000 at half gain.</output></test-case>"
+            "<output>Held loop output peak ratio 0.500000 at half gain.\n"
+            "Timed start gaps at 48000 Hz: 24000 samples for a 0.5 s delay.\n"
+            "Unrelated line.</output></test-case>"
             "</test-run>"
         )
         output = io.StringIO()
@@ -1262,6 +1264,8 @@ class TimingTests(unittest.TestCase):
         assert "DxAudio Distortion samples: 0,1/2/3" in text
         assert "Unity EditMode Rendered loop output" in text
         assert "Held loop output peak ratio 0.500000 at half gain." in text
+        assert "Timed start gaps at 48000 Hz: 24000 samples for a 0.5 s delay." in text
+        assert "Unrelated line." not in text
 
 
 class ActivationTests(unittest.TestCase):
