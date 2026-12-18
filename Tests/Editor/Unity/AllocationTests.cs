@@ -518,6 +518,83 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             Assert.That(started, Is.EqualTo(4 * MeasuredCalls), "every measured start must reach a voice");
         }
 
+        [Test]
+        [Category(BaseCategory)]
+        public void PlayingWithTimingOptionsAndTickingDoesNotAllocate()
+        {
+            using MadeObjects made = new();
+            SfxCue near = made.Track(
+                SfxCue.Create(
+                    new SfxCueOptions(new[] { new SfxVariant(Clip(made)) })
+                    {
+                        Key = "near",
+                        MinimumIntervalSeconds = 0f,
+                        SpatialBlend = 1f,
+                        HeardCentred = true,
+                    }
+                )
+            );
+            SfxCue hum = made.Track(SfxCue.Create(new[] { new SfxVariant(Clip(made)) }, key: "hum", loop: true, spatialBlend: 1f));
+            SfxPlayer player = SfxPlayer(made, SfxLibrary.Create(new[] { near, hum }, voiceCount: 2, loopingVoiceLimit: 1));
+            player.Listener = made.Track(new GameObject("ears")).AddComponent<AudioListener>();
+            AudioSource[] voices = player.GetComponentsInChildren<AudioSource>();
+            Transform target = made.Track(new GameObject("target")).transform;
+            SfxPlayOptions followed = SfxPlayOptions.Default.WithFollowTarget(target).WithFadeInSeconds(0.5f).WithFadeInEase(MusicEase.OutSine);
+            Vector3 placed = new(0f, 1f, 2f);
+            float x = 1f;
+            int started = 0;
+
+            void PlayTimedAndTick()
+            {
+                x = 4f - x;
+                target.position = new Vector3(x, 0f, 4f);
+                if (player.Play(near, followed))
+                {
+                    ++started;
+                }
+
+                player.Tick(0.01f);
+                if (player.Play("near", followed.WithFollowTarget(null).WithDelaySeconds(30f)))
+                {
+                    ++started;
+                }
+
+                player.Tick(0.01f);
+                voices[0].Stop();
+                voices[1].Stop();
+                player.Tick(0.01f);
+                if (player.Play(near, SfxPlayOptions.Default.WithStartDspTime(AudioSettings.dspTime + 30d)))
+                {
+                    ++started;
+                }
+
+                voices[0].Stop();
+                voices[1].Stop();
+                if (player.TryPlayLooping("hum", followed, out SfxLoopHandle loop) && player.TrySetLoopGain(loop, 0.5f))
+                {
+                    player.Tick(0.01f);
+                    if (player.TrySetLoopPosition(loop, placed) && player.StopLoop(loop))
+                    {
+                        ++started;
+                    }
+                }
+
+                player.Tick(0.01f);
+            }
+
+            Action exercise = PlayTimedAndTick;
+            for (int index = 0; index < WarmupCalls; ++index)
+            {
+                exercise();
+            }
+
+            Assert.That(started, Is.EqualTo(4 * WarmupCalls));
+            started = 0;
+            AllocationCounter.AssertNoAllocations(exercise, MeasuredCalls, "Timed plays with SfxPlayOptions and Update ticks");
+            Assert.That(started, Is.EqualTo(4 * MeasuredCalls), "every measured start must reach a voice");
+            Assert.That(player.AnimatedVoiceCount, Is.Zero, "every tick ends when its voice stops");
+        }
+
         [TestCase("Distortion")]
         [TestCase("Delay")]
         [TestCase("Noise Gate")]
