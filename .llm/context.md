@@ -125,8 +125,8 @@ or `Feature`. Bodies stay under 300 lines; bulk material moves to `.llm/referenc
     definition into that compile, and `scripts/sync_compiler_policy.py` writes them for local and CI runs. They are gitignored, so no consumer inherits the policy and
     hand-editing one cannot hide a warning. `Runtime/` and `Editor/` carry no `#pragma warning disable`, no other `.rsp` or `.ruleset` exists, and `.net-tests` keeps
     `TreatWarningsAsErrors`. Fix the warning or version-guard the API; `scripts/lint_assembly_warnings.py` enforces this in the fast check, the gate, and CI. Unity CI also
-    loads the pinned WUH and NUnit analyzers under `.net-tests/UnityHelpers.ruleset`, and `.net-tests/Catalog/UnityAnalyzers.cs` runs them in those checks over the C# that
-    only Unity compiles. Unity types resolve there only as `SourceChecks.UnityTypes` declares them, so declare a Unity type or member that a rule must see (#476).
+    loads the pinned WUH and NUnit analyzers under `.net-tests/UnityHelpers.ruleset`; `.net-tests/Catalog/UnityAnalyzers.cs` runs them there over all C# that Unity compiles,
+    and names an assembly, `#if` branch or analyzer-named Unity type it cannot check. Unity types resolve only as `SourceChecks.UnityTypes` declares them (#476).
 16. Every enum starts with an `[Obsolete]` `Unknown = 0` member and gives every other member an explicit value. A
     serializer writes 0 into a field that never carried a value, so a zero that is also a real choice cannot tell
     "unset" from "chosen". Naming `Unknown` in code is a compile error by design: handle it through the default branch

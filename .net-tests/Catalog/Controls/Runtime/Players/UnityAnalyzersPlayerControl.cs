@@ -1,5 +1,6 @@
 namespace WallstopStudios.DxAudio.Controls
 {
+    using System.Collections;
     using System.Collections.Generic;
     using UnityEngine;
 
@@ -24,6 +25,11 @@ namespace WallstopStudios.DxAudio.Controls
             }
         }
 
+        internal static void Seed(int seed)
+        {
+            Random.InitState(seed); // flagged: WUH005
+        }
+
         internal void Fill(int channels)
         {
             for (int index = 0; index < _block.Length; ++index) // flagged: WUH019
@@ -46,6 +52,16 @@ namespace WallstopStudios.DxAudio.Controls
         internal float Draw()
         {
             return Random.value; // flagged: WUH005
+        }
+
+        internal void Begin()
+        {
+            StartCoroutine(Run()); // flagged: WUH007
+        }
+
+        private IEnumerator Run()
+        {
+            yield return null;
         }
     }
 }

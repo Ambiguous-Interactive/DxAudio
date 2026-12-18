@@ -1,7 +1,7 @@
 namespace WallstopStudios.DxAudio.Controls
 {
     // Test data that nothing compiles or ships: run_checks.py checks that the source checks report each line marked "flagged: <rule>" for that rule, and no other.
-    // run_checks.py writes an Editor-only assembly definition beside this file, so Unity compiles only the first loop: no player compiles the assembly (#476).
+    // run_checks.py writes an Editor-only assembly definition beside this file, so no player compiles it, while each editor version compiles its own branch (#476).
     internal static class EditorOnlyAssemblyControl
     {
         internal static void Fill(float[] block)
@@ -16,6 +16,27 @@ namespace WallstopStudios.DxAudio.Controls
             {
                 block[index] = -index;
             }
+#endif
+        }
+
+        // Only the 2021.3 editor configuration takes the second branch.
+        internal static void Version(float[] block)
+        {
+#if UNITY_2022_3_OR_NEWER
+            block[0] = 1f;
+#else
+            for (int index = 0; index < block.Length; ++index) // flagged: WUH019
+            {
+                block[index] = index;
+            }
+#endif
+        }
+
+        // An editor targeting Android compiles this branch, but no configuration is that editor.
+        internal static void Target(float[] block)
+        {
+#if UNITY_ANDROID // flagged: unity-branch
+            block[0] = 2f;
 #endif
         }
     }

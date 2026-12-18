@@ -7,6 +7,7 @@ namespace WallstopStudios.DxAudio.Tooling
     using Microsoft.CodeAnalysis;
     using Microsoft.CodeAnalysis.CSharp;
     using Microsoft.CodeAnalysis.CSharp.Syntax;
+    using Microsoft.CodeAnalysis.Text;
 
     /// <summary>Compiles the C# files it is given once per preprocessor configuration and runs the source rules on them.</summary>
     /// <remarks>
@@ -37,7 +38,20 @@ namespace WallstopStudios.DxAudio.Tooling
     }
 
     public class Behaviour : Component { }
-    public class MonoBehaviour : Behaviour { }
+
+    public class MonoBehaviour : Behaviour
+    {
+        public Coroutine StartCoroutine(System.Collections.IEnumerator routine) => throw null;
+        public Coroutine StartCoroutine(string methodName) => throw null;
+        public Coroutine StartCoroutine(string methodName, object value) => throw null;
+        public void StopCoroutine(Coroutine routine) { }
+        public void StopCoroutine(System.Collections.IEnumerator routine) { }
+        public void StopCoroutine(string methodName) { }
+        public void StopAllCoroutines() { }
+    }
+
+    public class YieldInstruction { }
+    public sealed class Coroutine : YieldInstruction { }
     public class ScriptableObject : Object { }
     public class Transform : Component { }
     public class AudioBehaviour : Behaviour { }
@@ -45,11 +59,31 @@ namespace WallstopStudios.DxAudio.Tooling
     public sealed class AudioListener : AudioBehaviour { }
     public sealed class AudioLowPassFilter : Behaviour { }
     public sealed class AudioHighPassFilter : Behaviour { }
+    public sealed class AudioChorusFilter : Behaviour { }
+    public sealed class AudioDistortionFilter : Behaviour { }
+    public sealed class AudioEchoFilter : Behaviour { }
+    public sealed class AudioReverbFilter : Behaviour { }
+    public sealed class AudioReverbZone : Behaviour { }
     public sealed class AudioClip : Audio.AudioResource { }
     public sealed class Camera : Behaviour { }
     public sealed class GUISkin : ScriptableObject { }
     public class Texture : Object { }
     public sealed class Texture2D : Texture { }
+    public class RenderTexture : Texture { }
+    public class Collider : Component { }
+    public class Collider2D : Behaviour { }
+    public class Joint2D : Behaviour { }
+    public class Collision { }
+    public class Collision2D { }
+    public class ControllerColliderHit { }
+
+    // Unity 6000 removed the legacy networking types, but the analyzers still look them up for message signatures.
+    public class BitStream { }
+    public enum MasterServerEvent { }
+    public enum NetworkConnectionError { }
+    public enum NetworkDisconnection { }
+    public struct NetworkMessageInfo { }
+    public struct NetworkPlayer { }
 
     public sealed class SerializeField : System.Attribute { }
     public sealed class SerializeReference : System.Attribute { }
@@ -62,11 +96,17 @@ namespace WallstopStudios.DxAudio.Tooling
         public float yMax { get; set; }
     }
 
+    // The members with no Unity value type. WUH005 sees a call to UnityEngine.Random only where its member resolves.
     public static class Random
     {
         public static float value => 0f;
+        public static int seed { get; set; }
+        public static State state { get; set; }
+        public static void InitState(int seed) { }
         public static float Range(float minInclusive, float maxInclusive) => minInclusive;
         public static int Range(int minInclusive, int maxExclusive) => minInclusive;
+
+        public struct State { }
     }
 
     public static class Mathf
@@ -90,6 +130,7 @@ namespace UnityEngine.Audio
     public abstract class AudioResource : UnityEngine.Object { }
     public class AudioMixer : UnityEngine.Object { }
     public class AudioMixerGroup : UnityEngine.Object { }
+    public class AudioMixerSnapshot : UnityEngine.Object { }
 }
 
 namespace UnityEngine.UIElements
@@ -104,6 +145,7 @@ namespace UnityEditor
     public class SearchableEditorWindow : EditorWindow { }
     public class SceneView : SearchableEditorWindow { }
     public class ScriptableSingleton<T> : UnityEngine.ScriptableObject { }
+    public class SerializedProperty { }
     public class EditorUserBuildSettings : UnityEngine.Object { }
     public class AssetImporter : UnityEngine.Object { }
     public sealed class AudioImporter : AssetImporter { }
@@ -145,8 +187,9 @@ namespace WallstopStudios.UnityHelpers.Core.Random
 }";
 
         /*
-            Plain .NET Debug IL, Android dev player with the optional packages, 2021.3 WebGL player, standalone player, and Windows editor
-            with the optional packages and the tests. Unity CI compiles the integrations with DxMessaging and Unity Helpers installed.
+            Plain .NET Debug IL, Android dev player with the optional packages, 2021.3 WebGL player, standalone player, Windows editor with
+            the optional packages and the tests, and 2021.3 Linux editor targeting a standalone player with the tests. Unity CI compiles the
+            integrations with DxMessaging and Unity Helpers installed; their symbols exist only inside the integration assemblies.
         */
         private static readonly string[][] Configurations =
         {
@@ -164,12 +207,14 @@ namespace WallstopStudios.UnityHelpers.Core.Random
                 "WALLSTOP_UNITY_HELPERS_PRESENT",
                 "UNITY_INCLUDE_TESTS",
             },
+            new[] { "UNITY_5_3_OR_NEWER", "UNITY_EDITOR", "UNITY_EDITOR_LINUX", "UNITY_STANDALONE", "UNITY_STANDALONE_LINUX", "UNITY_INCLUDE_TESTS" },
         };
 
         // listed names the files to read, relative to root, and the checks read no other. For the package, run_checks.py passes the .cs files that git lists outside the control tree.
         public static int Run(string root, string[] listed, UnityAnalyzers analyzers)
         {
             string[] paths = listed.OrderBy(path => path, StringComparer.Ordinal).ToArray();
+            Dictionary<string, SourceText> texts = paths.ToDictionary(path => path, path => SourceText.From(File.ReadAllText(Path.Combine(root, path))), StringComparer.Ordinal);
             MetadataReference[] references = ((string)AppContext.GetData("TRUSTED_PLATFORM_ASSEMBLIES"))
                 .Split(Path.PathSeparator)
                 .Select(path => (MetadataReference)MetadataReference.CreateFromFile(path))
@@ -181,7 +226,7 @@ namespace WallstopStudios.UnityHelpers.Core.Random
             {
                 bool playerConfiguration = symbols.Contains("UNITY_5_3_OR_NEWER", StringComparer.Ordinal) && !symbols.Contains("UNITY_EDITOR", StringComparer.Ordinal);
                 CSharpParseOptions options = new(LanguageVersion.CSharp9, preprocessorSymbols: symbols);
-                SyntaxTree[] trees = paths.Select(path => CSharpSyntaxTree.ParseText(File.ReadAllText(Path.Combine(root, path)), options, path)).ToArray();
+                SyntaxTree[] trees = paths.Select(path => CSharpSyntaxTree.ParseText(texts[path], options, path)).ToArray();
                 CSharpCompilation compilation = CSharpCompilation.Create(
                     "SourceChecks",
                     trees.Append(CSharpSyntaxTree.ParseText(UnityTypes, options)),
@@ -231,7 +276,7 @@ namespace WallstopStudios.UnityHelpers.Core.Random
                 }
             }
 
-            analyzers.ReportUnchecked(paths, findings);
+            analyzers.ReportCoverage(paths, findings);
             findings.UnionWith(branches.Where(branch => !branch.Value).Select(branch => branch.Key));
             foreach (string finding in findings)
             {

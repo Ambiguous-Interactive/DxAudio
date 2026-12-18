@@ -29,8 +29,11 @@ SHAPED = re.compile(r"^\S+: \[[A-Za-z0-9-]+\] ")
 ASSEMBLY_CONTROLS = {
     "Runtime/Integrations/Absent": {"defineConstraints": ["DXAUDIO_CONTROL_ABSENT"]},
     "Editor/Only": {"includePlatforms": ["Editor"]},
+    "Runtime/Platforms/Except": {"excludePlatforms": ["WebGL"]},
 }
 UNNAMED = re.compile(r"needs '\??'")
+PACKAGE_SCRIPT = ROOT.parent / "scripts" / "unity" / "prepare-package.py"
+COPIED = re.compile(r'"\.net-tests/UnityValidation/(\w+\.cs)"')
 
 
 def dotnet(
@@ -233,6 +236,28 @@ def prepare_analyzers(analyzers: Path) -> None:
     )
 
 
+def check_copies() -> None:
+    """Fail when prepare-package.py copies a validation script that the analyzer pass does not check (#476).
+
+    Unity compiles each script it copies into the package with the tests, under the ruleset, so
+    UnityAnalyzers.Copies must name the same scripts.
+    """
+    package = PACKAGE_SCRIPT.read_text(encoding="utf-8")
+    copied = {
+        path.name
+        for path in (ROOT / "UnityValidation").glob("*.cs")
+        if re.search(rf'["/]{re.escape(path.name)}"', package)
+    }
+    checked = set(
+        COPIED.findall((ROOT / "Catalog" / "UnityAnalyzers.cs").read_text(encoding="utf-8"))
+    )
+    if not copied or copied != checked:
+        raise SystemExit(
+            f"prepare-package.py copies {sorted(copied)} into the package, but UnityAnalyzers.Copies "
+            f"names {sorted(checked)}. Make them equal, so Unity's analyzers check each copy here."
+        )
+
+
 def check_sources(environment: dict[str, str] | None, analyzers: Path) -> None:
     """Prove the Roslyn source checks on their control tree and the listing on a scratch repository,
     then run the checks on the repository (#240).
@@ -243,6 +268,7 @@ def check_sources(environment: dict[str, str] | None, analyzers: Path) -> None:
     git lists outside the control tree. Both runs also run the WUH and NUnit analyzers that Unity
     loads, under the ruleset Unity uses, over the C# that Unity compiles (#476).
     """
+    check_copies()
     run_dotnet = partial(dotnet, *RUN_CATALOG, "--source-checks", env=environment)
     unity = (str(analyzers), str(ROOT / "UnityHelpers.ruleset"))
     with tempfile.TemporaryDirectory(prefix="dxaudio-source-checks-") as directory:

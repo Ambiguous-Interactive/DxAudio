@@ -6,18 +6,24 @@ namespace WallstopStudios.DxAudio.Tooling
     using System.IO;
     using System.Linq;
     using System.Reflection;
+    using System.Reflection.Metadata;
+    using System.Reflection.Metadata.Ecma335;
+    using System.Reflection.PortableExecutable;
     using System.Text.Json;
+    using System.Text.RegularExpressions;
     using Microsoft.CodeAnalysis;
     using Microsoft.CodeAnalysis.CSharp;
+    using Microsoft.CodeAnalysis.CSharp.Syntax;
     using Microsoft.CodeAnalysis.Diagnostics;
 
     /// <summary>Runs the pinned WUH and NUnit analyzers that Unity loads over the C# that Unity compiles, under the ruleset Unity uses (#476).</summary>
     /// <remarks>
-    /// Unity compiles <c>Runtime</c>, <c>Editor</c>, <c>Tests</c> and the samples with these analyzers and <c>UnityHelpers.ruleset</c>, so a
-    /// finding there fails the licensed run before the editor starts, while the .NET projects compile only Core and a few Editor files. Unity
-    /// types resolve here only as <see cref="SourceChecks"/> declares them, so the compiler's own errors are ignored. A rule that needs an
-    /// undeclared Unity type or member can miss a finding that Unity reports or, as WUH019 did for <c>Rect</c>, report one that Unity does not:
-    /// declare that type or member.
+    /// Unity compiles <c>Runtime</c>, <c>Editor</c>, <c>Tests</c>, the samples and the validation scripts that <c>prepare-package.py</c> copies
+    /// into <c>Tests/Editor</c> with these analyzers and <c>UnityHelpers.ruleset</c>, so a finding there fails the licensed run before the editor
+    /// starts, while the .NET projects compile only Core and a few Editor files. Unity types resolve here only as <see cref="SourceChecks"/>
+    /// declares them, so the compiler's own errors are ignored. Every Unity type that an analyzer names must be declared, and every <c>#if</c>
+    /// branch that a Unity configuration takes must be taken where the analyzers check its file, or the pass names it. A rule can still miss a
+    /// member that the declarations leave out or, as WUH019 did for <c>Rect</c>, report a finding that Unity does not: declare that member.
     /// </remarks>
     internal sealed class UnityAnalyzers
     {
@@ -28,6 +34,15 @@ namespace WallstopStudios.DxAudio.Tooling
 
         // Unity 2021.3 needs the older NUnit analyzer, so Unity loads this one, not the one the .NET tests use.
         private static readonly string[] Names = { "WallstopStudios.UnityHelpers.Analyzers.dll", "nunit.analyzers.dll" };
+
+        // prepare-package.py copies these validation scripts into Tests/Editor, where Unity compiles them with the tests; run_checks.py holds the two lists equal.
+        private static readonly Dictionary<string, string> Copies = new(StringComparer.Ordinal)
+        {
+            [".net-tests/UnityValidation/AnalyzerActivation.cs"] = "Tests/Editor",
+            [".net-tests/UnityValidation/EditModeRun.cs"] = "Tests/Editor",
+            [".net-tests/UnityValidation/GraphSignalFixture.cs"] = "Tests/Editor",
+            [".net-tests/UnityValidation/MixMonitorFixture.cs"] = "Tests/Editor",
+        };
 
         // The symbol that marks each assembly definition platform in a SourceChecks configuration.
         private static readonly Dictionary<string, string> PlatformSymbols = new(StringComparer.Ordinal)
@@ -40,72 +55,164 @@ namespace WallstopStudios.DxAudio.Tooling
             ["WindowsStandalone64"] = "UNITY_STANDALONE",
         };
 
+        // Symbols that vary among one platform's Unity compiles; a branch one of them selects must be taken where the analyzers check its file.
+        private static readonly string[] Varying =
+        {
+            "UNITY_2022_3_OR_NEWER",
+            "UNITY_EDITOR_WIN",
+            "UNITY_STANDALONE",
+            "UNITY_WEBGL",
+            "UNITY_ANDROID",
+            "DXMESSAGING_PRESENT",
+            "WALLSTOP_UNITY_HELPERS_PRESENT",
+            "DEBUG",
+        };
+
+        // A type name that an analyzer holds as a string is one its rules look up.
+        private static readonly Regex UnityName = new(@"^Unity(Engine|Editor)(\.[A-Za-z_][A-Za-z0-9_]*)+$", RegexOptions.CultureInvariant);
+
         private readonly HashSet<string> _checked = new(StringComparer.Ordinal);
+        private readonly Dictionary<string, JsonElement?> _definitions = new(StringComparer.Ordinal);
+
+        // Each #if branch of a file the analyzers check: whether a Unity compile of the file can take it, and whether a configuration that they check takes it.
+        private readonly Dictionary<string, (string Path, bool Reachable, bool Checked)> _branches = new(StringComparer.Ordinal);
         private readonly ImmutableArray<DiagnosticAnalyzer> _analyzers;
         private readonly ReportDiagnostic _general;
         private readonly ImmutableDictionary<string, ReportDiagnostic> _specific;
+        private readonly string[] _unityNames;
 
-        private UnityAnalyzers(ImmutableArray<DiagnosticAnalyzer> analyzers, ReportDiagnostic general, ImmutableDictionary<string, ReportDiagnostic> specific)
+        private UnityAnalyzers(ImmutableArray<DiagnosticAnalyzer> analyzers, ReportDiagnostic general, ImmutableDictionary<string, ReportDiagnostic> specific, string[] unityNames)
         {
             _analyzers = analyzers;
             _general = general;
             _specific = specific;
+            _unityNames = unityNames;
         }
 
         public static UnityAnalyzers Load(string directory, string ruleset)
         {
             ImmutableArray<DiagnosticAnalyzer>.Builder analyzers = ImmutableArray.CreateBuilder<DiagnosticAnalyzer>();
+            SortedSet<string> unityNames = new(StringComparer.Ordinal);
             foreach (string name in Names)
             {
-                Assembly assembly = Assembly.LoadFrom(Path.Combine(directory, name));
+                string path = Path.Combine(directory, name);
                 Type[] types;
                 try
                 {
-                    types = assembly.GetTypes();
+                    types = Assembly.LoadFrom(path).GetTypes();
                 }
                 catch (ReflectionTypeLoadException error)
                 {
-                    // Code fixes need Roslyn's workspace layer, which the checks do not load; analyzers do not.
+                    // Code fixes need Roslyn's workspace layer, which the checks do not load; analyzers do not. The metadata check below finds an analyzer that failed.
                     types = error.Types.Where(type => type != null).ToArray();
                 }
 
-                int before = analyzers.Count;
+                HashSet<string> loaded = new(StringComparer.Ordinal);
                 foreach (Type type in types)
                 {
                     DiagnosticAnalyzerAttribute target = type.GetCustomAttribute<DiagnosticAnalyzerAttribute>();
-                    if (!type.IsAbstract && target != null && target.Languages.Contains(LanguageNames.CSharp))
+                    if (!type.IsAbstract && target != null)
                     {
-                        analyzers.Add((DiagnosticAnalyzer)Activator.CreateInstance(type));
+                        loaded.Add(type.FullName);
+                        if (target.Languages.Contains(LanguageNames.CSharp))
+                        {
+                            analyzers.Add((DiagnosticAnalyzer)Activator.CreateInstance(type));
+                        }
                     }
                 }
 
-                if (analyzers.Count == before)
+                using FileStream stream = File.OpenRead(path);
+                using PEReader image = new(stream);
+                MetadataReader metadata = image.GetMetadataReader();
+                string[] failed = DeclaredAnalyzers(metadata).Where(type => !loaded.Contains(type)).ToArray();
+                if (loaded.Count == 0 || 0 < failed.Length)
                 {
-                    throw new InvalidOperationException($"{name} holds no C# analyzer, so the Unity analyzer pass would check nothing.");
+                    throw new InvalidOperationException(
+                        $"{name} declares analyzers that did not load, so the Unity analyzer pass would skip their rules: {(0 < failed.Length ? string.Join(", ", failed) : "it loaded none")}."
+                    );
                 }
+
+                unityNames.UnionWith(UserStrings(metadata).Where(value => UnityName.IsMatch(value)));
             }
 
             RuleSet rules = RuleSet.LoadEffectiveRuleSetFromFile(ruleset);
-            return new UnityAnalyzers(analyzers.ToImmutable(), rules.GeneralDiagnosticOption, rules.SpecificDiagnosticOptions);
+            return new UnityAnalyzers(analyzers.ToImmutable(), rules.GeneralDiagnosticOption, rules.SpecificDiagnosticOptions, unityNames.ToArray());
+        }
+
+        private static IEnumerable<string> DeclaredAnalyzers(MetadataReader metadata)
+        {
+            foreach (TypeDefinitionHandle handle in metadata.TypeDefinitions)
+            {
+                TypeDefinition type = metadata.GetTypeDefinition(handle);
+                if (
+                    (type.Attributes & TypeAttributes.Abstract) == 0
+                    && type.GetCustomAttributes().Any(attribute => IsAnalyzerAttribute(metadata, metadata.GetCustomAttribute(attribute)))
+                )
+                {
+                    yield return FullName(metadata, type);
+                }
+            }
+        }
+
+        private static bool IsAnalyzerAttribute(MetadataReader metadata, CustomAttribute attribute)
+        {
+            EntityHandle owner = attribute.Constructor.Kind switch
+            {
+                HandleKind.MemberReference => metadata.GetMemberReference((MemberReferenceHandle)attribute.Constructor).Parent,
+                HandleKind.MethodDefinition => metadata.GetMethodDefinition((MethodDefinitionHandle)attribute.Constructor).GetDeclaringType(),
+                _ => new EntityHandle(),
+            };
+            return owner.Kind switch
+            {
+                HandleKind.TypeReference => metadata.GetString(metadata.GetTypeReference((TypeReferenceHandle)owner).Name) == nameof(DiagnosticAnalyzerAttribute),
+                HandleKind.TypeDefinition => metadata.GetString(metadata.GetTypeDefinition((TypeDefinitionHandle)owner).Name) == nameof(DiagnosticAnalyzerAttribute),
+                _ => false,
+            };
+        }
+
+        private static string FullName(MetadataReader metadata, TypeDefinition type)
+        {
+            string name = metadata.GetString(type.Name);
+            if (!type.GetDeclaringType().IsNil)
+            {
+                return FullName(metadata, metadata.GetTypeDefinition(type.GetDeclaringType())) + "+" + name;
+            }
+
+            string space = metadata.GetString(type.Namespace);
+            return space.Length == 0 ? name : space + "." + name;
+        }
+
+        private static IEnumerable<string> UserStrings(MetadataReader metadata)
+        {
+            if (metadata.GetHeapSize(HeapIndex.UserString) <= 1)
+            {
+                yield break;
+            }
+
+            for (UserStringHandle handle = MetadataTokens.UserStringHandle(1); !handle.IsNil; handle = metadata.GetNextHandle(handle))
+            {
+                yield return metadata.GetUserString(handle);
+            }
         }
 
         private static bool InScope(string path)
         {
-            return Scope.Any(directory => path.StartsWith(directory + "/", StringComparison.Ordinal));
+            return Copies.ContainsKey(path) || Scope.Any(directory => path.StartsWith(directory + "/", StringComparison.Ordinal));
         }
 
         /*
             Unity compiles a file only into the assembly of the nearest assembly definition above it, and only on that definition's
             platforms and when its define constraints hold. A file with no definition, such as a sample, compiles everywhere.
         */
-        private static bool Compiles(string root, string path, string[] symbols)
+        private static bool Compiles(JsonElement? definition, string[] symbols)
         {
-            JsonElement? definition = Definition(root, Path.GetDirectoryName(path) ?? "");
             if (definition == null)
             {
                 return true;
             }
 
+            // The editor compiles for the Editor platform whatever its build target, and a player never does.
+            bool editor = symbols.Contains("UNITY_EDITOR", StringComparer.Ordinal);
             bool Defined(string platform)
             {
                 if (!PlatformSymbols.TryGetValue(platform, out string symbol))
@@ -113,7 +220,7 @@ namespace WallstopStudios.DxAudio.Tooling
                     throw new InvalidOperationException($"The Unity analyzer pass has no symbol for the assembly definition platform '{platform}'. Add it to PlatformSymbols.");
                 }
 
-                return symbols.Contains(symbol, StringComparer.Ordinal);
+                return platform == "Editor" ? editor : !editor && symbols.Contains(symbol, StringComparer.Ordinal);
             }
 
             string[] included = Strings(definition.Value, "includePlatforms");
@@ -129,11 +236,18 @@ namespace WallstopStudios.DxAudio.Tooling
                     );
         }
 
-        private static JsonElement? Definition(string root, string directory)
+        private static JsonElement? FindDefinition(string root, string directory)
         {
             while (true)
             {
                 string folder = Path.Combine(root, directory);
+                if (Directory.Exists(folder) && 0 < Directory.GetFiles(folder, "*.asmref").Length)
+                {
+                    throw new InvalidOperationException(
+                        $"{directory} holds an assembly definition reference, which the Unity analyzer pass does not follow. Teach UnityAnalyzers.FindDefinition to."
+                    );
+                }
+
                 string definition = Directory.Exists(folder) ? Directory.GetFiles(folder, "*.asmdef").SingleOrDefault() : null;
                 if (definition != null)
                 {
@@ -161,10 +275,37 @@ namespace WallstopStudios.DxAudio.Tooling
         // Runs the analyzers over what Unity's compile of the configuration that symbols name holds: its files, the Unity types and the suppressions.
         public void Check(string root, CSharpCompilation compilation, string[] symbols, ISet<string> findings)
         {
+            foreach (string name in _unityNames.Where(name => compilation.GetTypeByMetadataName(name) == null))
+            {
+                findings.Add(
+                    $"SourceChecks.UnityTypes: [unity-stub] The analyzers look up {name}, which SourceChecks.UnityTypes does not declare, so the rules that need it see nothing. "
+                        + "Declare it with its Unity base type (#476)."
+                );
+            }
+
             SyntaxTree[] compiled = compilation
-                .SyntaxTrees.Where(tree => tree.FilePath.Length == 0 || tree.FilePath == Suppressions || (InScope(tree.FilePath) && Compiles(root, tree.FilePath, symbols)))
+                .SyntaxTrees.Where(tree =>
+                    tree.FilePath.Length == 0 || tree.FilePath == Suppressions || (InScope(tree.FilePath) && Compiles(Definition(root, tree.FilePath), symbols))
+                )
                 .ToArray();
-            _checked.UnionWith(compiled.Select(tree => tree.FilePath));
+            foreach (SyntaxTree tree in compiled.Where(tree => InScope(tree.FilePath)))
+            {
+                _checked.Add(tree.FilePath);
+                if (!tree.GetRoot().ContainsDirectives)
+                {
+                    continue;
+                }
+
+                Branches(tree, true);
+                foreach (string symbol in Varying)
+                {
+                    string[] varied = symbols.Contains(symbol, StringComparer.Ordinal) ? symbols.Where(defined => defined != symbol).ToArray() : symbols.Append(symbol).ToArray();
+                    if (Compiles(Definition(root, tree.FilePath), varied))
+                    {
+                        Branches(CSharpSyntaxTree.ParseText(tree.GetText(), ((CSharpParseOptions)tree.Options).WithPreprocessorSymbols(varied), tree.FilePath), false);
+                    }
+                }
+            }
 
             // Unity's csc.rsp passes -warn:9999 and its ruleset makes every warning an error.
             CSharpCompilationOptions options = compilation.Options.WithWarningLevel(9999).WithGeneralDiagnosticOption(_general).WithSpecificDiagnosticOptions(_specific);
@@ -193,8 +334,8 @@ namespace WallstopStudios.DxAudio.Tooling
             }
         }
 
-        // A file that no configuration compiles is never checked, so it is a finding: its assembly needs a symbol that no configuration defines.
-        public void ReportUnchecked(IEnumerable<string> paths, ISet<string> findings)
+        // A file or a branch that no configuration compiles is never checked, so it is a finding: it needs a symbol that no configuration defines.
+        public void ReportCoverage(IEnumerable<string> paths, ISet<string> findings)
         {
             foreach (string path in paths.Where(path => InScope(path) && !_checked.Contains(path)))
             {
@@ -203,6 +344,33 @@ namespace WallstopStudios.DxAudio.Tooling
                         + "Add the symbols that its assembly definition needs to a configuration (#476)."
                 );
             }
+
+            findings.UnionWith(_branches.Where(branch => branch.Value.Reachable && !branch.Value.Checked).Select(branch => branch.Key));
+        }
+
+        private void Branches(SyntaxTree tree, bool configured)
+        {
+            foreach (BranchingDirectiveTriviaSyntax branch in tree.GetRoot().DescendantTrivia().Select(trivia => trivia.GetStructure()).OfType<BranchingDirectiveTriviaSyntax>())
+            {
+                string key =
+                    $"{SourceChecks.Location(branch)}: [unity-branch] '{branch.ToString().Trim()}' is taken in a Unity compile of this file that no configuration matches, so Unity's analyzers never check it here. "
+                    + "Add a configuration to SourceChecks.Configurations that takes it, or remove the branch (#476).";
+                _branches.TryGetValue(key, out (string Path, bool Reachable, bool Checked) seen);
+                _branches[key] = (tree.FilePath, seen.Reachable || branch.BranchTaken, seen.Checked || (configured && branch.BranchTaken));
+            }
+        }
+
+        // The assembly definition that governs path, read once for each folder: a process checks one root.
+        private JsonElement? Definition(string root, string path)
+        {
+            string directory = Copies.TryGetValue(path, out string folder) ? folder : Path.GetDirectoryName(path) ?? "";
+            if (!_definitions.TryGetValue(directory, out JsonElement? definition))
+            {
+                definition = FindDefinition(root, directory);
+                _definitions[directory] = definition;
+            }
+
+            return definition;
         }
     }
 }
