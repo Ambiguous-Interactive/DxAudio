@@ -1598,6 +1598,27 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             const int Cycles = 2_000;
             AllocationCounter.AssertNoAllocations(exercise, Cycles, "warmed play chain blocks, parameter calls on every shape, and restores on a new play");
             Assert.That(updated, Is.EqualTo(Cycles));
+
+            // A voice prepared just now has never recorded a change. Its first one must find room already made.
+            AudioFilterHost fresh = made.Track(new GameObject("alloc-fresh-host")).AddComponent<AudioFilterHost>();
+            fresh.enabled = false;
+            fresh.Chain = chain;
+            fresh.PlayChain = playChain;
+            fresh.Graph = graph;
+            fresh.BusChain = busChain;
+            bool freshUpdated = false;
+            Action firstChange = () =>
+            {
+                freshUpdated =
+                    fresh.TrySetChainParameter("frequencyHz", 700f)
+                    && fresh.TrySetChainParameter("quality", 0.9f)
+                    && fresh.TrySetPlayChainParameter("frequencyHz", 700f)
+                    && fresh.TrySetBusParameter("frequencyHz", 700f)
+                    && fresh.TrySetGraphParameter("branch", "frequencyHz", 700f)
+                    && fresh.TrySetGraphParameter("osc", "gain", 0.3f);
+            };
+            AllocationCounter.AssertNoAllocations(firstChange, 1, "the first parameter changes on a freshly prepared host");
+            Assert.That(freshUpdated, Is.True);
         }
 
         [Test]

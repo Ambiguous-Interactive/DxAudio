@@ -43,7 +43,7 @@ namespace WallstopStudios.DxAudio
         /// <remarks>
         /// It adds an effect, such as a muffle or a radio band, to one play without editing the cue's chain or the bus that
         /// every voice shares. Assigning starts a new play of it: like <see cref="Chain" />, it is cleared at its next
-        /// block, never here.
+        /// block, never here, but the bus keeps its history. A player clears it on every play.
         /// </remarks>
         public DspChainAsset PlayChain
         {
@@ -366,7 +366,8 @@ namespace WallstopStudios.DxAudio
         /// <summary>Sets <paramref name="parameterKey" /> on every effect of the running <see cref="Chain" /> that accepts it.</summary>
         /// <remarks>
         /// Every prepared block shape takes the value, so a narrower block sounds the same. The change lasts until the stage
-        /// is next assigned, which a player does on every play, and then the authored value comes back. Main thread only.
+        /// is next assigned, which a player does on every play, and then the authored value comes back. A change of audio
+        /// device rebuilds the stage from its asset, which also ends the change. Main thread only.
         /// </remarks>
         /// <returns><see langword="false" /> when no chain runs, no effect accepts the key, or the value is not finite.</returns>
         public bool TrySetChainParameter(string parameterKey, float value)
@@ -593,9 +594,9 @@ namespace WallstopStudios.DxAudio
 
         internal void AttachExternalChain(DspChainSlot slot)
         {
+            slot?.RestoreAuthoredParameters();
             _externalChain = slot != null;
             _chain = slot?.Asset;
-            slot?.RestoreAuthoredParameters();
             slot?.RequestClear();
             _ = Interlocked.Exchange(ref _running, slot);
             Volatile.Read(ref _bus)?.RequestClear();
@@ -603,9 +604,9 @@ namespace WallstopStudios.DxAudio
 
         internal void AttachExternalGraph(DspGraphSlot slot)
         {
+            slot?.RestoreAuthoredParameters();
             _externalGraph = slot != null;
             _graph = slot?.Asset;
-            slot?.RestoreAuthoredParameters();
             slot?.RequestClear();
             _ = Interlocked.Exchange(ref _runningGraph, slot);
         }
@@ -829,9 +830,9 @@ namespace WallstopStudios.DxAudio
 
         private void SetChain(DspChainSlot prepared)
         {
+            prepared?.RestoreAuthoredParameters();
             _externalChain = false;
             _chain = prepared?.Asset;
-            prepared?.RestoreAuthoredParameters();
             prepared?.RequestClear();
             _ = Interlocked.Exchange(ref _running, prepared);
             Volatile.Read(ref _bus)?.RequestClear();
@@ -877,11 +878,11 @@ namespace WallstopStudios.DxAudio
 
         private void SetPlayChain(DspChainSlot prepared)
         {
-            _playChain = prepared?.Asset;
+            // Unlike Chain, a play chain can change during a play, so the bus keeps its history.
             prepared?.RestoreAuthoredParameters();
+            _playChain = prepared?.Asset;
             prepared?.RequestClear();
             _ = Interlocked.Exchange(ref _runningPlayChain, prepared);
-            Volatile.Read(ref _bus)?.RequestClear();
         }
 
         private void SelectBus(DspChainAsset asset)
@@ -947,17 +948,17 @@ namespace WallstopStudios.DxAudio
 
         private void SetGraph(DspGraphSlot prepared)
         {
+            prepared?.RestoreAuthoredParameters();
             _externalGraph = false;
             _graph = prepared?.Asset;
-            prepared?.RestoreAuthoredParameters();
             prepared?.RequestClear();
             _ = Interlocked.Exchange(ref _runningGraph, prepared);
         }
 
         private void SetBus(DspChainSlot prepared)
         {
-            _busChain = prepared?.Asset;
             prepared?.RestoreAuthoredParameters();
+            _busChain = prepared?.Asset;
             prepared?.RequestClear();
             _ = Interlocked.Exchange(ref _bus, prepared);
         }

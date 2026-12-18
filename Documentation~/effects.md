@@ -300,6 +300,25 @@ through unshaped.
 - A graph holds up to 16 nodes and 32 edges, and `PreparedBytes` reports what it reserved. `Process` allocates nothing
   once prepared: build the graph and prepare it before the first block.
 
+## Change a setting during a play
+
+A voice runs its stages in this order: the cue's low-pass, `Chain`, `PlayChain`, `Graph`, then `BusChain`. Set
+`AudioFilterHost.PlayChain` to add a chain to one play, for example a muffle while the listener is underwater, without
+a change to the cue's chain or to the bus that every voice shares.
+
+To change one setting while a host plays, call `TrySetChainParameter`, `TrySetPlayChainParameter`, `TrySetBusParameter`,
+or `TrySetGraphParameter` on the `AudioFilterHost`. `AudioMixBus.TrySetParameter` does the same for the mix bus.
+
+- The value goes into every block shape the host prepared, so a mono block and a stereo block sound the same.
+- A change lasts until the stage is assigned again. A player assigns the chain and the graph and clears the play chain
+  on every play, so the next play starts from the asset's values. The bus keeps a change until `BusChain` is assigned
+  again. A change of audio device rebuilds every stage from its asset, which also ends a change.
+- A graph call names the node by its path. A source node takes the key itself. A chain node sets the key on each effect
+  that has it, or on one effect when you give its index. When a wire drives the parameter, a new play returns it to the
+  knob under the wire.
+- Call them on the main thread. Each one returns `false` when the stage does not run, no effect has the key, or the value
+  is not finite. A warmed call allocates nothing.
+
 ## Limits
 
 - A chain runs on the audio thread. Effects allocate when they are prepared, never while they run.

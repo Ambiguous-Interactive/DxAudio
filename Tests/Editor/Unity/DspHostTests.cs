@@ -1776,15 +1776,14 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             host.Graph = Graph(made, graphStage);
             host.BusChain = Chain(made, busStage);
 
-            float[] block = new float[256];
-            for (int index = 0; index < block.Length; index += 2)
+            int channels = host.ChannelCount;
+            float[] block = new float[128 * channels];
+            for (int index = 0; index < block.Length; ++index)
             {
-                float sample = ((index / 2) & 1) == 0 ? 1f : -1f;
-                block[index] = sample;
-                block[index + 1] = sample;
+                block[index] = ((index / channels) & 1) == 0 ? 1f : -1f;
             }
 
-            host.ProcessBuffer(block, 2);
+            host.ProcessBuffer(block, channels);
 
             Assert.That(chainEntryPeak, Is.LessThan(0.5f), "SfxLowPass must attenuate Nyquist energy before Chain runs");
             Assert.That(trace, Is.EqualTo(new[] { "Chain", "PlayChain", "Graph", "BusChain" }));
@@ -1810,8 +1809,11 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             Assert.That(host.LivePlayChain.LatencySamples, Is.GreaterThan(0));
             Assert.That(host.LatencySamples, Is.EqualTo(expectedLatency));
 
-            float[] block = FullScale(2_048);
-            host.ProcessBuffer(block, 2);
+            int channels = host.ChannelCount;
+            for (int pass = 0; pass < 4; ++pass)
+            {
+                host.ProcessBuffer(FullScale(64 * channels), channels);
+            }
 
             Assert.That(host.LivePlayChain.GainReductionDecibels, Is.LessThan(0f));
             float expectedReduction = host.LiveChain.GainReductionDecibels + host.LivePlayChain.GainReductionDecibels + host.LiveBusChain.GainReductionDecibels;
@@ -1836,23 +1838,23 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             host.BusChain = null;
             host.PlayChain = delayChain;
 
-            float[] burst = FullScale(512);
-            host.ProcessBuffer(burst, 2);
+            float[] burst = FullScale(128 * channels);
+            host.ProcessBuffer(burst, channels);
 
-            float[] tail = new float[512];
-            host.ProcessBuffer(tail, 2);
+            float[] tail = new float[128 * channels];
+            host.ProcessBuffer(tail, channels);
             Assert.That(Peak(tail), Is.GreaterThan(0.1f), "delay tail must be present before clear");
 
             host.PlayChain = delayChain;
-            float[] afterReassign = new float[512];
-            host.ProcessBuffer(afterReassign, 2);
+            float[] afterReassign = new float[128 * channels];
+            host.ProcessBuffer(afterReassign, channels);
             Assert.That(Peak(afterReassign), Is.EqualTo(0f).Within(1e-6f), "re-assigning PlayChain must clear delay history at the next block");
 
-            burst = FullScale(512);
-            host.ProcessBuffer(burst, 2);
+            burst = FullScale(128 * channels);
+            host.ProcessBuffer(burst, channels);
             host.RestartEffects();
-            float[] afterRestart = new float[512];
-            host.ProcessBuffer(afterRestart, 2);
+            float[] afterRestart = new float[128 * channels];
+            host.ProcessBuffer(afterRestart, channels);
             Assert.That(Peak(afterRestart), Is.EqualTo(0f).Within(1e-6f), "RestartEffects must clear PlayChain delay history at the next block");
 
             // Clearing PlayChain drops its latency contribution.
@@ -1966,6 +1968,42 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             host.Chain = null;
             host.Chain = chain;
             AssertStages(host, new StageValues(2_400f, 0.75f, 3_200f, 4_800f, 1_500f, 0.25f), "a chain selected again after none ran starts from its authored values");
+
+            Assert.That(host.TrySetChainParameter(0, "frequencyHz", 900f), Is.True);
+            Assert.That(host.TrySetBusParameter("frequencyHz", 610f), Is.True);
+            host.OnAudioConfigurationChanged(deviceChanged: true);
+            AssertStages(host, new StageValues(2_400f, 0.75f, 3_200f, 4_800f, 1_500f, 0.25f), "a device change rebuilds every stage from its asset");
+        }
+
+        [Test]
+        public void ARestoreReturnsAWiredGraphParameterToItsKnobRatherThanTheWiredValue()
+        {
+            using MadeObjects made = new();
+            DspChainAsset branch = Chain(made, made.Track(DspFilterAsset.Create(DspFilterMode.LowPass, frequencyHz: 1_000f)));
+            DspGraphAsset graph = made.Track(
+                DspGraphAsset.Create(
+                    new[]
+                    {
+                        new DspGraphNode("in", null),
+                        DspGraphNode.ForSource("clock", made.Track(DspClockAsset.Create())),
+                        new DspGraphNode("branch", branch),
+                        new DspGraphNode("out", null),
+                    },
+                    new[] { new DspGraphEdge("in", "branch"), DspGraphEdge.ForModulation("clock", "branch", "frequencyHz", 1f, 3_000f), new DspGraphEdge("branch", "out") },
+                    "in",
+                    "out"
+                )
+            );
+            AudioFilterHost host = made.Track(new GameObject("wired-host")).AddComponent<AudioFilterHost>();
+            host.enabled = false;
+            host.Graph = graph;
+
+            host.ProcessBuffer(new float[64], 1);
+            Assert.That(GraphChainValue(host.LiveGraph, "branch", 0, "frequencyHz"), Is.GreaterThanOrEqualTo(3_000f), "the wire drives the cutoff of the shape that ran");
+            Assert.That(host.TrySetGraphParameter("branch", "frequencyHz", 800f), Is.True);
+
+            host.Graph = graph;
+            Assert.That(GraphChainValue(host.LiveGraph, "branch", 0, "frequencyHz"), Is.EqualTo(1_000f).Within(1e-3f), "a new play starts from the knob under the wire");
         }
 
         [Test]
@@ -1978,10 +2016,13 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             SfxPlayer player = Player(made, SfxLibrary.Create(new[] { cue }, voiceCount: 1));
             AudioFilterHost host = SyntheticVoiceHost(player);
 
+            DspChainAsset muffle = Chain(made, made.Track(DspFilterAsset.Create(DspFilterMode.LowPass, frequencyHz: 600f)));
             Assert.That(player.TryPlayDrivenLoop(cue, out SfxLoopHandle first), Is.True);
+            host.PlayChain = muffle;
             Assert.That(host.TrySetChainParameter("frequencyHz", 333f), Is.True);
             Assert.That(host.TrySetGraphParameter("branch", 0, "frequencyHz", 444f), Is.True);
             Assert.That(player.RestartLoop(first), Is.True);
+            Assert.That(host.PlayChain == muffle, Is.True, "a restart keeps the play's own chain");
             foreach (int channels in Shapes(host))
             {
                 host.ProcessBuffer(new float[64 * channels], channels);
@@ -1990,6 +2031,8 @@ namespace WallstopStudios.DxAudio.Tests.Editor
 
             Assert.That(player.StopLoop(first), Is.True);
             Assert.That(player.TryPlayDrivenLoop(cue, out SfxLoopHandle second), Is.True);
+            Assert.That(host.PlayChain == null, Is.True, "a new play clears the last play's own chain");
+            Assert.That(host.LivePlayChain == null, Is.True);
             foreach (int channels in Shapes(host))
             {
                 host.ProcessBuffer(new float[64 * channels], channels);
@@ -2002,6 +2045,38 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             }
 
             Assert.That(player.StopLoop(second), Is.True);
+        }
+
+        [Test]
+        public void AMusicPlayClearsThePlayChainOfTheVoiceItStarts()
+        {
+            using MadeObjects made = new();
+            MusicTrack first = made.Track(MusicTrack.Create(Clip(made)));
+            MusicTrack second = made.Track(MusicTrack.Create(Clip(made)));
+            MusicPlayer player = made.Track(new GameObject("music")).AddComponent<MusicPlayer>();
+            player.Library = made.Track(MusicLibrary.Create(new[] { first, second }, fadeInSeconds: 0f, fadeOutSeconds: 0f));
+            DspChainAsset muffle = Chain(made, made.Track(DspFilterAsset.Create(DspFilterMode.LowPass, frequencyHz: 600f)));
+
+            player.Play(first);
+            AudioFilterHost[] hosts = player.GetComponentsInChildren<AudioFilterHost>();
+            Assert.That(hosts.Length, Is.GreaterThan(1), "a music player keeps several voices");
+            foreach (AudioFilterHost host in hosts)
+            {
+                host.PlayChain = muffle;
+            }
+
+            player.Play(second);
+
+            int cleared = 0;
+            foreach (AudioFilterHost host in hosts)
+            {
+                if (host.PlayChain == null)
+                {
+                    ++cleared;
+                }
+            }
+
+            Assert.That(cleared, Is.EqualTo(1), "only the voice that starts the track clears its play chain");
         }
 
         private readonly struct StageValues

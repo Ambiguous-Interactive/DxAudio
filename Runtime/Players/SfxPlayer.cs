@@ -1225,6 +1225,7 @@ namespace WallstopStudios.DxAudio
                 return;
             }
 
+            host.PlayChain = null;
             host.RestartEffects();
         }
 

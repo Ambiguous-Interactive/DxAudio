@@ -23,6 +23,29 @@ namespace WallstopStudios.DxAudio
             Asset = asset;
         }
 
+        private static int CountParameters(DspGraph graph)
+        {
+            int parameters = 0;
+            int nodes = graph.NodeCount;
+            for (int node = 0; node < nodes; ++node)
+            {
+                if (graph.TryGetSource(node, out DspSource source))
+                {
+                    parameters += source.ParameterCount;
+                }
+                else if (graph.TryGetChain(node, out DspChain chain))
+                {
+                    int effects = chain.Count;
+                    for (int effect = 0; effect < effects; ++effect)
+                    {
+                        parameters += chain[effect].ParameterCount;
+                    }
+                }
+            }
+
+            return parameters;
+        }
+
         private static bool TryRead(DspGraph graph, int node, int effect, string parameterKey, out float value)
         {
             if (graph.TryGetSource(node, out DspSource source))
@@ -81,6 +104,11 @@ namespace WallstopStudios.DxAudio
                 }
 
                 _graphs[index] = graph;
+            }
+
+            if (0 < shapes)
+            {
+                ReserveChanges(CountParameters(_graphs[0]));
             }
         }
 
@@ -147,9 +175,19 @@ namespace WallstopStudios.DxAudio
             }
         }
 
+        // A wire can be driving the parameter on this shape. The knob under it is what a new play starts from.
         protected override bool TryReadFirstShape(int node, int effect, string parameterKey, out float value)
         {
-            return TryRead(_graphs[0], node, effect, parameterKey, out value);
+            DspGraph graph = _graphs[0];
+            if (!TryRead(graph, node, effect, parameterKey, out float live))
+            {
+                value = 0f;
+                return false;
+            }
+
+            DspEffect stage = 0 <= effect && graph.TryGetChain(node, out DspChain chain) ? chain[effect] : null;
+            value = graph.UnmodulatedValue(node, stage, parameterKey, live) ?? live;
+            return true;
         }
 
         protected override bool WriteEveryShape(int node, int effect, string parameterKey, float value)

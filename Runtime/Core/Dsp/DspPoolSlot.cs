@@ -146,6 +146,16 @@ namespace WallstopStudios.DxAudio
             _changed.Clear();
         }
 
+        /// <summary>Makes room to remember <paramref name="parameters" /> changes, so the first change of each allocates nothing.</summary>
+        /// <remarks>Prepare work. A parameter that an effect handles without registering it can still grow the record once.</remarks>
+        protected void ReserveChanges(int parameters)
+        {
+            if (_changed.Capacity < parameters)
+            {
+                _changed.Capacity = parameters;
+            }
+        }
+
         /// <summary>Reads one parameter from the first prepared shape, which holds the value every shape shares.</summary>
         protected abstract bool TryReadFirstShape(int node, int effect, string parameterKey, out float value);
 

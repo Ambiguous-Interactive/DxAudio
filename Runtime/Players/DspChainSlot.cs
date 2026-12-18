@@ -30,6 +30,18 @@ namespace WallstopStudios.DxAudio
             Asset = asset;
         }
 
+        private static int CountParameters(DspChain chain)
+        {
+            int parameters = 0;
+            int effects = chain.Count;
+            for (int effect = 0; effect < effects; ++effect)
+            {
+                parameters += chain[effect].ParameterCount;
+            }
+
+            return parameters;
+        }
+
         /// <summary>Builds one chain for every block shape up to <paramref name="shapes" /> channels.</summary>
         public void Prepare(int sampleRate, int blockSize, int shapes)
         {
@@ -75,6 +87,11 @@ namespace WallstopStudios.DxAudio
                 DspChain chain = Asset.CreateChain();
                 _ = chain.TryPrepare(sampleRate, blockSize, index + 1);
                 _chains[index] = chain;
+            }
+
+            if (0 < shapes)
+            {
+                ReserveChanges(CountParameters(_chains[0]));
             }
 #if UNITY_EDITOR
             _meterVersion = shapes == 0 ? 0 : _chains[0].StructureVersion;
