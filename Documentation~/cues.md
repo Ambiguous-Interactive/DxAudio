@@ -77,20 +77,21 @@ _sfx.Play(cue, muffled.WithPitchSemitones(-2f).WithPosition(transform.position))
 _sfx.Play("door/creak", new SfxPlayOptions { PitchScale = 0.8f, PanStereo = -0.5f });
 ```
 
-| Option               | Effect                                                                                       |
-| -------------------- | -------------------------------------------------------------------------------------------- |
-| `VolumeScale`        | Multiplies the take's level, limited to 0 through 1. A loop gain of one returns to it.       |
-| `PitchScale`         | Multiplies the take's pitch, limited to 0.125 through 3 by `AudioPitchMath.ClampPitchScale`. |
-| `Position`           | Places a positional cue, as `Play(cue, position)` does. A 2D cue ignores it.                 |
-| `PanStereo`          | Pans from -1 (left) to 1 (right). The next play on the voice starts at the centre.           |
-| `LowPassHertz`       | Replaces the cue's drawn brightness with a cutoff from 500 to 20,000 Hz. Zero keeps it.      |
-| `MixerGroupOverride` | Sends the play to this group before the cue's override and the library's group.              |
-| `PriorityOverride`   | Claims and keeps the voice with this priority in place of the cue's.                         |
-| `Context`            | Chooses a take for a gameplay context, as `PlayForContext` does.                             |
+| Option               | Effect                                                                                                  |
+| -------------------- | ------------------------------------------------------------------------------------------------------- |
+| `VolumeScale`        | Multiplies the take's level, limited to 0 through 1. A loop gain of one returns to it.                  |
+| `PitchScale`         | Multiplies the take's pitch. The scale is limited to 0.125 through 3, and Unity limits the result to 3. |
+| `Position`           | Places a positional cue, as `Play(cue, position)` does. A 2D cue ignores it.                            |
+| `PanStereo`          | Pans from -1 (left) to 1 (right). The next play on the voice starts at the centre.                      |
+| `LowPassHertz`       | Replaces the cue's drawn brightness with a cutoff from 500 to 20,000 Hz. Zero keeps it.                 |
+| `MixerGroupOverride` | Sends the play to this group in place of the cue's override and the library's group.                    |
+| `PriorityOverride`   | Claims and keeps the voice with this priority in place of the cue's.                                    |
+| `Context`            | Chooses a take for a gameplay context, as `PlayForContext` does.                                        |
 
 `WithPitchSemitones` and `WithPitchCents` set `PitchScale` through `AudioPitchMath`. Each `With*` method
-returns a changed copy, so one template can serve many plays. NaN keeps the authored value. A position
-that is not finite, or a priority that names no `SfxPriority` value, drops the play as `NotPlayable`.
+returns a changed copy, so one template can serve many plays. NaN keeps the authored value. A positional
+cue with a position that is not finite, or a priority that names no `SfxPriority` value, drops the play as
+`NotPlayable`.
 Building and passing options allocates nothing.
 
 ## Loops

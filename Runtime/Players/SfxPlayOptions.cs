@@ -18,8 +18,8 @@ namespace WallstopStudios.DxAudio
 
         /// <summary>Multiplies the take's level for this play. Defaults to one.</summary>
         /// <remarks>
-        /// The player limits it to [0, 1] and reads NaN as one. <see cref="SfxPlayer.TrySetLoopGain"/> scales this level,
-        /// so a gain of one returns to it.
+        /// The player limits the scale to [0, 1], reads NaN as one, and applies it to the take's level after limiting that
+        /// level to [0, 1]. <see cref="SfxPlayer.TrySetLoopGain"/> scales the result, so a gain of one returns to it.
         /// </remarks>
         public float VolumeScale
         {
@@ -32,7 +32,7 @@ namespace WallstopStudios.DxAudio
         }
 
         /// <summary>Multiplies the take's pitch for this play. Defaults to one.</summary>
-        /// <remarks>The player limits it with <see cref="AudioPitchMath.ClampPitchScale"/>.</remarks>
+        /// <remarks>The player limits the scale with <see cref="AudioPitchMath.ClampPitchScale"/>. Unity limits the product to 3.</remarks>
         public float PitchScale
         {
             readonly get => _hasPitchScale ? _pitchScale : 1f;
@@ -44,7 +44,7 @@ namespace WallstopStudios.DxAudio
         }
 
         /// <summary>Where a positional cue plays. Null plays it flat, as <c>Play(cue)</c> does.</summary>
-        /// <remarks>A cue with no spatial blend ignores it. A position with a non-finite part drops the play as <see cref="SfxDropReason.NotPlayable"/>.</remarks>
+        /// <remarks>A cue with no spatial blend ignores it. For a positional cue, a position with a non-finite part drops the play as <see cref="SfxDropReason.NotPlayable"/>.</remarks>
         public Vector3? Position
         {
             readonly get => _position;
@@ -52,7 +52,7 @@ namespace WallstopStudios.DxAudio
         }
 
         /// <summary>The stereo pan for this play, from -1 (left) to 1 (right). Defaults to zero, the centre.</summary>
-        /// <remarks>The player limits it to [-1, 1] and reads NaN as zero. Unity applies it before 3D panning.</remarks>
+        /// <remarks>The player limits it to [-1, 1] and reads NaN as zero.</remarks>
         public float PanStereo
         {
             readonly get => _panStereo;
@@ -70,7 +70,7 @@ namespace WallstopStudios.DxAudio
             set => _lowPassHertz = value;
         }
 
-        /// <summary>The mixer group this play goes to, ahead of the cue's override and the library's group. Null keeps them.</summary>
+        /// <summary>The mixer group this play goes to, in place of the cue's override and the library's group. Null keeps them.</summary>
         public AudioMixerGroup MixerGroupOverride
         {
             readonly get => _mixerGroupOverride;

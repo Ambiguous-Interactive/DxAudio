@@ -43,10 +43,10 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             return voices[0];
         }
 
-        private static float PlayedVolume(float scale)
+        private static float PlayedVolume(float cueVolume, float scale)
         {
             using MadeObjects made = new();
-            SfxCue cue = Cue(made, OneShot(made).WithVolume(0.8f));
+            SfxCue cue = Cue(made, OneShot(made).WithVolume(cueVolume));
             SfxPlayer player = SfxPlayer(made, SfxLibrary.Create(new[] { cue }, voiceCount: 1));
             Assert.That(player.Play(cue, new SfxPlayOptions { VolumeScale = scale }), Is.True);
             return OnlyVoice(player).volume;
@@ -100,10 +100,10 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             return null;
         }
 
-        private static void AssertRoute(SfxPlayer player, AudioSource voice, SfxCue cue, in SfxPlayOptions options, AudioMixerGroup expected)
+        private static void AssertRoute(SfxPlayer player, AudioSource voice, SfxCue cue, in SfxPlayOptions options, AudioMixerGroup expected, string label)
         {
             Assert.That(player.Play(cue, options), Is.True);
-            Assert.That(voice.outputAudioMixerGroup == expected, Is.True, $"the play should reach {expected.audioMixer.name}");
+            Assert.That(voice.outputAudioMixerGroup == expected, Is.True, label);
             voice.Stop();
         }
 
@@ -216,16 +216,18 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             }
         }
 
-        [TestCase(0.5f, 0.4f)]
-        [TestCase(1f, 0.8f)]
-        [TestCase(0f, 0f)]
-        [TestCase(2f, 0.8f)]
-        [TestCase(-1f, 0f)]
-        [TestCase(float.NaN, 0.8f)]
-        [TestCase(float.PositiveInfinity, 0.8f)]
-        public void AVolumeScaleScalesTheTakeLevelWithinZeroToOne(float scale, float expected)
+        [TestCase(0.8f, 0.5f, 0.4f)]
+        [TestCase(0.8f, 1f, 0.8f)]
+        [TestCase(0.8f, 0f, 0f)]
+        [TestCase(0.8f, 2f, 0.8f)]
+        [TestCase(0.8f, -1f, 0f)]
+        [TestCase(0.8f, float.NaN, 0.8f)]
+        [TestCase(0.8f, float.PositiveInfinity, 0.8f)]
+        [TestCase(1.6f, 0.5f, 0.5f)]
+        [TestCase(1.6f, 1f, 1f)]
+        public void AVolumeScaleScalesTheTakeLevelWithinZeroToOne(float cueVolume, float scale, float expected)
         {
-            Assert.That(PlayedVolume(scale), Is.EqualTo(expected).Within(Tolerance));
+            Assert.That(PlayedVolume(cueVolume, scale), Is.EqualTo(expected).Within(Tolerance));
         }
 
         [Test]
@@ -385,11 +387,11 @@ namespace WallstopStudios.DxAudio.Tests.Editor
                 AudioSource voice = OnlyVoice(player);
                 SfxPlayOptions toPlayGroup = new() { MixerGroupOverride = playGroup };
 
-                AssertRoute(player, voice, plain, SfxPlayOptions.Default, libraryGroup);
-                AssertRoute(player, voice, routed, SfxPlayOptions.Default, cueGroup);
-                AssertRoute(player, voice, routed, toPlayGroup, playGroup);
-                AssertRoute(player, voice, plain, toPlayGroup, playGroup);
-                AssertRoute(player, voice, routed, SfxPlayOptions.Default, cueGroup);
+                AssertRoute(player, voice, plain, SfxPlayOptions.Default, libraryGroup, "a plain cue goes to the library group");
+                AssertRoute(player, voice, routed, SfxPlayOptions.Default, cueGroup, "a cue override replaces the library group");
+                AssertRoute(player, voice, routed, toPlayGroup, playGroup, "the play's group replaces the cue override");
+                AssertRoute(player, voice, plain, toPlayGroup, playGroup, "the play's group replaces the library group");
+                AssertRoute(player, voice, routed, SfxPlayOptions.Default, cueGroup, "the play's group lasts one play");
             }
             finally
             {

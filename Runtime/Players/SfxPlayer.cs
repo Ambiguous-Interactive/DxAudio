@@ -1225,8 +1225,9 @@ namespace WallstopStudios.DxAudio
             active.driven = mode == PlaybackMode.Driven;
             active.offset = active.driven ? AudioClipStart.Clamped(play.Clip, play.Variant.StartTimeSeconds) : play.StartSeconds;
             voice.time = active.offset;
+            // Scale the limited take level, as a loop gain does, so a cue authored above one still gets quieter.
             float volumeScale = options.VolumeScale;
-            float gain = AudioMath.Clamp01(play.Volume * (float.IsNaN(volumeScale) ? 1f : AudioMath.Clamp01(volumeScale)));
+            float gain = AudioMath.Clamp01(play.Volume) * (float.IsNaN(volumeScale) ? 1f : AudioMath.Clamp01(volumeScale));
             active.gain = gain;
             active.scale = 1f;
             voice.volume = gain * EffectiveVolume;
