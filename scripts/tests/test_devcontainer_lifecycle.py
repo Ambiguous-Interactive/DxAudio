@@ -841,10 +841,12 @@ def case_codex_daemon_warns_when_alignment_fails() -> None:
             f"an unsupported CLI copy should warn, not claim a pin, got:\n{output}",
         )
 
-        code, output, calls = run_codex_daemon(sandbox, DXAUDIO_CODEX_DAEMON_UPDATE_TIMEOUT_SECONDS="not-a-number")
-        assert_exit_code(0, "an invalid timeout override still aligns", code)
-        assert_true("must be a positive integer" in output, f"an invalid timeout override should warn, got:\n{output}")
-        assert_true(calls == [PRODUCTION_CALL], f"the default timeout should still run the production update, got {calls}")
+        # Past Python's 4,300-digit limit, int() would raise, and a huge timeout would overflow the wait.
+        for override in ("not-a-number", "3601", "9" * 5000):
+            code, output, calls = run_codex_daemon(sandbox, DXAUDIO_CODEX_DAEMON_UPDATE_TIMEOUT_SECONDS=override)
+            assert_exit_code(0, f"an invalid timeout override ({override[:12]}) still aligns", code)
+            assert_true("must be a positive integer of at most 3600" in output, f"an invalid timeout override should warn, got:\n{output}")
+            assert_true(calls == [PRODUCTION_CALL], f"the default timeout should still run the production update, got {calls}")
         print(output)
     finally:
         sandbox.cleanup()

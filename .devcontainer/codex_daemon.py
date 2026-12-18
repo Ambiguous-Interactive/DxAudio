@@ -53,6 +53,7 @@ if TYPE_CHECKING:
 COMMAND = "codex"
 TIMEOUT_VARIABLE = "DXAUDIO_CODEX_DAEMON_UPDATE_TIMEOUT_SECONDS"
 DEFAULT_UPDATE_TIMEOUT_SECONDS = 300
+MAX_UPDATE_TIMEOUT_SECONDS = 3600
 # The CLI copy is a local file copy; this bound only stops a wedged process.
 PIN_TIMEOUT_SECONDS = 120
 VERSION_PATTERN = re.compile(r"([0-9]+)\.([0-9]+)\.([0-9]+)([-+][0-9A-Za-z.-]+)?")
@@ -65,10 +66,12 @@ VersionKey = tuple[int, int, int, int, tuple[tuple[int, int, str], ...]]
 
 def update_timeout() -> int:
     raw = os.environ.get(TIMEOUT_VARIABLE) or ""
-    if re.fullmatch(r"[1-9][0-9]*", raw) is None:
+    # At most four digits, so int() never meets Python's digit limit and the timeout stays in range.
+    if re.fullmatch(r"[1-9][0-9]{0,3}", raw) is None or int(raw) > MAX_UPDATE_TIMEOUT_SECONDS:
         if raw:
             print(
-                f"⚠️  {TIMEOUT_VARIABLE} must be a positive integer; using {DEFAULT_UPDATE_TIMEOUT_SECONDS}s.",
+                f"⚠️  {TIMEOUT_VARIABLE} must be a positive integer of at most {MAX_UPDATE_TIMEOUT_SECONDS}; "
+                f"using {DEFAULT_UPDATE_TIMEOUT_SECONDS}s.",
                 file=sys.stderr,
             )
         return DEFAULT_UPDATE_TIMEOUT_SECONDS
