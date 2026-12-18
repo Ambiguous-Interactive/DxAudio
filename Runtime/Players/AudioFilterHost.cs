@@ -14,6 +14,7 @@ namespace WallstopStudios.DxAudio
     /// met stays prepared for each block shape up to the output layout, because a filter block can arrive narrower than
     /// the device. A voice reads an asset once: it keeps the effect settings it built the first time it met that asset.
     /// A graph follows the same rule and runs its branches side by side, so it comes after the chain and before the bus.
+    /// A play chain inserts one play's extra effects between the chain and the graph.
     ///
     /// The bus runs after the voice's chain and graph, on each voice separately. Unity gives a script no way to sum one
     /// source into another, so every bus effect in this package acts on one voice at a time and never on the mixed
@@ -29,7 +30,8 @@ namespace WallstopStudios.DxAudio
         /// <remarks>
         /// Assigning starts a new play. The chain and the bus are cleared at the next block that runs them, never here:
         /// the audio thread may be inside a block that is still playing, and a swap must not spend another chain's
-        /// clear. The graph is assigned separately, so a game that drives a host itself sets both on every play.
+        /// clear. The graph is assigned separately, so a game that drives a host itself sets both on every play. A change
+        /// made with <see cref="TrySetChainParameter(string, float)" /> returns to the authored value on assignment.
         /// </remarks>
         public DspChainAsset Chain
         {
@@ -37,14 +39,26 @@ namespace WallstopStudios.DxAudio
             set => SelectChain(value);
         }
 
-        /// <summary>The chain run after <see cref="Chain" />, or null.</summary>
+        /// <summary>A chain run after <see cref="Chain" /> and before <see cref="Graph" /> for one play, or null.</summary>
+        /// <remarks>
+        /// It adds an effect, such as a muffle or a radio band, to one play without editing the cue's chain or the bus that
+        /// every voice shares. Assigning starts a new play of it: like <see cref="Chain" />, it is cleared at its next
+        /// block, never here.
+        /// </remarks>
+        public DspChainAsset PlayChain
+        {
+            get => _playChain;
+            set => SelectPlayChain(value);
+        }
+
+        /// <summary>The chain run after <see cref="Chain" />, <see cref="PlayChain" />, and <see cref="Graph" />, or null.</summary>
         public DspChainAsset BusChain
         {
             get => _busChain;
             set => SelectBus(value);
         }
 
-        /// <summary>The graph run after <see cref="Chain" /> and before <see cref="BusChain" />, or null.</summary>
+        /// <summary>The graph run after <see cref="Chain" /> and <see cref="PlayChain" />, and before <see cref="BusChain" />, or null.</summary>
         /// <remarks>
         /// A graph runs its branches side by side, so it is the one stage that can follow two paths and sum them. A cue
         /// or track names it, and a player sets it on every play, so a reused voice never inherits the last play's
@@ -57,12 +71,26 @@ namespace WallstopStudios.DxAudio
         }
 
         /// <summary>The chain running now, for a test or an inspector reading a stage. Null is a pass-through.</summary>
+        /// <remarks>
+        /// This is the chain for one block shape. To change a parameter, call
+        /// <see cref="TrySetChainParameter(string, float)" />, which reaches every shape and ends with the play.
+        /// </remarks>
         public DspChain LiveChain
         {
             get
             {
                 DspChainSlot running = Volatile.Read(ref _running);
                 return running != null ? running.For(ReadingChannels) : null;
+            }
+        }
+
+        /// <summary>The per-play insert chain running now, for a test or an inspector reading a stage. Null is a pass-through.</summary>
+        public DspChain LivePlayChain
+        {
+            get
+            {
+                DspChainSlot playChain = Volatile.Read(ref _runningPlayChain);
+                return playChain != null ? playChain.For(ReadingChannels) : null;
             }
         }
 
@@ -98,6 +126,12 @@ namespace WallstopStudios.DxAudio
                     latency += running.LatencySamples;
                 }
 
+                DspChain playChain = LivePlayChain;
+                if (playChain != null)
+                {
+                    latency += playChain.LatencySamples;
+                }
+
                 DspGraph graph = LiveGraph;
                 if (graph != null)
                 {
@@ -120,8 +154,14 @@ namespace WallstopStudios.DxAudio
             get
             {
                 DspChain running = LiveChain;
+                DspChain playChain = LivePlayChain;
                 DspChain bus = LiveBusChain;
                 float held = running != null ? running.GainReductionDecibels : 0f;
+                if (playChain != null)
+                {
+                    held += playChain.GainReductionDecibels;
+                }
+
                 if (bus != null)
                 {
                     held += bus.GainReductionDecibels;
@@ -170,6 +210,10 @@ namespace WallstopStudios.DxAudio
         private DspChainAsset _chain;
 
         [SerializeField]
+        [Tooltip("A chain this host runs after its own and before its graph, for one play. A game that drives the host itself sets it.")]
+        private DspChainAsset _playChain;
+
+        [SerializeField]
         [Tooltip("A chain this host runs after its own, on one voice at a time, so a player's bus reaches every voice.")]
         private DspChainAsset _busChain;
 
@@ -179,6 +223,7 @@ namespace WallstopStudios.DxAudio
 
         private readonly AudioLayout _layout = new();
         private readonly List<DspChainSlot> _chainSlots = new();
+        private readonly List<DspChainSlot> _playChainSlots = new();
         private readonly List<DspChainSlot> _busSlots = new();
         private readonly List<DspGraphSlot> _graphSlots = new();
         private DspChainSlot _warmedBus;
@@ -186,11 +231,13 @@ namespace WallstopStudios.DxAudio
         private bool _externalChain;
         private bool _externalGraph;
         private AudioLayout.Selection<DspChainAsset> _chooseChain;
+        private AudioLayout.Selection<DspChainAsset> _choosePlayChain;
         private AudioLayout.Selection<DspGraphAsset> _chooseGraph;
         private AudioLayout.Selection<DspChainAsset> _chooseBus;
 
         // Written on the main thread, read on the audio thread via lock-free acquire/exchange.
         private DspChainSlot _running;
+        private DspChainSlot _runningPlayChain;
         private DspChainSlot _bus;
         private DspGraphSlot _runningGraph;
         private SfxLowPass _cueLowPass;
@@ -216,7 +263,7 @@ namespace WallstopStudios.DxAudio
                         int configuration = host.ConfigurationVersion;
                         try
                         {
-                            DspChainSlot warmed = host.SlotFor(bus, bus: true);
+                            DspChainSlot warmed = host.SlotFor(bus, host._busSlots);
                             host._warmedBus = configuration == host.ConfigurationVersion ? warmed : null;
                         }
                         catch
@@ -316,6 +363,80 @@ namespace WallstopStudios.DxAudio
             SelectGraph(asset, warm: true);
         }
 
+        /// <summary>Sets <paramref name="parameterKey" /> on every effect of the running <see cref="Chain" /> that accepts it.</summary>
+        /// <remarks>
+        /// Every prepared block shape takes the value, so a narrower block sounds the same. The change lasts until the stage
+        /// is next assigned, which a player does on every play, and then the authored value comes back. Main thread only.
+        /// </remarks>
+        /// <returns><see langword="false" /> when no chain runs, no effect accepts the key, or the value is not finite.</returns>
+        public bool TrySetChainParameter(string parameterKey, float value)
+        {
+            DspChainSlot running = Volatile.Read(ref _running);
+            return running != null && running.TrySetParameter(parameterKey, value);
+        }
+
+        /// <summary>Sets <paramref name="parameterKey" /> on the effect at <paramref name="effectIndex" /> of the running <see cref="Chain" />.</summary>
+        /// <remarks>Works as <see cref="TrySetChainParameter(string, float)" /> does, on one effect.</remarks>
+        public bool TrySetChainParameter(int effectIndex, string parameterKey, float value)
+        {
+            DspChainSlot running = Volatile.Read(ref _running);
+            return running != null && running.TrySetParameter(effectIndex, parameterKey, value);
+        }
+
+        /// <summary>Sets <paramref name="parameterKey" /> on every effect of the running <see cref="PlayChain" /> that accepts it.</summary>
+        /// <remarks>Works as <see cref="TrySetChainParameter(string, float)" /> does, on the play chain.</remarks>
+        public bool TrySetPlayChainParameter(string parameterKey, float value)
+        {
+            DspChainSlot playChain = Volatile.Read(ref _runningPlayChain);
+            return playChain != null && playChain.TrySetParameter(parameterKey, value);
+        }
+
+        /// <summary>Sets <paramref name="parameterKey" /> on the effect at <paramref name="effectIndex" /> of the running <see cref="PlayChain" />.</summary>
+        /// <remarks>Works as <see cref="TrySetChainParameter(string, float)" /> does, on one effect of the play chain.</remarks>
+        public bool TrySetPlayChainParameter(int effectIndex, string parameterKey, float value)
+        {
+            DspChainSlot playChain = Volatile.Read(ref _runningPlayChain);
+            return playChain != null && playChain.TrySetParameter(effectIndex, parameterKey, value);
+        }
+
+        /// <summary>Sets <paramref name="parameterKey" /> on every effect of this voice's running <see cref="BusChain" /> that accepts it.</summary>
+        /// <remarks>
+        /// Works as <see cref="TrySetChainParameter(string, float)" /> does, except that a player assigns the bus once rather
+        /// than on every play, so the change lasts until <see cref="BusChain" /> is assigned again.
+        /// </remarks>
+        public bool TrySetBusParameter(string parameterKey, float value)
+        {
+            DspChainSlot bus = Volatile.Read(ref _bus);
+            return bus != null && bus.TrySetParameter(parameterKey, value);
+        }
+
+        /// <summary>Sets <paramref name="parameterKey" /> on the effect at <paramref name="effectIndex" /> of this voice's running <see cref="BusChain" />.</summary>
+        /// <remarks>Works as <see cref="TrySetBusParameter(string, float)" /> does, on one effect.</remarks>
+        public bool TrySetBusParameter(int effectIndex, string parameterKey, float value)
+        {
+            DspChainSlot bus = Volatile.Read(ref _bus);
+            return bus != null && bus.TrySetParameter(effectIndex, parameterKey, value);
+        }
+
+        /// <summary>Sets <paramref name="parameterKey" /> on the node at <paramref name="nodePath" /> of the running <see cref="Graph" />.</summary>
+        /// <remarks>
+        /// A source node takes the key itself, and a chain node sets it on every effect that accepts it. Works as
+        /// <see cref="TrySetChainParameter(string, float)" /> does otherwise.
+        /// </remarks>
+        public bool TrySetGraphParameter(string nodePath, string parameterKey, float value)
+        {
+            DspGraphSlot graph = Volatile.Read(ref _runningGraph);
+            return graph != null && graph.TrySetParameter(nodePath, parameterKey, value);
+        }
+
+        /// <summary>Sets <paramref name="parameterKey" /> on the effect at <paramref name="effectIndex" /> of the chain node at <paramref name="nodePath" />.</summary>
+        /// <remarks>Works as <see cref="TrySetGraphParameter(string, string, float)" /> does, on one effect of a chain node.</remarks>
+        public bool TrySetGraphParameter(string nodePath, int effectIndex, string parameterKey, float value)
+        {
+            DspGraphSlot graph = Volatile.Read(ref _runningGraph);
+            return graph != null && graph.TrySetParameter(nodePath, effectIndex, parameterKey, value);
+        }
+
         /// <summary>Runs <paramref name="buffer" /> through the chains in order, in place.</summary>
         /// <remarks>
         /// This is the entry point a test drives: it is what <see cref="OnAudioFilterRead" /> calls. A block no prepared
@@ -344,15 +465,18 @@ namespace WallstopStudios.DxAudio
             lowPass?.Process(buffer, channels);
 
             DspChainSlot runningSlot = DspPoolSlot.Acquire(ref _running, out bool chainContended);
+            DspChainSlot playChainSlot = null;
             DspGraphSlot graphSlot = null;
             DspChainSlot busSlot = null;
             try
             {
+                playChainSlot = DspPoolSlot.Acquire(ref _runningPlayChain, out bool playChainContended);
                 graphSlot = DspPoolSlot.Acquire(ref _runningGraph, out bool graphContended);
                 busSlot = DspPoolSlot.Acquire(ref _bus, out bool busContended);
-                bool skipped = chainContended || graphContended || busContended;
+                bool skipped = chainContended || playChainContended || graphContended || busContended;
 
                 DspChain running = runningSlot != null ? runningSlot.For(channels) : null;
+                DspChain playChain = playChainSlot != null ? playChainSlot.For(channels) : null;
                 DspGraph graph = graphSlot != null ? graphSlot.For(channels) : null;
                 if (graph != null && !graph.IsPrepared)
                 {
@@ -364,9 +488,9 @@ namespace WallstopStudios.DxAudio
                 }
 
                 DspChain bus = busSlot != null ? busSlot.For(channels) : null;
-                if (running == null && graph == null && bus == null)
+                if (running == null && playChain == null && graph == null && bus == null)
                 {
-                    if (skipped || runningSlot != null || graphSlot != null || busSlot != null)
+                    if (skipped || runningSlot != null || playChainSlot != null || graphSlot != null || busSlot != null)
                     {
                         ++_skippedBlocks;
                     }
@@ -395,6 +519,11 @@ namespace WallstopStudios.DxAudio
                     runningSlot.Reset();
                 }
 
+                if (playChainSlot != null && (playChainSlot.ClearBeforeNextBlock() || restart))
+                {
+                    playChainSlot.Reset();
+                }
+
                 if (graphSlot != null && (graphSlot.ClearBeforeNextBlock() || restart))
                 {
                     graphSlot.Reset();
@@ -408,6 +537,11 @@ namespace WallstopStudios.DxAudio
                 if (running != null)
                 {
                     running.Process(buffer, 0, buffer.Length, channels);
+                }
+
+                if (playChain != null)
+                {
+                    playChain.Process(buffer, 0, buffer.Length, channels);
                 }
 
                 if (graph != null)
@@ -424,6 +558,7 @@ namespace WallstopStudios.DxAudio
             {
                 busSlot?.EndAudioBlock();
                 graphSlot?.EndAudioBlock();
+                playChainSlot?.EndAudioBlock();
                 runningSlot?.EndAudioBlock();
             }
         }
@@ -432,6 +567,11 @@ namespace WallstopStudios.DxAudio
         internal DspChain MeterChain(DspChainAsset asset)
         {
             return Volatile.Read(ref _running)?.ForMeter(asset, ReadingChannels);
+        }
+
+        internal DspChain MeterPlayChain(DspChainAsset asset)
+        {
+            return Volatile.Read(ref _runningPlayChain)?.ForMeter(asset, ReadingChannels);
         }
 
         internal DspChain MeterBusChain(DspChainAsset asset)
@@ -455,6 +595,7 @@ namespace WallstopStudios.DxAudio
         {
             _externalChain = slot != null;
             _chain = slot?.Asset;
+            slot?.RestoreAuthoredParameters();
             slot?.RequestClear();
             _ = Interlocked.Exchange(ref _running, slot);
             Volatile.Read(ref _bus)?.RequestClear();
@@ -464,6 +605,7 @@ namespace WallstopStudios.DxAudio
         {
             _externalGraph = slot != null;
             _graph = slot?.Asset;
+            slot?.RestoreAuthoredParameters();
             slot?.RequestClear();
             _ = Interlocked.Exchange(ref _runningGraph, slot);
         }
@@ -591,7 +733,9 @@ namespace WallstopStudios.DxAudio
                     _ = Interlocked.Exchange(ref _running, null);
                 }
 
+                _ = Interlocked.Exchange(ref _runningPlayChain, null);
                 _chainSlots.Clear();
+                _playChainSlots.Clear();
                 _busSlots.Clear();
                 _graphSlots.Clear();
                 _warmedBus = null;
@@ -617,6 +761,7 @@ namespace WallstopStudios.DxAudio
             _liveChannels = 0;
             _warmedBus = null;
             _chainSlots.Clear();
+            _playChainSlots.Clear();
             _busSlots.Clear();
             _graphSlots.Clear();
             if (_pool == null && !_externalChain)
@@ -626,6 +771,12 @@ namespace WallstopStudios.DxAudio
                 {
                     Chain = _chain;
                 }
+            }
+
+            _ = Interlocked.Exchange(ref _runningPlayChain, null);
+            if (!_choosePlayChain.Selecting)
+            {
+                PlayChain = _playChain;
             }
 
             _ = Interlocked.Exchange(ref _bus, null);
@@ -646,7 +797,7 @@ namespace WallstopStudios.DxAudio
 
         private void SelectChain(DspChainAsset asset, bool warm = false)
         {
-            DspChainSlot cached = SlotFor(asset, bus: false, prepare: false);
+            DspChainSlot cached = SlotFor(asset, _chainSlots, prepare: false);
             if (!_chooseChain.Active && (cached != null || asset == null))
             {
                 if (!warm)
@@ -658,7 +809,7 @@ namespace WallstopStudios.DxAudio
 
             try
             {
-                _chooseChain.Run(this, asset, static (owner, value) => owner.SlotFor(value, bus: false), static (owner, prepared) => owner.SetChain(prepared), warm);
+                _chooseChain.Run(this, asset, static (owner, value) => owner.SlotFor(value, owner._chainSlots), static (owner, prepared) => owner.SetChain(prepared), warm);
             }
             finally
             {
@@ -680,14 +831,62 @@ namespace WallstopStudios.DxAudio
         {
             _externalChain = false;
             _chain = prepared?.Asset;
+            prepared?.RestoreAuthoredParameters();
             prepared?.RequestClear();
             _ = Interlocked.Exchange(ref _running, prepared);
             Volatile.Read(ref _bus)?.RequestClear();
         }
 
+        private void SelectPlayChain(DspChainAsset asset, bool warm = false)
+        {
+            DspChainSlot cached = SlotFor(asset, _playChainSlots, prepare: false);
+            if (!_choosePlayChain.Active && (cached != null || asset == null))
+            {
+                if (!warm)
+                {
+                    SetPlayChain(cached);
+                }
+                return;
+            }
+
+            try
+            {
+                _choosePlayChain.Run(
+                    this,
+                    asset,
+                    static (owner, value) => owner.SlotFor(value, owner._playChainSlots),
+                    static (owner, prepared) => owner.SetPlayChain(prepared),
+                    warm
+                );
+            }
+            finally
+            {
+                if (!warm && !_choosePlayChain.Active && _playChain != null && Volatile.Read(ref _runningPlayChain) == null && _playChain != asset)
+                {
+                    try
+                    {
+                        SelectPlayChain(_playChain);
+                    }
+                    catch
+                    {
+                        // Keep the original replacement exception while leaving the host safe.
+                    }
+                }
+            }
+        }
+
+        private void SetPlayChain(DspChainSlot prepared)
+        {
+            _playChain = prepared?.Asset;
+            prepared?.RestoreAuthoredParameters();
+            prepared?.RequestClear();
+            _ = Interlocked.Exchange(ref _runningPlayChain, prepared);
+            Volatile.Read(ref _bus)?.RequestClear();
+        }
+
         private void SelectBus(DspChainAsset asset)
         {
-            DspChainSlot cached = SlotFor(asset, bus: true, prepare: false);
+            DspChainSlot cached = SlotFor(asset, _busSlots, prepare: false);
             if (!_chooseBus.Active && (cached != null || asset == null))
             {
                 SetBus(cached);
@@ -696,7 +895,7 @@ namespace WallstopStudios.DxAudio
 
             try
             {
-                _chooseBus.Run(this, asset, static (owner, value) => owner.SlotFor(value, bus: true), static (owner, prepared) => owner.SetBus(prepared));
+                _chooseBus.Run(this, asset, static (owner, value) => owner.SlotFor(value, owner._busSlots), static (owner, prepared) => owner.SetBus(prepared));
             }
             finally
             {
@@ -750,6 +949,7 @@ namespace WallstopStudios.DxAudio
         {
             _externalGraph = false;
             _graph = prepared?.Asset;
+            prepared?.RestoreAuthoredParameters();
             prepared?.RequestClear();
             _ = Interlocked.Exchange(ref _runningGraph, prepared);
         }
@@ -757,6 +957,7 @@ namespace WallstopStudios.DxAudio
         private void SetBus(DspChainSlot prepared)
         {
             _busChain = prepared?.Asset;
+            prepared?.RestoreAuthoredParameters();
             prepared?.RequestClear();
             _ = Interlocked.Exchange(ref _bus, prepared);
         }
@@ -765,6 +966,7 @@ namespace WallstopStudios.DxAudio
         {
             _layout.Refresh();
             Chain = _chain;
+            PlayChain = _playChain;
             Graph = _graph;
             BusChain = _busChain;
         }
@@ -788,14 +990,13 @@ namespace WallstopStudios.DxAudio
         }
 
         /// <summary>The prepared chains for <paramref name="asset" /> in one slot, built the first time this voice meets it.</summary>
-        private DspChainSlot SlotFor(DspChainAsset asset, bool bus, bool prepare = true)
+        private DspChainSlot SlotFor(DspChainAsset asset, List<DspChainSlot> slots, bool prepare = true)
         {
             if (asset == null)
             {
                 return null;
             }
 
-            List<DspChainSlot> slots = bus ? _busSlots : _chainSlots;
             foreach (DspChainSlot met in slots)
             {
                 if (met.Asset == asset)

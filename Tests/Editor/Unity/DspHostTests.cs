@@ -158,6 +158,71 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             return made.Track(AudioClip.Create("test clip", 4_000, 1, 8_000, stream: false));
         }
 
+        /// <summary>An input and an oscillator that both feed a two-filter branch, so a graph has a source node and a chain node.</summary>
+        private static DspGraphAsset SourceAndBranchGraph(MadeObjects made)
+        {
+            DspChainAsset branch = Chain(
+                made,
+                made.Track(DspFilterAsset.Create(DspFilterMode.LowPass, frequencyHz: 1_500f, quality: 0.7f)),
+                made.Track(DspFilterAsset.Create(DspFilterMode.LowPass, frequencyHz: 3_500f, quality: 1.1f))
+            );
+            DspPolyBlepOscillatorAsset osc = made.Track(DspPolyBlepOscillatorAsset.Create(DspWaveform.Saw, frequencyHz: 220f, gain: 0.25f));
+            return made.Track(
+                DspGraphAsset.Create(
+                    new[] { new DspGraphNode("in", null), DspGraphNode.ForSource("osc", osc), new DspGraphNode("branch", branch), new DspGraphNode("out", null) },
+                    new[] { new DspGraphEdge("in", "branch"), new DspGraphEdge("osc", "branch"), new DspGraphEdge("branch", "out") },
+                    "in",
+                    "out"
+                )
+            );
+        }
+
+        /// <summary>Mono, and stereo when the output layout prepares it: the shapes a parameter call has to reach.</summary>
+        private static int[] Shapes(AudioFilterHost host)
+        {
+            return 2 <= host.ChannelCount ? new[] { 1, 2 } : new[] { 1 };
+        }
+
+        private static float ChainValue(DspChain chain, int effectIndex, string parameterKey)
+        {
+            Assert.That(chain != null, Is.True, "the stage runs");
+            Assert.That(chain.TryGetParameter(effectIndex, parameterKey, out float value), Is.True, parameterKey);
+            return value;
+        }
+
+        private static float GraphChainValue(DspGraph graph, string nodePath, int effectIndex, string parameterKey)
+        {
+            Assert.That(graph != null, Is.True, "the graph runs");
+            Assert.That(graph.TryFindNode(nodePath, out int node), Is.True, nodePath);
+            Assert.That(graph.TryGetChain(node, out DspChain chain), Is.True, nodePath);
+            return ChainValue(chain, effectIndex, parameterKey);
+        }
+
+        private static float GraphSourceValue(DspGraph graph, string nodePath, string parameterKey)
+        {
+            Assert.That(graph != null, Is.True, "the graph runs");
+            Assert.That(graph.TryFindNode(nodePath, out int node), Is.True, nodePath);
+            Assert.That(graph.TryGetSource(node, out DspSource source), Is.True, nodePath);
+            Assert.That(source.TryGetParameter(parameterKey, out float value), Is.True, parameterKey);
+            return value;
+        }
+
+        /// <summary>Runs one block at each shape and checks the value every stage of a restore test holds there.</summary>
+        private static void AssertStages(AudioFilterHost host, in StageValues expected, string because)
+        {
+            foreach (int channels in Shapes(host))
+            {
+                host.ProcessBuffer(new float[64 * channels], channels);
+                string shape = $"{because}, at {channels} channels: ";
+                Assert.That(ChainValue(host.LiveChain, 0, "frequencyHz"), Is.EqualTo(expected.Chain).Within(1e-3f), shape + "chain");
+                Assert.That(ChainValue(host.LiveChain, 1, "customGain"), Is.EqualTo(expected.Custom).Within(1e-3f), shape + "custom effect");
+                Assert.That(ChainValue(host.LivePlayChain, 0, "frequencyHz"), Is.EqualTo(expected.PlayChain).Within(1e-3f), shape + "play chain");
+                Assert.That(ChainValue(host.LiveBusChain, 0, "frequencyHz"), Is.EqualTo(expected.Bus).Within(1e-3f), shape + "bus");
+                Assert.That(GraphChainValue(host.LiveGraph, "branch", 0, "frequencyHz"), Is.EqualTo(expected.GraphChain).Within(1e-3f), shape + "graph chain");
+                Assert.That(GraphSourceValue(host.LiveGraph, "osc", "gain"), Is.EqualTo(expected.GraphSource).Within(1e-3f), shape + "graph source");
+            }
+        }
+
         [Test]
         public void AHostRunsItsChainOnASyntheticBlockWithoutAnAudioDevice()
         {
@@ -1676,6 +1741,389 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             int slotsBefore = player.DspPool.PreparedChainSlotCount;
             Assert.That(player.Warm(doomedChain, 2), Is.False);
             Assert.That(player.DspPool.PreparedChainSlotCount, Is.EqualTo(slotsBefore), "destroying an asset mid-warmup must remove its partially prepared bucket");
+        }
+
+        [Test]
+        public void PlayChainRunsBetweenChainAndGraphInExactSignalOrder()
+        {
+            using MadeObjects made = new();
+            List<string> trace = new();
+            float chainEntryPeak = 0f;
+
+            StageRecorderAsset chainStage = made.Track(ScriptableObject.CreateInstance<StageRecorderAsset>());
+            chainStage.Tag = "Chain";
+            chainStage.Trace = trace;
+            chainStage.OnEnter = buffer => chainEntryPeak = Peak(buffer);
+
+            StageRecorderAsset playChainStage = made.Track(ScriptableObject.CreateInstance<StageRecorderAsset>());
+            playChainStage.Tag = "PlayChain";
+            playChainStage.Trace = trace;
+
+            StageRecorderAsset graphStage = made.Track(ScriptableObject.CreateInstance<StageRecorderAsset>());
+            graphStage.Tag = "Graph";
+            graphStage.Trace = trace;
+
+            StageRecorderAsset busStage = made.Track(ScriptableObject.CreateInstance<StageRecorderAsset>());
+            busStage.Tag = "BusChain";
+            busStage.Trace = trace;
+
+            AudioFilterHost host = made.Track(new GameObject("order-host")).AddComponent<AudioFilterHost>();
+            host.enabled = false;
+            host.PrepareCueLowPass();
+            host.SetCueLowPass(300f);
+            host.Chain = Chain(made, chainStage);
+            host.PlayChain = Chain(made, playChainStage);
+            host.Graph = Graph(made, graphStage);
+            host.BusChain = Chain(made, busStage);
+
+            float[] block = new float[256];
+            for (int index = 0; index < block.Length; index += 2)
+            {
+                float sample = ((index / 2) & 1) == 0 ? 1f : -1f;
+                block[index] = sample;
+                block[index + 1] = sample;
+            }
+
+            host.ProcessBuffer(block, 2);
+
+            Assert.That(chainEntryPeak, Is.LessThan(0.5f), "SfxLowPass must attenuate Nyquist energy before Chain runs");
+            Assert.That(trace, Is.EqualTo(new[] { "Chain", "PlayChain", "Graph", "BusChain" }));
+        }
+
+        [Test]
+        public void PlayChainContributesToLatencyGainReductionDeviceRebuildAndClearProtocol()
+        {
+            using MadeObjects made = new();
+            DspChainAsset chain = Chain(made, made.Track(DspLimiterAsset.Create(ceilingDecibels: -6f, lookaheadSeconds: 0.002f)));
+            DspChainAsset playChain = Chain(made, made.Track(DspLimiterAsset.Create(ceilingDecibels: -12f, lookaheadSeconds: 0.003f)));
+            DspGraphAsset graph = Graph(made, made.Track(DspLimiterAsset.Create(ceilingDecibels: -6f, lookaheadSeconds: 0.004f)));
+            DspChainAsset bus = Chain(made, made.Track(DspLimiterAsset.Create(ceilingDecibels: -18f, lookaheadSeconds: 0.005f)));
+
+            AudioFilterHost host = made.Track(new GameObject("playchain-metrics")).AddComponent<AudioFilterHost>();
+            host.enabled = false;
+            host.Chain = chain;
+            host.PlayChain = playChain;
+            host.Graph = graph;
+            host.BusChain = bus;
+
+            int expectedLatency = host.LiveChain.LatencySamples + host.LivePlayChain.LatencySamples + host.LiveGraph.LatencySamples + host.LiveBusChain.LatencySamples;
+            Assert.That(host.LivePlayChain.LatencySamples, Is.GreaterThan(0));
+            Assert.That(host.LatencySamples, Is.EqualTo(expectedLatency));
+
+            float[] block = FullScale(2_048);
+            host.ProcessBuffer(block, 2);
+
+            Assert.That(host.LivePlayChain.GainReductionDecibels, Is.LessThan(0f));
+            float expectedReduction = host.LiveChain.GainReductionDecibels + host.LivePlayChain.GainReductionDecibels + host.LiveBusChain.GainReductionDecibels;
+            Assert.That(host.GainReductionDecibels, Is.EqualTo(expectedReduction).Within(1e-4f));
+
+            // Sharing one asset between Chain and PlayChain must allocate distinct slots so states never collide.
+            host.PlayChain = chain;
+            Assert.That(host.LivePlayChain != null, Is.True);
+            Assert.That(ReferenceEquals(host.LiveChain, host.LivePlayChain), Is.False, "Chain and PlayChain must never share a stateful DspChain instance");
+
+            // Device configuration change must rebuild PlayChain into a fresh instance while keeping the asset selected.
+            DspChain beforeRebuild = host.LivePlayChain;
+            host.OnAudioConfigurationChanged(deviceChanged: true);
+            Assert.That(host.PlayChain == chain, Is.True);
+            Assert.That(host.LivePlayChain != null, Is.True);
+            Assert.That(ReferenceEquals(beforeRebuild, host.LivePlayChain), Is.False, "device change must rebuild PlayChain");
+
+            // Generation clear on re-assignment and RestartEffects must wipe PlayChain delay history.
+            DspChainAsset delayChain = Chain(made, made.Track(DspDelayAsset.Create(delaySeconds: 0.002f, feedback: 0.6f, echoLevel: 1f)));
+            host.Chain = null;
+            host.Graph = null;
+            host.BusChain = null;
+            host.PlayChain = delayChain;
+
+            float[] burst = FullScale(512);
+            host.ProcessBuffer(burst, 2);
+
+            float[] tail = new float[512];
+            host.ProcessBuffer(tail, 2);
+            Assert.That(Peak(tail), Is.GreaterThan(0.1f), "delay tail must be present before clear");
+
+            host.PlayChain = delayChain;
+            float[] afterReassign = new float[512];
+            host.ProcessBuffer(afterReassign, 2);
+            Assert.That(Peak(afterReassign), Is.EqualTo(0f).Within(1e-6f), "re-assigning PlayChain must clear delay history at the next block");
+
+            burst = FullScale(512);
+            host.ProcessBuffer(burst, 2);
+            host.RestartEffects();
+            float[] afterRestart = new float[512];
+            host.ProcessBuffer(afterRestart, 2);
+            Assert.That(Peak(afterRestart), Is.EqualTo(0f).Within(1e-6f), "RestartEffects must clear PlayChain delay history at the next block");
+
+            // Clearing PlayChain drops its latency contribution.
+            host.PlayChain = null;
+            Assert.That(host.LivePlayChain == null, Is.True);
+            Assert.That(host.LatencySamples, Is.Zero);
+        }
+
+        [Test]
+        public void ParameterCallsReachEveryPreparedShapeOfEachStage()
+        {
+            using MadeObjects made = new();
+            AudioFilterHost host = made.Track(new GameObject("parameter-host")).AddComponent<AudioFilterHost>();
+            host.enabled = false;
+
+            Assert.That(host.TrySetChainParameter("frequencyHz", 500f), Is.False, "no chain runs yet");
+            Assert.That(host.TrySetPlayChainParameter("frequencyHz", 500f), Is.False);
+            Assert.That(host.TrySetBusParameter("frequencyHz", 500f), Is.False);
+            Assert.That(host.TrySetGraphParameter("branch", "frequencyHz", 500f), Is.False);
+
+            host.Chain = Chain(
+                made,
+                made.Track(DspFilterAsset.Create(DspFilterMode.LowPass, frequencyHz: 2_000f, quality: 0.7f)),
+                made.Track(DspFilterAsset.Create(DspFilterMode.LowPass, frequencyHz: 4_000f, quality: 1.2f))
+            );
+            host.PlayChain = Chain(made, made.Track(DspFilterAsset.Create(DspFilterMode.LowPass, frequencyHz: 3_000f, quality: 0.8f)));
+            host.BusChain = Chain(made, made.Track(DspFilterAsset.Create(DspFilterMode.LowPass, frequencyHz: 5_000f, quality: 0.9f)));
+            host.Graph = SourceAndBranchGraph(made);
+
+            Assert.That(host.TrySetChainParameter("frequencyHz", 900f), Is.True);
+            Assert.That(host.TrySetChainParameter(1, "frequencyHz", 1_800f), Is.True);
+            Assert.That(host.TrySetPlayChainParameter("frequencyHz", 700f), Is.True);
+            Assert.That(host.TrySetPlayChainParameter(0, "quality", 2.5f), Is.True);
+            Assert.That(host.TrySetBusParameter("frequencyHz", 600f), Is.True);
+            Assert.That(host.TrySetBusParameter(0, "quality", 1.75f), Is.True);
+            Assert.That(host.TrySetGraphParameter("branch", "frequencyHz", 1_100f), Is.True);
+            Assert.That(host.TrySetGraphParameter("branch", 1, "frequencyHz", 2_200f), Is.True);
+            Assert.That(host.TrySetGraphParameter("osc", "gain", 0.65f), Is.True);
+
+            foreach (int channels in Shapes(host))
+            {
+                host.ProcessBuffer(new float[64 * channels], channels);
+                string shape = $" at {channels} channels";
+                Assert.That(ChainValue(host.LiveChain, 0, "frequencyHz"), Is.EqualTo(900f).Within(1e-3f), "chain effect 0" + shape);
+                Assert.That(ChainValue(host.LiveChain, 1, "frequencyHz"), Is.EqualTo(1_800f).Within(1e-3f), "chain effect 1" + shape);
+                Assert.That(ChainValue(host.LivePlayChain, 0, "frequencyHz"), Is.EqualTo(700f).Within(1e-3f), "play chain frequency" + shape);
+                Assert.That(ChainValue(host.LivePlayChain, 0, "quality"), Is.EqualTo(2.5f).Within(1e-3f), "play chain quality" + shape);
+                Assert.That(ChainValue(host.LiveBusChain, 0, "frequencyHz"), Is.EqualTo(600f).Within(1e-3f), "bus frequency" + shape);
+                Assert.That(ChainValue(host.LiveBusChain, 0, "quality"), Is.EqualTo(1.75f).Within(1e-3f), "bus quality" + shape);
+                Assert.That(GraphChainValue(host.LiveGraph, "branch", 0, "frequencyHz"), Is.EqualTo(1_100f).Within(1e-3f), "graph effect 0" + shape);
+                Assert.That(GraphChainValue(host.LiveGraph, "branch", 1, "frequencyHz"), Is.EqualTo(2_200f).Within(1e-3f), "graph effect 1" + shape);
+                Assert.That(GraphSourceValue(host.LiveGraph, "osc", "gain"), Is.EqualTo(0.65f).Within(1e-3f), "graph source" + shape);
+            }
+
+            Assert.That(host.TrySetChainParameter(null, 500f), Is.False);
+            Assert.That(host.TrySetChainParameter(" ", 500f), Is.False);
+            Assert.That(host.TrySetChainParameter("missing", 500f), Is.False);
+            Assert.That(host.TrySetChainParameter("frequencyHz", float.NaN), Is.False);
+            Assert.That(host.TrySetChainParameter("frequencyHz", float.PositiveInfinity), Is.False);
+            Assert.That(host.TrySetChainParameter(-1, "frequencyHz", 500f), Is.False);
+            Assert.That(host.TrySetChainParameter(2, "frequencyHz", 500f), Is.False);
+            Assert.That(host.TrySetPlayChainParameter(1, "frequencyHz", 500f), Is.False);
+            Assert.That(host.TrySetBusParameter("frequencyHz", float.NegativeInfinity), Is.False);
+            Assert.That(host.TrySetGraphParameter("missing", "frequencyHz", 500f), Is.False);
+            Assert.That(host.TrySetGraphParameter(null, "frequencyHz", 500f), Is.False);
+            Assert.That(host.TrySetGraphParameter("branch", 9, "frequencyHz", 500f), Is.False);
+            Assert.That(host.TrySetGraphParameter("osc", 0, "gain", 0.5f), Is.False, "a source node has no effect index");
+            Assert.That(host.TrySetGraphParameter("branch", "frequencyHz", float.NaN), Is.False);
+            Assert.That(ChainValue(host.LiveChain, 0, "frequencyHz"), Is.EqualTo(900f).Within(1e-3f), "a refused call leaves the value");
+        }
+
+        [Test]
+        public void AssigningAStageAgainRestoresItsAuthoredParametersAndARestartKeepsThem()
+        {
+            using MadeObjects made = new();
+            CustomParamAsset custom = made.Track(ScriptableObject.CreateInstance<CustomParamAsset>());
+            custom.InitialValue = 0.75f;
+            DspChainAsset chain = Chain(made, made.Track(DspFilterAsset.Create(DspFilterMode.LowPass, frequencyHz: 2_400f, quality: 0.75f)), custom);
+            DspChainAsset playChain = Chain(made, made.Track(DspFilterAsset.Create(DspFilterMode.LowPass, frequencyHz: 3_200f, quality: 0.9f)));
+            DspChainAsset busChain = Chain(made, made.Track(DspFilterAsset.Create(DspFilterMode.LowPass, frequencyHz: 4_800f, quality: 1f)));
+            DspGraphAsset graph = SourceAndBranchGraph(made);
+            AudioFilterHost host = made.Track(new GameObject("restore-host")).AddComponent<AudioFilterHost>();
+            host.enabled = false;
+            host.Chain = chain;
+            host.PlayChain = playChain;
+            host.BusChain = busChain;
+            host.Graph = graph;
+
+            Assert.That(host.TrySetChainParameter("frequencyHz", 550f), Is.True);
+            Assert.That(host.TrySetChainParameter(0, "frequencyHz", 650f), Is.True, "a second change must not replace the authored value kept by the first");
+            Assert.That(host.TrySetChainParameter(1, "customGain", 0.2f), Is.True, "an effect with its own parameter methods takes part");
+            Assert.That(host.TrySetPlayChainParameter("frequencyHz", 420f), Is.True);
+            Assert.That(host.TrySetBusParameter("frequencyHz", 610f), Is.True);
+            Assert.That(host.TrySetGraphParameter("branch", "frequencyHz", 380f), Is.True);
+            Assert.That(host.TrySetGraphParameter("osc", "gain", 0.6f), Is.True);
+
+            host.RestartEffects();
+            AssertStages(host, new StageValues(650f, 0.2f, 420f, 610f, 380f, 0.6f), "a restart keeps the play's changes");
+
+            host.Chain = chain;
+            host.PlayChain = playChain;
+            host.Graph = graph;
+            AssertStages(host, new StageValues(2_400f, 0.75f, 3_200f, 610f, 1_500f, 0.25f), "a new play restores its stages, and the bus keeps its change");
+
+            host.BusChain = busChain;
+            AssertStages(host, new StageValues(2_400f, 0.75f, 3_200f, 4_800f, 1_500f, 0.25f), "assigning the bus restores it");
+
+            Assert.That(host.TrySetChainParameter(0, "frequencyHz", 900f), Is.True);
+            AssertStages(host, new StageValues(900f, 0.75f, 3_200f, 4_800f, 1_500f, 0.25f), "a change after the assignment belongs to the new play");
+
+            host.Chain = null;
+            host.Chain = chain;
+            AssertStages(host, new StageValues(2_400f, 0.75f, 3_200f, 4_800f, 1_500f, 0.25f), "a chain selected again after none ran starts from its authored values");
+        }
+
+        [Test]
+        public void APooledVoiceStartsEachPlayFromTheAuthoredParameters()
+        {
+            using MadeObjects made = new();
+            DspChainAsset chain = Chain(made, made.Track(DspFilterAsset.Create(DspFilterMode.LowPass, frequencyHz: 2_400f, quality: 0.75f)));
+            DspGraphAsset graph = Graph(made, made.Track(DspFilterAsset.Create(DspFilterMode.LowPass, frequencyHz: 1_900f, quality: 0.85f)));
+            SfxCue cue = made.Track(SfxCue.CreateWithGraph(new[] { new SfxVariant(Clip(made)) }, graph, loop: true, chain: chain));
+            SfxPlayer player = Player(made, SfxLibrary.Create(new[] { cue }, voiceCount: 1));
+            AudioFilterHost host = SyntheticVoiceHost(player);
+
+            Assert.That(player.TryPlayDrivenLoop(cue, out SfxLoopHandle first), Is.True);
+            Assert.That(host.TrySetChainParameter("frequencyHz", 333f), Is.True);
+            Assert.That(host.TrySetGraphParameter("branch", 0, "frequencyHz", 444f), Is.True);
+            Assert.That(player.RestartLoop(first), Is.True);
+            foreach (int channels in Shapes(host))
+            {
+                host.ProcessBuffer(new float[64 * channels], channels);
+                Assert.That(ChainValue(host.LiveChain, 0, "frequencyHz"), Is.EqualTo(333f).Within(1e-3f), $"a restarted loop keeps its change at {channels} channels");
+            }
+
+            Assert.That(player.StopLoop(first), Is.True);
+            Assert.That(player.TryPlayDrivenLoop(cue, out SfxLoopHandle second), Is.True);
+            foreach (int channels in Shapes(host))
+            {
+                host.ProcessBuffer(new float[64 * channels], channels);
+                Assert.That(ChainValue(host.LiveChain, 0, "frequencyHz"), Is.EqualTo(2_400f).Within(1e-3f), $"the chain change ended with its play at {channels} channels");
+                Assert.That(
+                    GraphChainValue(host.LiveGraph, "branch", 0, "frequencyHz"),
+                    Is.EqualTo(1_900f).Within(1e-3f),
+                    $"the graph change ended with its play at {channels} channels"
+                );
+            }
+
+            Assert.That(player.StopLoop(second), Is.True);
+        }
+
+        private readonly struct StageValues
+        {
+            public readonly float Chain;
+            public readonly float Custom;
+            public readonly float PlayChain;
+            public readonly float Bus;
+            public readonly float GraphChain;
+            public readonly float GraphSource;
+
+            public StageValues(float chain, float custom, float playChain, float bus, float graphChain, float graphSource)
+            {
+                Chain = chain;
+                Custom = custom;
+                PlayChain = playChain;
+                Bus = bus;
+                GraphChain = graphChain;
+                GraphSource = graphSource;
+            }
+        }
+
+        private sealed class StageRecorderAsset : DspEffectAsset
+        {
+            public string Tag { get; set; }
+            public List<string> Trace { get; set; }
+            public Action<float[]> OnEnter { get; set; }
+
+            public override DspEffect CreateEffect()
+            {
+                return new StageRecorderEffect(Tag, Trace, OnEnter);
+            }
+
+            public override string Describe()
+            {
+                return Tag ?? "Stage Recorder";
+            }
+        }
+
+        private sealed class StageRecorderEffect : DspEffect
+        {
+            public override string DisplayName => _tag ?? "Stage Recorder";
+
+            private readonly string _tag;
+            private readonly List<string> _trace;
+            private readonly Action<float[]> _onEnter;
+
+            public StageRecorderEffect(string tag, List<string> trace, Action<float[]> onEnter)
+            {
+                _tag = tag;
+                _trace = trace;
+                _onEnter = onEnter;
+            }
+
+            public override void Process(float[] buffer, int offset, int count, int channels)
+            {
+                _onEnter?.Invoke(buffer);
+                _trace?.Add(_tag);
+            }
+
+            protected override void PrepareCore(int sampleRate, int maxBlockSize, int channels) { }
+        }
+
+        private sealed class CustomParamAsset : DspEffectAsset
+        {
+            public float InitialValue { get; set; } = 1f;
+
+            public override DspEffect CreateEffect()
+            {
+                return new CustomParamEffect(InitialValue);
+            }
+
+            public override string Describe()
+            {
+                return "Custom Param";
+            }
+        }
+
+        private sealed class CustomParamEffect : DspEffect
+        {
+            public override string DisplayName => "Custom Param";
+
+            private float _gain;
+
+            public CustomParamEffect(float initialValue)
+            {
+                _gain = initialValue;
+            }
+
+            public override void Process(float[] buffer, int offset, int count, int channels)
+            {
+                int end = offset + count;
+                for (int index = offset; index < end; ++index)
+                {
+                    buffer[index] *= _gain;
+                }
+            }
+
+            public override bool TrySetParameter(string parameterKey, float value)
+            {
+                if (!string.Equals(parameterKey, "customGain", StringComparison.Ordinal) || !AudioMath.IsFinite(value))
+                {
+                    return false;
+                }
+
+                _gain = value;
+                return true;
+            }
+
+            public override bool TryGetParameter(string parameterKey, out float value)
+            {
+                if (string.Equals(parameterKey, "customGain", StringComparison.Ordinal))
+                {
+                    value = _gain;
+                    return true;
+                }
+
+                value = 0f;
+                return false;
+            }
+
+            protected override void PrepareCore(int sampleRate, int maxBlockSize, int channels) { }
         }
 
         private sealed class BlockingGainAsset : DspEffectAsset

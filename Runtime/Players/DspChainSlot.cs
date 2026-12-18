@@ -33,6 +33,8 @@ namespace WallstopStudios.DxAudio
         /// <summary>Builds one chain for every block shape up to <paramref name="shapes" /> channels.</summary>
         public void Prepare(int sampleRate, int blockSize, int shapes)
         {
+            // Freshly built effects carry the authored values, so nothing is left to put back.
+            ForgetChanges();
             if (Asset == null)
             {
                 _chains = Array.Empty<DspChain>();
@@ -90,6 +92,40 @@ namespace WallstopStudios.DxAudio
             return _chains[channels - 1];
         }
 
+        /// <summary>Sets <paramref name="parameterKey" /> on every effect that accepts it, in every prepared block shape.</summary>
+        /// <remarks>Main thread only. The slot puts the authored value back when it is next assigned.</remarks>
+        public bool TrySetParameter(string parameterKey, float value)
+        {
+            if (_chains.Length == 0 || string.IsNullOrWhiteSpace(parameterKey) || !AudioMath.IsFinite(value))
+            {
+                return false;
+            }
+
+            bool updated = false;
+            int effects = _chains[0].Count;
+            for (int effect = 0; effect < effects; ++effect)
+            {
+                if (SetEveryShape(-1, effect, parameterKey, value))
+                {
+                    updated = true;
+                }
+            }
+
+            return updated;
+        }
+
+        /// <summary>Sets <paramref name="parameterKey" /> on the effect at <paramref name="effectIndex" />, in every prepared block shape.</summary>
+        /// <remarks>Main thread only. The slot puts the authored value back when it is next assigned.</remarks>
+        public bool TrySetParameter(int effectIndex, string parameterKey, float value)
+        {
+            if (_chains.Length == 0 || effectIndex < 0 || _chains[0].Count <= effectIndex || string.IsNullOrWhiteSpace(parameterKey) || !AudioMath.IsFinite(value))
+            {
+                return false;
+            }
+
+            return SetEveryShape(-1, effectIndex, parameterKey, value);
+        }
+
         /// <summary>Clears every block shape this slot prepared, so a reused voice starts silent at any width.</summary>
         /// <remarks>
         /// A voice can run one block at one width and the next play's first block at another. Resetting only the width
@@ -101,6 +137,25 @@ namespace WallstopStudios.DxAudio
             {
                 chain.Reset();
             }
+        }
+
+        protected override bool TryReadFirstShape(int node, int effect, string parameterKey, out float value)
+        {
+            return _chains[0].TryGetParameter(effect, parameterKey, out value);
+        }
+
+        protected override bool WriteEveryShape(int node, int effect, string parameterKey, float value)
+        {
+            bool updated = false;
+            foreach (DspChain chain in _chains)
+            {
+                if (chain.TrySetParameter(effect, parameterKey, value))
+                {
+                    updated = true;
+                }
+            }
+
+            return updated;
         }
 
 #if UNITY_EDITOR

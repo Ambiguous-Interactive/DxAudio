@@ -713,5 +713,56 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             Assert.That(bus.LiveChain.Count, Is.EqualTo(1));
             Assert.That(bus.SkippedBlocks, Is.Zero);
         }
+
+        [Test]
+        public void AMixBusParameterReachesEveryShapeAndEndsWhenAnotherChainRuns()
+        {
+            using MadeObjects made = new();
+            AudioMixBus bus = Bus(made, null);
+            Assert.That(bus.TrySetParameter("frequencyHz", 500f), Is.False);
+            Assert.That(bus.TrySetParameter(0, "frequencyHz", 500f), Is.False);
+
+            DspChainAsset primary = Chain(
+                made,
+                made.Track(DspFilterAsset.Create(DspFilterMode.LowPass, frequencyHz: 2_500f, quality: 0.7f)),
+                made.Track(DspFilterAsset.Create(DspFilterMode.LowPass, frequencyHz: 4_500f, quality: 1.1f))
+            );
+            DspChainAsset alternate = Chain(made, made.Track(DspFilterAsset.Create(DspFilterMode.LowPass, frequencyHz: 1_800f, quality: 0.8f)));
+
+            bus.Chain = primary;
+            Assert.That(bus.TrySetParameter("frequencyHz", 800f), Is.True);
+            Assert.That(bus.TrySetParameter(1, "frequencyHz", 1_600f), Is.True);
+            Assert.That(bus.TrySetParameter("missing", 500f), Is.False);
+            Assert.That(bus.TrySetParameter("frequencyHz", float.NaN), Is.False);
+            Assert.That(bus.TrySetParameter(2, "frequencyHz", 500f), Is.False);
+
+            int[] shapes = 2 <= bus.ChannelCount ? new[] { 1, 2 } : new[] { 1 };
+            foreach (int channels in shapes)
+            {
+                bus.ProcessBuffer(new float[64 * channels], channels);
+                Assert.That(bus.LiveChain.TryGetParameter(0, "frequencyHz", out float freq0), Is.True);
+                Assert.That(bus.LiveChain.TryGetParameter(1, "frequencyHz", out float freq1), Is.True);
+                Assert.That(freq0, Is.EqualTo(800f).Within(1e-3f), $"MixBus[0] mismatch at {channels}ch");
+                Assert.That(freq1, Is.EqualTo(1_600f).Within(1e-3f), $"MixBus[1] mismatch at {channels}ch");
+            }
+
+            // Assigning the running asset again does nothing, so the change stays.
+            bus.Chain = primary;
+            bus.ProcessBuffer(new float[64], 1);
+            Assert.That(bus.LiveChain.TryGetParameter(0, "frequencyHz", out float kept), Is.True);
+            Assert.That(kept, Is.EqualTo(800f).Within(1e-3f), "assigning the running chain again keeps its change");
+
+            // A chain selected again after another one ran starts from its authored values in every shape.
+            bus.Chain = alternate;
+            bus.Chain = primary;
+            foreach (int channels in shapes)
+            {
+                bus.ProcessBuffer(new float[64 * channels], channels);
+                Assert.That(bus.LiveChain.TryGetParameter(0, "frequencyHz", out float restored0), Is.True);
+                Assert.That(bus.LiveChain.TryGetParameter(1, "frequencyHz", out float restored1), Is.True);
+                Assert.That(restored0, Is.EqualTo(2_500f).Within(1e-3f), $"MixBus[0] default not restored at {channels}ch");
+                Assert.That(restored1, Is.EqualTo(4_500f).Within(1e-3f), $"MixBus[1] default not restored at {channels}ch");
+            }
+        }
     }
 }

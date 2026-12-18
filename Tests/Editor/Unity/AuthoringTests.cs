@@ -455,6 +455,9 @@ namespace WallstopStudios.DxAudio.Tests.Editor
                 first.reading = -2f;
                 last.reading = -9f;
                 host.Chain = chain;
+                first.reading = -5f;
+                last.reading = -11f;
+                host.PlayChain = chain;
                 first.reading = -7f;
                 last.reading = -3f;
                 host.BusChain = chain;
@@ -467,7 +470,7 @@ namespace WallstopStudios.DxAudio.Tests.Editor
                 Assert.That(DspChainMeter.TryRead(chain, hosts, null, readings), Is.True);
                 Assert.That(readings[0], Is.EqualTo(-7f));
                 Assert.That(readings[1], Is.Zero);
-                Assert.That(readings[2], Is.EqualTo(-9f));
+                Assert.That(readings[2], Is.EqualTo(-11f));
                 Assert.That(readings[3], Is.EqualTo(1f));
                 source.Stop();
                 Assert.That(DspChainMeter.TryRead(chain, hosts, null, readings), Is.False);

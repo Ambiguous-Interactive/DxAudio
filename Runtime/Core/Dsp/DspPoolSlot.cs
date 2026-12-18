@@ -1,5 +1,7 @@
 namespace WallstopStudios.DxAudio
 {
+    using System;
+    using System.Collections.Generic;
     using System.Threading;
 
     /// <summary>
@@ -9,6 +11,9 @@ namespace WallstopStudios.DxAudio
     /// Audio-thread concurrency uses a 32-bit <see cref="Interlocked" /> active-block counter so ARMv7 and wasm32
     /// player paths stay lock-free without 64-bit atomics. Clear requests use a generation counter so a block reading an
     /// earlier request never discards a newer swap written while it ran.
+    ///
+    /// A live parameter change is remembered with the authored value it replaced, on the main thread, so the next play
+    /// that is handed this slot starts from the asset's settings. The audio thread never reads that record.
     /// </remarks>
     internal abstract class DspPoolSlot
     {
@@ -23,8 +28,13 @@ namespace WallstopStudios.DxAudio
         /// <summary>Whether a voice currently holds a lease on this slot from its pool. Main thread only.</summary>
         public bool IsLent { get; internal set; }
 
+        /// <summary>How many parameters a live change moved off their authored value since this slot was last assigned. Main thread only.</summary>
+        public int ChangedParameterCount => _changed.Count;
+
         internal int PoolGeneration { get; set; }
 
+        // Keeps its capacity when cleared, so a warmed slot remembers the same parameters without allocating.
+        private readonly List<ChangedParameter> _changed = new();
         private int _activeBlocks;
         private int _clearGeneration;
         private int _clearedGeneration;
@@ -92,5 +102,83 @@ namespace WallstopStudios.DxAudio
 
         /// <summary>Clears every block shape this slot prepared so a reused voice starts silent at any width.</summary>
         public abstract void Reset();
+
+        /// <summary>Puts every parameter a live change moved back to its authored value, in every prepared block shape.</summary>
+        /// <remarks>Main thread only. A host calls it when it hands this slot a new play.</remarks>
+        public void RestoreAuthoredParameters()
+        {
+            foreach (ChangedParameter changed in _changed)
+            {
+                _ = WriteEveryShape(changed.Node, changed.Effect, changed.Key, changed.Authored);
+            }
+
+            _changed.Clear();
+        }
+
+        /// <summary>Sets one parameter in every prepared block shape, keeping its authored value the first time it moves.</summary>
+        /// <remarks>
+        /// Main thread only. The authored value is read before the first change since the slot was last assigned: a value
+        /// read after a change would be a tweak. A parameter with no readable, finite value takes the change and is not put
+        /// back, because there is nothing to restore it to.
+        /// </remarks>
+        /// <param name="node">The graph node, or -1 for a slot that holds a chain.</param>
+        /// <param name="effect">The effect index in the chain, or -1 for a graph source node.</param>
+        protected bool SetEveryShape(int node, int effect, string parameterKey, float value)
+        {
+            float authored = 0f;
+            bool remember = !IsChanged(node, effect, parameterKey) && TryReadFirstShape(node, effect, parameterKey, out authored) && AudioMath.IsFinite(authored);
+            if (!WriteEveryShape(node, effect, parameterKey, value))
+            {
+                return false;
+            }
+
+            if (remember)
+            {
+                _changed.Add(new ChangedParameter(node, effect, parameterKey, authored));
+            }
+
+            return true;
+        }
+
+        /// <summary>Forgets every remembered change, for a slot whose freshly built shapes carry the authored values.</summary>
+        protected void ForgetChanges()
+        {
+            _changed.Clear();
+        }
+
+        /// <summary>Reads one parameter from the first prepared shape, which holds the value every shape shares.</summary>
+        protected abstract bool TryReadFirstShape(int node, int effect, string parameterKey, out float value);
+
+        /// <summary>Writes one parameter to every prepared shape, answering whether any shape took it.</summary>
+        protected abstract bool WriteEveryShape(int node, int effect, string parameterKey, float value);
+
+        private bool IsChanged(int node, int effect, string parameterKey)
+        {
+            foreach (ChangedParameter changed in _changed)
+            {
+                if (changed.Node == node && changed.Effect == effect && string.Equals(changed.Key, parameterKey, StringComparison.Ordinal))
+                {
+                    return true;
+                }
+            }
+
+            return false;
+        }
+
+        private readonly struct ChangedParameter
+        {
+            public readonly int Node;
+            public readonly int Effect;
+            public readonly string Key;
+            public readonly float Authored;
+
+            public ChangedParameter(int node, int effect, string key, float authored)
+            {
+                Node = node;
+                Effect = effect;
+                Key = key;
+                Authored = authored;
+            }
+        }
     }
 }

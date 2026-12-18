@@ -2,6 +2,7 @@ namespace WallstopStudios.DxAudio
 {
     using System;
     using System.Collections.Generic;
+    using System.Threading;
 
     /// <summary>Effects in the order the signal meets them, top of the list first.</summary>
     /// <remarks>
@@ -59,13 +60,14 @@ namespace WallstopStudios.DxAudio
         internal object[] SlotOrder { get; private set; }
         internal int[] ControlIndices => _distinct;
         internal int StructureVersion { get; private set; }
-        internal int ParameterDepth { get; set; }
+        internal int ParameterDepth => Volatile.Read(ref _parameterDepth);
 
         private readonly List<DspEffect> _effects;
         private int[] _distinct;
         private int _sampleRate;
         private int _maxBlockSize;
         private int _channels;
+        private int _parameterDepth;
         private bool _prepared;
 
         public DspChain()
@@ -390,6 +392,16 @@ namespace WallstopStudios.DxAudio
             return -1;
         }
 
+        internal void EnterParameterScope()
+        {
+            _ = Interlocked.Increment(ref _parameterDepth);
+        }
+
+        internal void ExitParameterScope()
+        {
+            _ = Interlocked.Decrement(ref _parameterDepth);
+        }
+
         private void RequireEditable()
         {
             if (0 < ParameterDepth)
@@ -407,7 +419,7 @@ namespace WallstopStudios.DxAudio
                 _chain = chain;
                 if (chain != null)
                 {
-                    ++chain.ParameterDepth;
+                    chain.EnterParameterScope();
                 }
             }
 
@@ -415,7 +427,7 @@ namespace WallstopStudios.DxAudio
             {
                 if (_chain != null)
                 {
-                    --_chain.ParameterDepth;
+                    _chain.ExitParameterScope();
                 }
             }
         }

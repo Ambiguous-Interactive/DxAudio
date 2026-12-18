@@ -6,6 +6,7 @@ All notable changes to this package are documented here. The format follows [Kee
 
 ### Added
 
+- Add `SfxDspOverrideMode`, `AudioFilterHost.PlayChain`, and multi-shape `TrySet*Parameter` updates on `AudioFilterHost` and `AudioMixBus` with authored-default restoration on reset ([#459](https://github.com/Ambiguous-Interactive/DxAudio/issues/459)).
 - Add `SfxPlayer.Warm(DspChainAsset, int)` and `SfxPlayer.Warm(DspGraphAsset, int)` to pre-warm pooled DSP slots for dynamic per-playback chains and graphs ([#458](https://github.com/Ambiguous-Interactive/DxAudio/issues/458)).
 - Add `SfxCueOptions` and `MusicTrackOptions` value-type builders with fluent `With*` methods, `SfxCue.Create(in SfxCueOptions)`, and `MusicTrack.Create(in MusicTrackOptions)` ([#457](https://github.com/Ambiguous-Interactive/DxAudio/issues/457), [#471](https://github.com/Ambiguous-Interactive/DxAudio/issues/471)).
 - Script DxAudio Studio, validation findings, cue, graph, chain, and EQ authoring, audition, and Mix Monitor from code through public editor APIs ([#121](https://github.com/Ambiguous-Interactive/DxAudio/issues/121)).
