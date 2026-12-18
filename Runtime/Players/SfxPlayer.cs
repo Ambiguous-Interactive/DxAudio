@@ -4,6 +4,7 @@ namespace WallstopStudios.DxAudio
     using System.Collections.Generic;
     using System.Runtime.CompilerServices;
     using UnityEngine;
+    using UnityEngine.Audio;
 
     /// <summary>A claim on one voice held for a continuous or caller-driven loop.</summary>
     /// <remarks>
@@ -75,6 +76,9 @@ namespace WallstopStudios.DxAudio
 
         // Unity starts voices on the main thread. One sequence separates claims across players and pool rebuilds.
         private static long _nextLease;
+
+        // Passed by reference, so a flat play copies no options.
+        private static readonly SfxPlayOptions AsAuthored = new();
 
         /// <summary>The bank cues are looked up in, and the source of the voice count. Setting it rebuilds the voices.</summary>
         /// <remarks>
@@ -342,6 +346,12 @@ namespace WallstopStudios.DxAudio
             return _nextLease;
         }
 
+        /// <summary>A play's positive cutoff, limited to the variation range, in place of the drawn one.</summary>
+        private static float ChooseLowPassHertz(float requested, float drawn)
+        {
+            return 0f < requested ? AudioMath.Clamp(requested, SfxVariation.LowestLowPassHertz, SfxVariation.HighestLowPassHertz) : drawn;
+        }
+
         /// <summary>What voice <paramref name="voice"/> is doing, for a diagnostic.</summary>
         /// <param name="lease">The loop lease when a looping cue holds the voice, otherwise zero.</param>
         /// <returns><see langword="false"/> when the pool has no such voice.</returns>
@@ -366,6 +376,15 @@ namespace WallstopStudios.DxAudio
             using MixMonitorPerformanceCapture.PlayScope measurement = MixMonitorPerformanceCapture.MeasurePlay(this);
 #endif
             return TryResolve(key, out SfxCue cue) && Play(cue, position);
+        }
+
+        /// <summary>Plays the cue the library lists under <paramref name="key"/>, changed for this play by <paramref name="options"/>.</summary>
+        public bool Play(string key, in SfxPlayOptions options)
+        {
+#if UNITY_EDITOR
+            using MixMonitorPerformanceCapture.PlayScope measurement = MixMonitorPerformanceCapture.MeasurePlay(this);
+#endif
+            return TryResolve(key, out SfxCue cue) && Play(cue, options);
         }
 
         /// <summary>Plays a take matching gameplay <paramref name="context"/> from the cue listed under <paramref name="key"/>, flat.</summary>
@@ -393,7 +412,7 @@ namespace WallstopStudios.DxAudio
 #if UNITY_EDITOR
             using MixMonitorPerformanceCapture.PlayScope measurement = MixMonitorPerformanceCapture.MeasurePlay(this);
 #endif
-            return TryStart(cue, PlaybackMode.OneShot, position: null, out _);
+            return TryStart(cue, PlaybackMode.OneShot, AsAuthored, out _);
         }
 
         /// <summary>Plays a one-shot cue at <paramref name="position"/>. A cue with no spatial blend still plays flat.</summary>
@@ -402,7 +421,17 @@ namespace WallstopStudios.DxAudio
 #if UNITY_EDITOR
             using MixMonitorPerformanceCapture.PlayScope measurement = MixMonitorPerformanceCapture.MeasurePlay(this);
 #endif
-            return TryStart(cue, PlaybackMode.OneShot, position, out _);
+            return TryStart(cue, PlaybackMode.OneShot, new SfxPlayOptions { Position = position }, out _);
+        }
+
+        /// <summary>Plays a one-shot cue, changed for this play by <paramref name="options"/>.</summary>
+        /// <returns>Whether it started. <see cref="CueDropped"/> says why not.</returns>
+        public bool Play(SfxCue cue, in SfxPlayOptions options)
+        {
+#if UNITY_EDITOR
+            using MixMonitorPerformanceCapture.PlayScope measurement = MixMonitorPerformanceCapture.MeasurePlay(this);
+#endif
+            return TryStart(cue, PlaybackMode.OneShot, options, out _);
         }
 
         /// <summary>Plays a take of <paramref name="cue"/> matching gameplay <paramref name="context"/>, flat.</summary>
@@ -412,7 +441,7 @@ namespace WallstopStudios.DxAudio
 #if UNITY_EDITOR
             using MixMonitorPerformanceCapture.PlayScope measurement = MixMonitorPerformanceCapture.MeasurePlay(this);
 #endif
-            return TryStart(cue, PlaybackMode.OneShot, position: null, out _, context: context ?? string.Empty);
+            return TryStart(cue, PlaybackMode.OneShot, new SfxPlayOptions { Context = context ?? string.Empty }, out _);
         }
 
         /// <summary>Plays a take of <paramref name="cue"/> matching gameplay <paramref name="context"/> at <paramref name="position"/>.</summary>
@@ -422,31 +451,55 @@ namespace WallstopStudios.DxAudio
 #if UNITY_EDITOR
             using MixMonitorPerformanceCapture.PlayScope measurement = MixMonitorPerformanceCapture.MeasurePlay(this);
 #endif
-            return TryStart(cue, PlaybackMode.OneShot, position, out _, context: context ?? string.Empty);
+            return TryStart(cue, PlaybackMode.OneShot, new SfxPlayOptions { Context = context ?? string.Empty, Position = position }, out _);
         }
 
         /// <summary>Starts a looping cue that holds its voice until <see cref="StopLoop"/> is given the handle.</summary>
         public bool TryPlayLooping(SfxCue cue, out SfxLoopHandle handle)
         {
-            return TryStart(cue, PlaybackMode.Continuous, position: null, out handle);
+            return TryStart(cue, PlaybackMode.Continuous, AsAuthored, out handle);
         }
 
         /// <summary>Starts a held loop at a world position. A 2D cue ignores the position.</summary>
         public bool TryPlayLooping(SfxCue cue, Vector3 position, out SfxLoopHandle handle)
         {
-            return TryStart(cue, PlaybackMode.Continuous, position, out handle);
+            return TryStart(cue, PlaybackMode.Continuous, new SfxPlayOptions { Position = position }, out handle);
+        }
+
+        /// <summary>Starts a held loop changed for this play by <paramref name="options"/>.</summary>
+        public bool TryPlayLooping(SfxCue cue, in SfxPlayOptions options, out SfxLoopHandle handle)
+        {
+            return TryStart(cue, PlaybackMode.Continuous, options, out handle);
+        }
+
+        /// <summary>Starts the held loop the library lists under <paramref name="key"/>.</summary>
+        public bool TryPlayLooping(string key, out SfxLoopHandle handle)
+        {
+            return TryStart(key, PlaybackMode.Continuous, AsAuthored, out handle);
+        }
+
+        /// <summary>Starts the held loop the library lists under <paramref name="key"/> at a world position.</summary>
+        public bool TryPlayLooping(string key, Vector3 position, out SfxLoopHandle handle)
+        {
+            return TryStart(key, PlaybackMode.Continuous, new SfxPlayOptions { Position = position }, out handle);
+        }
+
+        /// <summary>Starts the held loop the library lists under <paramref name="key"/>, changed by <paramref name="options"/>.</summary>
+        public bool TryPlayLooping(string key, in SfxPlayOptions options, out SfxLoopHandle handle)
+        {
+            return TryStart(key, PlaybackMode.Continuous, options, out handle);
         }
 
         /// <summary>Starts a held loop choosing from takes matching gameplay <paramref name="context"/>.</summary>
         public bool TryPlayLoopingForContext(SfxCue cue, string context, out SfxLoopHandle handle)
         {
-            return TryStart(cue, PlaybackMode.Continuous, position: null, out handle, context: context ?? string.Empty);
+            return TryStart(cue, PlaybackMode.Continuous, new SfxPlayOptions { Context = context ?? string.Empty }, out handle);
         }
 
         /// <summary>Starts a held loop at a world position choosing from takes matching gameplay <paramref name="context"/>.</summary>
         public bool TryPlayLoopingForContext(SfxCue cue, string context, Vector3 position, out SfxLoopHandle handle)
         {
-            return TryStart(cue, PlaybackMode.Continuous, position, out handle, context: context ?? string.Empty);
+            return TryStart(cue, PlaybackMode.Continuous, new SfxPlayOptions { Context = context ?? string.Empty, Position = position }, out handle);
         }
 
         /// <summary>Starts one pass of a looping cue at the take's offset. Keeps its voice for the next signal.</summary>
@@ -456,25 +509,49 @@ namespace WallstopStudios.DxAudio
         /// </remarks>
         public bool TryPlayDrivenLoop(SfxCue cue, out SfxLoopHandle handle)
         {
-            return TryStart(cue, PlaybackMode.Driven, null, out handle);
+            return TryStart(cue, PlaybackMode.Driven, AsAuthored, out handle);
         }
 
         /// <summary>Starts a driven loop at a world position. A 2D cue ignores the position.</summary>
         public bool TryPlayDrivenLoop(SfxCue cue, Vector3 position, out SfxLoopHandle handle)
         {
-            return TryStart(cue, PlaybackMode.Driven, position, out handle);
+            return TryStart(cue, PlaybackMode.Driven, new SfxPlayOptions { Position = position }, out handle);
+        }
+
+        /// <summary>Starts a driven loop changed by <paramref name="options"/>. Each restart keeps those changes.</summary>
+        public bool TryPlayDrivenLoop(SfxCue cue, in SfxPlayOptions options, out SfxLoopHandle handle)
+        {
+            return TryStart(cue, PlaybackMode.Driven, options, out handle);
+        }
+
+        /// <summary>Starts the driven loop the library lists under <paramref name="key"/>.</summary>
+        public bool TryPlayDrivenLoop(string key, out SfxLoopHandle handle)
+        {
+            return TryStart(key, PlaybackMode.Driven, AsAuthored, out handle);
+        }
+
+        /// <summary>Starts the driven loop the library lists under <paramref name="key"/> at a world position.</summary>
+        public bool TryPlayDrivenLoop(string key, Vector3 position, out SfxLoopHandle handle)
+        {
+            return TryStart(key, PlaybackMode.Driven, new SfxPlayOptions { Position = position }, out handle);
+        }
+
+        /// <summary>Starts the driven loop the library lists under <paramref name="key"/>, changed by <paramref name="options"/>.</summary>
+        public bool TryPlayDrivenLoop(string key, in SfxPlayOptions options, out SfxLoopHandle handle)
+        {
+            return TryStart(key, PlaybackMode.Driven, options, out handle);
         }
 
         /// <summary>Starts a driven loop choosing from takes matching gameplay <paramref name="context"/>.</summary>
         public bool TryPlayDrivenLoopForContext(SfxCue cue, string context, out SfxLoopHandle handle)
         {
-            return TryStart(cue, PlaybackMode.Driven, null, out handle, context: context ?? string.Empty);
+            return TryStart(cue, PlaybackMode.Driven, new SfxPlayOptions { Context = context ?? string.Empty }, out handle);
         }
 
         /// <summary>Starts a driven loop at a world position choosing from takes matching gameplay <paramref name="context"/>.</summary>
         public bool TryPlayDrivenLoopForContext(SfxCue cue, string context, Vector3 position, out SfxLoopHandle handle)
         {
-            return TryStart(cue, PlaybackMode.Driven, position, out handle, context: context ?? string.Empty);
+            return TryStart(cue, PlaybackMode.Driven, new SfxPlayOptions { Context = context ?? string.Empty, Position = position }, out handle);
         }
 
         /// <summary>Restarts the same take at its stored offset without drawing new variation or taking another voice.</summary>
@@ -530,7 +607,7 @@ namespace WallstopStudios.DxAudio
         /// <summary>Scales the original gain of one loop without restarting it.</summary>
         /// <remarks>
         /// Finite values clamp to zero through one. Zero keeps the loop held. One restores the level chosen at
-        /// the start, including take trim. Player volume, mute and audition still apply.
+        /// the start, including take trim and <see cref="SfxPlayOptions.VolumeScale"/>. Player volume, mute and audition still apply.
         /// </remarks>
         /// <returns>False for a nonfinite scale or a handle the player no longer holds.</returns>
         public bool TrySetLoopGain(in SfxLoopHandle handle, float scale)
@@ -903,7 +980,18 @@ namespace WallstopStudios.DxAudio
             return Drop(null, SfxDropReason.NotPlayable);
         }
 
-        private bool TryStart(SfxCue cue, PlaybackMode mode, Vector3? position, out SfxLoopHandle handle, string context = null)
+        private bool TryStart(string key, PlaybackMode mode, in SfxPlayOptions options, out SfxLoopHandle handle)
+        {
+            if (TryResolve(key, out SfxCue cue))
+            {
+                return TryStart(cue, mode, options, out handle);
+            }
+
+            handle = new();
+            return false;
+        }
+
+        private bool TryStart(SfxCue cue, PlaybackMode mode, in SfxPlayOptions options, out SfxLoopHandle handle)
         {
             bool looping = mode != PlaybackMode.OneShot;
             if (_preparing)
@@ -912,6 +1000,7 @@ namespace WallstopStudios.DxAudio
                 return Drop(cue, SfxDropReason.NoVoice);
             }
 
+            string context = options.Context;
             bool playable = cue != null && (context == null ? cue.IsPlayable : cue.HasPlayableVariantFor(context));
             if (!playable)
             {
@@ -923,6 +1012,14 @@ namespace WallstopStudios.DxAudio
             {
                 handle = new();
                 return Drop(cue, SfxDropReason.WrongPlayMethod);
+            }
+
+            SfxPriority? requested = options.PriorityOverride;
+            SfxPriority priority = requested.HasValue ? requested.GetValueOrDefault() : cue.Priority;
+            if (requested.HasValue && priority != SfxPriority.Low && priority != SfxPriority.Medium && priority != SfxPriority.High)
+            {
+                handle = new();
+                return Drop(cue, SfxDropReason.NotPlayable);
             }
 
             SfxLibrary selected = _library;
@@ -979,16 +1076,17 @@ namespace WallstopStudios.DxAudio
                     return Drop(cue, SfxDropReason.LoopLimit);
                 }
 
-                if (!SfxVoiceArbiter.TryChoose(_states, cue.Priority, _roundRobin, out index, out interrupts))
+                if (!SfxVoiceArbiter.TryChoose(_states, priority, _roundRobin, out index, out interrupts))
                 {
                     handle = new();
                     return Drop(cue, SfxDropReason.NoVoice);
                 }
             }
 
+            Vector3? position = options.Position;
             if (position.HasValue && cue.IsPositional)
             {
-                if (!TryPosition(position.Value, cue.IsHeardCentred, out Vector3 location))
+                if (!TryPosition(position.GetValueOrDefault(), cue.IsHeardCentred, out Vector3 location))
                 {
                     handle = new();
                     return Drop(cue, SfxDropReason.NotPlayable);
@@ -1026,7 +1124,7 @@ namespace WallstopStudios.DxAudio
                     }
 
                     effectsEntered = true;
-                    PrepareEffects(index, cue, play);
+                    PrepareEffects(index, cue, ChooseLowPassHertz(options.LowPassHertz, play.LowPassHertz));
                 }
             }
             catch
@@ -1086,9 +1184,9 @@ namespace WallstopStudios.DxAudio
 
             _roundRobin = index + 1;
             // Publish the new loop and seek position only after callbacks that can stop or replace a voice.
-            Configure(index, cue, play, position, mode);
+            Configure(index, cue, play, options, position, mode);
             ref VoicePlayback active = ref _plays[index];
-            active.priority = cue.Priority;
+            active.priority = priority;
             active.startedAt = (float)now;
             SfxLoopHandle started = new();
             if (looping)
@@ -1119,7 +1217,7 @@ namespace WallstopStudios.DxAudio
             return true;
         }
 
-        private void Configure(int index, SfxCue cue, SfxPlayback play, Vector3? position, PlaybackMode mode)
+        private void Configure(int index, SfxCue cue, SfxPlayback play, in SfxPlayOptions options, Vector3? position, PlaybackMode mode)
         {
             AudioSource voice = _voices[index];
             voice.clip = play.Clip;
@@ -1127,16 +1225,21 @@ namespace WallstopStudios.DxAudio
             active.driven = mode == PlaybackMode.Driven;
             active.offset = active.driven ? AudioClipStart.Clamped(play.Clip, play.Variant.StartTimeSeconds) : play.StartSeconds;
             voice.time = active.offset;
-            float gain = AudioMath.Clamp01(play.Volume);
+            float volumeScale = options.VolumeScale;
+            float gain = AudioMath.Clamp01(play.Volume * (float.IsNaN(volumeScale) ? 1f : AudioMath.Clamp01(volumeScale)));
             active.gain = gain;
             active.scale = 1f;
             voice.volume = gain * EffectiveVolume;
-            voice.pitch = play.Pitch;
+            voice.pitch = play.Pitch * AudioPitchMath.ClampPitchScale(options.PitchScale);
+            float pan = options.PanStereo;
+            voice.panStereo = float.IsNaN(pan) ? 0f : AudioMath.Clamp(pan, -1f, 1f);
             voice.loop = mode == PlaybackMode.Continuous;
             voice.mute = _muted;
             voice.ignoreListenerPause = cue.IgnoresListenerPause;
+            AudioMixerGroup group = options.MixerGroupOverride;
             voice.outputAudioMixerGroup =
-                cue.MixerGroupOverride != null ? cue.MixerGroupOverride
+                group != null ? group
+                : cue.MixerGroupOverride != null ? cue.MixerGroupOverride
                 : _library != null ? _library.MixerGroup
                 : null;
 
@@ -1197,7 +1300,7 @@ namespace WallstopStudios.DxAudio
             return warmed && chainWarmed && graphWarmed;
         }
 
-        private void PrepareEffects(int index, SfxCue cue, SfxPlayback play)
+        private void PrepareEffects(int index, SfxCue cue, float lowPassHertz)
         {
             AudioFilterHost host = _hosts[index];
             if (host == null)
@@ -1210,7 +1313,7 @@ namespace WallstopStudios.DxAudio
                 Assign every stage, even a missing one, to clear the previous sound and its bus history.
                 Call Warm(cue) or Warm(chain/graph) before playing unlisted DSP assets to move cold setup off this path.
             */
-            host.SetCueLowPass(play.LowPassHertz);
+            host.SetCueLowPass(lowPassHertz);
             AttachVoiceChain(index, host, cue.Chain);
             if (host == null)
             {

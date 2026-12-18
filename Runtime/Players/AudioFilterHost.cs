@@ -189,6 +189,9 @@ namespace WallstopStudios.DxAudio
 
         internal int ConfigurationVersion => _layout.Version;
 
+        /// <summary>The cue low-pass cutoff the latest play set, in hertz. Zero leaves the sound open.</summary>
+        internal float CueLowPassHertz => _cueLowPassHertz;
+
         private AudioSource Source
         {
             get

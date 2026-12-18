@@ -63,10 +63,42 @@ Set the factory outside playback when possible. If a callback changes it, the cu
 the original streams. The next play prepares the new streams. If that factory replaces itself again,
 the play returns `false` with `NoVoice`. Existing voices keep playing.
 
+### Change one play
+
+Pass `SfxPlayOptions` to change one play without another cue asset. A value you do not set plays as
+authored.
+
+<!-- snippet: unity statements SfxPlayer _sfx, SfxCue cue -->
+
+```csharp
+SfxPlayOptions muffled = SfxPlayOptions.Default.WithLowPassHertz(1_200f).WithVolumeScale(0.6f);
+_sfx.Play(cue, muffled);                                                   // behind a wall
+_sfx.Play(cue, muffled.WithPitchSemitones(-2f).WithPosition(transform.position));
+_sfx.Play("door/creak", new SfxPlayOptions { PitchScale = 0.8f, PanStereo = -0.5f });
+```
+
+| Option               | Effect                                                                                       |
+| -------------------- | -------------------------------------------------------------------------------------------- |
+| `VolumeScale`        | Multiplies the take's level, limited to 0 through 1. A loop gain of one returns to it.       |
+| `PitchScale`         | Multiplies the take's pitch, limited to 0.125 through 3 by `AudioPitchMath.ClampPitchScale`. |
+| `Position`           | Places a positional cue, as `Play(cue, position)` does. A 2D cue ignores it.                 |
+| `PanStereo`          | Pans from -1 (left) to 1 (right). The next play on the voice starts at the centre.           |
+| `LowPassHertz`       | Replaces the cue's drawn brightness with a cutoff from 500 to 20,000 Hz. Zero keeps it.      |
+| `MixerGroupOverride` | Sends the play to this group before the cue's override and the library's group.              |
+| `PriorityOverride`   | Claims and keeps the voice with this priority in place of the cue's.                         |
+| `Context`            | Chooses a take for a gameplay context, as `PlayForContext` does.                             |
+
+`WithPitchSemitones` and `WithPitchCents` set `PitchScale` through `AudioPitchMath`. Each `With*` method
+returns a changed copy, so one template can serve many plays. NaN keeps the authored value. A position
+that is not finite, or a priority that names no `SfxPriority` value, drops the play as `NotPlayable`.
+Building and passing options allocates nothing.
+
 ## Loops
 
 Set **Loop** on the cue. Use `TryPlayLooping` for continuous playback from sample zero. Use
 `TryPlayDrivenLoop` when each pass starts on a signal. Keep the handle until you call `StopLoop`.
+Both take a cue or a library key, and an optional position or `SfxPlayOptions`. A driven loop keeps
+its options on each restart.
 Both count toward the library's **Looping Voice Limit** even when silent. A request beyond the limit
 returns `false` and reports `LoopLimit`.
 
