@@ -93,6 +93,8 @@ namespace WallstopStudios.DxAudio
             {
                 ReserveChanges(CountParameters(_chains[0]));
             }
+
+            NoteStructure();
 #if UNITY_EDITOR
             _meterVersion = shapes == 0 ? 0 : _chains[0].StructureVersion;
 #endif
@@ -159,6 +161,18 @@ namespace WallstopStudios.DxAudio
         protected override bool TryReadFirstShape(int node, int effect, string parameterKey, out float value)
         {
             return _chains[0].TryGetParameter(effect, parameterKey, out value);
+        }
+
+        // Stage edits only ever add to a chain's version, so the sum moves whenever any shape changes.
+        protected override long ReadStructure()
+        {
+            long structure = 0L;
+            foreach (DspChain chain in _chains)
+            {
+                structure += chain.StructureVersion;
+            }
+
+            return structure;
         }
 
         protected override bool WriteEveryShape(int node, int effect, string parameterKey, float value)

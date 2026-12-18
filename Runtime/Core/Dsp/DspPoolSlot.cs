@@ -13,7 +13,9 @@ namespace WallstopStudios.DxAudio
     /// earlier request never discards a newer swap written while it ran.
     ///
     /// A live parameter change is remembered with the authored value it replaced, on the main thread, so the next play
-    /// that is handed this slot starts from the asset's settings. The audio thread never reads that record.
+    /// that is handed this slot starts from the asset's settings. The audio thread never reads that record. The record
+    /// names each parameter by its effect and node index, so once a shape gains or loses an effect or node, the slot
+    /// stops recording and puts nothing back until it is prepared again: an index could then name another stage.
     /// </remarks>
     internal abstract class DspPoolSlot
     {
@@ -35,6 +37,7 @@ namespace WallstopStudios.DxAudio
 
         // Keeps its capacity when cleared, so a warmed slot remembers the same parameters without allocating.
         private readonly List<ChangedParameter> _changed = new();
+        private long _preparedStructure;
         private int _activeBlocks;
         private int _clearGeneration;
         private int _clearedGeneration;
@@ -107,9 +110,12 @@ namespace WallstopStudios.DxAudio
         /// <remarks>Main thread only. A host calls it when it hands this slot a new play.</remarks>
         public void RestoreAuthoredParameters()
         {
-            foreach (ChangedParameter changed in _changed)
+            if (ReadStructure() == _preparedStructure)
             {
-                _ = WriteEveryShape(changed.Node, changed.Effect, changed.Key, changed.Authored);
+                foreach (ChangedParameter changed in _changed)
+                {
+                    _ = WriteEveryShape(changed.Node, changed.Effect, changed.Key, changed.Authored);
+                }
             }
 
             _changed.Clear();
@@ -126,18 +132,29 @@ namespace WallstopStudios.DxAudio
         protected bool SetEveryShape(int node, int effect, string parameterKey, float value)
         {
             float authored = 0f;
-            bool remember = !IsChanged(node, effect, parameterKey) && TryReadFirstShape(node, effect, parameterKey, out authored) && AudioMath.IsFinite(authored);
-            if (!WriteEveryShape(node, effect, parameterKey, value))
-            {
-                return false;
-            }
+            bool remember =
+                ReadStructure() == _preparedStructure
+                && !IsChanged(node, effect, parameterKey)
+                && TryReadFirstShape(node, effect, parameterKey, out authored)
+                && AudioMath.IsFinite(authored);
 
+            // Recorded before the write, so a shape that throws after another took the value still leaves the way back.
             if (remember)
             {
                 _changed.Add(new ChangedParameter(node, effect, parameterKey, authored));
             }
 
-            return true;
+            if (WriteEveryShape(node, effect, parameterKey, value))
+            {
+                return true;
+            }
+
+            if (remember)
+            {
+                _changed.RemoveAt(_changed.Count - 1);
+            }
+
+            return false;
         }
 
         /// <summary>Forgets every remembered change, for a slot whose freshly built shapes carry the authored values.</summary>
@@ -156,11 +173,21 @@ namespace WallstopStudios.DxAudio
             }
         }
 
+        /// <summary>Notes the stages of the shapes just built, so a later edit that adds or removes one can be seen.</summary>
+        /// <remarks>Prepare work, after every shape is built.</remarks>
+        protected void NoteStructure()
+        {
+            _preparedStructure = ReadStructure();
+        }
+
         /// <summary>Reads one parameter from the first prepared shape, which holds the value every shape shares.</summary>
         protected abstract bool TryReadFirstShape(int node, int effect, string parameterKey, out float value);
 
         /// <summary>Writes one parameter to every prepared shape, answering whether any shape took it.</summary>
         protected abstract bool WriteEveryShape(int node, int effect, string parameterKey, float value);
+
+        /// <summary>Reads a stamp that changes whenever any prepared shape gains or loses an effect or node.</summary>
+        protected abstract long ReadStructure();
 
         private bool IsChanged(int node, int effect, string parameterKey)
         {

@@ -1810,8 +1810,10 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             Assert.That(host.LivePlayChain.LatencySamples, Is.GreaterThan(0));
             Assert.That(host.LatencySamples, Is.EqualTo(expectedLatency));
 
+            // The lookahead is set in seconds, so the play chain hears the signal only after Chain's latency at this rate.
             int channels = host.ChannelCount;
-            for (int pass = 0; pass < 4; ++pass)
+            int warmFrames = host.LatencySamples + 256;
+            for (int frames = 0; frames < warmFrames; frames += 64)
             {
                 host.ProcessBuffer(FullScale(64 * channels), channels);
             }
@@ -1842,9 +1844,17 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             float[] burst = FullScale(128 * channels);
             host.ProcessBuffer(burst, channels);
 
-            float[] tail = new float[128 * channels];
-            host.ProcessBuffer(tail, channels);
-            Assert.That(Peak(tail), Is.GreaterThan(0.1f), "delay tail must be present before clear");
+            // The echo arrives after the delay time, which spans more frames at a higher rate.
+            int echoFrames = (int)Math.Ceiling(0.002 * OutputSampleRate()) + 128;
+            float tailPeak = 0f;
+            for (int frames = 0; frames < echoFrames; frames += 64)
+            {
+                float[] tail = new float[64 * channels];
+                host.ProcessBuffer(tail, channels);
+                tailPeak = Math.Max(tailPeak, Peak(tail));
+            }
+
+            Assert.That(tailPeak, Is.GreaterThan(0.1f), "delay tail must be present before clear");
 
             host.PlayChain = delayChain;
             float[] afterReassign = new float[128 * channels];
@@ -1974,6 +1984,36 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             Assert.That(host.TrySetBusParameter("frequencyHz", 610f), Is.True);
             host.OnAudioConfigurationChanged(deviceChanged: true);
             AssertStages(host, new StageValues(2_400f, 0.75f, 3_200f, 4_800f, 1_500f, 0.25f), "a configuration change rebuilds every stage from its asset");
+        }
+
+        [Test]
+        public void AStageWhoseLiveShapeLostAnEffectPutsNothingBackOnAnotherEffect()
+        {
+            using MadeObjects made = new();
+            DspChainAsset chain = Chain(
+                made,
+                made.Track(DspFilterAsset.Create(DspFilterMode.LowPass, frequencyHz: 2_400f)),
+                made.Track(DspFilterAsset.Create(DspFilterMode.LowPass, frequencyHz: 5_000f))
+            );
+            DspGraphAsset graph = SourceAndBranchGraph(made);
+            AudioFilterHost host = made.Track(new GameObject("edited-host")).AddComponent<AudioFilterHost>();
+            host.enabled = false;
+            host.Chain = chain;
+            host.Graph = graph;
+
+            Assert.That(host.TrySetChainParameter(0, "frequencyHz", 700f), Is.True);
+            Assert.That(host.TrySetGraphParameter("branch", 0, "frequencyHz", 800f), Is.True);
+            DspChain liveChain = host.LiveChain;
+            Assert.That(liveChain.Remove(liveChain[0]), Is.True);
+            Assert.That(host.LiveGraph.TryFindNode("branch", out int branch), Is.True);
+            Assert.That(host.LiveGraph.TryGetChain(branch, out DspChain liveBranch), Is.True);
+            Assert.That(liveBranch.Remove(liveBranch[0]), Is.True);
+
+            host.Chain = chain;
+            host.Graph = graph;
+
+            Assert.That(ChainValue(host.LiveChain, 0, "frequencyHz"), Is.EqualTo(5_000f).Within(1e-3f), "the chain effect that moved keeps its value");
+            Assert.That(GraphChainValue(host.LiveGraph, "branch", 0, "frequencyHz"), Is.EqualTo(3_500f).Within(1e-3f), "the graph effect that moved keeps its value");
         }
 
         [Test]

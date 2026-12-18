@@ -112,6 +112,8 @@ namespace WallstopStudios.DxAudio
             {
                 ReserveChanges(CountParameters(_graphs[0]));
             }
+
+            NoteStructure();
         }
 
         /// <summary>The graph prepared for <paramref name="channels" />, or null when that shape is wider than the layout.</summary>
@@ -202,6 +204,30 @@ namespace WallstopStudios.DxAudio
 
             value = knob;
             return true;
+        }
+
+        /*
+            Node edits only ever add to a graph's version, so while that sum holds, the same chains are summed below and
+            an effect added to or removed from one of them moves the second sum.
+        */
+        protected override long ReadStructure()
+        {
+            long graphs = 0L;
+            long chains = 0L;
+            foreach (DspGraph graph in _graphs)
+            {
+                graphs += graph.StructureVersion;
+                int nodes = graph.NodeCount;
+                for (int node = 0; node < nodes; ++node)
+                {
+                    if (graph.TryGetChain(node, out DspChain chain))
+                    {
+                        chains += chain.StructureVersion;
+                    }
+                }
+            }
+
+            return (graphs << 32) ^ chains;
         }
 
         protected override bool WriteEveryShape(int node, int effect, string parameterKey, float value)
