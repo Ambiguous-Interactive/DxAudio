@@ -2,7 +2,6 @@ namespace WallstopStudios.DxAudio
 {
     using System;
     using System.Collections.Generic;
-    using System.Runtime.CompilerServices;
     using UnityEngine.Audio;
 
     /// <summary>Additive authoring options for <see cref="SfxCue.Create(in SfxCueOptions)"/>.</summary>
@@ -184,18 +183,17 @@ namespace WallstopStudios.DxAudio
 
         private static int VariationHashCode(in SfxVariation variation)
         {
-            unchecked
-            {
-                int hash = variation.UsePitchCents.GetHashCode();
-                hash = (hash * 397) ^ variation.MinimumPitchCents.GetHashCode();
-                hash = (hash * 397) ^ variation.MaximumPitchCents.GetHashCode();
-                hash = (hash * 397) ^ variation.MinimumAttenuationDecibels.GetHashCode();
-                hash = (hash * 397) ^ variation.MaximumAttenuationDecibels.GetHashCode();
-                hash = (hash * 397) ^ variation.UseShuffle.GetHashCode();
-                hash = (hash * 397) ^ variation.UseLowPass.GetHashCode();
-                hash = (hash * 397) ^ variation.MinimumLowPassHertz.GetHashCode();
-                return (hash * 397) ^ variation.MaximumLowPassHertz.GetHashCode();
-            }
+            DxAudioHashCode hash = new();
+            hash.Add(variation.UsePitchCents);
+            hash.Add(variation.MinimumPitchCents);
+            hash.Add(variation.MaximumPitchCents);
+            hash.Add(variation.MinimumAttenuationDecibels);
+            hash.Add(variation.MaximumAttenuationDecibels);
+            hash.Add(variation.UseShuffle);
+            hash.Add(variation.UseLowPass);
+            hash.Add(variation.MinimumLowPassHertz);
+            hash.Add(variation.MaximumLowPassHertz);
+            return hash.ToHashCode();
         }
 
         public readonly SfxCueOptions WithVariants(IEnumerable<SfxVariant> variants)
@@ -345,26 +343,25 @@ namespace WallstopStudios.DxAudio
 
         public override readonly int GetHashCode()
         {
-            unchecked
-            {
-                int hash = Variants != null ? RuntimeHelpers.GetHashCode(Variants) : 0;
-                hash = (hash * 397) ^ (Key != null ? StringComparer.Ordinal.GetHashCode(Key) : 0);
-                hash = (hash * 397) ^ (int)Priority;
-                hash = (hash * 397) ^ MinimumIntervalSeconds.GetHashCode();
-                hash = (hash * 397) ^ Loop.GetHashCode();
-                hash = (hash * 397) ^ Volume.GetHashCode();
-                hash = (hash * 397) ^ PitchJitter.GetHashCode();
-                hash = (hash * 397) ^ VariationHashCode(Variation);
-                hash = (hash * 397) ^ SpatialBlend.GetHashCode();
-                hash = (hash * 397) ^ FalloffStartUnits.GetHashCode();
-                hash = (hash * 397) ^ FalloffEndUnits.GetHashCode();
-                hash = (hash * 397) ^ HeardCentred.GetHashCode();
-                hash = (hash * 397) ^ (FollowsTakeOf != null ? FollowsTakeOf.GetHashCode() : 0);
-                hash = (hash * 397) ^ IgnoresListenerPause.GetHashCode();
-                hash = (hash * 397) ^ (MixerGroupOverride != null ? MixerGroupOverride.GetHashCode() : 0);
-                hash = (hash * 397) ^ (Chain != null ? Chain.GetHashCode() : 0);
-                return (hash * 397) ^ (Graph != null ? Graph.GetHashCode() : 0);
-            }
+            DxAudioHashCode hash = new();
+            hash.AddReference(Variants);
+            hash.Add(Key);
+            hash.Add((int)Priority);
+            hash.Add(MinimumIntervalSeconds);
+            hash.Add(Loop);
+            hash.Add(Volume);
+            hash.Add(PitchJitter);
+            hash.Add(VariationHashCode(Variation));
+            hash.Add(SpatialBlend);
+            hash.Add(FalloffStartUnits);
+            hash.Add(FalloffEndUnits);
+            hash.Add(HeardCentred);
+            hash.Add(FollowsTakeOf);
+            hash.Add(IgnoresListenerPause);
+            hash.Add(MixerGroupOverride);
+            hash.Add(Chain);
+            hash.Add(Graph);
+            return hash.ToHashCode();
         }
     }
 }

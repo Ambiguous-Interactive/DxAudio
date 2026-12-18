@@ -100,10 +100,8 @@ or `Feature`. Bodies stay under 300 lines; bulk material moves to `.llm/referenc
    namespaces; `using` directives go inside the namespace. Never use an `init` accessor or a `record`: Unity's
    profile has no `System.Runtime.CompilerServices.IsExternalInit`, so the assembly fails to compile there while
    `.net-tests` passes (a real CI failure, session 018).
-2. Format with CSharpier (`dotnet tool run csharpier format`). Tools are pinned in `.config/dotnet-tools.json`; never
-   hand-format.
-3. Explicit types and explicit access modifiers. Braces on every body. Prefer `sealed` and `readonly` where behavior
-   allows.
+2. Format with CSharpier (`dotnet tool run csharpier format`). Tools are pinned in `.config/dotnet-tools.json`; never hand-format.
+3. Explicit types and explicit access modifiers. Braces on every body. Prefer `sealed` and `readonly` where behavior allows.
 4. Comparison operators read ascending: only `<`, `<=`, and `==` against the left operand. Write `0 < count`, not
    `count > 0`. Enforced by source review and the lint suite.
 5. No LINQ in `Runtime/` or `Tests/`. Plain loops over concrete collection types keep audio paths allocation-free.
@@ -111,8 +109,7 @@ or `Feature`. Bodies stay under 300 lines; bulk material moves to `.llm/referenc
 7. Unity object null checks use the Unity `==`/`!=` operators. Never use `?.`, `??`, `is null`, or an implicit bool on a
    `UnityEngine.Object`; those bypass the destroyed-object check. Tests assert `Assert.That(value == null)` /
    `Assert.That(value != null)`.
-8. Public APIs validate inputs and prefer `TryXxx` plus `out` over exceptions for expected failure. Assign every `out`
-   immediately before its return.
+8. Public APIs validate inputs and prefer `TryXxx` plus `out` over exceptions for expected failure. Assign every `out` immediately before its return.
 9. One top-level type per file. Unity object types match their file name.
 10. `Runtime/Core` stays Unity-free. Engine types belong in `Runtime/Assets`, `Runtime/Players`, or the
     `UnityObjects.cs` shim.
@@ -123,8 +120,7 @@ or `Feature`. Bodies stay under 300 lines; bulk material moves to `.llm/referenc
     Keep `Documentation~` and development tools out of the archive. Verify with `npm run package:check`.
 13. Keep the public API additive where possible. Removing or renaming a public member is a breaking change and needs a
     migration note. Bump the minor version during 0.x and the major version from 1.0.0.
-14. Audio callbacks and per-frame code must not allocate, box, or log in the steady state. Measure with the allocation
-    probe before claiming a fix.
+14. Audio callbacks and per-frame code must not allocate, box, or log in the steady state. Measure with the allocation probe before claiming a fix.
 15. Never hide a compiler warning. Every assembly compiles with warnings as errors: Unity feeds the generated
     `csc.rsp` and `WarningsAsErrors.ruleset` beside each assembly definition into that compile, and
     `scripts/sync_compiler_policy.py` writes them for local and CI runs. They are gitignored, so no consumer inherits
@@ -161,6 +157,10 @@ or `Feature`. Bodies stay under 300 lines; bulk material moves to `.llm/referenc
     across all of `Runtime/` in the fast check, the gate, and CI.
 20. Options structs (`SfxCueOptions`, `MusicTrackOptions`, `SfxPlayOptions`, `MusicPlayOptions`, and new options structs) pair
     property setters with zero-allocation `readonly` fluent `With*` methods; see [product decisions](./references/product-decisions.md#fluent-builders-on-options-structs).
+21. Make every hash code with the internal `DxAudioHashCode`: add each field that equality compares, then return `ToHashCode()`. Use `AddReference` for a field
+    compared with `ReferenceEquals`, cast an enum to its underlying type, and add a non-primitive struct's own `GetHashCode()`. `System.HashCode` and a string's or
+    tuple's own hash take a random seed in each process; a float's own hash and a hand-written combine skip the helper's rules for both zeros, NaN and destroyed
+    Unity objects. `.net-tests/Catalog/HashCodes.cs` refuses each in the fast check, the gate, and CI, in the folders its `Scope` names; #491 and #492 widen it.
 
 ### Testing
 

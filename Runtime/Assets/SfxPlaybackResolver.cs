@@ -309,17 +309,11 @@ namespace WallstopStudios.DxAudio
 
             public override int GetHashCode()
             {
-                unchecked
-                {
-                    int hash = !ReferenceEquals(Cue, null) ? Cue.GetHashCode() : 0;
-                    hash = (hash * 397) ^ (Filtered ? 1 : 0);
-                    if (Context != null)
-                    {
-                        hash = (hash * 397) ^ StringComparer.Ordinal.GetHashCode(Context);
-                    }
-
-                    return hash;
-                }
+                DxAudioHashCode hash = new();
+                hash.AddReference(Cue);
+                hash.Add(Filtered);
+                hash.Add(Context);
+                return hash.ToHashCode();
             }
         }
 

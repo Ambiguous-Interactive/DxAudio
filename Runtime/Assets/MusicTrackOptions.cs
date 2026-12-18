@@ -169,17 +169,16 @@ namespace WallstopStudios.DxAudio
 
         public override readonly int GetHashCode()
         {
-            unchecked
-            {
-                int hash = Clip != null ? Clip.GetHashCode() : 0;
-                hash = (hash * 397) ^ (Context != null ? StringComparer.Ordinal.GetHashCode(Context) : 0);
-                hash = (hash * 397) ^ Loop.GetHashCode();
-                hash = (hash * 397) ^ VolumeScale.GetHashCode();
-                hash = (hash * 397) ^ StartTimeSeconds.GetHashCode();
-                hash = (hash * 397) ^ (int)ClipLoadType;
-                hash = (hash * 397) ^ (Chain != null ? Chain.GetHashCode() : 0);
-                return (hash * 397) ^ (Graph != null ? Graph.GetHashCode() : 0);
-            }
+            DxAudioHashCode hash = new();
+            hash.Add(Clip);
+            hash.Add(Context);
+            hash.Add(Loop);
+            hash.Add(VolumeScale);
+            hash.Add(StartTimeSeconds);
+            hash.Add((int)ClipLoadType);
+            hash.Add(Chain);
+            hash.Add(Graph);
+            return hash.ToHashCode();
         }
     }
 }

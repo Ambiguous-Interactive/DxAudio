@@ -60,7 +60,7 @@ namespace WallstopStudios.DxAudio
                 return 0;
             }
 
-            HashCode version = new();
+            DxAudioHashCode version = new();
             try
             {
                 HashGraphContentVersion(graph, ContentVersionVisited, ref version);
@@ -77,28 +77,28 @@ namespace WallstopStudios.DxAudio
         }
 
 #if UNITY_EDITOR
-        private static void HashGraphContentVersion(DspGraphAsset graph, HashSet<DspGraphAsset> visited, ref HashCode version)
+        private static void HashGraphContentVersion(DspGraphAsset graph, HashSet<DspGraphAsset> visited, ref DxAudioHashCode version)
         {
             if (graph == null)
             {
                 return;
             }
 
-            version.Add(graph.GetHashCode());
+            version.Add(graph);
             if (!visited.Add(graph))
             {
                 return;
             }
 
             version.Add(UnityEditor.EditorUtility.GetDirtyCount(graph));
-            version.Add(graph.LoopLength);
+            version.Add(graph.LoopLength.GetHashCode());
 
             IReadOnlyList<DspExposedKnob> exposedKnobs = graph.ExposedKnobs;
             int exposedCount = exposedKnobs.Count;
             version.Add(exposedCount);
             for (int index = 0; index < exposedCount; ++index)
             {
-                version.Add(exposedKnobs[index]);
+                version.Add(exposedKnobs[index].GetHashCode());
             }
 
             IReadOnlyList<DspGraphNode> nodes = graph.Nodes;
@@ -115,14 +115,14 @@ namespace WallstopStudios.DxAudio
                 DspSourceAsset source = node.Source;
                 if (source != null)
                 {
-                    version.Add(source.GetHashCode());
+                    version.Add(source);
                     version.Add(UnityEditor.EditorUtility.GetDirtyCount(source));
                 }
 
                 DspChainAsset chain = node.Chain;
                 if (chain != null)
                 {
-                    version.Add(chain.GetHashCode());
+                    version.Add(chain);
                     version.Add(UnityEditor.EditorUtility.GetDirtyCount(chain));
                     IReadOnlyList<DspEffectAsset> effects = chain.Effects;
                     int effectCount = effects.Count;
@@ -131,7 +131,7 @@ namespace WallstopStudios.DxAudio
                         DspEffectAsset effect = effects[effectIndex];
                         if (effect != null)
                         {
-                            version.Add(effect.GetHashCode());
+                            version.Add(effect);
                             version.Add(UnityEditor.EditorUtility.GetDirtyCount(effect));
                         }
                     }
@@ -148,7 +148,7 @@ namespace WallstopStudios.DxAudio
                 version.Add(knobCount);
                 for (int knobIndex = 0; knobIndex < knobCount; ++knobIndex)
                 {
-                    version.Add(knobValues[knobIndex]);
+                    version.Add(knobValues[knobIndex].GetHashCode());
                 }
             }
         }
@@ -461,7 +461,7 @@ namespace WallstopStudios.DxAudio
 
             private static int ComputeHash(int graphId, int graphContentVersion, ulong seed, int frames, int rate, int channels, float attenuation, List<SfxRenderKnob> knobs)
             {
-                HashCode hash = new();
+                DxAudioHashCode hash = new();
                 hash.Add(graphId);
                 hash.Add(graphContentVersion);
                 hash.Add(seed);
@@ -474,7 +474,7 @@ namespace WallstopStudios.DxAudio
                     hash.Add(knobs.Count);
                     foreach (SfxRenderKnob knob in knobs)
                     {
-                        hash.Add(knob);
+                        hash.Add(knob.GetHashCode());
                     }
                 }
                 else

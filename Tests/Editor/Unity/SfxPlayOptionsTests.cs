@@ -272,6 +272,19 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             }
         }
 
+        [Test]
+        public void OptionsWithADestroyedFollowTargetEqualAndHashLikeOptionsWithNone()
+        {
+            using MadeObjects made = new();
+            GameObject target = made.Track(new GameObject("target"));
+            SfxPlayOptions following = SfxPlayOptions.Default.WithFollowTarget(target.transform).WithContext("wood");
+            made.DestroyNow(target);
+            SfxPlayOptions none = SfxPlayOptions.Default.WithContext("wood");
+
+            Assert.That(following.Equals(none), Is.True, "Unity's == treats a destroyed target as null");
+            Assert.That(following.GetHashCode(), Is.EqualTo(none.GetHashCode()), "equal options must hash alike");
+        }
+
         [TestCase(0.8f, 0.5f, 0.4f)]
         [TestCase(0.8f, 1f, 0.8f)]
         [TestCase(0.8f, 0f, 0f)]
