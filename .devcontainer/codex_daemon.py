@@ -90,22 +90,36 @@ def version_key(text: str) -> VersionKey | None:
         return None
     suffix = match.group(4) or ""
     prerelease = suffix[1:] if suffix.startswith("-") else ""
-    identifiers = tuple(
-        (0, int(part), "") if part.isdigit() else (1, 0, part)
-        for part in prerelease.split(".")
-        if prerelease
-    )
-    return (
-        int(match.group(1)),
-        int(match.group(2)),
-        int(match.group(3)),
-        0 if prerelease else 1,
-        identifiers,
-    )
+    try:
+        identifiers = tuple(
+            (0, int(part), "") if part.isdigit() else (1, 0, part)
+            for part in prerelease.split(".")
+            if prerelease
+        )
+        return (
+            int(match.group(1)),
+            int(match.group(2)),
+            int(match.group(3)),
+            0 if prerelease else 1,
+            identifiers,
+        )
+    except ValueError:
+        # A number past Python's int-string digit limit names no real release.
+        return None
+
+
+def clean_version(text: str) -> str:
+    """Return the first version in ``text``, without any prefix, or an empty string when it names none."""
+    match = VERSION_PATTERN.search(text)
+    return match.group(0) if match is not None and version_key(text) is not None else ""
 
 
 def probe_version(resolved: str) -> str:
-    """Return the version ``resolved --version`` prints, or an empty string."""
+    """Return the version a successful ``resolved --version`` prints on stdout, or an empty string.
+
+    Like Codex itself, this ignores stderr and a failed run, whose messages can
+    echo a release folder such as ``0.180.0-x86_64-unknown-linux-musl``.
+    """
     try:
         completed = subprocess.run(  # noqa: S603 - resolved binary path with fixed flag.
             [resolved, "--version"],
@@ -119,8 +133,7 @@ def probe_version(resolved: str) -> str:
         )
     except (OSError, subprocess.SubprocessError):
         return ""
-    match = VERSION_PATTERN.search((completed.stdout or "") + (completed.stderr or ""))
-    return match.group(0) if match else ""
+    return "" if completed.returncode else clean_version(completed.stdout or "")
 
 
 def installed_daemon_version() -> str:
@@ -128,34 +141,39 @@ def installed_daemon_version() -> str:
 
     Codex keeps a new daemon's package under
     ``$CODEX_HOME/packages/app-server-daemon/current``, with the binary in
-    ``bin/`` or, for an older layout, beside it. Only a failed update needs
-    this, because a successful one reports the version itself.
+    ``bin/`` or, for an older layout, beside it. A volume that predates that
+    root still runs ``packages/standalone/current`` until an update migrates
+    it. Only a failed update needs this, because a successful one reports the
+    version itself.
     """
-    configured = os.environ.get("CODEX_HOME", "")
-    current = (
-        (Path(configured) if configured else Path.home() / ".codex")
-        / "packages"
-        / "app-server-daemon"
-        / "current"
-    )
-    name = "codex.exe" if sys.platform == "win32" else "codex"
-    for candidate in (current / "bin" / name, current / name):
-        if candidate.is_file():
-            return probe_version(str(candidate))
+    try:
+        configured = os.environ.get("CODEX_HOME", "")
+        packages = (Path(configured) if configured else Path.home() / ".codex") / "packages"
+        current = packages / "app-server-daemon" / "current"
+        if not (current.is_symlink() or current.exists()):
+            current = packages / "standalone" / "current"
+        name = "codex.exe" if sys.platform == "win32" else "codex"
+        for candidate in (current / "bin" / name, current / name):
+            if candidate.is_file():
+                return probe_version(str(candidate))
+    except (OSError, RuntimeError):
+        # An unreadable package folder or an unknown home reads as no daemon, so the CLI copy still runs.
+        return ""
     return ""
 
 
 def last_report(stdout: str) -> dict[str, object] | None:
-    """Return the last JSON object line the update printed, if any."""
-    for line in reversed(stdout.splitlines()):
+    """Return the last JSON object line with a ``status`` the update printed, if any."""
+    # Only newlines end a report: serde_json writes U+2028 and U+2029 inside strings unescaped.
+    for line in reversed(stdout.split("\n")):
         candidate = line.strip()
         if not candidate.startswith("{"):
             continue
         try:
             parsed: object = json.loads(candidate)
-        except ValueError:
+        except (ValueError, RecursionError):
             continue
-        if isinstance(parsed, dict):
+        if isinstance(parsed, dict) and "status" in parsed:
             return cast("dict[str, object]", parsed)
     return None
 
@@ -185,7 +203,7 @@ def run_update(resolved: str, arguments: Sequence[str], timeout: int) -> tuple[s
         return "", "printed no status report"
     status = report.get("status")
     installed = report.get("installedVersion")
-    version = installed if isinstance(installed, str) and version_key(installed) is not None else ""
+    version = clean_version(installed) if isinstance(installed, str) else ""
     if status == "unsupported":
         # Codex still names the version already installed, though nothing was updated.
         return version, UNSUPPORTED
@@ -212,7 +230,7 @@ def align() -> int:
     cli_key = version_key(cli)
     if cli_key is None:
         print(
-            f"⚠️  {COMMAND} --version reported no version; skipping the daemon alignment.",
+            f"⚠️  {COMMAND} --version gave no version; skipping the daemon alignment.",
             file=sys.stderr,
         )
         return 0
@@ -241,9 +259,18 @@ def align() -> int:
             f"   Codex daemon pinned to CLI {pinned} because the production update {reason}; the next start retries production updates."
         )
         return 0
+    pin_reason = pin_failure or f"installed {pinned}, older than CLI {cli}"
+    # A timed-out production install keeps going in its own session and can finish while the copy runs.
+    late = installed_daemon_version()
+    late_key = version_key(late)
+    if late_key is not None and cli_key <= late_key:
+        print(
+            f"   Codex daemon {late} is at or past CLI {cli}, though the production update {reason} and the CLI copy {pin_reason}."
+        )
+        return 0
     print(
         f"⚠️  Codex daemon alignment failed: the production update {reason}, and the CLI copy "
-        f"{pin_failure or f'installed {pinned}, older than CLI {cli}'}. The first session may run an older "
+        f"{pin_reason}. The first session may run an older "
         f"daemon that hides newer models. Run '{COMMAND} app-server daemon update' to retry.",
         file=sys.stderr,
     )

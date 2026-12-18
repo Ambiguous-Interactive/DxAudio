@@ -667,7 +667,10 @@ def case_antigravity_refresh_updates_and_tolerates_failure() -> None:
 # Plays the shapes the real CLI prints (pinned from codex-cli 0.177.3): one
 # JSON report per update, a null installedVersion with status "unsupported"
 # on a volume with no daemon package yet, status "unsupported" beside the
-# version already installed, and a prompt-free pinned CLI copy.
+# version already installed, and a prompt-free pinned CLI copy. ok-trailing
+# adds a non-report JSON line and one nested past Python's recursion limit;
+# fail-installed is a failed CLI copy while a timed-out production install
+# finishes in the background.
 CODEX_STUB = r"""#!/usr/bin/env bash
 cli="${CODEX_CLI_VERSION:-0.177.3}"
 if [ "$1" = "--version" ]; then printf 'codex-cli %s\n' "$cli"; exit 0; fi
@@ -681,6 +684,12 @@ else
 fi
 case "$mode" in
   ok) printf 'progress line\n{"status":"updated","installedVersion":"%s","runningVersion":null}\n' "$version" ;;
+  ok-trailing)
+    printf '{"status":"updated","installedVersion":"%s","runningVersion":null}\n{"event":"done"}\n{"a":' "$version"
+    head -c 100000 /dev/zero | tr '\0' '['; printf '\n' ;;
+  fail-installed)
+    bin="$CODEX_HOME/packages/app-server-daemon/current/bin"; mkdir -p "$bin"
+    printf '#!/usr/bin/env bash\nprintf "codex-cli %s\\n"\n' "$cli" > "$bin/codex"; chmod +x "$bin/codex"; exit 1 ;;
   unsupported) printf '{"status":"unsupported","installedVersion":null,"runningVersion":null}\n' ;;
   unsupported-installed) printf '{"status":"unsupported","installedVersion":"%s","runningVersion":null}\n' "$version" ;;
   silent) printf 'no report\n' ;;
@@ -758,6 +767,15 @@ def case_codex_daemon_keeps_production_updates_when_current() -> None:
             assert_exit_code(0, f"production {production} at or past CLI {cli} exits zero", code)
             assert_true(calls == [PRODUCTION_CALL], f"production {production} is not older than CLI {cli}, so it must not be pinned, got {calls}")
 
+        # A prefixed version, a later non-report line and a line nested past the recursion limit still leave the report.
+        code, output, calls = run_codex_daemon(sandbox, CODEX_PRODUCTION_MODE="ok-trailing", CODEX_PRODUCTION_VERSION="codex-cli 0.177.3")
+        assert_exit_code(0, "a report followed by other JSON lines exits zero", code)
+        assert_true(calls == [PRODUCTION_CALL], f"the report before other JSON lines should count, got {calls}")
+        assert_true(
+            "Codex daemon 0.177.3 (production updates on; CLI 0.177.3)." in output,
+            f"the version should be reported without its prefix, got:\n{output}",
+        )
+
         # An unsupported update still names the installed daemon, and pinning the CLI would downgrade a newer one.
         code, output, calls = run_codex_daemon(sandbox, CODEX_PRODUCTION_MODE="unsupported-installed", CODEX_PRODUCTION_VERSION="0.180.0")
         assert_exit_code(0, "an unsupported update of a newer daemon exits zero", code)
@@ -783,6 +801,7 @@ def case_codex_daemon_pins_cli_when_production_falls_short() -> None:
             ({"CODEX_PRODUCTION_MODE": "unsupported"}, "reported status unsupported"),
             ({"CODEX_PRODUCTION_MODE": "unsupported-installed"}, "reported status unsupported"),
             ({"CODEX_PRODUCTION_MODE": "silent"}, "printed no status report"),
+            ({"CODEX_PRODUCTION_VERSION": "9" * 5000 + ".0.0"}, "installed nothing (status updated)"),
             (
                 {"CODEX_PRODUCTION_MODE": "hang", "DXAUDIO_CODEX_DAEMON_UPDATE_TIMEOUT_SECONDS": "1"},
                 "timed out after 1s",
@@ -793,7 +812,7 @@ def case_codex_daemon_pins_cli_when_production_falls_short() -> None:
             assert_exit_code(0, f"a production shortfall ({reason}) still exits zero", code)
             assert_true(calls == [PRODUCTION_CALL, PIN_CALL], f"a production shortfall ({reason}) should pin the CLI, got {calls}")
             assert_true(
-                "Codex daemon pinned to CLI 0.177.3" in output and reason in output,
+                "Codex daemon pinned to CLI 0.177.3" in output and reason in output and "Traceback" not in output,
                 f"the pin should name its reason ({reason}), got:\n{output}",
             )
         print(output)
@@ -815,17 +834,21 @@ def case_codex_daemon_warns_when_alignment_fails() -> None:
         )
 
         # A failed update names no version, so the installed daemon's own binary decides whether the CLI copy would downgrade it.
-        current = sandbox.home / ".codex" / "packages" / "app-server-daemon" / "current"
-        for layout in ("bin/codex", "codex"):
-            for daemon, pins in (("0.180.0", False), ("0.177.3", False), ("0.174.0", True)):
-                binary = current / layout
+        # The binary's version counts only from a successful run, and a volume with no new package root still runs the standalone one.
+        packages = sandbox.home / ".codex" / "packages"
+        for layout in ("app-server-daemon/current/bin/codex", "app-server-daemon/current/codex", "standalone/current/bin/codex"):
+            for daemon, status, pins in (("0.180.0", 0, False), ("0.177.3", 0, False), ("0.174.0", 0, True), ("0.180.0", 1, True)):
+                binary = packages / layout
                 binary.parent.mkdir(parents=True, exist_ok=True)
-                sandbox.write_stub(binary, f"#!/usr/bin/env bash\nprintf 'codex-cli {daemon}\\n'\n")
+                sandbox.write_stub(binary, f"#!/usr/bin/env bash\nprintf 'codex-cli {daemon}\\n'\nexit {status}\n")
                 code, output, calls = run_codex_daemon(sandbox, CODEX_PRODUCTION_MODE="fail")
-                binary.unlink()
+                shutil.rmtree(packages)
                 assert_exit_code(0, f"a failed update over daemon {daemon} ({layout}) exits zero", code)
                 expected = [PRODUCTION_CALL, PIN_CALL] if pins else [PRODUCTION_CALL]
-                assert_true(calls == expected, f"daemon {daemon} at current/{layout} should {'' if pins else 'not '}be pinned, got {calls}")
+                assert_true(
+                    calls == expected,
+                    f"daemon {daemon} exiting {status} at {layout} should {'' if pins else 'not '}be pinned, got {calls}",
+                )
                 if not pins:
                     assert_true(
                         f"Codex daemon {daemon} kept" in output and "exited 1" in output,
@@ -839,6 +862,35 @@ def case_codex_daemon_warns_when_alignment_fails() -> None:
         assert_true(
             "Codex daemon alignment failed" in output and "reported status unsupported" in output and "pinned" not in output,
             f"an unsupported CLI copy should warn, not claim a pin, got:\n{output}",
+        )
+
+        # An unreadable package folder reads as no daemon, so the CLI copy runs instead of a traceback.
+        packages.mkdir(parents=True)
+        packages.chmod(0)
+        try:
+            code, output, calls = run_codex_daemon(sandbox, CODEX_PRODUCTION_MODE="fail")
+        finally:
+            packages.chmod(0o755)
+        shutil.rmtree(packages)
+        assert_exit_code(0, "an unreadable package folder still aligns", code)
+        assert_true(
+            calls == [PRODUCTION_CALL, PIN_CALL] and "Traceback" not in output,
+            f"an unreadable package folder should fall back to the CLI copy, got {calls}:\n{output}",
+        )
+
+        # A timed-out production install keeps going and can finish while the CLI copy runs and fails.
+        code, output, calls = run_codex_daemon(
+            sandbox,
+            CODEX_PRODUCTION_MODE="hang",
+            DXAUDIO_CODEX_DAEMON_UPDATE_TIMEOUT_SECONDS="1",
+            CODEX_PIN_MODE="fail-installed",
+        )
+        shutil.rmtree(packages, ignore_errors=True)
+        assert_exit_code(0, "a late production install exits zero", code)
+        assert_true(calls == [PRODUCTION_CALL, PIN_CALL], f"both updates should be attempted, got {calls}")
+        assert_true(
+            "Codex daemon 0.177.3 is at or past CLI 0.177.3" in output and "alignment failed" not in output,
+            f"a daemon that finished in the background needs no warning, got:\n{output}",
         )
 
         # Past Python's 4,300-digit limit, int() would raise, and a huge timeout would overflow the wait.
