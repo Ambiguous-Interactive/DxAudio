@@ -6,8 +6,9 @@ namespace WallstopStudios.DxAudio
     /// <summary>Additive authoring options for <see cref="MusicTrack.Create(in MusicTrackOptions)"/>.</summary>
     /// <remarks>
     /// Both <see cref="Default"/> and an uninitialized <c>new MusicTrackOptions()</c> match the default
-    /// values of <c>MusicTrack.Create</c>. Assign any property explicitly, including false or
-    /// zero, to override its default.
+    /// values of <c>MusicTrack.Create</c>. Assign any property explicitly or chain a fluent <c>With*</c>
+    /// method, including false or zero, to override its default. Every <c>With*</c> method returns a
+    /// modified copy without mutating the source value.
     /// </remarks>
     public struct MusicTrackOptions : IEquatable<MusicTrackOptions>
     {
@@ -91,6 +92,62 @@ namespace WallstopStudios.DxAudio
         {
             this = new();
             _clip = clip;
+        }
+
+        public readonly MusicTrackOptions WithClip(AudioClip clip)
+        {
+            MusicTrackOptions copy = this;
+            copy.Clip = clip;
+            return copy;
+        }
+
+        public readonly MusicTrackOptions WithContext(string context)
+        {
+            MusicTrackOptions copy = this;
+            copy.Context = context;
+            return copy;
+        }
+
+        public readonly MusicTrackOptions WithLoop(bool loop = true)
+        {
+            MusicTrackOptions copy = this;
+            copy.Loop = loop;
+            return copy;
+        }
+
+        public readonly MusicTrackOptions WithVolumeScale(float volumeScale)
+        {
+            MusicTrackOptions copy = this;
+            copy.VolumeScale = volumeScale;
+            return copy;
+        }
+
+        public readonly MusicTrackOptions WithStartTimeSeconds(float startTimeSeconds)
+        {
+            MusicTrackOptions copy = this;
+            copy.StartTimeSeconds = startTimeSeconds;
+            return copy;
+        }
+
+        public readonly MusicTrackOptions WithClipLoadType(MusicClipLoadType clipLoadType)
+        {
+            MusicTrackOptions copy = this;
+            copy.ClipLoadType = clipLoadType;
+            return copy;
+        }
+
+        public readonly MusicTrackOptions WithChain(DspChainAsset chain)
+        {
+            MusicTrackOptions copy = this;
+            copy.Chain = chain;
+            return copy;
+        }
+
+        public readonly MusicTrackOptions WithGraph(DspGraphAsset graph)
+        {
+            MusicTrackOptions copy = this;
+            copy.Graph = graph;
+            return copy;
         }
 
         public readonly bool Equals(MusicTrackOptions other)

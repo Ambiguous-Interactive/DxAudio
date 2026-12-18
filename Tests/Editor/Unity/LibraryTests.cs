@@ -19,6 +19,16 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             return made.Track(AudioClip.Create("test clip", samples, 1, Frequency, stream: false));
         }
 
+        private static SfxCueOptions DeriveCueOptions(in SfxCueOptions template, DspChainAsset chain, DspGraphAsset graph)
+        {
+            return template.WithKey("branch-b").WithPriority(SfxPriority.High).WithVolume(0.9f).WithChain(chain).WithGraph(graph);
+        }
+
+        private static MusicTrackOptions DeriveTrackOptions(in MusicTrackOptions template, DspGraphAsset graph)
+        {
+            return template.WithContext("stealth").WithClipLoadType(MusicClipLoadType.Streaming).WithGraph(graph);
+        }
+
         [TestCase(float.NaN)]
         [TestCase(float.PositiveInfinity)]
         [TestCase(float.NegativeInfinity)]
@@ -516,6 +526,292 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             Assert.That(zeroOptions, Is.EqualTo(explicitDefault));
             Assert.That(zeroOptions.GetHashCode(), Is.EqualTo(explicitDefault.GetHashCode()));
             Assert.That(zeroOptions, Is.Not.EqualTo(explicitZero));
+        }
+
+        [Test]
+        public void SfxCueOptionsFluentBuildersMatchInitializersAndDoNotMutateTemplate()
+        {
+            using MadeObjects made = new();
+            SfxVariant[] variants = { Variant(made), Variant(made) };
+            SfxVariant[] otherVariants = { Variant(made) };
+            SfxCue leader = made.Track(SfxCue.Create(new[] { Variant(made) }, key: "leader"));
+            DspChainAsset chain = made.Track(DspChainAsset.Create(new[] { made.Track(DspLimiterAsset.Create()) }));
+            DspGraphAsset graph = made.Track(
+                DspGraphAsset.Create(new[] { new DspGraphNode("in", null), new DspGraphNode("out", null) }, new[] { new DspGraphEdge("in", "out") }, "in", "out")
+            );
+            SfxVariation variation = new(true, -120f, 180f, -6f, -1f)
+            {
+                UseShuffle = true,
+                UseLowPass = true,
+                MinimumLowPassHertz = 3_000f,
+                MaximumLowPassHertz = 9_000f,
+            };
+
+            SfxCue legacyFull = made.Track(
+                SfxCue.CreateWithVariation(
+                    variants,
+                    variation,
+                    key: "full-cue",
+                    priority: SfxPriority.High,
+                    minimumIntervalSeconds: 0.25f,
+                    loop: true,
+                    volume: 0.65f,
+                    pitchJitter: 0.15f,
+                    spatialBlend: 1.5f,
+                    falloffStartUnits: -4f,
+                    falloffEndUnits: 55f,
+                    heardCentred: true,
+                    followsTakeOf: leader,
+                    ignoresListenerPause: true,
+                    mixerGroupOverride: null,
+                    chain: chain,
+                    graph: graph
+                )
+            );
+
+            SfxCueOptions initializerFull = new(variants)
+            {
+                Key = "full-cue",
+                Priority = SfxPriority.High,
+                MinimumIntervalSeconds = 0.25f,
+                Loop = true,
+                Volume = 0.65f,
+                PitchJitter = 0.15f,
+                Variation = variation,
+                SpatialBlend = 1.5f,
+                FalloffStartUnits = -4f,
+                FalloffEndUnits = 55f,
+                HeardCentred = true,
+                FollowsTakeOf = leader,
+                IgnoresListenerPause = true,
+                MixerGroupOverride = null,
+                Chain = chain,
+                Graph = graph,
+            };
+
+            SfxCueOptions fluentFull = SfxCueOptions
+                .Default.WithVariants(variants)
+                .WithKey("full-cue")
+                .WithPriority(SfxPriority.High)
+                .WithMinimumIntervalSeconds(0.25f)
+                .WithLoop()
+                .WithVolume(0.65f)
+                .WithPitchJitter(0.15f)
+                .WithVariation(in variation)
+                .WithSpatialBlend(1.5f)
+                .WithFalloffStartUnits(-4f)
+                .WithFalloffEndUnits(55f)
+                .WithHeardCentred()
+                .WithFollowsTakeOf(leader)
+                .WithIgnoresListenerPause()
+                .WithMixerGroupOverride(null)
+                .WithChain(chain)
+                .WithGraph(graph);
+
+            Assert.That(fluentFull, Is.EqualTo(initializerFull));
+            Assert.That(fluentFull.GetHashCode(), Is.EqualTo(initializerFull.GetHashCode()));
+
+            SfxCue fromFluent = made.Track(SfxCue.Create(in fluentFull));
+            Assert.That(fromFluent.Key, Is.EqualTo(legacyFull.Key));
+            Assert.That(fromFluent.Variants.Count, Is.EqualTo(legacyFull.Variants.Count));
+            Assert.That(fromFluent.Variants[0].Clip == legacyFull.Variants[0].Clip, Is.True);
+            Assert.That(fromFluent.Variants[1].Clip == legacyFull.Variants[1].Clip, Is.True);
+            Assert.That(fromFluent.Priority, Is.EqualTo(legacyFull.Priority));
+            Assert.That(fromFluent.MinimumIntervalSeconds, Is.EqualTo(legacyFull.MinimumIntervalSeconds));
+            Assert.That(fromFluent.IsLooping, Is.EqualTo(legacyFull.IsLooping));
+            Assert.That(fromFluent.Volume, Is.EqualTo(legacyFull.Volume));
+            Assert.That(fromFluent.PitchJitter, Is.EqualTo(legacyFull.PitchJitter));
+            Assert.That(fromFluent.Variation, Is.EqualTo(legacyFull.Variation));
+            Assert.That(fromFluent.SpatialBlend, Is.EqualTo(legacyFull.SpatialBlend));
+            Assert.That(fromFluent.FalloffStartUnits, Is.EqualTo(legacyFull.FalloffStartUnits));
+            Assert.That(fromFluent.FalloffEndUnits, Is.EqualTo(legacyFull.FalloffEndUnits));
+            Assert.That(fromFluent.IsHeardCentred, Is.EqualTo(legacyFull.IsHeardCentred));
+            Assert.That(fromFluent.FollowsTakeOf == legacyFull.FollowsTakeOf, Is.True);
+            Assert.That(fromFluent.IgnoresListenerPause, Is.EqualTo(legacyFull.IgnoresListenerPause));
+            Assert.That(fromFluent.MixerGroupOverride == legacyFull.MixerGroupOverride, Is.True);
+            Assert.That(fromFluent.Chain == legacyFull.Chain, Is.True);
+            Assert.That(fromFluent.Graph == legacyFull.Graph, Is.True);
+
+            // Explicit zero and false fluent overrides must replace non-zero defaults.
+            SfxCueOptions explicitZero = SfxCueOptions
+                .Default.WithPriority(SfxPriority.Low)
+                .WithMinimumIntervalSeconds(0f)
+                .WithLoop(false)
+                .WithVolume(0f)
+                .WithFalloffStartUnits(0f)
+                .WithFalloffEndUnits(0f)
+                .WithHeardCentred(false)
+                .WithIgnoresListenerPause(false);
+            SfxCue silentZero = made.Track(SfxCue.Create(in explicitZero));
+            Assert.That(silentZero.Priority, Is.EqualTo(SfxPriority.Low));
+            Assert.That(silentZero.MinimumIntervalSeconds, Is.Zero);
+            Assert.That(silentZero.IsLooping, Is.False);
+            Assert.That(silentZero.Volume, Is.Zero);
+            Assert.That(silentZero.FalloffStartUnits, Is.Zero);
+            Assert.That(silentZero.FalloffEndUnits, Is.Zero);
+            Assert.That(silentZero.IsHeardCentred, Is.False);
+            Assert.That(silentZero.IgnoresListenerPause, Is.False);
+
+            SfxCueOptions explicitDefault = SfxCueOptions
+                .Default.WithPriority(SfxPriority.Medium)
+                .WithMinimumIntervalSeconds(SfxCue.DefaultMinimumIntervalSeconds)
+                .WithVolume(1f)
+                .WithFalloffStartUnits(SfxCue.DefaultFalloffStartUnits)
+                .WithFalloffEndUnits(SfxCue.DefaultFalloffEndUnits);
+            Assert.That(explicitDefault, Is.EqualTo(SfxCueOptions.Default));
+            Assert.That(explicitDefault.GetHashCode(), Is.EqualTo(SfxCueOptions.Default.GetHashCode()));
+
+            // Fluent chaining and object initializers compose cleanly and never mutate a shared template.
+            SfxCueOptions template = new SfxCueOptions(variants) { Key = "base", Volume = 0.5f }
+                .WithPriority(SfxPriority.Low)
+                .WithLoop()
+                .WithHeardCentred()
+                .WithIgnoresListenerPause();
+
+            SfxCueOptions branchA = template.WithVariants(otherVariants).WithKey("branch-a").WithVolume(0f).WithLoop(false).WithHeardCentred(false).WithIgnoresListenerPause(false);
+
+            SfxCueOptions branchB = DeriveCueOptions(in template, chain, graph);
+
+            Assert.That(ReferenceEquals(template.Variants, variants), Is.True);
+            Assert.That(template.Key, Is.EqualTo("base"));
+            Assert.That(template.Volume, Is.EqualTo(0.5f));
+            Assert.That(template.Priority, Is.EqualTo(SfxPriority.Low));
+            Assert.That(template.Loop, Is.True);
+            Assert.That(template.HeardCentred, Is.True);
+            Assert.That(template.IgnoresListenerPause, Is.True);
+            Assert.That(template.Chain == null, Is.True);
+            Assert.That(template.Graph == null, Is.True);
+
+            Assert.That(ReferenceEquals(branchA.Variants, otherVariants), Is.True);
+            Assert.That(branchA.Key, Is.EqualTo("branch-a"));
+            Assert.That(branchA.Volume, Is.Zero);
+            Assert.That(branchA.Priority, Is.EqualTo(SfxPriority.Low));
+            Assert.That(branchA.Loop, Is.False);
+            Assert.That(branchA.HeardCentred, Is.False);
+            Assert.That(branchA.IgnoresListenerPause, Is.False);
+
+            Assert.That(ReferenceEquals(branchB.Variants, variants), Is.True);
+            Assert.That(branchB.Key, Is.EqualTo("branch-b"));
+            Assert.That(branchB.Priority, Is.EqualTo(SfxPriority.High));
+            Assert.That(branchB.Volume, Is.EqualTo(0.9f));
+            Assert.That(branchB.Loop, Is.True);
+            Assert.That(branchB.Chain == chain, Is.True);
+            Assert.That(branchB.Graph == graph, Is.True);
+
+            SfxCue inlineCue = made.Track(SfxCue.Create(new SfxCueOptions(variants).WithKey("inline").WithVolume(0.4f).WithLoop(true)));
+            Assert.That(inlineCue.Key, Is.EqualTo("inline"));
+            Assert.That(inlineCue.Volume, Is.EqualTo(0.4f));
+            Assert.That(inlineCue.IsLooping, Is.True);
+        }
+
+        [Test]
+        public void MusicTrackOptionsFluentBuildersMatchInitializersAndDoNotMutateTemplate()
+        {
+            using MadeObjects made = new();
+            AudioClip clip = Clip(made, seconds: 1f);
+            AudioClip otherClip = Clip(made, seconds: 2f);
+            DspChainAsset chain = made.Track(DspChainAsset.Create(new[] { made.Track(DspLimiterAsset.Create()) }));
+            DspGraphAsset graph = made.Track(
+                DspGraphAsset.Create(new[] { new DspGraphNode("in", null), new DspGraphNode("out", null) }, new[] { new DspGraphEdge("in", "out") }, "in", "out")
+            );
+
+            MusicTrack legacyFull = made.Track(
+                MusicTrack.CreateWithGraph(
+                    clip,
+                    graph,
+                    context: "boss",
+                    loop: false,
+                    volumeScale: 1.5f,
+                    startTimeSeconds: 0.25f,
+                    clipLoadType: MusicClipLoadType.Streaming,
+                    chain: chain
+                )
+            );
+            MusicTrackOptions initializerFull = new(clip)
+            {
+                Context = "boss",
+                Loop = false,
+                VolumeScale = 1.5f,
+                StartTimeSeconds = 0.25f,
+                ClipLoadType = MusicClipLoadType.Streaming,
+                Chain = chain,
+                Graph = graph,
+            };
+            MusicTrackOptions fluentFull = MusicTrackOptions
+                .Default.WithClip(clip)
+                .WithContext("boss")
+                .WithLoop(false)
+                .WithVolumeScale(1.5f)
+                .WithStartTimeSeconds(0.25f)
+                .WithClipLoadType(MusicClipLoadType.Streaming)
+                .WithChain(chain)
+                .WithGraph(graph);
+
+            Assert.That(fluentFull, Is.EqualTo(initializerFull));
+            Assert.That(fluentFull.GetHashCode(), Is.EqualTo(initializerFull.GetHashCode()));
+
+            MusicTrack fromFluent = made.Track(MusicTrack.Create(in fluentFull));
+            Assert.That(MusicTrack.SameMusic(fromFluent, legacyFull), Is.True);
+            Assert.That(fromFluent.Context, Is.EqualTo(legacyFull.Context));
+            Assert.That(fromFluent.Loop, Is.EqualTo(legacyFull.Loop));
+            Assert.That(fromFluent.VolumeScale, Is.EqualTo(legacyFull.VolumeScale));
+            Assert.That(fromFluent.StartTimeSeconds, Is.EqualTo(legacyFull.StartTimeSeconds));
+            Assert.That(fromFluent.ClipLoadType, Is.EqualTo(legacyFull.ClipLoadType));
+            Assert.That(fromFluent.Chain == legacyFull.Chain, Is.True);
+            Assert.That(fromFluent.Graph == legacyFull.Graph, Is.True);
+
+            // Explicit false and zero fluent overrides must replace non-zero defaults.
+            MusicTrackOptions explicitZero = new MusicTrackOptions(clip).WithLoop(false).WithVolumeScale(0f).WithClipLoadType(MusicClipLoadType.DecompressOnLoad);
+            MusicTrack nonLoopingSilent = made.Track(MusicTrack.Create(in explicitZero));
+            Assert.That(nonLoopingSilent.Loop, Is.False);
+            Assert.That(nonLoopingSilent.VolumeScale, Is.Zero);
+            Assert.That(nonLoopingSilent.ClipLoadType, Is.EqualTo(MusicClipLoadType.DecompressOnLoad));
+
+            MusicTrackOptions reenabledLoop = explicitZero.WithLoop();
+            Assert.That(reenabledLoop.Loop, Is.True);
+            Assert.That(explicitZero.Loop, Is.False);
+
+            MusicTrackOptions explicitDefault = MusicTrackOptions.Default.WithLoop().WithVolumeScale(1f).WithClipLoadType(MusicClipLoadType.Auto);
+            Assert.That(explicitDefault, Is.EqualTo(MusicTrackOptions.Default));
+            Assert.That(explicitDefault.GetHashCode(), Is.EqualTo(MusicTrackOptions.Default.GetHashCode()));
+
+            // Fluent chaining and object initializers compose cleanly and never mutate a shared template.
+            MusicTrackOptions template = new MusicTrackOptions(clip) { Context = "explore", VolumeScale = 0.7f }
+                .WithLoop(false)
+                .WithStartTimeSeconds(0.1f);
+
+            MusicTrackOptions branchA = template.WithClip(otherClip).WithContext("combat").WithLoop().WithVolumeScale(0f).WithChain(chain);
+
+            MusicTrackOptions branchB = DeriveTrackOptions(in template, graph);
+
+            Assert.That(template.Clip == clip, Is.True);
+            Assert.That(template.Context, Is.EqualTo("explore"));
+            Assert.That(template.VolumeScale, Is.EqualTo(0.7f));
+            Assert.That(template.Loop, Is.False);
+            Assert.That(template.StartTimeSeconds, Is.EqualTo(0.1f));
+            Assert.That(template.ClipLoadType, Is.EqualTo(MusicClipLoadType.Auto));
+            Assert.That(template.Chain == null, Is.True);
+            Assert.That(template.Graph == null, Is.True);
+
+            Assert.That(branchA.Clip == otherClip, Is.True);
+            Assert.That(branchA.Context, Is.EqualTo("combat"));
+            Assert.That(branchA.Loop, Is.True);
+            Assert.That(branchA.VolumeScale, Is.Zero);
+            Assert.That(branchA.StartTimeSeconds, Is.EqualTo(0.1f));
+            Assert.That(branchA.Chain == chain, Is.True);
+            Assert.That(branchA.Graph == null, Is.True);
+
+            Assert.That(branchB.Clip == clip, Is.True);
+            Assert.That(branchB.Context, Is.EqualTo("stealth"));
+            Assert.That(branchB.Loop, Is.False);
+            Assert.That(branchB.VolumeScale, Is.EqualTo(0.7f));
+            Assert.That(branchB.ClipLoadType, Is.EqualTo(MusicClipLoadType.Streaming));
+            Assert.That(branchB.Graph == graph, Is.True);
+
+            MusicTrack inlineTrack = made.Track(MusicTrack.Create(new MusicTrackOptions(clip).WithContext("inline").WithLoop(false).WithVolumeScale(0.25f)));
+            Assert.That(inlineTrack.Context, Is.EqualTo("inline"));
+            Assert.That(inlineTrack.Loop, Is.False);
+            Assert.That(inlineTrack.VolumeScale, Is.EqualTo(0.25f));
         }
 
         private sealed class FixedRandom : ISfxRandom

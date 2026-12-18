@@ -1381,6 +1381,121 @@ namespace WallstopStudios.DxAudio.Tests.Editor
         }
 
         [Test]
+        [Category(BaseCategory)]
+        public void FluentOptionsBuildersAllocateZeroBytes()
+        {
+            using MadeObjects made = new();
+            AudioClip clip = Clip(made);
+            SfxVariant[] variants = { new SfxVariant(clip) };
+            SfxCue leader = Cue(made, key: "leader");
+            DspChainAsset chain = made.Track(DspChainAsset.Create(new[] { made.Track(DspLimiterAsset.Create()) }));
+            DspGraphAsset graph = made.Track(
+                DspGraphAsset.Create(new[] { new DspGraphNode("in", null), new DspGraphNode("out", null) }, new[] { new DspGraphEdge("in", "out") }, "in", "out")
+            );
+            SfxVariation variation = new(true, -50f, 50f, -3f, 0f);
+            SfxCueOptions cueTemplate = new SfxCueOptions(variants).WithKey("template").WithVolume(0.5f);
+            MusicTrackOptions trackTemplate = new MusicTrackOptions(clip).WithContext("template").WithVolumeScale(0.8f);
+            SfxCueOptions expectedCue = new(variants)
+            {
+                Key = "cue",
+                Priority = SfxPriority.High,
+                MinimumIntervalSeconds = 0f,
+                Loop = true,
+                Volume = 0f,
+                PitchJitter = 0.1f,
+                Variation = variation,
+                SpatialBlend = 0.5f,
+                FalloffStartUnits = 0f,
+                FalloffEndUnits = 0f,
+                HeardCentred = true,
+                FollowsTakeOf = leader,
+                IgnoresListenerPause = true,
+                MixerGroupOverride = null,
+                Chain = chain,
+                Graph = graph,
+            };
+            SfxCueOptions expectedCueBranch = new(variants)
+            {
+                Key = "branch",
+                Volume = 0.25f,
+                Loop = false,
+            };
+            MusicTrackOptions expectedTrack = new(clip)
+            {
+                Context = "boss",
+                Loop = false,
+                VolumeScale = 0f,
+                StartTimeSeconds = 0.5f,
+                ClipLoadType = MusicClipLoadType.Streaming,
+                Chain = chain,
+                Graph = graph,
+            };
+            MusicTrackOptions expectedTrackBranch = new(clip)
+            {
+                Context = "branch",
+                Loop = true,
+                VolumeScale = 0.5f,
+            };
+            int verified = 0;
+
+            void ExerciseFluentBuilders()
+            {
+                SfxCueOptions cueOptions = SfxCueOptions
+                    .Default.WithVariants(variants)
+                    .WithKey("cue")
+                    .WithPriority(SfxPriority.High)
+                    .WithMinimumIntervalSeconds(0f)
+                    .WithLoop()
+                    .WithVolume(0f)
+                    .WithPitchJitter(0.1f)
+                    .WithVariation(in variation)
+                    .WithSpatialBlend(0.5f)
+                    .WithFalloffStartUnits(0f)
+                    .WithFalloffEndUnits(0f)
+                    .WithHeardCentred()
+                    .WithFollowsTakeOf(leader)
+                    .WithIgnoresListenerPause()
+                    .WithMixerGroupOverride(null)
+                    .WithChain(chain)
+                    .WithGraph(graph);
+
+                SfxCueOptions cueBranch = cueTemplate.WithKey("branch").WithVolume(0.25f).WithLoop(false);
+
+                MusicTrackOptions trackOptions = MusicTrackOptions
+                    .Default.WithClip(clip)
+                    .WithContext("boss")
+                    .WithLoop(false)
+                    .WithVolumeScale(0f)
+                    .WithStartTimeSeconds(0.5f)
+                    .WithClipLoadType(MusicClipLoadType.Streaming)
+                    .WithChain(chain)
+                    .WithGraph(graph);
+
+                MusicTrackOptions trackBranch = trackTemplate.WithContext("branch").WithLoop().WithVolumeScale(0.5f);
+
+                if (cueOptions.Equals(expectedCue) && cueBranch.Equals(expectedCueBranch) && trackOptions.Equals(expectedTrack) && trackBranch.Equals(expectedTrackBranch))
+                {
+                    ++verified;
+                }
+            }
+
+            Action exercise = ExerciseFluentBuilders;
+            for (int warmup = 0; warmup < WarmupCalls; ++warmup)
+            {
+                exercise();
+            }
+
+            Assert.That(verified, Is.EqualTo(WarmupCalls));
+            verified = 0;
+            AllocationCounter.AssertNoAllocations(exercise, MeasuredCalls, "Fluent SfxCueOptions and MusicTrackOptions builders");
+            Assert.That(verified, Is.EqualTo(MeasuredCalls));
+            Assert.That(cueTemplate.Key, Is.EqualTo("template"));
+            Assert.That(cueTemplate.Volume, Is.EqualTo(0.5f));
+            Assert.That(trackTemplate.Context, Is.EqualTo("template"));
+            Assert.That(trackTemplate.VolumeScale, Is.EqualTo(0.8f));
+        }
+
+        [Test]
         public void TheProfilerSeesASingleTransientAllocation()
         {
             Action allocate = static () => GC.KeepAlive(new byte[16]);

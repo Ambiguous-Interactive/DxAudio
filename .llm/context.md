@@ -159,6 +159,8 @@ or `Feature`. Bodies stay under 300 lines; bulk material moves to `.llm/referenc
     `AudioMath.ClampFinite` with in-range bounds, a finite in-range constant, or a local NaN-rejecting range guard on
     the same local, parameter, or immutable `readonly` field. `.net-tests/Catalog/FloatToIntCasts.cs` enforces this
     across all of `Runtime/` in the fast check, the gate, and CI.
+20. Options structs (`SfxCueOptions`, `MusicTrackOptions`, `SfxPlayOptions`, `MusicPlayOptions`, and new options structs) pair
+    property setters with zero-allocation `readonly` fluent `With*` methods; see [product decisions](./references/product-decisions.md#fluent-builders-on-options-structs).
 
 ### Testing
 
