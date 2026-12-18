@@ -666,7 +666,8 @@ def case_antigravity_refresh_updates_and_tolerates_failure() -> None:
 
 # Plays the shapes the real CLI prints (pinned from codex-cli 0.177.3): one
 # JSON report per update, a null installedVersion with status "unsupported"
-# on a volume with no daemon package yet, and a prompt-free pinned CLI copy.
+# on a volume with no daemon package yet, status "unsupported" beside the
+# version already installed, and a prompt-free pinned CLI copy.
 CODEX_STUB = r"""#!/usr/bin/env bash
 cli="${CODEX_CLI_VERSION:-0.177.3}"
 if [ "$1" = "--version" ]; then printf 'codex-cli %s\n' "$cli"; exit 0; fi
@@ -681,6 +682,7 @@ fi
 case "$mode" in
   ok) printf 'progress line\n{"status":"updated","installedVersion":"%s","runningVersion":null}\n' "$version" ;;
   unsupported) printf '{"status":"unsupported","installedVersion":null,"runningVersion":null}\n' ;;
+  unsupported-installed) printf '{"status":"unsupported","installedVersion":"%s","runningVersion":null}\n' "$version" ;;
   silent) printf 'no report\n' ;;
   fail) printf 'error: installer unavailable\n' >&2; exit 1 ;;
   hang) exec sleep 5 ;;
@@ -743,11 +745,16 @@ def case_codex_daemon_keeps_production_updates_when_current() -> None:
         assert_true(calls == [PRODUCTION_CALL], f"a newer production daemon must not be downgraded to the CLI, got {calls}")
         assert_true("Codex daemon 0.178.0" in output, f"the newer daemon should be reported, got:\n{output}")
 
-        # SemVer ranks a release above its prereleases, and a later prerelease above an earlier one.
-        for cli, production in (("0.178.0-alpha.2", "0.178.0"), ("0.178.0-alpha.2", "0.178.0-alpha.10"), ("0.178.0-alpha.2", "0.178.0-beta")):
+        # SemVer ranks a release above its prereleases and a later prerelease above an earlier one, and ignores build metadata.
+        for cli, production in (
+            ("0.178.0-alpha.2", "0.178.0"),
+            ("0.178.0-alpha.2", "0.178.0-alpha.10"),
+            ("0.178.0-alpha.2", "0.178.0-beta"),
+            ("0.177.3-rc.1+z", "0.177.3-rc.1+a"),
+        ):
             code, output, calls = run_codex_daemon(sandbox, CODEX_CLI_VERSION=cli, CODEX_PRODUCTION_VERSION=production)
-            assert_exit_code(0, f"production {production} past CLI {cli} exits zero", code)
-            assert_true(calls == [PRODUCTION_CALL], f"production {production} is newer than CLI {cli}, so it must not be pinned, got {calls}")
+            assert_exit_code(0, f"production {production} at or past CLI {cli} exits zero", code)
+            assert_true(calls == [PRODUCTION_CALL], f"production {production} is not older than CLI {cli}, so it must not be pinned, got {calls}")
         print(output)
     finally:
         sandbox.cleanup()
@@ -762,7 +769,8 @@ def case_codex_daemon_pins_cli_when_production_falls_short() -> None:
             ({"CODEX_PRODUCTION_VERSION": "0.174.0"}, "installed 0.174.0, older than CLI 0.177.3"),
             ({"CODEX_PRODUCTION_VERSION": "0.177.3-rc.1"}, "installed 0.177.3-rc.1, older than CLI 0.177.3"),
             ({"CODEX_PRODUCTION_MODE": "fail"}, "exited 1"),
-            ({"CODEX_PRODUCTION_MODE": "unsupported"}, "installed nothing (status unsupported)"),
+            ({"CODEX_PRODUCTION_MODE": "unsupported"}, "reported status unsupported"),
+            ({"CODEX_PRODUCTION_MODE": "unsupported-installed"}, "reported status unsupported"),
             ({"CODEX_PRODUCTION_MODE": "silent"}, "printed no status report"),
             (
                 {"CODEX_PRODUCTION_MODE": "hang", "DXAUDIO_CODEX_DAEMON_UPDATE_TIMEOUT_SECONDS": "1"},

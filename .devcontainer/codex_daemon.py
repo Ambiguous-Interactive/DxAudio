@@ -152,10 +152,13 @@ def run_update(resolved: str, arguments: Sequence[str], timeout: int) -> tuple[s
     report = last_report(completed.stdout or "")
     if report is None:
         return "", "printed no status report"
+    status = report.get("status")
+    if status == "unsupported":
+        # Codex still names the version already installed, so an unchanged daemon can look current.
+        return "", "reported status unsupported"
     installed = report.get("installedVersion")
     if isinstance(installed, str) and version_key(installed) is not None:
         return installed, ""
-    status = report.get("status")
     return "", f"installed nothing (status {status if isinstance(status, str) else 'unknown'})"
 
 
@@ -183,13 +186,13 @@ def align() -> int:
         return 0
     installed, failure = run_update(resolved, PRODUCTION_UPDATE, update_timeout())
     installed_key = version_key(installed)
-    if installed_key is not None and installed_key >= cli_key:
+    if installed_key is not None and cli_key <= installed_key:
         print(f"   Codex daemon {installed} (production updates on; CLI {cli}).")
         return 0
     reason = failure or f"installed {installed}, older than CLI {cli}"
     pinned, pin_failure = run_update(resolved, PIN_FROM_CLI, PIN_TIMEOUT_SECONDS)
     pinned_key = version_key(pinned)
-    if pinned_key is not None and pinned_key >= cli_key:
+    if pinned_key is not None and cli_key <= pinned_key:
         print(
             f"   Codex daemon pinned to CLI {pinned} because the production update {reason}; the next start retries production updates."
         )
