@@ -759,7 +759,16 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             {
                 UseShuffle = true,
             };
-            SfxCue cue = made.Track(SfxCue.CreateWithVariation(variants, cueVariation, key: "pluck-multi", minimumIntervalSeconds: 0f));
+            SfxCue cue = made.Track(
+                SfxCue.Create(
+                    new SfxCueOptions(variants)
+                    {
+                        Variation = cueVariation,
+                        Key = "pluck-multi",
+                        MinimumIntervalSeconds = 0f,
+                    }
+                )
+            );
             SfxLibrary library = made.Track(SfxLibrary.Create(new[] { cue }, voiceCount: 4));
             SfxPlayer player = made.Track(new GameObject("PluckPlayer")).AddComponent<SfxPlayer>();
             player.Library = library;

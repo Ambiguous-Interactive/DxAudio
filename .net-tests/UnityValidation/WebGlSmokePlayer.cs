@@ -94,7 +94,16 @@ namespace WallstopStudios.DxAudio.Validation
             );
             _dryCue = _ownedObjects.Track(SfxCue.Create(new[] { new SfxVariant(clip) }, key: "smoke-dry", volume: 0.8f, minimumIntervalSeconds: 0f));
             _shapedCue = _ownedObjects.Track(
-                SfxCue.CreateWithGraph(new[] { new SfxVariant(shapedClip) }, graph, key: "smoke-shaped", volume: 0.8f, minimumIntervalSeconds: 0f, chain: chain)
+                SfxCue.Create(
+                    new SfxCueOptions(new[] { new SfxVariant(shapedClip) })
+                    {
+                        Graph = graph,
+                        Key = "smoke-shaped",
+                        MinimumIntervalSeconds = 0f,
+                        Volume = 0.8f,
+                        Chain = chain,
+                    }
+                )
             );
             DspPolyBlepOscillatorAsset syntheticSource = _ownedObjects.Track(DspPolyBlepOscillatorAsset.Create(DspWaveform.Saw, frequencyHz: 330f, pulseWidth: 0.5f, gain: 0.5f));
             DspFilterAsset syntheticFilter = _ownedObjects.Track(DspFilterAsset.Create(DspFilterMode.LowPass, frequencyHz: 2_400f));

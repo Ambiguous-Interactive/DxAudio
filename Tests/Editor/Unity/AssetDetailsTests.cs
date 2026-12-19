@@ -249,7 +249,7 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             bool sceneAudio = view.audioPlay;
             AudioClip clip = made.Track(AudioClip.Create("Preview", 48_000, 1, 48_000, false));
             SfxVariation variation = new(true, 600f, 1_200f, -6f, -3f);
-            SfxCue cue = made.Track(SfxCue.CreateWithVariation(new[] { new SfxVariant(clip) }, variation, volume: 0.5f));
+            SfxCue cue = made.Track(SfxCue.Create(new SfxCueOptions(new[] { new SfxVariant(clip) }) { Variation = variation, Volume = 0.5f }));
             DxAudioAuthoringWindow window = made.Track(ScriptableObject.CreateInstance<DxAudioAuthoringWindow>());
             window.CreateGUI();
             Assert.That(window.TrySelect(cue), Is.True);
@@ -331,7 +331,7 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             AudioClip first = made.Track(AudioClip.Create("First take", 48_000, 1, 48_000, false));
             AudioClip second = made.Track(AudioClip.Create("Second take", 48_000, 1, 48_000, false));
             SfxVariation variation = new(true, 600f, 1_200f, -6f, -3f);
-            SfxCue cue = made.Track(SfxCue.CreateWithVariation(new[] { new SfxVariant(first), new SfxVariant(second) }, variation, volume: 0.5f));
+            SfxCue cue = made.Track(SfxCue.Create(new SfxCueOptions(new[] { new SfxVariant(first), new SfxVariant(second) }) { Variation = variation, Volume = 0.5f }));
             DspAuditionPanel panel = new(_ => { }, () => { });
             panel.SetTarget(cue);
             SfxPlaybackResolver expected = new();
@@ -469,7 +469,22 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             loud.name = "B";
             AudioClip[] selection = { loud, lost, null, quiet, loud };
 
-            SfxCue raw = made.Track(SfxCue.CreateFromClips(selection, "tap", 0.6f, 0.08f));
+            SfxCue raw = made.Track(
+                SfxCue.Create(
+                    new SfxCueOptions
+                    {
+                        Key = "tap",
+                        Volume = 0.6f,
+                        PitchJitter = 0.08f,
+                    }
+                )
+            );
+            SfxCueEdit ordered = new(raw);
+            ordered.AddClips(null);
+            Assert.That(ordered.Takes, Is.Empty);
+            Assert.That(raw.IsPlayable, Is.False);
+            ordered.AddClips(selection);
+            Assert.That(ordered.TryApply(out string error), Is.True, error);
             Assert.That(raw.Key, Is.EqualTo("tap"));
             Assert.That(raw.Volume, Is.EqualTo(0.6f));
             Assert.That(raw.PitchJitter, Is.EqualTo(0.08f));
@@ -479,9 +494,6 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             Assert.That(raw.Variants[2].Clip == loud, Is.True);
             Assert.That(raw.Variants[0].AttenuationDecibels, Is.Zero);
             Assert.That(raw.Variation.UseShuffle, Is.False);
-            SfxCue empty = made.Track(SfxCue.CreateFromClips(null, "empty"));
-            Assert.That(empty.IsPlayable, Is.False);
-            Assert.That(empty.Key, Is.EqualTo("empty"));
 
             float[] levels = SfxCueClipDefaults.AttenuationsFor(selection, out SfxCueClipDefaults.LevelStatus[] status);
             Assert.That(SfxCueClipDefaults.AttenuationsFor(selection), Is.EqualTo(levels));
@@ -519,7 +531,7 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             DspNoiseAsset noise = made.Track(DspNoiseAsset.Create());
             DspGraphAsset graph = made.Track(DspGraphAsset.CreateSourceGraph(new[] { DspGraphNode.ForSource("noise", noise) }, null, "noise"));
             SfxRenderRecipe recipe = new(graph, seed: 41UL, lengthSeconds: 0.3f);
-            SfxCue other = made.Track(SfxCue.CreateFromClips(new[] { extra }));
+            SfxCue other = made.Track(SfxCue.Create(new SfxCueOptions(new[] { new SfxVariant(extra) })));
             SfxCue cue = made.Track(SfxCue.Create(new[] { new SfxVariant(clip, 0.03f, -2f) }, "before", followsTakeOf: other));
             cue.name = "Kept";
             SfxLibrary[] libraries = { made.Track(SfxLibrary.Create(new[] { cue })), made.Track(SfxLibrary.Create(new[] { cue })) };
@@ -684,7 +696,7 @@ namespace WallstopStudios.DxAudio.Tests.Editor
                 MinimumLowPassHertz = 4_000f,
                 MaximumLowPassHertz = 8_000f,
             };
-            SfxCue cue = made.Track(SfxCue.CreateWithVariation(null, original));
+            SfxCue cue = made.Track(SfxCue.Create(new SfxCueOptions { Variation = original }));
             SerializedObject asset = new(cue);
             VisualElement view = new SfxVariationDrawer().CreatePropertyGUI(asset.FindProperty("_variation"));
             Undo.IncrementCurrentGroup();
@@ -715,7 +727,7 @@ namespace WallstopStudios.DxAudio.Tests.Editor
         {
             using MadeObjects made = new();
             SfxVariation variation = new() { MinimumLowPassHertz = 4_000f, MaximumLowPassHertz = 12_000f };
-            SfxCue authored = made.Track(SfxCue.CreateWithVariation(null, variation));
+            SfxCue authored = made.Track(SfxCue.Create(new SfxCueOptions { Variation = variation }));
             SfxCue untouched = made.Track(SfxCue.Create(null));
             SerializedObject edit = new(new Object[] { authored, untouched });
             Undo.IncrementCurrentGroup();

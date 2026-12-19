@@ -189,24 +189,26 @@ namespace WallstopStudios.DxAudio.Editor
                 }
             }
 
-            SfxCue draft = SfxCue.CreateWithVariation(
-                Takes,
-                Variation,
-                Key,
-                Priority,
-                MinimumIntervalSeconds,
-                IsLooping,
-                Volume,
-                PitchJitter,
-                SpatialBlend,
-                FalloffStartUnits,
-                FalloffEndUnits,
-                IsHeardCentred,
-                FollowsTakeOf,
-                IgnoresListenerPause,
-                MixerGroupOverride,
-                Chain,
-                Graph
+            SfxCue draft = SfxCue.Create(
+                new SfxCueOptions(Takes)
+                {
+                    Variation = Variation,
+                    Key = Key,
+                    Priority = Priority,
+                    MinimumIntervalSeconds = MinimumIntervalSeconds,
+                    Loop = IsLooping,
+                    Volume = Volume,
+                    PitchJitter = PitchJitter,
+                    SpatialBlend = SpatialBlend,
+                    FalloffStartUnits = FalloffStartUnits,
+                    FalloffEndUnits = FalloffEndUnits,
+                    HeardCentred = IsHeardCentred,
+                    FollowsTakeOf = FollowsTakeOf,
+                    IgnoresListenerPause = IgnoresListenerPause,
+                    MixerGroupOverride = MixerGroupOverride,
+                    Chain = Chain,
+                    Graph = Graph,
+                }
             );
             try
             {

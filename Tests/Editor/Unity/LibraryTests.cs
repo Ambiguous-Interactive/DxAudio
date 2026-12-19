@@ -130,7 +130,16 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             using MadeObjects made = new();
             SfxVariant[] variants = { Variant(made), new SfxVariant(), Variant(made), Variant(made) };
             SfxCue empty = made.Track(SfxCue.Create(new[] { new SfxVariant() }));
-            SfxCue cue = made.Track(SfxCue.CreateWithVariation(variants, new SfxVariation(false, 0f, 0f, -12f, 0f), pitchJitter: Jitter, minimumIntervalSeconds: 0f));
+            SfxCue cue = made.Track(
+                SfxCue.Create(
+                    new SfxCueOptions(variants)
+                    {
+                        Variation = new SfxVariation(false, 0f, 0f, -12f, 0f),
+                        MinimumIntervalSeconds = 0f,
+                        PitchJitter = Jitter,
+                    }
+                )
+            );
             SfxPlayer player = made.Track(new GameObject("variation player")).AddComponent<SfxPlayer>();
             player.Library = made.Track(SfxLibrary.Create(new[] { cue }, voiceCount: 1, drawSeed: Seed));
             AudioSource voice = player.GetComponentInChildren<AudioSource>();
@@ -182,8 +191,8 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             using MadeObjects made = new();
             SfxVariant[] variants = { Variant(made), null, Variant(made), Variant(made) };
             SfxVariation shuffle = new() { UseShuffle = true };
-            SfxCue first = made.Track(SfxCue.CreateWithVariation(variants, shuffle));
-            SfxCue second = made.Track(SfxCue.CreateWithVariation(variants, shuffle));
+            SfxCue first = made.Track(SfxCue.Create(new SfxCueOptions(variants) { Variation = shuffle }));
+            SfxCue second = made.Track(SfxCue.Create(new SfxCueOptions(variants) { Variation = shuffle }));
             SfxPlaybackResolver resolver = new();
             resolver.Reset(81);
             Assert.That(resolver.TryResolve(first, out SfxPlayback a), Is.True);
@@ -204,7 +213,7 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             SfxVariant[] variants = { Variant(made), Variant(made), Variant(made), Variant(made) };
             SfxVariation shuffle = new() { UseShuffle = true };
             SfxCue leader = made.Track(SfxCue.Create(variants));
-            SfxCue follower = made.Track(SfxCue.CreateWithVariation(new[] { variants[0], variants[1], variants[2] }, shuffle, followsTakeOf: leader));
+            SfxCue follower = made.Track(SfxCue.Create(new SfxCueOptions(new[] { variants[0], variants[1], variants[2] }) { Variation = shuffle, FollowsTakeOf = leader }));
             SfxPlaybackResolver resolver = new();
             resolver.SetSeed(81, _ => new FixedRandom(0.99));
             Assert.That(resolver.TryResolve(follower, out SfxPlayback fallback), Is.True);
@@ -233,7 +242,16 @@ namespace WallstopStudios.DxAudio.Tests.Editor
                 MinimumLowPassHertz = 2_000f,
                 MaximumLowPassHertz = 2_000f,
             };
-            SfxCue low = made.Track(SfxCue.CreateWithVariation(new[] { take }, variation, minimumIntervalSeconds: 0f, volume: 0.5f));
+            SfxCue low = made.Track(
+                SfxCue.Create(
+                    new SfxCueOptions(new[] { take })
+                    {
+                        Variation = variation,
+                        MinimumIntervalSeconds = 0f,
+                        Volume = 0.5f,
+                    }
+                )
+            );
             SfxCue dry = made.Track(SfxCue.Create(new[] { new SfxVariant(clip) }, minimumIntervalSeconds: 0f));
             SfxPlayer player = made.Track(new GameObject("cue player")).AddComponent<SfxPlayer>();
             player.Library = made.Track(SfxLibrary.Create(new[] { low, dry }, voiceCount: 1));
@@ -282,7 +300,7 @@ namespace WallstopStudios.DxAudio.Tests.Editor
                 MinimumLowPassHertz = 2_000f,
                 MaximumLowPassHertz = 8_000f,
             };
-            SfxCue cue = made.Track(SfxCue.CreateWithVariation(new[] { Variant(made), Variant(made) }, variation));
+            SfxCue cue = made.Track(SfxCue.Create(new SfxCueOptions(new[] { Variant(made), Variant(made) }) { Variation = variation }));
             SfxPlayer player = made.Track(new GameObject("variation player")).AddComponent<SfxPlayer>();
             FixedRandom takeAndPitch = new(0.75);
             FixedRandom level = new(0.0);
@@ -360,28 +378,6 @@ namespace WallstopStudios.DxAudio.Tests.Editor
                 MaximumLowPassHertz = 9_000f,
             };
 
-            SfxCue legacyFull = made.Track(
-                SfxCue.CreateWithVariation(
-                    variants,
-                    variation,
-                    key: "full-cue",
-                    priority: SfxPriority.High,
-                    minimumIntervalSeconds: 0.25f,
-                    loop: true,
-                    volume: 0.65f,
-                    pitchJitter: 0.15f,
-                    spatialBlend: 1.5f,
-                    falloffStartUnits: -4f,
-                    falloffEndUnits: 55f,
-                    heardCentred: true,
-                    followsTakeOf: leader,
-                    ignoresListenerPause: true,
-                    mixerGroupOverride: null,
-                    chain: chain,
-                    graph: graph
-                )
-            );
-
             SfxCueOptions fullOptions = new(variants)
             {
                 Key = "full-cue",
@@ -403,27 +399,25 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             };
             SfxCue fromFullOptions = made.Track(SfxCue.Create(in fullOptions));
 
-            Assert.That(fromFullOptions.Key, Is.EqualTo(legacyFull.Key));
-            Assert.That(fromFullOptions.Variants.Count, Is.EqualTo(legacyFull.Variants.Count));
-            Assert.That(fromFullOptions.Variants[0].Clip == legacyFull.Variants[0].Clip, Is.True);
-            Assert.That(fromFullOptions.Variants[1].Clip == legacyFull.Variants[1].Clip, Is.True);
-            Assert.That(fromFullOptions.Priority, Is.EqualTo(legacyFull.Priority));
-            Assert.That(fromFullOptions.MinimumIntervalSeconds, Is.EqualTo(legacyFull.MinimumIntervalSeconds));
-            Assert.That(fromFullOptions.IsLooping, Is.EqualTo(legacyFull.IsLooping));
-            Assert.That(fromFullOptions.Volume, Is.EqualTo(legacyFull.Volume));
-            Assert.That(fromFullOptions.PitchJitter, Is.EqualTo(legacyFull.PitchJitter));
-            Assert.That(fromFullOptions.Variation, Is.EqualTo(legacyFull.Variation));
+            Assert.That(fromFullOptions.Key, Is.EqualTo("full-cue"));
+            Assert.That(fromFullOptions.Variants.Count, Is.EqualTo(2));
+            Assert.That(fromFullOptions.Variants[0].Clip == variants[0].Clip, Is.True);
+            Assert.That(fromFullOptions.Variants[1].Clip == variants[1].Clip, Is.True);
+            Assert.That(fromFullOptions.Priority, Is.EqualTo(SfxPriority.High));
+            Assert.That(fromFullOptions.MinimumIntervalSeconds, Is.EqualTo(0.25f));
+            Assert.That(fromFullOptions.IsLooping, Is.True);
+            Assert.That(fromFullOptions.Volume, Is.EqualTo(0.65f));
+            Assert.That(fromFullOptions.PitchJitter, Is.EqualTo(0.15f));
+            Assert.That(fromFullOptions.Variation, Is.EqualTo(variation));
             Assert.That(fromFullOptions.SpatialBlend, Is.EqualTo(1f));
-            Assert.That(fromFullOptions.SpatialBlend, Is.EqualTo(legacyFull.SpatialBlend));
             Assert.That(fromFullOptions.FalloffStartUnits, Is.Zero);
-            Assert.That(fromFullOptions.FalloffStartUnits, Is.EqualTo(legacyFull.FalloffStartUnits));
-            Assert.That(fromFullOptions.FalloffEndUnits, Is.EqualTo(legacyFull.FalloffEndUnits));
-            Assert.That(fromFullOptions.IsHeardCentred, Is.EqualTo(legacyFull.IsHeardCentred));
-            Assert.That(fromFullOptions.FollowsTakeOf == legacyFull.FollowsTakeOf, Is.True);
-            Assert.That(fromFullOptions.IgnoresListenerPause, Is.EqualTo(legacyFull.IgnoresListenerPause));
-            Assert.That(fromFullOptions.MixerGroupOverride == legacyFull.MixerGroupOverride, Is.True);
-            Assert.That(fromFullOptions.Chain == legacyFull.Chain, Is.True);
-            Assert.That(fromFullOptions.Graph == legacyFull.Graph, Is.True);
+            Assert.That(fromFullOptions.FalloffEndUnits, Is.EqualTo(55f));
+            Assert.That(fromFullOptions.IsHeardCentred, Is.True);
+            Assert.That(fromFullOptions.FollowsTakeOf == leader, Is.True);
+            Assert.That(fromFullOptions.IgnoresListenerPause, Is.True);
+            Assert.That(fromFullOptions.MixerGroupOverride == null, Is.True);
+            Assert.That(fromFullOptions.Chain == chain, Is.True);
+            Assert.That(fromFullOptions.Graph == graph, Is.True);
 
             SfxCueOptions explicitDefault = new()
             {
@@ -530,28 +524,6 @@ namespace WallstopStudios.DxAudio.Tests.Editor
                 MaximumLowPassHertz = 9_000f,
             };
 
-            SfxCue legacyFull = made.Track(
-                SfxCue.CreateWithVariation(
-                    variants,
-                    variation,
-                    key: "full-cue",
-                    priority: SfxPriority.High,
-                    minimumIntervalSeconds: 0.25f,
-                    loop: true,
-                    volume: 0.65f,
-                    pitchJitter: 0.15f,
-                    spatialBlend: 1.5f,
-                    falloffStartUnits: -4f,
-                    falloffEndUnits: 55f,
-                    heardCentred: true,
-                    followsTakeOf: leader,
-                    ignoresListenerPause: true,
-                    mixerGroupOverride: null,
-                    chain: chain,
-                    graph: graph
-                )
-            );
-
             SfxCueOptions initializerFull = new(variants)
             {
                 Key = "full-cue",
@@ -595,25 +567,25 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             Assert.That(fluentFull.GetHashCode(), Is.EqualTo(initializerFull.GetHashCode()));
 
             SfxCue fromFluent = made.Track(SfxCue.Create(in fluentFull));
-            Assert.That(fromFluent.Key, Is.EqualTo(legacyFull.Key));
-            Assert.That(fromFluent.Variants.Count, Is.EqualTo(legacyFull.Variants.Count));
-            Assert.That(fromFluent.Variants[0].Clip == legacyFull.Variants[0].Clip, Is.True);
-            Assert.That(fromFluent.Variants[1].Clip == legacyFull.Variants[1].Clip, Is.True);
-            Assert.That(fromFluent.Priority, Is.EqualTo(legacyFull.Priority));
-            Assert.That(fromFluent.MinimumIntervalSeconds, Is.EqualTo(legacyFull.MinimumIntervalSeconds));
-            Assert.That(fromFluent.IsLooping, Is.EqualTo(legacyFull.IsLooping));
-            Assert.That(fromFluent.Volume, Is.EqualTo(legacyFull.Volume));
-            Assert.That(fromFluent.PitchJitter, Is.EqualTo(legacyFull.PitchJitter));
-            Assert.That(fromFluent.Variation, Is.EqualTo(legacyFull.Variation));
-            Assert.That(fromFluent.SpatialBlend, Is.EqualTo(legacyFull.SpatialBlend));
-            Assert.That(fromFluent.FalloffStartUnits, Is.EqualTo(legacyFull.FalloffStartUnits));
-            Assert.That(fromFluent.FalloffEndUnits, Is.EqualTo(legacyFull.FalloffEndUnits));
-            Assert.That(fromFluent.IsHeardCentred, Is.EqualTo(legacyFull.IsHeardCentred));
-            Assert.That(fromFluent.FollowsTakeOf == legacyFull.FollowsTakeOf, Is.True);
-            Assert.That(fromFluent.IgnoresListenerPause, Is.EqualTo(legacyFull.IgnoresListenerPause));
-            Assert.That(fromFluent.MixerGroupOverride == legacyFull.MixerGroupOverride, Is.True);
-            Assert.That(fromFluent.Chain == legacyFull.Chain, Is.True);
-            Assert.That(fromFluent.Graph == legacyFull.Graph, Is.True);
+            Assert.That(fromFluent.Key, Is.EqualTo("full-cue"));
+            Assert.That(fromFluent.Variants.Count, Is.EqualTo(2));
+            Assert.That(fromFluent.Variants[0].Clip == variants[0].Clip, Is.True);
+            Assert.That(fromFluent.Variants[1].Clip == variants[1].Clip, Is.True);
+            Assert.That(fromFluent.Priority, Is.EqualTo(SfxPriority.High));
+            Assert.That(fromFluent.MinimumIntervalSeconds, Is.EqualTo(0.25f));
+            Assert.That(fromFluent.IsLooping, Is.True);
+            Assert.That(fromFluent.Volume, Is.EqualTo(0.65f));
+            Assert.That(fromFluent.PitchJitter, Is.EqualTo(0.15f));
+            Assert.That(fromFluent.Variation, Is.EqualTo(variation));
+            Assert.That(fromFluent.SpatialBlend, Is.EqualTo(1f));
+            Assert.That(fromFluent.FalloffStartUnits, Is.Zero);
+            Assert.That(fromFluent.FalloffEndUnits, Is.EqualTo(55f));
+            Assert.That(fromFluent.IsHeardCentred, Is.True);
+            Assert.That(fromFluent.FollowsTakeOf == leader, Is.True);
+            Assert.That(fromFluent.IgnoresListenerPause, Is.True);
+            Assert.That(fromFluent.MixerGroupOverride == null, Is.True);
+            Assert.That(fromFluent.Chain == chain, Is.True);
+            Assert.That(fromFluent.Graph == graph, Is.True);
 
             // Explicit zero and false fluent overrides must replace non-zero defaults.
             SfxCueOptions explicitZero = SfxCueOptions

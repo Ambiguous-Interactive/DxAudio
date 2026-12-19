@@ -174,15 +174,6 @@ namespace WallstopStudios.DxAudio
         )]
         private DspGraphAsset _graph;
 
-        /// <summary>Creates a cue with one full-level take per supplied clip. Keeps order and repeats.</summary>
-        /// <remarks>Skips missing clips. A null or empty list creates a cue with no takes.</remarks>
-        public static SfxCue CreateFromClips(IReadOnlyList<AudioClip> clips, string key = null, float volume = 1f, float pitchJitter = 0f)
-        {
-            SfxCue cue = Create(null, key, volume: volume, pitchJitter: pitchJitter);
-            AppendClips(cue._variants, clips);
-            return cue;
-        }
-
         /// <summary>Builds a cue in code from additive options, for tests and runtime authoring.</summary>
         public static SfxCue Create(in SfxCueOptions options)
         {
@@ -246,94 +237,6 @@ namespace WallstopStudios.DxAudio
                 IgnoresListenerPause = ignoresListenerPause,
                 MixerGroupOverride = mixerGroupOverride,
                 Chain = chain,
-            };
-            return Create(in options);
-        }
-
-        /// <summary>Builds a cue that runs a graph after its chain, for tests and for games that author audio at runtime.</summary>
-        /// <remarks>
-        /// A distinct name, not one more overload: a second <c>Create</c> taking a graph would make an existing call that
-        /// passes a null key ambiguous, and a caller compiled against the published package would stop compiling.
-        /// </remarks>
-        public static SfxCue CreateWithGraph(
-            IEnumerable<SfxVariant> variants,
-            DspGraphAsset graph,
-            string key = null,
-            SfxPriority priority = SfxPriority.Medium,
-            float minimumIntervalSeconds = DefaultMinimumIntervalSeconds,
-            bool loop = false,
-            float volume = 1f,
-            float pitchJitter = 0f,
-            float spatialBlend = 0f,
-            float falloffStartUnits = 10f,
-            float falloffEndUnits = 40f,
-            bool heardCentred = false,
-            SfxCue followsTakeOf = null,
-            bool ignoresListenerPause = false,
-            AudioMixerGroup mixerGroupOverride = null,
-            DspChainAsset chain = null
-        )
-        {
-            SfxCueOptions options = new(variants)
-            {
-                Key = key,
-                Priority = priority,
-                MinimumIntervalSeconds = minimumIntervalSeconds,
-                Loop = loop,
-                Volume = volume,
-                PitchJitter = pitchJitter,
-                SpatialBlend = spatialBlend,
-                FalloffStartUnits = falloffStartUnits,
-                FalloffEndUnits = falloffEndUnits,
-                HeardCentred = heardCentred,
-                FollowsTakeOf = followsTakeOf,
-                IgnoresListenerPause = ignoresListenerPause,
-                MixerGroupOverride = mixerGroupOverride,
-                Chain = chain,
-                Graph = graph,
-            };
-            return Create(in options);
-        }
-
-        /// <summary>Builds a cue with opt-in per-play variation and optional effects.</summary>
-        public static SfxCue CreateWithVariation(
-            IEnumerable<SfxVariant> variants,
-            SfxVariation variation,
-            string key = null,
-            SfxPriority priority = SfxPriority.Medium,
-            float minimumIntervalSeconds = DefaultMinimumIntervalSeconds,
-            bool loop = false,
-            float volume = 1f,
-            float pitchJitter = 0f,
-            float spatialBlend = 0f,
-            float falloffStartUnits = 10f,
-            float falloffEndUnits = 40f,
-            bool heardCentred = false,
-            SfxCue followsTakeOf = null,
-            bool ignoresListenerPause = false,
-            AudioMixerGroup mixerGroupOverride = null,
-            DspChainAsset chain = null,
-            DspGraphAsset graph = null
-        )
-        {
-            SfxCueOptions options = new(variants)
-            {
-                Key = key,
-                Priority = priority,
-                MinimumIntervalSeconds = minimumIntervalSeconds,
-                Loop = loop,
-                Volume = volume,
-                PitchJitter = pitchJitter,
-                Variation = variation,
-                SpatialBlend = spatialBlend,
-                FalloffStartUnits = falloffStartUnits,
-                FalloffEndUnits = falloffEndUnits,
-                HeardCentred = heardCentred,
-                FollowsTakeOf = followsTakeOf,
-                IgnoresListenerPause = ignoresListenerPause,
-                MixerGroupOverride = mixerGroupOverride,
-                Chain = chain,
-                Graph = graph,
             };
             return Create(in options);
         }

@@ -20,7 +20,16 @@ namespace WallstopStudios.DxAudio.Tests.Editor
                 MinimumLowPassHertz = 600f,
                 MaximumLowPassHertz = 9000f,
             };
-            SfxCue cue = made.Track(SfxCue.CreateWithVariation(null, initial, priority: SfxPriority.High, minimumIntervalSeconds: 0.2f));
+            SfxCue cue = made.Track(
+                SfxCue.Create(
+                    new SfxCueOptions
+                    {
+                        Variation = initial,
+                        Priority = SfxPriority.High,
+                        MinimumIntervalSeconds = 0.2f,
+                    }
+                )
+            );
             StudioVariation panel = new(cue);
             Assert.That(panel.Q<MinMaxSlider>("studio-pitch").value, Is.EqualTo(new Vector2(-110f, 90f)));
             Assert.That(panel.Q<MinMaxSlider>("studio-level").value, Is.EqualTo(new Vector2(-8f, -2f)));
@@ -63,7 +72,16 @@ namespace WallstopStudios.DxAudio.Tests.Editor
         {
             using MadeObjects made = new();
             SfxVariation initial = new(false, -110f, 90f, -8f, -2f) { UseShuffle = true };
-            SfxCue cue = made.Track(SfxCue.CreateWithVariation(null, initial, volume: 0.5f, pitchJitter: 0.125f));
+            SfxCue cue = made.Track(
+                SfxCue.Create(
+                    new SfxCueOptions
+                    {
+                        Variation = initial,
+                        Volume = 0.5f,
+                        PitchJitter = 0.125f,
+                    }
+                )
+            );
             StudioVariation panel = new(cue);
             FloatField low = panel.Q<FloatField>("studio-level-min");
             FloatField high = panel.Q<FloatField>("studio-level-max");
@@ -103,7 +121,7 @@ namespace WallstopStudios.DxAudio.Tests.Editor
         public void TypingOneBoundPreservesAnEditMadeBeforeTheNextRefresh()
         {
             using MadeObjects made = new();
-            SfxCue cue = made.Track(SfxCue.CreateWithVariation(null, new SfxVariation(true, -120f, 70f, -10f, -1f)));
+            SfxCue cue = made.Track(SfxCue.Create(new SfxCueOptions { Variation = new SfxVariation(true, -120f, 70f, -10f, -1f) }));
             StudioVariation panel = new(cue);
             SerializedObject other = new(cue);
             other.FindProperty("_variation.MaximumAttenuationDecibels").floatValue = -2.5f;
