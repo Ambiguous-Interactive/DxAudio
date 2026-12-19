@@ -14,7 +14,7 @@ All notable changes to this package are documented here. The format follows [Kee
 - Add `SfxPlayer.Warm(DspChainAsset, int)` and `SfxPlayer.Warm(DspGraphAsset, int)` to pre-warm pooled DSP slots for dynamic per-playback chains and graphs ([#458](https://github.com/Ambiguous-Interactive/DxAudio/issues/458)).
 - Add `SfxCueOptions` and `MusicTrackOptions` value-type builders with fluent `With*` methods, `SfxCue.Create(in SfxCueOptions)`, and `MusicTrack.Create(in MusicTrackOptions)` ([#457](https://github.com/Ambiguous-Interactive/DxAudio/issues/457), [#471](https://github.com/Ambiguous-Interactive/DxAudio/issues/471)).
 - Script DxAudio Studio, validation findings, cue, graph, chain, and EQ authoring, audition, and Mix Monitor from code through public editor APIs ([#121](https://github.com/Ambiguous-Interactive/DxAudio/issues/121)).
-- Select sound takes by gameplay context on `SfxVariant`, `SfxCue`, and `SfxPlayer`, keeping repeat history per group and rate limits per cue with zero warmed allocations ([#441](https://github.com/Ambiguous-Interactive/DxAudio/issues/441)).
+- Select sound takes by gameplay context on `SfxVariant`, `SfxCue`, and `SfxPlayOptions.Context`, keeping repeat history per group and rate limits per cue with zero warmed allocations ([#441](https://github.com/Ambiguous-Interactive/DxAudio/issues/441), [#499](https://github.com/Ambiguous-Interactive/DxAudio/issues/499)).
 - Play the same take on each animation or dialogue signal with `TryPlayDrivenLoop` and `RestartLoop` ([#382](https://github.com/Ambiguous-Interactive/DxAudio/issues/382)).
 - Move or fade a held loop with `TrySetLoopPosition` and `TrySetLoopGain`, and check ownership with `IsLoopHeld` ([#381](https://github.com/Ambiguous-Interactive/DxAudio/issues/381)).
 - Switch between Tight and Open in the **Drum synthesis** sample to compare the decay of two seeded drum loops ([#335](https://github.com/Ambiguous-Interactive/DxAudio/issues/335)).
@@ -33,6 +33,7 @@ All notable changes to this package are documented here. The format follows [Kee
 
 ### Fixed
 
+- Fill a live voice toward its target lead, up to the per-pump chunk cap, when it starts, recovers from an underrun or flushes, so the frame budget no longer starts it thin enough for one slow frame to gap the audio ([#502](https://github.com/Ambiguous-Interactive/DxAudio/issues/502)).
 - Keep audio and modulation wires distinct during DSP graph edits, retaining control settings and rejecting invalid connections ([#410](https://github.com/Ambiguous-Interactive/DxAudio/issues/410)).
 - Assign returning drawn-EQ Bell stages in signal order when manual effects move between refits ([#415](https://github.com/Ambiguous-Interactive/DxAudio/issues/415)).
 - Clamp malformed serialized filter settings on read so the drawn-EQ preview matches playback ([#418](https://github.com/Ambiguous-Interactive/DxAudio/issues/418)).

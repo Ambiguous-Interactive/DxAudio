@@ -31,7 +31,7 @@ namespace WallstopStudios.DxAudio
         /// <summary>Hard upper ceiling accepted by <see cref="TryPrepare"/> for custom lead experiments.</summary>
         public const double MaximumPreparedLeadSeconds = 0.500d;
 
-        /// <summary>Default CPU time budget per pump call, in milliseconds.</summary>
+        /// <summary>Default CPU time budget per pump call that tops up a stream, in milliseconds.</summary>
         public const double DefaultFrameBudgetMilliseconds = 4.0d;
 
         /// <summary>Minimum keep window when flushing queued chunks on a parameter change, in seconds.</summary>
@@ -55,7 +55,10 @@ namespace WallstopStudios.DxAudio
         /// <summary>Prepared fill-until lead target in seconds; steady-state lead reaches up to one chunk above this.</summary>
         public double TargetLeadSeconds { get; private set; }
 
-        /// <summary>Prepared CPU budget per frame in milliseconds.</summary>
+        /// <summary>
+        /// Prepared CPU budget per frame in milliseconds. It stops a pump that started with at least half of
+        /// <see cref="TargetLeadSeconds"/> queued. A pump that started with less keeps filling past it, up to its chunk cap.
+        /// </summary>
         public double FrameBudgetMilliseconds { get; private set; }
 
         /// <summary>Prepared keep window for parameter flushes, in seconds.</summary>
@@ -141,8 +144,9 @@ namespace WallstopStudios.DxAudio
         }
 
         /// <summary>
-        /// Renders and pushes chunks until <paramref name="sink"/> reaches <see cref="TargetLeadSeconds"/> or
-        /// <see cref="FrameBudgetMilliseconds"/> elapses. Allocates zero bytes once prepared.
+        /// Renders and pushes chunks until <paramref name="sink"/> reaches <see cref="TargetLeadSeconds"/> or the per-pump
+        /// chunk cap, or until <see cref="FrameBudgetMilliseconds"/> elapses in a pump that started with at least half the
+        /// target queued. Allocates zero bytes once prepared.
         /// </summary>
         public int Pump(ILiveAudioProducer producer, ILiveAudioSink sink)
         {
@@ -268,9 +272,11 @@ namespace WallstopStudios.DxAudio
             int pushed = 0;
             double elapsedMs = 0d;
             bool failedPush = false;
+            // A start, an underrun or a flush leaves the stream thin, and one slow frame would empty it (#502).
+            bool topUp = TargetLeadSeconds * 0.5d <= buffered;
             while (buffered < TargetLeadSeconds && pushed < _maxChunksPerPump)
             {
-                if (0 < pushed && FrameBudgetMilliseconds <= elapsedMs)
+                if (topUp && 0 < pushed && FrameBudgetMilliseconds <= elapsedMs)
                 {
                     break;
                 }

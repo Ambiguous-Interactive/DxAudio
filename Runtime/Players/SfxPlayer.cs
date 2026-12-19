@@ -474,24 +474,6 @@ namespace WallstopStudios.DxAudio
             return TryResolve(key, out SfxCue cue) && Play(cue, options);
         }
 
-        /// <summary>Plays a take matching gameplay <paramref name="context"/> from the cue listed under <paramref name="key"/>, flat.</summary>
-        public bool PlayForContext(string key, string context)
-        {
-#if UNITY_EDITOR
-            using MixMonitorPerformanceCapture.PlayScope measurement = MixMonitorPerformanceCapture.MeasurePlay(this);
-#endif
-            return TryResolve(key, out SfxCue cue) && PlayForContext(cue, context);
-        }
-
-        /// <summary>Plays a take matching gameplay <paramref name="context"/> from the cue listed under <paramref name="key"/>, at <paramref name="position"/>.</summary>
-        public bool PlayForContext(string key, string context, Vector3 position)
-        {
-#if UNITY_EDITOR
-            using MixMonitorPerformanceCapture.PlayScope measurement = MixMonitorPerformanceCapture.MeasurePlay(this);
-#endif
-            return TryResolve(key, out SfxCue cue) && PlayForContext(cue, context, position);
-        }
-
         /// <summary>Plays a one-shot cue, flat.</summary>
         /// <returns>Whether it started. <see cref="CueDropped"/> says why not.</returns>
         public bool Play(SfxCue cue)
@@ -519,26 +501,6 @@ namespace WallstopStudios.DxAudio
             using MixMonitorPerformanceCapture.PlayScope measurement = MixMonitorPerformanceCapture.MeasurePlay(this);
 #endif
             return TryStart(cue, PlaybackMode.OneShot, options, out _);
-        }
-
-        /// <summary>Plays a take of <paramref name="cue"/> matching gameplay <paramref name="context"/>, flat.</summary>
-        /// <returns>Whether a matching take started. Returns <see langword="false"/> when no playable take matches <paramref name="context"/>.</returns>
-        public bool PlayForContext(SfxCue cue, string context)
-        {
-#if UNITY_EDITOR
-            using MixMonitorPerformanceCapture.PlayScope measurement = MixMonitorPerformanceCapture.MeasurePlay(this);
-#endif
-            return TryStart(cue, PlaybackMode.OneShot, new SfxPlayOptions { Context = context ?? string.Empty }, out _);
-        }
-
-        /// <summary>Plays a take of <paramref name="cue"/> matching gameplay <paramref name="context"/> at <paramref name="position"/>.</summary>
-        /// <returns>Whether a matching take started. Returns <see langword="false"/> when no playable take matches <paramref name="context"/>.</returns>
-        public bool PlayForContext(SfxCue cue, string context, Vector3 position)
-        {
-#if UNITY_EDITOR
-            using MixMonitorPerformanceCapture.PlayScope measurement = MixMonitorPerformanceCapture.MeasurePlay(this);
-#endif
-            return TryStart(cue, PlaybackMode.OneShot, new SfxPlayOptions { Context = context ?? string.Empty, Position = position }, out _);
         }
 
         /// <summary>Starts a looping cue that holds its voice until <see cref="StopLoop"/> is given the handle.</summary>
@@ -575,18 +537,6 @@ namespace WallstopStudios.DxAudio
         public bool TryPlayLooping(string key, in SfxPlayOptions options, out SfxLoopHandle handle)
         {
             return TryStart(key, PlaybackMode.Continuous, options, out handle);
-        }
-
-        /// <summary>Starts a held loop choosing from takes matching gameplay <paramref name="context"/>.</summary>
-        public bool TryPlayLoopingForContext(SfxCue cue, string context, out SfxLoopHandle handle)
-        {
-            return TryStart(cue, PlaybackMode.Continuous, new SfxPlayOptions { Context = context ?? string.Empty }, out handle);
-        }
-
-        /// <summary>Starts a held loop at a world position choosing from takes matching gameplay <paramref name="context"/>.</summary>
-        public bool TryPlayLoopingForContext(SfxCue cue, string context, Vector3 position, out SfxLoopHandle handle)
-        {
-            return TryStart(cue, PlaybackMode.Continuous, new SfxPlayOptions { Context = context ?? string.Empty, Position = position }, out handle);
         }
 
         /// <summary>Starts one pass of a looping cue at the take's offset. Keeps its voice for the next signal.</summary>
@@ -627,18 +577,6 @@ namespace WallstopStudios.DxAudio
         public bool TryPlayDrivenLoop(string key, in SfxPlayOptions options, out SfxLoopHandle handle)
         {
             return TryStart(key, PlaybackMode.Driven, options, out handle);
-        }
-
-        /// <summary>Starts a driven loop choosing from takes matching gameplay <paramref name="context"/>.</summary>
-        public bool TryPlayDrivenLoopForContext(SfxCue cue, string context, out SfxLoopHandle handle)
-        {
-            return TryStart(cue, PlaybackMode.Driven, new SfxPlayOptions { Context = context ?? string.Empty }, out handle);
-        }
-
-        /// <summary>Starts a driven loop at a world position choosing from takes matching gameplay <paramref name="context"/>.</summary>
-        public bool TryPlayDrivenLoopForContext(SfxCue cue, string context, Vector3 position, out SfxLoopHandle handle)
-        {
-            return TryStart(cue, PlaybackMode.Driven, new SfxPlayOptions { Context = context ?? string.Empty, Position = position }, out handle);
         }
 
         /// <summary>Restarts the same take at its stored offset without drawing new variation or taking another voice.</summary>

@@ -85,7 +85,7 @@ namespace WallstopStudios.DxAudio
             set => _priorityOverride = value;
         }
 
-        /// <summary>Plays a take for this gameplay context, as <c>PlayForContext</c> does. Null draws from every take.</summary>
+        /// <summary>Plays a take tagged with this gameplay context. An empty string plays an untagged take, and null draws from every take.</summary>
         public string Context
         {
             readonly get => _context;

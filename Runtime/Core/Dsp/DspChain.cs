@@ -458,9 +458,10 @@ namespace WallstopStudios.DxAudio
 
             public void Dispose()
             {
-                foreach (DspChain chain in _chains)
+                // Leave in the reverse of the order entered, as stacked using declarations do.
+                for (int index = _chains.Length - 1; 0 <= index; --index)
                 {
-                    chain.ExitParameterScope();
+                    _chains[index].ExitParameterScope();
                 }
             }
         }
