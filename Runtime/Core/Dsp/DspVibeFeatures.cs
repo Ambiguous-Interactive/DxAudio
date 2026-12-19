@@ -97,8 +97,8 @@ namespace WallstopStudios.DxAudio
 
         public override int GetHashCode()
         {
-            HashCode hash = new();
-            hash.Add(Level);
+            DxAudioHashCode hash = new();
+            hash.Add(Level.GetHashCode());
             hash.Add(SpectralCentroidHz);
             hash.Add(HasSpectralCentroid);
             hash.Add(SpectralFlatness);

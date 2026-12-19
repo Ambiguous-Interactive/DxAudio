@@ -73,7 +73,7 @@ namespace WallstopStudios.DxAudio
 
         public override int GetHashCode()
         {
-            HashCode hash = new();
+            DxAudioHashCode hash = new();
             hash.Add(MinimumRmsDecibels);
             hash.Add(MaximumRmsDecibels);
             hash.Add(MaximumDcOffset);

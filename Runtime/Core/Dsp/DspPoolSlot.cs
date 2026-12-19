@@ -227,10 +227,10 @@ namespace WallstopStudios.DxAudio
 
             public override int GetHashCode()
             {
-                HashCode hash = new();
+                DxAudioHashCode hash = new();
                 hash.Add(Node);
                 hash.Add(Effect);
-                hash.Add(Key ?? string.Empty, StringComparer.Ordinal);
+                hash.Add(Key);
                 return hash.ToHashCode();
             }
         }

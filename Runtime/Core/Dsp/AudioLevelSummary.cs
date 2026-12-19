@@ -64,7 +64,7 @@ namespace WallstopStudios.DxAudio
 
         public override int GetHashCode()
         {
-            HashCode hash = new();
+            DxAudioHashCode hash = new();
             hash.Add(FrameCount);
             hash.Add(Channels);
             hash.Add(HasNonFinite);

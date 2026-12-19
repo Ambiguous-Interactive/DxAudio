@@ -141,14 +141,14 @@ namespace WallstopStudios.DxAudio
 
         public override int GetHashCode()
         {
-            HashCode hash = new HashCode();
-            hash.Add(Key, StringComparer.Ordinal);
-            hash.Add(DisplayName, StringComparer.Ordinal);
+            DxAudioHashCode hash = new();
+            hash.Add(Key);
+            hash.Add(DisplayName);
             hash.Add(MinimumValue);
             hash.Add(MaximumValue);
             hash.Add(DefaultValue);
             hash.Add((int)Unit);
-            hash.Add(CustomUnit, StringComparer.Ordinal);
+            hash.Add(CustomUnit);
             hash.Add((int)Kind);
             hash.Add(IsWriteOnly);
             return hash.ToHashCode();

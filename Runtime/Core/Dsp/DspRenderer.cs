@@ -1208,8 +1208,10 @@ namespace WallstopStudios.DxAudio
         private int FindTargetSlot(string path, string key)
         {
             // No removals between preparations. At most half of the slots can be occupied.
-            int hash = unchecked((path.GetHashCode() * 397) ^ key.GetHashCode());
-            int slot = (hash & int.MaxValue) % _targetIndex.Length;
+            DxAudioHashCode hash = new();
+            hash.Add(path);
+            hash.Add(key);
+            int slot = (hash.ToHashCode() & int.MaxValue) % _targetIndex.Length;
             while (0 < _targetIndex[slot] && !_resolvedTargets[_targetIndex[slot] - 1].Matches(path, key))
             {
                 slot = (slot + 1) % _targetIndex.Length;

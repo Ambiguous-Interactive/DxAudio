@@ -55,12 +55,12 @@ namespace WallstopStudios.DxAudio
 
         public override int GetHashCode()
         {
-            HashCode hash = new();
-            hash.Add(NodePath ?? string.Empty, StringComparer.Ordinal);
-            hash.Add(Knob ?? string.Empty, StringComparer.Ordinal);
+            DxAudioHashCode hash = new();
+            hash.Add(NodePath ?? string.Empty);
+            hash.Add(Knob ?? string.Empty);
             hash.Add(MinimumValue);
             hash.Add(MaximumValue);
-            hash.Add(Shape);
+            hash.Add((int)Shape);
             return hash.ToHashCode();
         }
     }

@@ -39,7 +39,12 @@ namespace WallstopStudios.DxAudio
 
         public override int GetHashCode()
         {
-            return HashCode.Combine(SeamStep, Percentile99Step, MaxOrdinaryStep, Ratio);
+            DxAudioHashCode hash = new();
+            hash.Add(SeamStep);
+            hash.Add(Percentile99Step);
+            hash.Add(MaxOrdinaryStep);
+            hash.Add(Ratio);
+            return hash.ToHashCode();
         }
     }
 }

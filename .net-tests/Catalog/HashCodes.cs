@@ -19,7 +19,7 @@ namespace WallstopStudios.DxAudio.Tooling
     /// </remarks>
     internal static class HashCodes
     {
-        public static readonly string[] Scope = { "Runtime/Assets", "Runtime/Integrations", "Runtime/Players" };
+        public static readonly string[] Scope = { "Runtime/Assets", "Runtime/Core/Dsp", "Runtime/Integrations", "Runtime/Players" };
 
         private static readonly SyntaxKind[] Combines =
         {

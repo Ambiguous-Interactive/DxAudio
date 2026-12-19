@@ -186,7 +186,13 @@ namespace WallstopStudios.DxAudio
 
         public override int GetHashCode()
         {
-            return HashCode.Combine(Bars, BeatsPerBar, StepsPerBeat, Bpm, LoopSeconds);
+            DxAudioHashCode hash = new();
+            hash.Add(Bars);
+            hash.Add(BeatsPerBar);
+            hash.Add(StepsPerBeat);
+            hash.Add(Bpm);
+            hash.Add(LoopSeconds);
+            return hash.ToHashCode();
         }
     }
 }

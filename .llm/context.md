@@ -160,7 +160,7 @@ or `Feature`. Bodies stay under 300 lines; bulk material moves to `.llm/referenc
 21. Make every hash code with the internal `DxAudioHashCode`: add each field that equality compares, then return `ToHashCode()`. Use `AddReference` for a field
     compared with `ReferenceEquals`, cast an enum to its underlying type, and add a non-primitive struct's own `GetHashCode()`. `System.HashCode` and a string's or
     tuple's own hash take a random seed in each process; a float's own hash and a hand-written combine skip the helper's rules for both zeros, NaN and destroyed
-    Unity objects. `.net-tests/Catalog/HashCodes.cs` refuses each in the fast check, the gate, and CI, in the folders its `Scope` names; #491 and #492 widen it.
+    Unity objects. `.net-tests/Catalog/HashCodes.cs` refuses each in the fast check, the gate, and CI, in the folders its `Scope` names; #492 widens it to every file.
 
 ### Testing
 

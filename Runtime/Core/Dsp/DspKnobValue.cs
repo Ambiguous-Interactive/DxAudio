@@ -30,8 +30,8 @@ namespace WallstopStudios.DxAudio
 
         public override int GetHashCode()
         {
-            HashCode hash = new();
-            hash.Add(Knob ?? string.Empty, StringComparer.Ordinal);
+            DxAudioHashCode hash = new();
+            hash.Add(Knob ?? string.Empty);
             hash.Add(Value);
             return hash.ToHashCode();
         }

@@ -40,10 +40,10 @@ namespace WallstopStudios.DxAudio
 
         public override int GetHashCode()
         {
-            HashCode hash = new();
+            DxAudioHashCode hash = new();
             hash.Add(Frame);
-            hash.Add(NodePath, StringComparer.Ordinal);
-            hash.Add(ParameterKey, StringComparer.Ordinal);
+            hash.Add(NodePath);
+            hash.Add(ParameterKey);
             hash.Add(Value);
             return hash.ToHashCode();
         }

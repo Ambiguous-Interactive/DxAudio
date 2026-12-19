@@ -29,7 +29,10 @@ namespace WallstopStudios.DxAudio
 
         public override int GetHashCode()
         {
-            return HashCode.Combine(NodeName ?? string.Empty, Reason ?? string.Empty);
+            DxAudioHashCode hash = new();
+            hash.Add(NodeName);
+            hash.Add(Reason);
+            return hash.ToHashCode();
         }
 
         public override string ToString()
