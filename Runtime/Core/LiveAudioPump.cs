@@ -57,7 +57,7 @@ namespace WallstopStudios.DxAudio
 
         /// <summary>
         /// Prepared CPU budget per frame in milliseconds. It stops a pump that started with at least half of
-        /// <see cref="TargetLeadSeconds"/> queued. A pump that started with less fills to the target past it.
+        /// <see cref="TargetLeadSeconds"/> queued. A pump that started with less keeps filling past it, up to its chunk cap.
         /// </summary>
         public double FrameBudgetMilliseconds { get; private set; }
 
@@ -144,9 +144,9 @@ namespace WallstopStudios.DxAudio
         }
 
         /// <summary>
-        /// Renders and pushes chunks until <paramref name="sink"/> reaches <see cref="TargetLeadSeconds"/>, or until
-        /// <see cref="FrameBudgetMilliseconds"/> elapses in a pump that started with at least half the target queued.
-        /// Allocates zero bytes once prepared.
+        /// Renders and pushes chunks until <paramref name="sink"/> reaches <see cref="TargetLeadSeconds"/> or the per-pump
+        /// chunk cap, or until <see cref="FrameBudgetMilliseconds"/> elapses in a pump that started with at least half the
+        /// target queued. Allocates zero bytes once prepared.
         /// </summary>
         public int Pump(ILiveAudioProducer producer, ILiveAudioSink sink)
         {

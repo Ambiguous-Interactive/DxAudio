@@ -33,7 +33,7 @@ All notable changes to this package are documented here. The format follows [Kee
 
 ### Fixed
 
-- Fill a live voice to its target lead when it starts, recovers from an underrun or flushes, so the frame budget no longer starts it thin enough for one slow frame to gap the audio ([#502](https://github.com/Ambiguous-Interactive/DxAudio/issues/502)).
+- Fill a live voice toward its target lead, up to the per-pump chunk cap, when it starts, recovers from an underrun or flushes, so the frame budget no longer starts it thin enough for one slow frame to gap the audio ([#502](https://github.com/Ambiguous-Interactive/DxAudio/issues/502)).
 - Keep audio and modulation wires distinct during DSP graph edits, retaining control settings and rejecting invalid connections ([#410](https://github.com/Ambiguous-Interactive/DxAudio/issues/410)).
 - Assign returning drawn-EQ Bell stages in signal order when manual effects move between refits ([#415](https://github.com/Ambiguous-Interactive/DxAudio/issues/415)).
 - Clamp malformed serialized filter settings on read so the drawn-EQ preview matches playback ([#418](https://github.com/Ambiguous-Interactive/DxAudio/issues/418)).
