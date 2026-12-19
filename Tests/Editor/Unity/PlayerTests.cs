@@ -1442,21 +1442,21 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             List<SfxDropReason> drops = new();
             player.CueDropped += (_, reason) => drops.Add(reason);
 
-            Assert.That(player.PlayForContext(footstep, "ice/walk"), Is.False);
-            Assert.That(player.PlayForContext("footstep", "stone/run"), Is.False);
-            Assert.That(player.PlayForContext(footstep, null), Is.False);
-            Assert.That(player.PlayForContext(footstep, string.Empty), Is.False);
+            Assert.That(player.Play(footstep, new SfxPlayOptions { Context = "ice/walk" }), Is.False);
+            Assert.That(player.Play("footstep", new SfxPlayOptions { Context = "stone/run" }), Is.False);
+            Assert.That(player.Play("footstep", new SfxPlayOptions { Context = string.Empty }), Is.False, "an empty context names the untagged takes");
+            Assert.That(player.Play(footstep, new SfxPlayOptions { Context = string.Empty }), Is.False);
             Assert.That(drops, Is.EqualTo(new[] { SfxDropReason.NotPlayable, SfxDropReason.NotPlayable, SfxDropReason.NotPlayable, SfxDropReason.NotPlayable }));
 
-            Assert.That(player.PlayForContext(footstep, "wood/walk"), Is.True);
+            Assert.That(player.Play(footstep, new SfxPlayOptions { Context = "wood/walk" }), Is.True);
             AudioClip firstWood = player.GetComponentsInChildren<AudioSource>()[0].clip;
             Assert.That(firstWood == woodA || firstWood == woodB, Is.True);
 
-            Assert.That(player.PlayForContext("footstep", "tile/walk"), Is.True);
+            Assert.That(player.Play("footstep", new SfxPlayOptions { Context = "tile/walk" }), Is.True);
             AudioClip playedTile = player.GetComponentsInChildren<AudioSource>()[1].clip;
             Assert.That(playedTile == tileA, Is.True);
 
-            Assert.That(player.PlayForContext(footstep, "wood/walk"), Is.True);
+            Assert.That(player.Play(footstep, new SfxPlayOptions { Context = "wood/walk" }), Is.True);
             AudioClip secondWood = player.GetComponentsInChildren<AudioSource>()[2].clip;
             Assert.That(secondWood == woodA || secondWood == woodB, Is.True);
             Assert.That(secondWood == firstWood, Is.False, "wood, tile, wood must play both wood takes");
@@ -1481,10 +1481,10 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             player.CueDropped += (_, reason) => drops.Add(reason);
 
             // A missing context must not spend the cue's rate-limit window.
-            Assert.That(player.PlayForContext(footstep, "missing"), Is.False);
-            Assert.That(player.PlayForContext(footstep, "wood/run"), Is.True);
+            Assert.That(player.Play(footstep, new SfxPlayOptions { Context = "missing" }), Is.False);
+            Assert.That(player.Play(footstep, new SfxPlayOptions { Context = "wood/run" }), Is.True);
             // A different context on the same cue is still rate-limited per cue.
-            Assert.That(player.PlayForContext(footstep, "tile/run"), Is.False);
+            Assert.That(player.Play(footstep, new SfxPlayOptions { Context = "tile/run" }), Is.False);
             Assert.That(drops, Is.EqualTo(new[] { SfxDropReason.NotPlayable, SfxDropReason.Throttled }));
         }
 
@@ -1512,29 +1512,31 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             );
             SfxPlayer player = SfxPlayer(made, SfxLibrary.Create(new[] { leader, follower, loopCue }, voiceCount: 4, loopingVoiceLimit: 2));
 
-            Assert.That(player.PlayForContext(leader, "wood"), Is.True);
+            SfxPlayOptions wood = new() { Context = "wood" };
+            SfxPlayOptions tile = new() { Context = "tile" };
+            Assert.That(player.Play(leader, wood), Is.True);
             AudioSource[] voices = player.GetComponentsInChildren<AudioSource>();
             AudioClip firstWood = voices[0].clip;
             bool leaderPlayedA = firstWood == woodA;
-            Assert.That(player.PlayForContext(follower, "wood"), Is.True);
+            Assert.That(player.Play(follower, wood), Is.True);
             Assert.That(voices[1].clip == (leaderPlayedA ? followWoodA : followWoodB), Is.True);
 
             // Interleaving another context must not disturb the wood shuffle cycle.
-            Assert.That(player.PlayForContext(leader, "tile"), Is.True);
+            Assert.That(player.Play(leader, tile), Is.True);
             Assert.That(voices[2].clip == tileA, Is.True);
-            Assert.That(player.PlayForContext(leader, "wood", new Vector3(1f, 0f, 0f)), Is.True);
+            Assert.That(player.Play(leader, wood.WithPosition(new Vector3(1f, 0f, 0f))), Is.True);
             Assert.That(voices[3].clip == (leaderPlayedA ? woodB : woodA), Is.True);
             player.StopAll();
 
-            Assert.That(player.TryPlayLoopingForContext(loopCue, "tile", new Vector3(2f, 0f, 0f), out SfxLoopHandle loopHandle), Is.True);
+            Assert.That(player.TryPlayLooping(loopCue, tile.WithPosition(new Vector3(2f, 0f, 0f)), out SfxLoopHandle loopHandle), Is.True);
             Assert.That(voices[0].clip == tileA, Is.True);
-            Assert.That(player.TryPlayDrivenLoopForContext(loopCue, "wood", new Vector3(3f, 0f, 0f), out SfxLoopHandle drivenHandle), Is.True);
+            Assert.That(player.TryPlayDrivenLoop(loopCue, wood.WithPosition(new Vector3(3f, 0f, 0f)), out SfxLoopHandle drivenHandle), Is.True);
             Assert.That(voices[1].clip == woodA, Is.True);
-            Assert.That(player.TryPlayLoopingForContext(loopCue, "missing", out _), Is.False);
+            Assert.That(player.TryPlayLooping(loopCue, new SfxPlayOptions { Context = "missing" }, out _), Is.False);
             Assert.That(player.StopLoop(loopHandle), Is.True);
             Assert.That(player.StopLoop(drivenHandle), Is.True);
 
-            // Empty/null context matches untagged variants and preserves FromRecipe context tagging.
+            // An empty context matches untagged variants, and FromRecipe keeps its context tag.
             DspKickDrumAsset kick = made.Track(DspKickDrumAsset.Create(60f));
             DspGraphAsset recipeGraph = made.Track(DspGraphAsset.CreateSourceGraph(new[] { DspGraphNode.ForSource("kick", kick) }, null, "kick"));
             SfxRenderRecipe recipe = new(recipeGraph, seed: 7UL, lengthSeconds: 0.05f, sampleRate: 16_000, channels: 1);
@@ -1544,9 +1546,9 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             Assert.That(syntheticContext.Context, Is.EqualTo("metal"));
             SfxCue mixed = made.Track(SfxCue.Create(new[] { untagged, syntheticContext }, key: "mixed", minimumIntervalSeconds: 0f));
             SfxPlayer mixedPlayer = SfxPlayer(made, SfxLibrary.Create(new[] { mixed }, voiceCount: 2));
-            Assert.That(mixedPlayer.PlayForContext(mixed, null), Is.True);
+            Assert.That(mixedPlayer.Play(mixed, new SfxPlayOptions { Context = string.Empty }), Is.True);
             Assert.That(mixedPlayer.GetComponentsInChildren<AudioSource>()[0].clip == woodA, Is.True);
-            Assert.That(mixedPlayer.PlayForContext("mixed", "metal", Vector3.zero), Is.True);
+            Assert.That(mixedPlayer.Play("mixed", new SfxPlayOptions { Context = "metal", Position = Vector3.zero }), Is.True);
             Assert.That(mixedPlayer.GetComponentsInChildren<AudioSource>()[1].clip != null, Is.True);
             Assert.That(mixedPlayer.GetComponentsInChildren<AudioSource>()[1].clip == woodA, Is.False);
         }

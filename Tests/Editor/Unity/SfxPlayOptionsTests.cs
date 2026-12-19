@@ -491,7 +491,7 @@ namespace WallstopStudios.DxAudio.Tests.Editor
         }
 
         [Test]
-        public void AContextChoosesATakeAsPlayForContextDoes()
+        public void AContextChoosesATakeTaggedWithIt()
         {
             using MadeObjects made = new();
             AudioClip wood = Clip(made);

@@ -1321,15 +1321,17 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             );
             SfxPlayer player = SfxPlayer(made, SfxLibrary.Create(new[] { footstep }, voiceCount: 2));
             AudioSource[] voices = player.GetComponentsInChildren<AudioSource>();
+            SfxPlayOptions wood = new() { Context = "wood/walk" };
+            SfxPlayOptions tile = new() { Context = "tile/walk" };
 
             int played = 0;
             void Step()
             {
-                if (player.PlayForContext(footstep, "wood/walk"))
+                if (player.Play(footstep, wood))
                 {
                     ++played;
                 }
-                if (player.PlayForContext(footstep, "tile/walk"))
+                if (player.Play(footstep, tile))
                 {
                     ++played;
                 }

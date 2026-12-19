@@ -75,6 +75,7 @@ SfxPlayOptions muffled = SfxPlayOptions.Default.WithLowPassHertz(1_200f).WithVol
 _sfx.Play(cue, muffled);                                                   // behind a wall
 _sfx.Play(cue, muffled.WithPitchSemitones(-2f).WithPosition(transform.position));
 _sfx.Play("door/creak", new SfxPlayOptions { PitchScale = 0.8f, PanStereo = -0.5f });
+_sfx.Play(cue, SfxPlayOptions.Default.WithContext("wood/walk"));           // a take tagged wood/walk
 ```
 
 | Option               | Effect                                                                                                  |
@@ -86,7 +87,7 @@ _sfx.Play("door/creak", new SfxPlayOptions { PitchScale = 0.8f, PanStereo = -0.5
 | `LowPassHertz`       | Replaces the cue's drawn brightness with a cutoff from 500 to 20,000 Hz. Zero keeps it.                 |
 | `MixerGroupOverride` | Sends the play to this group in place of the cue's override and the library's group.                    |
 | `PriorityOverride`   | Claims and keeps the voice with this priority in place of the cue's.                                    |
-| `Context`            | Chooses a take for a gameplay context, as `PlayForContext` does.                                        |
+| `Context`            | Chooses a take tagged with this gameplay context. Empty chooses an untagged take, null any take.        |
 | `FollowTarget`       | Moves a positional cue with this transform on each update, in place of `Position`.                      |
 | `DelaySeconds`       | Starts the sound this many seconds later, as `AudioSource.PlayDelayed` does.                            |
 | `StartDspTime`       | Starts the sound at this `AudioSettings.dspTime`, as `AudioSource.PlayScheduled` does.                  |
