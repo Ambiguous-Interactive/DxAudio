@@ -1,5 +1,6 @@
 namespace WallstopStudios.DxAudio.Tests.Editor
 {
+    using System;
     using System.Collections.Generic;
     using System.Reflection;
     using NUnit.Framework;
@@ -161,8 +162,8 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             float initial = 0.8f * AudioMath.DecibelsToLinear(-6f);
             Assert.That(voice.volume, Is.EqualTo(initial).Within(0.0001f));
             Assert.That(voice.spatialBlend, Is.Zero);
-            voice.timeSamples = 1_000;
             player.Paused = true;
+            voice.timeSamples = 1_000;
             Assert.That(player.IsLoopHeld(moving), Is.True);
             Assert.That(player.TrySetLoopPosition(moving, end), Is.True);
             Assert.That(player.TrySetLoopGain(moving, -1f), Is.True);
@@ -178,12 +179,14 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             Assert.That(voice.volume, Is.EqualTo(initial / 16f).Within(0.0001f));
             Assert.That(player.TrySetLoopGain(moving, 0.25f), Is.True);
             Assert.That(voice.mute, Is.True);
+            Assert.That(voice.timeSamples, Is.EqualTo(1_000), "moving and scaling a paused loop keeps its playhead");
             player.Muted = false;
+            Playhead resumed = Playhead.Mark();
             player.Paused = false;
             Assert.That(voice.volume, Is.EqualTo(initial / 16f).Within(0.0001f));
             Assert.That(voice.mute, Is.False);
             Assert.That(voice.clip, Is.EqualTo(clip));
-            Assert.That(voice.timeSamples, Is.EqualTo(1_000).Within(64));
+            resumed.AssertFrom(voice, 1_000);
             Assert.That(voice.spatialBlend, Is.EqualTo(0.75f));
             Assert.That(voice.transform.position, Is.EqualTo(end));
             Assert.That(neighbor.transform.position, Is.EqualTo(start));
@@ -202,6 +205,44 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             Assert.That(voice.transform.position, Is.EqualTo(start));
             Assert.That(player.StopLoop(other), Is.True);
             Assert.That(player.StopLoop(replacement), Is.True);
+        }
+
+        [Test]
+        public void APlayheadBoundAllowsWhatTheMixerRanButNotARestart()
+        {
+            using MadeObjects made = new();
+            AudioSource voice = made.Track(new GameObject("playhead")).AddComponent<AudioSource>();
+            voice.clip = made.Track(AudioClip.Create("long clip", 32_000, 1, 8_000, stream: false));
+            AudioSettings.GetDSPBufferSize(out int blockFrames, out _);
+            int rate = AudioSettings.outputSampleRate;
+            Assert.That(0 < rate, Is.True, "the editor reports an output rate");
+            int block = (int)Math.Ceiling(blockFrames * 8_000d / rate);
+            int still = Playhead.MostAhead(voice, 0d);
+            int stalled = Playhead.MostAhead(voice, 0.05d);
+            Assert.That(still, Is.EqualTo(2 * block).Within(2), "with no mixing, a block at each end");
+            int expected = stalled + 1_000;
+            int end = voice.clip.samples - 10;
+            (bool loop, int expected, int position, int ahead, bool allowed, string why)[] cases =
+            {
+                (false, expected, expected, still, true, "a voice that has not moved"),
+                (false, expected, expected + block, still, true, "one mix block, as in #498"),
+                (false, expected, expected - Playhead.Slack, still, true, "the slack before the seek"),
+                (false, expected, expected - Playhead.Slack - 1, still, false, "a voice that went back"),
+                (false, expected, expected + stalled + Playhead.Slack, stalled, true, "50 ms of mixing"),
+                (false, expected, expected + stalled + Playhead.Slack + 1, stalled, false, "further than the mixing allows"),
+                (false, expected, 0, stalled, false, "a restart"),
+                (true, expected, stalled, stalled, false, "a looping restart that played the whole allowance"),
+                (true, end, 100, still, true, "a loop that wrapped"),
+                (false, end, 100, still, false, "a one-shot that cannot wrap"),
+                (true, expected, expected, voice.clip.samples, false, "an allowance as long as the clip"),
+            };
+            foreach ((bool loop, int start, int position, int ahead, bool allowed, string why) in cases)
+            {
+                voice.loop = loop;
+                Assert.That(Playhead.Allows(voice, start, position, ahead), Is.EqualTo(allowed), why);
+            }
+
+            Assert.That(still, Is.LessThan(stalled), "the bound grows with the mixing since the mark");
         }
 
         [Test]
@@ -520,6 +561,7 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             try
             {
                 AudioListener.pause = false;
+                Playhead started = Playhead.Mark();
                 Assert.That(player.TryPlayDrivenLoop(cue, location, out SfxLoopHandle loop), Is.True);
                 AudioSource voice = player.GetMonitorSource(loop.voice);
                 AudioClip chosen = voice.clip;
@@ -527,7 +569,7 @@ namespace WallstopStudios.DxAudio.Tests.Editor
                 float pitch = voice.pitch;
                 float gain = voice.volume;
                 Assert.That(voice.loop, Is.False);
-                Assert.That(voice.timeSamples, Is.EqualTo(offset).Within(64));
+                started.AssertFrom(voice, offset);
                 Assert.That(voice.transform.position, Is.EqualTo(location));
                 Assert.That(voice.spatialBlend, Is.EqualTo(0.75f));
                 Assert.That(player.TrySetLoopGain(loop, 0.5f), Is.True);
@@ -539,16 +581,17 @@ namespace WallstopStudios.DxAudio.Tests.Editor
                 Assert.That(player.RestartLoop(other), Is.False);
                 Assert.That(peer.StopLoop(other), Is.True);
 
-                voice.timeSamples = 3_000;
                 player.Paused = true;
+                voice.timeSamples = 3_000;
                 Assert.That(player.RestartLoop(loop), Is.False);
                 Assert.That(voice.isPlaying, Is.False);
-                Assert.That(voice.timeSamples, Is.EqualTo(3_000).Within(64));
+                Assert.That(voice.timeSamples, Is.EqualTo(3_000));
+                Playhead resumed = Playhead.Mark();
                 player.Paused = false;
                 AudioListener.pause = true;
                 Assert.That(player.RestartLoop(loop), Is.EqualTo(ignoreListenerPause));
                 AudioListener.pause = false;
-                Assert.That(voice.timeSamples, Is.EqualTo(ignoreListenerPause ? offset : 3_000).Within(64));
+                resumed.AssertFrom(voice, ignoreListenerPause ? offset : 3_000);
                 for (int cycle = 0; cycle < 6; ++cycle)
                 {
                     // Simulate a gap on alternate cycles. The offline render also checks a natural end.
@@ -565,6 +608,7 @@ namespace WallstopStudios.DxAudio.Tests.Editor
                         voice.timeSamples = 3_000;
                     }
 
+                    Playhead restarted = Playhead.Mark();
                     Assert.That(player.RestartLoop(loop), Is.True);
                     Assert.That(player.TryObserveVoiceState(loop.voice, out _, out _, out _, out int current, out _), Is.True);
                     Assert.That(current, Is.Not.EqualTo(previous), "The monitor must distinguish a new pass from a continuous loop wrapping.");
@@ -575,7 +619,7 @@ namespace WallstopStudios.DxAudio.Tests.Editor
                     Assert.That(state.isPlaying, Is.True);
                     Assert.That(player.HeldVoiceCount, Is.EqualTo(1));
                     Assert.That(voice.clip, Is.SameAs(chosen));
-                    Assert.That(voice.timeSamples, Is.EqualTo(offset).Within(64));
+                    restarted.AssertFrom(voice, offset);
                     Assert.That(voice.transform.position, Is.EqualTo(location));
                     Assert.That(voice.volume, Is.EqualTo(gain * 0.25f).Within(0.0001f));
                     Assert.That(voice.pitch, Is.EqualTo(pitch));
@@ -586,13 +630,15 @@ namespace WallstopStudios.DxAudio.Tests.Editor
                 Assert.That(player.DropCounts.noVoice, Is.EqualTo(3));
                 voice.Stop();
                 Assert.That(player.StopLoop(loop), Is.True);
+                Playhead looped = Playhead.Mark();
                 Assert.That(player.TryPlayLooping(cue, out SfxLoopHandle continuous), Is.True);
                 Assert.That(voice.loop, Is.True);
-                Assert.That(voice.timeSamples, Is.Zero.Within(64));
+                looped.AssertFrom(voice, 0);
+                Playhead sought = Playhead.Mark();
                 voice.timeSamples = 3_000;
                 Assert.That(player.RestartLoop(loop), Is.False);
                 Assert.That(player.RestartLoop(continuous), Is.False);
-                Assert.That(voice.timeSamples, Is.EqualTo(3_000).Within(64));
+                sought.AssertFrom(voice, 3_000);
                 Assert.That(player.StopLoop(continuous), Is.True);
             }
             finally
@@ -689,6 +735,7 @@ namespace WallstopStudios.DxAudio.Tests.Editor
                 Assert.That(sfx.Play(hit), Is.True);
                 AudioSource hitVoice = SourceWithClip(sfx, hitClip);
                 Assert.That(musicVoice != null && sfxVoice != null && hitVoice != null);
+                Playhead sought = Playhead.Mark();
                 musicVoice.timeSamples = 2_000;
                 sfxVoice.timeSamples = 1_000;
                 Assert.That(musicVoice.volume, Is.EqualTo(0.4f).Within(0.001f));
@@ -703,8 +750,8 @@ namespace WallstopStudios.DxAudio.Tests.Editor
                 Assert.That(hitVoice.volume, Is.EqualTo(0.5f).Within(0.001f));
                 Assert.That(musicVoice.volume, Is.EqualTo(0.2f).Within(0.001f));
                 Assert.That(musicVoice.isPlaying && sfxVoice.isPlaying, Is.True);
-                Assert.That(musicVoice.timeSamples, Is.EqualTo(2_000).Within(64));
-                Assert.That(sfxVoice.timeSamples, Is.EqualTo(1_000).Within(64));
+                sought.AssertFrom(musicVoice, 2_000);
+                sought.AssertFrom(sfxVoice, 1_000);
 
                 sfx.Volume = -1f;
                 Assert.That(sfxVoice.volume, Is.Zero);
@@ -1008,11 +1055,10 @@ namespace WallstopStudios.DxAudio.Tests.Editor
                 AudioSource musicSource = PlayingSource(music);
                 AudioSource sfxSource = PlayingSource(sfx);
                 Assert.That(musicSource != null && sfxSource != null, "both players sound before the pause");
-                musicSource.timeSamples = 2_000;
-                sfxSource.timeSamples = 1_000;
-
                 music.Paused = true;
                 sfx.Paused = true;
+                musicSource.timeSamples = 2_000;
+                sfxSource.timeSamples = 1_000;
 
                 Assert.That(musicSource.isPlaying, Is.False, "a paused voice stops sounding");
                 Assert.That(sfxSource.isPlaying, Is.False);
@@ -1020,13 +1066,14 @@ namespace WallstopStudios.DxAudio.Tests.Editor
                 Assert.That(sfxSource.timeSamples, Is.EqualTo(1_000), "the loop is held at its playhead");
                 Assert.That(sfx.HeldVoiceCount, Is.EqualTo(1), "a pause is not a stop");
 
+                Playhead resumed = Playhead.Mark();
                 music.Paused = false;
                 sfx.Paused = false;
 
                 Assert.That(musicSource.isPlaying, Is.True);
                 Assert.That(sfxSource.isPlaying, Is.True);
-                Assert.That(musicSource.timeSamples, Is.EqualTo(2_000).Within(64), "resuming continues rather than restarts");
-                Assert.That(sfxSource.timeSamples, Is.EqualTo(1_000).Within(64));
+                resumed.AssertFrom(musicSource, 2_000);
+                resumed.AssertFrom(sfxSource, 1_000);
                 Assert.That(sfx.HeldVoiceCount, Is.EqualTo(1), "the loop keeps its lease");
                 Assert.That(sfx.Muted, Is.True, "the sound setting survives a pause");
             }

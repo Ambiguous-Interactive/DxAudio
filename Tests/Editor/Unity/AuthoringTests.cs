@@ -398,6 +398,7 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             SfxVariant variant = new(Clip(made, 1f), startTimeSeconds: 0.25f);
             SfxCue cue = made.Track(SfxCue.Create(new[] { variant }));
 
+            Playhead started = Playhead.Mark();
             AudioSource source = SfxAudition.Play(cue, variant);
             try
             {
@@ -406,7 +407,7 @@ namespace WallstopStudios.DxAudio.Tests.Editor
                 Assert.That(source.clip == variant.Clip, Is.True, "the preview plays the take's clip");
                 Assert.That(source.loop, Is.False);
                 Assert.That(source.volume, Is.EqualTo(cue.Volume).Within(0.0001f));
-                Assert.That(source.time, Is.EqualTo(cue.PlaybackStartSecondsFor(variant)).Within(0.001f));
+                started.AssertFromSeconds(source, cue.PlaybackStartSecondsFor(variant));
 
                 SfxAudition.Stop();
                 Assert.That(source.isPlaying, Is.False);

@@ -420,9 +420,10 @@ namespace WallstopStudios.DxAudio.Tests.Editor
         {
             using MadeObjects made = new();
             DspGraphAsset graph = CreateImpactGraph(made);
-            SfxRenderRecipe recipeA = new(graph, seed: 1UL, lengthSeconds: 0.1f, sampleRate: 16_000, channels: 1);
-            SfxRenderRecipe recipeB = new(graph, seed: 2UL, lengthSeconds: 0.1f, sampleRate: 16_000, channels: 1);
-            SfxRenderRecipe recipeC = new(graph, seed: 3UL, lengthSeconds: 0.1f, sampleRate: 16_000, channels: 1);
+            // Half a second, so a playhead check on the held loop never spans the whole clip (#498).
+            SfxRenderRecipe recipeA = new(graph, seed: 1UL, lengthSeconds: 0.5f, sampleRate: 16_000, channels: 1);
+            SfxRenderRecipe recipeB = new(graph, seed: 2UL, lengthSeconds: 0.5f, sampleRate: 16_000, channels: 1);
+            SfxRenderRecipe recipeC = new(graph, seed: 3UL, lengthSeconds: 0.5f, sampleRate: 16_000, channels: 1);
             long oneClipBytes = recipeA.EstimatedPcmBytes;
 
             DspWarmClipCache standalone = new(budgetBytes: oneClipBytes * 2L);
@@ -449,12 +450,13 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             player.Library = made.Track(SfxLibrary.Create(new[] { loopCue }, voiceCount: 2, loopingVoiceLimit: 1));
             player.WarmClipCacheBudgetBytes = oneClipBytes;
 
+            Playhead mark = Playhead.Mark();
             bool started = driven ? player.TryPlayDrivenLoop(loopCue, out SfxLoopHandle handle) : player.TryPlayLooping(loopCue, out handle);
             Assert.That(started, Is.True);
             AudioSource loopVoice = player.GetMonitorSource(handle.voice);
             Assert.That(loopVoice != null && loopVoice.clip != null, Is.True);
             AudioClip clip = loopVoice.clip;
-            Assert.That(loopVoice.timeSamples, Is.EqualTo(driven ? 560 : 0).Within(64));
+            mark.AssertFrom(loopVoice, driven ? 560 : 0);
             if (driven)
             {
                 loopVoice.Stop();
@@ -469,9 +471,10 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             Assert.That(loopVoice.clip != null, Is.True);
             if (driven)
             {
+                Playhead restarted = Playhead.Mark();
                 Assert.That(player.RestartLoop(handle), Is.True);
                 Assert.That(loopVoice.clip, Is.SameAs(clip));
-                Assert.That(loopVoice.timeSamples, Is.EqualTo(560).Within(64));
+                restarted.AssertFrom(loopVoice, 560);
                 loopVoice.Stop();
             }
 

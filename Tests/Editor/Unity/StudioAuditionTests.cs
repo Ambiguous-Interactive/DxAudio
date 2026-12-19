@@ -56,11 +56,12 @@ namespace WallstopStudios.DxAudio.Tests.Editor
                 Assert.That(audition.Source == null, Is.True);
                 takes.Select(1);
                 Assert.That(audition.NextIndex, Is.EqualTo(3));
+                Playhead started = Playhead.Mark();
                 AudioSource preview = audition.Play();
                 Assert.That(preview != null, Is.True);
                 Assert.That(preview.clip == first, Is.True);
                 Assert.That(preview.volume, Is.EqualTo(0.5f));
-                Assert.That(preview.time, Is.EqualTo(0.25f).Within(0.001f));
+                started.AssertFromSeconds(preview, 0.25d);
                 Assert.That(preview.isPlaying, Is.True);
                 Assert.That(audition.Q<Label>("studio-output").text, Does.Contain("Default"));
 

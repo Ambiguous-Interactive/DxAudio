@@ -112,11 +112,12 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             MusicTrack track = made.Track(MusicTrack.Create(clip, startTimeSeconds: 0.25f, volumeScale: 0.4f));
             try
             {
+                Playhead started = Playhead.Mark();
                 AudioSource source = SfxAudition.Play(track);
                 Assert.That(source.clip, Is.SameAs(clip));
                 Assert.That(source.volume, Is.EqualTo(0.4f));
                 Assert.That(source.loop, Is.False);
-                Assert.That(source.time, Is.EqualTo(track.StartTimeSeconds).Within(0.001f));
+                started.AssertFromSeconds(source, track.StartTimeSeconds);
             }
             finally
             {
