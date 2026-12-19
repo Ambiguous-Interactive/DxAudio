@@ -13,7 +13,7 @@ namespace WallstopStudios.DxAudio.Tests.Editor
         public void TheScaleIsLinearInDecibelsAndOnlyFullScaleTriggersTheClipColor()
         {
             using MadeObjects made = new();
-            SfxCue cue = made.Track(SfxCue.Create(null));
+            SfxCue cue = made.Track(SfxCue.Create(new SfxCueOptions()));
             StudioAudition audition = new(cue, null, new StudioTakes(cue));
             VisualElement fill = audition.Q(className: "dxa-level");
             audition.ShowLevel(AudioMath.DecibelsToLinear(-24f));
@@ -35,7 +35,7 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             using MadeObjects made = new();
             AudioClip first = made.Track(AudioClip.Create("First", 8000, 1, 8000, false));
             AudioClip second = made.Track(AudioClip.Create("Second", 8000, 1, 8000, false));
-            SfxCue cue = made.Track(SfxCue.Create(new[] { null, new SfxVariant(first, 0.25f), new SfxVariant(null), new SfxVariant(second) }, volume: 0.5f));
+            SfxCue cue = made.Track(SfxCue.Create(new SfxCueOptions(new[] { null, new SfxVariant(first, 0.25f), new SfxVariant(null), new SfxVariant(second) }) { Volume = 0.5f }));
             DxAudioStudio studio = new(new StudioSelection());
             studio.Load(new Object[] { cue });
             StudioTakes takes = studio.Q<StudioTakes>();
@@ -95,7 +95,7 @@ namespace WallstopStudios.DxAudio.Tests.Editor
         {
             using MadeObjects made = new();
             AudioClip clip = made.Track(AudioClip.Create("Preview", 8000, 1, 8000, false));
-            SfxCue cue = made.Track(SfxCue.Create(new[] { new SfxVariant(clip) }));
+            SfxCue cue = made.Track(SfxCue.Create(new SfxCueOptions(new[] { new SfxVariant(clip) })));
             StudioTakes takes = new(cue);
             StudioAudition audition = new(cue, null, takes);
             try
@@ -120,7 +120,7 @@ namespace WallstopStudios.DxAudio.Tests.Editor
         public void AnEmptyCueHasNoPlayOrNextAction()
         {
             using MadeObjects made = new();
-            SfxCue cue = made.Track(SfxCue.Create(null));
+            SfxCue cue = made.Track(SfxCue.Create(new SfxCueOptions()));
             StudioAudition audition = new(cue, null, new StudioTakes(cue));
             Assert.That(audition.Q<Button>("studio-play").enabledSelf, Is.False);
             Assert.That(audition.Q<Button>("studio-next").enabledSelf, Is.False);

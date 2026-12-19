@@ -43,7 +43,7 @@ namespace WallstopStudios.DxAudio.Tests.Editor
 
         private static SfxCue Cue(MadeObjects made, AudioClip clip, bool loop)
         {
-            return made.Track(SfxCue.Create(new[] { new SfxVariant(clip) }, loop: loop, minimumIntervalSeconds: 0f));
+            return made.Track(SfxCue.Create(new SfxCueOptions(new[] { new SfxVariant(clip) }) { MinimumIntervalSeconds = 0f, Loop = loop }));
         }
 
         private static AudioClip Clip(MadeObjects made)
