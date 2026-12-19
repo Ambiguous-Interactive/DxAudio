@@ -39,5 +39,13 @@ namespace WallstopStudios.DxAudio.Controls
             block[0] = 2f;
 #endif
         }
+
+        // An editor without the test framework compiles this branch, but every editor configuration has the tests.
+        internal static void Tests(float[] block)
+        {
+#if !UNITY_INCLUDE_TESTS // flagged: unity-branch
+            block[0] = 3f;
+#endif
+        }
     }
 }

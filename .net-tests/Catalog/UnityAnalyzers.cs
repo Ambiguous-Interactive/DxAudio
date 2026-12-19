@@ -82,6 +82,7 @@ namespace WallstopStudios.DxAudio.Tooling
             "DXMESSAGING_PRESENT",
             "WALLSTOP_UNITY_HELPERS_PRESENT",
             "DEBUG",
+            "UNITY_INCLUDE_TESTS",
         };
 
         // A type name that an analyzer holds as a string is one its rules look up.
