@@ -30,7 +30,7 @@ namespace WallstopStudios.DxAudio.Tooling
                 if (type is null or { TypeKind: TypeKind.Error, Name: "" or "var" })
                 {
                     findings.Add(
-                        $"{location}: [unnamed-default] '{node}' takes its type from code that does not resolve here, such as an NUnit call or the other branch of a conditional, "
+                        $"{location}: [unnamed-default] '{node}' takes its type from code that does not resolve here, such as a Unity call or the other branch of a conditional, "
                             + "so the check cannot name it. Write the value it stands for, in that code's type: new Foo(), a literal or null, or default(Foo) for an enum or a type "
                             + "parameter (rule 18, #271)."
                     );

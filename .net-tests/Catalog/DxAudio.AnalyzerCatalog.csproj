@@ -11,5 +11,7 @@
     <Compile Remove="Controls/**" />
     <Reference Include="Microsoft.CodeAnalysis" HintPath="$(RoslynTargetsPath)/bincore/Microsoft.CodeAnalysis.dll" />
     <Reference Include="Microsoft.CodeAnalysis.CSharp" HintPath="$(RoslynTargetsPath)/bincore/Microsoft.CodeAnalysis.CSharp.dll" />
+    <!-- The NUnit API that Unity's tests compile against, so the NUnit analyzers check them. Nothing here calls it. -->
+    <PackageReference Include="NUnit" Version="3.14.0" />
   </ItemGroup>
 </Project>

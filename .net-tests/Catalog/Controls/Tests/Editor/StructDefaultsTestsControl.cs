@@ -3,14 +3,14 @@ namespace WallstopStudios.DxAudio.Tests.Editor.Controls
     using System;
     using NUnit.Framework;
 
-    // NUnit does not resolve in the source checks: a typed default in an assertion still fails, and an untyped one fails as unnamed.
+    // NUnit resolves in the source checks, so a default in an assertion takes the parameter's type. UnknownUnityRandom stands for code that does not resolve.
     public sealed class StructDefaultsTestsControl
     {
         // A type parameter keeps default only when the default itself names it.
         private static T Pick<T>(bool first)
         {
             T value;
-            value = first ? default : TestContext.CurrentContext.Random.NextValue<T>(); // flagged: unnamed-default
+            value = first ? default : UnknownUnityRandom.NextValue<T>(); // flagged: unnamed-default
             value = first ? default(T) : value;
             return value;
         }
@@ -20,7 +20,7 @@ namespace WallstopStudios.DxAudio.Tests.Editor.Controls
             where TStruct : struct
         {
             TStruct value;
-            value = first ? default : TestContext.CurrentContext.Random.NextValue<TStruct>(); // flagged: unnamed-default
+            value = first ? default : UnknownUnityRandom.NextValue<TStruct>(); // flagged: unnamed-default
             value = first ? default(TStruct) : value;
             return value;
         }
@@ -30,27 +30,27 @@ namespace WallstopStudios.DxAudio.Tests.Editor.Controls
         {
             TimeSpan span = default; // flagged: default
             Assert.That(span, Is.EqualTo(default(TimeSpan))); // flagged: default
-            Assert.That(span, Is.EqualTo(default)); // flagged: unnamed-default
+            Assert.That(span, Is.EqualTo(default)); // flagged: default
             (long Callback, long Drain) peaks = span.Ticks < 1L ? (1L, 2L) : default; // flagged: default
             Assert.That(peaks.Drain, Is.EqualTo(2L));
 
             // An assignment names, for the finding, the struct that unresolved code hides: a primitive gets its literal. Any other target stays unnamed, so it never keeps a default.
             double ratio;
-            ratio = span.Ticks < 1L ? default : TestContext.CurrentContext.Random.NextDouble(); // flagged: default
+            ratio = span.Ticks < 1L ? default : UnknownUnityRandom.NextDouble(); // flagged: default
             DayOfWeek day;
-            day = span.Ticks < 1L ? default : TestContext.CurrentContext.Random.NextEnum<DayOfWeek>(); // flagged: unnamed-default
+            day = span.Ticks < 1L ? default : UnknownUnityRandom.NextEnum<DayOfWeek>(); // flagged: unnamed-default
             day = span.Ticks < 1L ? default(DayOfWeek) : day;
             double? maybe;
-            maybe = span.Ticks < 1L ? default : TestContext.CurrentContext.Random.NextDouble(); // flagged: unnamed-default
+            maybe = span.Ticks < 1L ? default : UnknownUnityRandom.NextDouble(); // flagged: unnamed-default
             object boxed;
-            boxed = span.Ticks < 1L ? default : TestContext.CurrentContext.Random.NextDouble(); // flagged: unnamed-default
+            boxed = span.Ticks < 1L ? default : UnknownUnityRandom.NextDouble(); // flagged: unnamed-default
             IComparable order;
-            order = span.Ticks < 1L ? default : TestContext.CurrentContext.Random.NextDouble(); // flagged: unnamed-default
+            order = span.Ticks < 1L ? default : UnknownUnityRandom.NextDouble(); // flagged: unnamed-default
             ValueType value;
-            value = span.Ticks < 1L ? default : TestContext.CurrentContext.Random.NextDouble(); // flagged: unnamed-default
-            var (low, high) = TestContext.CurrentContext.Random.NextRange();
+            value = span.Ticks < 1L ? default : UnknownUnityRandom.NextDouble(); // flagged: unnamed-default
+            var (low, high) = UnknownUnityRandom.NextRange();
             low = default; // flagged: unnamed-default
-            var (first, last) = span.Ticks < 1L ? default : TestContext.CurrentContext.Random.NextRange(); // flagged: unnamed-default
+            var (first, last) = span.Ticks < 1L ? default : UnknownUnityRandom.NextRange(); // flagged: unnamed-default
             Assert.That(ratio + day + maybe + boxed + order + value + low + high + first + last, Is.Not.Null);
         }
 

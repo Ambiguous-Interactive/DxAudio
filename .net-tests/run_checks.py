@@ -4,6 +4,8 @@
 from __future__ import annotations
 
 import argparse
+import ast
+import json
 import os
 import re
 import shutil
@@ -20,10 +22,23 @@ TESTS = Path("DxAudio.Tests.csproj")
 CATALOG = Path("Catalog/DxAudio.AnalyzerCatalog.csproj")
 CONTROLS = ROOT / "Catalog" / "Controls"
 RUN_CATALOG = ("run", "--project", str(CATALOG), "-c", "Release", "--no-restore", "--")
-FINDING = re.compile(r"^([^:\s]+\.cs:\d+):\d+: \[([a-z-]+)\] ")
-MARKER = re.compile(r"// flagged: ([a-z-]+(?:, [a-z-]+)*)$")
-LOCATED = re.compile(r"^[^:\s]+\.cs:\d+")
+FINDING = re.compile(r"^([^:\s]+\.cs:\d+):\d+: \[([A-Za-z0-9-]+)\] ")
+MARKER = re.compile(r"// flagged: ([A-Za-z0-9-]+(?:, [A-Za-z0-9-]+)*)$")
+SHAPED = re.compile(r"^\S+: \[[A-Za-z0-9-]+\] ")
+# Unity compiles a control in these folders only where the assembly definition written beside it allows
+# (#476). They are written into the scratch copy, so that no tool takes them for package assemblies.
+ASSEMBLY_CONTROLS = {
+    "Runtime/Integrations/Absent": {"defineConstraints": ["DXAUDIO_CONTROL_ABSENT"]},
+    "Runtime/Integrations/Present": {"defineConstraints": ["DXMESSAGING_PRESENT"]},
+    "Editor/Only": {"includePlatforms": ["Editor"]},
+    "Runtime/Platforms/Except": {"excludePlatforms": ["WebGL"]},
+    "Tests/Editor": {"includePlatforms": ["Editor"], "defineConstraints": ["UNITY_INCLUDE_TESTS"]},
+}
 UNNAMED = re.compile(r"needs '\??'")
+PACKAGE_SCRIPT = ROOT.parent / "scripts" / "unity" / "prepare-package.py"
+VALIDATION_SCRIPT = ROOT.parent / "scripts" / "unity" / "unity_validation.py"
+COPIED = re.compile(r'"\.net-tests/UnityValidation/(\w+\.cs)"')
+PLAYER_TESTS = re.compile(r'"(Tests/Editor/[\w/]+\.cs)"')
 
 
 def dotnet(
@@ -217,19 +232,74 @@ def check_listing() -> None:
     print("Listing control passed.", flush=True)
 
 
-def check_sources(environment: dict[str, str] | None) -> None:
+def prepare_analyzers(analyzers: Path) -> None:
+    """Stage the pinned WUH analyzer and the NUnit analyzer that Unity loads (#476)."""
+    subprocess.run(  # noqa: S603 - fixed Python script and argument vector.
+        [sys.executable, "prepare_analyzers.py", "--output-dir", str(analyzers), "--unity-nunit"],
+        cwd=ROOT,
+        check=True,
+    )
+
+
+def check_copies() -> None:
+    """Fail when a licensed lane compiles C# in a way the analyzer pass does not model (#476).
+
+    Unity compiles each script that prepare-package.py copies into the package with the tests, and
+    the IL2CPP allocation lane builds ALLOCATION_SUITE into a player, both under the ruleset, so
+    UnityAnalyzers.Copies and UnityAnalyzers.PlayerTests must name the same files.
+    """
+    package = PACKAGE_SCRIPT.read_text(encoding="utf-8")
+    copied = {
+        path.name
+        for path in (ROOT / "UnityValidation").glob("*.cs")
+        if re.search(rf'["/]{re.escape(path.name)}"', package)
+    }
+    analyzers = (ROOT / "Catalog" / "UnityAnalyzers.cs").read_text(encoding="utf-8")
+    checked = set(COPIED.findall(analyzers))
+    if not copied or copied != checked:
+        raise SystemExit(
+            f"prepare-package.py copies {sorted(copied)} into the package, but UnityAnalyzers.Copies "
+            f"names {sorted(checked)}. Make them equal, so Unity's analyzers check each copy here."
+        )
+    suite = next(
+        ast.literal_eval(node.value)
+        for node in ast.parse(VALIDATION_SCRIPT.read_text(encoding="utf-8")).body
+        if isinstance(node, ast.Assign)
+        and any(
+            isinstance(target, ast.Name) and target.id == "ALLOCATION_SUITE"
+            for target in node.targets
+        )
+    )
+    player = {f"Tests/Editor/{source}" for source in suite}
+    listed = set(PLAYER_TESTS.findall(analyzers))
+    if player != listed:
+        raise SystemExit(
+            f"The IL2CPP allocation lane builds {sorted(player)} into a player, but "
+            f"UnityAnalyzers.PlayerTests names {sorted(listed)}. Make them equal."
+        )
+
+
+def check_sources(environment: dict[str, str] | None, analyzers: Path) -> None:
     """Prove the Roslyn source checks on their control tree and the listing on a scratch repository,
     then run the checks on the repository (#240).
 
     The control tree mirrors the package and gets the real TypeTraits guard. The checks must
     report exactly the control lines that end in "// flagged: <rule>[, <rule>]", for those rules.
     The checks read only the files they are given; the repository run gives them the .cs files that
-    git lists outside the control tree.
+    git lists outside the control tree. Both runs also run the WUH and NUnit analyzers that Unity
+    loads, under the ruleset Unity uses, over the C# that Unity compiles (#476).
     """
-    run_dotnet = partial(dotnet, env=environment)
+    check_copies()
+    run_dotnet = partial(dotnet, *RUN_CATALOG, "--source-checks", env=environment)
+    unity = (str(analyzers), str(ROOT / "UnityHelpers.ruleset"))
     with tempfile.TemporaryDirectory(prefix="dxaudio-source-checks-") as directory:
         root = Path(directory) / "controls"
         shutil.copytree(CONTROLS, root)
+        for folder, definition in ASSEMBLY_CONTROLS.items():
+            name = f"Controls.{Path(folder).name}"
+            (root / folder / f"{name}.asmdef").write_text(
+                json.dumps({"name": name, **definition}), encoding="utf-8"
+            )
         shutil.copy2(ROOT.parent / "Runtime" / "Core" / "TypeTraits.cs", root / "Runtime" / "Core")
         shutil.copy2(ROOT.parent / "Runtime" / "Core" / "AudioMath.cs", root / "Runtime" / "Core")
         expected = {
@@ -251,18 +321,11 @@ def check_sources(environment: dict[str, str] | None) -> None:
             "internal static class Unread\n{\n    internal static System.TimeSpan Zero() => default;\n}\n",
             encoding="utf-8",
         )
-        result = run_dotnet(
-            *RUN_CATALOG,
-            "--source-checks",
-            str(root),
-            str(listing),
-            check=False,
-            capture_output=True,
-        )
+        result = run_dotnet(str(root), str(listing), *unity, check=False, capture_output=True)
         lines = result.stdout.splitlines()
         found = {match.groups() for match in map(FINDING.match, lines) if match}
-        # A finding that FINDING cannot read would otherwise pass as no finding.
-        stray = [line for line in lines if LOCATED.match(line) and not FINDING.match(line)]
+        # A finding that FINDING cannot read, such as an analyzer's exception, would pass unseen.
+        stray = [line for line in lines if SHAPED.match(line) and not FINDING.match(line)]
         # A finding for a type that does not resolve must name it, or the hint cannot be followed.
         unnamed = [line for line in lines if UNNAMED.search(line)]
         if result.returncode != 1 or found != expected or stray or unnamed:
@@ -279,7 +342,7 @@ def check_sources(environment: dict[str, str] | None) -> None:
             )
         sources = Path(directory) / "sources.txt"
         sources.write_text("\n".join(listed), encoding="utf-8")
-        run_dotnet(*RUN_CATALOG, "--source-checks", str(ROOT.parent), str(sources))
+        run_dotnet(str(ROOT.parent), str(sources), *unity)
 
 
 def run_checks(*, test_only: bool, inventory: bool, scratch: Path | None = None) -> int:
@@ -323,17 +386,13 @@ def run_checks(*, test_only: bool, inventory: bool, scratch: Path | None = None)
 
     if not test_only:
         run_dotnet("restore", str(CATALOG), "--locked-mode", "-warnaserror")
-        subprocess.run(  # noqa: S603 - fixed Python script and argument vector.
-            [sys.executable, "prepare_analyzers.py", "--output-dir", str(analyzers)],
-            cwd=ROOT,
-            check=True,
-        )
+        prepare_analyzers(analyzers)
         run_dotnet(
             *RUN_CATALOG,
             str(analyzers / "WallstopStudios.UnityHelpers.Analyzers.dll"),
             "UnityHelpers.ruleset",
         )
-        check_sources(environment)
+        check_sources(environment, analyzers)
         verify_red_controls(environment)
         run_dotnet("build", str(COMPATIBILITY), "-c", "Release", "--no-restore", "-warnaserror")
     test_artifacts.mkdir(parents=True, exist_ok=True)
@@ -373,7 +432,9 @@ def main() -> int:
         if options.test_only or options.inventory or options.clean:
             parser.error("--source-checks runs alone")
         dotnet("restore", str(CATALOG), "--locked-mode", "-warnaserror")
-        check_sources(None)
+        analyzers = ROOT.parent / ".artifacts" / "analyzers"
+        prepare_analyzers(analyzers)
+        check_sources(None, analyzers)
         return 0
     if options.clean:
         if options.test_only or options.inventory:
