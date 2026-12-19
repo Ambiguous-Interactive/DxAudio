@@ -269,7 +269,9 @@ namespace WallstopStudios.DxAudio
 
         public override int GetHashCode()
         {
-            return _state.GetHashCode();
+            DxAudioHashCode hash = new();
+            hash.Add(_state);
+            return hash.ToHashCode();
         }
     }
 }

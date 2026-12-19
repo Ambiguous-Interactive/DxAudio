@@ -20,6 +20,16 @@ namespace WallstopStudios.DxAudio.Tests.Editor
                 -1241562837
             );
             yield return Pin(nameof(DspExposedKnob), static () => new DspExposedKnob("Brightness", "osc/filter", "cutoff", 1_000f, 200f, 8_000f).GetHashCode(), 971263729);
+            yield return Pin(
+                nameof(DspBakeHash),
+                static () =>
+                {
+                    DspBakeHash bake = DspBakeHash.Create();
+                    bake.AddString("zap");
+                    return bake.GetHashCode();
+                },
+                1562073484
+            );
             yield return Pin(nameof(DspGraphJsonError), static () => new DspGraphJsonError("osc", "Unknown node type.").GetHashCode(), -750377363);
             yield return Pin(nameof(DspKnobLock), static () => new DspKnobLock("osc", "frequency", 440f).GetHashCode(), -1947213319);
             yield return Pin(nameof(DspKnobRange), static () => new DspKnobRange("osc", "frequency", 220f, 880f, DspKnobRangeShape.Centered).GetHashCode(), 1779421035);
@@ -83,7 +93,7 @@ namespace WallstopStudios.DxAudio.Tests.Editor
 
         private static TestCaseData Pin(string type, Func<int> hash, int expected)
         {
-            return new TestCaseData(hash, expected).SetName($"A {type} hashes to the same value in every process");
+            return new TestCaseData(hash, expected).SetName($"{type} hashes to the same value in every process");
         }
 
         private static TestCaseData Pair<T>(string what, T first, T second)
@@ -128,7 +138,7 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             };
             hashAll();
 
-            Assert.That(hashes.Count, Is.EqualTo(14), "one hash for each converted public value");
+            Assert.That(hashes.Count, Is.EqualTo(15), "one hash for each converted public value");
             AllocationCounter.AssertNoAllocations(hashAll, 10_000, "a hash of each DSP value");
         }
     }
