@@ -191,7 +191,7 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             using MadeObjects made = new();
             AudioClip clip = made.Track(AudioClip.Create("Take", 400, 1, 8000, false));
             SfxVariant[] variants = { new(clip), new(clip) };
-            SfxCue shuffle = made.Track(SfxCue.CreateWithVariation(variants, new SfxVariation { UseShuffle = true }));
+            SfxCue shuffle = made.Track(SfxCue.Create(new SfxCueOptions(variants) { Variation = new SfxVariation { UseShuffle = true } }));
             StudioTakes takes = new(shuffle);
             Assert.That(takes.Q<Label>(className: "dxa-heading").text, Does.Contain("shuffle cycle"));
         }

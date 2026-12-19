@@ -745,7 +745,7 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             using MadeObjects made = new();
             DspChainAsset chain = made.Track(DspChainAsset.Create(new DspEffectAsset[] { made.Track(DspLimiterAsset.Create()), null }));
             DspGraphAsset graph = made.Track(DspGraphAsset.Create(new[] { new DspGraphNode("Input", chain) }, null, "Input", "Input"));
-            SfxCue cue = made.Track(SfxCue.CreateWithGraph(new[] { Variant(made) }, graph, "Gate"));
+            SfxCue cue = made.Track(SfxCue.Create(new SfxCueOptions(new[] { Variant(made) }) { Graph = graph, Key = "Gate" }));
             SfxLibrary library = made.Track(SfxLibrary.Create(new[] { cue, cue, null }));
             List<Finding> native = FindAsset(library, BuildTarget.StandaloneWindows64);
             AssertRules(native, Rule.MissingChainEffect, Rule.MissingChainEffect, Rule.DuplicateKey, Rule.EmptyLibrarySlot);
@@ -799,7 +799,16 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             using MadeObjects made = new();
             DspChainAsset chain = made.Track(DspChainAsset.Create(new DspEffectAsset[] { null }));
             SfxVariation variation = new(true, 90f, -90f, 0f, 0f);
-            SfxCue cue = made.Track(SfxCue.CreateWithVariation(new[] { Variant(made) }, variation, key: "broken", chain: chain));
+            SfxCue cue = made.Track(
+                SfxCue.Create(
+                    new SfxCueOptions(new[] { Variant(made) })
+                    {
+                        Variation = variation,
+                        Key = "broken",
+                        Chain = chain,
+                    }
+                )
+            );
             SfxLibrary library = made.Track(SfxLibrary.Create(new[] { cue }));
             AssertRules(DxAudioValidation.Find(library), Rule.InvalidVariation, Rule.MissingChainEffect);
 

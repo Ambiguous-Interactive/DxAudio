@@ -133,7 +133,9 @@ namespace WallstopStudios.DxAudio.Tests.Editor
                 MinimumLowPassHertz = 2_000f,
                 MaximumLowPassHertz = 9_000f,
             };
-            SfxCue cue = made.Track(SfxCue.CreateWithVariation(new[] { new SfxVariant(Clip(made)), new SfxVariant(Clip(made), 0f, -2f) }, variation, minimumIntervalSeconds: 0f));
+            SfxCue cue = made.Track(
+                SfxCue.Create(new SfxCueOptions(new[] { new SfxVariant(Clip(made)), new SfxVariant(Clip(made), 0f, -2f) }) { Variation = variation, MinimumIntervalSeconds = 0f })
+            );
             SfxPlayer authoredPlayer = SfxPlayer(made, SfxLibrary.Create(new[] { cue }, voiceCount: 1, drawSeed: 7));
             SfxPlayer byDefault = SfxPlayer(made, SfxLibrary.Create(new[] { cue }, voiceCount: 1, drawSeed: 7));
             SfxPlayer byUnset = SfxPlayer(made, SfxLibrary.Create(new[] { cue }, voiceCount: 1, drawSeed: 7));
@@ -341,7 +343,16 @@ namespace WallstopStudios.DxAudio.Tests.Editor
         {
             using MadeObjects made = new();
             SfxVariation octaveUp = new(true, 1_200f, 1_200f, 0f, 0f);
-            SfxCue cue = made.Track(SfxCue.CreateWithVariation(new[] { new SfxVariant(Clip(made)) }, octaveUp, key: "up", minimumIntervalSeconds: 0f));
+            SfxCue cue = made.Track(
+                SfxCue.Create(
+                    new SfxCueOptions(new[] { new SfxVariant(Clip(made)) })
+                    {
+                        Variation = octaveUp,
+                        Key = "up",
+                        MinimumIntervalSeconds = 0f,
+                    }
+                )
+            );
             SfxPlayer player = SfxPlayer(made, SfxLibrary.Create(new[] { cue }, voiceCount: 1));
             AudioSource voice = OnlyVoice(player);
 
@@ -421,7 +432,7 @@ namespace WallstopStudios.DxAudio.Tests.Editor
                 MinimumLowPassHertz = 8_000f,
                 MaximumLowPassHertz = 8_000f,
             };
-            SfxCue bright = made.Track(SfxCue.CreateWithVariation(new[] { new SfxVariant(Clip(made)) }, darkened, minimumIntervalSeconds: 0f));
+            SfxCue bright = made.Track(SfxCue.Create(new SfxCueOptions(new[] { new SfxVariant(Clip(made)) }) { Variation = darkened, MinimumIntervalSeconds = 0f }));
             SfxCue open = Cue(made, OneShot(made));
             SfxPlayer player = SfxPlayer(made, SfxLibrary.Create(new[] { bright, open }, voiceCount: 1));
             AudioSource voice = OnlyVoice(player);

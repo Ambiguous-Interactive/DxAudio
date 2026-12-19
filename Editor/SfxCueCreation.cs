@@ -45,7 +45,7 @@ namespace WallstopStudios.DxAudio.Editor
             }
 
             SfxVariation variation = new(usePitchCents: true, 0f, 0f, 0f, 0f) { UseShuffle = 1 < takes.Length };
-            return SfxCue.CreateWithVariation(takes, variation, key);
+            return SfxCue.Create(new SfxCueOptions(takes) { Variation = variation, Key = key });
         }
 
         [MenuItem(MenuPath, true)]

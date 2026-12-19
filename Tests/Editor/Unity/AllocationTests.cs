@@ -359,10 +359,12 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             };
             SfxCue cue = varyPlayback
                 ? made.Track(
-                    SfxCue.CreateWithVariation(
-                        new[] { new SfxVariant(Clip(made), 0f, -3f), new SfxVariant(Clip(made)), new SfxVariant(Clip(made)) },
-                        variation,
-                        minimumIntervalSeconds: 0f
+                    SfxCue.Create(
+                        new SfxCueOptions(new[] { new SfxVariant(Clip(made), 0f, -3f), new SfxVariant(Clip(made)), new SfxVariant(Clip(made)) })
+                        {
+                            Variation = variation,
+                            MinimumIntervalSeconds = 0f,
+                        }
                     )
                 )
                 : Cue(made);
@@ -645,9 +647,25 @@ namespace WallstopStudios.DxAudio.Tests.Editor
                 )
             );
             SfxCue cue = made.Track(
-                SfxCue.CreateWithGraph(new[] { new SfxVariant(Clip(made)), new SfxVariant(Clip(made)) }, graph: cueGraph, minimumIntervalSeconds: 0f, chain: cueChain)
+                SfxCue.Create(
+                    new SfxCueOptions(new[] { new SfxVariant(Clip(made)), new SfxVariant(Clip(made)) })
+                    {
+                        Graph = cueGraph,
+                        MinimumIntervalSeconds = 0f,
+                        Chain = cueChain,
+                    }
+                )
             );
-            SfxCue hum = made.Track(SfxCue.CreateWithGraph(new[] { new SfxVariant(Clip(made)) }, graph: cueGraph, loop: true, chain: cueChain));
+            SfxCue hum = made.Track(
+                SfxCue.Create(
+                    new SfxCueOptions(new[] { new SfxVariant(Clip(made)) })
+                    {
+                        Graph = cueGraph,
+                        Loop = true,
+                        Chain = cueChain,
+                    }
+                )
+            );
             SfxPlayer player = SfxPlayer(made, SfxLibrary.Create(new[] { cue, hum }, voiceCount: 2, loopingVoiceLimit: 1));
             Assert.That(player.Warm(insert), Is.True);
             Assert.That(player.Warm(radio), Is.True);
@@ -852,7 +870,7 @@ namespace WallstopStudios.DxAudio.Tests.Editor
                     "out"
                 )
             );
-            SfxCue cue = made.Track(SfxCue.CreateWithGraph(new[] { new SfxVariant(Clip(made)) }, graph: graph, minimumIntervalSeconds: 0f));
+            SfxCue cue = made.Track(SfxCue.Create(new SfxCueOptions(new[] { new SfxVariant(Clip(made)) }) { Graph = graph, MinimumIntervalSeconds = 0f }));
             AssertPooledPlayDoesNotAllocate(made, cue);
         }
 
@@ -1114,11 +1132,13 @@ namespace WallstopStudios.DxAudio.Tests.Editor
                 MaximumLowPassHertz = 10_000f,
             };
             SfxCue cue = made.Track(
-                SfxCue.CreateWithVariation(
-                    new[] { SfxVariant.FromRecipe(firstRecipe, startTimeSeconds: 0.01f), SfxVariant.FromRecipe(secondRecipe) },
-                    variation,
-                    key: "synth-hit",
-                    minimumIntervalSeconds: 0f
+                SfxCue.Create(
+                    new SfxCueOptions(new[] { SfxVariant.FromRecipe(firstRecipe, startTimeSeconds: 0.01f), SfxVariant.FromRecipe(secondRecipe) })
+                    {
+                        Variation = variation,
+                        Key = "synth-hit",
+                        MinimumIntervalSeconds = 0f,
+                    }
                 )
             );
             SfxPlayer player = SfxPlayer(made, SfxLibrary.Create(new[] { cue }, voiceCount: 1, drawSeed: 42));
@@ -1312,11 +1332,13 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             AudioClip woodB = Clip(made);
             AudioClip tileA = Clip(made);
             SfxCue footstep = made.Track(
-                SfxCue.CreateWithVariation(
-                    new[] { new SfxVariant(woodA, 0f, 0f, "wood/walk"), new SfxVariant(woodB, 0f, 0f, "wood/walk"), new SfxVariant(tileA, 0f, 0f, "tile/walk") },
-                    new SfxVariation { UseShuffle = useShuffle },
-                    key: "footstep-alloc",
-                    minimumIntervalSeconds: 0f
+                SfxCue.Create(
+                    new SfxCueOptions(new[] { new SfxVariant(woodA, 0f, 0f, "wood/walk"), new SfxVariant(woodB, 0f, 0f, "wood/walk"), new SfxVariant(tileA, 0f, 0f, "tile/walk") })
+                    {
+                        Variation = new SfxVariation { UseShuffle = useShuffle },
+                        Key = "footstep-alloc",
+                        MinimumIntervalSeconds = 0f,
+                    }
                 )
             );
             SfxPlayer player = SfxPlayer(made, SfxLibrary.Create(new[] { footstep }, voiceCount: 2));
@@ -1590,8 +1612,27 @@ namespace WallstopStudios.DxAudio.Tests.Editor
                     "out"
                 )
             );
-            SfxCue dynamicCue = made.Track(SfxCue.CreateWithGraph(new[] { new SfxVariant(clip) }, graph: dynamicGraph, minimumIntervalSeconds: 0f, chain: dynamicChain));
-            SfxCue loopCue = made.Track(SfxCue.CreateWithGraph(new[] { new SfxVariant(clip) }, graph: dynamicGraph, loop: true, minimumIntervalSeconds: 0f, chain: dynamicChain));
+            SfxCue dynamicCue = made.Track(
+                SfxCue.Create(
+                    new SfxCueOptions(new[] { new SfxVariant(clip) })
+                    {
+                        Graph = dynamicGraph,
+                        MinimumIntervalSeconds = 0f,
+                        Chain = dynamicChain,
+                    }
+                )
+            );
+            SfxCue loopCue = made.Track(
+                SfxCue.Create(
+                    new SfxCueOptions(new[] { new SfxVariant(clip) })
+                    {
+                        Graph = dynamicGraph,
+                        MinimumIntervalSeconds = 0f,
+                        Loop = true,
+                        Chain = dynamicChain,
+                    }
+                )
+            );
 
             SfxPlayer playPlayer = SfxPlayer(made, SfxLibrary.Create(new[] { cues[0] }, voiceCount: 4, loopingVoiceLimit: 2));
             Assert.That(playPlayer.Warm(dynamicChain), Is.True);

@@ -302,7 +302,14 @@ namespace WallstopStudios.DxAudio.Tests
                 );
                 AssetDatabase.CreateAsset(cueGraph, $"{folder}/WebCueGraph.asset");
 
-                SfxCue cue = SfxCue.CreateWithGraph(new[] { new SfxVariant(dryClip) }, cueGraph, key: "web-parity-test", chain: cueChain);
+                SfxCue cue = SfxCue.Create(
+                    new SfxCueOptions(new[] { new SfxVariant(dryClip) })
+                    {
+                        Graph = cueGraph,
+                        Key = "web-parity-test",
+                        Chain = cueChain,
+                    }
+                );
                 string cuePath = $"{folder}/WebParityCue.asset";
                 AssetDatabase.CreateAsset(cue, cuePath);
                 AssetDatabase.SaveAssets();

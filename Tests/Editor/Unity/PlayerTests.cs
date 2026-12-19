@@ -1498,10 +1498,12 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             AudioClip followWoodA = Clip(made);
             AudioClip followWoodB = Clip(made);
             SfxCue leader = made.Track(
-                SfxCue.CreateWithVariation(
-                    new[] { new SfxVariant(woodA, 0f, 0f, "wood"), new SfxVariant(woodB, 0f, 0f, "wood"), new SfxVariant(tileA, 0f, 0f, "tile") },
-                    new SfxVariation { UseShuffle = true },
-                    minimumIntervalSeconds: 0f
+                SfxCue.Create(
+                    new SfxCueOptions(new[] { new SfxVariant(woodA, 0f, 0f, "wood"), new SfxVariant(woodB, 0f, 0f, "wood"), new SfxVariant(tileA, 0f, 0f, "tile") })
+                    {
+                        Variation = new SfxVariation { UseShuffle = true },
+                        MinimumIntervalSeconds = 0f,
+                    }
                 )
             );
             SfxCue follower = made.Track(
