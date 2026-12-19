@@ -2,7 +2,6 @@ namespace WallstopStudios.DxAudio
 {
     using System;
     using System.Collections.Generic;
-    using System.Runtime.CompilerServices;
 
     /// <summary>
     /// Engine-free pool of prepared <see cref="DspPoolSlot" /> instances keyed by asset reference.
@@ -222,7 +221,9 @@ namespace WallstopStudios.DxAudio
 
             public int GetHashCode(TKey obj)
             {
-                return RuntimeHelpers.GetHashCode(obj);
+                DxAudioHashCode hash = new();
+                hash.AddReference(obj);
+                return hash.ToHashCode();
             }
         }
     }

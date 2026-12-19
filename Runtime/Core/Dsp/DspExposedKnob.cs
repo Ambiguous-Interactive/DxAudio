@@ -65,10 +65,10 @@ namespace WallstopStudios.DxAudio
 
         public override int GetHashCode()
         {
-            HashCode hash = new();
-            hash.Add(Name ?? string.Empty, StringComparer.Ordinal);
-            hash.Add(NodePath ?? string.Empty, StringComparer.Ordinal);
-            hash.Add(ParameterKey ?? string.Empty, StringComparer.Ordinal);
+            DxAudioHashCode hash = new();
+            hash.Add(Name ?? string.Empty);
+            hash.Add(NodePath ?? string.Empty);
+            hash.Add(ParameterKey ?? string.Empty);
             hash.Add(DefaultValue);
             hash.Add(MinimumValue);
             hash.Add(MaximumValue);

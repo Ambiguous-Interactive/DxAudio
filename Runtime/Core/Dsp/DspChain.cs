@@ -525,8 +525,8 @@ namespace WallstopStudios.DxAudio
 
             public override int GetHashCode()
             {
-                HashCode hash = new();
-                hash.Add(_chain);
+                DxAudioHashCode hash = new();
+                hash.AddReference(_chain);
                 hash.Add(_version);
                 hash.Add(_index);
                 return hash.ToHashCode();

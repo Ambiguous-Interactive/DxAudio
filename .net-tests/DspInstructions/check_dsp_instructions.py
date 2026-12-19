@@ -32,10 +32,12 @@ def capture(command: list[str], cwd: Path = ROOT) -> str:
 
 CORE_HELPERS = (
     "AudioMath.cs",
+    "DxAudioHashCode.cs",
     "SfxRandomSeeds.cs",
     "SfxRandomStreamState.cs",
     "SfxXoshiro256StarStar.cs",
     "TruePeakFilter.cs",
+    "UnityObjects.cs",
 )
 
 
