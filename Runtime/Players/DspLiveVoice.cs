@@ -117,7 +117,7 @@ namespace WallstopStudios.DxAudio
         private float _flushKeepSeconds = (float)LiveAudioPump.DefaultFlushKeepSeconds;
 
         [SerializeField]
-        [Tooltip("Maximum main-thread render budget per Update pump, in milliseconds.")]
+        [Tooltip("Main-thread render budget per Update pump, in milliseconds. A pump that starts under half the target lead fills to it.")]
         private float _frameBudgetMilliseconds = (float)LiveAudioPump.DefaultFrameBudgetMilliseconds;
 
         [SerializeField]

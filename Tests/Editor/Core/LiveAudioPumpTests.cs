@@ -65,25 +65,51 @@ namespace WallstopStudios.DxAudio.Tests
             }
         }
 
-        [Test]
-        public void PumpingStopsOnceTheFrameBudgetIsSpent()
+        [TestCase(0d, 9, TestName = "An empty stream fills to the target past the frame budget")]
+        [TestCase(0.049d, 5, TestName = "A stream under half the target fills to it past the frame budget")]
+        [TestCase(0.050d, 2, TestName = "A stream at half the target stops once the frame budget is spent")]
+        public void OnlyATopUpStopsAtTheFrameBudget(double heldSeconds, int expectedChunks)
         {
             LiveAudioPump pump = new();
             Assert.That(pump.TryPrepare(44100, 1, chunkFrames: 512, targetLeadSeconds: 0.100d, frameBudgetMilliseconds: 4.0d), Is.True);
 
             StubSink sink = new(44100, 1);
+            sink.Hold(heldSeconds);
             RampProducer producer = new(gain: 1f);
             int calls = 0;
 
+            // Each chunk costs 2.5 ms, so the 4 ms budget stops a top-up after its second chunk (#502).
             int pushed = pump.Pump(producer, sink, () =>
             {
                 ++calls;
                 return calls * 2.5d;
             });
 
-            Assert.That(pushed, Is.EqualTo(2));
-            Assert.That(pump.ChunksPushed, Is.EqualTo(2L));
-            Assert.That(pump.LastPumpMilliseconds, Is.EqualTo(5.0d).Within(1e-6));
+            Assert.That(pushed, Is.EqualTo(expectedChunks));
+            Assert.That(pump.ChunksPushed, Is.EqualTo((long)expectedChunks));
+            Assert.That(pump.LastPumpMilliseconds, Is.EqualTo(expectedChunks * 2.5d).Within(1e-6));
+        }
+
+        [Test]
+        public void AFlushRefillsToTheTargetPastTheFrameBudget()
+        {
+            LiveAudioPump pump = new();
+            Assert.That(pump.TryPrepare(44100, 1, chunkFrames: 512, targetLeadSeconds: 0.100d, frameBudgetMilliseconds: 4.0d, flushKeepSeconds: 0.015d), Is.True);
+
+            StubSink sink = new(44100, 1);
+            RampProducer producer = new(gain: 1f);
+            pump.Pump(producer, sink, () => 0d);
+            int calls = 0;
+
+            bool flushed = pump.TryNotifyParameterChanged(producer, sink, () =>
+            {
+                ++calls;
+                return calls * 2.5d;
+            });
+
+            Assert.That(flushed, Is.True);
+            Assert.That(sink.KeptEndFrame, Is.EqualTo(1024L), "the flush keeps two chunks, under half the target");
+            Assert.That(sink.BufferedSeconds, Is.GreaterThanOrEqualTo(0.100d));
         }
 
         [Test]
@@ -424,6 +450,11 @@ namespace WallstopStudios.DxAudio.Tests
             {
                 _bufferedSeconds = 0d;
                 _queuedFrames = 0L;
+            }
+
+            public void Hold(double seconds)
+            {
+                _bufferedSeconds = seconds;
             }
         }
     }
