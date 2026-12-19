@@ -28,12 +28,16 @@ namespace WallstopStudios.DxAudio.Tooling
     public class Component : Object
     {
         public T GetComponent<T>() => throw null;
+        public Component GetComponent(System.Type type) => throw null;
+        public Component GetComponent(string type) => throw null;
         public bool TryGetComponent<T>(out T component) => throw null;
     }
 
     public sealed class GameObject : Object
     {
         public T GetComponent<T>() => throw null;
+        public Component GetComponent(System.Type type) => throw null;
+        public Component GetComponent(string type) => throw null;
         public bool TryGetComponent<T>(out T component) => throw null;
     }
 
@@ -187,16 +191,16 @@ namespace WallstopStudios.UnityHelpers.Core.Random
 }";
 
         /*
-            Plain .NET Debug IL, Android dev player with the optional packages, 2021.3 WebGL player, standalone player, Windows editor with
-            the optional packages and the tests, and 2021.3 Linux editor targeting a standalone player with the tests. Unity CI compiles the
-            integrations with DxMessaging and Unity Helpers installed; their symbols exist only inside the integration assemblies.
+            Plain .NET Debug IL, Android dev player with the optional packages, 2021.3 WebGL player, standalone player with the IL2CPP
+            allocation tests, Windows editor with the optional packages and the tests, and 2021.3 Linux editor targeting a standalone player
+            with them too. Unity CI installs DxMessaging and Unity Helpers in both editor lanes.
         */
         private static readonly string[][] Configurations =
         {
             new[] { "DEBUG" },
             new[] { "UNITY_5_3_OR_NEWER", "UNITY_ANDROID", "UNITY_2022_3_OR_NEWER", "DXMESSAGING_PRESENT", "WALLSTOP_UNITY_HELPERS_PRESENT", "DEBUG" },
             new[] { "UNITY_5_3_OR_NEWER", "UNITY_WEBGL" },
-            new[] { "UNITY_5_3_OR_NEWER", "UNITY_STANDALONE" },
+            new[] { "UNITY_5_3_OR_NEWER", "UNITY_STANDALONE", "UNITY_INCLUDE_TESTS" },
             new[]
             {
                 "UNITY_5_3_OR_NEWER",
@@ -207,7 +211,17 @@ namespace WallstopStudios.UnityHelpers.Core.Random
                 "WALLSTOP_UNITY_HELPERS_PRESENT",
                 "UNITY_INCLUDE_TESTS",
             },
-            new[] { "UNITY_5_3_OR_NEWER", "UNITY_EDITOR", "UNITY_EDITOR_LINUX", "UNITY_STANDALONE", "UNITY_STANDALONE_LINUX", "UNITY_INCLUDE_TESTS" },
+            new[]
+            {
+                "UNITY_5_3_OR_NEWER",
+                "UNITY_EDITOR",
+                "UNITY_EDITOR_LINUX",
+                "UNITY_STANDALONE",
+                "UNITY_STANDALONE_LINUX",
+                "DXMESSAGING_PRESENT",
+                "WALLSTOP_UNITY_HELPERS_PRESENT",
+                "UNITY_INCLUDE_TESTS",
+            },
         };
 
         // listed names the files to read, relative to root, and the checks read no other. For the package, run_checks.py passes the .cs files that git lists outside the control tree.

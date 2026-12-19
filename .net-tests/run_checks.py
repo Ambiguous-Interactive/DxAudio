@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import argparse
+import ast
 import json
 import os
 import re
@@ -28,12 +29,16 @@ SHAPED = re.compile(r"^\S+: \[[A-Za-z0-9-]+\] ")
 # (#476). They are written into the scratch copy, so that no tool takes them for package assemblies.
 ASSEMBLY_CONTROLS = {
     "Runtime/Integrations/Absent": {"defineConstraints": ["DXAUDIO_CONTROL_ABSENT"]},
+    "Runtime/Integrations/Present": {"defineConstraints": ["DXMESSAGING_PRESENT"]},
     "Editor/Only": {"includePlatforms": ["Editor"]},
     "Runtime/Platforms/Except": {"excludePlatforms": ["WebGL"]},
+    "Tests/Editor": {"includePlatforms": ["Editor"], "defineConstraints": ["UNITY_INCLUDE_TESTS"]},
 }
 UNNAMED = re.compile(r"needs '\??'")
 PACKAGE_SCRIPT = ROOT.parent / "scripts" / "unity" / "prepare-package.py"
+VALIDATION_SCRIPT = ROOT.parent / "scripts" / "unity" / "unity_validation.py"
 COPIED = re.compile(r'"\.net-tests/UnityValidation/(\w+\.cs)"')
+PLAYER_TESTS = re.compile(r'"(Tests/Editor/[\w/]+\.cs)"')
 
 
 def dotnet(
@@ -237,10 +242,11 @@ def prepare_analyzers(analyzers: Path) -> None:
 
 
 def check_copies() -> None:
-    """Fail when prepare-package.py copies a validation script that the analyzer pass does not check (#476).
+    """Fail when a licensed lane compiles C# in a way the analyzer pass does not model (#476).
 
-    Unity compiles each script it copies into the package with the tests, under the ruleset, so
-    UnityAnalyzers.Copies must name the same scripts.
+    Unity compiles each script that prepare-package.py copies into the package with the tests, and
+    the IL2CPP allocation lane builds ALLOCATION_SUITE into a player, both under the ruleset, so
+    UnityAnalyzers.Copies and UnityAnalyzers.PlayerTests must name the same files.
     """
     package = PACKAGE_SCRIPT.read_text(encoding="utf-8")
     copied = {
@@ -248,13 +254,28 @@ def check_copies() -> None:
         for path in (ROOT / "UnityValidation").glob("*.cs")
         if re.search(rf'["/]{re.escape(path.name)}"', package)
     }
-    checked = set(
-        COPIED.findall((ROOT / "Catalog" / "UnityAnalyzers.cs").read_text(encoding="utf-8"))
-    )
+    analyzers = (ROOT / "Catalog" / "UnityAnalyzers.cs").read_text(encoding="utf-8")
+    checked = set(COPIED.findall(analyzers))
     if not copied or copied != checked:
         raise SystemExit(
             f"prepare-package.py copies {sorted(copied)} into the package, but UnityAnalyzers.Copies "
             f"names {sorted(checked)}. Make them equal, so Unity's analyzers check each copy here."
+        )
+    suite = next(
+        ast.literal_eval(node.value)
+        for node in ast.parse(VALIDATION_SCRIPT.read_text(encoding="utf-8")).body
+        if isinstance(node, ast.Assign)
+        and any(
+            isinstance(target, ast.Name) and target.id == "ALLOCATION_SUITE"
+            for target in node.targets
+        )
+    )
+    player = {f"Tests/Editor/{source}" for source in suite}
+    listed = set(PLAYER_TESTS.findall(analyzers))
+    if player != listed:
+        raise SystemExit(
+            f"The IL2CPP allocation lane builds {sorted(player)} into a player, but "
+            f"UnityAnalyzers.PlayerTests names {sorted(listed)}. Make them equal."
         )
 
 

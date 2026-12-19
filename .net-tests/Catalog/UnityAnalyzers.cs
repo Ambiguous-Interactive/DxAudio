@@ -44,6 +44,22 @@ namespace WallstopStudios.DxAudio.Tooling
             [".net-tests/UnityValidation/MixMonitorFixture.cs"] = "Tests/Editor",
         };
 
+        // The IL2CPP allocation lane drops these tests' platforms and builds them into a standalone player; run_checks.py holds them to ALLOCATION_SUITE.
+        private static readonly HashSet<string> PlayerTests = new(StringComparer.Ordinal)
+        {
+            "Tests/Editor/Core/AllocationCounter.cs",
+            "Tests/Editor/Core/StructKeyAllocationTests.cs",
+            "Tests/Editor/Core/MusicDuckStackTests.cs",
+            "Tests/Editor/Core/Dsp/DspWarmCacheTests.cs",
+            "Tests/Editor/Core/Dsp/DspClockPatternLoopTests.cs",
+            "Tests/Editor/Core/Dsp/DspLiveVoiceCoreTests.cs",
+            "Tests/Editor/Core/Dsp/CrossPlatformFixtureCatalog.cs",
+            "Tests/Editor/Core/Dsp/CrossPlatformFixtureReferences.cs",
+            "Tests/Editor/Core/Dsp/CrossPlatformTierTests.cs",
+            "Tests/Editor/Unity/AllocationTests.cs",
+            "Tests/Editor/Unity/MadeObjects.cs",
+        };
+
         // The symbol that marks each assembly definition platform in a SourceChecks configuration.
         private static readonly Dictionary<string, string> PlatformSymbols = new(StringComparer.Ordinal)
         {
@@ -204,7 +220,7 @@ namespace WallstopStudios.DxAudio.Tooling
             Unity compiles a file only into the assembly of the nearest assembly definition above it, and only on that definition's
             platforms and when its define constraints hold. A file with no definition, such as a sample, compiles everywhere.
         */
-        private static bool Compiles(JsonElement? definition, string[] symbols)
+        private static bool Compiles(JsonElement? definition, string[] symbols, bool anyPlatform)
         {
             if (definition == null)
             {
@@ -225,8 +241,7 @@ namespace WallstopStudios.DxAudio.Tooling
 
             string[] included = Strings(definition.Value, "includePlatforms");
             string[] excluded = Strings(definition.Value, "excludePlatforms");
-            return (included.Length == 0 || included.Any(Defined))
-                && !excluded.Any(Defined)
+            return (anyPlatform || ((included.Length == 0 || included.Any(Defined)) && !excluded.Any(Defined)))
                 && Strings(definition.Value, "defineConstraints")
                     .All(constraint =>
                         constraint
@@ -272,10 +287,28 @@ namespace WallstopStudios.DxAudio.Tooling
             return definition.TryGetProperty(name, out JsonElement values) ? values.EnumerateArray().Select(value => value.GetString()).ToArray() : Array.Empty<string>();
         }
 
+        // A name resolves as a type, as a type nested in the type its last dot follows, or as a namespace.
+        private static bool Resolves(CSharpCompilation compilation, string name)
+        {
+            int dot = name.LastIndexOf('.');
+            if (compilation.GetTypeByMetadataName(name) != null || (0 < dot && compilation.GetTypeByMetadataName(name.Substring(0, dot) + "+" + name.Substring(dot + 1)) != null))
+            {
+                return true;
+            }
+
+            INamespaceSymbol space = compilation.GlobalNamespace;
+            foreach (string part in name.Split('.'))
+            {
+                space = space?.GetNamespaceMembers().FirstOrDefault(member => member.Name == part);
+            }
+
+            return space != null;
+        }
+
         // Runs the analyzers over what Unity's compile of the configuration that symbols name holds: its files, the Unity types and the suppressions.
         public void Check(string root, CSharpCompilation compilation, string[] symbols, ISet<string> findings)
         {
-            foreach (string name in _unityNames.Where(name => compilation.GetTypeByMetadataName(name) == null))
+            foreach (string name in _unityNames.Where(name => !Resolves(compilation, name)))
             {
                 findings.Add(
                     $"SourceChecks.UnityTypes: [unity-stub] The analyzers look up {name}, which SourceChecks.UnityTypes does not declare, so the rules that need it see nothing. "
@@ -285,7 +318,9 @@ namespace WallstopStudios.DxAudio.Tooling
 
             SyntaxTree[] compiled = compilation
                 .SyntaxTrees.Where(tree =>
-                    tree.FilePath.Length == 0 || tree.FilePath == Suppressions || (InScope(tree.FilePath) && Compiles(Definition(root, tree.FilePath), symbols))
+                    tree.FilePath.Length == 0
+                    || tree.FilePath == Suppressions
+                    || (InScope(tree.FilePath) && Compiles(Definition(root, tree.FilePath), symbols, PlayerTests.Contains(tree.FilePath)))
                 )
                 .ToArray();
             foreach (SyntaxTree tree in compiled.Where(tree => InScope(tree.FilePath)))
@@ -300,7 +335,7 @@ namespace WallstopStudios.DxAudio.Tooling
                 foreach (string symbol in Varying)
                 {
                     string[] varied = symbols.Contains(symbol, StringComparer.Ordinal) ? symbols.Where(defined => defined != symbol).ToArray() : symbols.Append(symbol).ToArray();
-                    if (Compiles(Definition(root, tree.FilePath), varied))
+                    if (Compiles(Definition(root, tree.FilePath), varied, PlayerTests.Contains(tree.FilePath)))
                     {
                         Branches(CSharpSyntaxTree.ParseText(tree.GetText(), ((CSharpParseOptions)tree.Options).WithPreprocessorSymbols(varied), tree.FilePath), false);
                     }
