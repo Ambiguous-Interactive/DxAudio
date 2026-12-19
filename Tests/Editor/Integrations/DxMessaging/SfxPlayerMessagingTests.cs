@@ -380,7 +380,17 @@ namespace WallstopStudios.DxAudio.Tests.Editor
 
         private SfxCue Cue(bool loop, string key = null, float minimumIntervalSeconds = 0f, float spatialBlend = 0f)
         {
-            return Made(SfxCue.Create(new[] { new SfxVariant(Clip()) }, key: key, loop: loop, minimumIntervalSeconds: minimumIntervalSeconds, spatialBlend: spatialBlend));
+            return Made(
+                SfxCue.Create(
+                    new SfxCueOptions(new[] { new SfxVariant(Clip()) })
+                    {
+                        Key = key,
+                        MinimumIntervalSeconds = minimumIntervalSeconds,
+                        Loop = loop,
+                        SpatialBlend = spatialBlend,
+                    }
+                )
+            );
         }
 
         private AudioClip Clip()

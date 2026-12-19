@@ -375,7 +375,7 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             DspGraphAsset graph = CreateImpactGraph(made);
             SfxVariant recorded = new(clip);
             SfxVariant synthetic = SfxVariant.FromRecipe(new SfxRenderRecipe(graph, seed: 4UL, lengthSeconds: 0.2f));
-            SfxCue cue = made.Track(SfxCue.Create(new[] { null, new SfxVariant(), recorded, null, synthetic }));
+            SfxCue cue = made.Track(SfxCue.Create(new SfxCueOptions(new[] { null, new SfxVariant(), recorded, null, synthetic })));
             Assert.That(cue.IsPlayable, Is.True);
             Assert.That(cue.PlayableVariantCount, Is.EqualTo(2));
             Assert.That(cue.TryGetPlayableVariant(0, out SfxVariant first) && first == recorded, Is.True);
@@ -397,7 +397,7 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             using MadeObjects made = new();
             DspGraphAsset graph = CreateImpactGraph(made);
             SfxVariant variant = SfxVariant.FromRecipe(new SfxRenderRecipe(graph, seed: 4UL, lengthSeconds: 0.2f));
-            SfxCue cue = made.Track(SfxCue.Create(new[] { variant }));
+            SfxCue cue = made.Track(SfxCue.Create(new SfxCueOptions(new[] { variant })));
             Assert.That(variant.HasRecipe, Is.True);
             Assert.That(variant.IsPlayable, Is.True);
             Assert.That(cue.IsPlayable, Is.True);
@@ -444,8 +444,17 @@ namespace WallstopStudios.DxAudio.Tests.Editor
                 standalone.Clear();
             }
 
-            SfxCue loopCue = made.Track(SfxCue.Create(new[] { SfxVariant.FromRecipe(recipeA, startTimeSeconds: 0.035f) }, key: "loop", loop: true, minimumIntervalSeconds: 0f));
-            SfxCue otherCue = made.Track(SfxCue.Create(new[] { SfxVariant.FromRecipe(recipeB) }, key: "other", minimumIntervalSeconds: 0f));
+            SfxCue loopCue = made.Track(
+                SfxCue.Create(
+                    new SfxCueOptions(new[] { SfxVariant.FromRecipe(recipeA, startTimeSeconds: 0.035f) })
+                    {
+                        Key = "loop",
+                        MinimumIntervalSeconds = 0f,
+                        Loop = true,
+                    }
+                )
+            );
+            SfxCue otherCue = made.Track(SfxCue.Create(new SfxCueOptions(new[] { SfxVariant.FromRecipe(recipeB) }) { Key = "other", MinimumIntervalSeconds = 0f }));
             SfxPlayer player = made.Track(new GameObject("loop protection player")).AddComponent<SfxPlayer>();
             player.Library = made.Track(SfxLibrary.Create(new[] { loopCue }, voiceCount: 2, loopingVoiceLimit: 1));
             player.WarmClipCacheBudgetBytes = oneClipBytes;
@@ -494,7 +503,13 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             long oneClipBytes = recipeA.EstimatedPcmBytes;
 
             SfxCue cue = made.Track(
-                SfxCue.Create(new[] { SfxVariant.FromRecipe(recipeA, startTimeSeconds: 0.02f), SfxVariant.FromRecipe(recipeB) }, key: "impact", minimumIntervalSeconds: 0f)
+                SfxCue.Create(
+                    new SfxCueOptions(new[] { SfxVariant.FromRecipe(recipeA, startTimeSeconds: 0.02f), SfxVariant.FromRecipe(recipeB) })
+                    {
+                        Key = "impact",
+                        MinimumIntervalSeconds = 0f,
+                    }
+                )
             );
             SfxLibrary library = made.Track(SfxLibrary.Create(new[] { cue }, voiceCount: 2, drawSeed: 19));
             SfxPlayer player = made.Track(new GameObject("synthetic player")).AddComponent<SfxPlayer>();
@@ -509,7 +524,7 @@ namespace WallstopStudios.DxAudio.Tests.Editor
 
             // Enforce an LRU budget that fits two clips and verify warming a third evicts the oldest.
             player.WarmClipCacheBudgetBytes = oneClipBytes * 2L;
-            SfxCue thirdCue = made.Track(SfxCue.Create(new[] { SfxVariant.FromRecipe(recipeC) }, key: "third", minimumIntervalSeconds: 0f));
+            SfxCue thirdCue = made.Track(SfxCue.Create(new SfxCueOptions(new[] { SfxVariant.FromRecipe(recipeC) }) { Key = "third", MinimumIntervalSeconds = 0f }));
             Assert.That(player.Warm(thirdCue), Is.True);
             Assert.That(player.WarmClipCacheCount, Is.EqualTo(2));
             Assert.That(player.WarmClipCacheUsedBytes, Is.EqualTo(oneClipBytes * 2L));
@@ -524,7 +539,9 @@ namespace WallstopStudios.DxAudio.Tests.Editor
         public void ValidatorReportsMissingOrInvalidRecipeWithNamedProblems()
         {
             using MadeObjects made = new();
-            SfxCue missingGraph = made.Track(SfxCue.Create(new[] { SfxVariant.FromRecipe(new SfxRenderRecipe(null, seed: 1UL, lengthSeconds: 0.25f)) }, key: "missing"));
+            SfxCue missingGraph = made.Track(
+                SfxCue.Create(new SfxCueOptions(new[] { SfxVariant.FromRecipe(new SfxRenderRecipe(null, seed: 1UL, lengthSeconds: 0.25f)) }) { Key = "missing" })
+            );
             List<Finding> missingFindings = DxAudioValidation.Find(missingGraph, targetIsWebGl: false);
             List<string> missingMessages = DxAudioValidation.Validate(missingGraph, BuildTarget.StandaloneLinux64);
 
@@ -535,7 +552,7 @@ namespace WallstopStudios.DxAudio.Tests.Editor
 
             DspGraphAsset graph = CreateImpactGraph(made);
             SfxRenderRecipe badKnob = new(graph, seed: 1UL, lengthSeconds: 0.2f, knobs: new[] { new SfxRenderKnob("hit", "nonExistentKnob", 1f) });
-            SfxCue badKnobCue = made.Track(SfxCue.Create(new[] { SfxVariant.FromRecipe(badKnob) }, key: "bad-knob"));
+            SfxCue badKnobCue = made.Track(SfxCue.Create(new SfxCueOptions(new[] { SfxVariant.FromRecipe(badKnob) }) { Key = "bad-knob" }));
             List<Finding> knobFindings = DxAudioValidation.Find(badKnobCue, targetIsWebGl: false);
 
             Assert.That(knobFindings, Has.Count.EqualTo(1));
@@ -550,9 +567,11 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             DspChainAsset chain = made.Track(DspChainAsset.Create(new DspEffectAsset[] { made.Track(DspLimiterAsset.Create()) }));
             DspGraphAsset synthGraph = CreateImpactGraph(made);
 
-            SfxCue chainedCue = made.Track(SfxCue.Create(new[] { new SfxVariant(Clip(made)) }, key: "chained", chain: chain));
+            SfxCue chainedCue = made.Track(SfxCue.Create(new SfxCueOptions(new[] { new SfxVariant(Clip(made)) }) { Key = "chained", Chain = chain }));
             chainedCue.name = "HeroBlast";
-            SfxCue syntheticCue = made.Track(SfxCue.Create(new[] { SfxVariant.FromRecipe(new SfxRenderRecipe(synthGraph, seed: 5UL, lengthSeconds: 0.2f)) }, key: "synth"));
+            SfxCue syntheticCue = made.Track(
+                SfxCue.Create(new SfxCueOptions(new[] { SfxVariant.FromRecipe(new SfxRenderRecipe(synthGraph, seed: 5UL, lengthSeconds: 0.2f)) }) { Key = "synth" })
+            );
             syntheticCue.name = "WarmImpact";
             SfxLibrary library = made.Track(SfxLibrary.Create(new[] { chainedCue, syntheticCue }, voiceCount: 2));
 
@@ -594,7 +613,7 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             using MadeObjects made = new();
             DspGraphAsset graph = CreateImpactGraph(made);
             SfxVariant variant = SfxVariant.FromRecipe(new SfxRenderRecipe(graph, seed: 11UL, lengthSeconds: 0.1f, sampleRate: 16_000, channels: 1));
-            SfxCue cue = made.Track(SfxCue.Create(new[] { variant }));
+            SfxCue cue = made.Track(SfxCue.Create(new SfxCueOptions(new[] { variant })));
 
             try
             {

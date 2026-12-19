@@ -350,7 +350,7 @@ namespace WallstopStudios.DxAudio.Tests.Editor
         {
             using MadeObjects made = new();
             // The call shape that a second Create overload would have made ambiguous. It compiling is the assertion.
-            SfxCue cue = made.Track(SfxCue.Create(new[] { new SfxVariant(Clip(made)) }, null));
+            SfxCue cue = made.Track(SfxCue.Create(new SfxCueOptions(new[] { new SfxVariant(Clip(made)) })));
 
             Assert.That(cue.Key == null, Is.True);
         }

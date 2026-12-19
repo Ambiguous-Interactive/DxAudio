@@ -222,7 +222,7 @@ namespace WallstopStudios.DxAudio.Tests
             {
                 DspGraphAsset graph = CreateSavedSynthGraph(folder, out _);
                 SfxRenderRecipe recipe = new(graph, seed: 11UL, lengthSeconds: 0.2f, sampleRate: 48_000, channels: 1);
-                SfxCue cue = SfxCue.Create(new[] { SfxVariant.FromRecipe(recipe) }, key: "bake-synth-test");
+                SfxCue cue = SfxCue.Create(new SfxCueOptions(new[] { SfxVariant.FromRecipe(recipe) }) { Key = "bake-synth-test" });
                 string cuePath = $"{folder}/BakeSynthCue.asset";
                 AssetDatabase.CreateAsset(cue, cuePath);
                 AssetDatabase.SaveAssets();
