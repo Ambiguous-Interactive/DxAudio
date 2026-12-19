@@ -69,7 +69,7 @@ namespace WallstopStudios.DxAudio
         [Tooltip("A graph this track's voice runs after the chain, with its branches side by side. Empty runs no graph.")]
         private DspGraphAsset _graph;
 
-        /// <summary>Builds a track in code from additive options, for tests and runtime authoring.</summary>
+        /// <summary>Builds a track in code, for tests and for games that author audio at runtime.</summary>
         public static MusicTrack Create(in MusicTrackOptions options)
         {
             MusicTrack track = CreateInstance<MusicTrack>();
@@ -82,58 +82,6 @@ namespace WallstopStudios.DxAudio
             track._chain = options.Chain;
             track._graph = options.Graph;
             return track;
-        }
-
-        /// <summary>Builds a track in code, for tests and for games that author audio at runtime.</summary>
-        public static MusicTrack Create(
-            AudioClip clip,
-            string context = null,
-            bool loop = true,
-            float volumeScale = 1f,
-            float startTimeSeconds = 0f,
-            MusicClipLoadType clipLoadType = MusicClipLoadType.Auto,
-            DspChainAsset chain = null
-        )
-        {
-            MusicTrackOptions options = new(clip)
-            {
-                Context = context,
-                Loop = loop,
-                VolumeScale = volumeScale,
-                StartTimeSeconds = startTimeSeconds,
-                ClipLoadType = clipLoadType,
-                Chain = chain,
-            };
-            return Create(in options);
-        }
-
-        /// <summary>Builds a track that runs a graph after its chain, for tests and for games that author audio at runtime.</summary>
-        /// <remarks>
-        /// A distinct name, not one more overload: a second <c>Create</c> taking a graph would make an existing call that
-        /// passes a null context ambiguous, and a caller compiled against the published package would stop compiling.
-        /// </remarks>
-        public static MusicTrack CreateWithGraph(
-            AudioClip clip,
-            DspGraphAsset graph,
-            string context = null,
-            bool loop = true,
-            float volumeScale = 1f,
-            float startTimeSeconds = 0f,
-            MusicClipLoadType clipLoadType = MusicClipLoadType.Auto,
-            DspChainAsset chain = null
-        )
-        {
-            MusicTrackOptions options = new(clip)
-            {
-                Context = context,
-                Loop = loop,
-                VolumeScale = volumeScale,
-                StartTimeSeconds = startTimeSeconds,
-                ClipLoadType = clipLoadType,
-                Chain = chain,
-                Graph = graph,
-            };
-            return Create(in options);
         }
 
         /// <summary>Whether two tracks would sound the same, so switching between them is not a change.</summary>

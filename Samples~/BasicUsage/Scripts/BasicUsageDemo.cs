@@ -88,7 +88,14 @@ namespace WallstopStudios.DxAudio.Samples
             _sfxLibrary = SfxLibrary.Create(new SfxCue[] { _blipCue, _humCue }, voiceCount: 8, loopingVoiceLimit: 2);
             _sfx.Library = _sfxLibrary;
 
-            _musicTrack = MusicTrack.Create(_musicClip, context: "demo", loop: true, volumeScale: 0.4f);
+            _musicTrack = MusicTrack.Create(
+                new MusicTrackOptions(_musicClip)
+                {
+                    Context = "demo",
+                    Loop = true,
+                    VolumeScale = 0.4f,
+                }
+            );
             _musicLibrary = MusicLibrary.Create(new MusicTrack[] { _musicTrack }, fadeInSeconds: 1.5f, fadeOutSeconds: 0.8f);
             _music.Library = _musicLibrary;
 

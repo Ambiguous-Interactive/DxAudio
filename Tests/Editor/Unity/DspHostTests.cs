@@ -807,7 +807,7 @@ namespace WallstopStudios.DxAudio.Tests.Editor
         {
             using MadeObjects made = new();
             DspChainAsset chain = Chain(made, made.Track(DspCompressorAsset.Create(thresholdDecibels: -20f)));
-            MusicTrack track = made.Track(MusicTrack.Create(Clip(made), chain: chain));
+            MusicTrack track = made.Track(MusicTrack.Create(new MusicTrackOptions(Clip(made)) { Chain = chain }));
             MusicPlayer player = made.Track(new GameObject("music")).AddComponent<MusicPlayer>();
             player.Library = made.Track(MusicLibrary.Create(new[] { track }, fadeInSeconds: 0f, fadeOutSeconds: 0f));
             player.BusChain = Chain(made, made.Track(DspLimiterAsset.Create()));
@@ -936,7 +936,7 @@ namespace WallstopStudios.DxAudio.Tests.Editor
         {
             using MadeObjects made = new();
             DspGraphAsset graph = Graph(made, made.Track(DspBitCrusherAsset.Create(bits: 1)));
-            MusicTrack track = made.Track(MusicTrack.CreateWithGraph(Clip(made), graph: graph));
+            MusicTrack track = made.Track(MusicTrack.Create(new MusicTrackOptions(Clip(made)) { Graph = graph }));
             MusicPlayer player = made.Track(new GameObject("music")).AddComponent<MusicPlayer>();
             player.Library = made.Track(MusicLibrary.Create(new[] { track }, fadeInSeconds: 0f, fadeOutSeconds: 0f));
 
@@ -2326,8 +2326,8 @@ namespace WallstopStudios.DxAudio.Tests.Editor
         public void AMusicPlayClearsThePlayChainOfTheVoiceItStarts()
         {
             using MadeObjects made = new();
-            MusicTrack first = made.Track(MusicTrack.Create(Clip(made)));
-            MusicTrack second = made.Track(MusicTrack.Create(Clip(made)));
+            MusicTrack first = made.Track(MusicTrack.Create(new MusicTrackOptions(Clip(made))));
+            MusicTrack second = made.Track(MusicTrack.Create(new MusicTrackOptions(Clip(made))));
             MusicPlayer player = made.Track(new GameObject("music")).AddComponent<MusicPlayer>();
             player.Library = made.Track(MusicLibrary.Create(new[] { first, second }, fadeInSeconds: 0f, fadeOutSeconds: 0f));
             DspChainAsset muffle = Chain(made, made.Track(DspFilterAsset.Create(DspFilterMode.LowPass, frequencyHz: 600f)));

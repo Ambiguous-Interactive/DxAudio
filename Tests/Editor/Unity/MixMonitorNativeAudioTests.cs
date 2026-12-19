@@ -20,7 +20,7 @@ namespace WallstopStudios.DxAudio.Tests.Editor
         {
             made.Track(new GameObject("Meter listener")).AddComponent<AudioListener>();
             MusicPlayer music = made.Track(new GameObject("Meter music")).AddComponent<MusicPlayer>();
-            MusicTrack track = made.Track(MusicTrack.Create(CreateStereoTone(made)));
+            MusicTrack track = made.Track(MusicTrack.Create(new MusicTrackOptions(CreateStereoTone(made))));
             MusicDuck gain = made.Track(MusicDuck.Create(MusicDuckHolders.Many, 0.5f, applySeconds: 0f, releaseSeconds: 0f));
             MusicDuck filter = made.Track(MusicDuck.Create(MusicDuckHolders.Many, 1f, lowPassCutoffHz: 1000f, applySeconds: 0f, releaseSeconds: 0f));
             DxAudioMixMonitorWindow window = made.Track(ScriptableObject.CreateInstance<DxAudioMixMonitorWindow>());

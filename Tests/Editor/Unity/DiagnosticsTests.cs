@@ -184,8 +184,8 @@ namespace WallstopStudios.DxAudio.Tests.Editor
         public void MixMonitorCapturesBothMusicFadesAndTheAppliedDuckRamp()
         {
             using MadeObjects made = new();
-            MusicTrack cave = made.Track(MusicTrack.Create(Clip(made), context: "cave"));
-            MusicTrack boss = made.Track(MusicTrack.Create(Clip(made), context: "boss"));
+            MusicTrack cave = made.Track(MusicTrack.Create(new MusicTrackOptions(Clip(made)) { Context = "cave" }));
+            MusicTrack boss = made.Track(MusicTrack.Create(new MusicTrackOptions(Clip(made)) { Context = "boss" }));
             MusicPlayer music = made.Track(new GameObject("music")).AddComponent<MusicPlayer>();
             music.Library = made.Track(MusicLibrary.Create(new[] { cave, boss }, fadeInSeconds: 1f, fadeOutSeconds: 1f));
             music.Paused = true;
