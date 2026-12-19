@@ -3,16 +3,16 @@ namespace WallstopStudios.DxAudio
     using System;
     using UnityEngine;
 
-    /// <summary>Additive authoring options for <see cref="MusicTrack.Create(in MusicTrackOptions)"/>.</summary>
+    /// <summary>What <see cref="MusicTrack.Create(in MusicTrackOptions)"/> builds a track from.</summary>
     /// <remarks>
-    /// Both <see cref="Default"/> and an uninitialized <c>new MusicTrackOptions()</c> match the default
-    /// values of <c>MusicTrack.Create</c>. Assign any property explicitly or chain a fluent <c>With*</c>
-    /// method, including false or zero, to override its default. Every <c>With*</c> method returns a
-    /// modified copy without mutating the source value.
+    /// <see cref="Default"/> and <c>new MusicTrackOptions()</c> are the same value: no clip or context, looping,
+    /// a volume scale of one, a start at zero, the Auto load type, and no chain or graph. Assign any property or
+    /// chain a fluent <c>With*</c> method, including false or zero, to change it. Every <c>With*</c> method
+    /// returns a modified copy without mutating the source value.
     /// </remarks>
     public struct MusicTrackOptions : IEquatable<MusicTrackOptions>
     {
-        /// <summary>Options matching the default parameters of <c>MusicTrack.Create</c>.</summary>
+        /// <summary>Options with every default, the same as <c>new MusicTrackOptions()</c>.</summary>
         public static MusicTrackOptions Default => new();
 
         public AudioClip Clip

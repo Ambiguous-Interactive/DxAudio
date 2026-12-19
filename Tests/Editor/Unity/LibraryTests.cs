@@ -36,7 +36,7 @@ namespace WallstopStudios.DxAudio.Tests.Editor
         {
             using MadeObjects made = new();
             AudioClip clip = Clip(made);
-            MusicTrack track = made.Track(MusicTrack.Create(clip, startTimeSeconds: invalid));
+            MusicTrack track = made.Track(MusicTrack.Create(new MusicTrackOptions(clip) { StartTimeSeconds = invalid }));
             SfxVariant take = new(clip, invalid);
             Assert.That(track.StartTimeSeconds, Is.Zero);
             Assert.That(take.PlaybackStartSeconds, Is.Zero);
@@ -83,8 +83,8 @@ namespace WallstopStudios.DxAudio.Tests.Editor
         public void AMusicLibraryFindsTracksByContextAndWarnsAboutUnreachableOnes()
         {
             using MadeObjects made = new();
-            MusicTrack town = made.Track(MusicTrack.Create(Clip(made), context: "town"));
-            MusicTrack nowhere = made.Track(MusicTrack.Create(Clip(made)));
+            MusicTrack town = made.Track(MusicTrack.Create(new MusicTrackOptions(Clip(made)) { Context = "town" }));
+            MusicTrack nowhere = made.Track(MusicTrack.Create(new MusicTrackOptions(Clip(made))));
             MusicLibrary library = made.Track(MusicLibrary.Create(new[] { town, nowhere }));
 
             LogAssert.Expect(LogType.Warning, new Regex("names no context"));
@@ -98,9 +98,9 @@ namespace WallstopStudios.DxAudio.Tests.Editor
         {
             using MadeObjects made = new();
             AudioClip clip = Clip(made);
-            MusicTrack town = made.Track(MusicTrack.Create(clip, context: "town"));
-            MusicTrack shop = made.Track(MusicTrack.Create(clip, context: "shop"));
-            MusicTrack quieter = made.Track(MusicTrack.Create(clip, context: "town", volumeScale: 0.5f));
+            MusicTrack town = made.Track(MusicTrack.Create(new MusicTrackOptions(clip) { Context = "town" }));
+            MusicTrack shop = made.Track(MusicTrack.Create(new MusicTrackOptions(clip) { Context = "shop" }));
+            MusicTrack quieter = made.Track(MusicTrack.Create(new MusicTrackOptions(clip) { Context = "town", VolumeScale = 0.5f }));
 
             Assert.That(MusicTrack.SameMusic(town, shop), Is.True, "two contexts sharing a clip keep it playing");
             Assert.That(MusicTrack.SameMusic(town, quieter), Is.False);
@@ -440,10 +440,9 @@ namespace WallstopStudios.DxAudio.Tests.Editor
         }
 
         [Test]
-        public void MusicTrackOptionsMatchesLegacyFactoriesAndDefaults()
+        public void MusicTrackOptionsBuildTracksWithTheirDefaultsAndExplicitValues()
         {
             using MadeObjects made = new();
-            MusicTrack legacyDefault = made.Track(MusicTrack.Create(null));
             MusicTrackOptions zeroOptions = new();
             MusicTrack fromZero = made.Track(MusicTrack.Create(in zeroOptions));
             MusicTrackOptions defaultOptions = MusicTrackOptions.Default;
@@ -451,17 +450,14 @@ namespace WallstopStudios.DxAudio.Tests.Editor
 
             foreach (MusicTrack candidate in new[] { fromZero, fromDefault })
             {
-                Assert.That(candidate.Clip == legacyDefault.Clip, Is.True);
-                Assert.That(candidate.Context, Is.EqualTo(legacyDefault.Context));
+                Assert.That(candidate.Clip == null, Is.True);
+                Assert.That(candidate.Context == null, Is.True);
                 Assert.That(candidate.Loop, Is.True);
-                Assert.That(candidate.Loop, Is.EqualTo(legacyDefault.Loop));
                 Assert.That(candidate.VolumeScale, Is.EqualTo(1f));
-                Assert.That(candidate.VolumeScale, Is.EqualTo(legacyDefault.VolumeScale));
                 Assert.That(candidate.StartTimeSeconds, Is.Zero);
                 Assert.That(candidate.ClipLoadType, Is.EqualTo(MusicClipLoadType.Auto));
-                Assert.That(candidate.ClipLoadType, Is.EqualTo(legacyDefault.ClipLoadType));
-                Assert.That(candidate.Chain == legacyDefault.Chain, Is.True);
-                Assert.That(candidate.Graph == legacyDefault.Graph, Is.True);
+                Assert.That(candidate.Chain == null, Is.True);
+                Assert.That(candidate.Graph == null, Is.True);
             }
 
             // Explicit false and zero values must override non-zero defaults.
@@ -477,18 +473,6 @@ namespace WallstopStudios.DxAudio.Tests.Editor
                 DspGraphAsset.Create(new[] { new DspGraphNode("in", null), new DspGraphNode("out", null) }, new[] { new DspGraphEdge("in", "out") }, "in", "out")
             );
 
-            MusicTrack legacyFull = made.Track(
-                MusicTrack.CreateWithGraph(
-                    clip,
-                    graph,
-                    context: "boss",
-                    loop: false,
-                    volumeScale: 1.5f,
-                    startTimeSeconds: 0.25f,
-                    clipLoadType: MusicClipLoadType.Streaming,
-                    chain: chain
-                )
-            );
             MusicTrackOptions fullOptions = new(clip)
             {
                 Context = "boss",
@@ -501,15 +485,14 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             };
             MusicTrack fromFullOptions = made.Track(MusicTrack.Create(in fullOptions));
 
-            Assert.That(MusicTrack.SameMusic(fromFullOptions, legacyFull), Is.True);
-            Assert.That(fromFullOptions.Context, Is.EqualTo(legacyFull.Context));
-            Assert.That(fromFullOptions.Loop, Is.EqualTo(legacyFull.Loop));
-            Assert.That(fromFullOptions.VolumeScale, Is.EqualTo(1f));
-            Assert.That(fromFullOptions.VolumeScale, Is.EqualTo(legacyFull.VolumeScale));
-            Assert.That(fromFullOptions.StartTimeSeconds, Is.EqualTo(legacyFull.StartTimeSeconds));
-            Assert.That(fromFullOptions.ClipLoadType, Is.EqualTo(legacyFull.ClipLoadType));
-            Assert.That(fromFullOptions.Chain == legacyFull.Chain, Is.True);
-            Assert.That(fromFullOptions.Graph == legacyFull.Graph, Is.True);
+            Assert.That(fromFullOptions.Clip == clip, Is.True);
+            Assert.That(fromFullOptions.Context, Is.EqualTo("boss"));
+            Assert.That(fromFullOptions.Loop, Is.False);
+            Assert.That(fromFullOptions.VolumeScale, Is.EqualTo(1f), "a volume scale above one clamps to one");
+            Assert.That(fromFullOptions.StartTimeSeconds, Is.EqualTo(0.25f));
+            Assert.That(fromFullOptions.ClipLoadType, Is.EqualTo(MusicClipLoadType.Streaming));
+            Assert.That(fromFullOptions.Chain == chain, Is.True);
+            Assert.That(fromFullOptions.Graph == graph, Is.True);
 
             MusicTrackOptions negativeStart = new(clip) { StartTimeSeconds = -5f, VolumeScale = -0.5f };
             MusicTrack clamped = made.Track(MusicTrack.Create(in negativeStart));
@@ -715,18 +698,6 @@ namespace WallstopStudios.DxAudio.Tests.Editor
                 DspGraphAsset.Create(new[] { new DspGraphNode("in", null), new DspGraphNode("out", null) }, new[] { new DspGraphEdge("in", "out") }, "in", "out")
             );
 
-            MusicTrack legacyFull = made.Track(
-                MusicTrack.CreateWithGraph(
-                    clip,
-                    graph,
-                    context: "boss",
-                    loop: false,
-                    volumeScale: 1.5f,
-                    startTimeSeconds: 0.25f,
-                    clipLoadType: MusicClipLoadType.Streaming,
-                    chain: chain
-                )
-            );
             MusicTrackOptions initializerFull = new(clip)
             {
                 Context = "boss",
@@ -751,14 +722,16 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             Assert.That(fluentFull.GetHashCode(), Is.EqualTo(initializerFull.GetHashCode()));
 
             MusicTrack fromFluent = made.Track(MusicTrack.Create(in fluentFull));
-            Assert.That(MusicTrack.SameMusic(fromFluent, legacyFull), Is.True);
-            Assert.That(fromFluent.Context, Is.EqualTo(legacyFull.Context));
-            Assert.That(fromFluent.Loop, Is.EqualTo(legacyFull.Loop));
-            Assert.That(fromFluent.VolumeScale, Is.EqualTo(legacyFull.VolumeScale));
-            Assert.That(fromFluent.StartTimeSeconds, Is.EqualTo(legacyFull.StartTimeSeconds));
-            Assert.That(fromFluent.ClipLoadType, Is.EqualTo(legacyFull.ClipLoadType));
-            Assert.That(fromFluent.Chain == legacyFull.Chain, Is.True);
-            Assert.That(fromFluent.Graph == legacyFull.Graph, Is.True);
+            MusicTrack fromInitializer = made.Track(MusicTrack.Create(in initializerFull));
+            Assert.That(MusicTrack.SameMusic(fromFluent, fromInitializer), Is.True);
+            Assert.That(fromFluent.Clip == clip, Is.True);
+            Assert.That(fromFluent.Context, Is.EqualTo("boss"));
+            Assert.That(fromFluent.Loop, Is.False);
+            Assert.That(fromFluent.VolumeScale, Is.EqualTo(1f));
+            Assert.That(fromFluent.StartTimeSeconds, Is.EqualTo(0.25f));
+            Assert.That(fromFluent.ClipLoadType, Is.EqualTo(MusicClipLoadType.Streaming));
+            Assert.That(fromFluent.Chain == chain, Is.True);
+            Assert.That(fromFluent.Graph == graph, Is.True);
 
             // Explicit false and zero fluent overrides must replace non-zero defaults.
             MusicTrackOptions explicitZero = new MusicTrackOptions(clip).WithLoop(false).WithVolumeScale(0f).WithClipLoadType(MusicClipLoadType.DecompressOnLoad);

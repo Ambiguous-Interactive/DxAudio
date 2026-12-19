@@ -346,15 +346,13 @@ namespace WallstopStudios.DxAudio.Tests.Editor
         }
 
         [Test]
-        public void ANullKeyAndANullContextStillBindToTheFirstFactory()
+        public void ANullKeyStillBindsToTheFirstCueFactory()
         {
             using MadeObjects made = new();
             // The call shape that a second Create overload would have made ambiguous. It compiling is the assertion.
             SfxCue cue = made.Track(SfxCue.Create(new[] { new SfxVariant(Clip(made)) }, null));
-            MusicTrack track = made.Track(MusicTrack.Create(Clip(made), null));
 
             Assert.That(cue.Key == null, Is.True);
-            Assert.That(track.Context == null, Is.True);
         }
 
         [Test]
@@ -422,12 +420,12 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             DspGraphAsset secondGraph = made.Track(
                 DspGraphAsset.Create(new[] { new DspGraphNode("in", null), new DspGraphNode("out", null) }, new[] { new DspGraphEdge("in", "out") }, "in", "out")
             );
-            MusicTrack bare = made.Track(MusicTrack.Create(clip, context: "town"));
-            MusicTrack sameGraph = made.Track(MusicTrack.CreateWithGraph(clip, graph: firstGraph, context: "shop"));
-            MusicTrack alsoSameGraph = made.Track(MusicTrack.CreateWithGraph(clip, graph: firstGraph, context: "cave"));
-            MusicTrack otherGraph = made.Track(MusicTrack.CreateWithGraph(clip, graph: secondGraph, context: "den"));
-            MusicTrack firstChained = made.Track(MusicTrack.Create(clip, context: "a", chain: firstChain));
-            MusicTrack secondChained = made.Track(MusicTrack.Create(clip, context: "b", chain: secondChain));
+            MusicTrack bare = made.Track(MusicTrack.Create(new MusicTrackOptions(clip) { Context = "town" }));
+            MusicTrack sameGraph = made.Track(MusicTrack.Create(new MusicTrackOptions(clip) { Graph = firstGraph, Context = "shop" }));
+            MusicTrack alsoSameGraph = made.Track(MusicTrack.Create(new MusicTrackOptions(clip) { Graph = firstGraph, Context = "cave" }));
+            MusicTrack otherGraph = made.Track(MusicTrack.Create(new MusicTrackOptions(clip) { Graph = secondGraph, Context = "den" }));
+            MusicTrack firstChained = made.Track(MusicTrack.Create(new MusicTrackOptions(clip) { Context = "a", Chain = firstChain }));
+            MusicTrack secondChained = made.Track(MusicTrack.Create(new MusicTrackOptions(clip) { Context = "b", Chain = secondChain }));
 
             Assert.That(MusicTrack.SameMusic(sameGraph, alsoSameGraph), Is.True, "two tracks with one graph keep it playing");
             Assert.That(MusicTrack.SameMusic(bare, sameGraph), Is.False, "a graph where the other track has none is heard differently");

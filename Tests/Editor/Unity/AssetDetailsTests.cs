@@ -94,7 +94,7 @@ namespace WallstopStudios.DxAudio.Tests.Editor
         public void LibrarySearchMatchesMusicContexts()
         {
             using MadeObjects made = new();
-            MusicTrack track = made.Track(MusicTrack.Create(null, context: "Battle"));
+            MusicTrack track = made.Track(MusicTrack.Create(new MusicTrackOptions(null) { Context = "Battle" }));
             MusicLibrary library = made.Track(MusicLibrary.Create(new[] { track }));
             List<DxAudioAssetDetails.Member> members = new();
 
@@ -109,7 +109,7 @@ namespace WallstopStudios.DxAudio.Tests.Editor
         {
             using MadeObjects made = new();
             AudioClip clip = made.Track(AudioClip.Create("Track", 48_000, 1, 48_000, false));
-            MusicTrack track = made.Track(MusicTrack.Create(clip, startTimeSeconds: 0.25f, volumeScale: 0.4f));
+            MusicTrack track = made.Track(MusicTrack.Create(new MusicTrackOptions(clip) { VolumeScale = 0.4f, StartTimeSeconds = 0.25f }));
             try
             {
                 Playhead started = Playhead.Mark();

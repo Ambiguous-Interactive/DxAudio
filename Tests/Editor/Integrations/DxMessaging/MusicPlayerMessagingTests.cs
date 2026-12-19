@@ -76,7 +76,7 @@ namespace WallstopStudios.DxAudio.Tests.Editor
         [Test]
         public void AContextRequestPlaysTheTrackAndAnnouncesIt()
         {
-            MusicTrack town = Made(MusicTrack.Create(Clip(), context: "town"));
+            MusicTrack town = Made(MusicTrack.Create(new MusicTrackOptions(Clip()) { Context = "town" }));
             MusicPlayer player = Player(town);
             MusicPlayerMessagingCore relay = Relay(player);
             List<MusicTrackChangedMessage> heard = CaptureTrackChanges(relay);
@@ -97,7 +97,7 @@ namespace WallstopStudios.DxAudio.Tests.Editor
         [Test]
         public void AStopRequestAnnouncesTheStop()
         {
-            MusicTrack town = Made(MusicTrack.Create(Clip(), context: "town"));
+            MusicTrack town = Made(MusicTrack.Create(new MusicTrackOptions(Clip()) { Context = "town" }));
             MusicPlayer player = Player(town);
             MusicPlayerMessagingCore relay = Relay(player);
             List<MusicStoppedMessage> stopped = CaptureStops(relay);
@@ -244,7 +244,7 @@ namespace WallstopStudios.DxAudio.Tests.Editor
         [Test]
         public void APauseRequestHoldsBothPlayersAtTheirPlayhead()
         {
-            MusicTrack town = Made(MusicTrack.Create(Clip(), context: "town"));
+            MusicTrack town = Made(MusicTrack.Create(new MusicTrackOptions(Clip()) { Context = "town" }));
             MusicPlayer music = Player(town);
             MusicPlayerMessagingCore musicRelay = Relay(music);
             SfxCue hum = Cue(loop: true);

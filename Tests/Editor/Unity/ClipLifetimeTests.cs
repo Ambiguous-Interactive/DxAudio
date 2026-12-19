@@ -116,8 +116,8 @@ namespace WallstopStudios.DxAudio.Tests.Editor
         {
             using MadeObjects made = new();
             AudioClip released = Clip(made);
-            MusicTrack town = made.Track(MusicTrack.Create(released, context: "town"));
-            MusicTrack cave = made.Track(MusicTrack.Create(Clip(made), context: "cave"));
+            MusicTrack town = made.Track(MusicTrack.Create(new MusicTrackOptions(released) { Context = "town" }));
+            MusicTrack cave = made.Track(MusicTrack.Create(new MusicTrackOptions(Clip(made)) { Context = "cave" }));
             MusicPlayer player = MusicPlayer(made, MusicLibrary.Create(new[] { town, cave }, fadeInSeconds: 0f, fadeOutSeconds: 0f));
 
             Assert.That(player.PlayContext("town"), Is.True);
@@ -140,9 +140,9 @@ namespace WallstopStudios.DxAudio.Tests.Editor
         {
             using MadeObjects made = new();
             AudioClip released = Clip(made);
-            MusicTrack town = made.Track(MusicTrack.Create(released, context: "town"));
-            MusicTrack intro = made.Track(MusicTrack.Create(Clip(made), context: "intro"));
-            MusicTrack cave = made.Track(MusicTrack.Create(Clip(made), context: "cave"));
+            MusicTrack town = made.Track(MusicTrack.Create(new MusicTrackOptions(released) { Context = "town" }));
+            MusicTrack intro = made.Track(MusicTrack.Create(new MusicTrackOptions(Clip(made)) { Context = "intro" }));
+            MusicTrack cave = made.Track(MusicTrack.Create(new MusicTrackOptions(Clip(made)) { Context = "cave" }));
             MusicPlayer player = MusicPlayer(made, MusicLibrary.Create(new[] { town, intro, cave }, fadeInSeconds: 0f, fadeOutSeconds: 1f));
             Assert.That(player.PlayContext("town"), Is.True);
             int stops = 0;
@@ -169,7 +169,7 @@ namespace WallstopStudios.DxAudio.Tests.Editor
         {
             using MadeObjects made = new();
             AudioClip released = Clip(made);
-            MusicTrack town = made.Track(MusicTrack.Create(released, context: "town"));
+            MusicTrack town = made.Track(MusicTrack.Create(new MusicTrackOptions(released) { Context = "town" }));
             MusicPlayer player = MusicPlayer(made, MusicLibrary.Create(new[] { town }, fadeInSeconds: 0f, fadeOutSeconds: 0f));
 
             Assert.That(player.PlayContext("town"), Is.True);
@@ -323,8 +323,8 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             AudioClip unloaded = ImportedClip();
             try
             {
-                MusicTrack town = made.Track(MusicTrack.Create(unloaded, context: "town"));
-                MusicTrack cave = made.Track(MusicTrack.Create(Clip(made), context: "cave"));
+                MusicTrack town = made.Track(MusicTrack.Create(new MusicTrackOptions(unloaded) { Context = "town" }));
+                MusicTrack cave = made.Track(MusicTrack.Create(new MusicTrackOptions(Clip(made)) { Context = "cave" }));
                 MusicPlayer player = MusicPlayer(made, MusicLibrary.Create(new[] { town, cave }, fadeInSeconds: 0f, fadeOutSeconds: 0f));
 
                 Assert.That(player.PlayContext("town"), Is.True);

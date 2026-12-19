@@ -178,9 +178,9 @@ namespace WallstopStudios.DxAudio.Tests.Editor
         public void ReplacingAnOverrideAndItsBusReusesEveryMusicVoice()
         {
             using MadeObjects made = new();
-            MusicTrack town = made.Track(MusicTrack.Create(Clip(made)));
-            MusicTrack bridge = made.Track(MusicTrack.Create(Clip(made)));
-            MusicTrack chorus = made.Track(MusicTrack.Create(Clip(made)));
+            MusicTrack town = made.Track(MusicTrack.Create(new MusicTrackOptions(Clip(made))));
+            MusicTrack bridge = made.Track(MusicTrack.Create(new MusicTrackOptions(Clip(made))));
+            MusicTrack chorus = made.Track(MusicTrack.Create(new MusicTrackOptions(Clip(made))));
             DspChainAsset filter = made.Track(DspChainAsset.Create(new[] { made.Track(DspDistortionAsset.Create()) }));
             MusicPlayer player = made.Track(new GameObject("music")).AddComponent<MusicPlayer>();
             player.Library = made.Track(MusicLibrary.Create(new[] { town, bridge, chorus }, fadeInSeconds: 0f, fadeOutSeconds: 0.2f));
@@ -214,8 +214,8 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             Measure("Tick", () => player.Tick(1f / 60f));
             Assert.That(player.IsPlaying, Is.True);
 
-            MusicTrack retired = made.Track(MusicTrack.Create(town.Clip, "town-retired", volumeScale: town.VolumeScale));
-            MusicTrack equivalent = made.Track(MusicTrack.Create(town.Clip, "town-copy", volumeScale: town.VolumeScale));
+            MusicTrack retired = made.Track(MusicTrack.Create(new MusicTrackOptions(town.Clip) { Context = "town-retired", VolumeScale = town.VolumeScale }));
+            MusicTrack equivalent = made.Track(MusicTrack.Create(new MusicTrackOptions(town.Clip) { Context = "town-copy", VolumeScale = town.VolumeScale }));
             DspChainAsset alternateBus = made.Track(DspChainAsset.Create(new[] { made.Track(DspDistortionAsset.Create()) }));
             player.BusChain = alternateBus;
             player.BusChain = filter;

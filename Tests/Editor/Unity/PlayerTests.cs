@@ -718,7 +718,7 @@ namespace WallstopStudios.DxAudio.Tests.Editor
         {
             using MadeObjects made = new();
             MusicPlayer music = MusicPlayer(made);
-            MusicTrack track = made.Track(MusicTrack.Create(Clip(made), volumeScale: 0.8f));
+            MusicTrack track = made.Track(MusicTrack.Create(new MusicTrackOptions(Clip(made)) { VolumeScale = 0.8f }));
             MusicDuck duck = made.Track(MusicDuck.Create(MusicDuckHolders.One, volumeScale: 0.5f, applySeconds: 0f));
             SfxCue cue = made.Track(SfxCue.Create(new[] { new SfxVariant(Clip(made)) }, loop: true, volume: 0.6f));
             AudioClip hitClip = Clip(made);
@@ -769,7 +769,7 @@ namespace WallstopStudios.DxAudio.Tests.Editor
         public void MusicVolumeRampsWhileTheTrackFadesIn()
         {
             using MadeObjects made = new();
-            MusicTrack track = made.Track(MusicTrack.Create(Clip(made)));
+            MusicTrack track = made.Track(MusicTrack.Create(new MusicTrackOptions(Clip(made))));
             MusicPlayer music = MusicPlayer(made);
             music.Library = made.Track(MusicLibrary.Create(new[] { track }, fadeInSeconds: 0.02f));
             music.Play(track);
@@ -827,7 +827,7 @@ namespace WallstopStudios.DxAudio.Tests.Editor
         public void MusicAuditionComposesWithFadesAndDucks()
         {
             using MadeObjects made = new();
-            MusicTrack track = made.Track(MusicTrack.Create(Clip(made), volumeScale: 0.8f));
+            MusicTrack track = made.Track(MusicTrack.Create(new MusicTrackOptions(Clip(made)) { VolumeScale = 0.8f }));
             MusicDuck duck = made.Track(MusicDuck.Create(MusicDuckHolders.One, volumeScale: 0.5f, applySeconds: 0f));
             MusicPlayer music = MusicPlayer(made);
             music.Paused = true;
@@ -868,7 +868,7 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             sfx.Paused = true;
             Assert.That(sfx.Play(cue), Is.True);
             AudioSource sfxVoice = SourceWithClip(sfx, cue.Variants[0].Clip);
-            MusicTrack track = made.Track(MusicTrack.Create(Clip(made)));
+            MusicTrack track = made.Track(MusicTrack.Create(new MusicTrackOptions(Clip(made))));
             MusicPlayer music = MusicPlayer(made);
             music.Paused = true;
             music.Library = made.Track(MusicLibrary.Create(new[] { track }, fadeInSeconds: 0f));
@@ -919,7 +919,7 @@ namespace WallstopStudios.DxAudio.Tests.Editor
         public void PlayerVolumeSurvivesLibraryChangesAndAppliesToNewVoices()
         {
             using MadeObjects made = new();
-            MusicTrack track = made.Track(MusicTrack.Create(Clip(made), context: "town"));
+            MusicTrack track = made.Track(MusicTrack.Create(new MusicTrackOptions(Clip(made)) { Context = "town" }));
             SfxCue cue = Cue(made, loop: false, key: "hit");
             SfxPlayer sfx = SfxPlayer(made, SfxLibrary.Create(new[] { cue }, voiceCount: 1));
             MusicPlayer music = MusicPlayer(made);
@@ -996,8 +996,8 @@ namespace WallstopStudios.DxAudio.Tests.Editor
         public void OverridesAndContextsChooseTheMusic()
         {
             using MadeObjects made = new();
-            MusicTrack town = made.Track(MusicTrack.Create(Clip(made), context: "town"));
-            MusicTrack boss = made.Track(MusicTrack.Create(Clip(made)));
+            MusicTrack town = made.Track(MusicTrack.Create(new MusicTrackOptions(Clip(made)) { Context = "town" }));
+            MusicTrack boss = made.Track(MusicTrack.Create(new MusicTrackOptions(Clip(made))));
             MusicPlayer player = MusicPlayer(made);
             player.Library = made.Track(MusicLibrary.Create(new[] { town }, fadeInSeconds: 0f, fadeOutSeconds: 0f));
 
@@ -1021,8 +1021,8 @@ namespace WallstopStudios.DxAudio.Tests.Editor
         public void ADestroyedOverrideTrackHandsTheMusicBack()
         {
             using MadeObjects made = new();
-            MusicTrack town = made.Track(MusicTrack.Create(Clip(made), context: "town"));
-            MusicTrack boss = made.Track(MusicTrack.Create(Clip(made)));
+            MusicTrack town = made.Track(MusicTrack.Create(new MusicTrackOptions(Clip(made)) { Context = "town" }));
+            MusicTrack boss = made.Track(MusicTrack.Create(new MusicTrackOptions(Clip(made))));
             List<MusicTrack> heard = new();
             MusicOverride<MusicTrack> selection = new(heard.Add);
             _ = selection.SetContextTrack(town);
@@ -1041,7 +1041,7 @@ namespace WallstopStudios.DxAudio.Tests.Editor
         public void PausingHoldsEachPlayerAtItsPlayheadAndResumingContinues()
         {
             using MadeObjects made = new();
-            MusicTrack town = made.Track(MusicTrack.Create(Clip(made), context: "town"));
+            MusicTrack town = made.Track(MusicTrack.Create(new MusicTrackOptions(Clip(made)) { Context = "town" }));
             MusicPlayer music = MusicPlayer(made);
             music.Library = made.Track(MusicLibrary.Create(new[] { town }, fadeInSeconds: 0f, fadeOutSeconds: 0f));
             SfxCue hum = Cue(made, loop: true);
@@ -1087,7 +1087,7 @@ namespace WallstopStudios.DxAudio.Tests.Editor
         public void VoicesStartedDuringAPauseWaitAtTheirStart()
         {
             using MadeObjects made = new();
-            MusicTrack town = made.Track(MusicTrack.Create(Clip(made), context: "town"));
+            MusicTrack town = made.Track(MusicTrack.Create(new MusicTrackOptions(Clip(made)) { Context = "town" }));
             MusicPlayer music = MusicPlayer(made);
             music.Library = made.Track(MusicLibrary.Create(new[] { town }, fadeInSeconds: 0f, fadeOutSeconds: 0f));
             SfxCue hit = Cue(made, loop: false, key: "hit");
@@ -1323,7 +1323,7 @@ namespace WallstopStudios.DxAudio.Tests.Editor
         public void AnInvalidFrameCannotMoveTheStopDeadline(float seconds)
         {
             using MadeObjects made = new();
-            MusicTrack town = made.Track(MusicTrack.Create(Clip(made), context: "town"));
+            MusicTrack town = made.Track(MusicTrack.Create(new MusicTrackOptions(Clip(made)) { Context = "town" }));
             MusicPlayer player = MusicPlayer(made);
             player.Library = made.Track(MusicLibrary.Create(new[] { town }, fadeInSeconds: 0f, fadeOutSeconds: 1f));
             Assert.That(player.PlayContext("town"), Is.True);
@@ -1343,7 +1343,7 @@ namespace WallstopStudios.DxAudio.Tests.Editor
         public void TheMusicPlayerReportsOneStopWhenItStopsWhilePaused()
         {
             using MadeObjects made = new();
-            MusicTrack town = made.Track(MusicTrack.Create(Clip(made), context: "town"));
+            MusicTrack town = made.Track(MusicTrack.Create(new MusicTrackOptions(Clip(made)) { Context = "town" }));
             MusicPlayer player = MusicPlayer(made);
             player.Library = made.Track(MusicLibrary.Create(new[] { town }, fadeInSeconds: 0f, fadeOutSeconds: 0f));
             int stops = 0;
@@ -1367,7 +1367,7 @@ namespace WallstopStudios.DxAudio.Tests.Editor
         public void ANonLoopingTrackReportsStoppedWhenItEnds()
         {
             using MadeObjects made = new();
-            MusicTrack sting = made.Track(MusicTrack.Create(Clip(made), context: "sting", loop: false));
+            MusicTrack sting = made.Track(MusicTrack.Create(new MusicTrackOptions(Clip(made)) { Context = "sting", Loop = false }));
             MusicPlayer player = MusicPlayer(made);
             player.Library = made.Track(MusicLibrary.Create(new[] { sting }, fadeInSeconds: 0f, fadeOutSeconds: 0f));
             int stops = 0;
@@ -1392,7 +1392,7 @@ namespace WallstopStudios.DxAudio.Tests.Editor
         public void TheMusicPlayerReportsTheTrackThatPlaysAndTheStop()
         {
             using MadeObjects made = new();
-            MusicTrack town = made.Track(MusicTrack.Create(Clip(made), context: "town"));
+            MusicTrack town = made.Track(MusicTrack.Create(new MusicTrackOptions(Clip(made)) { Context = "town" }));
             MusicPlayer player = MusicPlayer(made);
             player.Library = made.Track(MusicLibrary.Create(new[] { town }, fadeInSeconds: 0f, fadeOutSeconds: 0f));
             List<MusicTrack> changed = new();

@@ -80,7 +80,16 @@ namespace WallstopStudios.DxAudio.Tests.Editor
         public void TwoStudiosPreviewingTheSameTrackCannotStopEachOther()
         {
             using MadeObjects made = new();
-            MusicTrack song = made.Track(MusicTrack.Create(made.Track(AudioClip.Create("Waves", 16_000, 1, 8_000, false)), "Sea", volumeScale: 0.75f, startTimeSeconds: 0.5f));
+            MusicTrack song = made.Track(
+                MusicTrack.Create(
+                    new MusicTrackOptions(made.Track(AudioClip.Create("Waves", 16_000, 1, 8_000, false)))
+                    {
+                        Context = "Sea",
+                        VolumeScale = 0.75f,
+                        StartTimeSeconds = 0.5f,
+                    }
+                )
+            );
             MusicLibrary music = made.Track(MusicLibrary.Create(new[] { song }));
             DxAudioStudio first = new() { Page = StudioPage.Music };
             DxAudioStudio second = new() { Page = StudioPage.Music };

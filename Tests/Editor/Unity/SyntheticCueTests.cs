@@ -556,7 +556,7 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             syntheticCue.name = "WarmImpact";
             SfxLibrary library = made.Track(SfxLibrary.Create(new[] { chainedCue, syntheticCue }, voiceCount: 2));
 
-            MusicTrack chainedTrack = made.Track(MusicTrack.Create(Clip(made), context: "boss", chain: chain));
+            MusicTrack chainedTrack = made.Track(MusicTrack.Create(new MusicTrackOptions(Clip(made)) { Context = "boss", Chain = chain }));
             chainedTrack.name = "BossTheme";
             MusicLibrary musicLibrary = made.Track(MusicLibrary.Create(new[] { chainedTrack }));
 

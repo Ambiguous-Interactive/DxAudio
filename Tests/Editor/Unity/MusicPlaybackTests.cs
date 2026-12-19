@@ -10,7 +10,17 @@ namespace WallstopStudios.DxAudio.Tests.Editor
         private static MusicTrack Track(MadeObjects made, string context, DspChainAsset chain = null, bool loop = true)
         {
             AudioClip clip = made.Track(AudioClip.Create(context, 32_000, 1, 8_000, stream: false));
-            return made.Track(MusicTrack.Create(clip, context, loop, startTimeSeconds: 0.25f, chain: chain));
+            return made.Track(
+                MusicTrack.Create(
+                    new MusicTrackOptions(clip)
+                    {
+                        Context = context,
+                        Loop = loop,
+                        StartTimeSeconds = 0.25f,
+                        Chain = chain,
+                    }
+                )
+            );
         }
 
         private static MusicPlayer Player(MadeObjects made, MusicTrack track, float fade = 1.2f)
@@ -620,7 +630,7 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             DspGraphAsset graph = made.Track(
                 DspGraphAsset.Create(new[] { new DspGraphNode("in", reset), new DspGraphNode("out", null) }, new[] { new DspGraphEdge("in", "out") }, "in", "out")
             );
-            MusicTrack next = made.Track(MusicTrack.CreateWithGraph(town.Clip, graph, chain: chain));
+            MusicTrack next = made.Track(MusicTrack.Create(new MusicTrackOptions(town.Clip) { Graph = graph, Chain = chain }));
 
             player.Play(next);
             player.Paused = false;
@@ -775,8 +785,8 @@ namespace WallstopStudios.DxAudio.Tests.Editor
         {
             using MadeObjects made = new();
             AudioClip clip = made.Track(AudioClip.Create("theme", 32_000, 1, 8_000, stream: false));
-            MusicTrack town = made.Track(MusicTrack.Create(clip, "town", volumeScale: 0.25f));
-            MusicTrack old = made.Track(MusicTrack.Create(clip, "temporary", volumeScale: 0.25f));
+            MusicTrack town = made.Track(MusicTrack.Create(new MusicTrackOptions(clip) { Context = "town", VolumeScale = 0.25f }));
+            MusicTrack old = made.Track(MusicTrack.Create(new MusicTrackOptions(clip) { Context = "temporary", VolumeScale = 0.25f }));
             MusicTrack bridge = Track(made, "bridge");
             MusicPlayer player = Player(made, town);
             MusicOverrideLease active = new();
@@ -852,8 +862,8 @@ namespace WallstopStudios.DxAudio.Tests.Editor
         {
             using MadeObjects made = new();
             AudioClip clip = made.Track(AudioClip.Create("theme-first", 32_000, 1, 8_000, stream: false));
-            MusicTrack town = made.Track(MusicTrack.Create(clip, "town", volumeScale: 0.25f));
-            MusicTrack old = made.Track(MusicTrack.Create(clip, "temporary", volumeScale: 0.25f));
+            MusicTrack town = made.Track(MusicTrack.Create(new MusicTrackOptions(clip) { Context = "town", VolumeScale = 0.25f }));
+            MusicTrack old = made.Track(MusicTrack.Create(new MusicTrackOptions(clip) { Context = "temporary", VolumeScale = 0.25f }));
             MusicPlayer player = Player(made, town);
             MusicOverrideLease active = new();
             if (releaseOverride)
@@ -900,7 +910,7 @@ namespace WallstopStudios.DxAudio.Tests.Editor
         {
             using MadeObjects made = new();
             MusicTrack bridge = Track(made, "bridge");
-            MusicTrack theme = made.Track(MusicTrack.Create(bridge.Clip, volumeScale: gain));
+            MusicTrack theme = made.Track(MusicTrack.Create(new MusicTrackOptions(bridge.Clip) { VolumeScale = gain }));
             MusicPlayer player = Player(made, bridge, fade: 1f);
             player.Play(theme);
             AudioSource retired = player.GetMonitorSource(0);

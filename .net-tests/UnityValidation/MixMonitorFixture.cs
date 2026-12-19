@@ -177,8 +177,8 @@ namespace WallstopStudios.DxAudio.Tests.Editor
                 peaks[i] = MixMonitorWaveforms.FromPcm(samples, samples.Length, 1);
             }
 
-            MusicTrack first = made.Track(MusicTrack.Create(clips[0], context: "Cave"));
-            MusicTrack second = made.Track(MusicTrack.Create(clips[6], context: "Chase"));
+            MusicTrack first = made.Track(MusicTrack.Create(new MusicTrackOptions(clips[0]) { Context = "Cave" }));
+            MusicTrack second = made.Track(MusicTrack.Create(new MusicTrackOptions(clips[6]) { Context = "Chase" }));
             first.name = "Cave";
             second.name = "Chase";
             MusicDuck dialogue = made.Track(MusicDuck.Create(MusicDuckHolders.Many, 0.5f));

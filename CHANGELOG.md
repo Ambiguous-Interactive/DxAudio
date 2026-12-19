@@ -31,6 +31,10 @@ All notable changes to this package are documented here. The format follows [Kee
 - Recommend streaming in Auto mode at exactly 30 seconds while preserving explicit preferences and existing imports ([#46](https://github.com/Ambiguous-Interactive/DxAudio/issues/46)).
 - Move per-sample recursive DSP state in the filter, distortion, dynamics, sample-and-hold, and live ring sink to double precision, improving Unity editor speed and matching IL2CPP output bits with slight changes in rendered output ([#311](https://github.com/Ambiguous-Interactive/DxAudio/issues/311)).
 
+### Removed
+
+- **Breaking:** Remove `MusicTrack.Create(AudioClip, …)` and `MusicTrack.CreateWithGraph`; set the same values on `MusicTrackOptions` instead, as in `MusicTrack.Create(new MusicTrackOptions(clip) { Context = "town", Graph = graph })` ([#503](https://github.com/Ambiguous-Interactive/DxAudio/issues/503)).
+
 ### Fixed
 
 - Fill a live voice toward its target lead, up to the per-pump chunk cap, when it starts, recovers from an underrun or flushes, so the frame budget no longer starts it thin enough for one slow frame to gap the audio ([#502](https://github.com/Ambiguous-Interactive/DxAudio/issues/502)).

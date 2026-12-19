@@ -171,10 +171,10 @@ namespace WallstopStudios.DxAudio.Tests.Editor
         public void AMusicLibraryCheckNamesEveryTrackNoContextReaches()
         {
             using MadeObjects made = new();
-            MusicTrack town = made.Track(MusicTrack.Create(Clip(made), context: "town"));
-            MusicTrack alsoTown = made.Track(MusicTrack.Create(Clip(made), context: "town"));
-            MusicTrack nowhere = made.Track(MusicTrack.Create(Clip(made)));
-            MusicTrack silent = made.Track(MusicTrack.Create(null, context: "cave"));
+            MusicTrack town = made.Track(MusicTrack.Create(new MusicTrackOptions(Clip(made)) { Context = "town" }));
+            MusicTrack alsoTown = made.Track(MusicTrack.Create(new MusicTrackOptions(Clip(made)) { Context = "town" }));
+            MusicTrack nowhere = made.Track(MusicTrack.Create(new MusicTrackOptions(Clip(made))));
+            MusicTrack silent = made.Track(MusicTrack.Create(new MusicTrackOptions(null) { Context = "cave" }));
             MusicLibrary library = made.Track(MusicLibrary.Create(new[] { town, alsoTown, nowhere, silent, null }));
 
             List<string> findings = DxAudioValidation.Validate(library);
@@ -192,8 +192,8 @@ namespace WallstopStudios.DxAudio.Tests.Editor
         public void AMusicLibraryCheckFollowsTheRuntimePastASilentDuplicateContext()
         {
             using MadeObjects made = new();
-            MusicTrack silent = made.Track(MusicTrack.Create(null, context: "town"));
-            MusicTrack town = made.Track(MusicTrack.Create(Clip(made), context: "town"));
+            MusicTrack silent = made.Track(MusicTrack.Create(new MusicTrackOptions(null) { Context = "town" }));
+            MusicTrack town = made.Track(MusicTrack.Create(new MusicTrackOptions(Clip(made)) { Context = "town" }));
             MusicLibrary library = made.Track(MusicLibrary.Create(new[] { silent, town }));
 
             List<string> findings = DxAudioValidation.Validate(library);
@@ -206,7 +206,7 @@ namespace WallstopStudios.DxAudio.Tests.Editor
         public void AMusicLibraryCheckPassesALibraryEveryContextReaches()
         {
             using MadeObjects made = new();
-            MusicTrack town = made.Track(MusicTrack.Create(Clip(made), context: "town"));
+            MusicTrack town = made.Track(MusicTrack.Create(new MusicTrackOptions(Clip(made)) { Context = "town" }));
             MusicLibrary library = made.Track(MusicLibrary.Create(new[] { town }));
 
             Assert.That(DxAudioValidation.Validate(library), Is.Empty);
@@ -216,7 +216,7 @@ namespace WallstopStudios.DxAudio.Tests.Editor
         public void AMusicLibraryCheckReportsAClipThatIgnoresTheTrackLoadType()
         {
             using MadeObjects made = new();
-            MusicTrack boss = made.Track(MusicTrack.Create(Clip(made, 40f), context: "boss"));
+            MusicTrack boss = made.Track(MusicTrack.Create(new MusicTrackOptions(Clip(made, 40f)) { Context = "boss" }));
             MusicLibrary library = made.Track(MusicLibrary.Create(new[] { boss }));
 
             List<string> findings = DxAudioValidation.Validate(library);
@@ -233,9 +233,9 @@ namespace WallstopStudios.DxAudio.Tests.Editor
         {
             using MadeObjects made = new();
             AudioClip fortySeconds = Clip(made, 40f);
-            MusicTrack longTrack = made.Track(MusicTrack.Create(fortySeconds));
-            MusicTrack shortTrack = made.Track(MusicTrack.Create(Clip(made, 20f)));
-            MusicTrack forced = made.Track(MusicTrack.Create(fortySeconds, clipLoadType: MusicClipLoadType.DecompressOnLoad));
+            MusicTrack longTrack = made.Track(MusicTrack.Create(new MusicTrackOptions(fortySeconds)));
+            MusicTrack shortTrack = made.Track(MusicTrack.Create(new MusicTrackOptions(Clip(made, 20f))));
+            MusicTrack forced = made.Track(MusicTrack.Create(new MusicTrackOptions(fortySeconds) { ClipLoadType = MusicClipLoadType.DecompressOnLoad }));
 
             Assert.That(longTrack.ResolvedClipLoadType, Is.EqualTo(MusicClipLoadType.Streaming));
             Assert.That(shortTrack.ResolvedClipLoadType, Is.EqualTo(MusicClipLoadType.DecompressOnLoad));
@@ -267,7 +267,7 @@ namespace WallstopStudios.DxAudio.Tests.Editor
                 AudioClip streamed = AssetDatabase.LoadAssetAtPath<AudioClip>(destination);
                 Assert.That(MusicClipImport.TryGetAppliedLoadType(streamed, out MusicClipLoadType applied), Is.True);
                 Assert.That(applied, Is.EqualTo(MusicClipLoadType.Streaming), "the importer took the write");
-                Assert.That(MusicClipImport.Matches(made.Track(MusicTrack.Create(streamed, clipLoadType: MusicClipLoadType.Streaming))), Is.True);
+                Assert.That(MusicClipImport.Matches(made.Track(MusicTrack.Create(new MusicTrackOptions(streamed) { ClipLoadType = MusicClipLoadType.Streaming }))), Is.True);
 
                 Assert.That(MusicClipImport.TryApply(streamed, MusicClipLoadType.Auto), Is.False, "Auto names no concrete type");
                 AudioClip generated = made.Track(AudioClip.Create("generated", 800, 1, 8_000, false));
@@ -549,8 +549,8 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             Assert.That(fixture != null, Is.True, "the fixture clip is missing");
 
             using MadeObjects made = new();
-            MusicTrack mismatch = made.Track(MusicTrack.Create(fixture, context: "boss", clipLoadType: MusicClipLoadType.Streaming));
-            MusicTrack matched = made.Track(MusicTrack.Create(Clip(made, 20f), context: "town"));
+            MusicTrack mismatch = made.Track(MusicTrack.Create(new MusicTrackOptions(fixture) { Context = "boss", ClipLoadType = MusicClipLoadType.Streaming }));
+            MusicTrack matched = made.Track(MusicTrack.Create(new MusicTrackOptions(Clip(made, 20f)) { Context = "town" }));
 
             UnityEditor.Editor mismatchEditor = null;
             UnityEditor.Editor matchedEditor = null;
