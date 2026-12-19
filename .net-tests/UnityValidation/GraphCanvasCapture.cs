@@ -441,17 +441,19 @@ namespace WallstopStudios.DxAudio.Validation
             }
 
             SfxCue steps = SfxCue.Create(
-                variants,
-                "footstep_wood",
-                minimumIntervalSeconds: 0.06f,
-                volume: 0.5f,
-                pitchJitter: 0.04f,
-                spatialBlend: 1f,
-                falloffStartUnits: 2f,
-                falloffEndUnits: 18f
+                new SfxCueOptions(variants)
+                {
+                    Key = "footstep_wood",
+                    MinimumIntervalSeconds = 0.06f,
+                    Volume = 0.5f,
+                    PitchJitter = 0.04f,
+                    SpatialBlend = 1f,
+                    FalloffStartUnits = 2f,
+                    FalloffEndUnits = 18f,
+                }
             );
-            SfxCue slam = SfxCue.Create(null, "door_slam");
-            SfxCue open = SfxCue.Create(new[] { variants[0], variants[1], variants[2] }, "door_open");
+            SfxCue slam = SfxCue.Create(new SfxCueOptions { Key = "door_slam" });
+            SfxCue open = SfxCue.Create(new SfxCueOptions(new[] { variants[0], variants[1], variants[2] }) { Key = "door_open" });
             AssetDatabase.CreateAsset(steps, "Assets/Footstep_wood.asset");
             AssetDatabase.CreateAsset(open, "Assets/Door_open.asset");
             AssetDatabase.CreateAsset(slam, "Assets/Door_slam.asset");
@@ -632,8 +634,8 @@ namespace WallstopStudios.DxAudio.Validation
                 if (hasAudition)
                 {
                     // Add a duplicate key and a looping take with a trim only after capturing the usual fixture.
-                    SfxCue extra = SfxCue.Create(new[] { variants[1] }, open.Key);
-                    SfxCue motor = SfxCue.Create(new[] { new SfxVariant(variants[2].Clip, 0.05f) }, "motor_hum", loop: true);
+                    SfxCue extra = SfxCue.Create(new SfxCueOptions(new[] { variants[1] }) { Key = open.Key });
+                    SfxCue motor = SfxCue.Create(new SfxCueOptions(new[] { new SfxVariant(variants[2].Clip, 0.05f) }) { Key = "motor_hum", Loop = true });
                     AssetDatabase.CreateAsset(extra, "Assets/Second_door.asset");
                     AssetDatabase.CreateAsset(motor, "Assets/Motor.asset");
                     using (SerializedObject bank = new(library))

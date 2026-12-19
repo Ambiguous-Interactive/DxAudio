@@ -4,16 +4,16 @@ namespace WallstopStudios.DxAudio
     using System.Collections.Generic;
     using UnityEngine.Audio;
 
-    /// <summary>Additive authoring options for <see cref="SfxCue.Create(in SfxCueOptions)"/>.</summary>
+    /// <summary>What <see cref="SfxCue.Create(in SfxCueOptions)"/> builds a cue from.</summary>
     /// <remarks>
-    /// Both <see cref="Default"/> and an uninitialized <c>new SfxCueOptions()</c> match the default
-    /// values of <c>SfxCue.Create</c>. Assign any property explicitly or chain a fluent <c>With*</c>
-    /// method, including false or zero, to override its default. Every <c>With*</c> method returns a
-    /// modified copy without mutating the source value.
+    /// <see cref="Default"/> and <c>new SfxCueOptions()</c> are the same value: Medium priority, a minimum interval of
+    /// 0.05 seconds, a volume of one, and a falloff from 10 to 40 units. Every other property is null, false, zero or a
+    /// new <see cref="SfxVariation"/>. Assign any property or chain a fluent <c>With*</c> method to change it. Every
+    /// <c>With*</c> method returns a modified copy without mutating the source value.
     /// </remarks>
     public struct SfxCueOptions : IEquatable<SfxCueOptions>
     {
-        /// <summary>Options matching the default parameters of <c>SfxCue.Create</c>.</summary>
+        /// <summary>Options with every default, the same as <c>new SfxCueOptions()</c>.</summary>
         public static SfxCueOptions Default => new();
 
         public IEnumerable<SfxVariant> Variants

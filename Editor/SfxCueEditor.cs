@@ -56,7 +56,7 @@ namespace WallstopStudios.DxAudio.Editor
             }
 
             // A serialized array insertion can carry the previous take's render recipe into the new slot.
-            SfxCue draft = SfxCue.Create(takes);
+            SfxCue draft = SfxCue.Create(new SfxCueOptions(takes));
             try
             {
                 using SerializedObject source = new(draft);

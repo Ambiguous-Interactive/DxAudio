@@ -34,7 +34,7 @@ All notable changes to this package are documented here. The format follows [Kee
 ### Removed
 
 - **Breaking:** Remove `MusicTrack.Create(AudioClip, …)` and `MusicTrack.CreateWithGraph`; set the same values on `MusicTrackOptions` instead, as in `MusicTrack.Create(new MusicTrackOptions(clip) { Context = "town", Graph = graph })` ([#503](https://github.com/Ambiguous-Interactive/DxAudio/issues/503)).
-- **Breaking:** Remove `SfxCue.CreateWithGraph` and `SfxCue.CreateWithVariation`; set `Graph`, `Variation` and the other arguments on `SfxCueOptions` instead, as in `SfxCue.Create(new SfxCueOptions(takes) { Graph = graph, Variation = variation })` ([#503](https://github.com/Ambiguous-Interactive/DxAudio/issues/503)).
+- **Breaking:** Remove `SfxCue.Create(IEnumerable<SfxVariant>, …)`, `SfxCue.CreateWithGraph` and `SfxCue.CreateWithVariation`; set the same values on `SfxCueOptions` instead, as in `SfxCue.Create(new SfxCueOptions(takes) { Key = "step", Graph = graph })` ([#503](https://github.com/Ambiguous-Interactive/DxAudio/issues/503)).
 
 ### Fixed
 
