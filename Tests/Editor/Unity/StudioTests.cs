@@ -41,9 +41,10 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             Assert.That(studio.Waveform[studio.Waveform.Length - 1], Is.EqualTo(0.75f));
             try
             {
+                Playhead started = Playhead.Mark();
                 AudioSource source = studio.Play();
                 Assert.That(source != null && source.clip == boot && studio.IsPlaying, Is.True);
-                Assert.That(source.time, Is.EqualTo(0.25f).Within(0.001f));
+                started.AssertFromSeconds(source, 0.25d);
                 Assert.That(studio.Output == null && source.outputAudioMixerGroup == null, Is.True);
                 studio.Search("  courtyard ");
                 Assert.That(studio.FilterText, Is.EqualTo("  courtyard "));
@@ -95,9 +96,10 @@ namespace WallstopStudios.DxAudio.Tests.Editor
                     Assert.That(studio.CueSettingsExpanded, Is.False);
                     Assert.That(studio.TrySelectTake(0), Is.False);
                     Assert.That(studio.PlayNext() == null, Is.True);
+                    Playhead started = Playhead.Mark();
                     AudioSource source = studio.Play();
                     Assert.That(source != null && source.clip == song.Clip, Is.True);
-                    Assert.That(source.time, Is.EqualTo(0.5f).Within(0.001f));
+                    started.AssertFromSeconds(source, 0.5d);
                     Assert.That(source.volume, Is.EqualTo(0.75f));
                     studio.Search(" SEA ");
                     Assert.That(studio.TrySelect(song, music), Is.True);
@@ -254,6 +256,7 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             {
                 AudioSource source = audition.Play();
                 Assert.That(source != null && source.clip == second, Is.True);
+                Playhead sought = Playhead.Mark();
                 source.timeSamples = 1_024;
                 foreach (string query in new[] { " wAL ", "step", "pin", "OAK", loose ? "Walk" : "Garden", string.Empty })
                 {
@@ -263,7 +266,7 @@ namespace WallstopStudios.DxAudio.Tests.Editor
                     Assert.That(takes.Q<Button>("take-1").Q("waveform").userData, Is.SameAs(peaks));
                     Assert.That(studio.Q<StudioAudition>(), Is.SameAs(audition));
                     Assert.That(audition.Source == source && source != null, Is.True);
-                    Assert.That(source.timeSamples, Is.EqualTo(1_024).Within(64));
+                    sought.AssertFrom(source, 1_024);
                     Assert.That(studio.Q<Foldout>("studio-fields").value, Is.True);
                     Assert.That(studio.Query<Button>(className: "dxa-selected").ToList().Count, Is.EqualTo(1));
                     Assert.That(state.Library == (loose ? null : b), Is.True);

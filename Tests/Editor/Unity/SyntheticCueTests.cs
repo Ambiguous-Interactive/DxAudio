@@ -449,12 +449,13 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             player.Library = made.Track(SfxLibrary.Create(new[] { loopCue }, voiceCount: 2, loopingVoiceLimit: 1));
             player.WarmClipCacheBudgetBytes = oneClipBytes;
 
+            Playhead mark = Playhead.Mark();
             bool started = driven ? player.TryPlayDrivenLoop(loopCue, out SfxLoopHandle handle) : player.TryPlayLooping(loopCue, out handle);
             Assert.That(started, Is.True);
             AudioSource loopVoice = player.GetMonitorSource(handle.voice);
             Assert.That(loopVoice != null && loopVoice.clip != null, Is.True);
             AudioClip clip = loopVoice.clip;
-            Assert.That(loopVoice.timeSamples, Is.EqualTo(driven ? 560 : 0).Within(64));
+            mark.AssertFrom(loopVoice, driven ? 560 : 0);
             if (driven)
             {
                 loopVoice.Stop();
@@ -469,9 +470,10 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             Assert.That(loopVoice.clip != null, Is.True);
             if (driven)
             {
+                Playhead restarted = Playhead.Mark();
                 Assert.That(player.RestartLoop(handle), Is.True);
                 Assert.That(loopVoice.clip, Is.SameAs(clip));
-                Assert.That(loopVoice.timeSamples, Is.EqualTo(560).Within(64));
+                restarted.AssertFrom(loopVoice, 560);
                 loopVoice.Stop();
             }
 

@@ -261,11 +261,10 @@ namespace WallstopStudios.DxAudio.Tests.Editor
                 AudioSource musicSource = PlayingSource(music);
                 AudioSource sfxSource = PlayingSource(sfx);
                 Assert.That(musicSource != null && sfxSource != null, "both players are sounding before the pause");
-                musicSource.timeSamples = 2_000;
-                sfxSource.timeSamples = 1_000;
-
                 AudioPauseRequest pause = new(true);
                 pause.EmitUntargeted(_bus);
+                musicSource.timeSamples = 2_000;
+                sfxSource.timeSamples = 1_000;
 
                 Assert.That(music.Paused, Is.True);
                 Assert.That(sfx.Paused, Is.True);
@@ -274,6 +273,7 @@ namespace WallstopStudios.DxAudio.Tests.Editor
                 Assert.That(musicSource.timeSamples, Is.EqualTo(2_000), "the music is held at its playhead");
                 Assert.That(sfxSource.timeSamples, Is.EqualTo(1_000), "the loop is held at its playhead");
 
+                Playhead resumed = Playhead.Mark();
                 AudioPauseRequest resume = new(false);
                 resume.EmitUntargeted(_bus);
 
@@ -281,8 +281,8 @@ namespace WallstopStudios.DxAudio.Tests.Editor
                 Assert.That(sfx.Paused, Is.False);
                 Assert.That(musicSource.isPlaying, Is.True);
                 Assert.That(sfxSource.isPlaying, Is.True);
-                Assert.That(musicSource.timeSamples, Is.EqualTo(2_000).Within(64), "resuming continues rather than restarts");
-                Assert.That(sfxSource.timeSamples, Is.EqualTo(1_000).Within(64));
+                resumed.AssertFrom(musicSource, 2_000);
+                resumed.AssertFrom(sfxSource, 1_000);
                 Assert.That(sfx.HeldVoiceCount, Is.EqualTo(1), "the loop keeps its lease");
                 Assert.That(sfx.Muted, Is.True, "the sound setting survives a pause");
                 Assert.That(music.Current, Is.SameAs(town));
