@@ -390,7 +390,7 @@ namespace WallstopStudios.DxAudio.Tests.Editor
 
         private SfxCue Cue(bool loop)
         {
-            return Made(SfxCue.Create(new[] { new SfxVariant(Clip()) }, key: "hum", loop: loop));
+            return Made(SfxCue.Create(new SfxCueOptions(new[] { new SfxVariant(Clip()) }) { Key = "hum", Loop = loop }));
         }
 
         private AudioClip Clip()

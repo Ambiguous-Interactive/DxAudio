@@ -690,7 +690,7 @@ namespace WallstopStudios.DxAudio.Tests.Editor
         {
             using MadeObjects made = new();
             DspChainAsset chain = Chain(made, made.Track(DspBitCrusherAsset.Create(bits: 4)));
-            SfxCue cue = made.Track(SfxCue.Create(new[] { new SfxVariant(Clip(made)) }, chain: chain));
+            SfxCue cue = made.Track(SfxCue.Create(new SfxCueOptions(new[] { new SfxVariant(Clip(made)) }) { Chain = chain }));
             SfxPlayer player = Player(made, SfxLibrary.Create(new[] { cue }, voiceCount: 1));
 
             Assert.That(player.Play(cue), Is.True);
@@ -706,7 +706,7 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             using MadeObjects made = new();
             // A slow release leaves the last play's gain in the chain long enough to see it if it survives.
             DspChainAsset chain = Chain(made, made.Track(DspLimiterAsset.Create(ceilingDecibels: -6f, lookaheadSeconds: 0f, releaseSeconds: 10f)));
-            SfxCue cue = made.Track(SfxCue.Create(new[] { new SfxVariant(Clip(made)) }, minimumIntervalSeconds: 0f, chain: chain));
+            SfxCue cue = made.Track(SfxCue.Create(new SfxCueOptions(new[] { new SfxVariant(Clip(made)) }) { MinimumIntervalSeconds = 0f, Chain = chain }));
             SfxPlayer player = Player(made, SfxLibrary.Create(new[] { cue }, voiceCount: 1));
             AudioFilterHost host = SyntheticVoiceHost(player);
             Assert.That(player.Play(cue), Is.True);
@@ -728,8 +728,8 @@ namespace WallstopStudios.DxAudio.Tests.Editor
         {
             using MadeObjects made = new();
             DspChainAsset chain = Chain(made, made.Track(DspLimiterAsset.Create()));
-            SfxCue loud = made.Track(SfxCue.Create(new[] { new SfxVariant(Clip(made)) }, priority: SfxPriority.Low, chain: chain));
-            SfxCue bare = made.Track(SfxCue.Create(new[] { new SfxVariant(Clip(made)) }, priority: SfxPriority.High));
+            SfxCue loud = made.Track(SfxCue.Create(new SfxCueOptions(new[] { new SfxVariant(Clip(made)) }) { Priority = SfxPriority.Low, Chain = chain }));
+            SfxCue bare = made.Track(SfxCue.Create(new SfxCueOptions(new[] { new SfxVariant(Clip(made)) }) { Priority = SfxPriority.High }));
             SfxPlayer player = Player(made, SfxLibrary.Create(new[] { loud, bare }, voiceCount: 1));
             Assert.That(player.Play(loud), Is.True);
             AudioFilterHost host = HostOf(player);
@@ -744,7 +744,7 @@ namespace WallstopStudios.DxAudio.Tests.Editor
         {
             using MadeObjects made = new();
             DspChainAsset cueChain = Chain(made, made.Track(DspDistortionAsset.Create(drive: 30f)));
-            SfxCue cue = made.Track(SfxCue.Create(new[] { new SfxVariant(Clip(made)) }, chain: cueChain));
+            SfxCue cue = made.Track(SfxCue.Create(new SfxCueOptions(new[] { new SfxVariant(Clip(made)) }) { Chain = cueChain }));
             SfxPlayer player = Player(made, SfxLibrary.Create(new[] { cue }, voiceCount: 1));
             player.BusChain = Chain(made, made.Track(DspLimiterAsset.Create(ceilingDecibels: -8f, lookaheadSeconds: 0f)));
             AudioFilterHost host = SyntheticVoiceHost(player);
@@ -763,7 +763,7 @@ namespace WallstopStudios.DxAudio.Tests.Editor
         public void ThePlayerBusShapesEveryVoiceAfterItsCuesOwnChain()
         {
             using MadeObjects made = new();
-            SfxCue cue = made.Track(SfxCue.Create(new[] { new SfxVariant(Clip(made)) }));
+            SfxCue cue = made.Track(SfxCue.Create(new SfxCueOptions(new[] { new SfxVariant(Clip(made)) })));
             SfxPlayer player = Player(made, SfxLibrary.Create(new[] { cue }, voiceCount: 1));
             player.BusChain = Chain(made, made.Track(DspBitCrusherAsset.Create(bits: 1)));
             AudioFilterHost host = SyntheticVoiceHost(player);
@@ -800,7 +800,7 @@ namespace WallstopStudios.DxAudio.Tests.Editor
         {
             using MadeObjects made = new();
             DspChainAsset chain = Chain(made, made.Track(DspCompressorAsset.Create()));
-            SfxCue cue = made.Track(SfxCue.Create(new[] { new SfxVariant(Clip(made)) }, minimumIntervalSeconds: 0f, chain: chain));
+            SfxCue cue = made.Track(SfxCue.Create(new SfxCueOptions(new[] { new SfxVariant(Clip(made)) }) { MinimumIntervalSeconds = 0f, Chain = chain }));
             SfxPlayer player = Player(made, SfxLibrary.Create(new[] { cue }, voiceCount: 2));
             IReadOnlyList<AudioFilterHost> hosts = player.GetComponentsInChildren<AudioFilterHost>();
             Assert.That(hosts[0].IsPrepared(chain), Is.True, "a listed cue's chain is prepared with the pool, so its first play allocates nothing");
@@ -836,7 +836,7 @@ namespace WallstopStudios.DxAudio.Tests.Editor
         {
             using MadeObjects made = new();
             DspChainAsset chain = Chain(made, made.Track(DspDistortionAsset.Create(drive: 4f)));
-            SfxCue cue = made.Track(SfxCue.Create(new[] { new SfxVariant(Clip(made)) }, chain: chain));
+            SfxCue cue = made.Track(SfxCue.Create(new SfxCueOptions(new[] { new SfxVariant(Clip(made)) }) { Chain = chain }));
             SfxPlayer player = Player(made, SfxLibrary.Create(new SfxCue[0], voiceCount: 2));
             if (loseFirstVoice)
             {
@@ -893,7 +893,7 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             using MadeObjects made = new();
             DspGraphAsset graph = Graph(made, made.Track(DspDistortionAsset.Create()));
             SfxCue branched = made.Track(SfxCue.Create(new SfxCueOptions(new[] { new SfxVariant(Clip(made)) }) { Graph = graph, Priority = SfxPriority.Low }));
-            SfxCue bare = made.Track(SfxCue.Create(new[] { new SfxVariant(Clip(made)) }, priority: SfxPriority.High));
+            SfxCue bare = made.Track(SfxCue.Create(new SfxCueOptions(new[] { new SfxVariant(Clip(made)) }) { Priority = SfxPriority.High }));
             SfxPlayer player = Player(made, SfxLibrary.Create(new[] { branched, bare }, voiceCount: 1));
             Assert.That(player.Play(branched), Is.True);
             AudioFilterHost host = HostOf(player);
@@ -1269,7 +1269,7 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             {
                 DspChainAsset chain = Chain(made, made.Track(DspDelayAsset.Create(0.1f, feedback: 0.2f, echoLevel: 0.4f)), made.Track(DspLimiterAsset.Create()));
                 chains[index] = chain;
-                chainCues[index] = made.Track(SfxCue.Create(new[] { new SfxVariant(clip) }, minimumIntervalSeconds: 0f, chain: chain));
+                chainCues[index] = made.Track(SfxCue.Create(new SfxCueOptions(new[] { new SfxVariant(clip) }) { MinimumIntervalSeconds = 0f, Chain = chain }));
             }
 
             SfxPlayer chainPlayer = Player(made, SfxLibrary.Create(chainCues, voiceCount: Voices));
@@ -1522,7 +1522,7 @@ namespace WallstopStudios.DxAudio.Tests.Editor
         {
             using MadeObjects made = new();
             DspChainAsset chain = Chain(made, made.Track(DspDistortionAsset.Create(drive: 2f)));
-            SfxCue cue = made.Track(SfxCue.Create(new[] { new SfxVariant(Clip(made)) }, minimumIntervalSeconds: 0f, chain: chain));
+            SfxCue cue = made.Track(SfxCue.Create(new SfxCueOptions(new[] { new SfxVariant(Clip(made)) }) { MinimumIntervalSeconds = 0f, Chain = chain }));
             SfxPlayer player = Player(made, SfxLibrary.Create(Array.Empty<SfxCue>(), voiceCount: 2));
             Assert.That(player.Warm(chain, 1), Is.True);
 
@@ -1727,8 +1727,8 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             effect.Gain = 0.5f;
             DspChainAsset chain = Chain(made, effect);
             DspChainAsset extraChain = Chain(made, made.Track(DspDistortionAsset.Create()));
-            SfxCue loopCue = made.Track(SfxCue.Create(new[] { new SfxVariant(Clip(made)) }, loop: true, chain: chain));
-            SfxCue oneShot = made.Track(SfxCue.Create(new[] { new SfxVariant(Clip(made)) }, minimumIntervalSeconds: 0f));
+            SfxCue loopCue = made.Track(SfxCue.Create(new SfxCueOptions(new[] { new SfxVariant(Clip(made)) }) { Loop = true, Chain = chain }));
+            SfxCue oneShot = made.Track(SfxCue.Create(new SfxCueOptions(new[] { new SfxVariant(Clip(made)) }) { MinimumIntervalSeconds = 0f }));
 
             SfxLibrary firstLibrary = SfxLibrary.Create(new[] { loopCue, oneShot }, voiceCount: 3, loopingVoiceLimit: 3);
             SfxLibrary replacementLibrary = made.Track(SfxLibrary.Create(new[] { oneShot }, voiceCount: 1));
@@ -2064,8 +2064,8 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             BlockingGainAsset blocker = made.Track(ScriptableObject.CreateInstance<BlockingGainAsset>());
             DspChainAsset first = Chain(made, Stage(made, "X", trace), blocker);
             DspChainAsset second = Chain(made, Stage(made, "Y", trace));
-            SfxCue firstCue = made.Track(SfxCue.Create(new[] { new SfxVariant(Clip(made)) }, minimumIntervalSeconds: 0f, chain: first));
-            SfxCue secondCue = made.Track(SfxCue.Create(new[] { new SfxVariant(Clip(made)) }, minimumIntervalSeconds: 0f, chain: second));
+            SfxCue firstCue = made.Track(SfxCue.Create(new SfxCueOptions(new[] { new SfxVariant(Clip(made)) }) { MinimumIntervalSeconds = 0f, Chain = first }));
+            SfxCue secondCue = made.Track(SfxCue.Create(new SfxCueOptions(new[] { new SfxVariant(Clip(made)) }) { MinimumIntervalSeconds = 0f, Chain = second }));
             SfxPlayer player = Player(made, SfxLibrary.Create(new[] { firstCue, secondCue }, voiceCount: 1));
             AudioFilterHost host = SyntheticVoiceHost(player);
             int width = host.ChannelCount;
@@ -2135,8 +2135,8 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             CallbackGainAsset insertEffect = made.Track(ScriptableObject.CreateInstance<CallbackGainAsset>());
             insertEffect.Gain = 0.5f;
             DspChainAsset insert = Chain(made, insertEffect);
-            SfxCue hum = made.Track(SfxCue.Create(new[] { new SfxVariant(Clip(made)) }, loop: true, chain: cueChain));
-            SfxCue sameChain = made.Track(SfxCue.Create(new[] { new SfxVariant(Clip(made)) }, loop: true, chain: insert));
+            SfxCue hum = made.Track(SfxCue.Create(new SfxCueOptions(new[] { new SfxVariant(Clip(made)) }) { Loop = true, Chain = cueChain }));
+            SfxCue sameChain = made.Track(SfxCue.Create(new SfxCueOptions(new[] { new SfxVariant(Clip(made)) }) { Loop = true, Chain = insert }));
             SfxPlayer player = Player(made, SfxLibrary.Create(new[] { hum }, voiceCount: 1, loopingVoiceLimit: 1));
             AudioFilterHost host = SyntheticVoiceHost(player);
             Assert.That(player.Warm(insert, 2), Is.True);

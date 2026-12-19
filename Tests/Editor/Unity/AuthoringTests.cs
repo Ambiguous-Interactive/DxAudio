@@ -126,10 +126,10 @@ namespace WallstopStudios.DxAudio.Tests.Editor
         public void AnSfxLibraryCheckNamesEveryCueThePlayersCannotReach()
         {
             using MadeObjects made = new();
-            SfxCue step = made.Track(SfxCue.Create(new[] { Variant(made) }, key: "step"));
-            SfxCue repeated = made.Track(SfxCue.Create(new[] { Variant(made) }, key: "step"));
-            SfxCue silent = made.Track(SfxCue.Create(new[] { new SfxVariant() }, key: "silent"));
-            SfxCue anonymous = made.Track(SfxCue.Create(new[] { Variant(made) }, key: "  "));
+            SfxCue step = made.Track(SfxCue.Create(new SfxCueOptions(new[] { Variant(made) }) { Key = "step" }));
+            SfxCue repeated = made.Track(SfxCue.Create(new SfxCueOptions(new[] { Variant(made) }) { Key = "step" }));
+            SfxCue silent = made.Track(SfxCue.Create(new SfxCueOptions(new[] { new SfxVariant() }) { Key = "silent" }));
+            SfxCue anonymous = made.Track(SfxCue.Create(new SfxCueOptions(new[] { Variant(made) }) { Key = "  " }));
             SfxLibrary library = made.Track(SfxLibrary.Create(new[] { step, repeated, silent, anonymous, null }));
 
             List<string> findings = DxAudioValidation.Validate(library);
@@ -147,8 +147,8 @@ namespace WallstopStudios.DxAudio.Tests.Editor
         public void AnSfxLibraryCheckFollowsTheRuntimePastASilentDuplicateKey()
         {
             using MadeObjects made = new();
-            SfxCue silent = made.Track(SfxCue.Create(new[] { new SfxVariant() }, key: "step"));
-            SfxCue step = made.Track(SfxCue.Create(new[] { Variant(made) }, key: "step"));
+            SfxCue silent = made.Track(SfxCue.Create(new SfxCueOptions(new[] { new SfxVariant() }) { Key = "step" }));
+            SfxCue step = made.Track(SfxCue.Create(new SfxCueOptions(new[] { Variant(made) }) { Key = "step" }));
             SfxLibrary library = made.Track(SfxLibrary.Create(new[] { silent, step }));
 
             List<string> findings = DxAudioValidation.Validate(library);
@@ -161,7 +161,7 @@ namespace WallstopStudios.DxAudio.Tests.Editor
         public void AnSfxLibraryCheckPassesALibraryEveryCueCanAnswer()
         {
             using MadeObjects made = new();
-            SfxCue step = made.Track(SfxCue.Create(new[] { Variant(made) }, key: "step"));
+            SfxCue step = made.Track(SfxCue.Create(new SfxCueOptions(new[] { Variant(made) }) { Key = "step" }));
             SfxLibrary library = made.Track(SfxLibrary.Create(new[] { step }));
 
             Assert.That(DxAudioValidation.Validate(library), Is.Empty);
@@ -334,8 +334,8 @@ namespace WallstopStudios.DxAudio.Tests.Editor
         {
             using MadeObjects made = new();
             SfxVariant variant = new(Clip(made), startTimeSeconds: 0.2f);
-            SfxCue loop = made.Track(SfxCue.Create(new[] { variant }, loop: true));
-            SfxCue oneShot = made.Track(SfxCue.Create(new[] { variant }));
+            SfxCue loop = made.Track(SfxCue.Create(new SfxCueOptions(new[] { variant }) { Loop = true }));
+            SfxCue oneShot = made.Track(SfxCue.Create(new SfxCueOptions(new[] { variant })));
 
             AssertRules(DxAudioValidation.Find(loop), Rule.LoopOffset);
             string message = Joined(DxAudioValidation.Validate(loop));
@@ -348,7 +348,7 @@ namespace WallstopStudios.DxAudio.Tests.Editor
         public void ACueCheckWarnsWhenItFollowsItsOwnTakeNumber()
         {
             using MadeObjects made = new();
-            SfxCue cue = made.Track(SfxCue.Create(new[] { Variant(made) }, key: "step"));
+            SfxCue cue = made.Track(SfxCue.Create(new SfxCueOptions(new[] { Variant(made) }) { Key = "step" }));
             SerializedObject serialized = new(cue);
             serialized.FindProperty("_followsTakeOf").objectReferenceValue = cue;
             serialized.ApplyModifiedPropertiesWithoutUndo();
@@ -381,8 +381,8 @@ namespace WallstopStudios.DxAudio.Tests.Editor
         public void ACueInspectorOffersOneAuditionForEachTake()
         {
             using MadeObjects made = new();
-            SfxCue cue = made.Track(SfxCue.Create(new[] { Variant(made), Variant(made) }, key: "step"));
-            SfxCue empty = made.Track(SfxCue.Create(new SfxVariant[0]));
+            SfxCue cue = made.Track(SfxCue.Create(new SfxCueOptions(new[] { Variant(made), Variant(made) }) { Key = "step" }));
+            SfxCue empty = made.Track(SfxCue.Create(new SfxCueOptions(new SfxVariant[0])));
 
             List<Button> auditions = SfxCueEditor.BuildTakes(cue).Query<Button>("DxAudioAudition").ToList();
 
@@ -396,7 +396,7 @@ namespace WallstopStudios.DxAudio.Tests.Editor
         {
             using MadeObjects made = new();
             SfxVariant variant = new(Clip(made, 1f), startTimeSeconds: 0.25f);
-            SfxCue cue = made.Track(SfxCue.Create(new[] { variant }));
+            SfxCue cue = made.Track(SfxCue.Create(new SfxCueOptions(new[] { variant })));
 
             Playhead started = Playhead.Mark();
             AudioSource source = SfxAudition.Play(cue, variant);
@@ -441,7 +441,7 @@ namespace WallstopStudios.DxAudio.Tests.Editor
         {
             using MadeObjects made = new();
             SfxVariant variant = new(Clip(made, 2f));
-            SfxCue cue = made.Track(SfxCue.Create(new[] { variant }));
+            SfxCue cue = made.Track(SfxCue.Create(new SfxCueOptions(new[] { variant })));
             AudioSource source = SfxAudition.Play(cue, variant);
             try
             {
@@ -585,7 +585,7 @@ namespace WallstopStudios.DxAudio.Tests.Editor
         public void ALibraryWindowReportNamesEveryProblem()
         {
             using MadeObjects made = new();
-            SfxCue silent = made.Track(SfxCue.Create(new[] { new SfxVariant() }, key: "step"));
+            SfxCue silent = made.Track(SfxCue.Create(new SfxCueOptions(new[] { new SfxVariant() }) { Key = "step" }));
             SfxLibrary library = made.Track(SfxLibrary.Create(new[] { silent, null }));
             List<Object> libraries = new() { library };
             List<List<Finding>> findings = new() { DxAudioValidation.Find(library) };
@@ -639,8 +639,8 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             DxAudioProblemSettings settings = DxAudioProblemSettings.instance;
             Severity original = settings.SeverityFor(Rule.NoPlayableTake);
             bool personal = DxAudioProblemSettings.IsPersonalSilence(Rule.NoPlayableTake);
-            SfxCue broken = made.Track(SfxCue.Create(new[] { new SfxVariant() }, key: "broken"));
-            SfxCue other = made.Track(SfxCue.Create(new[] { new SfxVariant() }, key: "other"));
+            SfxCue broken = made.Track(SfxCue.Create(new SfxCueOptions(new[] { new SfxVariant() }) { Key = "broken" }));
+            SfxCue other = made.Track(SfxCue.Create(new SfxCueOptions(new[] { new SfxVariant() }) { Key = "other" }));
             SfxLibrary library = made.Track(SfxLibrary.Create(null));
             string path = AssetDatabase.GenerateUniqueAssetPath("Assets/DxAudioProblemFixture.asset");
             string guid = string.Empty;
@@ -1043,7 +1043,7 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             DspChainAsset chain = made.Track(
                 DspChainAsset.Create(new DspEffectAsset[] { made.Track(DspBitCrusherAsset.Create(bits: 6)), made.Track(DspLimiterAsset.Create(ceilingDecibels: -3f)) })
             );
-            SfxCue cue = made.Track(SfxCue.Create(new[] { Variant(made) }, chain: chain));
+            SfxCue cue = made.Track(SfxCue.Create(new SfxCueOptions(new[] { Variant(made) }) { Chain = chain }));
 
             UnityEditor.Editor cueEditor = null;
             UnityEditor.Editor chainEditor = null;

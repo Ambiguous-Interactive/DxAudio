@@ -346,16 +346,6 @@ namespace WallstopStudios.DxAudio.Tests.Editor
         }
 
         [Test]
-        public void ANullKeyStillBindsToTheFirstCueFactory()
-        {
-            using MadeObjects made = new();
-            // The call shape that a second Create overload would have made ambiguous. It compiling is the assertion.
-            SfxCue cue = made.Track(SfxCue.Create(new[] { new SfxVariant(Clip(made)) }, null));
-
-            Assert.That(cue.Key == null, Is.True);
-        }
-
-        [Test]
         public void AReadyGraphHasNoProblems()
         {
             using MadeObjects made = new();

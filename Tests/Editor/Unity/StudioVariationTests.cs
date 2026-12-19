@@ -56,7 +56,7 @@ namespace WallstopStudios.DxAudio.Tests.Editor
         public void PitchEditsKeepTheLegacyJitterAndRespectTheRuntimeLimits()
         {
             using MadeObjects made = new();
-            SfxCue cue = made.Track(SfxCue.Create(null, pitchJitter: 0.25f));
+            SfxCue cue = made.Track(SfxCue.Create(new SfxCueOptions { PitchJitter = 0.25f }));
             StudioVariation panel = new(cue);
             Assert.That(panel.Q<MinMaxSlider>("studio-pitch").style.display.value, Is.EqualTo(DisplayStyle.None));
             panel.SetRange(true, new Vector2(-1300f, 150f));
@@ -153,9 +153,18 @@ namespace WallstopStudios.DxAudio.Tests.Editor
         public void FlatAndZeroWidthRangesDoNotClaimASlope()
         {
             using MadeObjects made = new();
-            SfxCue flat = made.Track(SfxCue.Create(null));
+            SfxCue flat = made.Track(SfxCue.Create(new SfxCueOptions()));
             Assert.That(new StudioVariation(flat).Q<Label>("studio-distance").text, Does.Contain("2D"));
-            SfxCue step = made.Track(SfxCue.Create(null, spatialBlend: 1f, falloffStartUnits: 3f, falloffEndUnits: 1f));
+            SfxCue step = made.Track(
+                SfxCue.Create(
+                    new SfxCueOptions
+                    {
+                        SpatialBlend = 1f,
+                        FalloffStartUnits = 3f,
+                        FalloffEndUnits = 1f,
+                    }
+                )
+            );
             Assert.That(new StudioVariation(step).Q<Label>("studio-distance").text, Does.Contain("greater"));
             Assert.That(StudioVariation.SpatialGain(3f, 3f, 3f), Is.EqualTo(1f));
             Assert.That(StudioVariation.SpatialGain(3f, 3f, 4f), Is.Zero);

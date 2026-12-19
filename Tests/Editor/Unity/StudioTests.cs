@@ -18,7 +18,7 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             float[] pcm = new float[boot.samples];
             pcm[pcm.Length - 1] = -0.75f;
             Assert.That(boot.SetData(pcm, 0), Is.True);
-            SfxCue cue = made.Track(SfxCue.Create(new[] { new SfxVariant(step), null, new SfxVariant(boot, 0.25f) }, "Walk"));
+            SfxCue cue = made.Track(SfxCue.Create(new SfxCueOptions(new[] { new SfxVariant(step), null, new SfxVariant(boot, 0.25f) }) { Key = "Walk" }));
             SfxLibrary inside = made.Track(SfxLibrary.Create(new[] { null, cue }));
             SfxLibrary outside = made.Track(SfxLibrary.Create(new[] { cue }));
             outside.name = "Courtyard";
@@ -142,7 +142,7 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             DspNoiseAsset noise = made.Track(DspNoiseAsset.Create());
             DspGraphAsset graph = made.Track(DspGraphAsset.CreateSourceGraph(new[] { DspGraphNode.ForSource("noise", noise) }, null, "noise"));
             SfxVariant synthetic = SfxVariant.FromRecipe(new SfxRenderRecipe(graph, seed: 41UL, lengthSeconds: 0.3f));
-            SfxCue cue = made.Track(SfxCue.Create(new[] { synthetic }));
+            SfxCue cue = made.Track(SfxCue.Create(new SfxCueOptions(new[] { synthetic })));
             using SerializedObject asset = new(cue);
             Assert.That(SfxCueEditor.AppendTakes(asset, new Object[] { clip }), Is.True);
             Assert.That(cue.Variants[0].Recipe.Graph == graph, Is.True);
@@ -162,7 +162,7 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             float[] pcm = new float[clip.samples * clip.channels];
             pcm[pcm.Length - 1] = -0.5f;
             Assert.That(clip.SetData(pcm, 0), Is.True);
-            SfxCue cue = made.Track(SfxCue.Create(new[] { null, new SfxVariant(clip), new SfxVariant(clip) }));
+            SfxCue cue = made.Track(SfxCue.Create(new SfxCueOptions(new[] { null, new SfxVariant(clip), new SfxVariant(clip) })));
             StudioTakes takes = new(cue);
             Assert.That(takes.SelectedIndex, Is.EqualTo(1));
             Assert.That(takes.Q<Label>(className: "dxa-heading").text, Does.Contain("random"));
@@ -200,10 +200,10 @@ namespace WallstopStudios.DxAudio.Tests.Editor
         public void EmptyAndSilentTakesHaveDifferentReadouts()
         {
             using MadeObjects made = new();
-            StudioTakes empty = new(made.Track(SfxCue.Create(null)));
+            StudioTakes empty = new(made.Track(SfxCue.Create(new SfxCueOptions())));
             Assert.That(empty.SelectedIndex, Is.EqualTo(-1));
             AudioClip silence = made.Track(AudioClip.Create("Rest", 800, 1, 8000, false));
-            StudioTakes takes = new(made.Track(SfxCue.Create(new[] { new SfxVariant(null), new SfxVariant(silence) })));
+            StudioTakes takes = new(made.Track(SfxCue.Create(new SfxCueOptions(new[] { new SfxVariant(null), new SfxVariant(silence) }))));
             Assert.That(takes.Q<Label>("peak-0").text, Is.EqualTo("No clip"));
             Assert.That(takes.Q<Label>("peak-1").text, Is.EqualTo("Silent"));
         }
@@ -215,7 +215,7 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             DspNoiseAsset noise = made.Track(DspNoiseAsset.Create());
             DspGraphAsset graph = made.Track(DspGraphAsset.CreateSourceGraph(new[] { DspGraphNode.ForSource("noise", noise) }, null, "noise"));
             SfxVariant take = SfxVariant.FromRecipe(new SfxRenderRecipe(graph, seed: 4UL, lengthSeconds: 0.2f));
-            StudioTakes takes = new(made.Track(SfxCue.Create(new[] { take })));
+            StudioTakes takes = new(made.Track(SfxCue.Create(new SfxCueOptions(new[] { take }))));
             Assert.That(takes.Q<Label>("peak-0").text, Is.EqualTo("Click to render"));
             takes.Select(0);
             Assert.That(takes.Q<Label>("peak-0").text, Does.EndWith("dBFS"));
@@ -227,7 +227,7 @@ namespace WallstopStudios.DxAudio.Tests.Editor
         {
             using MadeObjects made = new();
             AudioClip longClip = made.Track(AudioClip.Create("Long", MixMonitorWaveforms.MaxSamples + 1, 1, 48000, false));
-            StudioTakes takes = new(made.Track(SfxCue.Create(new[] { new SfxVariant(longClip) })));
+            StudioTakes takes = new(made.Track(SfxCue.Create(new SfxCueOptions(new[] { new SfxVariant(longClip) }))));
             Assert.That(takes.SelectedIndex, Is.Zero);
             Assert.That(takes.Q<Label>("peak-0").text, Is.EqualTo("No waveform"));
             Assert.That(takes.Q<Label>("length-0").text, Is.EqualTo("41.67 s"));
@@ -240,7 +240,7 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             using MadeObjects made = new();
             AudioClip first = made.Track(AudioClip.Create("Pine", 16_000, 1, 8_000, false));
             AudioClip second = made.Track(AudioClip.Create("Oak", 16_000, 1, 8_000, false));
-            SfxCue cue = made.Track(SfxCue.Create(new[] { new SfxVariant(first), new SfxVariant(second) }, "Walk"));
+            SfxCue cue = made.Track(SfxCue.Create(new SfxCueOptions(new[] { new SfxVariant(first), new SfxVariant(second) }) { Key = "Walk" }));
             cue.name = "Step";
             SfxLibrary a = made.Track(SfxLibrary.Create(new[] { cue }));
             SfxLibrary b = made.Track(SfxLibrary.Create(new[] { cue }));
@@ -303,9 +303,9 @@ namespace WallstopStudios.DxAudio.Tests.Editor
         {
             using MadeObjects made = new();
             AudioClip clip = made.Track(AudioClip.Create("Plank", 512, 1, 48000, false));
-            SfxCue cue = made.Track(SfxCue.Create(new[] { new SfxVariant(clip) }, "Footstep"));
+            SfxCue cue = made.Track(SfxCue.Create(new SfxCueOptions(new[] { new SfxVariant(clip) }) { Key = "Footstep" }));
             cue.name = "Timber";
-            SfxCue other = made.Track(SfxCue.Create(null, "Door"));
+            SfxCue other = made.Track(SfxCue.Create(new SfxCueOptions { Key = "Door" }));
             SfxLibrary first = made.Track(SfxLibrary.Create(new[] { cue, other }));
             SfxLibrary second = made.Track(SfxLibrary.Create(new[] { cue }));
             StudioSelection selection = new() { Library = second, Target = cue };
@@ -361,7 +361,7 @@ namespace WallstopStudios.DxAudio.Tests.Editor
         public void LibraryShowsTheErrorOnTheEmptyCueAndKeepsMissingSlots()
         {
             using MadeObjects made = new();
-            SfxCue broken = made.Track(SfxCue.Create(null, "Slam"));
+            SfxCue broken = made.Track(SfxCue.Create(new SfxCueOptions { Key = "Slam" }));
             SfxLibrary library = made.Track(SfxLibrary.Create(new[] { null, broken }));
             DxAudioStudio studio = new(new StudioSelection());
             studio.Load(new Object[] { library, broken });
@@ -378,7 +378,7 @@ namespace WallstopStudios.DxAudio.Tests.Editor
         public void RestoredSearchCanFindAnUnassignedCue()
         {
             using MadeObjects made = new();
-            SfxCue cue = made.Track(SfxCue.Create(null, "Unbound"));
+            SfxCue cue = made.Track(SfxCue.Create(new SfxCueOptions { Key = "Unbound" }));
             StudioSelection selection = new() { Filter = "bound" };
             DxAudioStudio studio = new(selection);
             studio.Load(new Object[] { cue });
