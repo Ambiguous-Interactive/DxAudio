@@ -208,7 +208,7 @@ namespace WallstopStudios.DxAudio.Tests.Editor
         }
 
         [Test]
-        public void APlayheadBoundAllowsTheTimeThatPassedButNotARestart()
+        public void APlayheadBoundAllowsWhatTheMixerRanButNotARestart()
         {
             using MadeObjects made = new();
             AudioSource voice = made.Track(new GameObject("playhead")).AddComponent<AudioSource>();
@@ -219,6 +219,7 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             int block = (int)Math.Ceiling(blockFrames * 8_000d / rate);
             int still = Playhead.MostAhead(voice, 0d);
             int stalled = Playhead.MostAhead(voice, 0.05d);
+            Assert.That(still, Is.EqualTo(2 * block).Within(2), "with no mixing, a block at each end");
             int expected = stalled + 1_000;
             int end = voice.clip.samples - 10;
             (bool loop, int expected, int position, int ahead, bool allowed, string why)[] cases =
@@ -227,8 +228,8 @@ namespace WallstopStudios.DxAudio.Tests.Editor
                 (false, expected, expected + block, still, true, "one mix block, as in #498"),
                 (false, expected, expected - Playhead.Slack, still, true, "the slack before the seek"),
                 (false, expected, expected - Playhead.Slack - 1, still, false, "a voice that went back"),
-                (false, expected, expected + stalled + Playhead.Slack, stalled, true, "a 50 ms stall"),
-                (false, expected, expected + stalled + Playhead.Slack + 1, stalled, false, "further than the stall allows"),
+                (false, expected, expected + stalled + Playhead.Slack, stalled, true, "50 ms of mixing"),
+                (false, expected, expected + stalled + Playhead.Slack + 1, stalled, false, "further than the mixing allows"),
                 (false, expected, 0, stalled, false, "a restart"),
                 (true, expected, stalled, stalled, false, "a looping restart that played the whole allowance"),
                 (true, end, 100, still, true, "a loop that wrapped"),
@@ -241,7 +242,7 @@ namespace WallstopStudios.DxAudio.Tests.Editor
                 Assert.That(Playhead.Allows(voice, start, position, ahead), Is.EqualTo(allowed), why);
             }
 
-            Assert.That(still, Is.LessThan(stalled), "the bound grows with the time that passed");
+            Assert.That(still, Is.LessThan(stalled), "the bound grows with the mixing since the mark");
         }
 
         [Test]

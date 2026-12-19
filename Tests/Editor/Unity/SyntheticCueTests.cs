@@ -420,9 +420,10 @@ namespace WallstopStudios.DxAudio.Tests.Editor
         {
             using MadeObjects made = new();
             DspGraphAsset graph = CreateImpactGraph(made);
-            SfxRenderRecipe recipeA = new(graph, seed: 1UL, lengthSeconds: 0.1f, sampleRate: 16_000, channels: 1);
-            SfxRenderRecipe recipeB = new(graph, seed: 2UL, lengthSeconds: 0.1f, sampleRate: 16_000, channels: 1);
-            SfxRenderRecipe recipeC = new(graph, seed: 3UL, lengthSeconds: 0.1f, sampleRate: 16_000, channels: 1);
+            // Half a second, so a playhead check on the held loop never spans the whole clip (#498).
+            SfxRenderRecipe recipeA = new(graph, seed: 1UL, lengthSeconds: 0.5f, sampleRate: 16_000, channels: 1);
+            SfxRenderRecipe recipeB = new(graph, seed: 2UL, lengthSeconds: 0.5f, sampleRate: 16_000, channels: 1);
+            SfxRenderRecipe recipeC = new(graph, seed: 3UL, lengthSeconds: 0.5f, sampleRate: 16_000, channels: 1);
             long oneClipBytes = recipeA.EstimatedPcmBytes;
 
             DspWarmClipCache standalone = new(budgetBytes: oneClipBytes * 2L);
