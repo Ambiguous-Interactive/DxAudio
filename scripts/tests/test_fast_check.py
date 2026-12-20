@@ -322,6 +322,41 @@ def case_plan_pins_the_base_sha_in_the_contract(python: str) -> None:
         remove_temp_root(repo)
 
 
+def case_readers_wait_for_scheduled_formatters() -> None:
+    import fast_check
+
+    # A workflow or assembly change can select a reader without selecting
+    # either formatter. Exercise both, each alone and neither (#485).
+    for csharp in (("Runtime/A.cs", "Tests/PlayMode/B.cs"), ()):
+        for markdown in (("README.md", "CHANGELOG.md", ".llm/references/RELEASING.md"), ()):
+            plan = fast_check.FastCheckPlan(
+                repo_root=REPO_ROOT, base_sha="HEAD", csharp=csharp, markdown=markdown,
+                docs=True, harness=True, packaging=True, assembly_warnings=True, playmode_sources=True,
+                release_surface=True, line_endings=True, self_tests_all=True, self_test_names=(),
+            )
+            quick, _ = fast_check.build_steps(plan)
+            cs = {"csharp.format"} if csharp else set()
+            md = {"markdown.format"} if markdown else set()
+            scheduled = {step.name for step in quick if step.name.endswith(".format")}
+            assert_true(scheduled == cs | md, f"expected formatters {cs | md}, got {scheduled}")
+            expected = {
+                "pack.npm-pack": cs | md,
+                "csharp.playmode-sources": cs,
+                "assembly.warnings": {"assembly.policy"} | cs,
+                "release.secrets": md,
+                "docs.links": md,
+                "harness.skills-index": md,
+            }
+            if csharp:
+                expected["csharp.format"] = {"csharp.sdk"}
+                expected["csharp.source-checks"] = cs
+            if markdown:
+                expected["markdown.format"] = set()
+                expected["markdown.changelog"] = md
+            actual = {step.name: set(step.after) for step in quick if step.name in expected}
+            assert_true(actual == expected, f"expected dependencies {expected}, got {actual}")
+
+
 # A fast-check step inherits a closed stdin so a tool that reads stdin never
 # waits on the caller's open terminal or agent shell (#257).
 def case_step_never_waits_on_callers_open_stdin(python: str) -> None:
@@ -504,6 +539,7 @@ def main() -> int:
         "Plan_SkipsTheDocsGroupForUnrelatedChanges",
         lambda: case_plan_skips_the_docs_group_for_unrelated_changes(python),
     )
+    run_case("Step_ReadersWaitForScheduledFormatters", case_readers_wait_for_scheduled_formatters)
     run_case(
         "Step_NeverWaitsOnCallersOpenStdin",
         lambda: case_step_never_waits_on_callers_open_stdin(python),

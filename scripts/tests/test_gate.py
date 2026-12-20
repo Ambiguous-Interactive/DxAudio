@@ -144,6 +144,18 @@ def case_plan_carries_commands_and_dependencies(python: str) -> None:
         steps["harness.captures"]["after"] == ["csharp.format"],
         "verify the screenshot inputs after CSharpier finishes writing the editor sources",
     )
+    # --only can omit earlier steps in the same lane. Each reader must
+    # name the formatters it needs even when it runs alone (#485).
+    for reader in ("pack.npm-pack", "csharp.analysis", "harness.text", "harness.upstream-coverage"):
+        assert_true(
+            set(steps[reader]["after"]) == {"csharp.format", "markdown.format"},
+            f"{reader} must wait for both formatters, got {steps[reader]['after']}",
+        )
+    for reader in ("harness.brand", "csharp.playmode"):
+        assert_true(
+            steps[reader]["after"] == ["csharp.format"],
+            f"{reader} must wait for CSharpier, got {steps[reader]['after']}",
+        )
     # CI runs the same npm script, so the gate and CI lint workflows with the same pinned tools (#256).
     assert_true(
         steps["harness.workflows"]["args"] == ["npm", "run", "lint:workflows"],
@@ -189,6 +201,29 @@ def case_only_selects_the_requested_steps_with_dependencies(python: str) -> None
         ",".join(selected) == "markdown.format,harness.skills-index,harness.skills-index-drift",
         f"the selection must keep the requested step and its dependencies, got: {','.join(selected)}",
     )
+
+
+def case_only_scopes_formatter_dependencies() -> None:
+    from contextlib import redirect_stdout
+    from io import StringIO
+    from unittest.mock import patch
+
+    import gate
+
+    csharp = ["csharp.sdk", "csharp.tool-restore", "csharp.format"]
+    with patch.object(gate, "resolve_base_sha", return_value="HEAD"), patch.object(gate, "scan_diff_scope") as scan:
+        for scope, expected in (
+            (gate.DiffScope(changed_csharp=(), markdown_changed=False), ["harness.text"]),
+            (gate.DiffScope(changed_csharp=()), ["markdown.format", "harness.text"]),
+            (gate.DiffScope(markdown_changed=False), [*csharp, "harness.text"]),
+            (gate.DiffScope(), [*csharp, "markdown.format", "harness.text"]),
+        ):
+            scan.return_value = scope
+            with patch.object(gate, "Gate") as runner, redirect_stdout(StringIO()):
+                gate.main(["--only", "harness.text"])
+                lanes = runner.call_args.args[0]
+            actual = [step.name for _, lane in lanes for step in lane]
+            assert_true(actual == expected, f"expected {expected}, got {actual}")
 
 
 def case_only_fails_on_unknown_step_names(python: str) -> None:
@@ -1285,14 +1320,12 @@ def case_fast_check_steps_run_the_gate_ladder(python: str) -> None:
         "scripts/sync_compiler_policy.py" in result["gate"],
         "the gate must write the compiler policy",
     )
-    assert_true(
-        result["order"].get("assembly.warnings") == ["assembly.policy"],
-        f"the policy lint must wait for the sync, got: {result['order'].get('assembly.warnings')}",
-    )
-    assert_true(
-        result["gateOrder"].get("assembly.warnings") == ["assembly.policy"],
-        f"the gate's policy lint must wait for the sync, got: {result['gateOrder'].get('assembly.warnings')}",
-    )
+    for order in ("order", "gateOrder"):
+        after = result[order]["assembly.warnings"]
+        assert_true(
+            set(after) == {"assembly.policy", "csharp.format"},
+            f"{order}: the policy lint must wait for the sync and CSharpier, got {after}",
+        )
     # CSharpier fails without naming a stale SDK, so the fast check names it first (#244).
     assert_true(
         result["order"].get("csharp.format") == ["csharp.sdk"],
@@ -1340,6 +1373,7 @@ def main() -> int:
     run_case("Format_OnlyRegularFiles", case_formatter_only_gets_regular_files)
     run_case("Scope_KeepsGitFilenames", lambda: case_scope_keeps_git_filenames(python))
     run_case("Scope_ConcurrentScansPropagateFailures", case_changed_paths_propagate_either_worker_failure)
+    run_case("Only_ScopesFormatterDependencies", case_only_scopes_formatter_dependencies)
 
     run_cases([
         ("Plan_PrintsTheFullLaneTable", lambda: case_plan_prints_the_full_lane_table(python)),
