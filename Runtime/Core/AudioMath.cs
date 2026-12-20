@@ -9,7 +9,7 @@ namespace WallstopStudios.DxAudio
     /// Written here rather than taken from <c>Mathf</c> so the core types compile without the engine and
     /// their tests run on plain .NET.
     /// </remarks>
-    public static class AudioMath
+    internal static class AudioMath
     {
         /// <summary>The level a mixer treats as silence, in decibels.</summary>
         public const float SilentDecibels = -80f;

@@ -3,7 +3,7 @@ namespace WallstopStudios.DxAudio
     using System;
 
     /// <summary>What has to happen to the voices when new music is asked for.</summary>
-    public enum MusicHandOffKind
+    internal enum MusicHandOffKind
     {
         [Obsolete("Use a specific MusicHandOffKind value instead of Unknown.", true)]
         Unknown = 0,
@@ -25,7 +25,7 @@ namespace WallstopStudios.DxAudio
     }
 
     /// <summary>Decides how new music takes over from what is playing.</summary>
-    public static class MusicHandOff
+    internal static class MusicHandOff
     {
         /// <param name="sameAsSounding">Whether the asked-for music is the music on the main voice.</param>
         /// <param name="soundingIsAudible">Whether the main voice is playing and not on its way out.</param>
@@ -51,7 +51,7 @@ namespace WallstopStudios.DxAudio
     /// A deadline rather than a check on volume, because a voice whose fade was retargeted halfway is quiet
     /// without being finished. Nullable rather than a sentinel: "no deadline" is the absence of a value.
     /// </remarks>
-    public sealed class MusicStopSchedule
+    internal sealed class MusicStopSchedule
     {
         public bool IsScheduled => _deadline.HasValue;
         private float? _deadline;

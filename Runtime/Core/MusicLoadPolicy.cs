@@ -6,7 +6,7 @@ namespace WallstopStudios.DxAudio
     /// player the first block with music arrived in 52 ms decoded and 17 ms streaming. See the clip load
     /// measurements in the audio design reference.
     /// </remarks>
-    public static class MusicLoadPolicy
+    internal static class MusicLoadPolicy
     {
         /// <summary>The shortest clip that Auto streams, in seconds.</summary>
         public const float StreamingThresholdSeconds = 30f;

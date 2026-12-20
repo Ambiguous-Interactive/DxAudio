@@ -14,7 +14,7 @@ namespace WallstopStudios.DxAudio
     /// <c>MusicPlayer</c> reads <see cref="Current"/> and fades toward it.
     /// The stack keeps the storage for its peak number of simultaneous reasons and holders for reuse.
     /// </remarks>
-    public sealed class MusicDuckStack
+    internal sealed class MusicDuckStack
     {
         /// <summary>What every live hold composes to. <see cref="MusicAttenuation.Unattenuated"/> with none.</summary>
         public MusicAttenuation Current { get; private set; } = MusicAttenuation.Unattenuated;

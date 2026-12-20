@@ -24,7 +24,7 @@ namespace WallstopStudios.DxAudio
         InOutCubic = 10,
     }
 
-    public static class MusicEasing
+    internal static class MusicEasing
     {
         /// <summary>How far through <paramref name="ease"/> the fade is at <paramref name="t"/>, both in [0, 1].</summary>
         public static float Evaluate(MusicEase ease, float t)

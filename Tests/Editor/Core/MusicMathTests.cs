@@ -159,16 +159,16 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             Assert.That(MusicAttenuation.Unattenuated.IsUnattenuated, Is.True);
         }
 
-        [TestCase(true, true, false, MusicHandOffKind.KeepSounding)]
-        [TestCase(true, true, true, MusicHandOffKind.KeepSounding)]
-        [TestCase(false, true, true, MusicHandOffKind.ReclaimOutgoing)]
-        [TestCase(true, false, true, MusicHandOffKind.ReclaimOutgoing)]
-        [TestCase(false, true, false, MusicHandOffKind.Crossfade)]
-        [TestCase(false, false, false, MusicHandOffKind.StartFromSilence)]
-        [TestCase(true, false, false, MusicHandOffKind.StartFromSilence)]
-        public void HandOffFollowsItsTable(bool same, bool audible, bool fadingOut, MusicHandOffKind expected)
+        [TestCase(true, true, false, ExpectedResult = MusicHandOffKind.KeepSounding)]
+        [TestCase(true, true, true, ExpectedResult = MusicHandOffKind.KeepSounding)]
+        [TestCase(false, true, true, ExpectedResult = MusicHandOffKind.ReclaimOutgoing)]
+        [TestCase(true, false, true, ExpectedResult = MusicHandOffKind.ReclaimOutgoing)]
+        [TestCase(false, true, false, ExpectedResult = MusicHandOffKind.Crossfade)]
+        [TestCase(false, false, false, ExpectedResult = MusicHandOffKind.StartFromSilence)]
+        [TestCase(true, false, false, ExpectedResult = MusicHandOffKind.StartFromSilence)]
+        public object HandOffFollowsItsTable(bool same, bool audible, bool fadingOut)
         {
-            Assert.That(MusicHandOff.Decide(same, audible, fadingOut), Is.EqualTo(expected));
+            return MusicHandOff.Decide(same, audible, fadingOut);
         }
 
         [Test]

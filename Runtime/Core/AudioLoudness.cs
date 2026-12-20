@@ -12,7 +12,7 @@ namespace WallstopStudios.DxAudio
     /// the bus or the clip itself raised, and <see cref="IsPeakLimited"/> says when the ceiling, not the
     /// target, decided the gain.
     /// </remarks>
-    public static class AudioLoudness
+    internal static class AudioLoudness
     {
         /// <summary>A common ceiling for true peaks at the listener, in dBFS.</summary>
         public const float DefaultPeakCeilingDbfs = -3f;

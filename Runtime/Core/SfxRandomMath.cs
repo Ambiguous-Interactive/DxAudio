@@ -7,7 +7,7 @@ namespace WallstopStudios.DxAudio
     /// path that draws through a <see cref="SfxXoshiro256StarStar"/> directly. Every function validates its input
     /// and answers NaN or a constant without asking for a draw it cannot use.
     /// </summary>
-    public static class SfxRandomMath
+    internal static class SfxRandomMath
     {
         /// <summary>
         /// An exponential gap with the given rate: -ln(1 - u) / rate, averaging 1 / rate. A rate of zero or less,

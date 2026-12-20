@@ -11,7 +11,7 @@ namespace WallstopStudios.DxAudio
     /// key is FNV-1a 64 (Fowler, Noll, Vo; Eastlake and Jones), both reimplemented from the published
     /// specifications. Derivation runs when a graph is prepared, never on the audio path.
     /// </remarks>
-    public static class SfxRandomSeeds
+    internal static class SfxRandomSeeds
     {
         /// <summary>The golden-ratio step used by splitmix64 and by the key mixing.</summary>
         public const ulong Gamma = 0x9E3779B97F4A7C15UL;

@@ -15,7 +15,7 @@ namespace WallstopStudios.DxAudio
     /// new scene of play and an override belongs to the one it was taken in.
     /// </remarks>
     /// <typeparam name="TTrack">What a selection is. <c>MusicPlayer</c> uses <c>MusicTrack</c>.</typeparam>
-    public sealed class MusicOverride<TTrack> : IMusicOverrideIssuer
+    internal sealed class MusicOverride<TTrack> : IMusicOverrideIssuer
         where TTrack : class
     {
         /// <summary>The music wanted now: the override when there is one, otherwise the context's.</summary>
