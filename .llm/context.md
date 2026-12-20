@@ -157,10 +157,10 @@ or `Feature`. Bodies stay under 300 lines; bulk material moves to `.llm/referenc
     across all of `Runtime/` in the fast check, the gate, and CI.
 20. Options structs (`SfxCueOptions`, `MusicTrackOptions`, `SfxPlayOptions`, `MusicPlayOptions`, and new options structs) pair
     property setters with zero-allocation `readonly` fluent `With*` methods; see [product decisions](./references/product-decisions.md#fluent-builders-on-options-structs).
-21. Make every hash code with the internal `DxAudioHashCode`: add each field that equality compares, then return `ToHashCode()`. Use `AddReference` for a field
-    compared with `ReferenceEquals`, cast an enum to its underlying type, and add a non-primitive struct's own `GetHashCode()`. `System.HashCode` and a string's or
-    tuple's own hash take a random seed in each process; a float's own hash and a hand-written combine skip the helper's rules for both zeros, NaN and destroyed
-    Unity objects. `.net-tests/Catalog/HashCodes.cs` checks every C# file that git lists in the fast check, the gate and CI. The control tree runs separately as in rule 18.
+21. Implement `IEquatable<T>` with matching `Equals(object)` and `GetHashCode()` on each public, compared or hashed struct except a `ref struct` (C# 9).
+    Build every hash with `DxAudioHashCode`. Add all compared fields, then return `ToHashCode()`. Pair `ReferenceEquals` with `AddReference`. Cast enums to their underlying
+    type and add a non-primitive struct's own hash. The builder handles signed zeros, NaNs and destroyed Unity objects without a random seed. WUH023 checks public structs.
+    `.net-tests/Catalog/HashCodes.cs` and `StructEquality.cs` check all listed C# files as in rule 18, including uses of `EqualityComparer<T>.Default` (#518).
 22. A `cref` in the docs of a member users can reach names only what they can reach: a public or protected member of a public or protected type. Write the rest in
     words, and a Unity message as `<c>OnAudioFilterRead</c>`. `.net-tests/Catalog/PublicDocCrefs.cs` refuses the rest in `Runtime/` and `Editor/` (#509).
 
