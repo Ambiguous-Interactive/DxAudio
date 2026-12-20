@@ -17,7 +17,7 @@ namespace WallstopStudios.DxAudio
     /// not box per draw.
     /// </remarks>
     /// <typeparam name="TKey">What a set of takes belongs to, such as a cue asset or a game's cue id.</typeparam>
-    public sealed class SfxSelection<TKey>
+    internal sealed class SfxSelection<TKey>
     {
         private const float LargestUnitRandom = 0.9999f;
 

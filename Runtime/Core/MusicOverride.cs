@@ -15,7 +15,7 @@ namespace WallstopStudios.DxAudio
     /// new scene of play and an override belongs to the one it was taken in.
     /// </remarks>
     /// <typeparam name="TTrack">What a selection is. <c>MusicPlayer</c> uses <c>MusicTrack</c>.</typeparam>
-    public sealed class MusicOverride<TTrack> : IMusicOverrideIssuer
+    internal sealed class MusicOverride<TTrack> : IMusicOverrideIssuer
         where TTrack : class
     {
         /// <summary>The music wanted now: the override when there is one, otherwise the context's.</summary>
@@ -142,7 +142,7 @@ namespace WallstopStudios.DxAudio
         bool Release(in MusicOverrideLease lease);
     }
 
-    /// <summary>A claim on the music, handed back by <see cref="MusicOverride{TTrack}.Take"/>.</summary>
+    /// <summary>A claim on the music, handed back by <c>MusicPlayer.Override</c>.</summary>
     /// <remarks>
     /// Disposable, unlike <see cref="MusicDuckLease"/>, because an override is often scoped: a
     /// <c>using</c> around a cutscene ends it however the cutscene ends.

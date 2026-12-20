@@ -8,7 +8,7 @@ namespace WallstopStudios.DxAudio
     /// tested without a frame loop. A ramp of zero seconds is already finished: it lands on its target the
     /// first time it is read, rather than dividing by zero. Negative and non-finite durations count as zero.
     /// </remarks>
-    public struct MusicRamp
+    internal struct MusicRamp
     {
         public float ElapsedSeconds => _elapsedSeconds;
 

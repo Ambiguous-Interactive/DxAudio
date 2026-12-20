@@ -13,7 +13,7 @@ namespace WallstopStudios.DxAudio
     /// A held voice (a loop) is never taken. A paused voice is not idle, but an equal or higher cue may still take
     /// it, because nothing is audible while it is held.
     /// </remarks>
-    public static class SfxVoiceArbiter
+    internal static class SfxVoiceArbiter
     {
         /// <summary>Picks the voice a cue of priority <paramref name="incoming"/> should play on.</summary>
         /// <param name="voices">The pool, in index order.</param>

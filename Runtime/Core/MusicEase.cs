@@ -5,7 +5,7 @@ namespace WallstopStudios.DxAudio
     /// <summary>The shape of a fade or a duck, from start (0) to finish (1).</summary>
     /// <remarks>
     /// A small closed set rather than a tweening package's, so the package depends on nothing. Each value is
-    /// one formula in <see cref="MusicEasing.Evaluate"/>.
+    /// one fixed formula.
     /// </remarks>
     public enum MusicEase
     {
@@ -24,7 +24,7 @@ namespace WallstopStudios.DxAudio
         InOutCubic = 10,
     }
 
-    public static class MusicEasing
+    internal static class MusicEasing
     {
         /// <summary>How far through <paramref name="ease"/> the fade is at <paramref name="t"/>, both in [0, 1].</summary>
         public static float Evaluate(MusicEase ease, float t)
