@@ -206,28 +206,132 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             Assert.That(new[] { b.Variant, e.Variant, f.Variant }, Is.EquivalentTo(expected));
         }
 
-        [Test]
-        public void FollowingAValidTakeRestartsTheFallbackShuffle()
+        [TestCase(0f, false)]
+        [TestCase(0f, true)]
+        [TestCase(0.125f, false)]
+        [TestCase(0.125f, true)]
+        public void APlayerCanKeepThePitchAndNextTakeInStepWhenFollowing(float jitter, bool byKey)
         {
+            const int Seed = 81;
+            using MadeObjects made = new();
+            SfxCue leader = made.Track(SfxCue.Create(new SfxCueOptions(new[] { Variant(made), Variant(made) })));
+            SfxCue follower = made.Track(
+                SfxCue.Create(
+                    new SfxCueOptions(new[] { Variant(made), Variant(made) })
+                    {
+                        Key = "answer",
+                        FollowsTakeOf = leader,
+                        MinimumIntervalSeconds = 30f,
+                        PitchJitter = jitter,
+                    }
+                )
+            );
+            SfxCue next = made.Track(SfxCue.Create(new SfxCueOptions(new[] { Variant(made), Variant(made) }) { PitchJitter = 0.125f }));
+            SfxLibrary library = made.Track(SfxLibrary.Create(new[] { leader, follower, next }, voiceCount: 1, drawSeed: Seed));
+            SfxPlayer original = made.Track(new GameObject("original")).AddComponent<SfxPlayer>();
+            SfxPlayer paired = made.Track(new GameObject("paired")).AddComponent<SfxPlayer>();
+            paired.ConsumeTakeDrawOnFollow = true;
+            Check(original, false);
+            Check(paired, true);
+
+            void Check(SfxPlayer player, bool consume)
+            {
+                FixedRandom takeAndPitch = new(0.875, 0.125, 0.0, 0.75, 0.25, 0.625);
+                FixedRandom level = new(0.5);
+                player.Library = library;
+                player.RandomFactory = seed => seed == Seed ? takeAndPitch : level;
+                Assert.That(player.ConsumeTakeDrawOnFollow, Is.EqualTo(consume));
+                AudioSource voice = player.GetComponentInChildren<AudioSource>();
+                Assert.That(player.Play(leader), Is.True);
+                Assert.That(voice.clip == leader.Variants[1].Clip, Is.True);
+                voice.Stop();
+
+                Assert.That(byKey ? player.Play("answer") : player.Play(follower), Is.True);
+                Assert.That(voice.clip == follower.Variants[1].Clip, Is.True);
+                Assert.That(voice.pitch, Is.EqualTo(consume ? 1f + jitter * 0.5f : 1f - jitter));
+                voice.Stop();
+                Assert.That(player.Play(follower), Is.False);
+                Assert.That(player.DropCounts.throttled, Is.EqualTo(1));
+                Assert.That(takeAndPitch.Draws, Is.EqualTo(consume ? 4 : 3));
+                Assert.That(level.Draws, Is.EqualTo(2));
+
+                Assert.That(player.Play(next), Is.True);
+                Assert.That(voice.clip == next.Variants[consume ? 0 : 1].Clip, Is.True);
+                Assert.That(voice.pitch, Is.EqualTo(consume ? 1.03125f : 0.9375f));
+                Assert.That(takeAndPitch.Draws, Is.EqualTo(consume ? 6 : 5));
+                Assert.That(level.Draws, Is.EqualTo(3));
+                player.StopAll();
+                Assert.That(player.ConsumeTakeDrawOnFollow, Is.EqualTo(consume));
+                Assert.That(player.Play(leader), Is.True);
+                voice.Stop();
+                int before = takeAndPitch.Draws;
+                Assert.That(player.Play(follower, SfxPlayOptions.Default.WithVariantIndex(0)), Is.True);
+                Assert.That(voice.clip == follower.Variants[0].Clip, Is.True);
+                Assert.That(takeAndPitch.Draws, Is.EqualTo(before + 1));
+            }
+        }
+
+        [Test]
+        public void AnExtraTakeDrawLeavesTheLevelAndBrightnessStreamsAlone()
+        {
+            using MadeObjects made = new();
+            SfxCue leader = made.Track(SfxCue.Create(new SfxCueOptions(new[] { Variant(made) })));
+            SfxVariation variation = new(false, 0f, 0f, -6f, 0f)
+            {
+                UseLowPass = true,
+                MinimumLowPassHertz = 2_000f,
+                MaximumLowPassHertz = 8_000f,
+            };
+            SfxCue follower = made.Track(SfxCue.Create(new SfxCueOptions(new[] { Variant(made) }) { FollowsTakeOf = leader, Variation = variation }));
+            SfxPlaybackResolver original = new();
+            SfxPlaybackResolver paired = new() { ConsumeTakeDrawOnFollow = true };
+            original.Reset(81);
+            paired.Reset(81);
+            Assert.That(paired.ConsumeTakeDrawOnFollow, Is.True);
+            Assert.That(original.TryResolve(leader, out _), Is.True);
+            Assert.That(paired.TryResolve(leader, out _), Is.True);
+            for (int index = 0; index < 3; ++index)
+            {
+                Assert.That(original.TryResolve(follower, out SfxPlayback expected), Is.True);
+                Assert.That(paired.TryResolve(follower, out SfxPlayback actual), Is.True);
+                Assert.That(actual.FollowedTake, Is.True);
+                Assert.That(actual.LevelDecibels, Is.EqualTo(expected.LevelDecibels));
+                Assert.That(actual.LowPassHertz, Is.EqualTo(expected.LowPassHertz));
+            }
+        }
+
+        [TestCase(false)]
+        [TestCase(true)]
+        public void FollowingAValidTakeRestartsTheFallbackShuffle(bool consume)
+        {
+            const int Seed = 81;
             using MadeObjects made = new();
             SfxVariant[] variants = { Variant(made), Variant(made), Variant(made), Variant(made) };
             SfxVariation shuffle = new() { UseShuffle = true };
             SfxCue leader = made.Track(SfxCue.Create(new SfxCueOptions(variants)));
             SfxCue follower = made.Track(SfxCue.Create(new SfxCueOptions(new[] { variants[0], variants[1], variants[2] }) { Variation = shuffle, FollowsTakeOf = leader }));
-            SfxPlaybackResolver resolver = new();
-            resolver.SetSeed(81, _ => new FixedRandom(0.99));
+            SfxPlaybackResolver resolver = new() { ConsumeTakeDrawOnFollow = consume };
+            FixedRandom takeAndPitch = new(0.99);
+            resolver.SetSeed(Seed, seed => seed == Seed ? takeAndPitch : new FixedRandom(0.99));
             Assert.That(resolver.TryResolve(follower, out SfxPlayback fallback), Is.True);
             Assert.That(fallback.FollowedTake, Is.False);
+            Assert.That(takeAndPitch.Draws, Is.EqualTo(2), "The leader has not played yet.");
             Assert.That(resolver.TryResolve(leader, out _), Is.True);
             Assert.That(resolver.TryResolve(leader, out SfxPlayback matched), Is.True);
             Assert.That(resolver.TryResolve(follower, out SfxPlayback followed), Is.True);
             Assert.That(followed.FollowedTake, Is.True);
             Assert.That(followed.Variant, Is.SameAs(matched.Variant));
+            Assert.That(takeAndPitch.Draws, Is.EqualTo(consume ? 8 : 7));
 
             Assert.That(resolver.TryResolve(leader, out _), Is.True);
+            int before = takeAndPitch.Draws;
             Assert.That(resolver.TryResolve(follower, out SfxPlayback next), Is.True);
             Assert.That(next.FollowedTake, Is.False);
             Assert.That(next.Variant, Is.Not.SameAs(followed.Variant));
+            Assert.That(takeAndPitch.Draws, Is.EqualTo(before + 2), "The follower has too few takes.");
+            Assert.That(resolver.TryResolve(follower, out SfxPlayback second), Is.True);
+            Assert.That(resolver.TryResolve(follower, out SfxPlayback third), Is.True);
+            Assert.That(new[] { next.Variant, second.Variant, third.Variant }, Is.EquivalentTo(follower.Variants));
         }
 
         [Test]
@@ -761,17 +865,16 @@ namespace WallstopStudios.DxAudio.Tests.Editor
         private sealed class FixedRandom : ISfxRandom
         {
             internal int Draws { get; private set; }
-            private readonly double _value;
+            private readonly double[] _values;
 
-            internal FixedRandom(double value)
+            internal FixedRandom(params double[] values)
             {
-                _value = value;
+                _values = values;
             }
 
             public double NextDouble()
             {
-                ++Draws;
-                return _value;
+                return _values[Draws++ % _values.Length];
             }
         }
     }

@@ -446,6 +446,117 @@ namespace WallstopStudios.DxAudio.Tests.Editor
         }
 
         [Test]
+        public void StartingStealingMovingAndSeekingTheOnlyVoiceAllocateNothing()
+        {
+            using MadeObjects made = new();
+            SfxCue cue = made.Track(
+                SfxCue.Create(
+                    new SfxCueOptions(new[] { new SfxVariant(Clip(made)) })
+                    {
+                        Key = "tap",
+                        SpatialBlend = 1f,
+                        MinimumIntervalSeconds = 0f,
+                    }
+                )
+            );
+            SfxPlayer player = SfxPlayer(made, SfxLibrary.Create(new[] { cue }, voiceCount: 1, loopingVoiceLimit: 0));
+            SfxPlayOptions urgent = SfxPlayOptions.Default.WithPriorityOverride(SfxPriority.High);
+            int starts = 0;
+            int steals = 0;
+            int moves = 0;
+            int seeks = 0;
+            int stale = 0;
+            int dropped = 0;
+            int ended = 0;
+            void Exercise()
+            {
+                if (player.TryPlay(cue, out SfxVoiceHandle first) && player.IsPlaying(first))
+                {
+                    ++starts;
+                }
+                if (player.TryPlay("tap", urgent, out SfxVoiceHandle next) && player.IsPlaying(next) && first.voice == next.voice)
+                {
+                    ++steals;
+                }
+                if (player.TrySetPosition(next, Vector3.right))
+                {
+                    ++moves;
+                }
+                if (player.TrySeekFromStart(next, 0.125f))
+                {
+                    ++seeks;
+                }
+                if (!player.IsPlaying(first) && !player.TrySetPosition(first, Vector3.up) && !player.TrySeekFromStart(first, 1f))
+                {
+                    ++stale;
+                }
+                if (!player.TryPlay("tap", out SfxVoiceHandle refused) && refused.Equals(SfxVoiceHandle.Invalid))
+                {
+                    ++dropped;
+                }
+                if (player.TrySeekFromStart(next, 1f) && !player.IsPlaying(next))
+                {
+                    ++ended;
+                }
+            }
+
+            for (int index = 0; index < WarmupCalls; ++index)
+            {
+                Exercise();
+            }
+            starts = steals = moves = seeks = stale = dropped = ended = 0;
+            AllocationCounter.AssertNoAllocations(Exercise, MeasuredCalls, "A play, a steal, movement, a seek, stale and full-pool refusals and expiry");
+            Assert.That(starts, Is.EqualTo(MeasuredCalls));
+            Assert.That(steals, Is.EqualTo(MeasuredCalls));
+            Assert.That(moves, Is.EqualTo(MeasuredCalls));
+            Assert.That(seeks, Is.EqualTo(MeasuredCalls));
+            Assert.That(stale, Is.EqualTo(MeasuredCalls));
+            Assert.That(dropped, Is.EqualTo(MeasuredCalls));
+            Assert.That(ended, Is.EqualTo(MeasuredCalls));
+            Assert.That(player.DropCounts.noVoice, Is.EqualTo(WarmupCalls + MeasuredCalls));
+        }
+
+        [Test]
+        public void DrawingBeforeThePitchOfAFollowedTakeDoesNotAllocate()
+        {
+            const int Seed = 81;
+            using MadeObjects made = new();
+            SfxCue leader = Cue(made);
+            SfxCue follower = made.Track(
+                SfxCue.Create(new SfxCueOptions(new[] { new SfxVariant(Clip(made)), new SfxVariant(Clip(made)) }) { FollowsTakeOf = leader, MinimumIntervalSeconds = 0f })
+            );
+            SfxPlayer player = SfxPlayer(made, SfxLibrary.Create(new[] { leader, follower }, voiceCount: 1, drawSeed: Seed));
+            CountingRandom takeAndPitch = new();
+            player.RandomFactory = seed => seed == Seed ? takeAndPitch : new CountingRandom();
+            player.ConsumeTakeDrawOnFollow = true;
+            AudioSource voice = player.GetComponentInChildren<AudioSource>();
+            Assert.That(player.Play(leader), Is.True);
+            voice.Stop();
+
+            AudioClip expected = follower.Variants[1].Clip;
+            int matched = 0;
+            void Follow()
+            {
+                if (player.Play(follower) && voice.clip == expected)
+                {
+                    ++matched;
+                }
+                voice.Stop();
+            }
+
+            for (int index = 0; index < WarmupCalls; ++index)
+            {
+                Follow();
+            }
+            Assert.That(matched, Is.EqualTo(WarmupCalls));
+            matched = 0;
+            int before = takeAndPitch.Draws;
+            AllocationCounter.AssertNoAllocations(Follow, MeasuredCalls, "A followed take with one draw before pitch");
+            Assert.That(matched, Is.EqualTo(MeasuredCalls));
+            Assert.That(takeAndPitch.Draws - before, Is.EqualTo(2 * MeasuredCalls));
+        }
+
+        [Test]
         public void PlayingByKeyDoesNotAllocate()
         {
             using MadeObjects made = new();
@@ -1988,6 +2099,17 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             long allocations = AllocationCounter.Count(allocate, 1);
 
             Assert.That(allocations, Is.EqualTo(1));
+        }
+
+        private sealed class CountingRandom : ISfxRandom
+        {
+            internal int Draws { get; private set; }
+
+            public double NextDouble()
+            {
+                ++Draws;
+                return 0.75;
+            }
         }
     }
 }

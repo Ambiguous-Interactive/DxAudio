@@ -10,6 +10,8 @@ namespace WallstopStudios.DxAudio
     {
         internal DspWarmClipCache WarmClips => _warmClips;
 
+        internal bool ConsumeTakeDrawOnFollow { get; set; }
+
         private readonly SfxSelection<SelectionKey> _selection = new(SelectionKeyComparer.Instance);
         private readonly Dictionary<SelectionKey, SfxShuffleBag> _bags = new(SelectionKeyComparer.Instance);
         private readonly DspWarmClipCache _warmClips = new();
@@ -246,11 +248,21 @@ namespace WallstopStudios.DxAudio
                     return false;
                 }
 
-                // A custom pitch or level draw can evict this take before its voice owns it.
+                // A custom draw can evict this take before its voice owns it.
                 pending = clip;
             }
 
             float startSeconds = cue.IsLooping ? 0f : AudioClipStart.Clamped(clip, variant.StartTimeSeconds);
+            if (followed && ConsumeTakeDrawOnFollow)
+            {
+                if (!VoiceClip.CanStart(clip))
+                {
+                    play = new();
+                    return false;
+                }
+                _ = Draw(_takeAndPitch);
+            }
+
             float pitch = variation.Pitch(legacyJitter, Draw(_takeAndPitch));
             float volume = variation.Volume(baseVolume, Draw(_level), out float decibels);
             float cutoff = variation.UseLowPass ? variation.LowPassHertz(Draw(_brightness)) : 0f;

@@ -95,8 +95,8 @@ namespace WallstopStudios.DxAudio
         /// <summary>A transform the voice follows while it plays, in place of <see cref="Position"/>. Null leaves the voice where it starts.</summary>
         /// <remarks>
         /// A positional cue starts at the target and moves to it on every update of an enabled player, still heard centred when the cue says so. The voice
-        /// stops following, and stays where it is, when the target is destroyed or <see cref="SfxPlayer.TrySetLoopPosition"/> places it. A cue
-        /// with no spatial blend ignores it, and a destroyed target counts as none.
+        /// stops following when the target is destroyed or <see cref="SfxPlayer.TrySetPosition"/> or <see cref="SfxPlayer.TrySetLoopPosition"/> places it.
+        /// A cue with no spatial blend ignores the target. A destroyed target counts as none.
         /// </remarks>
         public Transform FollowTarget
         {

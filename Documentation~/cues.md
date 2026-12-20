@@ -63,6 +63,10 @@ Set the factory outside playback when possible. If a callback changes it, the cu
 the original streams. The next play prepares the new streams. If that factory replaces itself again,
 the play returns `false` with `NoVoice`. Existing voices keep playing.
 
+By default, a cue that follows its leader's take skips the take draw. Set `SfxPlayer.ConsumeTakeDrawOnFollow` to
+`true` to keep seeded take and pitch draws in pairs. The player discards one draw before pitch and keeps the
+leader's take number. A missing match uses the normal take draw. An explicit `VariantIndex` still skips it.
+
 ### Change one play
 
 Pass `SfxPlayOptions` to change one play without another cue asset. A value you do not set plays as
@@ -114,12 +118,41 @@ _sfx.Play(cue, new SfxPlayOptions { DelaySeconds = 0.25f });                    
 _sfx.Play(cue, new SfxPlayOptions { StartDspTime = AudioSettings.dspTime + 1.0 });    // on the audio clock
 ```
 
-A follow stops, and the voice stays where it is, when the target is destroyed or `TrySetLoopPosition` places
-the voice. A delayed or scheduled play takes its voice at once, and the voice counts as busy while it waits.
+A voice stops following when its target is destroyed or you place it with `TrySetPosition` or `TrySetLoopPosition`.
+A delayed or scheduled play takes its voice at once, and the voice counts as busy while it waits.
 A fade-in starts with the sound and holds while the player or the listener is paused. `Volume` and
 `TrySetLoopGain` scale the rising level. `RestartLoop` starts a driven pass at once and keeps the fade where it
 is. Follows and fades move in `Update`, so they hold while the player is disabled, and `Update` does no work for
 a voice that does not follow or fade.
+
+### Move or seek a playing voice
+
+Use `TryPlay` with a cue or key, with or without `SfxPlayOptions`. Keep the returned `SfxVoiceHandle`.
+A failed play returns `false` and `SfxVoiceHandle.Invalid`. A one-shot can still lose its voice to a higher priority.
+
+<!-- snippet: unity statements SfxPlayer _sfx, SfxCue cue, Vector3 point, float elapsedSeconds -->
+
+```csharp
+if (_sfx.TryPlay(cue, out SfxVoiceHandle play))
+{
+    _sfx.TrySetPosition(play, point);
+    _sfx.TrySeekFromStart(play, elapsedSeconds);
+}
+```
+
+`IsPlaying`, `TrySetPosition` and `TrySeekFromStart` return `false` before playback starts or between driven passes.
+Pausing the player also blocks these calls. Pausing the listener blocks them unless the cue sets `IgnoresListenerPause`.
+They also return `false` for an expired, stolen, stopped or foreign play. Muting keeps playback active.
+`TrySetPosition` takes a finite world position. A spatial cue keeps its distance range even if you start it flat.
+A 2D cue refuses the move.
+
+Pass finite, nonnegative seconds since the play started. A seek adds that time at the current pitch to the take's start offset.
+It rounds to the nearest sample in the clip. It keeps the same take, gain, fade and rate limit.
+A seek to or past the end returns `true` and stops a one-shot. On a continuous loop, rounding past the last sample selects sample zero.
+
+For a loop, call `ToVoiceHandle()` on the original `SfxLoopHandle`. A handle rebuilt from its public fields returns `SfxVoiceHandle.Invalid`.
+A seek to or past the end of a driven pass keeps the loop held. Use `IsLoopHeld` to check the hold.
+After `RestartLoop` succeeds, keep the same voice handle and count time from the restart.
 
 ### Choose the take and the effects of one play
 
