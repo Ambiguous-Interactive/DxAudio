@@ -18,6 +18,10 @@ namespace WallstopStudios.DxAudio.Controls
             _ = Equals(other, this); // flagged: struct-equality
             _ = ((object)other).Equals(this); // flagged: struct-equality
             _ = ((ValueType)this).Equals(other); // flagged: struct-equality
+            _ = ((object)maybe)?.Equals(other); // flagged: struct-equality
+            _ = ((ValueType)other)?.GetHashCode(); // flagged: struct-equality
+            _ = base.Equals(other); // flagged: struct-equality
+            _ = base.GetHashCode(); // flagged: struct-equality
             _ = Nullable.Equals(maybe, other); // flagged: struct-equality
             Func<StructEqualityControl?, StructEqualityControl?, bool> lifted = Nullable.Equals<StructEqualityControl>; // flagged: struct-equality
             _ = other.GetHashCode(); // flagged: struct-equality
@@ -31,12 +35,40 @@ namespace WallstopStudios.DxAudio.Controls
             _ = new Wrapper<int>().Equals(new Wrapper<int>()); // flagged: struct-equality
         }
 
+        internal void Lookups(
+            StructEqualityControl[] array,
+            List<StructEqualityControl> list,
+            Dictionary<int, StructEqualityControl> values,
+            IEqualityComparer<StructEqualityControl> comparer
+        )
+        {
+            HashSet<StructEqualityControl> set = new(); // flagged: struct-equality
+            _ = new HashSet<StructEqualityControl?>(capacity: 1, comparer: null); // flagged: struct-equality
+            _ = new Dictionary<StructEqualityControl, int>(3); // flagged: struct-equality
+            _ = values.ContainsValue(this); // flagged: struct-equality
+            _ = list.Contains(this); // flagged: struct-equality
+            _ = list.IndexOf(this); // flagged: struct-equality
+            _ = list.LastIndexOf(this); // flagged: struct-equality
+            _ = list.Remove(this); // flagged: struct-equality
+            _ = Array.IndexOf(array, this); // flagged: struct-equality
+            _ = Array.LastIndexOf(array, this); // flagged: struct-equality
+
+            _ = new HashSet<StructEqualityControl>(comparer);
+            _ = new Dictionary<StructEqualityControl, int>(comparer: comparer, capacity: 1);
+            _ = new Dictionary<int, StructEqualityControl>();
+            _ = new List<StructEqualityControl>();
+            _ = new List<HashCodesControl>().Contains(new HashCodesControl());
+            _ = new HashSet<HashCodesControl>();
+        }
+
         internal void Keep(HashCodesControl key, HashCodesControl? maybe, string text)
         {
             _ = key.Equals(key);
             _ = key.GetHashCode();
             _ = object.Equals(key, key);
             _ = maybe?.Equals(key);
+            _ = ((object)maybe)?.Equals(key);
+            _ = ((ValueType)key)?.GetHashCode();
             _ = Nullable.Equals(maybe, key);
             _ = EqualityComparer<HashCodesControl>.Default.Equals(key, key);
             _ = text.Equals(text);
@@ -67,6 +99,25 @@ namespace WallstopStudios.DxAudio.Controls
             bool IEquatable<Incomplete>.Equals(Incomplete other)
             {
                 return true;
+            }
+        }
+
+        // Even a complete interface and both overrides can call ValueType directly.
+        private readonly struct DelegatesToBase : IEquatable<DelegatesToBase>
+        {
+            public bool Equals(DelegatesToBase other)
+            {
+                return true;
+            }
+
+            public override bool Equals(object obj)
+            {
+                return base.Equals(obj); // flagged: struct-equality
+            }
+
+            public override int GetHashCode()
+            {
+                return base.GetHashCode(); // flagged: struct-equality
             }
         }
 
