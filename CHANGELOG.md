@@ -35,7 +35,8 @@ All notable changes to this package are documented here. The format follows [Kee
 
 - **Breaking:** Remove `MusicTrack.Create(AudioClip, …)` and `MusicTrack.CreateWithGraph`; set the same values on `MusicTrackOptions` instead, as in `MusicTrack.Create(new MusicTrackOptions(clip) { Context = "town", Graph = graph })` ([#503](https://github.com/Ambiguous-Interactive/DxAudio/issues/503)).
 - **Breaking:** Remove `SfxCue.Create(IEnumerable<SfxVariant>, …)`, `SfxCue.CreateWithGraph` and `SfxCue.CreateWithVariation`; set the same values on `SfxCueOptions` instead, as in `SfxCue.Create(new SfxCueOptions(takes) { Key = "step", Graph = graph })` ([#503](https://github.com/Ambiguous-Interactive/DxAudio/issues/503)).
-- **Breaking:** Make `AudioLoudness`, `AudioMath`, `MusicDuckStack`, `MusicEasing`, `MusicHandOff`, `MusicHandOffKind`, `MusicLoadPolicy`, `MusicOverride`, `MusicRamp`, `MusicStopSchedule`, `SfxRandomMath`, `SfxRandomSeeds`, `SfxSelection` and `SfxVoiceArbiter` internal; to keep one, copy it with the helpers it calls ([#508](https://github.com/Ambiguous-Interactive/DxAudio/issues/508)).
+- **Breaking:** Make `AudioLoudness`, `AudioMath`, `MusicDuckStack`, `MusicEasing`, `MusicHandOff`, `MusicHandOffKind`, `MusicLoadPolicy`, `MusicOverride`, `MusicRamp`, `SfxRandomMath`, `SfxRandomSeeds`, `SfxSelection` and `SfxVoiceArbiter` internal, so copy any you still use with the helpers they call ([#508](https://github.com/Ambiguous-Interactive/DxAudio/issues/508)).
+- **Breaking:** Remove `MusicStopSchedule`, which you can keep by copying the [v0.6.0 class](https://github.com/Ambiguous-Interactive/DxAudio/blob/v0.6.0/Runtime/Core/MusicHandOff.cs#L49-L81) and its `using System` directive into your project ([#509](https://github.com/Ambiguous-Interactive/DxAudio/issues/509)).
 
 ### Fixed
 

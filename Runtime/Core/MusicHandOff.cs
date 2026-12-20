@@ -45,38 +45,4 @@ namespace WallstopStudios.DxAudio
             return soundingIsAudible ? MusicHandOffKind.Crossfade : MusicHandOffKind.StartFromSilence;
         }
     }
-
-    /// <summary>When a fading-out voice has finished and may be stopped.</summary>
-    /// <remarks>
-    /// A deadline rather than a check on volume, because a voice whose fade was retargeted halfway is quiet
-    /// without being finished. Nullable rather than a sentinel: "no deadline" is the absence of a value.
-    /// </remarks>
-    internal sealed class MusicStopSchedule
-    {
-        public bool IsScheduled => _deadline.HasValue;
-        private float? _deadline;
-
-        public void Arm(float now, float fadeSeconds)
-        {
-            _deadline = now + MusicRamp.ClampDuration(fadeSeconds);
-        }
-
-        public void Cancel()
-        {
-            _deadline = null;
-        }
-
-        /// <summary>Whether the deadline has passed. A passed deadline is spent, so this is true once.</summary>
-        public bool TryFinish(float now)
-        {
-            // A lifted comparison against null is false, so an unscheduled stop is never due.
-            if (!(_deadline <= now))
-            {
-                return false;
-            }
-
-            Cancel();
-            return true;
-        }
-    }
 }

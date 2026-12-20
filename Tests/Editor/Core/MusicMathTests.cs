@@ -80,18 +80,6 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             Assert.That(fadeOut.Value, Is.Zero.Within(Tolerance));
         }
 
-        [TestCase(float.NaN)]
-        [TestCase(float.PositiveInfinity)]
-        [TestCase(float.NegativeInfinity)]
-        public void AnInvalidFadeDurationStopsTheVoiceOnce(float seconds)
-        {
-            MusicStopSchedule schedule = new();
-            schedule.Arm(now: 5f, fadeSeconds: seconds);
-            Assert.That(schedule.TryFinish(5f), Is.True);
-            Assert.That(schedule.IsScheduled, Is.False);
-            Assert.That(schedule.TryFinish(5f), Is.False);
-        }
-
         [Test]
         public void AttenuationClampsComposesAndInterpolates()
         {
@@ -169,31 +157,6 @@ namespace WallstopStudios.DxAudio.Tests.Editor
         public object HandOffFollowsItsTable(bool same, bool audible, bool fadingOut)
         {
             return MusicHandOff.Decide(same, audible, fadingOut);
-        }
-
-        [Test]
-        public void AStopScheduleFinishesOnceAtItsDeadline()
-        {
-            MusicStopSchedule schedule = new();
-            Assert.That(schedule.TryFinish(100f), Is.False, "nothing is scheduled");
-            schedule.Arm(now: 1f, fadeSeconds: 2f);
-            Assert.That(schedule.TryFinish(2.9f), Is.False);
-            Assert.That(schedule.TryFinish(3f), Is.True);
-            Assert.That(schedule.TryFinish(4f), Is.False, "a passed deadline is spent");
-            schedule.Arm(now: 0f, fadeSeconds: -5f);
-            Assert.That(schedule.TryFinish(0f), Is.True, "a negative fade is an immediate stop");
-        }
-
-        [Test]
-        public void ACancelledStopNeverFinishes()
-        {
-            MusicStopSchedule schedule = new();
-            schedule.Arm(now: 0f, fadeSeconds: 1f);
-
-            schedule.Cancel();
-
-            Assert.That(schedule.IsScheduled, Is.False);
-            Assert.That(schedule.TryFinish(5f), Is.False);
         }
 
         [TestCase(-21f, -6f, -21f, 0f, 1f, TestName = "A clip already on target keeps unity gain")]
