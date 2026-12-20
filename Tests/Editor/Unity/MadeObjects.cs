@@ -2,6 +2,7 @@ namespace WallstopStudios.DxAudio.Tests.Editor
 {
     using System;
     using System.Collections.Generic;
+    using UnityEngine;
     using Object = UnityEngine.Object;
 
     /// <summary>
@@ -14,6 +15,16 @@ namespace WallstopStudios.DxAudio.Tests.Editor
     internal sealed class MadeObjects : IDisposable
     {
         private readonly List<Object> _made = new();
+
+        private static void DestroyTracked(Object value)
+        {
+            if (value != null && value is GameObject host && host.TryGetComponent(out SfxPlayer player))
+            {
+                player.Library = null;
+            }
+
+            Object.DestroyImmediate(value);
+        }
 
         public T Track<T>(T made)
             where T : Object
@@ -29,7 +40,7 @@ namespace WallstopStudios.DxAudio.Tests.Editor
                 throw new ArgumentException("Only objects registered with this scope can be destroyed through it.", nameof(value));
             }
 
-            Object.DestroyImmediate(value);
+            DestroyTracked(value);
         }
 
         public void Dispose()
@@ -38,7 +49,7 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             {
                 if (made != null)
                 {
-                    Object.DestroyImmediate(made);
+                    DestroyTracked(made);
                 }
             }
 

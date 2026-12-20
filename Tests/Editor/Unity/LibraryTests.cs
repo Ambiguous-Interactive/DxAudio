@@ -52,6 +52,60 @@ namespace WallstopStudios.DxAudio.Tests.Editor
         }
 
         [Test]
+        public void ClearingTheLibraryDisconnectsThePoolUntilTheNextAssignment()
+        {
+            using MadeObjects made = new();
+            SfxCue cue = made.Track(SfxCue.Create(new SfxCueOptions(new[] { Variant(made) }) { MinimumIntervalSeconds = 0f }));
+            SfxLibrary bank = made.Track(SfxLibrary.Create(new[] { cue }, voiceCount: 1));
+            SfxPlayer player = made.Track(new GameObject("library owner")).AddComponent<SfxPlayer>();
+            Assert.That(player.ObservesPoolChanges, Is.False);
+            for (int pass = 0; pass < 2; ++pass)
+            {
+                player.Library = bank;
+                Assert.That(player.ObservesPoolChanges, Is.True);
+                Assert.That(player.Play(cue), Is.True);
+                AudioSource voice = player.GetMonitorSource(0);
+                player.Library = null;
+                Assert.That(player.ObservesPoolChanges, Is.False);
+                Assert.That(player.VoiceCount, Is.Zero);
+                Assert.That(voice == null, Is.True);
+            }
+        }
+
+        [TestCase(false)]
+        [TestCase(true)]
+        public void AnAbandonedPoolBuildLeavesNoSubscriptions(bool throws)
+        {
+            using MadeObjects made = new();
+            SfxPlayer player = made.Track(new GameObject("abandoned pool")).AddComponent<SfxPlayer>();
+            SfxLibrary bank = made.Track(SfxLibrary.Create(null, voiceCount: 1));
+            player.RandomFactory = seed =>
+            {
+                if (throws)
+                {
+                    throw new System.InvalidOperationException();
+                }
+                player.Library = null;
+                return new SfxRandomStream(unchecked((ulong)seed));
+            };
+            if (throws)
+            {
+                Assert.Throws<System.InvalidOperationException>(() => player.Library = bank);
+            }
+            else
+            {
+                player.Library = bank;
+            }
+
+            Assert.That(player.ObservesPoolChanges, Is.False);
+            Assert.That(player.VoiceCount, Is.Zero);
+            player.RandomFactory = null;
+            player.Library = bank;
+            Assert.That(player.ObservesPoolChanges, Is.True);
+            Assert.That(player.VoiceCount, Is.EqualTo(1));
+        }
+
+        [Test]
         public void AnSfxLibraryFindsPlayableCuesByKey()
         {
             using MadeObjects made = new();
