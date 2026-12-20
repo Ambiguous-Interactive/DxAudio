@@ -467,6 +467,92 @@ namespace WallstopStudios.DxAudio.Tests.Editor
         }
 
         [Test]
+        public void AFlatCueRefusesBothPlacementChanges()
+        {
+            using MadeObjects made = new();
+            SfxCue hum = Cue(made, OneShot(made).WithLoop());
+            SfxPlayer player = SfxPlayer(made, SfxLibrary.Create(new[] { hum }, voiceCount: 1, loopingVoiceLimit: 1));
+            Assert.That(player.TryPlayLooping(hum, out SfxLoopHandle loop), Is.True);
+            try
+            {
+                Assert.That(player.TryClearLoopPosition(loop), Is.False);
+                Assert.That(player.TrySetLoopPosition(loop, Vector3.up), Is.False);
+                Assert.That(player.IsLoopHeld(loop), Is.True);
+            }
+            finally
+            {
+                _ = player.StopLoop(loop);
+            }
+        }
+
+        [Test]
+        public void ClearingAPlacementKeepsTheHoldFadeAndPlayhead()
+        {
+            using MadeObjects made = new();
+            SfxCue hum = Cue(made, OneShot(made).WithSpatialBlend(0.75f).WithLoop());
+            SfxPlayer player = SfxPlayer(made, SfxLibrary.Create(new[] { hum }, voiceCount: 1, loopingVoiceLimit: 1));
+            AudioSource voice = OnlyVoice(player);
+            Transform target = Target(made, Vector3.right);
+            SfxPlayOptions options = new() { FollowTarget = target, FadeInSeconds = 1f };
+            Assert.That(player.TryPlayLooping(hum, options, out SfxLoopHandle loop), Is.True);
+            try
+            {
+                Assert.That(player.TrySetLoopGain(loop, 0.5f), Is.True);
+                player.Tick(0.25f);
+                player.Paused = true;
+                voice.timeSamples = 8_000;
+                Assert.That(player.TryClearLoopPosition(loop), Is.True);
+                Assert.That(voice.spatialBlend, Is.Zero);
+                Assert.That(voice.timeSamples, Is.EqualTo(8_000));
+                Assert.That(player.IsLoopHeld(loop), Is.True);
+                Assert.That(player.AnimatedVoiceCount, Is.EqualTo(1));
+                player.Paused = false;
+                target.position = Vector3.up;
+                player.Tick(1f);
+                Assert.That(voice.transform.localPosition == Vector3.zero, Is.True);
+                AssertLevel(voice, CueVolume * 0.5f, "clearing the position preserves the fade and the loop gain");
+                Assert.That(player.AnimatedVoiceCount, Is.Zero);
+                Assert.That(player.TrySetLoopPosition(loop, Vector3.left), Is.True);
+                Assert.That(voice.spatialBlend, Is.EqualTo(0.75f));
+                AssertAt(voice, Vector3.left, "placing it again restores the authored blend");
+            }
+            finally
+            {
+                _ = player.StopLoop(loop);
+            }
+        }
+
+        [Test]
+        public void OnlyTheCurrentLeaseCanClearADrivenLoopBetweenPasses()
+        {
+            using MadeObjects made = new();
+            SfxCue hum = Cue(made, OneShot(made).WithSpatialBlend(1f).WithLoop());
+            SfxPlayer player = SfxPlayer(made, SfxLibrary.Create(new[] { hum }, voiceCount: 1, loopingVoiceLimit: 1));
+            AudioSource voice = OnlyVoice(player);
+            Transform target = Target(made, Vector3.forward);
+            SfxPlayOptions options = new() { FollowTarget = target };
+            Assert.That(player.TryPlayLooping(hum, options, out SfxLoopHandle stale), Is.True);
+            Assert.That(player.StopLoop(stale), Is.True);
+            Assert.That(player.TryPlayDrivenLoop(hum, options, out SfxLoopHandle live), Is.True);
+            try
+            {
+                voice.Stop();
+                Assert.That(player.TryClearLoopPosition(stale), Is.False);
+                Assert.That(voice.spatialBlend, Is.EqualTo(1f));
+                Assert.That(player.TryClearLoopPosition(live), Is.True);
+                Assert.That(player.AnimatedVoiceCount, Is.Zero);
+                Assert.That(player.RestartLoop(live), Is.True);
+                Assert.That(voice.spatialBlend, Is.Zero);
+                Assert.That(player.TrySetLoopPosition(live, Vector3.up), Is.True);
+                AssertAt(voice, Vector3.up, "the same hold can move after a restart");
+            }
+            finally
+            {
+                _ = player.StopLoop(live);
+            }
+        }
+
+        [Test]
         public void ALoopPlacementReplacesItsFollowTargetAndALoopGainKeepsWorking()
         {
             using MadeObjects made = new();

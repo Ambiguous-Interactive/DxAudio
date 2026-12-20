@@ -798,6 +798,13 @@ namespace WallstopStudios.DxAudio
             return IsLoopHeld(handle) && TryPlaceVoice(handle.voice, position);
         }
 
+        /// <summary>Makes a held spatial loop play flat and stops it following its target. The same handle can place it again.</summary>
+        /// <returns>False for a 2D cue or a handle the player no longer holds.</returns>
+        public bool TryClearLoopPosition(in SfxLoopHandle handle)
+        {
+            return IsLoopHeld(handle) && TryPlaceVoice(handle.voice, null);
+        }
+
         /// <summary>Stops the loop <paramref name="handle"/> holds. A stale handle stops nothing.</summary>
         /// <returns>Whether the handle released its hold, even if its source has disappeared.</returns>
         public bool StopLoop(in SfxLoopHandle handle)
@@ -1797,20 +1804,33 @@ namespace WallstopStudios.DxAudio
             }
         }
 
-        private bool TryPlaceVoice(int index, Vector3 position)
+        private bool TryPlaceVoice(int index, Vector3? position)
         {
             ref VoicePlayback active = ref _plays[index];
-            if (!(0f < active.blend) || !TryPosition(position, active.centred, out Vector3 location))
+            if (!(0f < active.blend))
             {
                 return false;
             }
 
             AudioSource voice = _voices[index];
-            voice.transform.position = location;
-            if (!active.placed)
+            if (position.HasValue)
             {
-                voice.spatialBlend = active.blend;
-                active.placed = true;
+                if (!TryPosition(position.Value, active.centred, out Vector3 location))
+                {
+                    return false;
+                }
+
+                voice.transform.position = location;
+            }
+            else
+            {
+                voice.transform.localPosition = Vector3.zero;
+            }
+
+            if (active.placed != position.HasValue)
+            {
+                active.placed = position.HasValue;
+                voice.spatialBlend = active.placed ? active.blend : 0f;
             }
 
             // An explicit place replaces a follow target, so the next update does not move the voice back.

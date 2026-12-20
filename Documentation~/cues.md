@@ -118,7 +118,7 @@ _sfx.Play(cue, new SfxPlayOptions { DelaySeconds = 0.25f });                    
 _sfx.Play(cue, new SfxPlayOptions { StartDspTime = AudioSettings.dspTime + 1.0 });    // on the audio clock
 ```
 
-A voice stops following when its target is destroyed or you place it with `TrySetPosition` or `TrySetLoopPosition`.
+A voice stops following when its target is destroyed, you set its position, or you clear a loop position.
 A delayed or scheduled play takes its voice at once, and the voice counts as busy while it waits.
 A fade-in starts with the sound and holds while the player or the listener is paused. `Volume` and
 `TrySetLoopGain` scale the rising level. `RestartLoop` starts a driven pass at once and keeps the fade where it
@@ -248,6 +248,10 @@ to the 0 to 1 range. Updates during a pause take effect when playback resumes.
 `TrySetLoopPosition` takes world coordinates. It uses the blend, distances and centering chosen when the
 loop started. You can place a spatial cue that started without a position. A 2D cue stays flat and the
 call returns `false`. Both methods reject NaN or infinity and leave the sound unchanged.
+
+Use `TryClearLoopPosition` to make a held spatial loop play flat. This removes its follow target and keeps
+the gain, fade and playhead. You can use the same handle to place the loop again, even between driven
+passes. The call returns `false` for a 2D cue or a handle that no longer holds the loop.
 
 `IsLoopHeld` checks ownership through silence and pauses. When the source or clip disappears, the player
 releases the hold. A stopped loop's handle cannot update or stop its replacement. `StopAll` ends every
