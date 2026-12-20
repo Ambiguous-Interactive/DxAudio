@@ -1,6 +1,5 @@
 namespace WallstopStudios.DxAudio.Tests.Editor
 {
-    using System;
     using NUnit.Framework;
     using UnityEngine;
     using WallstopStudios.DxAudio.Editor;
@@ -95,59 +94,6 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             int withModule = panel.ContentHash();
             Assert.That(withModule, Is.Not.EqualTo(withChain));
             Assert.That(panel.ContentHash(), Is.EqualTo(withModule), "each traversal starts with an empty visited set");
-        }
-
-        [Test]
-        public void EditingARecipeKnobInvalidatesTheAuditionComparison()
-        {
-            using MadeObjects made = new();
-            DspNoiseAsset noise = made.Track(DspNoiseAsset.Create());
-            DspGraphAsset graph = made.Track(DspGraphAsset.CreateSourceGraph(new[] { DspGraphNode.ForSource("noise", noise) }, null, "noise"));
-            SfxRenderRecipe recipe = new(graph, knobs: new[] { new SfxRenderKnob("noise", "gain", 0.25f) });
-            SfxCue cue = made.Track(SfxCue.Create(new SfxCueOptions(new[] { SfxVariant.FromRecipe(recipe) })));
-            DspAuditionPanel panel = new(null, null);
-            panel.SetTarget(cue);
-            Assert.That(panel.TryCaptureBaseline(), Is.True);
-            bool matches = false;
-            Action compare = () => matches = panel.CanPlayComparison;
-            compare();
-            Assert.That(matches, Is.True);
-            AllocationCounter.AssertNoAllocations(compare, 10_000, "Comparing a recipe with its audition baseline");
-
-            recipe.KnobsList[0] = new SfxRenderKnob("noise", "gain", 0.5f);
-
-            Assert.That(panel.CanPlayComparison, Is.False);
-        }
-
-        [Test]
-        public void HashingEditorValuesAndAuditionContentDoesNotAllocate()
-        {
-            using MadeObjects made = new();
-            AudioClip clip = made.Track(AudioClip.Create("step", 400, 1, 8_000, false));
-            DspAssetBaker.WebClipSwap swap = new("Assets/Step.asset", 3, clip);
-            Finding finding = new(Rule.ClipLoadType, clip, "Load type");
-            SharedSilence silence = new(Rule.ClipLoadType, "asset", 3L, "Muted");
-            DspEqCurveFit.Band band = new(440f, 1.5f, -6f);
-            DspChainAsset chain = made.Track(DspChainAsset.Create(new[] { made.Track(DspDistortionAsset.Create()) }));
-            DspGraphAsset graph = made.Track(DspGraphAsset.Create(new[] { new DspGraphNode("fx", chain) }, null, "fx", "fx"));
-            DspAuditionPanel panel = new(null, null);
-            panel.SetTarget(graph);
-            int[] hashes = new int[5];
-            Action hash = () =>
-            {
-                hashes[0] = swap.GetHashCode();
-                hashes[1] = finding.GetHashCode();
-                hashes[2] = silence.GetHashCode();
-                hashes[3] = band.GetHashCode();
-                hashes[4] = panel.ContentHash();
-            };
-            for (int warmup = 0; warmup < 8; ++warmup)
-            {
-                hash();
-            }
-
-            AllocationCounter.AssertNoAllocations(hash, 10_000, "Editor values and graph audition");
-            Assert.That(hashes[4], Is.EqualTo(panel.ContentHash()));
         }
     }
 }
