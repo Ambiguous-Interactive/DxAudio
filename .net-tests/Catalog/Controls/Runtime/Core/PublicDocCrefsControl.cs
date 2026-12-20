@@ -11,6 +11,7 @@ namespace WallstopStudios.DxAudio.Controls
     /// <see cref="Derived"/> is a private protected method. // flagged: doc-cref
     /// <see cref="Inner"/> is a protected type, <see cref="Shared"/> a protected internal field and <see cref="Kind.Picked"/> a public value.
     /// <see cref="Pick"/> names overloads, one public, and <see cref="Math.Min(int, int)"/> a reference.
+    /// <see cref="Hide"/> names overloads, none public. // flagged: doc-cref
     /// <see cref="NotDeclaredAnywhere"/> does not resolve.
     /// </remarks>
     public class PublicDocCrefsControl
@@ -30,7 +31,10 @@ namespace WallstopStudios.DxAudio.Controls
         public static int Pick(int value)
         {
             /// <summary>A local function's comment belongs to no member: <see cref="Hidden"/>.</summary>
-            static int Local(int number) => number;
+            static int Local(int number)
+            {
+                return number;
+            }
 
             return Local(value);
         }
@@ -44,11 +48,23 @@ namespace WallstopStudios.DxAudio.Controls
         /// <summary>A private member that cites <see cref="Hidden"/> freely.</summary>
         private protected static int Derived()
         {
-            return Secret;
+            return Hide(Secret) + Hide(nameof(Derived));
         }
 
         /// <summary>The internal overload of <see cref="Pick(int)"/>; its docs cite <see cref="Hidden"/> freely.</summary>
         internal static int Pick(string value)
+        {
+            return value.Length;
+        }
+
+        /// <summary>One of two private overloads.</summary>
+        private static int Hide(int value)
+        {
+            return value;
+        }
+
+        /// <summary>The other private overload.</summary>
+        private static int Hide(string value)
         {
             return value.Length;
         }

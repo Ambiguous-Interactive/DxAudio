@@ -55,7 +55,7 @@ namespace WallstopStudios.DxAudio
         /// <summary>Prepared interleaved channel count; zero until prepared.</summary>
         public int Channels { get; private set; }
 
-        /// <summary>Root seed that each node's seed derives from, with its path and instance index, as in <see cref="SfxRandomStream.ForNode"/>.</summary>
+        /// <summary>Root seed that each node's seed derives from, together with the node's path and instance index.</summary>
         public ulong Seed { get; private set; }
 
         /// <summary>Total frames configured for this render pass.</summary>

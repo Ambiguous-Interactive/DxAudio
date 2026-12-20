@@ -8,8 +8,9 @@ namespace WallstopStudios.DxAudio.Tooling
     /// <summary>Refuses a <c>cref</c> in the docs of a member that users can reach to one they cannot, in <c>Runtime/</c> and <c>Editor/</c> (#509).</summary>
     /// <remarks>
     /// IntelliSense shows these docs to users, so each link must name a public or protected member of a public or protected type. A member's
-    /// docs are the comment on its declaration. A cref that names overloads passes when one of them is reachable. A cref that does not
-    /// resolve here, such as a Unity type that <c>SourceChecks.UnityTypes</c> omits, is left to the compiler's CS1574.
+    /// docs are the comment on its declaration, and an <c>inheritdoc</c> cref counts, because the text it copies is shown too. A cref that
+    /// names overloads passes when one of them is reachable. A cref that does not resolve passes: here a Unity member that
+    /// <c>SourceChecks.UnityTypes</c> omits does not resolve either, and no build generates docs, so CS1574 never runs (#512).
     /// </remarks>
     internal static class PublicDocCrefs
     {

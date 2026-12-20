@@ -162,7 +162,7 @@ or `Feature`. Bodies stay under 300 lines; bulk material moves to `.llm/referenc
     tuple's own hash take a random seed in each process; a float's own hash and a hand-written combine skip the helper's rules for both zeros, NaN and destroyed
     Unity objects. `.net-tests/Catalog/HashCodes.cs` refuses each in the fast check, the gate, and CI, in the folders its `Scope` names; #492 widens it to every file.
 22. A `cref` in the docs of a member users can reach names only what they can reach: a public or protected member of a public or protected type. Write the rest in
-    words: a Unity message as `<c>OnAudioFilterRead</c>`, a player in Core as `<c>SfxPlayer</c>`. `.net-tests/Catalog/PublicDocCrefs.cs` refuses one in `Runtime/` or `Editor/`.
+    words, and a Unity message as `<c>OnAudioFilterRead</c>`. `.net-tests/Catalog/PublicDocCrefs.cs` refuses the rest in `Runtime/` and `Editor/` (#509).
 
 ### Testing
 
