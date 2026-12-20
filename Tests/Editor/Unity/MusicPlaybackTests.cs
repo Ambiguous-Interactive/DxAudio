@@ -7,6 +7,14 @@ namespace WallstopStudios.DxAudio.Tests.Editor
 
     public sealed class MusicPlaybackTests
     {
+        internal static DspChainAsset Chain(MadeObjects made, float gain, Action create = null)
+        {
+            Stage stage = made.Track(ScriptableObject.CreateInstance<Stage>());
+            stage.gain = gain;
+            stage.create = create;
+            return made.Track(DspChainAsset.Create(new[] { stage }));
+        }
+
         private static MusicTrack Track(MadeObjects made, string context, DspChainAsset chain = null, bool loop = true)
         {
             AudioClip clip = made.Track(AudioClip.Create(context, 32_000, 1, 8_000, stream: false));
@@ -30,18 +38,10 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             return player;
         }
 
-        private static DspChainAsset Chain(MadeObjects made, float gain, Action create = null)
-        {
-            Stage stage = made.Track(ScriptableObject.CreateInstance<Stage>());
-            stage.gain = gain;
-            stage.create = create;
-            return made.Track(DspChainAsset.Create(new[] { stage }));
-        }
-
-        private static void CheckBus(MusicPlayer player, DspChainAsset bus, float gain)
+        private static void CheckBus(MusicPlayer player, DspChainAsset bus, float gain, int count = MusicPlayer.VoiceCount)
         {
             AudioFilterHost[] voices = player.GetComponentsInChildren<AudioFilterHost>();
-            Assert.That(voices.Length, Is.EqualTo(MusicPlayer.VoiceCount));
+            Assert.That(voices.Length, Is.EqualTo(count));
             foreach (AudioFilterHost host in voices)
             {
                 float[] block = { 1f, -1f };
@@ -92,6 +92,36 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             AssertPlaying(player, track.Clip);
             player.Stop();
             player.Tick(2f);
+        }
+
+        [TestCase(false)]
+        [TestCase(true)]
+        public void RemovingTheBusWhileAddingAVoiceLeavesEveryVoiceDry(bool fail)
+        {
+            using MadeObjects made = new();
+            MusicTrack next = Track(made, "town");
+            MusicPlayer player = Player(made, next);
+            Assert.That(player.TryUseExternalMix(), Is.True);
+            DspChainAsset bus = Chain(made, 0.5f);
+            player.BusChain = bus;
+            for (int index = 0; index < MusicPlayer.VoiceCount; ++index)
+            {
+                player.Play(Track(made, "forest"));
+                player.CurrentVoiceGain = 1f;
+            }
+            CheckBus(player, bus, 0.5f);
+            Stage stage = (Stage)bus.Effects[0];
+            stage.create = () => made.DestroyNow(bus);
+            if (fail)
+            {
+                stage.create += () => throw new InvalidOperationException();
+                Assert.Throws<InvalidOperationException>(() => player.Play(next));
+            }
+            else
+            {
+                player.Play(next);
+            }
+            CheckBus(player, null, 1f, MusicPlayer.VoiceCount + 1);
         }
 
         [TestCase(false)]

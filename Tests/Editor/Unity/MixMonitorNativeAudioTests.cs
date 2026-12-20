@@ -443,6 +443,67 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             }
         }
 
+        [UnityTest]
+        public IEnumerator LiveMusicMetersFollowNewDecksWhileHistoryIsPaused()
+        {
+            yield return new EnterPlayMode();
+
+            using MadeObjects made = new();
+            made.Track(new GameObject("Meter listener")).AddComponent<AudioListener>();
+            MusicPlayer music = made.Track(new GameObject("Meter music")).AddComponent<MusicPlayer>();
+            Assert.That(music.TryUseExternalMix(), Is.True);
+            AudioClip clip = CreateStereoTone(made);
+            MusicTrack[] tracks = new MusicTrack[4];
+            int count = tracks.Length;
+            for (int deck = 0; deck < count; ++deck)
+            {
+                tracks[deck] = made.Track(MusicTrack.Create(new MusicTrackOptions(clip)));
+            }
+            music.Library = made.Track(MusicLibrary.Create(tracks, fadeOutSeconds: 2f));
+            DxAudioMixMonitorWindow window = made.Track(ScriptableObject.CreateInstance<DxAudioMixMonitorWindow>());
+            for (int deck = 0; deck < 3; ++deck)
+            {
+                music.Play(tracks[deck]);
+                music.CurrentVoiceGain = 0.5f;
+            }
+            Assert.That(window.SelectPlayers(null, music), Is.True);
+            Assert.That(window.Sample(), Is.True);
+            window.SetPaused(true);
+            int frozen = window.FrameCount;
+            music.Play(tracks[3]);
+            music.CurrentVoiceGain = 0.75f;
+            Assert.That(music.DeckCount, Is.EqualTo(4));
+            Assert.That(window.Sample(), Is.True);
+            Assert.That(window.FrameCount, Is.EqualTo(frozen));
+            Assert.That(window.DeckCount, Is.EqualTo(3));
+            MusicMeterTap[] taps = new MusicMeterTap[count];
+            for (int deck = 0; deck < count; ++deck)
+            {
+                Assert.That(music.GetMonitorSource(deck).TryGetComponent(out taps[deck]), Is.True, $"Meter tap for deck {deck + 1}.");
+                Assert.That(taps[deck].enabled, Is.True);
+            }
+
+            window.SetPaused(false);
+            Assert.That(window.FrameCount, Is.EqualTo(frozen + 1));
+            Assert.That(window.DeckCount, Is.EqualTo(4));
+            Assert.That(window.TryGetDeck(frozen - 1, 2, out (MusicTrack track, float fade) previous), Is.True);
+            Assert.That(previous, Is.EqualTo((tracks[2], 0.5f)));
+            Assert.That(window.TryGetDeck(frozen - 1, 3, out _), Is.False);
+            Assert.That(window.TryGetDeck(frozen, 3, out (MusicTrack track, float fade) current), Is.True);
+            Assert.That(current, Is.EqualTo((tracks[3], 0.75f)));
+
+            MusicPlayer replacement = made.Track(new GameObject("Replacement")).AddComponent<MusicPlayer>();
+            Assert.That(window.SelectPlayers(null, replacement), Is.True);
+            Assert.That(window.FrameCount, Is.EqualTo(1));
+            Assert.That(window.DeckCount, Is.EqualTo(3));
+            Assert.That(window.TryGetDeck(0, 0, out _), Is.False);
+            foreach (MusicMeterTap tap in taps)
+            {
+                Assert.That(tap.enabled, Is.False);
+            }
+            music.Stop();
+        }
+
         [Test]
         public void CaptureJsonPreservesMusicFadesAndDuckHolds()
         {

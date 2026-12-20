@@ -6,7 +6,7 @@ doc_type: explanation
 
 ## Context switches
 
-Asking for the music that already plays does nothing, so a door trigger or a reload does not restart the track. Two
+By default, asking for the music that already plays does nothing, so a door trigger or a reload does not restart the track. Two
 tracks with the same clip, loop flag, trim, start offset, chain and graph count as the same music, so switching between
 their contexts keeps the playhead. A different chain or graph changes the signal path and restarts the track.
 
@@ -14,11 +14,14 @@ Returning to a track during its fade brings the same voice back up, even during 
 voice before cutting the quietest outgoing track short. A completed one-shot starts again on the next request.
 You can start a new track from `Stopped`. A later `Stop` reaches that track.
 
+[An external mix](music.md#drive-the-selected-track-from-a-game-mix) uses track instances for identity
+and keeps every overlapping fade. The caller sets the incoming gain.
+
 ### Changing effects during playback
 
-Set `MusicPlayer.BusChain` to change the effects on all three voices. The player prepares the new chain on
+Set `MusicPlayer.BusChain` to change the effects on every voice. The player prepares the new chain on
 each voice before switching any of them. Destroying the requested chain during setup clears that bus
-on all three voices.
+on every voice.
 
 If a bus factory throws, the player rejects that bus and reports the error. The previous bus stays active
 unless the factory requested a replacement. That request can take effect before the error reaches the caller

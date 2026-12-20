@@ -256,6 +256,29 @@ namespace WallstopStudios.DxAudio.Tests.Editor
         }
 
         [Test]
+        public void NewDecksKeepTheRetainedFramesAfterHistoryWraps()
+        {
+            MixMonitorTimeline<int, string> timeline = new(2, deckCount: 3);
+            timeline.Sample(1d, SfxDropCounts.None);
+            timeline.SetDeck(2, "Cave", 1f);
+            timeline.Sample(2d, SfxDropCounts.None);
+            timeline.SetDeck(2, "Cave", 0.75f);
+            timeline.Sample(3d, SfxDropCounts.None);
+            timeline.SetDeck(2, "Cave", 0.5f);
+
+            timeline.ResizeDecks(4);
+            Assert.That(timeline.Deck(0, 2), Is.EqualTo(("Cave", 0.75f)));
+            Assert.That(timeline.Deck(1, 2), Is.EqualTo(("Cave", 0.5f)));
+            Assert.That(timeline.Deck(0, 3).track == null, Is.True);
+            timeline.SetDeck(3, "Boss", 0.25f);
+            timeline.Sample(4d, SfxDropCounts.None);
+            Assert.That(timeline.Deck(0, 3), Is.EqualTo(("Boss", 0.25f)));
+            Assert.That(timeline.Deck(1, 2).track == null, Is.True);
+            timeline.Sample(5d, SfxDropCounts.None);
+            Assert.That(timeline.Deck(1, 3).track == null, Is.True);
+        }
+
+        [Test]
         public void CurvesJoinOnlyAcrossObservedIntervals()
         {
             MixMonitorTimeline<int, string> timeline = new(3);

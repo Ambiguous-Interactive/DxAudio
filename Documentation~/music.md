@@ -31,6 +31,43 @@ _music.Stop();                     // fades out
 
 See [context switches](music-concepts.md#context-switches) for when playback restarts.
 
+## Drive the selected track from a game mix
+
+Call `TryUseExternalMix()` before the first play. It returns `false` once the player starts preparing voices.
+This choice lasts for the life of the player. For example, let a puzzle control the level of its music.
+
+<!-- snippet: unity statements MusicPlayer _music, MusicTrack track, float progress -->
+
+```csharp
+if (_music.TryUseExternalMix())
+{
+    _music.Play(track);
+    _music.CurrentVoiceGain = progress * _music.TargetAttenuation.volumeScale;
+}
+```
+
+A new track starts silent. Set `CurrentVoiceGain` when `TrackChanged` fires and update it as the mix changes.
+It takes effect at once, before track trim, player volume, mute and editor audition. Finite values clamp to
+the range from zero to one. Other values do nothing. Without an externally mixed current voice it reads
+zero and ignores writes.
+
+Ducks still compose, and the player still clears abandoned holds. Use `TargetAttenuation` for the gain and
+mixer filters. Check it after the player updates, including when a holder disappears. The player applies
+no duck gain or filter of its own, so `Attenuation` stays neutral. The caller controls the effect of each
+hold on playback.
+
+An override with a clip that failed to load leaves the selection alone. With no fade time a track stops
+immediately, and a new request starts it at its configured offset.
+
+Reuse the same track instance to keep its playhead. Different track instances can have different game
+curves even when they share a clip. A departing track fades from its last gain. Reclaiming it during that
+fade keeps the gain and playback position. Read the gain before starting the next curve. A different
+track that interrupts a stop starts a full outgoing fade from the level reached so far.
+
+Each simultaneous fade keeps its own voice. Beyond the initial three, the first play at a new peak can
+allocate a voice and warm its effects. The player releases the clip after the fade and reuses the voice.
+Limit the number of distinct tracks started within one fade interval to bound the size of the pool.
+
 ## Overrides
 
 An override plays other music over the context until its lease is released, then hands the context back:

@@ -14,11 +14,11 @@ namespace WallstopStudios.DxAudio.Editor
 
         internal int Count { get; private set; }
         internal int VoiceCount { get; private set; }
-        internal int DeckCount { get; }
+        internal int DeckCount { get; private set; }
         internal int DuckCapacity { get; }
 
         private readonly Frame[] _frames;
-        private readonly (TTrack track, float fade)[] _decks;
+        private (TTrack track, float fade)[] _decks;
         private readonly (IMusicDuckReason reason, long id)[] _duckHolds;
         private readonly int[] _omittedDuckHolds;
         private readonly bool[] _assignedDuckInputs;
@@ -89,7 +89,10 @@ namespace WallstopStudios.DxAudio.Editor
             while (0 < Count && (Count == _frames.Length || HistorySeconds + TimeTolerance < time - _frames[_oldest].time))
             {
                 Array.Clear(_voices, _oldest * VoiceCount, VoiceCount);
-                Array.Clear(_decks, _oldest * DeckCount, DeckCount);
+                for (int deck = 0; deck < DeckCount; ++deck)
+                {
+                    _decks[deck * _frames.Length + _oldest] = (null, 0f);
+                }
                 Array.Clear(_duckHolds, _oldest * DuckCapacity, DuckCapacity);
                 _omittedDuckHolds[_oldest] = 0;
                 _oldest = (_oldest + 1) % _frames.Length;
@@ -119,14 +122,24 @@ namespace WallstopStudios.DxAudio.Editor
             _voices[_latest * VoiceCount + voice] = (state, clip, clipSeconds, peaks, playbackId, stolenPlaybackId);
         }
 
+        internal void ResizeDecks(int deckCount)
+        {
+            if (deckCount != DeckCount)
+            {
+                // Each deck owns a full ring, so a new deck leaves the retained frames in place.
+                Array.Resize(ref _decks, deckCount * _frames.Length);
+                DeckCount = deckCount;
+            }
+        }
+
         internal void SetDeck(int deck, TTrack track, float fade)
         {
-            _decks[_latest * DeckCount + deck] = (track, fade);
+            _decks[deck * _frames.Length + _latest] = (track, fade);
         }
 
         internal (TTrack track, float fade) Deck(int frame, int deck)
         {
-            return _decks[Slot(frame) * DeckCount + deck];
+            return _decks[deck * _frames.Length + Slot(frame)];
         }
 
         internal void SetDuckHolds(IMusicDuckReason[] reasons, long[] ids, int total)
