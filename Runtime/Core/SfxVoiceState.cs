@@ -1,5 +1,7 @@
 namespace WallstopStudios.DxAudio
 {
+    using System;
+
     /// <summary>What one pooled voice is doing, as much of it as choosing the next voice needs.</summary>
     /// <remarks>
     /// Deliberately not an <c>AudioSource</c>: the interesting part of a pool is its policy, and a policy
@@ -9,7 +11,7 @@ namespace WallstopStudios.DxAudio
     /// <see langword="default"/> is deliberately <b>not</b> usable, so a slot nobody described is never
     /// chosen. Handing out a voice the pool knows nothing about plays nothing and hides the failure.
     /// </remarks>
-    public readonly struct SfxVoiceState
+    public readonly struct SfxVoiceState : IEquatable<SfxVoiceState>
     {
         public static readonly SfxVoiceState Idle = new(isUsable: true, isPlaying: false, isHeld: false, SfxPriority.Medium, startedAtUnscaledTime: 0f);
 
@@ -53,6 +55,33 @@ namespace WallstopStudios.DxAudio
             this.priority = priority;
             this.startedAtUnscaledTime = startedAtUnscaledTime;
             this.isPaused = isPaused;
+        }
+
+        public bool Equals(SfxVoiceState other)
+        {
+            return isUsable == other.isUsable
+                && isPlaying == other.isPlaying
+                && isHeld == other.isHeld
+                && isPaused == other.isPaused
+                && priority == other.priority
+                && startedAtUnscaledTime.Equals(other.startedAtUnscaledTime);
+        }
+
+        public override bool Equals(object obj)
+        {
+            return obj is SfxVoiceState other && Equals(other);
+        }
+
+        public override int GetHashCode()
+        {
+            DxAudioHashCode hash = new();
+            hash.Add(isUsable);
+            hash.Add(isPlaying);
+            hash.Add(isHeld);
+            hash.Add(isPaused);
+            hash.Add((int)priority);
+            hash.Add(startedAtUnscaledTime);
+            return hash.ToHashCode();
         }
     }
 }

@@ -4,7 +4,7 @@ namespace WallstopStudios.DxAudio
 
     /// <summary>Optional take selection, pitch, level and brightness settings for cue playback.</summary>
     [Serializable]
-    public struct SfxVariation
+    public struct SfxVariation : IEquatable<SfxVariation>
     {
         public const float PitchLimitCents = 1200f;
         public const float MinimumLevelDecibels = -24f;
@@ -53,6 +53,39 @@ namespace WallstopStudios.DxAudio
             min = AudioMath.IsFinite(min) ? AudioMath.Clamp(min, lower, upper) : 0f;
             max = AudioMath.IsFinite(max) ? AudioMath.Clamp(max, lower, upper) : 0f;
             return AudioMath.Lerp(Math.Min(min, max), Math.Max(min, max), draw);
+        }
+
+        public readonly bool Equals(SfxVariation other)
+        {
+            return UsePitchCents == other.UsePitchCents
+                && MinimumPitchCents.Equals(other.MinimumPitchCents)
+                && MaximumPitchCents.Equals(other.MaximumPitchCents)
+                && MinimumAttenuationDecibels.Equals(other.MinimumAttenuationDecibels)
+                && MaximumAttenuationDecibels.Equals(other.MaximumAttenuationDecibels)
+                && UseShuffle == other.UseShuffle
+                && UseLowPass == other.UseLowPass
+                && MinimumLowPassHertz.Equals(other.MinimumLowPassHertz)
+                && MaximumLowPassHertz.Equals(other.MaximumLowPassHertz);
+        }
+
+        public override readonly bool Equals(object obj)
+        {
+            return obj is SfxVariation other && Equals(other);
+        }
+
+        public override readonly int GetHashCode()
+        {
+            DxAudioHashCode hash = new();
+            hash.Add(UsePitchCents);
+            hash.Add(MinimumPitchCents);
+            hash.Add(MaximumPitchCents);
+            hash.Add(MinimumAttenuationDecibels);
+            hash.Add(MaximumAttenuationDecibels);
+            hash.Add(UseShuffle);
+            hash.Add(UseLowPass);
+            hash.Add(MinimumLowPassHertz);
+            hash.Add(MaximumLowPassHertz);
+            return hash.ToHashCode();
         }
 
         internal float LowPassHertz(float draw)

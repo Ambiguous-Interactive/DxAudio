@@ -26,27 +26,6 @@
     Target = "~P:WallstopStudios.DxAudio.DspChain.GainReductionDecibels",
     Justification = "Custom gain-reduction getters run inside this traversal. Indexed traversal preserves the existing live bound."
 )]
-[assembly: System.Diagnostics.CodeAnalysis.SuppressMessage(
-    "Performance",
-    "WUH023",
-    Scope = "type",
-    Target = "~T:WallstopStudios.DxAudio.SfxDropCounts",
-    Justification = "Preserve the public struct's existing equality and hashing contract."
-)]
-[assembly: System.Diagnostics.CodeAnalysis.SuppressMessage(
-    "Performance",
-    "WUH023",
-    Scope = "type",
-    Target = "~T:WallstopStudios.DxAudio.SfxVoiceState",
-    Justification = "Preserve the public struct's existing equality and hashing contract."
-)]
-[assembly: System.Diagnostics.CodeAnalysis.SuppressMessage(
-    "Performance",
-    "WUH023",
-    Scope = "type",
-    Target = "~T:WallstopStudios.DxAudio.SfxVariation",
-    Justification = "Preserve the serialized public struct's existing equality and hashing contract."
-)]
 
 #if DXMESSAGING_PRESENT
 [assembly: System.Diagnostics.CodeAnalysis.SuppressMessage(

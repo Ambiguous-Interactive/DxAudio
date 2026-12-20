@@ -1,11 +1,13 @@
 namespace WallstopStudios.DxAudio
 {
+    using System;
+
     /// <summary>How many cues were dropped, one count per reason, for a diagnostic.</summary>
     /// <remarks>
     /// A world value, not a running total: <see cref="SfxPlayer.DropCounts"/> builds it from the counters the
     /// player keeps, so reading it allocates nothing and can run every frame while an overlay is open.
     /// </remarks>
-    public readonly struct SfxDropCounts
+    public readonly struct SfxDropCounts : IEquatable<SfxDropCounts>
     {
         public static readonly SfxDropCounts None = new();
 
@@ -48,6 +50,31 @@ namespace WallstopStudios.DxAudio
             this.noVoice = noVoice;
             this.loopLimit = loopLimit;
             this.wrongPlayMethod = wrongPlayMethod;
+        }
+
+        public bool Equals(SfxDropCounts other)
+        {
+            return notPlayable == other.notPlayable
+                && throttled == other.throttled
+                && noVoice == other.noVoice
+                && loopLimit == other.loopLimit
+                && wrongPlayMethod == other.wrongPlayMethod;
+        }
+
+        public override bool Equals(object obj)
+        {
+            return obj is SfxDropCounts other && Equals(other);
+        }
+
+        public override int GetHashCode()
+        {
+            DxAudioHashCode hash = new();
+            hash.Add(notPlayable);
+            hash.Add(throttled);
+            hash.Add(noVoice);
+            hash.Add(loopLimit);
+            hash.Add(wrongPlayMethod);
+            return hash.ToHashCode();
         }
     }
 }
