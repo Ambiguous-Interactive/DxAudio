@@ -142,7 +142,7 @@ namespace WallstopStudios.DxAudio
         bool Release(in MusicOverrideLease lease);
     }
 
-    /// <summary>A claim on the music, handed back by <see cref="MusicOverride{TTrack}.Take"/>.</summary>
+    /// <summary>A claim on the music, handed back by <c>MusicPlayer.Override</c>.</summary>
     /// <remarks>
     /// Disposable, unlike <see cref="MusicDuckLease"/>, because an override is often scoped: a
     /// <c>using</c> around a cutscene ends it however the cutscene ends.

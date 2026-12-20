@@ -30,13 +30,6 @@
     "Performance",
     "WUH023",
     Scope = "type",
-    Target = "~T:WallstopStudios.DxAudio.MusicRamp",
-    Justification = "Preserve the public struct's existing equality and hashing contract."
-)]
-[assembly: System.Diagnostics.CodeAnalysis.SuppressMessage(
-    "Performance",
-    "WUH023",
-    Scope = "type",
     Target = "~T:WallstopStudios.DxAudio.SfxDropCounts",
     Justification = "Preserve the public struct's existing equality and hashing contract."
 )]
