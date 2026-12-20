@@ -108,7 +108,11 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             DspAuditionPanel panel = new(null, null);
             panel.SetTarget(cue);
             Assert.That(panel.TryCaptureBaseline(), Is.True);
-            Assert.That(panel.CanPlayComparison, Is.True);
+            bool matches = false;
+            Action compare = () => matches = panel.CanPlayComparison;
+            compare();
+            Assert.That(matches, Is.True);
+            AllocationCounter.AssertNoAllocations(compare, 10_000, "Comparing a recipe with its audition baseline");
 
             recipe.KnobsList[0] = new SfxRenderKnob("noise", "gain", 0.5f);
 
