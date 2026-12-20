@@ -94,13 +94,18 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             player.Tick(2f);
         }
 
-        [TestCase(false)]
-        [TestCase(true)]
-        public void RemovingTheBusWhileAddingAVoiceLeavesEveryVoiceDry(bool fail)
+        [TestCase(true, true, false)]
+        [TestCase(true, true, true)]
+        [TestCase(false, true, false)]
+        [TestCase(false, true, true)]
+        [TestCase(false, false, false)]
+        [TestCase(false, false, true)]
+        public void RemovingTheBusWhileAddingAVoiceLeavesEveryVoiceDry(bool busFactory, bool listed, bool fail)
         {
             using MadeObjects made = new();
-            MusicTrack next = Track(made, "town");
-            MusicPlayer player = Player(made, next);
+            DspChainAsset setup = Chain(made, 1f);
+            MusicTrack next = Track(made, "next", setup);
+            MusicPlayer player = Player(made, listed ? next : Track(made, "other"));
             Assert.That(player.TryUseExternalMix(), Is.True);
             DspChainAsset bus = Chain(made, 0.5f);
             player.BusChain = bus;
@@ -109,8 +114,9 @@ namespace WallstopStudios.DxAudio.Tests.Editor
                 player.Play(Track(made, "forest"));
                 player.CurrentVoiceGain = 1f;
             }
+
             CheckBus(player, bus, 0.5f);
-            Stage stage = (Stage)bus.Effects[0];
+            Stage stage = (Stage)(busFactory ? bus : setup).Effects[0];
             stage.create = () => made.DestroyNow(bus);
             if (fail)
             {
@@ -121,6 +127,8 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             {
                 player.Play(next);
             }
+
+            Assert.That(bus == null, Is.True);
             CheckBus(player, null, 1f, MusicPlayer.VoiceCount + 1);
         }
 
