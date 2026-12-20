@@ -35,6 +35,33 @@ namespace WallstopStudios.DxAudio.Controls
             _ = new Wrapper<int>().Equals(new Wrapper<int>()); // flagged: struct-equality
         }
 
+        internal void Branches(bool flag, object unknown, HashCodesControl key)
+        {
+            _ = (flag ? (object)this : null)?.Equals(unknown); // flagged: struct-equality
+            _ = (flag ? this : unknown).GetHashCode(); // flagged: struct-equality
+            _ = object.Equals(flag ? (object)key : this, unknown); // flagged: struct-equality
+            _ = (unknown ?? this).GetHashCode(); // flagged: struct-equality
+            _ = (
+                flag switch
+                {
+                    true => unknown,
+                    false => this,
+                }
+            ).GetHashCode(); // flagged: struct-equality
+
+            _ = (flag ? (object)key : null)?.Equals(unknown);
+            _ = (unknown ?? key).GetHashCode();
+            _ = (
+                flag switch
+                {
+                    true => key,
+                    false => unknown,
+                }
+            ).GetHashCode();
+            _ = nameof(EqualityComparer<StructEqualityControl>.Default);
+            _ = nameof(Keys.Default.Equals);
+        }
+
         internal void Lookups(
             StructEqualityControl[] array,
             List<StructEqualityControl> list,
@@ -47,10 +74,19 @@ namespace WallstopStudios.DxAudio.Controls
             _ = new Dictionary<StructEqualityControl, int>(3); // flagged: struct-equality
             _ = values.ContainsValue(this); // flagged: struct-equality
             _ = list.Contains(this); // flagged: struct-equality
+            _ = new System.Collections.ObjectModel.Collection<StructEqualityControl>().Contains(this); // flagged: struct-equality
+            _ = list.AsReadOnly().Contains(this); // flagged: struct-equality
+            _ = new Queue<StructEqualityControl>().Contains(this); // flagged: struct-equality
+            _ = new Stack<StructEqualityControl>().Contains(this); // flagged: struct-equality
+            _ = new LinkedList<StructEqualityControl>().Contains(this); // flagged: struct-equality
+            _ = new LinkedList<StructEqualityControl>().Find(this); // flagged: struct-equality
+            _ = new LinkedList<StructEqualityControl>().FindLast(this); // flagged: struct-equality
+            _ = new LinkedList<StructEqualityControl>().Remove(this); // flagged: struct-equality
             _ = list.IndexOf(this); // flagged: struct-equality
             _ = list.LastIndexOf(this); // flagged: struct-equality
             _ = list.Remove(this); // flagged: struct-equality
             _ = Array.IndexOf(array, this); // flagged: struct-equality
+            _ = Array.IndexOf((Array)array, this); // flagged: struct-equality
             _ = Array.LastIndexOf(array, this); // flagged: struct-equality
 
             _ = new HashSet<StructEqualityControl>(comparer);
@@ -59,6 +95,12 @@ namespace WallstopStudios.DxAudio.Controls
             _ = new List<StructEqualityControl>();
             _ = new List<HashCodesControl>().Contains(new HashCodesControl());
             _ = new HashSet<HashCodesControl>();
+            _ = list.Find(item => true);
+            _ = list.FindLast(item => false);
+            _ = Array.IndexOf(new object[] { new object() }, this);
+            _ = new Queue<HashCodesControl>().Contains(new HashCodesControl());
+            _ = new Stack<HashCodesControl>().Contains(new HashCodesControl());
+            new LinkedList<StructEqualityControl>().Remove(new LinkedListNode<StructEqualityControl>(this));
         }
 
         internal void Keep(HashCodesControl key, HashCodesControl? maybe, string text)
