@@ -3,6 +3,7 @@ namespace WallstopStudios.DxAudio.Tooling
     using System.Collections.Generic;
     using System.Linq;
     using Microsoft.CodeAnalysis;
+    using Microsoft.CodeAnalysis.CSharp;
     using Microsoft.CodeAnalysis.CSharp.Syntax;
     using Microsoft.CodeAnalysis.Operations;
 
@@ -10,6 +11,9 @@ namespace WallstopStudios.DxAudio.Tooling
     /// <remarks>
     /// Check the concrete type at an Equals or GetHashCode call or method group, and at EqualityComparer&lt;T&gt;.Default.
     /// Include default dictionary and set keys, dictionary value searches and common collection lookups.
+    /// A comparer must rule out null at the call, for example by construction or with a non-null fallback.
+    /// Accept a local initialized with new when the compiler finds no other writes.
+    /// For parameters, use a fallback at the call. The rule does not interpret guards in earlier statements.
     /// Follow boxing, nullable wrappers and branches in the expression. A value stored in an object or passed to generic code can lose its concrete type.
     /// C# 9 excludes ref structs from interfaces. UnityTypes supplies external stubs with no file path.
     /// </remarks>
@@ -86,6 +90,7 @@ namespace WallstopStudios.DxAudio.Tooling
                 findings.Add(
                     $"{SourceChecks.Location(node)}: [struct-equality] '{type.ToDisplayString()}' needs value equality here. "
                         + $"Implement {equatable.ToDisplayString()} and override Equals(object) and GetHashCode() (#518)."
+                        + (node is BaseObjectCreationExpressionSyntax ? " For a custom comparer, rule out null at this call with a fallback or ?? throw." : string.Empty)
                 );
             }
         }
@@ -122,9 +127,7 @@ namespace WallstopStudios.DxAudio.Tooling
             {
                 case IObjectCreationOperation { Type: INamedTypeSymbol { MetadataName: "Dictionary`2" or "HashSet`1" } collection } creation
                     when collection.ContainingNamespace.ToDisplayString() == "System.Collections.Generic":
-                    // A missing comparer or an explicit null result selects the default. A supplied comparer owns equality.
-                    bool custom = creation.Arguments.Any(argument => argument.Parameter?.Type.MetadataName == "IEqualityComparer`1" && !Results(argument.Value).Any(IsNull));
-                    return custom ? Enumerable.Empty<ITypeSymbol>() : new[] { collection.TypeArguments[0] };
+                    return creation.Arguments.Any(SuppliesComparer) ? Enumerable.Empty<ITypeSymbol>() : new[] { collection.TypeArguments[0] };
                 case IInvocationOperation { TargetMethod: { Name: "Equals", IsStatic: true, ContainingType: { SpecialType: SpecialType.System_Object } } } call:
                     // Object.Equals dispatches to its first parameter.
                     return FirstArgumentTypes(call);
@@ -208,13 +211,59 @@ namespace WallstopStudios.DxAudio.Tooling
             return Results(value).Select(result => result.Type);
         }
 
-        private static bool IsNull(IOperation result)
+        private static bool SuppliesComparer(IArgumentOperation argument)
         {
-            return result.ConstantValue is { HasValue: true, Value: null };
+            if (argument.Parameter?.Type.MetadataName != "IEqualityComparer`1")
+            {
+                return false;
+            }
+
+            return Results(argument.Value, checkNull: true).All(result => NonNull(result, argument));
+        }
+
+        private static bool NonNull(IOperation result, IArgumentOperation argument)
+        {
+            if (result is IInstanceReferenceOperation or IThrowOperation)
+            {
+                return true;
+            }
+
+            if (result is IObjectCreationOperation or ITypeParameterObjectCreationOperation || result.Type is { IsValueType: true })
+            {
+                return CannotBoxToNull(result.Type, argument);
+            }
+
+            // A reference can be set to null after construction, including through a ref alias or a closure.
+            if (
+                result is not ILocalReferenceOperation reference
+                || reference.Local.DeclaringSyntaxReferences.FirstOrDefault()?.GetSyntax() is not VariableDeclaratorSyntax variable
+                || variable.Initializer?.Value is not BaseObjectCreationExpressionSyntax creation
+                || variable.Parent?.Parent is not LocalDeclarationStatementSyntax declaration
+                || declaration.Declaration.Variables.Count != 1
+            )
+            {
+                return false;
+            }
+
+            SemanticModel model = reference.SemanticModel;
+            DataFlowAnalysis flow = model.AnalyzeDataFlow(declaration);
+            return flow.Succeeded
+                && !flow.WrittenOutside.Contains(reference.Local, SymbolEqualityComparer.Default)
+                && !flow.CapturedInside.Contains(reference.Local, SymbolEqualityComparer.Default)
+                && !model.GetConversion(creation).IsUserDefined
+                && CannotBoxToNull(model.GetTypeInfo(creation).Type, argument);
+        }
+
+        // new T() can box to null. An implicit conversion to the comparer interface rules out nullable T.
+        private static bool CannotBoxToNull(ITypeSymbol type, IArgumentOperation argument)
+        {
+            return type != null
+                && type.OriginalDefinition.SpecialType != SpecialType.System_Nullable_T
+                && (type.IsReferenceType || type.IsValueType || argument.SemanticModel.Compilation.HasImplicitConversion(type, argument.Parameter.Type));
         }
 
         // Follow the possible results of this expression, not values stored elsewhere.
-        private static IEnumerable<IOperation> Results(IOperation value)
+        private static IEnumerable<IOperation> Results(IOperation value, bool checkNull = false)
         {
             // For ?. the instance is a placeholder. Its syntax points back to the receiver, including any boxing cast.
             if (value is IConditionalAccessInstanceOperation)
@@ -225,14 +274,17 @@ namespace WallstopStudios.DxAudio.Tooling
             return value switch
             {
                 null => Enumerable.Empty<IOperation>(),
-                IConversionOperation { Conversion: { IsUserDefined: false }, Type: { IsReferenceType: true } } cast => Results(cast.Operand),
-                ISimpleAssignmentOperation assignment => Results(assignment.Value),
-                ICoalesceAssignmentOperation assignment => Results(assignment.Value),
-                IConditionalOperation choice => Results(choice.WhenTrue).Concat(Results(choice.WhenFalse)),
-                ICoalesceOperation { ValueConversion: { IsUserDefined: false } } fallback => Results(fallback.Value)
-                    .Where(result => !IsNull(result))
-                    .Concat(Results(fallback.WhenNull)),
-                ISwitchExpressionOperation choice => choice.Arms.SelectMany(arm => Results(arm.Value)),
+                IConversionOperation cast when cast.Type is { IsReferenceType: true } && !cast.Conversion.IsUserDefined && (!checkNull || !cast.IsTryCast) => Results(
+                    cast.Operand,
+                    checkNull
+                ),
+                ISimpleAssignmentOperation assignment => Results(assignment.Value, checkNull),
+                ICoalesceAssignmentOperation assignment => Results(assignment.Value, checkNull),
+                IConditionalOperation choice => Results(choice.WhenTrue, checkNull).Concat(Results(choice.WhenFalse, checkNull)),
+                // Only the fallback of ?? can return null. Both sides can supply a value for comparison.
+                ICoalesceOperation { ValueConversion: { IsUserDefined: false } } fallback when checkNull => Results(fallback.WhenNull, checkNull: true),
+                ICoalesceOperation { ValueConversion: { IsUserDefined: false } } fallback => Results(fallback.Value).Concat(Results(fallback.WhenNull)),
+                ISwitchExpressionOperation choice => choice.Arms.SelectMany(arm => Results(arm.Value, checkNull)),
                 _ => new[] { value },
             };
         }

@@ -66,30 +66,6 @@ namespace WallstopStudios.DxAudio.Controls
             _ = nameof(Keys.Default.Equals);
         }
 
-        internal void Comparers(bool flag, IEqualityComparer<StructEqualityControl> comparer, IEqualityComparer<StructEqualityControl> alternative)
-        {
-            _ = new HashSet<StructEqualityControl>(flag ? null : comparer); // flagged: struct-equality
-            _ = new HashSet<StructEqualityControl>(comparer ?? null); // flagged: struct-equality
-            _ = new Dictionary<StructEqualityControl, int>(comparer: flag ? comparer : null, capacity: 2); // flagged: struct-equality
-            _ = new Dictionary<StructEqualityControl, int>( // flagged: struct-equality
-                flag switch
-                {
-                    true => comparer,
-                    false => null,
-                }
-            );
-
-            IEqualityComparer<StructEqualityControl> cached = null;
-            _ = new HashSet<StructEqualityControl>(cached ??= flag ? comparer : null); // flagged: struct-equality
-            _ = new Dictionary<StructEqualityControl, int>(cached = flag ? null : comparer); // flagged: struct-equality
-
-            _ = new HashSet<StructEqualityControl>(cached ??= alternative);
-            _ = new Dictionary<StructEqualityControl, int>(cached = comparer ?? alternative);
-            _ = new HashSet<StructEqualityControl>(comparer ?? alternative);
-            _ = new Dictionary<StructEqualityControl, int>((flag ? null : comparer) ?? alternative);
-            _ = new Dictionary<StructEqualityControl, int>(flag ? comparer : alternative);
-        }
-
         internal void Lookups(
             StructEqualityControl[] array,
             List<StructEqualityControl> list,
@@ -117,8 +93,8 @@ namespace WallstopStudios.DxAudio.Controls
             _ = Array.IndexOf((Array)array, this); // flagged: struct-equality
             _ = Array.LastIndexOf(array, this); // flagged: struct-equality
 
-            _ = new HashSet<StructEqualityControl>(comparer);
-            _ = new Dictionary<StructEqualityControl, int>(comparer: comparer, capacity: 1);
+            _ = new HashSet<StructEqualityControl>(comparer); // flagged: struct-equality
+            _ = new Dictionary<StructEqualityControl, int>(comparer: comparer, capacity: 1); // flagged: struct-equality
             _ = new Dictionary<int, StructEqualityControl>();
             _ = new List<StructEqualityControl>();
             _ = new List<HashCodesControl>().Contains(new HashCodesControl());
@@ -157,6 +133,89 @@ namespace WallstopStudios.DxAudio.Controls
             _ = new UnityEngine.Rect().Equals(new UnityEngine.Rect());
         }
 
+        private void Comparers(bool flag, IEqualityComparer<StructEqualityControl> comparer, KeyComparer alternative, object unknown)
+        {
+            _ = new HashSet<StructEqualityControl>(flag ? null : comparer); // flagged: struct-equality
+            _ = new HashSet<StructEqualityControl>(comparer ?? null); // flagged: struct-equality
+            _ = new Dictionary<StructEqualityControl, int>(comparer: flag ? comparer : null, capacity: 2); // flagged: struct-equality
+            _ = new Dictionary<StructEqualityControl, int>( // flagged: struct-equality
+                flag switch
+                {
+                    true => comparer,
+                    false => null,
+                }
+            );
+
+            IEqualityComparer<StructEqualityControl> cached = null;
+            _ = new HashSet<StructEqualityControl>(cached); // flagged: struct-equality
+            _ = new Dictionary<StructEqualityControl, int>(comparer: cached, capacity: 2); // flagged: struct-equality
+            _ = new HashSet<StructEqualityControl>(unknown as IEqualityComparer<StructEqualityControl>); // flagged: struct-equality
+            _ = new HashSet<StructEqualityControl>(new object() as IEqualityComparer<StructEqualityControl>); // flagged: struct-equality
+            _ = new HashSet<StructEqualityControl>(flag ? comparer : alternative); // flagged: struct-equality
+            _ = new HashSet<StructEqualityControl>(comparer ?? cached); // flagged: struct-equality
+            _ = new HashSet<StructEqualityControl>(cached ??= flag ? comparer : null); // flagged: struct-equality
+            _ = new Dictionary<StructEqualityControl, int>(cached = flag ? null : comparer); // flagged: struct-equality
+
+            IEqualityComparer<StructEqualityControl> changed = new Custom();
+            if (flag)
+            {
+                changed = null;
+            }
+            _ = new Dictionary<StructEqualityControl, int>(changed); // flagged: struct-equality
+            Custom captured = new() { Reset = () => captured = null };
+            captured.Reset();
+            _ = new HashSet<StructEqualityControl>(captured); // flagged: struct-equality
+
+            IEqualityComparer<StructEqualityControl> redirected = new Custom();
+            ref IEqualityComparer<StructEqualityControl> alias = ref redirected;
+            alias = null;
+            _ = new HashSet<StructEqualityControl>(redirected); // flagged: struct-equality
+
+            IEqualityComparer<StructEqualityControl> empty = new KeyComparer?();
+            _ = new HashSet<StructEqualityControl>(empty); // flagged: struct-equality
+            _ = new HashSet<StructEqualityControl>(new KeyComparer?()); // flagged: struct-equality
+
+            IEqualityComparer<StructEqualityControl> stable = new Custom();
+            _ = new HashSet<StructEqualityControl>(stable);
+            _ = new HashSet<StructEqualityControl>(comparer ?? stable);
+            _ = new HashSet<StructEqualityControl>(cached ??= alternative);
+            _ = new Dictionary<StructEqualityControl, int>(cached = comparer ?? alternative);
+            _ = new HashSet<StructEqualityControl>(comparer ?? alternative);
+            _ = new Dictionary<StructEqualityControl, int>((flag ? null : comparer) ?? alternative);
+            _ = new Dictionary<StructEqualityControl, int>(flag ? new KeyComparer() : alternative);
+            _ = new HashSet<StructEqualityControl>(comparer ?? throw new ArgumentNullException(nameof(comparer)));
+            _ = new HashSet<StructEqualityControl>(new Custom());
+            _ = new Dictionary<StructEqualityControl, int>(comparer ?? new Custom());
+        }
+
+        private void GenericComparers<TComparer, T>(IEqualityComparer<StructEqualityControl> comparer)
+            where TComparer : IEqualityComparer<StructEqualityControl>, new()
+            where T : new()
+        {
+            TComparer guaranteed = new();
+            _ = new HashSet<StructEqualityControl>(guaranteed);
+            _ = new HashSet<StructEqualityControl>(comparer ?? new TComparer());
+            object maybeNull = new T();
+            _ = new HashSet<StructEqualityControl>((IEqualityComparer<StructEqualityControl>)maybeNull); // flagged: struct-equality
+            _ = new HashSet<StructEqualityControl>((IEqualityComparer<StructEqualityControl>)(object)new T()); // flagged: struct-equality
+        }
+
+        private void IndirectComparers<TBase, TComparer, TParent, T>()
+            where TBase : IEqualityComparer<StructEqualityControl>
+            where TComparer : TBase, new()
+            where TParent : class
+            where T : TParent, new()
+        {
+            TComparer local = new();
+            _ = new HashSet<StructEqualityControl>(local);
+            _ = new Dictionary<StructEqualityControl, int>(new TComparer());
+
+            // TParent can be object and T can be a nullable value.
+            object boxed = new T();
+            _ = new HashSet<StructEqualityControl>((IEqualityComparer<StructEqualityControl>)boxed); // flagged: struct-equality
+            _ = new HashSet<StructEqualityControl>((IEqualityComparer<StructEqualityControl>)(object)new T()); // flagged: struct-equality
+        }
+
         // C# 9 cannot put an interface on a ref struct.
         private readonly ref struct StackOnly
         {
@@ -190,6 +249,34 @@ namespace WallstopStudios.DxAudio.Controls
             public override int GetHashCode()
             {
                 return base.GetHashCode(); // flagged: struct-equality
+            }
+        }
+
+        private readonly struct KeyComparer : IEqualityComparer<StructEqualityControl>
+        {
+            public bool Equals(StructEqualityControl left, StructEqualityControl right)
+            {
+                return true;
+            }
+
+            public int GetHashCode(StructEqualityControl key)
+            {
+                return 0;
+            }
+        }
+
+        private sealed class Custom : EqualityComparer<StructEqualityControl>
+        {
+            public Action Reset;
+
+            public override bool Equals(StructEqualityControl left, StructEqualityControl right)
+            {
+                return true;
+            }
+
+            public override int GetHashCode(StructEqualityControl key)
+            {
+                return 0;
             }
         }
 
