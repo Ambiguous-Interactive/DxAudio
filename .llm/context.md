@@ -161,6 +161,8 @@ or `Feature`. Bodies stay under 300 lines; bulk material moves to `.llm/referenc
     compared with `ReferenceEquals`, cast an enum to its underlying type, and add a non-primitive struct's own `GetHashCode()`. `System.HashCode` and a string's or
     tuple's own hash take a random seed in each process; a float's own hash and a hand-written combine skip the helper's rules for both zeros, NaN and destroyed
     Unity objects. `.net-tests/Catalog/HashCodes.cs` refuses each in the fast check, the gate, and CI, in the folders its `Scope` names; #492 widens it to every file.
+22. A `cref` in the docs of a member users can reach names only what they can reach: a public or protected member of a public or protected type. Write the rest in
+    words, and a Unity message as `<c>OnAudioFilterRead</c>`. `.net-tests/Catalog/PublicDocCrefs.cs` refuses the rest in `Runtime/` and `Editor/` (#509).
 
 ### Testing
 
@@ -231,8 +233,7 @@ All human-readable text uses Simplified Technical English: short, direct, active
 PR bodies carry `**Why:**`, up to five `**What:**` bullets, and `Fixes #N`. Start each new CHANGELOG entry with a verb.
 Use one sentence of at most 300 rendered characters. Prettier joins soft wraps in `CHANGELOG.md`, and
 `scripts/lint_changelog_length.py` rejects wrapped entries in every release. Source files use the 180-character line length in
-`.editorconfig`, which `.prettierrc.json` and `.csharpierrc` carry. See
-[simple-writing](./skills/simple-writing/SKILL.md).
+`.editorconfig`, which `.prettierrc.json` and `.csharpierrc` carry. See [simple-writing](./skills/simple-writing/SKILL.md).
 
 `CHANGELOG.md` describes the package since the last release, not since the last commit. An `[Unreleased]` `Changed`,
 `Fixed`, or `Security` entry must name behavior a release actually shipped; fold a fix or change to an unreleased
@@ -265,7 +266,6 @@ See [llm-attribution](./skills/llm-attribution/SKILL.md).
   conflicts.
 - Both servers return structured data, paginate predictably, and keep credentials out of the transcript. A shell
   pipeline over `gh api --jq` is the fallback, not the default.
-
 - The devcontainer installs `nanocoder`, OpenCode v2, Codex, Claude Code, and the Antigravity CLI (`agy`) as the
   non-root user. Never use `sudo npm`; rerun `uv run .devcontainer/install_npm_tools.py` for npm tools, `python3 .devcontainer/antigravity_cli.py` for `agy`,
   `python3 .devcontainer/codex_daemon.py` when Codex hides newer models (its [daemon](../.devcontainer/README.md#codex-app-server-daemon) lags the CLI), or rebuild.

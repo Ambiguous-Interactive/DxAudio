@@ -6,13 +6,13 @@ namespace WallstopStudios.DxAudio
     /// <remarks>
     /// Identity is a monotonic id rather than the reason, because two holders of one
     /// <see cref="MusicDuckHolders.Many"/> reason are genuinely alive at once. Ids are never reused, so
-    /// releasing a lease twice, or one <see cref="MusicDuckStack.SweepAbandoned"/> already reclaimed, does
+    /// releasing a lease twice, or one the music player reclaimed from a destroyed holder, does
     /// nothing rather than releasing whoever holds the music now. <see langword="default"/> is not a valid
     /// lease, so a field nobody assigned cannot release anything.
     ///
     /// Deliberately not <see cref="IDisposable"/>. A duck usually outlives any block: it lasts as long as a
     /// player reads a speech bubble. And the endings that strand one are the ones where no <c>finally</c>
-    /// runs, such as a destroyed holder. <see cref="MusicDuckStack.SweepAbandoned"/> covers those.
+    /// runs, such as a destroyed holder. <c>MusicPlayer</c> releases those on its next frame.
     /// </remarks>
     public readonly struct MusicDuckLease : IEquatable<MusicDuckLease>
     {

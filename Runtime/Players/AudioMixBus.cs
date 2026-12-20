@@ -143,7 +143,7 @@ namespace WallstopStudios.DxAudio
 
         /// <summary>Runs <paramref name="buffer" /> through the chain in place.</summary>
         /// <remarks>
-        /// This is the entry point a test drives: it is what <see cref="OnAudioFilterRead" /> calls. A block no prepared
+        /// This is the entry point a test drives: it is what <c>OnAudioFilterRead</c> calls. A block no prepared
         /// chain matches passes through and counts in <see cref="SkippedBlocks" />, so a bypass is visible at run time.
         /// </remarks>
         public void ProcessBuffer(float[] buffer, int channels)

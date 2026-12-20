@@ -21,9 +21,8 @@ namespace WallstopStudios.DxAudio
         }
 
         /// <summary>
-        /// Builds the stream for one node instance: the seed comes from
-        /// <see cref="SfxRandomSeeds.NodeSeed"/>, so the same graph seed, path and instance index give the same
-        /// stream on every platform.
+        /// Builds the stream for one node instance: the seed is a fixed hash of the graph seed, the node path and
+        /// the instance index, so the same three give the same stream on every platform.
         /// </summary>
         public static SfxRandomStream ForNode(ulong graphSeed, string nodePath, ulong instanceIndex)
         {

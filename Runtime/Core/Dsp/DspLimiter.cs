@@ -300,7 +300,7 @@ namespace WallstopStudios.DxAudio
         /// <remarks>
         /// The audio thread measures each block that leaves a limiter prepared in true-peak mode with the BS.1770 4x
         /// filter and keeps the loudest until a read, so a meter that reads less often than blocks arrive misses no
-        /// peak. Safe to call from another thread. Returns false, with <see cref="AudioMath.SilentDecibels"/>, when no
+        /// peak. Safe to call from another thread. Returns false, with -80 dB, when no
         /// block has left since the last read, prepare or reset; sample-peak mode does not measure it.
         /// </remarks>
         public bool TryReadTruePeak(out float decibels)
