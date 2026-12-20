@@ -123,6 +123,7 @@ namespace WallstopStudios.DxAudio.Editor
 
         internal MixMonitorTimeline<AudioClip, MusicTrack> Timeline { get; } = new(HistoryCapacity, MusicPlayer.VoiceCount, DuckHoldCapacity);
 
+        private int LiveDeckCount => _music == null ? MusicPlayer.VoiceCount : _music.DeckCount;
         private bool Wide => _content != null && 880f <= _content.contentRect.width;
         private bool HasSfx => _player != null || 0 < Timeline.VoiceCount || 0 < Capture.Counts.Total;
 
@@ -138,8 +139,7 @@ namespace WallstopStudios.DxAudio.Editor
         private readonly MixMonitorMasterMeter _masterMeter = new();
         private readonly float[] _meterSamples = new float[MixMonitorPlayerMeter.SampleCount];
         private readonly float[] _musicRightSamples = new float[MixMonitorPlayerMeter.SampleCount];
-        private readonly MusicMeterTap[] _musicTaps = new MusicMeterTap[MusicPlayer.VoiceCount];
-        private readonly AudioSource[] _musicTapSources = new AudioSource[MusicPlayer.VoiceCount];
+        private (AudioSource source, MusicMeterTap tap)[] _musicTaps = new (AudioSource, MusicMeterTap)[MusicPlayer.VoiceCount];
         private readonly MixMonitorPlayerMeter _sfxMeter = new();
         private readonly MixMonitorPlayerMeter _musicMeter = new(spectrum: true);
         private (float decibels, bool muted, bool solo) _sfxAudition;
@@ -734,6 +734,7 @@ namespace WallstopStudios.DxAudio.Editor
 
             if (_music != null)
             {
+                Timeline.ResizeDecks(_music.DeckCount);
                 int holds = _music.CopyDuckHolds(_duckReasons, _duckHolders, _duckIds);
                 Timeline.SetDuckHolds(_duckReasons, _duckIds, holds);
                 // Only the timeline should retain references, and holders do not belong to the history.
@@ -816,6 +817,7 @@ namespace WallstopStudios.DxAudio.Editor
         private void ResetHistory(int voiceCount)
         {
             Timeline.Reset(voiceCount);
+            Timeline.ResizeDecks(LiveDeckCount);
             Cursor = -1;
             _loopOrigin = null;
             _selectedVoice = -1;
@@ -937,8 +939,14 @@ namespace WallstopStudios.DxAudio.Editor
             }
             _sfxMeter.FinishSample(now);
 
+            int deckCount = LiveDeckCount;
+            if (_musicTaps.Length != deckCount)
+            {
+                ClearMusicTaps(deckCount);
+                Array.Resize(ref _musicTaps, deckCount);
+            }
             double dspTime = AudioSettings.dspTime;
-            for (int index = 0; index < MusicPlayer.VoiceCount; ++index)
+            for (int index = 0; index < deckCount; ++index)
             {
                 AudioSource source = _music == null ? null : _music.GetMonitorSource(index);
                 SampleMusicSource(index, source, dspTime);
@@ -948,7 +956,7 @@ namespace WallstopStudios.DxAudio.Editor
 
         private void SampleMusicSource(int index, AudioSource source, double dspTime)
         {
-            if (_musicTapSources[index] != source)
+            if (source == null || _musicTaps[index].source != source)
             {
                 ReleaseMusicTap(index);
             }
@@ -957,13 +965,12 @@ namespace WallstopStudios.DxAudio.Editor
                 return;
             }
 
-            MusicMeterTap tap = _musicTaps[index];
+            MusicMeterTap tap = _musicTaps[index].tap;
             if (tap == null)
             {
                 // The voice already has both native duck filters. Unity inserts this tap after them.
                 tap = MusicMeterTap.Attach(source, MixMonitorPlayerMeter.SampleCount);
-                _musicTaps[index] = tap;
-                _musicTapSources[index] = source;
+                _musicTaps[index] = (source, tap);
             }
             if (tap.TryRead(_meterSamples, _musicRightSamples, dspTime))
             {
@@ -972,9 +979,9 @@ namespace WallstopStudios.DxAudio.Editor
             }
         }
 
-        private void ClearMusicTaps()
+        private void ClearMusicTaps(int firstDeck = 0)
         {
-            for (int index = 0; index < MusicPlayer.VoiceCount; ++index)
+            for (int index = firstDeck; index < _musicTaps.Length; ++index)
             {
                 ReleaseMusicTap(index);
             }
@@ -982,13 +989,12 @@ namespace WallstopStudios.DxAudio.Editor
 
         private void ReleaseMusicTap(int index)
         {
-            MusicMeterTap tap = _musicTaps[index];
+            MusicMeterTap tap = _musicTaps[index].tap;
             if (tap != null)
             {
                 tap.Detach();
             }
-            _musicTaps[index] = null;
-            _musicTapSources[index] = null;
+            _musicTaps[index] = (null, null);
         }
 
         private void DrawWindow()

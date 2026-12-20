@@ -15,6 +15,7 @@ namespace WallstopStudios.DxAudio
     /// <item><see cref="Override"/> plays something else until its lease is released, then hands back.</item>
     /// <item><see cref="Duck"/> holds the music down for a reason until the lease is released. Every live duck
     /// composes into the most restrictive volume and filters, so systems never need to know about each other.</item>
+    /// <item><see cref="TryUseExternalMix"/> lets the caller drive the selected voice and mix the ducks.</item>
     /// <item><see cref="Volume"/> and <see cref="Muted"/> are the game's music level and on/off settings.</item>
     /// </list>
     /// Everything runs on unscaled time, so a paused game still fades. Filters are Unity's low- and high-pass
@@ -190,6 +191,34 @@ namespace WallstopStudios.DxAudio
         /// <summary>Whether the current music is audible, rather than stopped or on its way out.</summary>
         public bool IsPlaying => _current != null && VoiceClip.IsSounding(_current.source);
 
+        /// <summary>The gain of the externally mixed voice before track trim, player volume, mute and audition.</summary>
+        /// <remarks>
+        /// A new track starts at zero. A track reclaimed during its fade keeps its gain. Finite writes clamp to
+        /// [0, 1] and apply at once. Without a selected external voice the value is zero and writes do nothing.
+        /// </remarks>
+        public float CurrentVoiceGain
+        {
+            get => CanMixCurrent ? _current.fade.Value : 0f;
+            set
+            {
+                if (!AudioMath.IsFinite(value) || !CanMixCurrent)
+                {
+                    return;
+                }
+                _current.fade = MusicRamp.At(AudioMath.Clamp01(value));
+                ApplyVolume(_current, _current.fade.Value, _volumeRamp.Value);
+            }
+        }
+
+        internal int DeckCount => _voices.Length;
+
+        // A factory can run after selection changes and before the new voice starts.
+        private bool CanMixCurrent =>
+            _externalMix && _current != null && _current.track != null && ReferenceEquals(_current.track, Current) && !VoiceClip.HasLostSound(_current.source);
+
+        // A chain factory can destroy the active bus and throw before any of the voices switch.
+        private bool BusNeedsUpdate => _busPending || (!ReferenceEquals(_busChain, null) && _busChain == null);
+
         private MusicOverride<MusicTrack> Selection =>
             _selection ??= new MusicOverride<MusicTrack>(OnSelectionChanged, new SameMusicComparer(this), IsPlayable) { OnEquivalentTrack = KeepVoice };
 
@@ -210,14 +239,16 @@ namespace WallstopStudios.DxAudio
 
         private readonly MusicDuckStack _ducks = new();
         private bool _paused;
-        private readonly Voice[] _voices = new Voice[VoiceCount];
-        private readonly AudioFilterHost[] _hosts = new AudioFilterHost[VoiceCount];
+        private Voice[] _voices = new Voice[VoiceCount];
+        private AudioFilterHost[] _hosts = new AudioFilterHost[VoiceCount];
         private MusicOverride<MusicTrack> _selection;
         private bool _preparing;
         private bool _checkOnResume;
         private bool _busPending;
         private bool _selectionPending;
         private Voice _current;
+        private Voice _stopping;
+        private bool _externalMix;
         private MusicAttenuation _rampFrom = MusicAttenuation.Unattenuated;
         private MusicAttenuation _rampTo = MusicAttenuation.Unattenuated;
         private MusicRamp _duckProgress = MusicRamp.At(1f);
@@ -249,14 +280,23 @@ namespace WallstopStudios.DxAudio
             return !playing && !source.isPlaying;
         }
 
-        private static bool IsPlayable(MusicTrack track)
+        /// <summary>Lets the caller control the selected voice with <see cref="CurrentVoiceGain"/> before playback begins.</summary>
+        /// <remarks>
+        /// Call once before choosing any music. Returns false during or after voice preparation.
+        /// Duck leases still compose into <see cref="TargetAttenuation"/>. The caller applies that target,
+        /// including the filters. <see cref="Attenuation"/> stays neutral. Reuse a track instance to continue it.
+        /// Departing voices fade independently. If all three are busy, the player creates and keeps an extra
+        /// voice for each new peak in simultaneous tracks.
+        /// </remarks>
+        public bool TryUseExternalMix()
         {
-            return track.IsPlayable;
-        }
-
-        private static bool MatchesTrack(Voice voice, MusicTrack track)
-        {
-            return voice != null && (MusicTrack.SameMusic(voice.track, track) || (voice.track == null && voice.identity.Matches(track)));
+            if (_preparing || _voices[0] != null)
+            {
+                return false;
+            }
+            _externalMix = true;
+            Attenuation = MusicAttenuation.Unattenuated;
+            return true;
         }
 
         /// <summary>Plays the track the library lists for <paramref name="context"/>.</summary>
@@ -275,7 +315,7 @@ namespace WallstopStudios.DxAudio
         /// <summary>Sets the context's music, clearing any override. Null fades to silence.</summary>
         public void Play(MusicTrack track)
         {
-            if (!Selection.SetContextTrack(track != null && track.IsPlayable ? track : null) || _busPending || _selectionPending)
+            if (!Selection.SetContextTrack(track != null && IsPlayable(track) ? track : null) || BusNeedsUpdate || _selectionPending)
             {
                 Resume();
             }
@@ -438,7 +478,10 @@ namespace WallstopStudios.DxAudio
                 RampTowardDucks(SweptReleaseSeconds, MusicEase.InOutSine);
             }
 
-            Attenuation = MusicAttenuation.Lerp(_rampFrom, _rampTo, _duckProgress.Advance(step));
+            if (!_externalMix)
+            {
+                Attenuation = MusicAttenuation.Lerp(_rampFrom, _rampTo, _duckProgress.Advance(step));
+            }
             float volume = _volumeRamp.IsFinished ? _volumeRamp.to : _volumeRamp.Advance(step);
             bool ended = false;
             bool replay = false;
@@ -470,7 +513,11 @@ namespace WallstopStudios.DxAudio
                 {
                     // A pause or background load can hide the end of a one-shot.
                     ended = Finished(voice, out bool waiting);
-                    replay = ended && _checkOnResume && MusicTrack.SameMusic(voice.track, Current) && VoiceClip.HoldsSound(voice.source);
+                    replay =
+                        ended
+                        && _checkOnResume
+                        && (_externalMix ? ReferenceEquals(voice.track, Current) : MusicTrack.SameMusic(voice.track, Current))
+                        && VoiceClip.HoldsSound(voice.source);
                     _checkOnResume = _checkOnResume && waiting;
                     if (ended)
                     {
@@ -517,6 +564,20 @@ namespace WallstopStudios.DxAudio
                     Destroy(voice.source.gameObject);
                 }
             }
+        }
+
+        private bool IsPlayable(MusicTrack track)
+        {
+            return track.IsPlayable && (!_externalMix || VoiceClip.CanStart(track.Clip));
+        }
+
+        private bool MatchesTrack(Voice voice, MusicTrack track)
+        {
+            if (_externalMix)
+            {
+                return voice != null && track != null && ReferenceEquals(voice.track, track);
+            }
+            return voice != null && (MusicTrack.SameMusic(voice.track, track) || (voice.track == null && voice.identity.Matches(track)));
         }
 
         private void KeepVoice(MusicTrack previous, MusicTrack next)
@@ -592,7 +653,7 @@ namespace WallstopStudios.DxAudio
                         firstError ??= ExceptionDispatchInfo.Capture(error);
                         // Honor a new request and finish a stop. A failed track needs another play.
                         _selectionPending = _selectionPending || (select && Current == null);
-                        if (select && _busPending)
+                        if (select && BusNeedsUpdate)
                         {
                             continue;
                         }
@@ -609,7 +670,7 @@ namespace WallstopStudios.DxAudio
             }
 
             // Stopping needs no new effects, even if the last preparation threw.
-            if (_selectionPending && (Current == null || (prepared != null && !_busPending)))
+            if (_selectionPending && (Current == null || (prepared != null && !BusNeedsUpdate)))
             {
                 _selectionPending = false;
                 StartSelection(Current, prepared);
@@ -638,7 +699,7 @@ namespace WallstopStudios.DxAudio
             AudioFilterHost host = null;
             int configuration = 0;
             MusicTrack requested = Current;
-            if (requested != null)
+            if (requested != null && (!_externalMix || VoiceClip.CanStart(requested.Clip)))
             {
                 EnsureVoices();
                 if (!ReferenceEquals(requested, Current))
@@ -647,6 +708,15 @@ namespace WallstopStudios.DxAudio
                 }
                 // Keep the same voice through preparation and playback. A fade can end inside a factory.
                 voice = CanContinue(_current, requested, out _) ? _current : FindFadingOut(requested) ?? FreeVoice();
+                if (VoiceCount <= voice.index && !BusNeedsUpdate)
+                {
+                    // Adding a deck must not reset live parameters or clear delay lines on the other decks.
+                    AudioFilterHost added = _hosts[voice.index];
+                    if (added != null && !ReferenceEquals(added.BusChain, _busChain))
+                    {
+                        added.BusChain = _busChain;
+                    }
+                }
                 if (requested.Chain != null || requested.Graph != null)
                 {
                     host = _hosts[voice.index];
@@ -658,7 +728,7 @@ namespace WallstopStudios.DxAudio
                     }
                 }
             }
-            if (_busPending)
+            if (BusNeedsUpdate)
             {
                 AudioFilterHost.ApplyBus(_hosts, ref _busChain, ref _busPending);
             }
@@ -682,11 +752,25 @@ namespace WallstopStudios.DxAudio
                 if (_current != null)
                 {
                     FadeOut(_current);
+                    if (_externalMix && _current.fadingOut)
+                    {
+                        _stopping = _current;
+                    }
                     _current = null;
                     Stopped?.Invoke();
                 }
 
                 return;
+            }
+
+            if (_stopping != null)
+            {
+                if (_stopping != voice)
+                {
+                    _stopping.fadingOut = false;
+                    FadeOut(_stopping);
+                }
+                _stopping = null;
             }
 
             float fadeIn = _library != null ? _library.FadeInSeconds : 0f;
@@ -698,7 +782,7 @@ namespace WallstopStudios.DxAudio
                 case MusicHandOffKind.ReclaimOutgoing:
                     FadeOut(_current);
                     voice.fadingOut = false;
-                    voice.fade = voice.fade.Retarget(1f, fadeIn, fadeInEase);
+                    voice.fade = _externalMix ? MusicRamp.At(voice.fade.Value) : voice.fade.Retarget(1f, fadeIn, fadeInEase);
                     break;
                 default:
                     FadeOut(_current);
@@ -724,7 +808,7 @@ namespace WallstopStudios.DxAudio
                 _selectionPending = true;
                 return;
             }
-            if (_busPending || _selectionPending)
+            if (BusNeedsUpdate || _selectionPending)
             {
                 OnSelectionChanged(Current);
                 return;
@@ -763,7 +847,7 @@ namespace WallstopStudios.DxAudio
             voice.track = track;
             voice.identity = PlaybackIdentity.From(track);
             voice.fadingOut = false;
-            voice.fade = new MusicRamp(0f, 1f, fadeIn, fadeInEase);
+            voice.fade = _externalMix ? MusicRamp.At(0f) : new MusicRamp(0f, 1f, fadeIn, fadeInEase);
             Apply(voice, voice.fade.Value, _volumeRamp.Value);
             source.Play();
             voice.waitingToPlay = _paused || WaitingForPlayback(source);
@@ -785,18 +869,35 @@ namespace WallstopStudios.DxAudio
             MusicEase fadeOutEase = _library != null ? _library.FadeOutEase : MusicEase.Linear;
             voice.fadingOut = true;
             voice.fade = voice.fade.Retarget(0f, fadeOut, fadeOutEase);
+            if (_externalMix && voice.fade.IsFinished)
+            {
+                Retire(voice);
+            }
         }
 
         /// <summary>Stops <paramref name="voice"/> and forgets what it played, so it is free for the next track.</summary>
-        private void Silence(Voice voice)
+        private void Retire(Voice voice)
         {
             voice.source.Stop();
             voice.source.volume = 0f;
+            if (_externalMix)
+            {
+                voice.source.clip = null;
+                if (_stopping == voice)
+                {
+                    _stopping = null;
+                }
+            }
             voice.track = null;
             voice.identity = new();
             voice.waitingToPlay = false;
             voice.fadingOut = false;
             voice.fade = MusicRamp.At(0f);
+        }
+
+        private void Silence(Voice voice)
+        {
+            Retire(voice);
             if (voice == _current)
             {
                 _current = null;
@@ -857,11 +958,23 @@ namespace WallstopStudios.DxAudio
                 }
             }
 
-            return quietest;
+            if (!_externalMix)
+            {
+                return quietest;
+            }
+            int next = _voices.Length;
+            Array.Resize(ref _voices, next + 1);
+            Array.Resize(ref _hosts, next + 1);
+            EnsureVoices();
+            return _voices[next];
         }
 
         private void RampTowardDucks(float seconds, MusicEase ease)
         {
+            if (_externalMix)
+            {
+                return;
+            }
             _rampFrom = Attenuation;
             _rampTo = _ducks.Current;
             _duckProgress = new MusicRamp(0f, 1f, seconds, ease);
@@ -901,7 +1014,7 @@ namespace WallstopStudios.DxAudio
 
         private void EnsureVoices()
         {
-            for (int index = 0; index < VoiceCount; ++index)
+            for (int index = 0; index < _voices.Length; ++index)
             {
                 if (_voices[index] != null && _voices[index].source != null)
                 {
@@ -926,7 +1039,7 @@ namespace WallstopStudios.DxAudio
                 */
                 _voices[index] = voice;
                 _hosts[index] = host;
-                _busPending = true;
+                _busPending = _busPending || index < VoiceCount;
                 WarmChains(host);
             }
         }
@@ -1027,6 +1140,10 @@ namespace WallstopStudios.DxAudio
 
             public bool Equals(MusicTrack first, MusicTrack second)
             {
+                if (_player._externalMix)
+                {
+                    return ReferenceEquals(first, second);
+                }
                 if (MusicTrack.SameMusic(first, second))
                 {
                     return true;

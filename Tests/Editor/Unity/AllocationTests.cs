@@ -41,6 +41,20 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             );
         }
 
+        private static void MeasureMusic(string operation, Action update)
+        {
+            for (int index = 0; index < WarmupCalls; ++index)
+            {
+                update();
+            }
+
+            long start = Stopwatch.GetTimestamp();
+            long counted = AllocationCounter.Count(update, MeasuredCalls, out long compiled);
+            double mean = (Stopwatch.GetTimestamp() - start) * 1_000_000d / Stopwatch.Frequency / MeasuredCalls;
+            AllocationCounter.AssertNoAllocations(counted, compiled, operation);
+            TestContext.Out.WriteLine($"Music timing for {operation} on {SystemInfo.processorType}, {MeasuredCalls} calls. Mean {mean:F3} us per call.");
+        }
+
         private static AudioClip Clip(MadeObjects made)
         {
             return made.Track(AudioClip.Create("test clip", 4_000, 1, 8_000, stream: false));
@@ -217,9 +231,9 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             }
 
             player.Play(town);
-            Measure("override and release", ChangeMusic);
+            MeasureMusic("override and release", ChangeMusic);
             Assert.That(returned, Is.EqualTo(WarmupCalls + MeasuredCalls));
-            Measure("Tick", () => player.Tick(1f / 60f));
+            MeasureMusic("Tick", () => player.Tick(1f / 60f));
             Assert.That(player.IsPlaying, Is.True);
 
             MusicTrack retired = made.Track(MusicTrack.Create(new MusicTrackOptions(town.Clip) { Context = "town-retired", VolumeScale = town.VolumeScale }));
@@ -231,7 +245,7 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             player.Play(retired);
             made.DestroyNow(retired);
             player.Play(town);
-            Measure("equivalent track after retirement and warmed bus switch", () =>
+            MeasureMusic("equivalent track after retirement and warmed bus switch", () =>
             {
                 player.BusChain = filter;
                 player.Play(equivalent);
@@ -243,20 +257,42 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             Assert.That(player.IsPlaying, Is.True);
             player.Stop();
             player.Tick(0.25f);
+        }
 
-            static void Measure(string operation, Action update)
+        [Test]
+        public void AnExternalMixReusesTheVoicesAfterAPeak()
+        {
+            using MadeObjects made = new();
+            MusicPlayer player = made.Track(new GameObject("external mix")).AddComponent<MusicPlayer>();
+            MusicTrack[] tracks = new MusicTrack[4];
+            int count = tracks.Length;
+            for (int index = 0; index < count; ++index)
             {
-                for (int index = 0; index < WarmupCalls; ++index)
-                {
-                    update();
-                }
-
-                long start = Stopwatch.GetTimestamp();
-                long counted = AllocationCounter.Count(update, MeasuredCalls, out long compiled);
-                double mean = (Stopwatch.GetTimestamp() - start) * 1_000_000d / Stopwatch.Frequency / MeasuredCalls;
-                AllocationCounter.AssertNoAllocations(counted, compiled, operation);
-                TestContext.Out.WriteLine($"Music timing for {operation} on {SystemInfo.processorType}, {MeasuredCalls} calls. Mean {mean:F3} us per call.");
+                tracks[index] = made.Track(MusicTrack.Create(new MusicTrackOptions(Clip(made))));
             }
+            player.Library = made.Track(MusicLibrary.Create(tracks, fadeOutSeconds: 1f));
+            Assert.That(player.TryUseExternalMix(), Is.True);
+            foreach (MusicTrack track in tracks)
+            {
+                player.Play(track);
+                player.CurrentVoiceGain = 1f;
+            }
+            Assert.That(player.DeckCount, Is.EqualTo(4));
+            int turn = 0;
+            MeasureMusic("external gain during overlap", () =>
+            {
+                player.Play(tracks[turn++ % count]);
+                player.CurrentVoiceGain = 0.75f;
+                player.Tick(0f);
+            });
+            Assert.That(player.DeckCount, Is.EqualTo(4));
+            player.Tick(1f);
+            MeasureMusic("external gain after overlap", () =>
+            {
+                player.CurrentVoiceGain = 1f - player.CurrentVoiceGain;
+                player.Tick(1f / 60f);
+            });
+            Assert.That(player.IsPlaying, Is.True);
         }
 
         [TestCase(false)]
