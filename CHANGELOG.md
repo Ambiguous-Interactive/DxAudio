@@ -15,6 +15,7 @@ All notable changes to this package are documented here. The format follows [Kee
 ### Fixed
 
 - Release device and library event handlers when clearing an `SfxPlayer` library or abandoning a pool build ([#528](https://github.com/Ambiguous-Interactive/DxAudio/issues/528)).
+- Release a destroyed cue's rate limit, take history and shuffle bags without interrupting voices or resetting other cues ([#530](https://github.com/Ambiguous-Interactive/DxAudio/issues/530)).
 
 ## [0.7.0] - 2026-12-20
 

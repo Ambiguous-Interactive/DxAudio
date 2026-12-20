@@ -298,6 +298,8 @@ namespace WallstopStudios.DxAudio
         /// <summary>How many voices fade or follow a target, so <c>Update</c> has per-voice work.</summary>
         internal int AnimatedVoiceCount => _animatedCount;
 
+        internal int HistoryEntryCount => _throttle.Count + _playback.HistoryEntryCount;
+
         internal bool ObservesPoolChanges { get; private set; }
 
         private float EffectiveVolume =>
@@ -359,6 +361,7 @@ namespace WallstopStudios.DxAudio
         private int _droppedLoopLimit;
         private int _droppedWrongPlayMethod;
         private Func<AudioClip, bool> _clipInUsePredicate;
+        private Action<SfxCue> _cueDestroyedHandler;
         private Action<SfxLibrary> _libraryUnloadedHandler;
         private AudioSettings.AudioConfigurationChangeHandler _deviceChangedHandler;
 
@@ -1312,6 +1315,7 @@ namespace WallstopStudios.DxAudio
                             ? _playback.TryResolveTake(cue, take.GetValueOrDefault(), ref _pendingClip, out play)
                             : _playback.TryResolve(cue, context, ref _pendingClip, out play)
                     )
+                    && cue != null
                     && VoiceClip.CanStart(play.Clip);
                 if (resolved && !_rebuildPending && IsUsable(voice))
                 {
@@ -1366,7 +1370,7 @@ namespace WallstopStudios.DxAudio
                 return Drop(cue, SfxDropReason.NoVoice);
             }
 
-            if (!resolved || !VoiceClip.CanStart(play.Clip))
+            if (!resolved || cue == null || !VoiceClip.CanStart(play.Clip))
             {
                 if (effectsEntered && !rebuilt)
                 {
@@ -2062,18 +2066,23 @@ namespace WallstopStudios.DxAudio
                 if (_clipInUsePredicate == null)
                 {
                     _clipInUsePredicate = IsClipBoundToLiveVoice;
+                    _cueDestroyedHandler = HandleCueDestroyed;
                     _libraryUnloadedHandler = HandleLibraryUnloaded;
                     _deviceChangedHandler = OnAudioConfigurationChanged;
                     _playback.SetClipInUsePredicate(_clipInUsePredicate);
                 }
 
+                SfxCue.CueDestroyed += _cueDestroyedHandler;
                 SfxLibrary.LibraryUnloaded += _libraryUnloadedHandler;
                 AudioSettings.OnAudioConfigurationChanged += _deviceChangedHandler;
             }
             else
             {
+                SfxCue.CueDestroyed -= _cueDestroyedHandler;
                 SfxLibrary.LibraryUnloaded -= _libraryUnloadedHandler;
                 AudioSettings.OnAudioConfigurationChanged -= _deviceChangedHandler;
+                _throttle.Clear();
+                _playback.ClearHistory(releaseBags: true);
             }
 
             ObservesPoolChanges = listen;
@@ -2100,6 +2109,12 @@ namespace WallstopStudios.DxAudio
             }
 
             return false;
+        }
+
+        private void HandleCueDestroyed(SfxCue cue)
+        {
+            _throttle.Forget(cue);
+            _playback.ForgetDestroyedCues(cue);
         }
 
         private void HandleLibraryUnloaded(SfxLibrary unloaded)

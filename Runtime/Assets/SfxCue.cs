@@ -1,5 +1,6 @@
 namespace WallstopStudios.DxAudio
 {
+    using System;
     using System.Collections.Generic;
     using UnityEngine;
     using UnityEngine.Audio;
@@ -19,6 +20,8 @@ namespace WallstopStudios.DxAudio
         internal const float DefaultMinimumIntervalSeconds = 0.05f;
         internal const float DefaultFalloffStartUnits = 10f;
         internal const float DefaultFalloffEndUnits = 40f;
+
+        internal static event Action<SfxCue> CueDestroyed;
 
         public string Key => _key;
 
@@ -317,6 +320,11 @@ namespace WallstopStudios.DxAudio
             }
 
             return variant.PlaybackStartSeconds;
+        }
+
+        private void OnDestroy()
+        {
+            CueDestroyed?.Invoke(this);
         }
 
         private void OnValidate()

@@ -10,6 +10,8 @@ namespace WallstopStudios.DxAudio
     {
         internal DspWarmClipCache WarmClips => _warmClips;
 
+        internal int HistoryEntryCount => _selection.Count + _bags.Count;
+
         internal bool ConsumeTakeDrawOnFollow { get; set; }
 
         private readonly SfxSelection<SelectionKey> _selection = new(SelectionKeyComparer.Instance);
@@ -31,6 +33,22 @@ namespace WallstopStudios.DxAudio
         {
             double draw = source.NextDouble();
             return double.IsNaN(draw) ? 0.5f : (float)draw;
+        }
+
+        private static bool TryFindKey<T>(Dictionary<SelectionKey, T>.Enumerator entries, SfxCue cue, out SelectionKey key)
+        {
+            while (entries.MoveNext())
+            {
+                SelectionKey candidate = entries.Current.Key;
+                if (ReferenceEquals(cue, null) ? candidate.Cue == null : ReferenceEquals(candidate.Cue, cue))
+                {
+                    key = candidate;
+                    return true;
+                }
+            }
+
+            key = new();
+            return false;
         }
 
         internal void Reset(int seed)
@@ -110,11 +128,32 @@ namespace WallstopStudios.DxAudio
         internal void ClearWarmClips(bool deferInUse = false)
         {
             _warmClips.Clear(deferInUse);
+            ForgetDestroyedCues();
         }
 
-        internal void ClearHistory()
+        // An edit can remove a context from the cue. Find its old keys in the history itself.
+        internal void ForgetDestroyedCues(SfxCue cue = null)
+        {
+            while (TryFindKey(_selection.GetEnumerator(), cue, out SelectionKey selected))
+            {
+                _selection.Forget(selected);
+            }
+
+            while (TryFindKey(_bags.GetEnumerator(), cue, out SelectionKey shuffled))
+            {
+                _ = _bags.Remove(shuffled);
+            }
+        }
+
+        internal void ClearHistory(bool releaseBags = false)
         {
             _selection.Clear();
+            if (releaseBags)
+            {
+                _bags.Clear();
+                return;
+            }
+
             foreach (SfxShuffleBag bag in _bags.Values)
             {
                 bag.Restart();
@@ -197,20 +236,26 @@ namespace WallstopStudios.DxAudio
                 followed = _selection.TryFollow(key, leaderKey, count, out index);
             }
 
+            float draw = followed ? 0f : Draw(_takeAndPitch);
             if (followed)
             {
                 RestartBag(key);
             }
+            else if (cue == null)
+            {
+                play = new();
+                return false;
+            }
             else if (variation.UseShuffle)
             {
                 int previous = _selection.TryGetLast(key, out int last) ? last : -1;
-                index = BagFor(key).Next(count, takeRevision, previous, Draw(_takeAndPitch));
+                index = BagFor(key).Next(count, takeRevision, previous, draw);
                 _selection.Remember(key, index);
             }
             else
             {
                 RestartBag(key);
-                if (!_selection.TryNext(key, count, Draw(_takeAndPitch), out index))
+                if (!_selection.TryNext(key, count, draw, out index))
                 {
                     play = new();
                     return false;
