@@ -200,6 +200,10 @@ def build_steps(plan: FastCheckPlan) -> Tuple[Tuple[CheckStep, ...], Tuple[Check
     than competing with them for CPU and filesystem bandwidth.
     """
     quick: List[CheckStep] = []
+    # Both formatters rewrite files in place. Readers like npm pack can
+    # otherwise see a truncated file while a formatter writes it (#485).
+    after_csharp = ("csharp.format",) if plan.csharp else ()
+    after_markdown = ("markdown.format",) if plan.markdown else ()
 
     if plan.csharp:
         # A stale SDK first on PATH fails CSharpier without naming the SDK, so this check names it first (#244).
@@ -225,7 +229,7 @@ def build_steps(plan: FastCheckPlan) -> Tuple[Tuple[CheckStep, ...], Tuple[Check
             ("csharp.allocation-counters", "scripts/lint_allocation_counters.py"),
         ):
             quick.append(
-                CheckStep(name, name, (*_PYTHON_LAUNCHER, script, "--paths", *plan.csharp), ("csharp.format",))
+                CheckStep(name, name, (*_PYTHON_LAUNCHER, script, "--paths", *plan.csharp), after_csharp)
             )
         # The Roslyn source checks need types: a null test needs its type
         # parameter's constraints (#240), a default needs the type it makes
@@ -237,10 +241,9 @@ def build_steps(plan: FastCheckPlan) -> Tuple[Tuple[CheckStep, ...], Tuple[Check
                 "csharp.source-checks",
                 "Roslyn source checks",
                 (*_PYTHON_LAUNCHER, ".net-tests/run_checks.py", "--source-checks"),
-                ("csharp.format",),
+                after_csharp,
             )
         )
-
 
     if plan.markdown:
         quick.append(
@@ -252,7 +255,7 @@ def build_steps(plan: FastCheckPlan) -> Tuple[Tuple[CheckStep, ...], Tuple[Check
                     "markdown.changelog",
                     "changelog length",
                     (*_PYTHON_LAUNCHER, "scripts/lint_changelog_length.py"),
-                    ("markdown.format",),
+                    after_markdown,
                 )
             )
 
@@ -262,20 +265,17 @@ def build_steps(plan: FastCheckPlan) -> Tuple[Tuple[CheckStep, ...], Tuple[Check
                 "docs.links",
                 "docs and sample reference lint",
                 (*_PYTHON_LAUNCHER, "scripts/lint_docs_links.py"),
-                ("markdown.format",) if plan.markdown else (),
+                after_markdown,
             )
         )
 
     if plan.harness:
-        # Prettier rewrites .llm Markdown, so the harness lints wait for the
-        # Markdown format when this run formats any.
-        skills_dependencies: Tuple[str, ...] = ("markdown.format",) if plan.markdown else ()
         quick.append(
             CheckStep(
                 "harness.skills-index",
                 "skills index",
                 (*_PYTHON_LAUNCHER, "scripts/generate_skills_index.py"),
-                skills_dependencies,
+                after_markdown,
             )
         )
         quick.append(
@@ -305,7 +305,14 @@ def build_steps(plan: FastCheckPlan) -> Tuple[Tuple[CheckStep, ...], Tuple[Check
         )
 
     if plan.packaging:
-        quick.append(CheckStep("pack.npm-pack", "npm pack dry run", ("npm", "pack", "--dry-run", "--no-audit", "--no-fund")))
+        quick.append(
+            CheckStep(
+                "pack.npm-pack",
+                "npm pack dry run",
+                ("npm", "pack", "--dry-run", "--no-audit", "--no-fund"),
+                after_csharp + after_markdown,
+            )
+        )
 
     if plan.csharp or plan.playmode_sources:
         quick.append(
@@ -313,6 +320,7 @@ def build_steps(plan: FastCheckPlan) -> Tuple[Tuple[CheckStep, ...], Tuple[Check
                 "csharp.playmode-sources",
                 "PlayMode source policy",
                 (*_PYTHON_LAUNCHER, "scripts/lint_playmode_sources.py"),
+                after_csharp,
             )
         )
 
@@ -329,13 +337,18 @@ def build_steps(plan: FastCheckPlan) -> Tuple[Tuple[CheckStep, ...], Tuple[Check
                 "assembly.warnings",
                 "assembly warning policy",
                 (*_PYTHON_LAUNCHER, "scripts/lint_assembly_warnings.py"),
-                ("assembly.policy",),
+                ("assembly.policy", *after_csharp),
             )
         )
 
     if plan.release_surface:
         quick.append(
-            CheckStep("release.secrets", "release credential lint", (*_PYTHON_LAUNCHER, "scripts/lint_release_secrets.py"))
+            CheckStep(
+                "release.secrets",
+                "release credential lint",
+                (*_PYTHON_LAUNCHER, "scripts/lint_release_secrets.py"),
+                after_markdown,
+            )
         )
 
     if plan.line_endings:

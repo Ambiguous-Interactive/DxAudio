@@ -93,6 +93,10 @@ class Step:
     timeout_seconds: float = DEFAULT_STEP_TIMEOUT_SECONDS
 
 
+# npm, the text checks and the compiler (via doc snippets) read both
+# file types. Wait for both in-place writes before reading either (#485).
+BOTH_FORMATTERS = ("csharp.format", "markdown.format")
+
 # The lane table is the single source of truth for the gate. Dependencies may
 # cross lanes (Markdown formatting rewrites .llm Markdown, so the harness
 # lints wait for it) and are validated as an acyclic graph at import time.
@@ -115,7 +119,7 @@ LANES: Tuple[Tuple[str, Tuple[Step, ...]], ...] = (
                 "csharp.analysis",
                 "Locked C# compatibility and tests",
                 (*_PYTHON_LAUNCHER, ".net-tests/run_checks.py"),
-                ("csharp.format",),
+                BOTH_FORMATTERS,
                 timeout_seconds=LONG_STEP_TIMEOUT_SECONDS,
             ),
             Step(
@@ -175,7 +179,7 @@ LANES: Tuple[Tuple[str, Tuple[Step, ...]], ...] = (
     (
         "harness",
         (
-            Step("harness.brand", "Generated brand assets", (*_PYTHON_LAUNCHER, "scripts/brand_check.py")),
+            Step("harness.brand", "Generated brand assets", (*_PYTHON_LAUNCHER, "scripts/brand_check.py"), ("csharp.format",)),
             Step(
                 "harness.captures",
                 "Manual screenshots",
@@ -233,24 +237,25 @@ LANES: Tuple[Tuple[str, Tuple[Step, ...]], ...] = (
                 "assembly.warnings",
                 "Assembly warning policy",
                 (*_PYTHON_LAUNCHER, "scripts/lint_assembly_warnings.py", "--verbose"),
-                ("assembly.policy",),
+                ("assembly.policy", "csharp.format"),
             ),
             Step("harness.python", "Strict Python policy", ("npm", "run", "lint:python")),
             # CI runs the same script, so a workflow that CI's actionlint rejects fails here first (#256).
             Step("harness.workflows", "Workflow lint (actionlint, shellcheck)", ("npm", "run", "lint:workflows")),
-            Step("harness.text", "Repository text checks", (*_PYTHON_LAUNCHER, ".github/scripts/check_text_files.py"), ("markdown.format",)),
+            Step("harness.text", "Repository text checks", (*_PYTHON_LAUNCHER, ".github/scripts/check_text_files.py"), BOTH_FORMATTERS),
             Step("harness.spelling", "Product documentation spelling", ("npm", "run", "lint:spelling"), ("markdown.format",)),
             Step(
                 "harness.upstream-coverage",
                 "Pinned upstream checks",
                 (*_PYTHON_LAUNCHER, ".github/checks/unity_helpers_coverage.py", "--validate", "--require-complete"),
-                ("csharp.format",),
+                BOTH_FORMATTERS,
                 timeout_seconds=LONG_STEP_TIMEOUT_SECONDS,
             ),
             Step(
                 "csharp.playmode",
                 "PlayMode source policy",
                 (*_PYTHON_LAUNCHER, "scripts/lint_playmode_sources.py", "--verbose"),
+                ("csharp.format",),
             ),
         ),
     ),
@@ -268,7 +273,7 @@ LANES: Tuple[Tuple[str, Tuple[Step, ...]], ...] = (
     (
         "pack",
         (
-            Step("pack.npm-pack", "Consumer package validation", (*_PYTHON_LAUNCHER, ".github/scripts/package_check.py")),
+            Step("pack.npm-pack", "Consumer package validation", (*_PYTHON_LAUNCHER, ".github/scripts/package_check.py"), BOTH_FORMATTERS),
         ),
     ),
 )
@@ -982,11 +987,9 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         print(json.dumps(plan_document(lanes), indent=2))
         return 0
 
-    # The scan only pays for itself when a selected step would consume it:
-    # a full run selects every step, and an --only run of a scoped step
-    # wants its verdict; anything else keeps whole-tree steps and skips the
-    # scan's git cost entirely.
-    scan_needed = not requested or any(name in SCOPED_STEP_NAMES for name in requested)
+    # An --only reader can pull in formatters. Scope those dependencies
+    # against the same diff as a full run.
+    scan_needed = not requested or bool(SCOPED_STEP_NAMES & expand_selection(requested))
     scope = DiffScope()
     base_sha = resolve_base_sha(options.base) if scan_needed else None
     if base_sha:
