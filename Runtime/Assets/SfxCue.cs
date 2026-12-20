@@ -174,7 +174,7 @@ namespace WallstopStudios.DxAudio
         )]
         private DspGraphAsset _graph;
 
-        /// <summary>Builds a cue in code from additive options, for tests and runtime authoring.</summary>
+        /// <summary>Builds a cue in code, for tests and for games that author audio at runtime.</summary>
         public static SfxCue Create(in SfxCueOptions options)
         {
             SfxCue cue = CreateInstance<SfxCue>();
@@ -200,45 +200,6 @@ namespace WallstopStudios.DxAudio
             cue._chain = options.Chain;
             cue._graph = options.Graph;
             return cue;
-        }
-
-        /// <summary>Builds a cue in code, for tests and for games that author cues at runtime.</summary>
-        public static SfxCue Create(
-            IEnumerable<SfxVariant> variants,
-            string key = null,
-            SfxPriority priority = SfxPriority.Medium,
-            float minimumIntervalSeconds = DefaultMinimumIntervalSeconds,
-            bool loop = false,
-            float volume = 1f,
-            float pitchJitter = 0f,
-            float spatialBlend = 0f,
-            float falloffStartUnits = 10f,
-            float falloffEndUnits = 40f,
-            bool heardCentred = false,
-            SfxCue followsTakeOf = null,
-            bool ignoresListenerPause = false,
-            AudioMixerGroup mixerGroupOverride = null,
-            DspChainAsset chain = null
-        )
-        {
-            SfxCueOptions options = new(variants)
-            {
-                Key = key,
-                Priority = priority,
-                MinimumIntervalSeconds = minimumIntervalSeconds,
-                Loop = loop,
-                Volume = volume,
-                PitchJitter = pitchJitter,
-                SpatialBlend = spatialBlend,
-                FalloffStartUnits = falloffStartUnits,
-                FalloffEndUnits = falloffEndUnits,
-                HeardCentred = heardCentred,
-                FollowsTakeOf = followsTakeOf,
-                IgnoresListenerPause = ignoresListenerPause,
-                MixerGroupOverride = mixerGroupOverride,
-                Chain = chain,
-            };
-            return Create(in options);
         }
 
         internal static void AppendClips(List<SfxVariant> takes, IReadOnlyList<UnityEngine.Object> clips)

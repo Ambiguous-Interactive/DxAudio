@@ -83,8 +83,15 @@ namespace WallstopStudios.DxAudio.Samples
             _humClip = MakeTone("Hum", 220f, 1f);
             _musicClip = MakeTone("Music", 330f, 4f);
 
-            _blipCue = SfxCue.Create(new SfxVariant[] { new SfxVariant(_blipClip) }, key: "blip", volume: 0.6f);
-            _humCue = SfxCue.Create(new SfxVariant[] { new SfxVariant(_humClip) }, key: "hum", volume: 0.25f, loop: true);
+            _blipCue = SfxCue.Create(new SfxCueOptions(new SfxVariant[] { new SfxVariant(_blipClip) }) { Key = "blip", Volume = 0.6f });
+            _humCue = SfxCue.Create(
+                new SfxCueOptions(new SfxVariant[] { new SfxVariant(_humClip) })
+                {
+                    Key = "hum",
+                    Loop = true,
+                    Volume = 0.25f,
+                }
+            );
             _sfxLibrary = SfxLibrary.Create(new SfxCue[] { _blipCue, _humCue }, voiceCount: 8, loopingVoiceLimit: 2);
             _sfx.Library = _sfxLibrary;
 

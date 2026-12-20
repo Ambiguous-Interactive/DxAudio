@@ -92,7 +92,16 @@ namespace WallstopStudios.DxAudio.Validation
                     "out"
                 )
             );
-            _dryCue = _ownedObjects.Track(SfxCue.Create(new[] { new SfxVariant(clip) }, key: "smoke-dry", volume: 0.8f, minimumIntervalSeconds: 0f));
+            _dryCue = _ownedObjects.Track(
+                SfxCue.Create(
+                    new SfxCueOptions(new[] { new SfxVariant(clip) })
+                    {
+                        Key = "smoke-dry",
+                        MinimumIntervalSeconds = 0f,
+                        Volume = 0.8f,
+                    }
+                )
+            );
             _shapedCue = _ownedObjects.Track(
                 SfxCue.Create(
                     new SfxCueOptions(new[] { new SfxVariant(shapedClip) })
@@ -123,7 +132,16 @@ namespace WallstopStudios.DxAudio.Validation
                 _syntheticExpectedSeconds = expectedFrames / (double)expectedRate;
             }
 
-            _syntheticCue = _ownedObjects.Track(SfxCue.Create(new[] { SfxVariant.FromRecipe(syntheticRecipe) }, key: "smoke-synthetic", volume: 0.8f, minimumIntervalSeconds: 0f));
+            _syntheticCue = _ownedObjects.Track(
+                SfxCue.Create(
+                    new SfxCueOptions(new[] { SfxVariant.FromRecipe(syntheticRecipe) })
+                    {
+                        Key = "smoke-synthetic",
+                        MinimumIntervalSeconds = 0f,
+                        Volume = 0.8f,
+                    }
+                )
+            );
             SfxLibrary library = _ownedObjects.Track(SfxLibrary.Create(new[] { _dryCue, _shapedCue, _syntheticCue }, voiceCount: 4, loopingVoiceLimit: 0));
             player.Library = library;
         }

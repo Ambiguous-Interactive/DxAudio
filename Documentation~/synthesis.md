@@ -37,7 +37,7 @@ public sealed class FirstKick : MonoBehaviour
             "out"
         );
         SfxRenderRecipe recipe = new SfxRenderRecipe(_graph, seed: 81UL, lengthSeconds: 0.5f);
-        _cue = SfxCue.Create(new[] { SfxVariant.FromRecipe(recipe) }, key: "kick");
+        _cue = SfxCue.Create(new SfxCueOptions(new[] { SfxVariant.FromRecipe(recipe) }) { Key = "kick" });
         _library = SfxLibrary.Create(new[] { _cue }, voiceCount: 1, loopingVoiceLimit: 0);
         SfxPlayer player = GetComponent<SfxPlayer>();
         player.Library = _library;
@@ -113,7 +113,8 @@ Call `DspVibeAsset.TryGenerate` with a seed and the number of takes you want. Ch
 `Explore` for uniform draws across the ranges or `Roll` for new seeds and the range shapes you authored.
 Check the returned error on failure. On success, check `result.Selected.Count` before picking a candidate.
 The quality gate can reject a batch. Pass an accepted candidate to `TryCaptureVariant` to keep its settings
-in a recipe. You can use the returned variant in `SfxCue.Create`.
+in a recipe. Put the returned variant in the takes that you give `SfxCueOptions`, and pass the options to
+`SfxCue.Create`.
 
 When the sequencer drives the kick, the generator measures the pattern you wrote. Try a zero on the first
 step to leave the first 0.125 seconds silent. A kick with its default trigger still plays at the start.
