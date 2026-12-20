@@ -63,6 +63,10 @@ Set the factory outside playback when possible. If a callback changes it, the cu
 the original streams. The next play prepares the new streams. If that factory replaces itself again,
 the play returns `false` with `NoVoice`. Existing voices keep playing.
 
+By default, a cue that follows its leader's take skips the take draw. Set `SfxPlayer.ConsumeTakeDrawOnFollow` to
+`true` to keep seeded take and pitch draws in pairs. The player discards one draw before pitch and keeps the
+leader's take number. A missing match uses the normal take draw. An explicit `VariantIndex` still skips it.
+
 ### Change one play
 
 Pass `SfxPlayOptions` to change one play without another cue asset. A value you do not set plays as

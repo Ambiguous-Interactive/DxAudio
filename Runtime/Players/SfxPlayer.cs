@@ -147,6 +147,17 @@ namespace WallstopStudios.DxAudio
             }
         }
 
+        /// <summary>Whether to draw and discard a take before pitch when a cue follows its leader's take. Defaults to false.</summary>
+        /// <remarks>
+        /// Enable this to keep seeded take and pitch draws in pairs when <see cref="SfxCue.FollowsTakeOf"/> finds a match.
+        /// An explicit <see cref="SfxPlayOptions.VariantIndex"/> still skips the take draw.
+        /// </remarks>
+        public bool ConsumeTakeDrawOnFollow
+        {
+            get => _playback.ConsumeTakeDrawOnFollow;
+            set => _playback.ConsumeTakeDrawOnFollow = value;
+        }
+
         /// <summary>The game's sound on/off setting. Muting keeps every voice's state, so loops resume on unmute.</summary>
         public bool Muted
         {

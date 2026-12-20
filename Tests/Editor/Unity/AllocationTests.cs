@@ -517,6 +517,46 @@ namespace WallstopStudios.DxAudio.Tests.Editor
         }
 
         [Test]
+        public void DrawingBeforeThePitchOfAFollowedTakeDoesNotAllocate()
+        {
+            const int Seed = 81;
+            using MadeObjects made = new();
+            SfxCue leader = Cue(made);
+            SfxCue follower = made.Track(
+                SfxCue.Create(new SfxCueOptions(new[] { new SfxVariant(Clip(made)), new SfxVariant(Clip(made)) }) { FollowsTakeOf = leader, MinimumIntervalSeconds = 0f })
+            );
+            SfxPlayer player = SfxPlayer(made, SfxLibrary.Create(new[] { leader, follower }, voiceCount: 1, drawSeed: Seed));
+            CountingRandom takeAndPitch = new();
+            player.RandomFactory = seed => seed == Seed ? takeAndPitch : new CountingRandom();
+            player.ConsumeTakeDrawOnFollow = true;
+            AudioSource voice = player.GetComponentInChildren<AudioSource>();
+            Assert.That(player.Play(leader), Is.True);
+            voice.Stop();
+
+            AudioClip expected = follower.Variants[1].Clip;
+            int matched = 0;
+            void Follow()
+            {
+                if (player.Play(follower) && voice.clip == expected)
+                {
+                    ++matched;
+                }
+                voice.Stop();
+            }
+
+            for (int index = 0; index < WarmupCalls; ++index)
+            {
+                Follow();
+            }
+            Assert.That(matched, Is.EqualTo(WarmupCalls));
+            matched = 0;
+            int before = takeAndPitch.Draws;
+            AllocationCounter.AssertNoAllocations(Follow, MeasuredCalls, "A followed take with one draw before pitch");
+            Assert.That(matched, Is.EqualTo(MeasuredCalls));
+            Assert.That(takeAndPitch.Draws - before, Is.EqualTo(2 * MeasuredCalls));
+        }
+
+        [Test]
         public void PlayingByKeyDoesNotAllocate()
         {
             using MadeObjects made = new();
@@ -2059,6 +2099,17 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             long allocations = AllocationCounter.Count(allocate, 1);
 
             Assert.That(allocations, Is.EqualTo(1));
+        }
+
+        private sealed class CountingRandom : ISfxRandom
+        {
+            internal int Draws { get; private set; }
+
+            public double NextDouble()
+            {
+                ++Draws;
+                return 0.75;
+            }
         }
     }
 }
