@@ -220,6 +220,38 @@ namespace WallstopStudios.DxAudio.Tests.Editor
         }
 
         [Test]
+        public void CheckingAPlayAndResolvingItsSampleAllocateNothing()
+        {
+            const int Attempts = 100_000;
+            const long Issued = (7L << 32) + 0x80000000L;
+            SfxVoiceHandle current = new(1, int.MinValue, 7);
+            SfxVoiceHandle stale = new(1, int.MinValue, 6);
+            int resolved = 0;
+            int refused = 0;
+            void Seek()
+            {
+                if (current.Matches(Issued) && SfxVoiceSeek.TryResolve(0.125f, 0.125f, 2f, 8_000, 4_000, false, out int sample, out bool ended) && !ended && sample == 3_000)
+                {
+                    ++resolved;
+                }
+                if (!stale.Matches(Issued) && !current.Equals(stale) && current.GetHashCode() != stale.GetHashCode())
+                {
+                    ++refused;
+                }
+            }
+
+            for (int warmup = 0; warmup < 16; ++warmup)
+            {
+                Seek();
+            }
+            resolved = 0;
+            refused = 0;
+            AllocationCounter.AssertNoAllocations(Seek, Attempts, "Voice identity, stale rejection and sample selection");
+            Assert.That(resolved, Is.EqualTo(Attempts));
+            Assert.That(refused, Is.EqualTo(Attempts));
+        }
+
+        [Test]
         public void HashingMusicAndStreamKeysDoesNotAllocate()
         {
             MusicAttenuation attenuation = new(0.5f, 1_000f, 100f);

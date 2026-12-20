@@ -346,8 +346,25 @@ namespace WallstopStudios.DxAudio.Tests.Editor
                 Assert.That(reused.GetHashCode(), Is.EqualTo(previous.GetHashCode()));
                 AssertRejected(first, previous);
                 AssertRejected(second, reused);
+                Assert.That(previous.ToVoiceHandle(), Is.Not.EqualTo(reused.ToVoiceHandle()));
+                Assert.That(first.IsPlaying(previous.ToVoiceHandle()), Is.False);
+                Assert.That(first.TrySeekFromStart(previous.ToVoiceHandle(), 0f), Is.False);
+                Assert.That(first.TrySetPosition(previous.ToVoiceHandle(), Vector3.right), Is.False);
+                Assert.That(first.IsPlaying(reused.ToVoiceHandle()), Is.True);
                 Assert.That(first.StopLoop(new SfxLoopHandle(reused.voice, reused.lease)), Is.True);
                 Assert.That(second.StopLoop(current), Is.True);
+
+                SfxCue oneShot = Cue(made, loop: false);
+                counter.SetValue(null, (1L << 32) + int.MaxValue);
+                Assert.That(first.TryPlay(oneShot, out SfxVoiceHandle negative), Is.True);
+                Assert.That(negative.lease, Is.EqualTo(int.MinValue));
+                Assert.That(first.IsPlaying(negative), Is.True);
+                first.StopAll();
+                counter.SetValue(null, (2L << 32) + int.MaxValue);
+                Assert.That(first.TryPlay(oneShot, out SfxVoiceHandle wrapped), Is.True);
+                Assert.That(wrapped.lease, Is.EqualTo(negative.lease));
+                Assert.That(first.IsPlaying(negative), Is.False);
+                Assert.That(first.IsPlaying(wrapped), Is.True);
             }
             finally
             {

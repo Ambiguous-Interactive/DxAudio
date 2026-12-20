@@ -7,6 +7,7 @@ All notable changes to this package are documented here. The format follows [Kee
 ### Added
 
 - Add typed equality and allocation-free hashing to `SfxDropCounts`, `SfxVoiceState` and `SfxVariation` ([#518](https://github.com/Ambiguous-Interactive/DxAudio/issues/518)).
+- Add `SfxPlayer.TryPlay` and `SfxLoopHandle.ToVoiceHandle` to check, move or seek one playing voice from its starting offset ([#522](https://github.com/Ambiguous-Interactive/DxAudio/issues/522)).
 
 ## [0.7.0] - 2026-12-20
 

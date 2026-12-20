@@ -1,0 +1,92 @@
+namespace WallstopStudios.DxAudio.Tests.Editor
+{
+    using NUnit.Framework;
+
+    public sealed class SfxVoiceHandleTests
+    {
+        [Test]
+        public void OnlyTheSameVoiceLeaseAndGenerationIdentifyTheSamePlay()
+        {
+            SfxVoiceHandle issued = new(1, int.MinValue, 7);
+            SfxVoiceHandle copy = new(1, int.MinValue, 7);
+            SfxVoiceHandle reused = new(1, int.MinValue, 8);
+            Assert.That(issued.voice, Is.EqualTo(1));
+            Assert.That(issued.lease, Is.EqualTo(int.MinValue));
+            Assert.That(issued, Is.EqualTo(copy));
+            Assert.That(issued.Equals((object)copy), Is.True);
+            Assert.That(issued.GetHashCode(), Is.EqualTo(copy.GetHashCode()));
+            Assert.That(issued, Is.Not.EqualTo(new SfxVoiceHandle(2, int.MinValue, 7)));
+            Assert.That(issued, Is.Not.EqualTo(new SfxVoiceHandle(1, int.MinValue + 1, 7)));
+            Assert.That(issued, Is.Not.EqualTo(reused));
+            Assert.That(issued.GetHashCode(), Is.Not.EqualTo(reused.GetHashCode()));
+            Assert.That(issued.Matches((7L << 32) + 0x80000000L), Is.True);
+            Assert.That(reused.Matches((7L << 32) + 0x80000000L), Is.False);
+            Assert.That(issued.Matches((7L << 32) + 1), Is.False);
+            Assert.That(new SfxVoiceHandle(1, 1, int.MinValue).Matches(long.MinValue + 1), Is.True);
+            Assert.That(new SfxVoiceHandle(), Is.EqualTo(SfxVoiceHandle.Invalid));
+            Assert.That(SfxVoiceHandle.Invalid.Matches(0L), Is.False);
+            Assert.That(new SfxVoiceHandle(1, 0, 7).Matches(7L << 32), Is.False);
+            Assert.That(new SfxVoiceHandle(1, 5, 0).Matches(5L), Is.False);
+        }
+
+        [TestCase(0f, 0.125f, 2f, false, 1000, false, TestName = "A zero seek restores the unscaled trim")]
+        [TestCase(0.125f, 0.125f, 2f, false, 3000, false, TestName = "Only elapsed time scales with pitch")]
+        [TestCase(0.1251f, 0f, 1f, false, 1001, false, TestName = "A fractional seek rounds to the nearest sample")]
+        [TestCase(0.49999f, 0f, 1f, false, 3999, false, TestName = "Rounding cannot leave the clip early")]
+        [TestCase(0.375f, 0.125f, 1f, false, 0, true, TestName = "The exact end of a pass is silent")]
+        [TestCase(float.MaxValue, 0.125f, 3f, false, 0, true, TestName = "A very late seek expires a single pass")]
+        [TestCase(0.25f, 0f, 2f, true, 0, false, TestName = "A continuous loop wraps at the end")]
+        [TestCase(6.25f, 0f, 0.5f, true, 1000, false, TestName = "A continuous loop can cross many cycles")]
+        [TestCase(float.MaxValue, 0f, 3f, true, 0, false, TestName = "A very late seek still wraps a continuous loop")]
+        public void SeekResolvesTheSampleOrTheEndOfThePass(float elapsed, float offset, float pitch, bool continuous, int expectedSample, bool expectedEnd)
+        {
+            Assert.That(SfxVoiceSeek.TryResolve(elapsed, offset, pitch, 8000, 4000, continuous, out int sample, out bool ended), Is.True);
+            Assert.That(ended, Is.EqualTo(expectedEnd));
+            Assert.That(sample, Is.EqualTo(expectedSample));
+        }
+
+        [TestCase(0.7f, 5600, 0f, 1f)]
+        [TestCase(0.9f, 7200, 0f, 1f)]
+        [TestCase(0.345f, 5600, 0.01f, 2f)]
+        public void TheRepresentableEndOfTheFirstPassExpiresOrWraps(float elapsed, int samples, float offset, float pitch)
+        {
+            Assert.That(SfxVoiceSeek.TryResolve(elapsed, offset, pitch, 8000, samples, false, out _, out bool ended), Is.True);
+            Assert.That(ended, Is.True);
+            Assert.That(SfxVoiceSeek.TryResolve(elapsed, offset, pitch, 8000, samples, true, out int sample, out ended), Is.True);
+            Assert.That(ended, Is.False);
+            Assert.That(sample, Is.Zero);
+        }
+
+        [Test]
+        public void AContinuousLoopWrapsAtTheRepresentableEndOfALaterPass()
+        {
+            Assert.That(SfxVoiceSeek.TryResolve(1.4f, 0f, 1f, 8000, 5600, true, out int sample, out bool ended), Is.True);
+            Assert.That(ended, Is.False);
+            Assert.That(sample, Is.Zero);
+        }
+
+        [TestCase(3600f, 48000, 6243, 3)]
+        [TestCase(86400f, 48000, 6243, 72)]
+        [TestCase(16777216f, 8000, 5600, 2400)]
+        public void ALongRunningLoopKeepsWholeSamplesPastAWrap(float elapsed, int frequency, int samples, int expected)
+        {
+            Assert.That(SfxVoiceSeek.TryResolve(elapsed, 0f, 1f, frequency, samples, true, out int sample, out bool ended), Is.True);
+            Assert.That(ended, Is.False);
+            Assert.That(sample, Is.EqualTo(expected));
+        }
+
+        [TestCase(-1f, 1f, 8000, 4000)]
+        [TestCase(float.NaN, 1f, 8000, 4000)]
+        [TestCase(float.PositiveInfinity, 1f, 8000, 4000)]
+        [TestCase(0f, float.NaN, 8000, 4000)]
+        [TestCase(0f, float.PositiveInfinity, 8000, 4000)]
+        [TestCase(0f, 0f, 8000, 4000)]
+        [TestCase(0f, 1f, 0, 4000)]
+        [TestCase(0f, 1f, 8000, 0)]
+        public void BadTimePitchOrClipCannotSeekOrExpireAPlay(float elapsed, float pitch, int frequency, int samples)
+        {
+            Assert.That(SfxVoiceSeek.TryResolve(elapsed, 0f, pitch, frequency, samples, false, out _, out bool ended), Is.False);
+            Assert.That(ended, Is.False);
+        }
+    }
+}

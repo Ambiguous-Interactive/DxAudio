@@ -34,6 +34,12 @@ namespace WallstopStudios.DxAudio
             _generation = unchecked((int)(issued >> 32));
         }
 
+        /// <summary>Returns the voice handle for this loop. A handle rebuilt from the public fields has no generation and returns an invalid handle.</summary>
+        public SfxVoiceHandle ToVoiceHandle()
+        {
+            return _generation == 0 || lease == 0 ? SfxVoiceHandle.Invalid : new SfxVoiceHandle(voice, lease, _generation);
+        }
+
         public bool Equals(SfxLoopHandle other)
         {
             return voice == other.voice && lease == other.lease;
@@ -230,9 +236,9 @@ namespace WallstopStudios.DxAudio
                     if (value)
                     {
                         // Check even silent holds. Only playback distinguishes an unload from a pending start.
-                        bool usable = voice != null;
+                        bool usable = IsUsable(voice);
                         bool playing = usable && voice.isPlaying;
-                        if ((playing || _plays[index].Held) && (!usable || VoiceClip.HasLostSoundForSource(voice, playing)))
+                        if ((playing || _plays[index].Held) && (!usable || HasLostPlay(voice, playing, _plays[index])))
                         {
                             StopVoice(index);
                             continue;
@@ -341,6 +347,16 @@ namespace WallstopStudios.DxAudio
         private bool _subscribedLibraryUnload;
         private bool _subscribedAudioConfig;
         private Func<AudioClip, bool> _clipInUsePredicate;
+
+        private static bool IsUsable(AudioSource source)
+        {
+            return source != null && source.isActiveAndEnabled;
+        }
+
+        private static bool HasLostPlay(AudioSource source, bool playing, in VoicePlayback active)
+        {
+            return (active.Held && source.clip != active.clip) || VoiceClip.HasLostSoundForSource(source, playing);
+        }
 
         private static bool RunsInPlace(SfxDspOverrideMode mode)
         {
@@ -503,6 +519,110 @@ namespace WallstopStudios.DxAudio
             return TryStart(cue, PlaybackMode.OneShot, options, out _);
         }
 
+        /// <summary>Plays a one-shot by key. A failed play returns <see cref="SfxVoiceHandle.Invalid"/>.</summary>
+        public bool TryPlay(string key, out SfxVoiceHandle handle)
+        {
+            return TryPlay(key, AsAuthored, out handle);
+        }
+
+        /// <summary>Plays a one-shot by key with changes for this play. The handle does not reserve the voice.</summary>
+        public bool TryPlay(string key, in SfxPlayOptions options, out SfxVoiceHandle handle)
+        {
+#if UNITY_EDITOR
+            using MixMonitorPerformanceCapture.PlayScope measurement = MixMonitorPerformanceCapture.MeasurePlay(this);
+#endif
+            bool started = TryStart(key, PlaybackMode.OneShot, options, out SfxLoopHandle claim);
+            handle = claim.ToVoiceHandle();
+            return started;
+        }
+
+        /// <summary>Plays a one-shot by reference. A failed play returns <see cref="SfxVoiceHandle.Invalid"/>.</summary>
+        public bool TryPlay(SfxCue cue, out SfxVoiceHandle handle)
+        {
+            return TryPlay(cue, AsAuthored, out handle);
+        }
+
+        /// <summary>Plays a one-shot by reference with changes for this play. The handle does not reserve the voice.</summary>
+        public bool TryPlay(SfxCue cue, in SfxPlayOptions options, out SfxVoiceHandle handle)
+        {
+#if UNITY_EDITOR
+            using MixMonitorPerformanceCapture.PlayScope measurement = MixMonitorPerformanceCapture.MeasurePlay(this);
+#endif
+            bool started = TryStart(cue, PlaybackMode.OneShot, options, out SfxLoopHandle claim);
+            handle = claim.ToVoiceHandle();
+            return started;
+        }
+
+        /// <summary>Whether this exact play is running, including when muted.</summary>
+        /// <remarks>A waiting or paused play and a driven loop between passes return false. Use <see cref="IsLoopHeld"/> to check a hold.</remarks>
+        public bool IsPlaying(in SfxVoiceHandle handle)
+        {
+            int index = handle.voice;
+            if (index < 0 || _plays.Length <= index || !handle.Matches(_plays[index].issued))
+            {
+                return false;
+            }
+
+            ref VoicePlayback active = ref _plays[index];
+            if (_paused || active.paused || (0d < active.startsAt && AudioSettings.dspTime < active.startsAt))
+            {
+                return false;
+            }
+
+            AudioSource voice = _voices[index];
+            return IsUsable(voice)
+                && voice.isPlaying
+                && (!AudioListener.pause || voice.ignoreListenerPause)
+                && active.clip != null
+                && voice.clip == active.clip
+                && active.clip.loadState == AudioDataLoadState.Loaded;
+        }
+
+        /// <summary>Places a playing spatial voice in world space and replaces its follow target.</summary>
+        /// <returns>False for a 2D cue, a nonfinite position or a play that is not running.</returns>
+        public bool TrySetPosition(in SfxVoiceHandle handle, Vector3 position)
+        {
+            return IsPlaying(handle) && TryPlaceVoice(handle.voice, position);
+        }
+
+        /// <summary>Seeks from this take's starting offset, scaling elapsed seconds by the current pitch.</summary>
+        /// <remarks>
+        /// Continuous loops wrap. A seek to or past the end stops a one-shot or ends one driven pass.
+        /// Its loop stays held for <see cref="RestartLoop"/>. A seek leaves the take, gain, fade and rate limit alone.
+        /// </remarks>
+        /// <returns>True for a seek or an end. False for a negative or nonfinite time or a play that is not running.</returns>
+        public bool TrySeekFromStart(in SfxVoiceHandle handle, float elapsedSeconds)
+        {
+            if (!IsPlaying(handle))
+            {
+                return false;
+            }
+
+            int index = handle.voice;
+            ref VoicePlayback active = ref _plays[index];
+            AudioSource voice = _voices[index];
+            AudioClip clip = active.clip;
+            bool continuous = active.mode == PlaybackMode.Continuous;
+            if (!SfxVoiceSeek.TryResolve(elapsedSeconds, active.offset, voice.pitch, clip.frequency, clip.samples, continuous, out int sample, out bool ended))
+            {
+                return false;
+            }
+
+            if (!ended)
+            {
+                voice.timeSamples = sample;
+            }
+            else if (active.mode == PlaybackMode.Driven)
+            {
+                voice.Stop();
+            }
+            else
+            {
+                StopVoice(index);
+            }
+            return true;
+        }
+
         /// <summary>Starts a looping cue that holds its voice until <see cref="StopLoop"/> is given the handle.</summary>
         public bool TryPlayLooping(SfxCue cue, out SfxLoopHandle handle)
         {
@@ -591,7 +711,7 @@ namespace WallstopStudios.DxAudio
             int index = handle.voice;
             ref VoicePlayback active = ref _plays[index];
             AudioSource voice = _voices[index];
-            if (!active.driven || (AudioListener.pause && !voice.ignoreListenerPause))
+            if (active.mode != PlaybackMode.Driven || (AudioListener.pause && !voice.ignoreListenerPause))
             {
                 return false;
             }
@@ -622,7 +742,7 @@ namespace WallstopStudios.DxAudio
                 return false;
             }
 
-            if (VoiceClip.HasLostSound(_voices[handle.voice]))
+            if (HasLostHold(handle.voice))
             {
                 StopVoice(handle.voice);
                 return false;
@@ -664,32 +784,7 @@ namespace WallstopStudios.DxAudio
         /// <returns>False for a 2D cue, a nonfinite placement or a handle the player no longer holds.</returns>
         public bool TrySetLoopPosition(in SfxLoopHandle handle, Vector3 position)
         {
-            if (!IsLoopHeld(handle))
-            {
-                return false;
-            }
-
-            ref VoicePlayback active = ref _plays[handle.voice];
-            if (!(0f < active.blend) || !TryPosition(position, active.centred, out Vector3 location))
-            {
-                return false;
-            }
-
-            AudioSource voice = _voices[handle.voice];
-            voice.transform.position = location;
-            if (!active.placed)
-            {
-                voice.spatialBlend = active.blend;
-                active.placed = true;
-            }
-
-            // An explicit place replaces a follow target, so the next update does not move the voice back.
-            active.follow = null;
-            if (active.animated && !active.fading)
-            {
-                EndAnimation(ref active);
-            }
-            return true;
+            return IsLoopHeld(handle) && TryPlaceVoice(handle.voice, position);
         }
 
         /// <summary>Stops the loop <paramref name="handle"/> holds. A stale handle stops nothing.</summary>
@@ -843,7 +938,7 @@ namespace WallstopStudios.DxAudio
             for (int slot = _heldCount - 1; 0 <= slot; --slot)
             {
                 int index = _heldVoices[slot];
-                if (VoiceClip.HasLostSound(_voices[index]))
+                if (HasLostHold(index))
                 {
                     StopVoice(index);
                 }
@@ -956,7 +1051,7 @@ namespace WallstopStudios.DxAudio
             }
 
             state = ReadVoiceStateUnchecked(voice, repairLostSound);
-            lease = unchecked((int)_plays[voice].loop);
+            lease = unchecked((int)_plays[voice].LoopLease);
             return true;
         }
 
@@ -965,9 +1060,9 @@ namespace WallstopStudios.DxAudio
         {
             AudioSource source = _voices[voice];
             ref VoicePlayback active = ref _plays[voice];
-            bool usable = source != null;
+            bool usable = IsUsable(source);
             bool playing = usable && source.isPlaying;
-            bool lost = (playing || active.paused || active.Held) && (!usable || VoiceClip.HasLostSoundForSource(source, playing));
+            bool lost = (playing || active.paused || active.Held) && (!usable || HasLostPlay(source, playing, active));
             // Stopping an unloaded source hides the lost data. Release its lease in the same operation.
             if (repairLostSound && lost)
             {
@@ -1211,7 +1306,7 @@ namespace WallstopStudios.DxAudio
                             : _playback.TryResolve(cue, context, ref _pendingClip, out play)
                     )
                     && VoiceClip.CanStart(play.Clip);
-                if (resolved && !_rebuildPending && voice != null)
+                if (resolved && !_rebuildPending && IsUsable(voice))
                 {
                     // A stopped one-shot cannot resume, even if a cold effect cancels its replacement.
                     bool wasPaused = _plays[index].paused;
@@ -1253,7 +1348,7 @@ namespace WallstopStudios.DxAudio
                 }
             }
 
-            if (!seeded || rebuilt || _busPending || voice == null)
+            if (!seeded || rebuilt || _busPending || !IsUsable(voice))
             {
                 if (effectsEntered && !rebuilt)
                 {
@@ -1281,16 +1376,15 @@ namespace WallstopStudios.DxAudio
             }
 
             _roundRobin = index + 1;
-            // Publish the new loop and seek position only after callbacks that can stop or replace a voice.
+            // Publish the new play only after callbacks that can stop or replace a voice.
             Configure(index, cue, play, options, position, follow, mode);
             ref VoicePlayback active = ref _plays[index];
             active.priority = priority;
             active.startedAt = (float)now;
-            SfxLoopHandle started = new();
+            active.issued = NextLease();
+            SfxLoopHandle started = new(index, active.issued);
             if (looping)
             {
-                active.loop = NextLease();
-                started = new SfxLoopHandle(index, active.loop);
                 active.slot = _heldCount;
                 _heldVoices[_heldCount++] = index;
             }
@@ -1301,7 +1395,7 @@ namespace WallstopStudios.DxAudio
             {
                 history.stolen = history.current;
             }
-            history.current = looping ? started.lease : unchecked((int)NextLease());
+            history.current = started.lease;
 #endif
 
             StartVoice(voice, ref active, delaySeconds, startDspTime);
@@ -1320,8 +1414,9 @@ namespace WallstopStudios.DxAudio
             AudioSource voice = _voices[index];
             voice.clip = play.Clip;
             ref VoicePlayback active = ref _plays[index];
-            active.driven = mode == PlaybackMode.Driven;
-            active.offset = active.driven ? AudioClipStart.Clamped(play.Clip, play.Variant.StartTimeSeconds) : play.StartSeconds;
+            active.mode = mode;
+            active.clip = play.Clip;
+            active.offset = mode == PlaybackMode.Driven ? AudioClipStart.Clamped(play.Clip, play.Variant.StartTimeSeconds) : play.StartSeconds;
             voice.time = active.offset;
             // Scale the limited take level, as a loop gain does, so a cue authored above one still gets quieter.
             float volumeScale = options.VolumeScale;
@@ -1362,7 +1457,7 @@ namespace WallstopStudios.DxAudio
             active.centred = cue.IsHeardCentred;
             active.placed = position.HasValue && cue.IsPositional;
             voice.spatialBlend = active.placed ? active.blend : 0f;
-            if (active.placed || (cue.IsLooping && cue.IsPositional))
+            if (cue.IsPositional)
             {
                 if (voice.maxDistance < cue.FalloffStartUnits)
                 {
@@ -1691,6 +1786,31 @@ namespace WallstopStudios.DxAudio
             }
         }
 
+        private bool TryPlaceVoice(int index, Vector3 position)
+        {
+            ref VoicePlayback active = ref _plays[index];
+            if (!(0f < active.blend) || !TryPosition(position, active.centred, out Vector3 location))
+            {
+                return false;
+            }
+
+            AudioSource voice = _voices[index];
+            voice.transform.position = location;
+            if (!active.placed)
+            {
+                voice.spatialBlend = active.blend;
+                active.placed = true;
+            }
+
+            // An explicit place replaces a follow target, so the next update does not move the voice back.
+            active.follow = null;
+            if (active.animated && !active.fading)
+            {
+                EndAnimation(ref active);
+            }
+            return true;
+        }
+
         private bool TryPosition(Vector3 source, bool centred, out Vector3 location)
         {
             location = centred ? Centred(source) : source;
@@ -1729,7 +1849,7 @@ namespace WallstopStudios.DxAudio
             int candidate = AudioMath.PositiveMod(_roundRobin, _voices.Length);
             AudioSource source = _voices[candidate];
             ref VoicePlayback active = ref _plays[candidate];
-            if (source != null && !active.Held && !active.paused && !source.isPlaying)
+            if (IsUsable(source) && !active.Held && !active.paused && !source.isPlaying)
             {
                 index = candidate;
                 return true;
@@ -1750,10 +1870,16 @@ namespace WallstopStudios.DxAudio
             }
         }
 
+        private bool HasLostHold(int index)
+        {
+            AudioSource source = _voices[index];
+            return !IsUsable(source) || HasLostPlay(source, source.isPlaying, _plays[index]);
+        }
+
         private bool OwnsLoop(in SfxLoopHandle handle)
         {
             int index = handle.voice;
-            return 0 <= index && index < _plays.Length && handle.Matches(_plays[index].loop);
+            return 0 <= index && index < _plays.Length && handle.Matches(_plays[index].LoopLease);
         }
 
         /// <summary>Moves every follow and fade on by <paramref name="step"/> seconds, and stops ticking a voice with neither left.</summary>
@@ -1832,7 +1958,6 @@ namespace WallstopStudios.DxAudio
                 int moved = _heldVoices[--_heldCount];
                 _heldVoices[slot] = moved;
                 _plays[moved].slot = slot;
-                active.loop = 0;
             }
 
             EndAnimation(ref active);
@@ -2142,11 +2267,14 @@ namespace WallstopStudios.DxAudio
 
         private struct VoicePlayback
         {
-            public readonly bool Held => loop != 0;
+            public readonly bool Held => mode == PlaybackMode.Continuous || mode == PlaybackMode.Driven;
+            public readonly long LoopLease => Held ? issued : 0L;
             public readonly float Gain => gain * scale * level;
 
             // Lease identity.
-            public long loop;
+            public long issued;
+            public PlaybackMode mode;
+            public AudioClip clip;
 
             // Motion and level over time. startsAt is the DSP time a delayed or scheduled sound starts, or zero.
             public Transform follow;
@@ -2170,12 +2298,14 @@ namespace WallstopStudios.DxAudio
             public bool paused;
             public bool centred;
             public bool placed;
-            public bool driven;
             public bool fading;
             public bool animated;
 
             public void ResetTransient()
             {
+                issued = 0;
+                mode = default;
+                clip = null;
                 paused = false;
             }
         }

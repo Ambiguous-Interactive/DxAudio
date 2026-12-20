@@ -56,6 +56,339 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             Assert.That(voice.volume, Is.EqualTo(expected).Within(Tolerance), because);
         }
 
+        private static void AssertVoiceRefused(SfxPlayer player, SfxVoiceHandle handle)
+        {
+            Assert.That(player.IsPlaying(handle), Is.False);
+            Assert.That(player.TrySetPosition(handle, Vector3.up), Is.False);
+            Assert.That(player.TrySeekFromStart(handle, 1f), Is.False);
+        }
+
+        [Test]
+        public void AnInactiveSourceCannotTakeAPlayOrSpendItsRateLimit()
+        {
+            using MadeObjects made = new();
+            AudioClip clip = made.Track(AudioClip.Create("tap", 80_000, 1, 8_000, stream: false));
+            SfxCue cue = Cue(made, new SfxCueOptions(new[] { new SfxVariant(clip) }) { MinimumIntervalSeconds = LongWaitSeconds });
+            SfxPlayer player = SfxPlayer(made, SfxLibrary.Create(new[] { cue }, voiceCount: 2));
+            AudioSource[] voices = player.GetComponentsInChildren<AudioSource>();
+            voices[0].enabled = false;
+            voices[1].gameObject.SetActive(false);
+            Assert.That(player.TryPlay(cue, out SfxVoiceHandle missing), Is.False);
+            Assert.That(missing, Is.EqualTo(SfxVoiceHandle.Invalid));
+
+            voices[1].gameObject.SetActive(true);
+            Assert.That(player.TryPlay(cue, out SfxVoiceHandle live), Is.True);
+            Assert.That(live.voice, Is.EqualTo(1));
+            Assert.That(player.IsPlaying(live), Is.True);
+            Assert.That(player.TryPlay(cue, out _), Is.False);
+        }
+
+        [Test]
+        public void AStolenStoppedOrForeignHandleCannotReachTheCurrentPlay()
+        {
+            using MadeObjects made = new();
+            SfxCue cue = Cue(made, OneShot(made).WithKey("tap").WithSpatialBlend(1f));
+            SfxPlayer player = SfxPlayer(made, SfxLibrary.Create(new[] { cue }, voiceCount: 1, loopingVoiceLimit: 0));
+            SfxPlayer other = SfxPlayer(made, SfxLibrary.Create(new[] { cue }, voiceCount: 1));
+            Assert.That(player.TryPlay("tap", out SfxVoiceHandle first), Is.True);
+            Assert.That(player.IsPlaying(first), Is.True);
+            Assert.That(player.HeldVoiceCount, Is.Zero);
+            Assert.That(player.TryGetVoiceState(first.voice, out SfxVoiceState state, out int lease), Is.True);
+            Assert.That(state.isHeld, Is.False);
+            Assert.That(state.isPlaying, Is.True);
+            Assert.That(lease, Is.Zero);
+            Assert.That(player.StopLoop(new SfxLoopHandle(first.voice, first.lease)), Is.False);
+            Assert.That(player.TryPlay(cue, out SfxVoiceHandle dropped), Is.False);
+            Assert.That(dropped, Is.EqualTo(SfxVoiceHandle.Invalid));
+            Assert.That(player.DropCounts.noVoice, Is.EqualTo(1));
+            Assert.That(other.TryPlay(cue, out SfxVoiceHandle foreign), Is.True);
+            SfxPlayOptions urgent = SfxPlayOptions.Default.WithPosition(Vector3.right).WithPriorityOverride(SfxPriority.High);
+            Assert.That(player.TryPlay("tap", urgent, out SfxVoiceHandle current), Is.True);
+            Assert.That(current.voice, Is.EqualTo(first.voice));
+            AudioSource voice = OnlyVoice(player);
+            Playhead start = Playhead.Mark();
+            Assert.That(player.TrySeekFromStart(current, 3f), Is.True);
+            AssertVoiceRefused(player, first);
+            AssertVoiceRefused(player, foreign);
+            AssertVoiceRefused(player, dropped);
+            Assert.That(player.IsPlaying(current), Is.True);
+            Assert.That(other.IsPlaying(foreign), Is.True);
+            AssertAt(voice, Vector3.right, "a stale placement leaves the new play alone");
+            start.AssertFrom(voice, 24_000);
+
+            voice.Stop();
+            AssertVoiceRefused(player, current);
+            Assert.That(player.TryPlay(cue, out SfxVoiceHandle next), Is.True);
+            AssertVoiceRefused(player, current);
+            player.StopAll();
+            AssertVoiceRefused(player, next);
+            Assert.That(player.TryPlay(cue, out SfxVoiceHandle beforeRebuild), Is.True);
+            player.Library = made.Track(SfxLibrary.Create(new[] { cue }, voiceCount: 1));
+            Assert.That(player.TryPlay(cue, out SfxVoiceHandle rebuilt), Is.True);
+            AssertVoiceRefused(player, beforeRebuild);
+            Assert.That(player.IsPlaying(rebuilt), Is.True);
+            Assert.That(player.Play(cue, urgent), Is.True);
+            AssertVoiceRefused(player, rebuilt);
+        }
+
+        [Test]
+        public void AFlatStartKeepsItsOwnSpatialRangeAndAnExplicitMoveReplacesAFollow()
+        {
+            using MadeObjects made = new();
+            SfxCue near = Cue(made, OneShot(made).WithSpatialBlend(1f).WithFalloffStartUnits(1f).WithFalloffEndUnits(3f));
+            SfxCue far = Cue(made, OneShot(made).WithSpatialBlend(0.75f).WithFalloffStartUnits(10f).WithFalloffEndUnits(20f));
+            SfxCue flat = Cue(made, OneShot(made));
+            SfxPlayer player = SfxPlayer(made, SfxLibrary.Create(new[] { near, far, flat }, voiceCount: 1));
+            AudioSource voice = OnlyVoice(player);
+            Transform target = Target(made, Vector3.up);
+            Assert.That(player.Play(near, Vector3.forward), Is.True);
+            Assert.That(voice.maxDistance, Is.EqualTo(3f));
+            voice.Stop();
+            Assert.That(player.TryPlay(far, out SfxVoiceHandle placed), Is.True);
+            Assert.That(voice.spatialBlend, Is.Zero);
+            Assert.That(player.TrySetPosition(placed, Vector3.right), Is.True);
+            Assert.That(voice.spatialBlend, Is.EqualTo(0.75f));
+            Assert.That(voice.minDistance, Is.EqualTo(10f));
+            Assert.That(voice.maxDistance, Is.EqualTo(20f));
+            Assert.That(player.TrySetPosition(placed, new Vector3(0f, float.NaN, 0f)), Is.False);
+            Assert.That(player.TrySetPosition(placed, new Vector3(float.PositiveInfinity, 0f, 0f)), Is.False);
+            AssertAt(voice, Vector3.right, "bad coordinates leave the last position in place");
+            voice.Stop();
+            Assert.That(player.TryPlay(near, SfxPlayOptions.Default.WithFollowTarget(target), out SfxVoiceHandle followed), Is.True);
+            Assert.That(player.TrySetPosition(followed, Vector3.left), Is.True);
+            target.position = Vector3.down;
+            player.Tick(Tick);
+            AssertAt(voice, Vector3.left, "a follow cannot move the voice back");
+            Assert.That(voice.minDistance, Is.EqualTo(1f));
+            Assert.That(voice.maxDistance, Is.EqualTo(3f));
+            Assert.That(player.AnimatedVoiceCount, Is.Zero);
+            voice.Stop();
+            Assert.That(player.TryPlay(flat, out SfxVoiceHandle unplaced), Is.True);
+            Assert.That(player.TrySetPosition(unplaced, Vector3.right), Is.False);
+            Assert.That(voice.spatialBlend, Is.Zero);
+        }
+
+        [TestCase(false)]
+        [TestCase(true)]
+        public void AVoiceWaitsForItsStartAndRespectsThePauseThatAppliesToIt(bool ignoresListener)
+        {
+            using MadeObjects made = new();
+            SfxCue cue = Cue(made, OneShot(made).WithSpatialBlend(1f).WithIgnoresListenerPause(ignoresListener));
+            SfxPlayer player = SfxPlayer(made, SfxLibrary.Create(new[] { cue }, voiceCount: 1));
+            bool saved = AudioListener.pause;
+            try
+            {
+                AudioListener.pause = false;
+                SfxPlayOptions delayed = SfxPlayOptions.Default.WithDelaySeconds(LongWaitSeconds);
+                SfxPlayOptions scheduled = SfxPlayOptions.Default.WithStartDspTime(AudioSettings.dspTime + LongWaitSeconds);
+                foreach (SfxPlayOptions options in new[] { delayed, scheduled })
+                {
+                    Assert.That(player.TryPlay(cue, options, out SfxVoiceHandle waiting), Is.True);
+                    AssertVoiceRefused(player, waiting);
+                    player.StopAll();
+                }
+
+                player.Paused = true;
+                Assert.That(player.TryPlay(cue, out SfxVoiceHandle held), Is.True);
+                AssertVoiceRefused(player, held);
+                player.Paused = false;
+                Assert.That(player.IsPlaying(held), Is.True);
+                AudioListener.pause = true;
+                Assert.That(player.IsPlaying(held), Is.EqualTo(ignoresListener));
+                Assert.That(player.TrySetPosition(held, Vector3.forward), Is.EqualTo(ignoresListener));
+                Assert.That(player.TrySeekFromStart(held, 2f), Is.EqualTo(ignoresListener));
+                AudioListener.pause = false;
+                Assert.That(player.TrySeekFromStart(held, 4f), Is.True);
+                player.Paused = true;
+                AudioSource voice = OnlyVoice(player);
+                int sample = voice.timeSamples;
+                AssertVoiceRefused(player, held);
+                Assert.That(voice.timeSamples, Is.EqualTo(sample));
+            }
+            finally
+            {
+                AudioListener.pause = saved;
+                player.Paused = false;
+            }
+        }
+
+        [Test]
+        public void ASeekUsesTheSelectedTrimAndPitchAndExpiryKeepsTheRateLimit()
+        {
+            using MadeObjects made = new();
+            AudioClip chosen = made.Track(AudioClip.Create("selected", 80_000, 1, 8_000, stream: false));
+            SfxVariant[] takes = { new(made.Track(AudioClip.Create("other", 80_000, 1, 8_000, stream: false))), new(chosen, 0.25f, -6f) };
+            SfxCue cue = Cue(made, new SfxCueOptions(takes) { Key = "strike", MinimumIntervalSeconds = LongWaitSeconds });
+            SfxPlayer player = SfxPlayer(made, SfxLibrary.Create(new[] { cue }, voiceCount: 1));
+            SfxPlayOptions options = SfxPlayOptions.Default.WithVariantIndex(1).WithPitchScale(2f).WithVolumeScale(0.5f).WithFadeInSeconds(1f);
+            Assert.That(player.TryPlay("strike", options, out SfxVoiceHandle handle), Is.True);
+            AudioSource voice = OnlyVoice(player);
+            player.Tick(0.5f);
+            float volume = voice.volume;
+            Assert.That(0f < volume, Is.True);
+            player.Muted = true;
+            Playhead moved = Playhead.Mark();
+            Assert.That(player.TrySeekFromStart(handle, 1f), Is.True);
+            Assert.That(player.TrySeekFromStart(handle, float.NaN), Is.False);
+            Assert.That(player.TrySeekFromStart(handle, float.PositiveInfinity), Is.False);
+            Assert.That(player.TrySeekFromStart(handle, -1f), Is.False);
+            moved.AssertFrom(voice, 18_000);
+            Assert.That(voice.pitch, Is.EqualTo(2f));
+            Assert.That(voice.volume, Is.EqualTo(volume));
+            Assert.That(voice.clip, Is.SameAs(chosen));
+            Assert.That(voice.mute, Is.True);
+            Playhead back = Playhead.Mark();
+            Assert.That(player.TrySeekFromStart(handle, 0f), Is.True);
+            back.AssertFrom(voice, 2_000);
+            Assert.That(player.TrySeekFromStart(handle, 4.875f), Is.True);
+            AssertVoiceRefused(player, handle);
+            Assert.That(voice.isPlaying, Is.False);
+            Assert.That(player.AnimatedVoiceCount, Is.Zero);
+            Assert.That(player.TryPlay(cue, out SfxVoiceHandle denied), Is.False);
+            Assert.That(denied, Is.EqualTo(SfxVoiceHandle.Invalid));
+            Assert.That(player.DropCounts.throttled, Is.EqualTo(1));
+            Assert.That(player.TryPlay("missing", out denied), Is.False);
+            Assert.That(denied, Is.EqualTo(SfxVoiceHandle.Invalid));
+            Assert.That(player.DropCounts.notPlayable, Is.EqualTo(1));
+        }
+
+        [Test]
+        public void SeekingAndExpiringAPlayLeavesTheNextTakeAndPitchDrawsAlone()
+        {
+            using MadeObjects made = new();
+            const int TakeCount = 3;
+            SfxVariant[] variants = new SfxVariant[TakeCount];
+            for (int index = 0; index < TakeCount; ++index)
+            {
+                variants[index] = new SfxVariant(made.Track(AudioClip.Create("take", 80_000, 1, 8_000, stream: false)));
+            }
+            SfxCue cue = Cue(made, new SfxCueOptions(variants) { MinimumIntervalSeconds = 0f, PitchJitter = 0.25f });
+            SfxPlayer reference = SfxPlayer(made, SfxLibrary.Create(new[] { cue }, voiceCount: 1, drawSeed: 314));
+            SfxPlayer seeking = SfxPlayer(made, SfxLibrary.Create(new[] { cue }, voiceCount: 1, drawSeed: 314));
+            AudioSource control = OnlyVoice(reference);
+            AudioSource voice = OnlyVoice(seeking);
+            for (int draw = 0; draw < 8; ++draw)
+            {
+                Assert.That(reference.Play(cue), Is.True);
+                Assert.That(seeking.TryPlay(cue, out SfxVoiceHandle handle), Is.True);
+                Assert.That(seeking.TrySeekFromStart(handle, 1f), Is.True);
+                Assert.That(seeking.TrySeekFromStart(handle, 0.5f), Is.True);
+                Assert.That(voice.clip, Is.SameAs(control.clip));
+                Assert.That(voice.pitch, Is.EqualTo(control.pitch));
+                Assert.That(seeking.TrySeekFromStart(handle, 20f), Is.True);
+                Assert.That(voice.isPlaying, Is.False);
+                control.Stop();
+            }
+        }
+
+        [Test]
+        public void AContinuousSeekWrapsWhileAnExpiredDrivenPassWaitsForARestart()
+        {
+            using MadeObjects made = new();
+            AudioClip clip = made.Track(AudioClip.Create("repeat", 80_000, 1, 8_000, stream: false));
+            SfxCue cue = Cue(made, new SfxCueOptions(new[] { new SfxVariant(clip, 0.25f) }) { Loop = true, SpatialBlend = 1f });
+            SfxPlayer player = SfxPlayer(made, SfxLibrary.Create(new[] { cue }, voiceCount: 1, loopingVoiceLimit: 1));
+            AudioSource voice = OnlyVoice(player);
+            Assert.That(player.TryPlay(cue, out SfxVoiceHandle wrong), Is.False);
+            Assert.That(wrong, Is.EqualTo(SfxVoiceHandle.Invalid));
+            SfxPlayOptions options = SfxPlayOptions.Default.WithPitchScale(0.5f);
+            Assert.That(player.TryPlayLooping(cue, options, out SfxLoopHandle loop), Is.True);
+            try
+            {
+                SfxVoiceHandle continuous = loop.ToVoiceHandle();
+                Assert.That(new SfxLoopHandle(loop.voice, loop.lease).ToVoiceHandle(), Is.EqualTo(SfxVoiceHandle.Invalid));
+                Playhead wrapped = Playhead.Mark();
+                Assert.That(player.TrySeekFromStart(continuous, 44f), Is.True);
+                wrapped.AssertFrom(voice, 16_000);
+                Assert.That(player.IsLoopHeld(loop), Is.True);
+                Assert.That(player.StopLoop(loop), Is.True);
+                Assert.That(player.TryPlayDrivenLoop(cue, options, out SfxLoopHandle driven), Is.True);
+                SfxVoiceHandle pass = driven.ToVoiceHandle();
+                AssertVoiceRefused(player, continuous);
+                Assert.That(player.TrySetPosition(pass, Vector3.right), Is.True);
+                Assert.That(player.TrySetLoopGain(driven, 0.5f), Is.True);
+                Assert.That(player.TrySeekFromStart(pass, 19.5f), Is.True);
+                AssertVoiceRefused(player, pass);
+                Assert.That(player.IsLoopHeld(driven), Is.True);
+                Assert.That(player.HeldVoiceCount, Is.EqualTo(1));
+                Assert.That(player.TryPlayLooping(cue, out _), Is.False);
+                Assert.That(player.DropCounts.loopLimit, Is.EqualTo(1));
+                Assert.That(player.RestartLoop(driven), Is.True);
+                Playhead restarted = Playhead.Mark();
+                Assert.That(player.TrySeekFromStart(pass, 2f), Is.True);
+                restarted.AssertFrom(voice, 10_000);
+                AssertAt(voice, Vector3.right, "a restart keeps its placement");
+                AssertLevel(voice, 0.5f, "a restart keeps its gain");
+                Assert.That(player.StopLoop(driven), Is.True);
+                AssertVoiceRefused(player, pass);
+                Assert.That(player.HeldVoiceCount, Is.Zero);
+            }
+            finally
+            {
+                player.StopAll();
+            }
+        }
+
+        [TestCase(false, false)]
+        [TestCase(false, true)]
+        [TestCase(true, false)]
+        [TestCase(true, true)]
+        public void ALostDrivenPassCannotRestartWithOrWithoutAStateRead(bool replace, bool inspect)
+        {
+            using MadeObjects made = new();
+            AudioClip clip = made.Track(AudioClip.Create("pass", 80_000, 1, 8_000, stream: false));
+            SfxCue cue = Cue(made, new SfxCueOptions(new[] { new SfxVariant(clip) }) { Loop = true });
+            SfxPlayer player = SfxPlayer(made, SfxLibrary.Create(new[] { cue }, voiceCount: 1, loopingVoiceLimit: 1));
+            Assert.That(player.TryPlayDrivenLoop(cue, SfxPlayOptions.Default, out SfxLoopHandle loop), Is.True);
+            Assert.That(player.TrySeekFromStart(loop.ToVoiceHandle(), 20f), Is.True);
+            AudioSource voice = OnlyVoice(player);
+            if (replace)
+            {
+                voice.clip = made.Track(AudioClip.Create("replacement", 80_000, 1, 8_000, stream: false));
+            }
+            else
+            {
+                voice.enabled = false;
+            }
+
+            if (inspect)
+            {
+                Assert.That(player.TryGetVoiceState(loop.voice, out SfxVoiceState state, out int lease), Is.True);
+                Assert.That(state.isHeld, Is.False);
+                Assert.That(lease, Is.Zero);
+            }
+            Assert.That(player.RestartLoop(loop), Is.False);
+            Assert.That(player.IsLoopHeld(loop), Is.False);
+            Assert.That(player.HeldVoiceCount, Is.Zero);
+            Assert.That(voice.isPlaying, Is.False);
+        }
+
+        [TestCase(false)]
+        [TestCase(true)]
+        public void AHandleCannotReachAMissingOrReplacedClip(bool replace)
+        {
+            using MadeObjects made = new();
+            SfxCue cue = Cue(made, OneShot(made).WithSpatialBlend(1f));
+            SfxPlayer player = SfxPlayer(made, SfxLibrary.Create(new[] { cue }, voiceCount: 1));
+            Assert.That(player.TryPlay(cue, out SfxVoiceHandle current), Is.True);
+            AudioSource voice = OnlyVoice(player);
+            if (replace)
+            {
+                voice.Stop();
+                voice.clip = made.Track(AudioClip.Create("replacement", 80_000, 1, 8_000, stream: false));
+                voice.Play();
+            }
+            else
+            {
+                made.DestroyNow(voice.clip);
+            }
+            AssertVoiceRefused(player, current);
+            AssertAt(voice, Vector3.zero, "no handle may move a different clip");
+            GameObject child = made.Track(voice.gameObject);
+            made.DestroyNow(child);
+            AssertVoiceRefused(player, current);
+        }
+
         [Test]
         public void TimingOptionsDefaultToAnImmediateFullLevelPlayThatStaysInPlace()
         {
