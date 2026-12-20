@@ -778,7 +778,7 @@ namespace WallstopStudios.DxAudio.Tests.Editor
                 if (player.TryPlayLooping("hum", followed, out SfxLoopHandle loop) && player.TrySetLoopGain(loop, 0.5f))
                 {
                     player.Tick(0.01f);
-                    if (player.TrySetLoopPosition(loop, placed) && player.StopLoop(loop))
+                    if (player.TrySetLoopPosition(loop, placed) && player.TryClearLoopPosition(loop) && player.StopLoop(loop))
                     {
                         ++started;
                     }
