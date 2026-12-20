@@ -276,10 +276,7 @@ namespace WallstopStudios.UnityHelpers.Core.Random
                         FloatToIntCasts.Check(tree, model, findings);
                     }
 
-                    if (InScope(tree, HashCodes.Scope))
-                    {
-                        HashCodes.Check(tree, model, findings);
-                    }
+                    HashCodes.Check(tree, model, findings);
 
                     if (InScope(tree, PublicDocCrefs.Scope))
                     {
@@ -310,7 +307,7 @@ namespace WallstopStudios.UnityHelpers.Core.Random
             }
 
             Console.WriteLine(
-                $"Checked {paths.Length} files: no null test on a type parameter that can be a struct, no default that rule 18 replaces, no 64-bit Interlocked on a player path, no unguarded float-to-integer cast, where HashCodes.Scope reaches, no hash code made outside DxAudioHashCode, no doc link from a member users can reach to one they cannot, and no finding from the analyzers Unity loads."
+                $"Checked {paths.Length} files: no null test on a type parameter that can be a struct, no default that rule 18 replaces, no 64-bit Interlocked on a player path, no unguarded float-to-integer cast, no hash code made outside DxAudioHashCode, no doc link from a member users can reach to one they cannot, and no finding from the analyzers Unity loads."
             );
             return 0;
         }

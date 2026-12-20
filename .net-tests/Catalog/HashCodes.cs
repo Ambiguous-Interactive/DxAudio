@@ -12,15 +12,14 @@ namespace WallstopStudios.DxAudio.Tooling
     /// <c>System.HashCode</c> takes a random seed in each process, and on .NET so do a string's and a tuple's own hashes, so a hash made from
     /// any of them changes from run to run. A float's or a double's own hash can split both zeros or two NaNs, an enum's boxes under Mono,
     /// and a hand-written combine such as <c>(hash * 397) ^ field.GetHashCode()</c> skips the helper's rules for all of these. The check
-    /// names each use of <c>System.HashCode</c>; each <c>GetHashCode()</c> on a string, tuple, float, double, enum or the builder itself, or
-    /// a nullable one, or on a type that does not resolve here; all arithmetic in a method named <c>GetHashCode</c> or ending in <c>Hash</c>; and elsewhere a
-    /// combine whose operand calls such a method. A bucket index from one finished hash, made with <c>&amp;</c>, <c>%</c> or <c>/</c>, is
+    /// names each use of <c>System.HashCode</c> and each <c>GetHashCode()</c> on a string, tuple, float, double, 64-bit integer, enum,
+    /// the builder itself, a nullable one or a type that does not resolve here. In methods ending in <c>Hash</c> or <c>HashCode</c> it also
+    /// flags arithmetic and, in methods returning an int, direct calls to <c>RuntimeHelpers.GetHashCode</c>. Elsewhere it flags a combine whose operand calls a hash method.
+    /// A bucket index from one finished hash, made with <c>&amp;</c>, <c>%</c> or <c>/</c>, is
     /// not a combine, and neither is building a string. A hash kept in a local and combined later is beyond a syntax check.
     /// </remarks>
     internal static class HashCodes
     {
-        public static readonly string[] Scope = { "Runtime/Assets", "Runtime/Core/Dsp", "Runtime/Integrations", "Runtime/Players" };
-
         private static readonly SyntaxKind[] Combines =
         {
             SyntaxKind.MultiplyExpression,
@@ -105,6 +104,19 @@ namespace WallstopStudios.DxAudio.Tooling
             else if (type is { IsTupleType: true })
             {
                 findings.Add($"{location}: [system-hashcode] '{invocation}' hashes a tuple, whose GetHashCode uses System.HashCode. Add each element to a DxAudioHashCode (#490).");
+            }
+            else if (type is { SpecialType: SpecialType.System_Int64 or SpecialType.System_UInt64 })
+            {
+                findings.Add($"{location}: [value-hash] '{invocation}' reduces a 64-bit integer to 32 bits. Add the full value to a DxAudioHashCode (#492).");
+            }
+            else if (
+                symbol is IMethodSymbol { IsStatic: true } identity
+                && identity.ContainingType.ToDisplayString() == "System.Runtime.CompilerServices.RuntimeHelpers"
+                && model.GetEnclosingSymbol(invocation.SpanStart) is IMethodSymbol { ReturnType: { SpecialType: SpecialType.System_Int32 } } owner
+                && IsHashName(owner.Name)
+            )
+            {
+                findings.Add($"{location}: [identity-hash] '{invocation}' hashes a reference directly. Use DxAudioHashCode.AddReference (#492).");
             }
             else if (type is { SpecialType: SpecialType.System_Single or SpecialType.System_Double } or { TypeKind: TypeKind.Enum })
             {

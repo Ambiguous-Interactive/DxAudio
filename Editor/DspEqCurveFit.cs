@@ -736,7 +736,11 @@ namespace WallstopStudios.DxAudio.Editor
 
             public override int GetHashCode()
             {
-                return HashCode.Combine(FrequencyHz, Quality, GainDecibels);
+                DxAudioHashCode hash = new();
+                hash.Add(FrequencyHz);
+                hash.Add(Quality);
+                hash.Add(GainDecibels);
+                return hash.ToHashCode();
             }
 
             internal float GetResponseDecibels(float frequencyHz, int sampleRate)

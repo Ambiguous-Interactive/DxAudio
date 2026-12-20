@@ -127,6 +127,9 @@ namespace WallstopStudios.DxAudio.Editor
 
         private bool PlayableCue => _asset is SfxCue cue && cue != null && cue.IsPlayable;
 
+        private (DspChainAsset Chain, DspGraphAsset Graph) TargetDsp =>
+            _asset is SfxCue cue && cue != null ? (cue.Chain, cue.Graph) : (_asset as DspChainAsset, _asset as DspGraphAsset);
+
         private readonly Label _graphName = new() { enableRichText = false };
         private readonly Label _graphState = new();
         private readonly SfxPlaybackResolver _resolver = new();
@@ -317,41 +320,16 @@ namespace WallstopStudios.DxAudio.Editor
             return true;
         }
 
-        private static int GraphHash(DspGraphAsset graph)
+        private static void AddGraphHash(DspGraphAsset graph, ref DxAudioHashCode hash)
         {
-            if (graph == null)
-            {
-                return 0;
-            }
-
-            HashCode hash = new();
-            try
-            {
-                AddGraphHash(graph, GraphHashVisited, ref hash);
-            }
-            finally
-            {
-                GraphHashVisited.Clear();
-            }
-
-            return hash.ToHashCode();
-        }
-
-        private static void AddGraphHash(DspGraphAsset graph, HashSet<DspGraphAsset> visited, ref HashCode hash)
-        {
-            if (graph == null)
+            hash.Add(graph);
+            if (!GraphHashVisited.Add(graph))
             {
                 return;
             }
 
-            hash.Add(graph.GetHashCode());
-            if (!visited.Add(graph))
-            {
-                return;
-            }
-
-            hash.Add(graph.InputNode ?? string.Empty, StringComparer.Ordinal);
-            hash.Add(graph.OutputNode ?? string.Empty, StringComparer.Ordinal);
+            hash.Add(graph.InputNode ?? string.Empty);
+            hash.Add(graph.OutputNode ?? string.Empty);
 
             IReadOnlyList<DspGraphNode> nodes = graph.Nodes;
             int nodeCount = nodes.Count;
@@ -365,17 +343,17 @@ namespace WallstopStudios.DxAudio.Editor
                     continue;
                 }
 
-                hash.Add(node.Name ?? string.Empty, StringComparer.Ordinal);
+                hash.Add(node.Name ?? string.Empty);
                 AddChainHash(node.Chain, ref hash);
                 if (node.Source != null)
                 {
-                    hash.Add(node.Source.GetHashCode());
+                    hash.Add(node.Source);
                     hash.Add(EditorUtility.GetDirtyCount(node.Source));
                 }
 
                 if (node.Module != null)
                 {
-                    AddGraphHash(node.Module, visited, ref hash);
+                    AddGraphHash(node.Module, ref hash);
                 }
 
                 IReadOnlyList<DspKnobValue> knobs = node.KnobValues;
@@ -383,7 +361,7 @@ namespace WallstopStudios.DxAudio.Editor
                 hash.Add(knobCount);
                 for (int knobIndex = 0; knobIndex < knobCount; ++knobIndex)
                 {
-                    hash.Add(knobs[knobIndex]);
+                    hash.Add(knobs[knobIndex].GetHashCode());
                 }
             }
 
@@ -391,7 +369,7 @@ namespace WallstopStudios.DxAudio.Editor
             hash.Add(initial.Count);
             for (int index = 0; index < initial.Count; ++index)
             {
-                hash.Add(initial[index]);
+                hash.Add(initial[index].GetHashCode());
             }
 
             IReadOnlyList<DspExposedKnob> exposedKnobs = graph.ExposedKnobs;
@@ -399,7 +377,7 @@ namespace WallstopStudios.DxAudio.Editor
             hash.Add(exposedCount);
             for (int index = 0; index < exposedCount; ++index)
             {
-                hash.Add(exposedKnobs[index]);
+                hash.Add(exposedKnobs[index].GetHashCode());
             }
 
             IReadOnlyList<DspGraphEdge> edges = graph.Edges;
@@ -408,24 +386,12 @@ namespace WallstopStudios.DxAudio.Editor
             for (int index = 0; index < edgeCount; ++index)
             {
                 DspGraphEdge edge = edges[index];
-                hash.Add(edge?.From ?? string.Empty, StringComparer.Ordinal);
-                hash.Add(edge?.To ?? string.Empty, StringComparer.Ordinal);
+                hash.Add(edge?.From ?? string.Empty);
+                hash.Add(edge?.To ?? string.Empty);
             }
         }
 
-        private static int ChainHash(DspChainAsset chain)
-        {
-            if (chain == null)
-            {
-                return 0;
-            }
-
-            HashCode hash = new();
-            AddChainHash(chain, ref hash);
-            return hash.ToHashCode();
-        }
-
-        private static void AddChainHash(DspChainAsset chain, ref HashCode hash)
+        private static void AddChainHash(DspChainAsset chain, ref DxAudioHashCode hash)
         {
             if (chain == null)
             {
@@ -433,7 +399,7 @@ namespace WallstopStudios.DxAudio.Editor
                 return;
             }
 
-            hash.Add(chain.GetHashCode());
+            hash.Add(chain);
             IReadOnlyList<DspEffectAsset> effects = chain.Effects;
             int effectCount = effects.Count;
             hash.Add(effectCount);
@@ -442,7 +408,7 @@ namespace WallstopStudios.DxAudio.Editor
                 DspEffectAsset effect = effects[index];
                 if (effect != null)
                 {
-                    hash.Add(effect.GetHashCode());
+                    hash.Add(effect);
                     hash.Add(EditorUtility.GetDirtyCount(effect));
                 }
             }
@@ -783,6 +749,26 @@ namespace WallstopStudios.DxAudio.Editor
             }
 
             return _meterRevision.For(_processor.Channels)?.GraphMeters;
+        }
+
+        internal int ContentHash()
+        {
+            (DspChainAsset chain, DspGraphAsset graph) = TargetDsp;
+            DxAudioHashCode hash = new();
+            AddChainHash(chain, ref hash);
+            if (graph != null)
+            {
+                try
+                {
+                    AddGraphHash(graph, ref hash);
+                }
+                finally
+                {
+                    GraphHashVisited.Clear();
+                }
+            }
+
+            return hash.ToHashCode();
         }
 
         internal void RefreshGraphAudition()
@@ -1178,9 +1164,7 @@ namespace WallstopStudios.DxAudio.Editor
 
         private bool TryPrepare(out DspAuditionProcessor.Revision revision, out string problem)
         {
-            SfxCue cue = _asset as SfxCue;
-            DspGraphAsset graphAsset = cue != null ? cue.Graph : _asset as DspGraphAsset;
-            DspChainAsset chainAsset = cue != null ? cue.Chain : _asset as DspChainAsset;
+            (DspChainAsset chainAsset, DspGraphAsset graphAsset) = TargetDsp;
             DspAuditionProcessor.Path[] paths = new DspAuditionProcessor.Path[_maximumChannels];
             bool prepared = false;
             for (int channels = 1; channels <= _maximumChannels; ++channels)
@@ -1245,23 +1229,6 @@ namespace WallstopStudios.DxAudio.Editor
             problem = null;
             revision = new DspAuditionProcessor.Revision(_lastRevision, paths);
             return true;
-        }
-
-        private int ContentHash()
-        {
-            unchecked
-            {
-                if (_asset is DspChainAsset chain)
-                {
-                    return ChainHash(chain);
-                }
-
-                if (_asset is SfxCue cue)
-                {
-                    return ChainHash(cue.Chain) * 397 ^ GraphHash(cue.Graph);
-                }
-                return GraphHash(_asset as DspGraphAsset);
-            }
         }
 
         private void UpdateControls()
@@ -1380,9 +1347,9 @@ namespace WallstopStudios.DxAudio.Editor
                 }
 
                 DspGraphAsset graph = recipe.Graph;
-                HashCode hash = new();
+                DxAudioHashCode hash = new();
                 hash.Add(recipe.IsEnabled);
-                hash.Add(graph != null ? graph.GetHashCode() : 0);
+                hash.Add(graph);
                 hash.Add(DspWarmClipCache.ComputeGraphContentVersion(graph));
                 hash.Add(recipe.Seed);
                 hash.Add(recipe.LengthSeconds);
@@ -1394,7 +1361,7 @@ namespace WallstopStudios.DxAudio.Editor
                 hash.Add(count);
                 for (int index = 0; index < count; ++index)
                 {
-                    hash.Add(knobs[index]);
+                    hash.Add(knobs[index].GetHashCode());
                 }
 
                 return hash.ToHashCode();

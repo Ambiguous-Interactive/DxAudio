@@ -134,12 +134,13 @@ namespace WallstopStudios.DxAudio
 
         public override int GetHashCode()
         {
-            // The published fold over the five fields, so hash codes match for the same position across runs.
-            ulong hash = SfxRandomSeeds.Fold(_seed, _s0);
-            hash = SfxRandomSeeds.Fold(hash, _s1);
-            hash = SfxRandomSeeds.Fold(hash, _s2);
-            hash = SfxRandomSeeds.Fold(hash, _s3);
-            return unchecked((int)(hash ^ (hash >> 32)));
+            DxAudioHashCode hash = new();
+            hash.Add(_seed);
+            hash.Add(_s0);
+            hash.Add(_s1);
+            hash.Add(_s2);
+            hash.Add(_s3);
+            return hash.ToHashCode();
         }
     }
 }

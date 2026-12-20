@@ -996,10 +996,10 @@ namespace WallstopStudios.DxAudio.Editor
 
             public override int GetHashCode()
             {
-                HashCode hash = new();
-                hash.Add(CueAssetPath, StringComparer.Ordinal);
+                DxAudioHashCode hash = new();
+                hash.Add(CueAssetPath);
                 hash.Add(VariantIndex);
-                hash.Add(OriginalClip != null ? OriginalClip.GetHashCode() : 0);
+                hash.Add(OriginalClip);
                 return hash.ToHashCode();
             }
         }
