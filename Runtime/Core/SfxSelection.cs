@@ -21,6 +21,8 @@ namespace WallstopStudios.DxAudio
     {
         private const float LargestUnitRandom = 0.9999f;
 
+        internal int Count => _lastIndexByKey.Count;
+
         private readonly IEqualityComparer<TKey> _comparer;
 
         // A missing key means "nothing has played yet" for that set of takes, rather than a -1 sentinel.
@@ -124,6 +126,11 @@ namespace WallstopStudios.DxAudio
         public void Clear()
         {
             _lastIndexByKey.Clear();
+        }
+
+        internal Dictionary<TKey, int>.Enumerator GetEnumerator()
+        {
+            return _lastIndexByKey.GetEnumerator();
         }
 
         internal bool TryGetLast(TKey key, out int index)

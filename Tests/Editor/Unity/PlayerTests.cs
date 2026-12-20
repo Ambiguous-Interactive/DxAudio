@@ -4,6 +4,7 @@ namespace WallstopStudios.DxAudio.Tests.Editor
     using System.Collections.Generic;
     using System.Reflection;
     using NUnit.Framework;
+    using UnityEditor;
     using UnityEngine;
     using WallstopStudios.DxAudio.Editor;
 
@@ -95,6 +96,95 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             Assert.That(player.TryPlayLooping(oneShot, out _), Is.False);
 
             Assert.That(drops, Is.EqualTo(new[] { SfxDropReason.NotPlayable, SfxDropReason.NotPlayable, SfxDropReason.WrongPlayMethod, SfxDropReason.WrongPlayMethod }));
+        }
+
+        [Test]
+        public void DestroyingAnEditedCueReleasesOnlyItsOwnHistory()
+        {
+            using MadeObjects made = new();
+            SfxVariant[] takes = { new(Clip(made), 0f, 0f, "stone"), new(Clip(made), 0f, 0f, "stone") };
+            SfxCueOptions options = new(takes)
+            {
+                MinimumIntervalSeconds = 0f,
+                Variation = new SfxVariation { UseShuffle = true },
+            };
+            SfxCue kept = made.Track(SfxCue.Create(options));
+            SfxCue limited = Cue(made, loop: false, minimumIntervalSeconds: 1_000f);
+            SfxCue loop = Cue(made, loop: true);
+            SfxPlayOptions stone = new() { Context = "stone" };
+            SfxPlayer player = SfxPlayer(made, SfxLibrary.Create(null, voiceCount: 8, loopingVoiceLimit: 1));
+            Assert.That(player.TryPlayLooping(loop, out SfxLoopHandle handle), Is.True);
+            Assert.That(player.Play(limited), Is.True);
+            Assert.That(player.TryPlay(kept, stone, out SfxVoiceHandle first), Is.True);
+            AudioClip previous = player.GetMonitorSource(first.voice).clip;
+            int before = player.HistoryEntryCount;
+            for (int pass = 0; pass < 2; ++pass)
+            {
+                SfxCue copy = made.Track(SfxCue.Create(options));
+                Assert.That(player.Warm(copy), Is.True);
+                Assert.That(player.Play(copy), Is.True);
+                Assert.That(player.Play(copy, stone), Is.True);
+                Assert.That(player.HistoryEntryCount, Is.GreaterThan(before));
+                using (SerializedObject edit = new(copy))
+                {
+                    edit.FindProperty("_variants").arraySize = 0;
+                    _ = edit.ApplyModifiedPropertiesWithoutUndo();
+                }
+                Assert.That(copy.Variants.Count, Is.Zero);
+                player.enabled = false;
+                made.DestroyNow(copy);
+                Assert.That(player.HistoryEntryCount, Is.EqualTo(before));
+                player.enabled = true;
+            }
+
+            Assert.That(player.Play(limited), Is.False);
+            Assert.That(player.TryPlay(kept, stone, out SfxVoiceHandle next), Is.True);
+            Assert.That(player.GetMonitorSource(next.voice).clip != previous, Is.True);
+            Assert.That(player.StopLoop(handle), Is.True);
+            player.Library = null;
+            Assert.That(player.HistoryEntryCount, Is.Zero);
+        }
+
+        [Test]
+        public void ReleasingPreviewClipsKeepsOnlyLiveCueHistory()
+        {
+            using MadeObjects made = new();
+            SfxPlaybackResolver resolver = new();
+            resolver.Reset(37);
+            SfxVariant[] takes = { new(Clip(made)), new(Clip(made)) };
+            SfxCueOptions options = new(takes) { Variation = new SfxVariation { UseShuffle = true } };
+            SfxCue kept = made.Track(SfxCue.Create(options));
+            SfxCue removed = made.Track(SfxCue.Create(options));
+            Assert.That(resolver.TryResolve(kept, out SfxPlayback first), Is.True);
+            int before = resolver.HistoryEntryCount;
+            Assert.That(resolver.TryResolve(removed, out _), Is.True);
+            Assert.That(resolver.HistoryEntryCount, Is.GreaterThan(before));
+            made.DestroyNow(removed);
+            resolver.ClearWarmClips();
+            Assert.That(resolver.HistoryEntryCount, Is.EqualTo(before));
+            Assert.That(resolver.TryResolve(kept, out SfxPlayback next), Is.True);
+            Assert.That(next.Clip != first.Clip, Is.True);
+        }
+
+        [TestCase(false)]
+        [TestCase(true)]
+        public void ADrawCannotStoreHistoryForACueItDestroys(bool forceTake)
+        {
+            using MadeObjects made = new();
+            const int Seed = 47;
+            SfxPlayer player = SfxPlayer(made, SfxLibrary.Create(null, voiceCount: 1, drawSeed: Seed));
+            SfxCue cue = Cue(made, loop: false);
+            SfxCue current = Cue(made, loop: false, priority: SfxPriority.Low);
+            player.Paused = true;
+            Assert.That(player.TryPlay(current, out SfxVoiceHandle held), Is.True);
+            int before = player.HistoryEntryCount;
+            DrawOnce draw = new() { onDraw = () => made.DestroyNow(cue) };
+            player.RandomFactory = seed => seed == Seed ? draw : new DrawOnce();
+            SfxPlayOptions options = new() { VariantIndex = forceTake ? 0 : null };
+            Assert.That(player.Play(cue, options), Is.False);
+            Assert.That(player.HistoryEntryCount, Is.EqualTo(before));
+            Assert.That(player.TryGetVoiceState(held.voice, out SfxVoiceState state, out _), Is.True);
+            Assert.That(state.isPaused, Is.True);
         }
 
         [Test]
