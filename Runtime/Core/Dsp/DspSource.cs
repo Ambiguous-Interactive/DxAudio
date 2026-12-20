@@ -17,7 +17,7 @@ namespace WallstopStudios.DxAudio
     {
         /// <summary>
         /// Deterministic fallback seed used by standalone sources until <see cref="SetSeed"/> or
-        /// <see cref="DspRenderer"/> assigns a per-node derived seed via <see cref="SfxRandomSeeds.NodeSeed"/>.
+        /// <see cref="DspRenderer"/> assigns a per-node seed, derived as in <see cref="SfxRandomStream.ForNode"/>.
         /// <see cref="SfxXoshiro256StarStar"/> expands this through splitmix64, so zero is a full-entropy seed.
         /// </summary>
         public const ulong DefaultSeed = 0UL;

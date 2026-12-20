@@ -4,7 +4,7 @@ namespace WallstopStudios.DxAudio
     /// <remarks>
     /// Deliberately not an <c>AudioSource</c>: the interesting part of a pool is its policy, and a policy
     /// that takes engine objects can only be tested by building a scene. <c>SfxPlayer</c> fills these
-    /// in from its sources and <see cref="SfxVoiceArbiter"/> reads them.
+    /// in from its sources and chooses the next voice from them.
     ///
     /// <see langword="default"/> is deliberately <b>not</b> usable, so a slot nobody described is never
     /// chosen. Handing out a voice the pool knows nothing about plays nothing and hides the failure.

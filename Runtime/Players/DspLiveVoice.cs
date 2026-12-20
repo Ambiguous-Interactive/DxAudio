@@ -9,7 +9,7 @@ namespace WallstopStudios.DxAudio
 
     /// <summary>
     /// Native live synthesis voice that renders a <see cref="DspGraphAsset"/> ahead on the main thread through
-    /// <see cref="LiveAudioPump"/> and streams lock-free PCM into Unity's <see cref="OnAudioFilterRead"/> callback
+    /// <see cref="LiveAudioPump"/> and streams lock-free PCM into Unity's <c>OnAudioFilterRead</c> callback
     /// (PLAN W2).
     /// </summary>
     /// <remarks>
@@ -341,7 +341,7 @@ namespace WallstopStudios.DxAudio
 
         /// <summary>
         /// Fills <paramref name="data"/> from the lock-free ring sink without allocating, locking, or logging. Called
-        /// by <see cref="OnAudioFilterRead"/> on the audio thread and directly by EditMode tests.
+        /// by <c>OnAudioFilterRead</c> on the audio thread and directly by EditMode tests.
         /// </summary>
         public void ProcessBuffer(float[] data, int channels)
         {

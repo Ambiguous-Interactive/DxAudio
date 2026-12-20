@@ -7,7 +7,7 @@ namespace WallstopStudios.DxAudio
 
     /// <summary>Runs a prepared chain on every block Unity hands this object's source.</summary>
     /// <remarks>
-    /// Unity calls <see cref="OnAudioFilterRead" /> on the audio thread for each source on this object, and
+    /// Unity calls <c>OnAudioFilterRead</c> on the audio thread for each source on this object, and
     /// <see cref="ProcessBuffer" /> is that same path, so a test can drive a synthetic block with no audio device.
     ///
     /// A chain keeps delay lines and envelopes, so it belongs to the voice that plays. Every chain asset this host has
@@ -446,7 +446,7 @@ namespace WallstopStudios.DxAudio
 
         /// <summary>Runs <paramref name="buffer" /> through the chains in order, in place.</summary>
         /// <remarks>
-        /// This is the entry point a test drives: it is what <see cref="OnAudioFilterRead" /> calls. A block no prepared
+        /// This is the entry point a test drives: it is what <c>OnAudioFilterRead</c> calls. A block no prepared
         /// chain matches passes through and counts in <see cref="SkippedBlocks" />, the same rule an effect keeps for a
         /// block of another shape.
         /// </remarks>

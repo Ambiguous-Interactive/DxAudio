@@ -4,7 +4,7 @@ namespace WallstopStudios.DxAudio
 
     /// <summary>How much a cue deserves one of the pool's voices when they are all busy.</summary>
     /// <remarks>
-    /// Ordered least to most important: <see cref="SfxVoiceArbiter"/> compares these values directly, so a
+    /// Ordered least to most important: <c>SfxPlayer</c> compares these values directly, so a
     /// new value must be inserted at its rank rather than appended.
     ///
     /// This ranks what a cue may interrupt while the game runs, not how much the sound matters to make.

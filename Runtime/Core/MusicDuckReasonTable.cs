@@ -5,7 +5,7 @@ namespace WallstopStudios.DxAudio
 
     /// <summary>Hands one <see cref="IMusicDuckReason"/> per key, the same object on every call.</summary>
     /// <remarks>
-    /// <see cref="MusicDuckStack"/> keys a hold by its reason's reference. A game that names its reasons with
+    /// <c>MusicPlayer</c> keys a hold by its reason's reference. A game that names its reasons with
     /// an enum or with strings must hand it the same object for the same name, or one release cannot end the
     /// hold. Authored reasons are <c>MusicDuck</c> assets; this table is for reasons that only code raises.
     /// </remarks>
