@@ -39,6 +39,8 @@ namespace WallstopStudios.DxAudio.Controls
         {
             _ = (flag ? (object)this : null)?.Equals(unknown); // flagged: struct-equality
             _ = (flag ? this : unknown).GetHashCode(); // flagged: struct-equality
+            _ = (unknown = this).GetHashCode(); // flagged: struct-equality
+            _ = (unknown ??= this).GetHashCode(); // flagged: struct-equality
             _ = object.Equals(flag ? (object)key : this, unknown); // flagged: struct-equality
             _ = (unknown ?? this).GetHashCode(); // flagged: struct-equality
             _ = (
@@ -51,6 +53,8 @@ namespace WallstopStudios.DxAudio.Controls
 
             _ = (flag ? (object)key : null)?.Equals(unknown);
             _ = (unknown ?? key).GetHashCode();
+            _ = (unknown = key).GetHashCode();
+            _ = (unknown ??= key).GetHashCode();
             _ = (
                 flag switch
                 {
@@ -75,6 +79,12 @@ namespace WallstopStudios.DxAudio.Controls
                 }
             );
 
+            IEqualityComparer<StructEqualityControl> cached = null;
+            _ = new HashSet<StructEqualityControl>(cached ??= flag ? comparer : null); // flagged: struct-equality
+            _ = new Dictionary<StructEqualityControl, int>(cached = flag ? null : comparer); // flagged: struct-equality
+
+            _ = new HashSet<StructEqualityControl>(cached ??= alternative);
+            _ = new Dictionary<StructEqualityControl, int>(cached = comparer ?? alternative);
             _ = new HashSet<StructEqualityControl>(comparer ?? alternative);
             _ = new Dictionary<StructEqualityControl, int>((flag ? null : comparer) ?? alternative);
             _ = new Dictionary<StructEqualityControl, int>(flag ? comparer : alternative);
@@ -113,6 +123,8 @@ namespace WallstopStudios.DxAudio.Controls
             _ = new List<StructEqualityControl>();
             _ = new List<HashCodesControl>().Contains(new HashCodesControl());
             _ = new HashSet<HashCodesControl>();
+            _ = Array.Find(array, item => true);
+            _ = Array.FindLast(array, item => false);
             _ = list.Find(item => true);
             _ = list.FindLast(item => false);
             _ = Array.IndexOf(new object[] { new object() }, this);

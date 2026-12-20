@@ -155,7 +155,7 @@ namespace WallstopStudios.DxAudio.Tooling
             if (IsLookup(method.Name))
             {
                 INamedTypeSymbol owner = method.ContainingType;
-                if (owner.SpecialType == SpecialType.System_Array && method.Arity == 1)
+                if (owner.SpecialType == SpecialType.System_Array && method.Arity == 1 && method.Name is "IndexOf" or "LastIndexOf")
                 {
                     return new[] { method.TypeArguments[0] };
                 }
@@ -226,6 +226,8 @@ namespace WallstopStudios.DxAudio.Tooling
             {
                 null => Enumerable.Empty<IOperation>(),
                 IConversionOperation { Conversion: { IsUserDefined: false }, Type: { IsReferenceType: true } } cast => Results(cast.Operand),
+                ISimpleAssignmentOperation assignment => Results(assignment.Value),
+                ICoalesceAssignmentOperation assignment => Results(assignment.Value),
                 IConditionalOperation choice => Results(choice.WhenTrue).Concat(Results(choice.WhenFalse)),
                 ICoalesceOperation { ValueConversion: { IsUserDefined: false } } fallback => Results(fallback.Value)
                     .Where(result => !IsNull(result))
