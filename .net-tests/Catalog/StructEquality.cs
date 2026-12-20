@@ -122,10 +122,8 @@ namespace WallstopStudios.DxAudio.Tooling
             {
                 case IObjectCreationOperation { Type: INamedTypeSymbol { MetadataName: "Dictionary`2" or "HashSet`1" } collection } creation
                     when collection.ContainingNamespace.ToDisplayString() == "System.Collections.Generic":
-                    // A supplied comparer owns key equality. A missing or null comparer selects the default.
-                    bool custom = creation.Arguments.Any(argument =>
-                        argument.Parameter?.Type.MetadataName == "IEqualityComparer`1" && argument.Value.ConstantValue is not { HasValue: true, Value: null }
-                    );
+                    // A missing comparer or an explicit null result selects the default. A supplied comparer owns equality.
+                    bool custom = creation.Arguments.Any(argument => argument.Parameter?.Type.MetadataName == "IEqualityComparer`1" && !Results(argument.Value).Any(IsNull));
                     return custom ? Enumerable.Empty<ITypeSymbol>() : new[] { collection.TypeArguments[0] };
                 case IInvocationOperation { TargetMethod: { Name: "Equals", IsStatic: true, ContainingType: { SpecialType: SpecialType.System_Object } } } call:
                     // Object.Equals dispatches to its first parameter.
@@ -207,6 +205,17 @@ namespace WallstopStudios.DxAudio.Tooling
 
         private static IEnumerable<ITypeSymbol> Unboxed(IOperation value)
         {
+            return Results(value).Select(result => result.Type);
+        }
+
+        private static bool IsNull(IOperation result)
+        {
+            return result.ConstantValue is { HasValue: true, Value: null };
+        }
+
+        // Follow the possible results of this expression, not values stored elsewhere.
+        private static IEnumerable<IOperation> Results(IOperation value)
+        {
             // For ?. the instance is a placeholder. Its syntax points back to the receiver, including any boxing cast.
             if (value is IConditionalAccessInstanceOperation)
             {
@@ -215,11 +224,14 @@ namespace WallstopStudios.DxAudio.Tooling
 
             return value switch
             {
-                IConversionOperation { Conversion: { IsUserDefined: false }, Type: { IsReferenceType: true } } cast => Unboxed(cast.Operand),
-                IConditionalOperation choice => Unboxed(choice.WhenTrue).Concat(Unboxed(choice.WhenFalse)),
-                ICoalesceOperation { ValueConversion: { IsUserDefined: false } } fallback => Unboxed(fallback.Value).Concat(Unboxed(fallback.WhenNull)),
-                ISwitchExpressionOperation choice => choice.Arms.SelectMany(arm => Unboxed(arm.Value)),
-                _ => new[] { value?.Type },
+                null => Enumerable.Empty<IOperation>(),
+                IConversionOperation { Conversion: { IsUserDefined: false }, Type: { IsReferenceType: true } } cast => Results(cast.Operand),
+                IConditionalOperation choice => Results(choice.WhenTrue).Concat(Results(choice.WhenFalse)),
+                ICoalesceOperation { ValueConversion: { IsUserDefined: false } } fallback => Results(fallback.Value)
+                    .Where(result => !IsNull(result))
+                    .Concat(Results(fallback.WhenNull)),
+                ISwitchExpressionOperation choice => choice.Arms.SelectMany(arm => Results(arm.Value)),
+                _ => new[] { value },
             };
         }
     }

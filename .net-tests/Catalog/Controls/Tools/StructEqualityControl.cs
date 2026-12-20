@@ -62,6 +62,24 @@ namespace WallstopStudios.DxAudio.Controls
             _ = nameof(Keys.Default.Equals);
         }
 
+        internal void Comparers(bool flag, IEqualityComparer<StructEqualityControl> comparer, IEqualityComparer<StructEqualityControl> alternative)
+        {
+            _ = new HashSet<StructEqualityControl>(flag ? null : comparer); // flagged: struct-equality
+            _ = new HashSet<StructEqualityControl>(comparer ?? null); // flagged: struct-equality
+            _ = new Dictionary<StructEqualityControl, int>(comparer: flag ? comparer : null, capacity: 2); // flagged: struct-equality
+            _ = new Dictionary<StructEqualityControl, int>( // flagged: struct-equality
+                flag switch
+                {
+                    true => comparer,
+                    false => null,
+                }
+            );
+
+            _ = new HashSet<StructEqualityControl>(comparer ?? alternative);
+            _ = new Dictionary<StructEqualityControl, int>((flag ? null : comparer) ?? alternative);
+            _ = new Dictionary<StructEqualityControl, int>(flag ? comparer : alternative);
+        }
+
         internal void Lookups(
             StructEqualityControl[] array,
             List<StructEqualityControl> list,
