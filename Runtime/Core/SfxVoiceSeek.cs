@@ -38,7 +38,8 @@ namespace WallstopStudios.DxAudio
                 return true;
             }
 
-            sample = AudioMath.RoundToInt(position, 0, samples - 1);
+            int nearest = AudioMath.RoundToInt(position, 0, continuous ? samples : samples - 1);
+            sample = nearest == samples ? 0 : nearest;
             ended = false;
             return true;
         }

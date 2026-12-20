@@ -140,14 +140,15 @@ if (_sfx.TryPlay(cue, out SfxVoiceHandle play))
 }
 ```
 
-`IsPlaying`, `TrySetPosition` and `TrySeekFromStart` return `false` before playback starts, during a pause or between driven passes.
+`IsPlaying`, `TrySetPosition` and `TrySeekFromStart` return `false` before playback starts or between driven passes.
+Pausing the player also blocks these calls. Pausing the listener blocks them unless the cue sets `IgnoresListenerPause`.
 They also return `false` for an expired, stolen, stopped or foreign play. Muting keeps playback active.
 `TrySetPosition` takes a finite world position. A spatial cue keeps its distance range even if you start it flat.
 A 2D cue refuses the move.
 
 Pass finite, nonnegative seconds since the play started. A seek adds that time at the current pitch to the take's start offset.
 It rounds to the nearest sample in the clip. It keeps the same take, gain, fade and rate limit.
-A seek to or past the end returns `true` and stops a one-shot. A continuous loop wraps from sample zero.
+A seek to or past the end returns `true` and stops a one-shot. On a continuous loop, rounding past the last sample selects sample zero.
 
 For a loop, call `ToVoiceHandle()` on the original `SfxLoopHandle`. A handle rebuilt from its public fields returns `SfxVoiceHandle.Invalid`.
 A seek to or past the end of a driven pass keeps the loop held. Use `IsLoopHeld` to check the hold.
