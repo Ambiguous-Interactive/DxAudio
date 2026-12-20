@@ -359,6 +359,8 @@ namespace WallstopStudios.DxAudio
         private int _droppedLoopLimit;
         private int _droppedWrongPlayMethod;
         private Func<AudioClip, bool> _clipInUsePredicate;
+        private Action<SfxLibrary> _libraryUnloadedHandler;
+        private AudioSettings.AudioConfigurationChangeHandler _deviceChangedHandler;
 
         private static bool IsUsable(AudioSource source)
         {
@@ -2060,16 +2062,18 @@ namespace WallstopStudios.DxAudio
                 if (_clipInUsePredicate == null)
                 {
                     _clipInUsePredicate = IsClipBoundToLiveVoice;
+                    _libraryUnloadedHandler = HandleLibraryUnloaded;
+                    _deviceChangedHandler = OnAudioConfigurationChanged;
                     _playback.SetClipInUsePredicate(_clipInUsePredicate);
                 }
 
-                SfxLibrary.LibraryUnloaded += HandleLibraryUnloaded;
-                AudioSettings.OnAudioConfigurationChanged += OnAudioConfigurationChanged;
+                SfxLibrary.LibraryUnloaded += _libraryUnloadedHandler;
+                AudioSettings.OnAudioConfigurationChanged += _deviceChangedHandler;
             }
             else
             {
-                SfxLibrary.LibraryUnloaded -= HandleLibraryUnloaded;
-                AudioSettings.OnAudioConfigurationChanged -= OnAudioConfigurationChanged;
+                SfxLibrary.LibraryUnloaded -= _libraryUnloadedHandler;
+                AudioSettings.OnAudioConfigurationChanged -= _deviceChangedHandler;
             }
 
             ObservesPoolChanges = listen;
