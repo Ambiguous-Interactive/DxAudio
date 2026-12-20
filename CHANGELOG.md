@@ -12,6 +12,10 @@ All notable changes to this package are documented here. The format follows [Kee
 - Add `MusicPlayer.TryUseExternalMix` and `CurrentVoiceGain` to drive the selected track while earlier tracks finish fading ([#521](https://github.com/Ambiguous-Interactive/DxAudio/issues/521)).
 - Add `SfxPlayer.TryClearLoopPosition` to return a held spatial loop to flat playback without restarting it ([#526](https://github.com/Ambiguous-Interactive/DxAudio/issues/526)).
 
+### Fixed
+
+- Release device and library event handlers when clearing an `SfxPlayer` library or abandoning a pool build ([#528](https://github.com/Ambiguous-Interactive/DxAudio/issues/528)).
+
 ## [0.7.0] - 2026-12-20
 
 ### Added

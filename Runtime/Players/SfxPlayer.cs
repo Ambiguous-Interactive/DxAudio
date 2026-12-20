@@ -94,6 +94,7 @@ namespace WallstopStudios.DxAudio
         /// A change during a draw or effect setup cancels the pending play. A change while building the
         /// voices discards the partial pool and builds the replacement. If that bank changes again, the next
         /// play prepares it. A factory exception reaches the caller and leaves no partial voices.
+        /// In Edit mode, set the library to null before destroying the player to release the pool and its event handlers.
         /// </remarks>
         public SfxLibrary Library
         {
@@ -297,6 +298,8 @@ namespace WallstopStudios.DxAudio
         /// <summary>How many voices fade or follow a target, so <c>Update</c> has per-voice work.</summary>
         internal int AnimatedVoiceCount => _animatedCount;
 
+        internal bool ObservesPoolChanges { get; private set; }
+
         private float EffectiveVolume =>
 #if UNITY_EDITOR
             _volume * _auditionGain;
@@ -355,8 +358,6 @@ namespace WallstopStudios.DxAudio
         private int _droppedNoVoice;
         private int _droppedLoopLimit;
         private int _droppedWrongPlayMethod;
-        private bool _subscribedLibraryUnload;
-        private bool _subscribedAudioConfig;
         private Func<AudioClip, bool> _clipInUsePredicate;
 
         private static bool IsUsable(AudioSource source)
@@ -1092,8 +1093,6 @@ namespace WallstopStudios.DxAudio
 
         private void Awake()
         {
-            EnsureLibraryUnloadSubscription();
-            EnsureAudioConfigurationSubscription();
             if (_library != null && _voices.Length == 0)
             {
                 BuildVoices();
@@ -1102,8 +1101,7 @@ namespace WallstopStudios.DxAudio
 
         private void OnEnable()
         {
-            EnsureLibraryUnloadSubscription();
-            EnsureAudioConfigurationSubscription();
+            SetPoolSubscriptions(0 < _voices.Length);
             if (0 < _hosts.Length && !_dspPool.MatchesDevice())
             {
                 OnAudioConfigurationChanged(deviceChanged: true);
@@ -1112,18 +1110,7 @@ namespace WallstopStudios.DxAudio
 
         private void OnDestroy()
         {
-            if (_subscribedAudioConfig)
-            {
-                AudioSettings.OnAudioConfigurationChanged -= OnAudioConfigurationChanged;
-                _subscribedAudioConfig = false;
-            }
-
-            if (_subscribedLibraryUnload)
-            {
-                SfxLibrary.LibraryUnloaded -= HandleLibraryUnloaded;
-                _subscribedLibraryUnload = false;
-            }
-
+            SetPoolSubscriptions(false);
             CueDropped = null;
             _fallbackListener = null;
             DetachAllExternalDspSlots();
@@ -2061,28 +2048,31 @@ namespace WallstopStudios.DxAudio
             return _library != null && _library.DrawSeed != 0 ? _library.DrawSeed : Environment.TickCount;
         }
 
-        private void EnsureAudioConfigurationSubscription()
+        private void SetPoolSubscriptions(bool listen)
         {
-            if (!_subscribedAudioConfig)
+            if (listen == ObservesPoolChanges)
             {
-                AudioSettings.OnAudioConfigurationChanged += OnAudioConfigurationChanged;
-                _subscribedAudioConfig = true;
-            }
-        }
-
-        private void EnsureLibraryUnloadSubscription()
-        {
-            if (_clipInUsePredicate == null)
-            {
-                _clipInUsePredicate = IsClipBoundToLiveVoice;
-                _playback.SetClipInUsePredicate(_clipInUsePredicate);
+                return;
             }
 
-            if (!_subscribedLibraryUnload)
+            if (listen)
             {
+                if (_clipInUsePredicate == null)
+                {
+                    _clipInUsePredicate = IsClipBoundToLiveVoice;
+                    _playback.SetClipInUsePredicate(_clipInUsePredicate);
+                }
+
                 SfxLibrary.LibraryUnloaded += HandleLibraryUnloaded;
-                _subscribedLibraryUnload = true;
+                AudioSettings.OnAudioConfigurationChanged += OnAudioConfigurationChanged;
             }
+            else
+            {
+                SfxLibrary.LibraryUnloaded -= HandleLibraryUnloaded;
+                AudioSettings.OnAudioConfigurationChanged -= OnAudioConfigurationChanged;
+            }
+
+            ObservesPoolChanges = listen;
         }
 
         private bool IsClipBoundToLiveVoice(AudioClip clip)
@@ -2166,8 +2156,6 @@ namespace WallstopStudios.DxAudio
 
         private void BuildVoices(bool clearWarmClips = false)
         {
-            EnsureLibraryUnloadSubscription();
-            EnsureAudioConfigurationSubscription();
             SfxLibrary selected = _library;
             try
             {
@@ -2204,6 +2192,7 @@ namespace WallstopStudios.DxAudio
             _observedPlays = new (int, int, int)[count];
 #endif
             _heldVoices = new int[count];
+            SetPoolSubscriptions(0 < count);
             _heldCount = 0;
             _animatedCount = 0;
             _roundRobin = 0;
