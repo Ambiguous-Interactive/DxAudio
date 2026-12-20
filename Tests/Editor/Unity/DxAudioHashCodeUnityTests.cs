@@ -42,6 +42,25 @@ namespace WallstopStudios.DxAudio.Tests.Editor
         }
 
         [Test]
+        public void CueOptionsKeepTheReleasedVariationHashAndDetectAChangedBound()
+        {
+            SfxVariation variation = new(true, -120f, 180f, -6f, -1f)
+            {
+                UseShuffle = true,
+                UseLowPass = true,
+                MinimumLowPassHertz = 500f,
+                MaximumLowPassHertz = 16_000f,
+            };
+            SfxCueOptions original = SfxCueOptions.Default.WithVariation(in variation);
+            Assert.That(original.GetHashCode(), Is.EqualTo(-1381559110), "the 0.7.0 cue options hash");
+
+            variation.MaximumLowPassHertz = 18_000f;
+            SfxCueOptions changed = original.WithVariation(in variation);
+            Assert.That(original.Equals(changed), Is.False);
+            Assert.That(original.GetHashCode(), Is.Not.EqualTo(changed.GetHashCode()));
+        }
+
+        [Test]
         public void EditorValuesWithoutObjectReferencesHashToTheSameValueInEveryRun()
         {
             DspEqCurveFit.Band band = new(440f, 1.5f, -6f);

@@ -168,34 +168,6 @@ namespace WallstopStudios.DxAudio
             _variants = variants;
         }
 
-        private static bool VariationEquals(in SfxVariation left, in SfxVariation right)
-        {
-            return left.UsePitchCents == right.UsePitchCents
-                && left.MinimumPitchCents.Equals(right.MinimumPitchCents)
-                && left.MaximumPitchCents.Equals(right.MaximumPitchCents)
-                && left.MinimumAttenuationDecibels.Equals(right.MinimumAttenuationDecibels)
-                && left.MaximumAttenuationDecibels.Equals(right.MaximumAttenuationDecibels)
-                && left.UseShuffle == right.UseShuffle
-                && left.UseLowPass == right.UseLowPass
-                && left.MinimumLowPassHertz.Equals(right.MinimumLowPassHertz)
-                && left.MaximumLowPassHertz.Equals(right.MaximumLowPassHertz);
-        }
-
-        private static int VariationHashCode(in SfxVariation variation)
-        {
-            DxAudioHashCode hash = new();
-            hash.Add(variation.UsePitchCents);
-            hash.Add(variation.MinimumPitchCents);
-            hash.Add(variation.MaximumPitchCents);
-            hash.Add(variation.MinimumAttenuationDecibels);
-            hash.Add(variation.MaximumAttenuationDecibels);
-            hash.Add(variation.UseShuffle);
-            hash.Add(variation.UseLowPass);
-            hash.Add(variation.MinimumLowPassHertz);
-            hash.Add(variation.MaximumLowPassHertz);
-            return hash.ToHashCode();
-        }
-
         public readonly SfxCueOptions WithVariants(IEnumerable<SfxVariant> variants)
         {
             SfxCueOptions copy = this;
@@ -324,7 +296,7 @@ namespace WallstopStudios.DxAudio
                 && Loop == other.Loop
                 && Volume.Equals(other.Volume)
                 && PitchJitter.Equals(other.PitchJitter)
-                && VariationEquals(Variation, other.Variation)
+                && Variation.Equals(other.Variation)
                 && SpatialBlend.Equals(other.SpatialBlend)
                 && FalloffStartUnits.Equals(other.FalloffStartUnits)
                 && FalloffEndUnits.Equals(other.FalloffEndUnits)
@@ -351,7 +323,7 @@ namespace WallstopStudios.DxAudio
             hash.Add(Loop);
             hash.Add(Volume);
             hash.Add(PitchJitter);
-            hash.Add(VariationHashCode(Variation));
+            hash.Add(Variation.GetHashCode());
             hash.Add(SpatialBlend);
             hash.Add(FalloffStartUnits);
             hash.Add(FalloffEndUnits);
