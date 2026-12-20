@@ -216,6 +216,9 @@ namespace WallstopStudios.DxAudio
         private bool CanMixCurrent =>
             _externalMix && _current != null && _current.track != null && ReferenceEquals(_current.track, Current) && !VoiceClip.HasLostSound(_current.source);
 
+        // A chain factory can destroy the active bus and throw before any of the voices switch.
+        private bool BusNeedsUpdate => _busPending || (!ReferenceEquals(_busChain, null) && _busChain == null);
+
         private MusicOverride<MusicTrack> Selection =>
             _selection ??= new MusicOverride<MusicTrack>(OnSelectionChanged, new SameMusicComparer(this), IsPlayable) { OnEquivalentTrack = KeepVoice };
 
@@ -312,7 +315,7 @@ namespace WallstopStudios.DxAudio
         /// <summary>Sets the context's music, clearing any override. Null fades to silence.</summary>
         public void Play(MusicTrack track)
         {
-            if (!Selection.SetContextTrack(track != null && IsPlayable(track) ? track : null) || _busPending || _selectionPending)
+            if (!Selection.SetContextTrack(track != null && IsPlayable(track) ? track : null) || BusNeedsUpdate || _selectionPending)
             {
                 Resume();
             }
@@ -650,7 +653,7 @@ namespace WallstopStudios.DxAudio
                         firstError ??= ExceptionDispatchInfo.Capture(error);
                         // Honor a new request and finish a stop. A failed track needs another play.
                         _selectionPending = _selectionPending || (select && Current == null);
-                        if (select && _busPending)
+                        if (select && BusNeedsUpdate)
                         {
                             continue;
                         }
@@ -667,7 +670,7 @@ namespace WallstopStudios.DxAudio
             }
 
             // Stopping needs no new effects, even if the last preparation threw.
-            if (_selectionPending && (Current == null || (prepared != null && !_busPending)))
+            if (_selectionPending && (Current == null || (prepared != null && !BusNeedsUpdate)))
             {
                 _selectionPending = false;
                 StartSelection(Current, prepared);
@@ -705,21 +708,13 @@ namespace WallstopStudios.DxAudio
                 }
                 // Keep the same voice through preparation and playback. A fade can end inside a factory.
                 voice = CanContinue(_current, requested, out _) ? _current : FindFadingOut(requested) ?? FreeVoice();
-                if (VoiceCount <= voice.index && !_busPending)
+                if (VoiceCount <= voice.index && !BusNeedsUpdate)
                 {
                     // Adding a deck must not reset live parameters or clear delay lines on the other decks.
                     AudioFilterHost added = _hosts[voice.index];
                     if (added != null && !ReferenceEquals(added.BusChain, _busChain))
                     {
-                        try
-                        {
-                            added.BusChain = _busChain;
-                        }
-                        finally
-                        {
-                            // A factory can destroy the running bus even if it throws.
-                            _busPending = _busPending || _busChain == null;
-                        }
+                        added.BusChain = _busChain;
                     }
                 }
                 if (requested.Chain != null || requested.Graph != null)
@@ -733,7 +728,7 @@ namespace WallstopStudios.DxAudio
                     }
                 }
             }
-            if (_busPending)
+            if (BusNeedsUpdate)
             {
                 AudioFilterHost.ApplyBus(_hosts, ref _busChain, ref _busPending);
             }
@@ -813,7 +808,7 @@ namespace WallstopStudios.DxAudio
                 _selectionPending = true;
                 return;
             }
-            if (_busPending || _selectionPending)
+            if (BusNeedsUpdate || _selectionPending)
             {
                 OnSelectionChanged(Current);
                 return;
