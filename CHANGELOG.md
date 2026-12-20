@@ -4,6 +4,8 @@ All notable changes to this package are documented here. The format follows [Kee
 
 ## [Unreleased]
 
+## [0.8.0] - 2026-12-20
+
 ### Added
 
 - Add typed equality and allocation-free hashing to `SfxDropCounts`, `SfxVoiceState` and `SfxVariation` ([#518](https://github.com/Ambiguous-Interactive/DxAudio/issues/518)).
