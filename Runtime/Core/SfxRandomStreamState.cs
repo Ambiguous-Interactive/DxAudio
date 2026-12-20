@@ -51,18 +51,14 @@ namespace WallstopStudios.DxAudio
 
         public override int GetHashCode()
         {
-            // The published fold over the words and the spare's bits, with a negative zero and every NaN payload folded to the pattern Equals treats as equal.
-            ulong hash = SfxRandomSeeds.Fold(S0, S1);
-            hash = SfxRandomSeeds.Fold(hash, S2);
-            hash = SfxRandomSeeds.Fold(hash, S3);
-            ulong spareBits = unchecked((ulong)AudioMath.CanonicalDoubleBits(SpareGaussian));
-            hash = SfxRandomSeeds.Fold(hash, spareBits);
-            if (AdapterPosition != null)
-            {
-                hash = SfxRandomSeeds.Fold(hash, unchecked((ulong)AdapterPosition.GetHashCode()));
-            }
-
-            return unchecked((int)(hash ^ (hash >> 32)));
+            DxAudioHashCode hash = new();
+            hash.Add(S0);
+            hash.Add(S1);
+            hash.Add(S2);
+            hash.Add(S3);
+            hash.Add(SpareGaussian);
+            hash.Add(AdapterPosition);
+            return hash.ToHashCode();
         }
     }
 }

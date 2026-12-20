@@ -2,6 +2,8 @@ namespace WallstopStudios.DxAudio.Tests.Editor
 {
     using NUnit.Framework;
     using UnityEngine;
+    using WallstopStudios.DxAudio.Editor;
+    using static WallstopStudios.DxAudio.Editor.DxAudioValidation;
 
     /// <summary>The hash code builder with Unity objects, and the fixed hashes it gives released types (#490).</summary>
     public sealed class DxAudioHashCodeUnityTests
@@ -37,6 +39,61 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             // FNV-1a 32 over each string's length and UTF-16 code units, then each value's single-precision bits.
             Assert.That(new SfxRenderKnob("osc", "frequency", 440f).GetHashCode(), Is.EqualTo(-1947213319));
             Assert.That(new SfxRenderKnobRange("osc", "frequency", 220f, 880f).GetHashCode(), Is.EqualTo(876469945));
+        }
+
+        [Test]
+        public void EditorValuesWithoutObjectReferencesHashToTheSameValueInEveryRun()
+        {
+            DspEqCurveFit.Band band = new(440f, 1.5f, -6f);
+            SharedSilence silence = new(Rule.NoPlayableTake, "asset", 0x100000001L, "Muted");
+            Finding finding = new(Rule.NoPlayableTake, null, "No take", 1, 2, 3);
+            DspAssetBaker.WebClipSwap swap = new("Assets/Step.asset", 3, null);
+
+            Assert.That(band.GetHashCode(), Is.EqualTo(-1248774851));
+            Assert.That(silence.GetHashCode(), Is.EqualTo(921083341));
+            Assert.That(finding.GetHashCode(), Is.EqualTo(844986053));
+            Assert.That(swap.GetHashCode(), Is.EqualTo(-1302103681));
+        }
+
+        [Test]
+        public void ADeletedClipMatchesNullInASwapButKeepsItsIdentityInAFinding()
+        {
+            using MadeObjects made = new();
+            AudioClip clip = made.Track(AudioClip.Create("step", 400, 1, 8_000, false));
+            DspAssetBaker.WebClipSwap swap = new("Assets/Step.asset", 3, clip);
+            DspAssetBaker.WebClipSwap missing = new(swap.CueAssetPath, swap.VariantIndex, null);
+            Finding finding = new(Rule.ClipLoadType, clip, "Load type");
+            int identity = finding.GetHashCode();
+
+            made.DestroyNow(clip);
+
+            Assert.That(swap.Equals(missing), Is.True);
+            Assert.That(swap.GetHashCode(), Is.EqualTo(missing.GetHashCode()));
+            Assert.That(finding.Equals(new Finding(finding.Rule, null, finding.Message)), Is.False);
+            Assert.That(finding.GetHashCode(), Is.EqualTo(identity));
+        }
+
+        [Test]
+        public void CueAuditionDetectsEditsToTheChainAndANestedGraph()
+        {
+            using MadeObjects made = new();
+            DspChainAsset chain = made.Track(DspChainAsset.Create(null));
+            DspChainAsset nested = made.Track(DspChainAsset.Create(null));
+            DspGraphAsset module = made.Track(DspGraphAsset.Create(new[] { new DspGraphNode("fx", nested) }, null, "fx", "fx"));
+            DspGraphAsset graph = made.Track(DspGraphAsset.Create(new[] { DspGraphNode.ForModule("rack", module) }, null, "rack", "rack"));
+            SfxCue cue = made.Track(SfxCue.Create(new SfxCueOptions { Chain = chain, Graph = graph }));
+            DspAuditionPanel panel = new(null, null);
+            panel.SetTarget(cue);
+            int original = panel.ContentHash();
+            DspDistortionAsset effect = made.Track(DspDistortionAsset.Create());
+
+            Assert.That(new DspChainEdits(chain).TryInsert(0, effect, out string error), Is.True, error);
+            int withChain = panel.ContentHash();
+            Assert.That(withChain, Is.Not.EqualTo(original));
+            Assert.That(new DspChainEdits(nested).TryInsert(0, effect, out error), Is.True, error);
+            int withModule = panel.ContentHash();
+            Assert.That(withModule, Is.Not.EqualTo(withChain));
+            Assert.That(panel.ContentHash(), Is.EqualTo(withModule), "each traversal starts with an empty visited set");
         }
     }
 }

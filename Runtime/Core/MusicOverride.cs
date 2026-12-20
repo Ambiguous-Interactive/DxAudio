@@ -183,11 +183,10 @@ namespace WallstopStudios.DxAudio
 
         public override int GetHashCode()
         {
-            unchecked
-            {
-                int issuerHash = _issuer == null ? 0 : _issuer.GetHashCode();
-                return (_id.GetHashCode() * 397) ^ issuerHash;
-            }
+            DxAudioHashCode hash = new();
+            hash.Add(_id);
+            hash.AddReference(_issuer);
+            return hash.ToHashCode();
         }
 
         public override string ToString()

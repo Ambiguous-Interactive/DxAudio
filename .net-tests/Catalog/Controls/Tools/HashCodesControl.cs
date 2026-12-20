@@ -5,7 +5,7 @@ namespace WallstopStudios.DxAudio.Controls
     using System.Runtime.CompilerServices;
     using Seeded = System.HashCode; // flagged: system-hashcode
 
-    // Test data that nothing compiles or ships: run_checks.py checks that the source checks report each line marked "flagged: <rule>" for that rule, and no other.
+    // Keep this control outside the package folders so a folder filter cannot silently exclude tools or tests.
     internal readonly struct HashCodesControl : IEquatable<HashCodesControl>
     {
         private readonly int _count;
@@ -82,6 +82,24 @@ namespace WallstopStudios.DxAudio.Controls
         private static int NodeHash(object node)
         {
             return node.GetHashCode();
+        }
+
+        private static int IdentityHash(object node)
+        {
+            return RuntimeHelpers.GetHashCode(node); // flagged: identity-hash
+        }
+
+        // A test can read the identity as an independent reference for the builder.
+        private static void VerifyIdentityHashCode(object node)
+        {
+            _ = RuntimeHelpers.GetHashCode(node);
+        }
+
+        private static int IntegerForms(long id, ulong? seed)
+        {
+            int narrow = id.GetHashCode(); // flagged: value-hash
+            int optional = seed.GetHashCode(); // flagged: value-hash
+            return narrow + optional;
         }
 
         private static int VariationHash(bool flag, int count)

@@ -296,7 +296,7 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             }
         }
 
-        private readonly struct CacheProbeKey : IEquatable<CacheProbeKey>
+        internal readonly struct CacheProbeKey : IEquatable<CacheProbeKey>
         {
             public readonly int Id;
             public readonly ulong Seed;
@@ -319,7 +319,10 @@ namespace WallstopStudios.DxAudio.Tests.Editor
 
             public override int GetHashCode()
             {
-                return HashCode.Combine(Id, Seed);
+                DxAudioHashCode hash = new();
+                hash.Add(Id);
+                hash.Add(Seed);
+                return hash.ToHashCode();
             }
         }
     }

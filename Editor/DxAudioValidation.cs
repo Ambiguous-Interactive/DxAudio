@@ -641,7 +641,12 @@ namespace WallstopStudios.DxAudio.Editor
 
             public override int GetHashCode()
             {
-                return HashCode.Combine(Rule, Guid, LocalId, Reason);
+                DxAudioHashCode hash = new();
+                hash.Add((int)Rule);
+                hash.Add(Guid);
+                hash.Add(LocalId);
+                hash.Add(Reason);
+                return hash.ToHashCode();
             }
         }
 
@@ -742,7 +747,14 @@ namespace WallstopStudios.DxAudio.Editor
 
             public override int GetHashCode()
             {
-                return HashCode.Combine(Rule, Asset, Message, Slot, Node, Edge);
+                DxAudioHashCode hash = new();
+                hash.Add((int)Rule);
+                hash.AddReference(Asset);
+                hash.Add(Message);
+                hash.Add(Slot);
+                hash.Add(Node);
+                hash.Add(Edge);
+                return hash.ToHashCode();
             }
         }
     }

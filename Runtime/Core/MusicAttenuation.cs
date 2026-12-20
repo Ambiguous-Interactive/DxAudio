@@ -98,12 +98,11 @@ namespace WallstopStudios.DxAudio
         // Equals and the hash read the same integers, so equal values always hash the same.
         public override int GetHashCode()
         {
-            unchecked
-            {
-                int hash = Quantized(volumeScale, VolumeQuantum);
-                hash = (hash * 397) ^ Quantized(lowPassCutoffHz, CutoffQuantumHz);
-                return (hash * 397) ^ Quantized(highPassCutoffHz, CutoffQuantumHz);
-            }
+            DxAudioHashCode hash = new();
+            hash.Add(Quantized(volumeScale, VolumeQuantum));
+            hash.Add(Quantized(lowPassCutoffHz, CutoffQuantumHz));
+            hash.Add(Quantized(highPassCutoffHz, CutoffQuantumHz));
+            return hash.ToHashCode();
         }
 
         public override string ToString()

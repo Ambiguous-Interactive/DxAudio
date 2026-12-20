@@ -3,7 +3,7 @@ namespace WallstopStudios.DxAudio.Tests.Editor
     using System;
     using NUnit.Framework;
 
-    /// <summary>A game that keys cues or duck reasons by a struct must not allocate per call (#5, #207).</summary>
+    /// <summary>Struct keys must hash consistently and allocate nothing per call (#5, #207, #492).</summary>
     /// <remarks>
     /// A lone null test on a type parameter compiles to a box. The JIT skips it in Release IL and runs it in Debug
     /// IL, which the Unity editor can compile. <c>run_checks.py</c> runs these on .NET in both, and Unity runs them
@@ -156,6 +156,58 @@ namespace WallstopStudios.DxAudio.Tests.Editor
         }
 #endif
 
+        [Test]
+        public void MusicKeysHashTheirQuantizedValuesOrLeaseIdentity()
+        {
+            MusicAttenuation attenuation = new(0.5f, 1_000f, 100f);
+            // FNV-1a over the quantized integers (5000, 2000, 200) or the 64-bit lease id and 32-bit issuer identity.
+            Assert.That(attenuation.GetHashCode(), Is.EqualTo(1122063529));
+            Assert.That(MusicDuckLease.None.GetHashCode(), Is.EqualTo(-499359051));
+            Assert.That(MusicOverrideLease.None.GetHashCode(), Is.EqualTo(-499359051));
+        }
+
+        [Test]
+        public void AStreamPositionAndGeneratorHashTheirOwnFields()
+        {
+            RandomStreamState state = new(1UL, 2UL, 3UL, 4UL, 0.5d);
+            SfxXoshiro256StarStar generator = new(7UL);
+            generator.Restore(in state);
+
+            Assert.That(state.GetHashCode(), Is.EqualTo(-1177071508), "the words, Gaussian spare and null adapter");
+            Assert.That(generator.GetHashCode(), Is.EqualTo(-87638650), "the seed and restored words");
+        }
+
+        [Test]
+        public void HashingMusicAndStreamKeysDoesNotAllocate()
+        {
+            MusicAttenuation attenuation = new(0.5f, 1_000f, 100f);
+            MusicDuckReasonTable<DuckReason> reasons = new(static _ => MusicDuckHolders.Many);
+            MusicDuckStack stack = new();
+            MusicDuckLease duck = stack.Take(reasons.Of(DuckReason.Dialogue), attenuation);
+            MusicOverride<string> music = new();
+            using MusicOverrideLease claim = music.Take("intro");
+            SfxXoshiro256StarStar generator = new(7UL);
+            RandomStreamState state = generator.Capture();
+            RandomStreamState adapted = new(new object(), 0.5d);
+            int[] hashes = new int[6];
+            Action hash = () =>
+            {
+                hashes[0] = attenuation.GetHashCode();
+                hashes[1] = duck.GetHashCode();
+                hashes[2] = claim.GetHashCode();
+                hashes[3] = generator.GetHashCode();
+                hashes[4] = state.GetHashCode();
+                hashes[5] = adapted.GetHashCode();
+            };
+            for (int warmup = 0; warmup < 8; ++warmup)
+            {
+                hash();
+            }
+
+            AllocationCounter.AssertNoAllocations(hash, 10_000, "Music and random-stream keys");
+            Assert.That(stack.Release(duck), Is.True);
+        }
+
         [TestCase("SfxThrottle.IsReady, double clock", TestName = "A struct key does not allocate in SfxThrottle.IsReady on a double clock")]
         [TestCase("SfxThrottle.IsReady, float clock", TestName = "A struct key does not allocate in SfxThrottle.IsReady on a float clock")]
         [TestCase("SfxThrottle.TryBegin, double clock", TestName = "A struct key does not allocate in SfxThrottle.TryBegin on a double clock")]
@@ -247,7 +299,9 @@ namespace WallstopStudios.DxAudio.Tests.Editor
 
             public override int GetHashCode()
             {
-                return _id;
+                DxAudioHashCode hash = new();
+                hash.Add(_id);
+                return hash.ToHashCode();
             }
         }
     }

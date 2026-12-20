@@ -23,6 +23,7 @@ All notable changes to this package are documented here. The format follows [Kee
 
 ### Changed
 
+- Change hash codes for music attenuation, duck and override leases, random stream states, generators and WebGL clip swaps without changing equality, random sequences or bake fingerprints ([#492](https://github.com/Ambiguous-Interactive/DxAudio/issues/492)).
 - Give `SfxRenderKnob`, `SfxRenderKnobRange` and 14 public DSP value types, such as `DspKnobValue` and `DspLoopLength`, hash codes that stay the same from run to run ([#490](https://github.com/Ambiguous-Interactive/DxAudio/issues/490), [#491](https://github.com/Ambiguous-Interactive/DxAudio/issues/491)).
 - Pool prepared DSP chain and graph slots across `SfxPlayer` voices with a 32-bit lock-free audio-thread busy fence, cutting multi-cue warm-up memory and rebuilding cleanly on device changes ([#458](https://github.com/Ambiguous-Interactive/DxAudio/issues/458)).
 - Merge `SfxPlayer` voice-state refresh and lost-hold reclamation into a single pass and cache the `Centred` fallback `AudioListener` with zero warmed play allocations ([#457](https://github.com/Ambiguous-Interactive/DxAudio/issues/457)).

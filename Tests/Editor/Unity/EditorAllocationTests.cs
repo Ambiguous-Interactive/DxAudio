@@ -5,9 +5,10 @@ namespace WallstopStudios.DxAudio.Tests.Editor
     using UnityEditor.Compilation;
     using UnityEngine;
     using WallstopStudios.DxAudio.Editor;
+    using static WallstopStudios.DxAudio.Editor.DxAudioValidation;
     using Stopwatch = System.Diagnostics.Stopwatch;
 
-    /// <summary>Checks managed allocations in the editor's Mix Monitor, listener peak tap and graph audition, which no player build holds.</summary>
+    /// <summary>Checks managed allocations in editor-only monitoring, audition and validation code.</summary>
     /// <remarks><see cref="AllocationTests"/> keeps the runtime cases, so a player build can run them (#272).</remarks>
     public sealed class EditorAllocationTests
     {
@@ -316,6 +317,64 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             monitor.ToggleCapture();
             monitor.SamplePlayer();
             Assert.That(monitor.DspMilliseconds, Is.Zero);
+        }
+
+        [Test]
+        public void EditingARecipeKnobInvalidatesTheAuditionComparison()
+        {
+            using MadeObjects made = new();
+            DspNoiseAsset noise = made.Track(DspNoiseAsset.Create());
+            DspGraphAsset graph = made.Track(DspGraphAsset.CreateSourceGraph(new[] { DspGraphNode.ForSource("noise", noise) }, null, "noise"));
+            SfxRenderRecipe recipe = new(graph, knobs: new[] { new SfxRenderKnob("noise", "gain", 0.25f) });
+            SfxCue cue = made.Track(SfxCue.Create(new SfxCueOptions(new[] { SfxVariant.FromRecipe(recipe) })));
+            DspAuditionPanel panel = new(null, null);
+            panel.SetTarget(cue);
+            Assert.That(panel.TryCaptureBaseline(), Is.True);
+            bool matches = false;
+            Action compare = () => matches = panel.CanPlayComparison;
+            for (int index = 0; index < WarmupCalls; ++index)
+            {
+                compare();
+            }
+
+            Assert.That(matches, Is.True);
+            AllocationCounter.AssertNoAllocations(compare, MeasuredCalls, "Comparing a recipe with its audition baseline");
+            Assert.That(matches, Is.True, "The comparison must still match after measuring.");
+
+            recipe.KnobsList[0] = new SfxRenderKnob("noise", "gain", 0.5f);
+
+            Assert.That(panel.CanPlayComparison, Is.False);
+        }
+
+        [Test]
+        public void HashingEditorValuesAndAuditionContentDoesNotAllocate()
+        {
+            using MadeObjects made = new();
+            AudioClip clip = made.Track(AudioClip.Create("step", 400, 1, 8_000, false));
+            DspAssetBaker.WebClipSwap swap = new("Assets/Step.asset", 3, clip);
+            Finding finding = new(Rule.ClipLoadType, clip, "Load type");
+            SharedSilence silence = new(Rule.ClipLoadType, "asset", 3L, "Muted");
+            DspEqCurveFit.Band band = new(440f, 1.5f, -6f);
+            DspChainAsset chain = made.Track(DspChainAsset.Create(new[] { made.Track(DspDistortionAsset.Create()) }));
+            DspGraphAsset graph = made.Track(DspGraphAsset.Create(new[] { new DspGraphNode("fx", chain) }, null, "fx", "fx"));
+            DspAuditionPanel panel = new(null, null);
+            panel.SetTarget(graph);
+            int[] hashes = new int[5];
+            Action hash = () =>
+            {
+                hashes[0] = swap.GetHashCode();
+                hashes[1] = finding.GetHashCode();
+                hashes[2] = silence.GetHashCode();
+                hashes[3] = band.GetHashCode();
+                hashes[4] = panel.ContentHash();
+            };
+            for (int index = 0; index < WarmupCalls; ++index)
+            {
+                hash();
+            }
+
+            AllocationCounter.AssertNoAllocations(hash, MeasuredCalls, "Editor values and graph audition");
+            Assert.That(hashes[4], Is.EqualTo(panel.ContentHash()));
         }
 
         [Test]

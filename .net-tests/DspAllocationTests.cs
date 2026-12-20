@@ -6,6 +6,7 @@ namespace WallstopStudios.DxAudio.Tests
     using NUnit.Framework;
     using WallstopStudios.DxAudio.Editor;
     using AllocationCounter = WallstopStudios.DxAudio.Tests.Editor.AllocationCounter;
+    using CacheProbeKey = WallstopStudios.DxAudio.Tests.Editor.DspWarmCacheTests.CacheProbeKey;
 
     /// <summary>
     /// A DSP chain and a DSP graph run on the audio thread, so neither may allocate per block (DxAudio#27, DxAudio#69,
@@ -418,9 +419,9 @@ namespace WallstopStudios.DxAudio.Tests
         [Test]
         public void WarmCacheHitsAllocateNothingWithStructKeys()
         {
-            DspWarmCache<WarmKey, string> cache = new(budgetBytes: 1_024L);
-            WarmKey first = new(1, 100UL);
-            WarmKey second = new(2, 200UL);
+            DspWarmCache<CacheProbeKey, string> cache = new(budgetBytes: 1_024L);
+            CacheProbeKey first = new(1, 100UL);
+            CacheProbeKey second = new(2, 200UL);
             Assert.That(cache.TryPut(in first, "clip-a", 128L), Is.True);
             Assert.That(cache.TryPut(in second, "clip-b", 128L), Is.True);
 
@@ -800,33 +801,6 @@ namespace WallstopStudios.DxAudio.Tests
                     string.Empty,
                     "kitShape"
                 );
-            }
-        }
-
-        private readonly struct WarmKey : IEquatable<WarmKey>
-        {
-            public readonly int Id;
-            public readonly ulong Seed;
-
-            public WarmKey(int id, ulong seed)
-            {
-                Id = id;
-                Seed = seed;
-            }
-
-            public bool Equals(WarmKey other)
-            {
-                return Id == other.Id && Seed == other.Seed;
-            }
-
-            public override bool Equals(object obj)
-            {
-                return obj is WarmKey other && Equals(other);
-            }
-
-            public override int GetHashCode()
-            {
-                return HashCode.Combine(Id, Seed);
             }
         }
     }
