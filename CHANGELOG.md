@@ -4,6 +4,8 @@ All notable changes to this package are documented here. The format follows [Kee
 
 ## [Unreleased]
 
+## [0.7.0] - 2026-12-20
+
 ### Added
 
 - Add `DspChain.GetEnumerator`, so a `foreach` walks a chain's effects in signal order without allocating ([#487](https://github.com/Ambiguous-Interactive/DxAudio/issues/487)).
