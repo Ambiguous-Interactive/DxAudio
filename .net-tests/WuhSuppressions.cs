@@ -32,62 +32,6 @@
     "Performance",
     "WUH023",
     Scope = "type",
-    Target = "~T:WallstopStudios.DxAudio.Integration.AudioPauseRequest",
-    Justification = "Preserve the public DxMessaging message's existing equality and hashing contract."
-)]
-[assembly: System.Diagnostics.CodeAnalysis.SuppressMessage(
-    "Performance",
-    "WUH023",
-    Scope = "type",
-    Target = "~T:WallstopStudios.DxAudio.Integration.MusicDuckRequest",
-    Justification = "Preserve the public DxMessaging message's existing equality and hashing contract."
-)]
-[assembly: System.Diagnostics.CodeAnalysis.SuppressMessage(
-    "Performance",
-    "WUH023",
-    Scope = "type",
-    Target = "~T:WallstopStudios.DxAudio.Integration.MusicDuckStartedMessage",
-    Justification = "Preserve the public DxMessaging message's existing equality and hashing contract."
-)]
-[assembly: System.Diagnostics.CodeAnalysis.SuppressMessage(
-    "Performance",
-    "WUH023",
-    Scope = "type",
-    Target = "~T:WallstopStudios.DxAudio.Integration.MusicPlayContextRequest",
-    Justification = "Preserve the public DxMessaging message's existing equality and hashing contract."
-)]
-[assembly: System.Diagnostics.CodeAnalysis.SuppressMessage(
-    "Performance",
-    "WUH023",
-    Scope = "type",
-    Target = "~T:WallstopStudios.DxAudio.Integration.MusicStopRequest",
-    Justification = "Preserve the public DxMessaging message's existing equality and hashing contract."
-)]
-[assembly: System.Diagnostics.CodeAnalysis.SuppressMessage(
-    "Performance",
-    "WUH023",
-    Scope = "type",
-    Target = "~T:WallstopStudios.DxAudio.Integration.MusicStoppedMessage",
-    Justification = "Preserve the public DxMessaging message's existing equality and hashing contract."
-)]
-[assembly: System.Diagnostics.CodeAnalysis.SuppressMessage(
-    "Performance",
-    "WUH023",
-    Scope = "type",
-    Target = "~T:WallstopStudios.DxAudio.Integration.MusicTrackChangedMessage",
-    Justification = "Preserve the public DxMessaging message's existing equality and hashing contract."
-)]
-[assembly: System.Diagnostics.CodeAnalysis.SuppressMessage(
-    "Performance",
-    "WUH023",
-    Scope = "type",
-    Target = "~T:WallstopStudios.DxAudio.Integration.MusicUnduckRequest",
-    Justification = "Preserve the public DxMessaging message's existing equality and hashing contract."
-)]
-[assembly: System.Diagnostics.CodeAnalysis.SuppressMessage(
-    "Performance",
-    "WUH023",
-    Scope = "type",
     Target = "~T:WallstopStudios.DxAudio.Integration.SfxCueDroppedMessage",
     Justification = "Preserve the public DxMessaging message's existing equality and hashing contract."
 )]

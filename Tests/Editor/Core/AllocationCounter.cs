@@ -1,6 +1,7 @@
 namespace WallstopStudios.DxAudio.Tests.Editor
 {
     using System;
+    using System.Collections.Generic;
     using NUnit.Framework;
 
     /// <summary>The one owner of allocation checks in tests: counts what an action allocates on the calling thread, with a counter that each runtime keeps exact.</summary>
@@ -28,6 +29,30 @@ namespace WallstopStudios.DxAudio.Tests.Editor
         public static long Count(Action run, int calls)
         {
             return Count(run, calls, out _);
+        }
+
+        /// <summary>Checks that the default comparer matches a copied key and returns the expected hash without allocating after warmup.</summary>
+        public static void AssertNoKeyAllocations<T>(T key, int expectedHash)
+            where T : struct
+        {
+            EqualityComparer<T> comparer = EqualityComparer<T>.Default;
+            T copy = key;
+            int matches = 0;
+            Action compare = () =>
+            {
+                if (comparer.Equals(key, copy) && comparer.GetHashCode(key) == expectedHash)
+                {
+                    ++matches;
+                }
+            };
+            for (int warmup = 0; warmup < 8; ++warmup)
+            {
+                compare();
+            }
+
+            matches = 0;
+            AssertNoAllocations(compare, 10_000, typeof(T).Name);
+            Assert.That(matches, Is.EqualTo(10_000), "each lookup compares equal and hashes all fields in declaration order");
         }
 
         /// <summary>Fails unless <paramref name="calls"/> calls of a warmed <paramref name="run"/> allocate nothing and compile nothing.</summary>

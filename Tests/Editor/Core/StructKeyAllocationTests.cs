@@ -1,7 +1,6 @@
 namespace WallstopStudios.DxAudio.Tests.Editor
 {
     using System;
-    using System.Collections.Generic;
     using NUnit.Framework;
 
     /// <summary>Struct keys must hash consistently and allocate nothing per call (#5, #207, #492, #518).</summary>
@@ -63,29 +62,6 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             return local[0];
         }
 #endif
-
-        private static void AssertNoKeyAllocations<T>(T key, int expectedHash)
-            where T : struct
-        {
-            EqualityComparer<T> comparer = EqualityComparer<T>.Default;
-            T copy = key;
-            int matches = 0;
-            Action compare = () =>
-            {
-                if (comparer.Equals(key, copy) && comparer.GetHashCode(key) == expectedHash)
-                {
-                    ++matches;
-                }
-            };
-            for (int warmup = 0; warmup < 8; ++warmup)
-            {
-                compare();
-            }
-
-            matches = 0;
-            AllocationCounter.AssertNoAllocations(compare, 10_000, typeof(T).Name);
-            Assert.That(matches, Is.EqualTo(10_000), "each lookup compares equal and hashes all fields in declaration order");
-        }
 
         [TestCase(1, TestName = "The counter sees one allocation in a one-call window")]
         [TestCase(Calls, TestName = "The counter sees allocations in a many-call window")]
@@ -193,9 +169,9 @@ namespace WallstopStudios.DxAudio.Tests.Editor
                 MaximumLowPassHertz = 16_000f,
             };
 
-            AssertNoKeyAllocations(counts, 400233476);
-            AssertNoKeyAllocations(voice, -1605482514);
-            AssertNoKeyAllocations(variation, -1504869413);
+            AllocationCounter.AssertNoKeyAllocations(counts, 400233476);
+            AllocationCounter.AssertNoKeyAllocations(voice, -1605482514);
+            AllocationCounter.AssertNoKeyAllocations(variation, -1504869413);
         }
 
         [Test]
