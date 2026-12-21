@@ -1,5 +1,6 @@
 namespace WallstopStudios.DxAudio.Integration
 {
+    using System;
     using DxMessaging.Core.Messages;
 
     /// <summary>Releases the duck a <see cref="MusicDuckStartedMessage"/> named.</summary>
@@ -8,7 +9,7 @@ namespace WallstopStudios.DxAudio.Integration
     /// id whose holder was destroyed releases nothing a second time. A <see cref="MusicDuckHolders.One"/> duck is one
     /// hold for every holder, so its id ends the duck rather than one share of it.
     /// </remarks>
-    public readonly struct MusicUnduckRequest : ITargetedMessage<MusicUnduckRequest>
+    public readonly struct MusicUnduckRequest : ITargetedMessage<MusicUnduckRequest>, IEquatable<MusicUnduckRequest>
     {
         /// <summary>The id the ducking player answered with.</summary>
         public readonly long duckId;
@@ -18,6 +19,23 @@ namespace WallstopStudios.DxAudio.Integration
         public MusicUnduckRequest(long duckId)
         {
             this.duckId = duckId;
+        }
+
+        public bool Equals(MusicUnduckRequest other)
+        {
+            return duckId == other.duckId;
+        }
+
+        public override bool Equals(object obj)
+        {
+            return obj is MusicUnduckRequest other && Equals(other);
+        }
+
+        public override int GetHashCode()
+        {
+            DxAudioHashCode hash = new();
+            hash.Add(duckId);
+            return hash.ToHashCode();
         }
     }
 }

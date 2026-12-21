@@ -1,5 +1,6 @@
 using System.Runtime.CompilerServices;
 
+[assembly: InternalsVisibleTo("WallstopStudios.DxAudio.Integration.DxMessaging")]
 [assembly: InternalsVisibleTo("WallstopStudios.DxAudio.Integration.UnityHelpers")]
 [assembly: InternalsVisibleTo("WallstopStudios.DxAudio.WebGL")]
 [assembly: InternalsVisibleTo("WallstopStudios.DxAudio.Tests.Editor")]

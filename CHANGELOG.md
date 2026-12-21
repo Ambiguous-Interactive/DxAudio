@@ -11,6 +11,7 @@ All notable changes to this package are documented here. The format follows [Kee
 - Add `SfxPlayer.ConsumeTakeDrawOnFollow` to keep seeded take and pitch draws in pairs when a cue follows another cue's take ([#523](https://github.com/Ambiguous-Interactive/DxAudio/issues/523)).
 - Add `MusicPlayer.TryUseExternalMix` and `CurrentVoiceGain` to drive the selected track while earlier tracks finish fading ([#521](https://github.com/Ambiguous-Interactive/DxAudio/issues/521)).
 - Add `SfxPlayer.TryClearLoopPosition` to return a held spatial loop to flat playback without restarting it ([#526](https://github.com/Ambiguous-Interactive/DxAudio/issues/526)).
+- Add allocation-free typed equality and hashing to the DxMessaging music and pause messages ([#539](https://github.com/Ambiguous-Interactive/DxAudio/issues/539)).
 
 ### Fixed
 
