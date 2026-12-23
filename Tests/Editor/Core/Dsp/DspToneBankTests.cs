@@ -427,6 +427,21 @@ namespace WallstopStudios.DxAudio.Tests.Editor
         }
 
         [Test]
+        public void AWideBankWithNoToneInTheBandIsSilentUntilOneReturns()
+        {
+            DspToneBank bank = Bank(new DspTone(0.001f, 1f), new DspTone(0.002f, 1f));
+            bank.StereoWidth = 1f;
+            Assert.That(bank.TryPrepare(SampleRate, BlockFrames, 2), Is.True);
+            Assert.That(Render(bank, SampleRate / 10, BlockFrames, 2), Is.All.EqualTo(0f));
+
+            bank.BaseFrequencyHz = DspToneBank.MaximumBaseFrequencyHz;
+            AudioLevelSummary level = AudioMeasure.MeasureLevel(Render(bank, SampleRate, BlockFrames, 2));
+
+            Assert.That(level.HasNonFinite, Is.False);
+            Assert.That(level.Peak, Is.GreaterThan(0.3f));
+        }
+
+        [Test]
         public void SinesLeaveNothingOldInTheFilters()
         {
             DspToneBank bank = Unison(DspWaveform.Triangle, 7);
@@ -468,11 +483,12 @@ namespace WallstopStudios.DxAudio.Tests.Editor
         [Test]
         public void NoWidthPeaksAboveOneTone([Values(0.25f, 0.5f, 1f)] float stereoWidth)
         {
-            // The tones of the pair meet twice a second, so each peak holds the whole level of both.
-            DspToneBank unequal = Bank(new DspTone(1f, 1f), new DspTone(1.01f, 0.5f));
+            // The tones of a pair meet twice a second, so each peak holds the whole level of both.
+            DspToneBank loudLeft = Bank(new DspTone(1f, 1f), new DspTone(1.01f, 0.5f));
+            DspToneBank loudRight = Bank(new DspTone(1f, 0.5f), new DspTone(1.01f, 1f));
             DspToneBank full = FullBank();
             full.BaseFrequencyHz = 110f;
-            foreach (DspToneBank bank in new DspToneBank[] { unequal, full })
+            foreach (DspToneBank bank in new DspToneBank[] { loudLeft, loudRight, full })
             {
                 bank.StereoWidth = stereoWidth;
                 Assert.That(bank.TryPrepare(SampleRate, BlockFrames, 2), Is.True);

@@ -6,18 +6,19 @@ namespace WallstopStudios.DxAudio
     /// <summary>Sustained source: up to 64 tones of one waveform, each with its own pitch, level and slow level drift.</summary>
     /// <remarks>
     /// A sine tone is a rotating phasor, so a sample costs a few multiplications and no trigonometry. The other waveforms
-    /// share the band-limited shapes of <see cref="DspPolyBlepOscillator"/>, and one low-pass filter for the whole bank.
-    /// The level of each tone follows its own seeded mean-reverting walk, the one <see cref="DspDrift"/> uses, with one
-    /// more pole at the same time constant. Without that pole the walk is rough enough to add noise around a pure tone.
-    /// Levels move in straight lines across 10 ms segments counted from <see cref="Reset"/>, so a seed swells the same way
-    /// for every block size and for every sample rate that is a multiple of 100 Hz. The levels are divided by the sum of
-    /// the authored amplitudes, and drift only lowers them, so the bank never peaks higher than one tone at the same
-    /// <see cref="Gain"/>, whatever the <see cref="StereoWidth"/>. The tones of one note start spread out, so a detuned
-    /// stack starts about as loud as it goes on. Before <see cref="DetuneCents"/>, a gap of half a semitone or more between
-    /// two neighboring tones starts a new note. Each note starts where one tone would, so sines start without a click.
-    /// Tones at exactly one pitch never beat, so they stay below one tone: seven equal sines without drift by 8.5 dB. When
-    /// such tones drift, a wide bank can lean to one side. The cost grows with the tones that sound. Silent ones cost
-    /// almost nothing, so <see cref="MaximumTones"/> costs only memory.
+    /// share the band-limited shapes of <see cref="DspPolyBlepOscillator"/>, and one low-pass filter for the whole bank,
+    /// or two when it is wide. The level of each tone follows its own seeded mean-reverting walk, the one
+    /// <see cref="DspDrift"/> uses, with one more pole at the same time constant. Without that pole the walk is rough
+    /// enough to add noise around a pure tone. Levels move in straight lines across 10 ms segments counted from
+    /// <see cref="Reset"/>, so a seed swells the same way for every block size and for every sample rate that is a multiple
+    /// of 100 Hz. The levels are divided by the sum of the authored amplitudes, and drift only lowers them, so the bank
+    /// never peaks higher than one tone at the same <see cref="Gain"/>, whatever the <see cref="StereoWidth"/>. The tones of
+    /// one note start spread out, so a detuned stack starts about as loud as it goes on. Before <see cref="DetuneCents"/>, a
+    /// gap of half a semitone or more between two neighboring tones starts a new note. Each note starts where one tone
+    /// would, so sines start without a click. Tones at exactly one pitch never beat, so they stay below one tone: seven
+    /// equal sines without drift by 8.5 dB. When such tones drift, join later or lose their detuning during playback, a wide
+    /// bank can lean to one side. The cost grows with the tones that sound. Silent ones cost almost nothing, so
+    /// <see cref="MaximumTones"/> costs only memory.
     /// </remarks>
     public sealed class DspToneBank : DspSource
     {
@@ -636,20 +637,20 @@ namespace WallstopStudios.DxAudio
             }
 
             double loudest = Math.Max(leftPower, rightPower);
-            if (_channels != 2 || loudest == 0d)
+            if (loudest == 0d)
             {
                 left = new Pan(0d, 1d);
                 right = left;
                 return;
             }
 
-            // Divided first, because a place that rounds to more than 1 has no square root.
-            double width = _stereoWidth;
-            double leftPlace = -width * (rightPower / loudest);
-            double rightPlace = width * (leftPower / loudest);
+            double width = _channels == 2 ? _stereoWidth : 0d;
+            double leftPlace = -width * rightPower / loudest;
+            double rightPlace = width * leftPower / loudest;
             double lean = 0.5d * Math.Abs((leftLevel * leftPlace) + (rightLevel * rightPlace));
-            left = new Pan(leftPlace, 1d / (1d + lean));
-            right = new Pan(rightPlace, 1d / (1d + lean));
+            double gain = 1d / (1d + lean);
+            left = new Pan(leftPlace, gain);
+            right = new Pan(rightPlace, gain);
         }
 
         /// <summary>
