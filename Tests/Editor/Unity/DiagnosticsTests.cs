@@ -378,14 +378,15 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             MixMonitorWaveforms waveforms = new();
             bool canRead = true;
 
-            float[] peaks = waveforms.Observe(clip, ref canRead);
+            MixMonitorWaveforms.Waveform waveform = waveforms.Observe(clip, ref canRead);
 
-            Assert.That(peaks != null, Is.True);
+            Assert.That(waveform != null, Is.True);
+            float[] peaks = waveform.Peaks;
             Assert.That(peaks[0], Is.EqualTo(0.9f));
             Assert.That(peaks[peaks.Length - 1], Is.EqualTo(0.6f));
             Assert.That(MixMonitorWaveforms.Peak(peaks, 0.99f, 1.01f), Is.EqualTo(0.9f));
             Assert.That(canRead, Is.False);
-            Assert.That(waveforms.Observe(clip, ref canRead), Is.SameAs(peaks));
+            Assert.That(waveforms.Observe(clip, ref canRead), Is.SameAs(waveform));
         }
 
         [Test]

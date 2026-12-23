@@ -185,6 +185,30 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             Assert.That(takes.Query<Button>(className: "dxa-chosen").ToList().Count, Is.EqualTo(1));
         }
 
+        [TestCase(1f, "-6.0 dBFS")]
+        [TestCase(0f, "-6.0 dBFS")]
+        [TestCase(-0.5f, "-10 dB in mono")]
+        [TestCase(-1f, "Silent in mono")]
+        public void ATakeWhoseChannelsCancelSaysSo(float right, string expected)
+        {
+            using MadeObjects made = new();
+            const int frames = 5_000;
+            float[] pcm = new float[frames * 2];
+            for (int frame = 0; frame < frames; ++frame)
+            {
+                pcm[frame * 2] = frame % 2 == 0 ? 0.5f : -0.5f;
+                pcm[(frame * 2) + 1] = pcm[frame * 2] * right;
+            }
+
+            AudioClip clip = made.Track(AudioClip.Create("Wide", frames, 2, 8_000, false));
+            Assert.That(clip.SetData(pcm, 0), Is.True);
+            StudioTakes takes = new(made.Track(SfxCue.Create(new SfxCueOptions(new[] { new SfxVariant(clip) }))));
+            Label level = takes.Q<Label>("peak-0");
+            Assert.That(level.text, Is.EqualTo(expected));
+            Assert.That(level.ClassListContains("dxa-take-warning"), Is.EqualTo(right < 0f));
+            Assert.That(level.tooltip.Contains("-6.0 dBFS"), Is.EqualTo(right < 0f), "the warning takes the place of the peak");
+        }
+
         [Test]
         public void TheHeaderDistinguishesShufflingFromRandomDraws()
         {

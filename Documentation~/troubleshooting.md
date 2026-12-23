@@ -53,6 +53,24 @@ See [Follow a moving object](cues.md#follow-a-moving-object).
 A [loop driven by an animation](cues.md#follow-an-animation) can wait in silence for its next signal.
 Use `RestartLoop` after the pause ends. For a continuous engine loop, take offsets have no effect.
 
+## A sound is thin or silent in 3D
+
+Two copies of one wave cancel when one rises while the other falls. What is left sounds thin, or is silent.
+
+| Copies                                      | Fix                                                                                             |
+| ------------------------------------------- | ----------------------------------------------------------------------------------------------- |
+| The left and right channel of a take        | Invert one channel in an audio editor, or keep only one. Lower the **Width** of a Stereo Width. |
+| Two plays of a cue a few milliseconds apart | Raise **Minimum Interval Seconds**. The default of 0.05 seconds is enough.                      |
+| Two loops of one clip                       | Give the cue a random pitch range or more takes, so that the loops differ.                      |
+
+Unity mixes the channels of a clip to mono for a cue in 3D, and a phone speaker does the same. So a take can sound
+right in the Project window and still cancel in the game. **Force To Mono** in the import settings does not help,
+because it mixes the channels too.
+
+Studio shows how many decibels a take loses in mono when that is 6 dB or more. In code, measure a buffer with
+`AudioMeasure.TryMeasureMonoLossDecibels`. Equal channels lose nothing and unrelated ones lose 3 dB, which is normal
+for a wide sound.
+
 ## A loop does not stop
 
 `StopLoop` takes the handle from `TryPlayLooping` or `TryPlayDrivenLoop`. A handle from an earlier loop, or from a voice another cue

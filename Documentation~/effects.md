@@ -346,4 +346,6 @@ or `TrySetGraphParameter` on the `AudioFilterHost`. `AudioMixBus.TrySetParameter
 Set **Width** to 0 to send the stereo average to both channels. Use 1 to keep the original sound.
 Values between 0 and 1 narrow the sound. Values above 1 widen it, up to twice the original channel difference.
 Leave headroom when widening because individual channels can peak higher. The stereo average stays the same.
+So a widened sound gets louder in stereo but not in mono, and its channels can start to cancel. Check it with
+[A sound is thin or silent in 3D](troubleshooting.md#a-sound-is-thin-or-silent-in-3d).
 The effect adds no latency. Mono and surround blocks pass through unchanged.
