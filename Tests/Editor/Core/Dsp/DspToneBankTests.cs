@@ -37,6 +37,17 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             return bank;
         }
 
+        /// <summary>A bank of copies of one tone, spread evenly over 12 cents to each side.</summary>
+        private static DspToneBank Unison(DspWaveform waveform, int count)
+        {
+            DspTone[] tones = new DspTone[count];
+            Array.Fill(tones, new DspTone(1f, 1f));
+            DspToneBank bank = Bank(tones);
+            bank.Waveform = waveform;
+            bank.DetuneCents = 12f;
+            return bank;
+        }
+
         private static DspToneBank FullBank()
         {
             DspTone[] tones = new DspTone[DspToneBank.MaximumTones];
@@ -48,9 +59,10 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             return Bank(tones);
         }
 
-        private static DspToneBank DriftingPair(float detuneCents)
+        private static DspToneBank DriftingPair(float detuneCents, DspWaveform waveform = DspWaveform.Sine)
         {
             DspToneBank bank = Bank(new DspTone(1f, 1f), new DspTone(1f, 1f));
+            bank.Waveform = waveform;
             bank.DetuneCents = detuneCents;
             bank.DriftDepth = 1f;
             bank.DriftSeconds = DspToneBank.MinimumDriftSeconds;
@@ -71,6 +83,19 @@ namespace WallstopStudios.DxAudio.Tests.Editor
         private static float Peak(float[] samples, int start, int count)
         {
             return AudioMeasure.MeasureLevel(samples, start, count).Peak;
+        }
+
+        private static double LevelDecibels(float[] samples, int start, int count)
+        {
+            return 20d * Math.Log10(AudioMeasure.MeasureLevel(samples, start, count).Rms);
+        }
+
+        /// <summary>The mean level of a stack: tones with unrelated phases add their power, and the bank divides each by the count.</summary>
+        private static double StackLevelDecibels(DspWaveform waveform, int count)
+        {
+            DspToneBank one = Unison(waveform, 1);
+            Assert.That(one.TryPrepare(SampleRate, BlockFrames, 1), Is.True);
+            return LevelDecibels(Render(one, SampleRate), 0, SampleRate) - (10d * Math.Log10(count));
         }
 
         private static float LargestDifference(float[] first, float[] second)
@@ -121,20 +146,149 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             return largest;
         }
 
-        [TestCase(55f)]
-        [TestCase(440f)]
-        [TestCase(7_993f)]
-        public void OneToneMatchesTheSineOscillator(float frequencyHz)
+        [Test]
+        public void OneToneMatchesTheOscillator(
+            [Values(DspWaveform.Saw, DspWaveform.Square, DspWaveform.Triangle, DspWaveform.Pulse, DspWaveform.Sine)] DspWaveform waveform,
+            [Values(55f, 440f, 7_993f)] float frequencyHz
+        )
         {
             DspToneBank bank = Bank(new DspTone(1f, 0.3f));
+            bank.Waveform = waveform;
             bank.BaseFrequencyHz = frequencyHz;
-            DspPolyBlepOscillator sine = new() { Waveform = DspWaveform.Sine, FrequencyHz = frequencyHz };
+            bank.PulseWidth = 0.2f;
+            DspPolyBlepOscillator oscillator = new()
+            {
+                Waveform = waveform,
+                FrequencyHz = frequencyHz,
+                PulseWidth = 0.2f,
+            };
             Assert.That(bank.TryPrepare(SampleRate, BlockFrames, 1), Is.True);
-            Assert.That(sine.TryPrepare(SampleRate, BlockFrames, 1), Is.True);
+            Assert.That(oscillator.TryPrepare(SampleRate, BlockFrames, 1), Is.True);
 
             const int frames = SampleRate * 10;
-            Assert.That(LargestDifference(Render(bank, frames), Render(sine, frames)), Is.LessThan(1e-5f));
-            Assert.That(bank.LatencySamples, Is.EqualTo(sine.LatencySamples));
+            Assert.That(LargestDifference(Render(bank, frames), Render(oscillator, frames)), Is.LessThan(1e-5f));
+            Assert.That(bank.LatencySamples, Is.EqualTo(oscillator.LatencySamples));
+        }
+
+        [TestCase(DspWaveform.Saw, 7)]
+        [TestCase(DspWaveform.Square, 16)]
+        [TestCase(DspWaveform.Triangle, 3)]
+        public void ADetunedStackStartsAsLoudAsItGoesOn(DspWaveform waveform, int count)
+        {
+            DspToneBank bank = Unison(waveform, count);
+            const int startFrames = SampleRate / 20;
+            for (ulong seed = 0UL; seed < 40UL; ++seed)
+            {
+                bank.SetSeed(seed);
+                Assert.That(bank.TryPrepare(SampleRate, BlockFrames, 1), Is.True);
+                float[] samples = Render(bank, bank.LatencySamples + startFrames);
+
+                double start = LevelDecibels(samples, bank.LatencySamples, startFrames) - StackLevelDecibels(waveform, count);
+                Assert.That(start, Is.InRange(-3d, 3d), $"seed {seed}: equal phases start {10d * Math.Log10(count):0.#} dB too loud");
+            }
+        }
+
+        [Test]
+        public void TonesThatJoinTogetherDoNotSpike()
+        {
+            DspTone[] all = new DspTone[17];
+            Array.Fill(all, new DspTone(1f, 1f));
+            double expected = StackLevelDecibels(DspWaveform.Triangle, all.Length);
+            for (ulong seed = 0UL; seed < 40UL; ++seed)
+            {
+                DspToneBank bank = Unison(DspWaveform.Triangle, 1);
+                bank.SetSeed(seed);
+                Assert.That(bank.TryPrepare(SampleRate, BlockFrames, 1), Is.True);
+                Render(bank, SampleRate / 10);
+                Assert.That(bank.TrySetTones(all, all.Length), Is.True);
+                Render(bank, SampleRate / 50);
+
+                // The new tones have faded in by now.
+                double joined = LevelDecibels(Render(bank, SampleRate / 20), 0, SampleRate / 20);
+                Assert.That(joined - expected, Is.LessThan(5d), $"seed {seed}: 16 new tones at one phase are 12 dB louder");
+            }
+        }
+
+        [Test]
+        public void TheSeedChoosesHowADetunedStackBeats()
+        {
+            DspToneBank bank = Unison(DspWaveform.Saw, 7);
+            bank.SetSeed(3UL);
+            Assert.That(bank.TryPrepare(SampleRate, BlockFrames, 1), Is.True);
+            float[] first = Render(bank, SampleRate);
+            bank.SetSeed(4UL);
+            bank.Reset();
+            float[] second = Render(bank, SampleRate);
+            bank.SetSeed(3UL);
+            bank.Reset();
+
+            Assert.That(LargestDifference(first, second), Is.GreaterThan(0.1f));
+            Assert.That(Render(bank, SampleRate), Is.EqualTo(first));
+        }
+
+        [TestCase(DspWaveform.Saw)]
+        [TestCase(DspWaveform.Square)]
+        [TestCase(DspWaveform.Triangle)]
+        [TestCase(DspWaveform.Pulse)]
+        public void AStackPeaksNoHigherThanOneTone(DspWaveform waveform)
+        {
+            DspToneBank one = Unison(waveform, 1);
+            Assert.That(one.TryPrepare(SampleRate, BlockFrames, 1), Is.True);
+            const int frames = SampleRate * 2;
+            float limit = Peak(Render(one, frames), 0, frames);
+
+            foreach (int count in new int[] { 2, 7, DspToneBank.MaximumTones })
+            {
+                DspToneBank stack = Unison(waveform, count);
+                Assert.That(stack.TryPrepare(SampleRate, BlockFrames, 1), Is.True);
+                float peak = Peak(Render(stack, frames), 0, frames);
+
+                Assert.That(peak, Is.LessThan(limit * 1.001f), $"{count} tones");
+                Assert.That(peak, Is.GreaterThan(0.15f), $"{count} tones must still be loud enough to test the limit");
+            }
+        }
+
+        [TestCase(DspWaveform.Saw)]
+        [TestCase(DspWaveform.Square)]
+        [TestCase(DspWaveform.Triangle)]
+        [TestCase(DspWaveform.Pulse)]
+        public void AStackAliasesNoMoreThanItsWaveformAllows(DspWaveform waveform)
+        {
+            DspToneBank bank = Unison(waveform, 7);
+            bank.BaseFrequencyHz = 1_999f;
+            bank.DetuneCents = 0f;
+            bank.PulseWidth = 0.3f;
+            Assert.That(bank.TryPrepare(SampleRate, BlockFrames, 1), Is.True);
+            float[] samples = Render(bank, SampleRate * 2);
+
+            Assert.That(AudioMeasure.TryMeasureAliasFloorDecibels(samples, SampleRate, 1_999f, out float aliasDecibels), Is.True);
+            Assert.That(aliasDecibels, Is.LessThan(-50f));
+        }
+
+        [Test]
+        public void PulseWidthShapesOnlyThePulse()
+        {
+            foreach (DspWaveform waveform in new DspWaveform[] { DspWaveform.Saw, DspWaveform.Square, DspWaveform.Triangle, DspWaveform.Pulse, DspWaveform.Sine })
+            {
+                DspToneBank even = Unison(waveform, 3);
+                DspToneBank narrow = Unison(waveform, 3);
+                Assert.That(even.TryPrepare(SampleRate, BlockFrames, 1), Is.True);
+                Assert.That(narrow.TryPrepare(SampleRate, BlockFrames, 1), Is.True);
+                Assert.That(narrow.TrySetParameter("pulseWidth", 0.1f), Is.True);
+
+                float difference = LargestDifference(Render(even, SampleRate / 4), Render(narrow, SampleRate / 4));
+                Assert.That(difference, waveform == DspWaveform.Pulse ? Is.GreaterThan(0.1f) : Is.EqualTo(0f), $"{waveform}");
+            }
+        }
+
+        [Test]
+        public void AnUnsetWaveformIsIgnored()
+        {
+            DspToneBank bank = new() { Waveform = DspWaveform.Square };
+            bank.Waveform = 0;
+            bank.Waveform = (DspWaveform)99;
+
+            Assert.That(bank.Waveform, Is.EqualTo(DspWaveform.Square));
         }
 
         [Test]
@@ -151,11 +305,13 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             Assert.That(Render(full, SampleRate), Is.EqualTo(Render(lone, SampleRate)));
         }
 
-        [Test]
-        public void ASeedReplaysExactlyWhateverTheBlockSize()
+        [TestCase(DspWaveform.Sine)]
+        [TestCase(DspWaveform.Saw)]
+        public void ASeedReplaysExactlyWhateverTheBlockSize(DspWaveform waveform)
         {
             const int frames = SampleRate * 2;
             DspToneBank bank = FullBank();
+            bank.Waveform = waveform;
             bank.DetuneCents = 12f;
             bank.DriftDepth = 1f;
             bank.DriftSeconds = 0.5f;
@@ -242,22 +398,27 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             Assert.That(Peak(expected, 0, SampleRate), Is.GreaterThan(0.02f));
         }
 
-        [TestCase(0, -30d)]
-        [TestCase(1, 0d)]
-        [TestCase(2, 30d)]
-        public void DetuneRunsEvenlyFromBelowPitchToAbove(int audible, double expectedCents)
+        [TestCase(DspWaveform.Sine, 0, -30d, 1e-3f)]
+        [TestCase(DspWaveform.Sine, 1, 0d, 1e-3f)]
+        [TestCase(DspWaveform.Sine, 2, 30d, 1e-3f)]
+        [TestCase(DspWaveform.Saw, 0, -30d, 0.02f)]
+        [TestCase(DspWaveform.Saw, 1, 0d, 0.02f)]
+        [TestCase(DspWaveform.Saw, 2, 30d, 0.02f)]
+        public void DetuneRunsEvenlyFromBelowPitchToAbove(DspWaveform waveform, int audible, double expectedCents, float tolerance)
         {
             // Every tone shares one ratio and only one is audible, so its pitch is the detuning of its place.
             DspTone[] tones = { new DspTone(1f, 0f), new DspTone(1f, 0f), new DspTone(1f, 0f) };
             tones[audible] = new DspTone(1f, 1f);
             DspToneBank bank = Bank(tones);
+            bank.Waveform = waveform;
             bank.BaseFrequencyHz = 1_000f;
             bank.DetuneCents = 30f;
-            DspPolyBlepOscillator sine = new() { Waveform = DspWaveform.Sine, FrequencyHz = (float)(1_000d * Math.Pow(2d, expectedCents / 1_200d)) };
+            DspPolyBlepOscillator oscillator = new() { Waveform = waveform, FrequencyHz = (float)(1_000d * Math.Pow(2d, expectedCents / 1_200d)) };
             Assert.That(bank.TryPrepare(SampleRate, BlockFrames, 1), Is.True);
-            Assert.That(sine.TryPrepare(SampleRate, BlockFrames, 1), Is.True);
+            Assert.That(oscillator.TryPrepare(SampleRate, BlockFrames, 1), Is.True);
 
-            Assert.That(LargestDifference(Render(bank, SampleRate), Render(sine, SampleRate)), Is.LessThan(1e-3f));
+            // A saw that is 0.1 cent off is 0.06 cycles late after a second, which differs by the whole height of its edge.
+            Assert.That(LargestDifference(Render(bank, SampleRate), Render(oscillator, SampleRate)), Is.LessThan(tolerance));
         }
 
         [TestCase(0.001f, 100f)]
@@ -286,6 +447,32 @@ namespace WallstopStudios.DxAudio.Tests.Editor
 
             Assert.That(Peak(after, 0, SampleRate / 400), Is.GreaterThan(0.2f), "the tone fades and does not stop at once");
             Assert.That(Peak(after, SampleRate / 40, SampleRate / 20), Is.LessThan(1e-6f), "only the tone inside the band is left");
+        }
+
+        [Test]
+        public void ALevelChangeIsAStraightLineInEveryWaveform(
+            [Values(DspWaveform.Saw, DspWaveform.Square, DspWaveform.Triangle, DspWaveform.Pulse, DspWaveform.Sine)] DspWaveform waveform
+        )
+        {
+            DspToneBank bank = Bank(new DspTone(1f, 1f));
+            bank.Waveform = waveform;
+            DspPolyBlepOscillator steady = new() { Waveform = waveform, FrequencyHz = bank.BaseFrequencyHz };
+            Assert.That(bank.TryPrepare(SampleRate, BlockFrames, 1), Is.True);
+            Assert.That(steady.TryPrepare(SampleRate, BlockFrames, 1), Is.True);
+            const int segmentFrames = SampleRate / 100;
+            Assert.That(LargestDifference(Render(bank, segmentFrames), Render(steady, segmentFrames)), Is.LessThan(1e-5f));
+
+            // The second tone is above the band, so it is silent, but it takes half of the level from the first.
+            Assert.That(bank.TrySetTones(new DspTone[] { new DspTone(1f, 1f), new DspTone(500f, 1f) }, 2), Is.True);
+            float[] changed = Render(bank, segmentFrames * 2);
+            float[] expected = Render(steady, segmentFrames * 2);
+            for (int frame = 0; frame < segmentFrames * 2; ++frame)
+            {
+                double progress = Math.Max(0d, Math.Min(1d, (frame - bank.LatencySamples) / (double)segmentFrames));
+                expected[frame] *= (float)(1d - (0.5d * progress));
+            }
+
+            Assert.That(LargestDifference(changed, expected), Is.LessThan(0.01f));
         }
 
         [Test]
@@ -324,27 +511,29 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             Assert.That(LargestStep(fade, 0, fade.Length), Is.LessThan(steady * 1.5f), "4 kHz moves 20 times as fast as 203 Hz");
         }
 
-        [Test]
-        public void AReusedBankMatchesAFreshOne()
+        [TestCase(DspWaveform.Sine)]
+        [TestCase(DspWaveform.Saw)]
+        public void AReusedBankMatchesAFreshOne(DspWaveform waveform)
         {
-            DspToneBank reused = DriftingPair(0f);
+            DspToneBank reused = DriftingPair(0f, waveform);
             Assert.That(reused.TryPrepare(44_100, BlockFrames, 1), Is.True);
             Render(reused, BlockFrames);
 
             Assert.That(reused.TryPrepare(SampleRate, BlockFrames, 1), Is.True);
-            DspToneBank fresh = DriftingPair(0f);
+            DspToneBank fresh = DriftingPair(0f, waveform);
             Assert.That(fresh.TryPrepare(SampleRate, BlockFrames, 1), Is.True);
             Assert.That(Render(reused, BlockFrames), Is.EqualTo(Render(fresh, BlockFrames)), "prepared again at another rate");
 
             reused.DetuneCents = 20f;
             reused.Reset();
-            fresh = DriftingPair(20f);
+            fresh = DriftingPair(20f, waveform);
             Assert.That(fresh.TryPrepare(SampleRate, BlockFrames, 1), Is.True);
             Assert.That(Render(reused, SampleRate), Is.EqualTo(Render(fresh, SampleRate)), "detuned and reset");
 
             Assert.That(reused.TrySetTones(new DspTone[] { new DspTone(1f, 1f) }, 1), Is.True);
             reused.Reset();
             fresh = Bank(new DspTone(1f, 1f));
+            fresh.Waveform = waveform;
             fresh.DetuneCents = reused.DetuneCents;
             fresh.DriftDepth = reused.DriftDepth;
             fresh.DriftSeconds = reused.DriftSeconds;
@@ -506,15 +695,18 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             DspToneBankOptions options = new();
 
             Assert.That(options.Tones == null, Is.True);
+            Assert.That(options.Waveform, Is.EqualTo(bank.Waveform));
+            Assert.That(options.PulseWidth, Is.EqualTo(bank.PulseWidth));
             Assert.That(options.BaseFrequencyHz, Is.EqualTo(bank.BaseFrequencyHz));
             Assert.That(options.Gain, Is.EqualTo(bank.Gain));
             Assert.That(options.DetuneCents, Is.EqualTo(bank.DetuneCents));
             Assert.That(options.DriftDepth, Is.EqualTo(bank.DriftDepth));
             Assert.That(options.DriftSeconds, Is.EqualTo(bank.DriftSeconds));
 
-            DspToneBankOptions silent = options.WithGain(0f).WithBaseFrequencyHz(0f).WithDriftSeconds(0f);
+            DspToneBankOptions silent = options.WithGain(0f).WithBaseFrequencyHz(0f).WithPulseWidth(0f).WithDriftSeconds(0f);
             Assert.That(silent.Gain, Is.EqualTo(0f), "an explicit zero replaces a default");
             Assert.That(silent.BaseFrequencyHz, Is.EqualTo(0f));
+            Assert.That(silent.PulseWidth, Is.EqualTo(0f));
             Assert.That(silent.DriftSeconds, Is.EqualTo(0f));
         }
 
@@ -526,7 +718,9 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             DspToneBankOptions[] steps =
             {
                 template.WithTones(tones),
+                template.WithWaveform(DspWaveform.Saw),
                 template.WithBaseFrequencyHz(147f),
+                template.WithPulseWidth(0.2f),
                 template.WithGain(0.6f),
                 template.WithDetuneCents(7f),
                 template.WithDriftDepth(0.5f),
@@ -535,7 +729,9 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             DspToneBankOptions[] expected =
             {
                 new DspToneBankOptions(tones),
+                new DspToneBankOptions { Waveform = DspWaveform.Saw },
                 new DspToneBankOptions { BaseFrequencyHz = 147f },
+                new DspToneBankOptions { PulseWidth = 0.2f },
                 new DspToneBankOptions { Gain = 0.6f },
                 new DspToneBankOptions { DetuneCents = 7f },
                 new DspToneBankOptions { DriftDepth = 0.5f },
@@ -560,7 +756,9 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             DspTone[] tones = { new DspTone(1f, 1f) };
             DspToneBankOptions expected = new(tones)
             {
+                Waveform = DspWaveform.Pulse,
                 BaseFrequencyHz = 147f,
+                PulseWidth = 0.2f,
                 Gain = 0f,
                 DetuneCents = 7f,
                 DriftDepth = 0.5f,
@@ -571,7 +769,9 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             {
                 DspToneBankOptions options = DspToneBankOptions
                     .Default.WithTones(tones)
+                    .WithWaveform(DspWaveform.Pulse)
                     .WithBaseFrequencyHz(147f)
+                    .WithPulseWidth(0.2f)
                     .WithGain(0f)
                     .WithDetuneCents(7f)
                     .WithDriftDepth(0.5f)

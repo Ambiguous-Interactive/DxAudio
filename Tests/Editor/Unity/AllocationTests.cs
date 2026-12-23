@@ -1165,6 +1165,7 @@ namespace WallstopStudios.DxAudio.Tests.Editor
                 resonator.Process(block, 0, block.Length, Channels);
                 DspTone[] tones = step % 2 == 0 ? twoTones : oneTone;
                 toneBank.TrySetTones(tones, tones.Length);
+                toneBank.Waveform = waveforms[step % waveforms.Length];
                 toneBank.Process(block, 0, block.Length, Channels);
                 sourceGraph.Process(block, 0, block.Length, Channels);
                 ++step;

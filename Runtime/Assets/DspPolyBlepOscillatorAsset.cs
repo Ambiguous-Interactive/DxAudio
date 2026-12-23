@@ -63,7 +63,8 @@ namespace WallstopStudios.DxAudio
             return asset;
         }
 
-        private static string DescribeWaveform(DspWaveform waveform)
+        /// <summary>The short name of <paramref name="waveform"/> for a one-line description.</summary>
+        internal static string DescribeWaveform(DspWaveform waveform)
         {
             switch (waveform)
             {

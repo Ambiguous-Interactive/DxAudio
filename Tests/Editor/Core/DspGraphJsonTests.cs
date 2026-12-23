@@ -157,7 +157,9 @@ namespace WallstopStudios.DxAudio.Tests
                     {
                         DspToneBank bank = new()
                         {
+                            Waveform = DspWaveform.Pulse,
                             BaseFrequencyHz = 146.83f,
+                            PulseWidth = 0.3f,
                             Gain = 0.6f,
                             DetuneCents = 7f,
                             DriftDepth = 0.8f,
@@ -658,6 +660,7 @@ namespace WallstopStudios.DxAudio.Tests
             }
 
             Assert.That(described, Does.Contain("source.oscillator waveform: Saw Square Triangle Pulse Sine"));
+            Assert.That(described, Does.Contain("source.tone-bank waveform: Saw Square Triangle Pulse Sine"));
             Assert.That(string.Join(" ", described), Does.Not.Contain("Unknown"));
 
             // Every exported name must be a described choice, so a new enum property cannot miss the specification.

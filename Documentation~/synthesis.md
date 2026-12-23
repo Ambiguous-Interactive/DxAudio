@@ -108,15 +108,24 @@ Use `DspLoopRenderer.TryRenderLoop` to render a full loop with a warm-up pass fo
 
 ## Hold a pad
 
-A **Partial Bank** holds a chord of pure tones until the recipe ends. Add one from the **Sources** menu, put it
-in a graph with an audio edge to `out`, and give it 1 to 64 partials. **Ratio** multiplies the base frequency,
-so 1.5 is a fifth above it. **Amplitude** sets each level against the others.
+A **Tone Bank** holds a chord until the recipe ends. Add one from the **Sources** menu, put it in a graph with an
+audio edge to `out`, and give it 1 to 64 tones. **Ratio** multiplies the base frequency, so 1.5 is a fifth above
+it. **Amplitude** sets each level against the others.
 
-Raise **Drift Depth** to let each partial swell on its own. **Drift Seconds** sets how slowly. The recipe seed
-fixes the drift, so a take always swells the same way. For a slow beat, give two partials the same ratio and
-raise **Detune Cents**. The peak never exceeds **Gain**.
+Raise **Drift Depth** to let each tone swell on its own. **Drift Seconds** sets how slowly. The recipe seed fixes
+the drift, so a take always swells the same way. For a slow beat, give two tones the same ratio and raise
+**Detune Cents**.
 
 For one steady tone, use a **PolyBLEP Oscillator** with its **Waveform** set to **Sine**.
+
+## Stack detuned saws
+
+The **Waveform** of a **Tone Bank** can also be **Saw**, **Square**, **Triangle** or **Pulse**. For a wide saw
+stack, set it to **Saw**, add seven tones with a ratio of 1 and set **Detune Cents** to 12. The detuning runs evenly
+from the first tone to the last. More tones never raise the peak, and the stack starts as loud as it goes on. The
+recipe seed fixes how the tones beat against each other.
+
+For a stack on each note of a chord, repeat each ratio.
 
 ## Find variations with a vibe
 

@@ -875,7 +875,9 @@ namespace WallstopStudios.DxAudio
                     () => new DspToneBank(),
                     (s, obj) =>
                     {
+                        obj.Set("waveform", DspJsonValue.FromEnum(s.Waveform));
                         obj.Set("baseFrequencyHz", DspJsonValue.FromFloat(s.BaseFrequencyHz));
+                        obj.Set("pulseWidth", DspJsonValue.FromFloat(s.PulseWidth));
                         obj.Set("gain", DspJsonValue.FromFloat(s.Gain));
                         DspJsonValue tones = DspJsonValue.Array();
                         foreach (DspTone tone in s.CopyTones())
@@ -892,7 +894,9 @@ namespace WallstopStudios.DxAudio
                         obj.Set("driftSeconds", DspJsonValue.FromFloat(s.DriftSeconds));
                     },
                     (s, k, v, n, e) =>
-                        string.Equals(k, "baseFrequencyHz", StringComparison.Ordinal) ? ReadFloat(v, k, n, e, x => s.BaseFrequencyHz = x)
+                        string.Equals(k, "waveform", StringComparison.Ordinal) ? ReadEnum<DspWaveform>(v, k, n, e, x => s.Waveform = x)
+                        : string.Equals(k, "baseFrequencyHz", StringComparison.Ordinal) ? ReadFloat(v, k, n, e, x => s.BaseFrequencyHz = x)
+                        : string.Equals(k, "pulseWidth", StringComparison.Ordinal) ? ReadFloat(v, k, n, e, x => s.PulseWidth = x)
                         : string.Equals(k, "gain", StringComparison.Ordinal) ? ReadFloat(v, k, n, e, x => s.Gain = x)
                         : string.Equals(k, "tones", StringComparison.Ordinal) ? ReadTones(v, k, n, e, s)
                         : string.Equals(k, "detuneCents", StringComparison.Ordinal) ? ReadFloat(v, k, n, e, x => s.DetuneCents = x)

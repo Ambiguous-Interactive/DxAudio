@@ -718,7 +718,9 @@ namespace WallstopStudios.DxAudio.Editor
                 return DspToneBankAsset.Create(
                     new DspToneBankOptions(toneBank.CopyTones())
                     {
+                        Waveform = toneBank.Waveform,
                         BaseFrequencyHz = toneBank.BaseFrequencyHz,
+                        PulseWidth = toneBank.PulseWidth,
                         Gain = toneBank.Gain,
                         DetuneCents = toneBank.DetuneCents,
                         DriftDepth = toneBank.DriftDepth,

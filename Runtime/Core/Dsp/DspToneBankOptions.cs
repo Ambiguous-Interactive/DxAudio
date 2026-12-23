@@ -20,6 +20,17 @@ namespace WallstopStudios.DxAudio
             set => _tones = value;
         }
 
+        /// <inheritdoc cref="DspToneBank.Waveform"/>
+        public DspWaveform Waveform
+        {
+            readonly get => _hasWaveform ? _waveform : DspToneBank.DefaultWaveform;
+            set
+            {
+                _waveform = value;
+                _hasWaveform = true;
+            }
+        }
+
         /// <inheritdoc cref="DspToneBank.BaseFrequencyHz"/>
         public float BaseFrequencyHz
         {
@@ -28,6 +39,17 @@ namespace WallstopStudios.DxAudio
             {
                 _baseFrequencyHz = value;
                 _hasBaseFrequencyHz = true;
+            }
+        }
+
+        /// <inheritdoc cref="DspToneBank.PulseWidth"/>
+        public float PulseWidth
+        {
+            readonly get => _hasPulseWidth ? _pulseWidth : DspPolyBlepOscillator.DefaultPulseWidth;
+            set
+            {
+                _pulseWidth = value;
+                _hasPulseWidth = true;
             }
         }
 
@@ -68,12 +90,16 @@ namespace WallstopStudios.DxAudio
         }
 
         private DspTone[] _tones;
+        private DspWaveform _waveform;
         private float _baseFrequencyHz;
+        private float _pulseWidth;
         private float _gain;
         private float _detuneCents;
         private float _driftDepth;
         private float _driftSeconds;
+        private bool _hasWaveform;
         private bool _hasBaseFrequencyHz;
+        private bool _hasPulseWidth;
         private bool _hasGain;
         private bool _hasDriftSeconds;
 
@@ -91,10 +117,24 @@ namespace WallstopStudios.DxAudio
             return copy;
         }
 
+        public readonly DspToneBankOptions WithWaveform(DspWaveform waveform)
+        {
+            DspToneBankOptions copy = this;
+            copy.Waveform = waveform;
+            return copy;
+        }
+
         public readonly DspToneBankOptions WithBaseFrequencyHz(float baseFrequencyHz)
         {
             DspToneBankOptions copy = this;
             copy.BaseFrequencyHz = baseFrequencyHz;
+            return copy;
+        }
+
+        public readonly DspToneBankOptions WithPulseWidth(float pulseWidth)
+        {
+            DspToneBankOptions copy = this;
+            copy.PulseWidth = pulseWidth;
             return copy;
         }
 
@@ -129,7 +169,9 @@ namespace WallstopStudios.DxAudio
         public readonly bool Equals(DspToneBankOptions other)
         {
             return ReferenceEquals(Tones, other.Tones)
+                && Waveform == other.Waveform
                 && BaseFrequencyHz.Equals(other.BaseFrequencyHz)
+                && PulseWidth.Equals(other.PulseWidth)
                 && Gain.Equals(other.Gain)
                 && DetuneCents.Equals(other.DetuneCents)
                 && DriftDepth.Equals(other.DriftDepth)
@@ -145,7 +187,9 @@ namespace WallstopStudios.DxAudio
         {
             DxAudioHashCode hash = new();
             hash.AddReference(Tones);
+            hash.Add((int)Waveform);
             hash.Add(BaseFrequencyHz);
+            hash.Add(PulseWidth);
             hash.Add(Gain);
             hash.Add(DetuneCents);
             hash.Add(DriftDepth);

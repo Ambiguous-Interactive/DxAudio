@@ -2,7 +2,7 @@ namespace WallstopStudios.DxAudio
 {
     using System;
 
-    /// <summary>One sine tone of a <see cref="DspToneBank"/>.</summary>
+    /// <summary>One tone of a <see cref="DspToneBank"/>.</summary>
     [Serializable]
     public struct DspTone : IEquatable<DspTone>
     {

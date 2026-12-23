@@ -648,7 +648,14 @@ namespace WallstopStudios.DxAudio.Tests.Editor
         {
             using MadeObjects made = new();
             DspTone[] tones = { new DspTone(1f, 0.8f), new DspTone(1.5f, 0.4f) };
-            DspToneBankOptions options = new DspToneBankOptions(tones).WithBaseFrequencyHz(147f).WithGain(0.6f).WithDetuneCents(7f).WithDriftDepth(0.5f).WithDriftSeconds(3f);
+            DspToneBankOptions options = new DspToneBankOptions(tones)
+                .WithWaveform(DspWaveform.Pulse)
+                .WithBaseFrequencyHz(147f)
+                .WithPulseWidth(0.2f)
+                .WithGain(0.6f)
+                .WithDetuneCents(7f)
+                .WithDriftDepth(0.5f)
+                .WithDriftSeconds(3f);
             DspToneBankAsset asset = made.Track(DspToneBankAsset.Create(in options));
             tones[0] = new DspTone();
 
@@ -656,20 +663,33 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             Assert.That(asset.CreateSource() is DspToneBank, Is.True);
             DspToneBank bank = (DspToneBank)asset.CreateSource();
             Assert.That(bank.CopyTones(), Is.EqualTo(new DspTone[] { new DspTone(1f, 0.8f), new DspTone(1.5f, 0.4f) }), "the asset keeps its own copy");
+            Assert.That(bank.Waveform, Is.EqualTo(DspWaveform.Pulse));
             Assert.That(bank.BaseFrequencyHz, Is.EqualTo(147f));
+            Assert.That(bank.PulseWidth, Is.EqualTo(0.2f));
             Assert.That(bank.Gain, Is.EqualTo(0.6f));
             Assert.That(bank.DetuneCents, Is.EqualTo(7f));
             Assert.That(bank.DriftDepth, Is.EqualTo(0.5f));
             Assert.That(bank.DriftSeconds, Is.EqualTo(3f));
-            Assert.That(asset.Describe(), Does.StartWith("2 tones, 147 Hz"));
+            Assert.That(asset.Describe(), Does.StartWith("2 pulse tones, 147 Hz"));
 
             DspToneBankAsset menuAsset = made.Track(DspToneBankAsset.Create(new DspToneBankOptions()));
             Assert.That(((DspToneBank)menuAsset.CreateSource()).CopyTones(), Is.EqualTo(new DspToneBank().CopyTones()));
 
             DspToneBankAsset clamped = made.Track(
-                DspToneBankAsset.Create(DspToneBankOptions.Default.WithBaseFrequencyHz(1f).WithGain(2f).WithDetuneCents(-1f).WithDriftDepth(float.NaN).WithDriftSeconds(100f))
+                DspToneBankAsset.Create(
+                    DspToneBankOptions
+                        .Default.WithWaveform((DspWaveform)99)
+                        .WithBaseFrequencyHz(1f)
+                        .WithPulseWidth(1f)
+                        .WithGain(2f)
+                        .WithDetuneCents(-1f)
+                        .WithDriftDepth(float.NaN)
+                        .WithDriftSeconds(100f)
+                )
             );
+            Assert.That(clamped.Waveform, Is.EqualTo(DspToneBank.DefaultWaveform));
             Assert.That(clamped.BaseFrequencyHz, Is.EqualTo(DspToneBank.MinimumBaseFrequencyHz));
+            Assert.That(clamped.PulseWidth, Is.EqualTo(DspPolyBlepOscillator.MaximumPulseWidth));
             Assert.That(clamped.Gain, Is.EqualTo(1f));
             Assert.That(clamped.DetuneCents, Is.EqualTo(0f));
             Assert.That(clamped.DriftDepth, Is.EqualTo(0f));
@@ -681,6 +701,13 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             Assert.That(menuAsset.HasValidTones, Is.False);
             Assert.That(menuAsset.CreateSource() == null, Is.True);
             Assert.That(menuAsset.Describe(), Does.StartWith("invalid tones"));
+
+            // A field that never carried a waveform plays the default and says so.
+            SerializedObject unset = new(asset);
+            unset.FindProperty("_waveform").intValue = 0;
+            unset.ApplyModifiedPropertiesWithoutUndo();
+            Assert.That(asset.Describe(), Does.StartWith("2 unset tones"));
+            Assert.That(((DspToneBank)asset.CreateSource()).Waveform, Is.EqualTo(DspToneBank.DefaultWaveform));
         }
 
         [Test]

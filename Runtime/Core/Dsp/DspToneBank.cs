@@ -3,19 +3,24 @@ namespace WallstopStudios.DxAudio
     using System;
     using System.Threading;
 
-    /// <summary>Sustained additive source: up to 64 sine tones, each with its own slow level drift.</summary>
+    /// <summary>Sustained source: up to 64 tones of one waveform, each with its own pitch, level and slow level drift.</summary>
     /// <remarks>
-    /// Every tone is a rotating phasor, so a sample costs a few multiplications and no trigonometry. The level of
-    /// each tone follows its own seeded mean-reverting walk, the one <see cref="DspDrift"/> uses, with one more pole
-    /// at the same time constant. Without that pole the walk is rough enough to add noise around a pure tone. Levels
-    /// move in straight lines across 10 ms segments counted from <see cref="Reset"/>, so a seed swells the same way for
-    /// every block size and for every sample rate that is a multiple of 100 Hz. The levels are divided by the sum of the
-    /// authored amplitudes, and drift only lowers them, so the output never exceeds <see cref="Gain"/>. The cost grows
-    /// with the tones that sound. Silent ones cost almost nothing, so <see cref="MaximumTones"/> costs only memory.
+    /// A sine tone is a rotating phasor, so a sample costs a few multiplications and no trigonometry. The other waveforms
+    /// share the band-limited shapes of <see cref="DspPolyBlepOscillator"/>, and one low-pass filter for the whole bank.
+    /// The level of each tone follows its own seeded mean-reverting walk, the one <see cref="DspDrift"/> uses, with one
+    /// more pole at the same time constant. Without that pole the walk is rough enough to add noise around a pure tone.
+    /// Levels move in straight lines across 10 ms segments counted from <see cref="Reset"/>, so a seed swells the same way
+    /// for every block size and for every sample rate that is a multiple of 100 Hz. The levels are divided by the sum of
+    /// the authored amplitudes, and drift only lowers them, so the bank never peaks higher than one tone at the same
+    /// <see cref="Gain"/>. Sine tones all start at phase 0, so a chord starts without a click, but detuned copies of one
+    /// ratio start loud. Tones of the other waveforms start spread out, so a detuned stack starts as loud as it goes on.
+    /// The cost grows with the tones that sound. Silent ones cost almost nothing, so <see cref="MaximumTones"/> costs only
+    /// memory.
     /// </remarks>
     public sealed class DspToneBank : DspSource
     {
         public const int MaximumTones = 64;
+        public const DspWaveform DefaultWaveform = DspWaveform.Sine;
         public const float MinimumBaseFrequencyHz = 20f;
         public const float MaximumBaseFrequencyHz = 8_000f;
         public const float DefaultBaseFrequencyHz = 220f;
@@ -29,10 +34,31 @@ namespace WallstopStudios.DxAudio
         private const double MinimumToneHz = 1d;
         private const double CentsPerOctave = 1_200d;
 
+        // Far above every tone index, so a higher MaximumTones would not change how a seed sounds.
+        private const ulong StartPhaseStream = 1UL << 32;
+
         // Stationary deviation of the smoothed walk, for a walk of unit deviation and two equal time constants.
         private static readonly double SmoothedDeviation = Math.Sqrt(0.5d);
 
         public override string DisplayName => "Tone Bank";
+
+        public override int LatencySamples => _waveform == DspWaveform.Sine ? 0 : DspHalfRateDecimator.LatencySamples;
+
+        /// <summary>
+        /// The waveform of every tone. Choose it before preparation: a graph reads <see cref="LatencySamples"/> then, and
+        /// <see cref="DspWaveform.Sine"/> has none.
+        /// </summary>
+        public DspWaveform Waveform
+        {
+            get => _waveform;
+            set
+            {
+                if (DspPolyBlepOscillator.IsWaveform(value))
+                {
+                    _waveform = value;
+                }
+            }
+        }
 
         /// <summary>Frequency of a tone with a ratio of 1, in hertz.</summary>
         public float BaseFrequencyHz
@@ -45,7 +71,23 @@ namespace WallstopStudios.DxAudio
             }
         }
 
-        /// <summary>Linear output level in [0, 1], and the highest peak the bank can reach.</summary>
+        /// <inheritdoc cref="DspPolyBlepOscillator.PulseWidth"/>
+        public float PulseWidth
+        {
+            get => _pulseWidth;
+            set =>
+                _pulseWidth = AudioMath.ClampFinite(
+                    value,
+                    DspPolyBlepOscillator.MinimumPulseWidth,
+                    DspPolyBlepOscillator.MaximumPulseWidth,
+                    DspPolyBlepOscillator.DefaultPulseWidth
+                );
+        }
+
+        /// <summary>
+        /// Linear output level in [0, 1]. A bank of sines never peaks above it. The other waveforms can overshoot it, as one
+        /// <see cref="DspPolyBlepOscillator"/> does.
+        /// </summary>
         public float Gain
         {
             get => _gain;
@@ -83,7 +125,9 @@ namespace WallstopStudios.DxAudio
         /// <summary>Number of authored tones, in [1, 64].</summary>
         public int ToneCount => _toneCount;
 
+        private DspWaveform _waveform = DefaultWaveform;
         private float _baseFrequencyHz = DefaultBaseFrequencyHz;
+        private float _pulseWidth = DspPolyBlepOscillator.DefaultPulseWidth;
         private float _gain = DefaultGain;
         private float _detuneCents;
         private float _driftDepth;
@@ -93,6 +137,9 @@ namespace WallstopStudios.DxAudio
         private readonly DspTone[] _tunedTones = new DspTone[MaximumTones];
 
         private readonly Voice[] _voices = new Voice[MaximumTones];
+        private readonly int[] _startingVoices = new int[MaximumTones];
+        private SfxXoshiro256StarStar _startPhaseRandom;
+        private readonly DspHalfRateDecimator _decimator = new();
         private double[] _mix = Array.Empty<double>();
         private int _sampleRate;
         private int _channels;
@@ -119,6 +166,19 @@ namespace WallstopStudios.DxAudio
                 ),
                 () => _baseFrequencyHz,
                 value => BaseFrequencyHz = value
+            );
+            RegisterParameter(
+                new DspParameterDescriptor(
+                    "pulseWidth",
+                    "Pulse Width",
+                    DspPolyBlepOscillator.MinimumPulseWidth,
+                    DspPolyBlepOscillator.MaximumPulseWidth,
+                    DspPolyBlepOscillator.DefaultPulseWidth,
+                    DspParameterUnit.None,
+                    DspPortKind.Control
+                ),
+                () => _pulseWidth,
+                value => PulseWidth = value
             );
             RegisterParameter(new DspParameterDescriptor("gain", "Gain", 0f, 1f, DefaultGain, DspParameterUnit.None, DspPortKind.Control), () => _gain, value => Gain = value);
             RegisterParameter(
@@ -240,7 +300,8 @@ namespace WallstopStudios.DxAudio
 
         public override void Reset()
         {
-            SeedWalks(Seed);
+            SeedStreams(Seed);
+            _decimator.Reset();
             _segmentFrame = 0;
             _started = false;
             for (int index = 0; index < MaximumTones; ++index)
@@ -249,7 +310,7 @@ namespace WallstopStudios.DxAudio
                 voice.Sine = 0d;
                 voice.Cosine = 1d;
                 voice.TargetLevel = 0d;
-                voice.HasWalk = false;
+                voice.HasStarted = false;
             }
         }
 
@@ -258,9 +319,10 @@ namespace WallstopStudios.DxAudio
             _sampleRate = sampleRate;
             _channels = channels;
             _segmentFrames = Math.Max(1, sampleRate / SegmentsPerSecond);
-            if (_mix.Length != _segmentFrames)
+            int capacity = _segmentFrames * DspHalfRateDecimator.Factor;
+            if (_mix.Length != capacity)
             {
-                _mix = new double[_segmentFrames];
+                _mix = new double[capacity];
             }
 
             Volatile.Write(ref _tuningDirty, 1);
@@ -269,7 +331,7 @@ namespace WallstopStudios.DxAudio
 
         protected override void OnSeedChanged(ulong seed)
         {
-            SeedWalks(seed);
+            SeedStreams(seed);
         }
 
         /// <summary>Copies the authored tones to a new array, for JSON export and editor tools.</summary>
@@ -281,8 +343,9 @@ namespace WallstopStudios.DxAudio
         }
 
         /// <summary>Gives each tone its own stream, so a higher <see cref="MaximumTones"/> would not change how a seed sounds.</summary>
-        private void SeedWalks(ulong seed)
+        private void SeedStreams(ulong seed)
         {
+            _startPhaseRandom.Reset(SfxRandomSeeds.Derive(seed, StartPhaseStream));
             for (int index = 0; index < MaximumTones; ++index)
             {
                 _voices[index].Random.Reset(SfxRandomSeeds.Derive(seed, (ulong)index));
@@ -336,12 +399,44 @@ namespace WallstopStudios.DxAudio
                 double angle = (2d * Math.PI * frequencyHz) / _sampleRate;
                 voice.StepSine = Math.Sin(angle);
                 voice.StepCosine = Math.Cos(angle);
+                voice.PhaseStep = frequencyHz / (DspHalfRateDecimator.Factor * (double)_sampleRate);
                 voice.Weight = tone.Amplitude / amplitudeSum;
+            }
+        }
+
+        /// <summary>
+        /// Gives the voices that start together phases that add up to the level they keep afterwards. Equal phases would add
+        /// up to a loud spike, and random ones to anything between silence and that spike.
+        /// </summary>
+        /// <remarks>
+        /// For n voices, phase i is i * i / 2n cycles, or i * (i + 1) / 2n when n is odd (Schroeder 1970; Chu 1972). These
+        /// add up to the same level in any order. In their own order the voices would sweep through the detuning like one
+        /// tone, so the seed shuffles them. One voice starts at phase 0.
+        /// </remarks>
+        private void SpreadStartPhases()
+        {
+            int count = 0;
+            for (int index = 0; index < MaximumTones; ++index)
+            {
+                if (!_voices[index].HasStarted && 0d < _voices[index].Weight)
+                {
+                    _startingVoices[count] = index;
+                    ++count;
+                }
+            }
+
+            for (int step = count - 1; 0 <= step; --step)
+            {
+                int pick = AudioMath.TruncateToInt(_startPhaseRandom.NextDouble() * (step + 1), 0, step);
+                int index = _startingVoices[pick];
+                _startingVoices[pick] = _startingVoices[step];
+                _voices[index].Phase = (step * (step + (count % 2)) % (2 * count)) / (2d * count);
             }
         }
 
         private void BeginSegment()
         {
+            SpreadStartPhases();
             double decay = Math.Exp(-_segmentFrames / ((double)_driftSeconds * _sampleRate));
             double innovation = Math.Sqrt(1d - (decay * decay));
             for (int index = 0; index < MaximumTones; ++index)
@@ -355,12 +450,12 @@ namespace WallstopStudios.DxAudio
                     continue;
                 }
 
-                if (!voice.HasWalk)
+                if (!voice.HasStarted)
                 {
                     DrawGaussianPair(ref voice, out double first, out double second);
                     voice.SmoothedWalk = SmoothedDeviation * first;
                     voice.Walk = voice.SmoothedWalk + (SmoothedDeviation * second);
-                    voice.HasWalk = true;
+                    voice.HasStarted = true;
 
                     // The first tones start at their level. One that joins later fades in from silence.
                     voice.TargetLevel = _started ? 0d : DriftedLevel(in voice);
@@ -390,7 +485,30 @@ namespace WallstopStudios.DxAudio
             return voice.Weight * (1d - (_driftDepth * swell));
         }
 
+        /// <summary>Adds up the voices for the next <paramref name="frames"/> frames at the start of <see cref="_mix"/>.</summary>
         private void MixVoices(int frames)
+        {
+            switch (_waveform)
+            {
+                case DspWaveform.Saw:
+                    MixShapes(new DspPolyBlep.Saw(), frames);
+                    break;
+                case DspWaveform.Square:
+                    MixShapes(new DspPolyBlep.Square(), frames);
+                    break;
+                case DspWaveform.Triangle:
+                    MixShapes(new DspPolyBlep.Triangle(), frames);
+                    break;
+                case DspWaveform.Pulse:
+                    MixShapes(new DspPolyBlep.Pulse(_pulseWidth), frames);
+                    break;
+                default:
+                    MixSines(frames);
+                    break;
+            }
+        }
+
+        private void MixSines(int frames)
         {
             double[] mix = _mix;
             Array.Clear(mix, 0, frames);
@@ -423,6 +541,46 @@ namespace WallstopStudios.DxAudio
             }
         }
 
+        private void MixShapes<TShape>(TShape shape, int frames)
+            where TShape : struct, DspPolyBlep.IShape
+        {
+            double[] mix = _mix;
+            int samples = frames * DspHalfRateDecimator.Factor;
+            Array.Clear(mix, 0, samples);
+            for (int index = 0; index < MaximumTones; ++index)
+            {
+                ref Voice voice = ref _voices[index];
+                double level = voice.Level;
+                double levelStep = voice.LevelStep / DspHalfRateDecimator.Factor;
+                if (level == 0d && levelStep == 0d)
+                {
+                    continue;
+                }
+
+                double phase = voice.Phase;
+                double phaseStep = voice.PhaseStep;
+                for (int sample = 0; sample < samples; ++sample)
+                {
+                    mix[sample] += level * shape.Sample(phase, phaseStep);
+                    level += levelStep;
+                    phase += phaseStep;
+                    if (1d <= phase)
+                    {
+                        phase -= 1d;
+                    }
+                }
+
+                voice.Level = level;
+                voice.Phase = phase;
+            }
+
+            for (int frame = 0; frame < frames; ++frame)
+            {
+                int sample = frame * DspHalfRateDecimator.Factor;
+                mix[frame] = _decimator.Process(mix[sample], mix[sample + 1]);
+            }
+        }
+
         private struct Voice
         {
             public SfxXoshiro256StarStar Random;
@@ -430,13 +588,15 @@ namespace WallstopStudios.DxAudio
             public double Cosine;
             public double StepSine;
             public double StepCosine;
+            public double Phase;
+            public double PhaseStep;
             public double Weight;
             public double Level;
             public double LevelStep;
             public double TargetLevel;
             public double Walk;
             public double SmoothedWalk;
-            public bool HasWalk;
+            public bool HasStarted;
         }
     }
 }
