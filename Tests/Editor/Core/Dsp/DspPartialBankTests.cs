@@ -274,7 +274,7 @@ namespace WallstopStudios.DxAudio.Tests.Editor
         public void NewPartialsFadeInWithoutAClick()
         {
             DspPartialBank bank = Bank(new DspPartial(1f, 1f));
-            bank.BaseFrequencyHz = 100f;
+            bank.BaseFrequencyHz = 101f;
             Assert.That(bank.TryPrepare(SampleRate, BlockFrames, 1), Is.True);
             float[] before = Render(bank, SampleRate / 4 / BlockFrames * BlockFrames);
             float steady = LargestStep(before, 0, before.Length);
@@ -287,6 +287,21 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             Assert.That(LargestStep(after, 0, after.Length), Is.LessThan(steady * 3.1f), "no step above the new partials' own slope");
             Assert.That(AudioMeasure.TryMeasureBandEnergyFraction(after, SampleRate, 450f, 550f, out float fraction), Is.True);
             Assert.That(fraction, Is.EqualTo(0.5f).Within(0.02f), "the new partial takes half of the level");
+        }
+
+        [Test]
+        public void ASilencedPartialFadesAtItsLastPitch()
+        {
+            DspPartialBank bank = Bank(new DspPartial(1f, 1f));
+            bank.BaseFrequencyHz = 200f;
+            Assert.That(bank.TryPrepare(SampleRate, BlockFrames, 1), Is.True);
+            float[] before = Render(bank, SampleRate / 10);
+
+            // The old partial goes silent and gets a ratio that would play 4 kHz, and a new one takes over at 200 Hz.
+            Assert.That(bank.TrySetPartials(new DspPartial[] { new DspPartial(20f, 0f), new DspPartial(1f, 1f) }, 2), Is.True);
+            float[] fade = Render(bank, SampleRate / 25);
+
+            Assert.That(LargestStep(fade, 0, fade.Length), Is.LessThan(LargestStep(before, 0, before.Length) * 1.5f), "4 kHz moves 20 times as fast as 200 Hz");
         }
 
         [Test]
@@ -311,10 +326,10 @@ namespace WallstopStudios.DxAudio.Tests.Editor
         [Test]
         public void PartialsSetFromAnotherThreadNeverBreakTheLevel()
         {
-            // A half-finished write between the first two can leave both partials loud, or both silent.
+            // A half-finished write can leave both partials silent, or make a quiet partial loud between two reads.
             DspPartial[] first = { new DspPartial(1f, 1f), new DspPartial(1.5f, 0f) };
             DspPartial[] second = { new DspPartial(1f, 0f), new DspPartial(1.5f, 1f) };
-            DspPartial[] one = { new DspPartial(1f, 1f) };
+            DspPartial[] quiet = { new DspPartial(1f, 0.001f) };
             DspPartialBank bank = Bank(first);
             Assert.That(bank.TryPrepare(8_000, 80, 1), Is.True);
 
@@ -325,7 +340,7 @@ namespace WallstopStudios.DxAudio.Tests.Editor
                 {
                     bank.TrySetPartials(first, 2);
                     bank.TrySetPartials(second, 2);
-                    bank.TrySetPartials(one, 1);
+                    bank.TrySetPartials(quiet, 1);
                 }
             });
             writer.Start();

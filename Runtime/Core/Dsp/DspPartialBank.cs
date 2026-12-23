@@ -1,6 +1,7 @@
 namespace WallstopStudios.DxAudio
 {
     using System;
+    using System.Threading;
 
     /// <summary>Sustained additive source: up to 16 sine partials, each with its own slow level drift.</summary>
     /// <remarks>
@@ -8,9 +9,9 @@ namespace WallstopStudios.DxAudio
     /// precision its length is off by less than 1e-6 after a day at 48 kHz, so nothing corrects it. The level of
     /// each partial follows its own seeded mean-reverting walk, the one <see cref="DspDrift"/> uses, with one more pole
     /// at the same time constant. Without that pole the walk is rough enough to add noise around a pure tone. Levels
-    /// move in straight lines across 10 ms segments counted from <see cref="Reset"/>, so neither the block size nor the
-    /// sample rate changes how a seed swells. The levels are divided by the sum of the authored amplitudes, and drift
-    /// only lowers them, so the output never exceeds <see cref="Gain"/>.
+    /// move in straight lines across 10 ms segments counted from <see cref="Reset"/>, so a seed swells the same way for
+    /// every block size and for every sample rate that is a multiple of 100 Hz. The levels are divided by the sum of the
+    /// authored amplitudes, and drift only lowers them, so the output never exceeds <see cref="Gain"/>.
     /// </remarks>
     public sealed class DspPartialBank : DspSource
     {
@@ -40,7 +41,7 @@ namespace WallstopStudios.DxAudio
             set
             {
                 _baseFrequencyHz = AudioMath.ClampFinite(value, MinimumBaseFrequencyHz, MaximumBaseFrequencyHz, DefaultBaseFrequencyHz);
-                _tuningDirty = true;
+                Volatile.Write(ref _tuningDirty, 1);
             }
         }
 
@@ -61,7 +62,7 @@ namespace WallstopStudios.DxAudio
             set
             {
                 _detuneCents = AudioMath.ClampFinite(value, 0f, MaximumDetuneCents, 0f);
-                _tuningDirty = true;
+                Volatile.Write(ref _tuningDirty, 1);
             }
         }
 
@@ -98,7 +99,7 @@ namespace WallstopStudios.DxAudio
         private int _segmentFrames;
         private int _segmentFrame;
         private bool _started;
-        private bool _tuningDirty = true;
+        private int _tuningDirty = 1;
 
         public DspPartialBank()
         {
@@ -177,7 +178,8 @@ namespace WallstopStudios.DxAudio
 
         /// <summary>
         /// Replaces the partials with the first <paramref name="count"/> entries of <paramref name="partials"/> without
-        /// allocating. During playback, levels fade to the new values and pitches change at once.
+        /// allocating. During playback, levels fade to the new values. A pitch changes at once, but a partial that turns
+        /// silent keeps its last pitch while it fades.
         /// </summary>
         /// <returns><see langword="false"/>, with the partials unchanged, unless there are 1 to 16, each is <see cref="DspPartial.IsValid"/>, and at least one has a level above 0.</returns>
         public bool TrySetPartials(DspPartial[] partials, int count)
@@ -189,7 +191,7 @@ namespace WallstopStudios.DxAudio
 
             Array.Copy(partials, _partials, count);
             _partialCount = count;
-            _tuningDirty = true;
+            Volatile.Write(ref _tuningDirty, 1);
             return true;
         }
 
@@ -200,7 +202,8 @@ namespace WallstopStudios.DxAudio
                 return;
             }
 
-            if (_tuningDirty)
+            // Taken in one step before the partials are read, so a change from another thread is never lost.
+            if (Interlocked.Exchange(ref _tuningDirty, 0) != 0)
             {
                 Retune();
             }
@@ -254,7 +257,7 @@ namespace WallstopStudios.DxAudio
                 _mix = new double[_segmentFrames];
             }
 
-            _tuningDirty = true;
+            Volatile.Write(ref _tuningDirty, 1);
             Reset();
         }
 
@@ -274,7 +277,6 @@ namespace WallstopStudios.DxAudio
                 Another thread can set partials during this call. Each value is read once, so the levels of a mix of old and
                 new partials still sum to 1, and the flag that the setter raises last tunes again on the next block.
             */
-            _tuningDirty = false;
             int partialCount = _partialCount;
             double baseFrequencyHz = _baseFrequencyHz;
             double detuneCents = _detuneCents;
@@ -289,9 +291,9 @@ namespace WallstopStudios.DxAudio
 
                 ref Voice voice = ref _voices[index];
                 double frequencyHz = baseFrequencyHz * partial.Ratio * Math.Pow(2d, (cents + (index * centsStep)) / CentsPerOctave);
-                if (frequencyHz < MinimumPartialHz || maximumHz <= frequencyHz)
+                if (partial.Amplitude <= 0f || frequencyHz < MinimumPartialHz || maximumHz <= frequencyHz)
                 {
-                    // Fade out at the last pitch it could play. The others keep their level.
+                    // Fade out at the last pitch it played. The others keep their level.
                     voice.Weight = 0d;
                     continue;
                 }
