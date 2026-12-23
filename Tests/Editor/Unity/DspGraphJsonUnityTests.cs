@@ -47,14 +47,26 @@ namespace WallstopStudios.DxAudio.Tests
         public void ExportAndImportDspGraphAssetRendersBitIdenticalAudio()
         {
             DspPolyBlepOscillatorAsset osc = Track(DspPolyBlepOscillatorAsset.Create(DspWaveform.Square, 220f, 0.5f, 0.7f));
+            DspToneBankAsset pad = Track(
+                DspToneBankAsset.Create(
+                    new DspToneBankOptions(new DspTone[] { new DspTone(1f, 0.8f), new DspTone(1.5f, 0.4f) })
+                        .WithWaveform(DspWaveform.Pulse)
+                        .WithBaseFrequencyHz(147f)
+                        .WithPulseWidth(0.2f)
+                        .WithGain(0.6f)
+                        .WithDetuneCents(7f)
+                        .WithDriftDepth(0.5f)
+                        .WithDriftSeconds(3f)
+                )
+            );
             DspFilterAsset filter = Track(DspFilterAsset.Create(DspFilterMode.LowPass, 1_100f, 1.1f, 0f));
             DspDelayAsset delay = Track(DspDelayAsset.Create(0.012f, 0.3f, 0.45f));
             DspChainAsset chain = Track(DspChainAsset.Create(new DspEffectAsset[] { filter, delay }));
 
             DspGraphAsset original = Track(
                 DspGraphAsset.CreateSourceGraph(
-                    new DspGraphNode[] { DspGraphNode.ForSource("osc", osc), new DspGraphNode("fx", chain) },
-                    new DspGraphEdge[] { new DspGraphEdge("osc", "fx") },
+                    new DspGraphNode[] { DspGraphNode.ForSource("osc", osc), DspGraphNode.ForSource("pad", pad), new DspGraphNode("fx", chain) },
+                    new DspGraphEdge[] { new DspGraphEdge("osc", "fx"), new DspGraphEdge("pad", "fx") },
                     "fx",
                     new DspExposedKnob[] { new DspExposedKnob("cutoff", "fx", "0.frequencyHz", 1_100f, 80f, 12_000f) },
                     DspLoopLength.FromBars(1, 120f)

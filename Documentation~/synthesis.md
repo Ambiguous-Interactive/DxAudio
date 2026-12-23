@@ -120,12 +120,13 @@ For one steady tone, use a **PolyBLEP Oscillator** with its **Waveform** set to 
 
 ## Stack detuned saws
 
-The **Waveform** of a **Tone Bank** can also be **Saw**, **Square**, **Triangle** or **Pulse**. For a wide saw
+The **Waveform** of a **Tone Bank** can also be **Saw**, **Square**, **Triangle** or **Pulse**. For a thick saw
 stack, set it to **Saw**, add seven tones with a ratio of 1 and set **Detune Cents** to 12. The detuning runs evenly
-from the first tone to the last. More tones never raise the peak, and the stack starts as loud as it goes on. The
+from the first tone to the last. A stack never peaks higher than one tone, and it starts as loud as it goes on. The
 recipe seed fixes how the tones beat against each other.
 
-For a stack on each note of a chord, repeat each ratio.
+For a stack on each note of a chord, repeat the whole chord: 1, 1.25, 1.5, then 1, 1.25, 1.5 again, and so on. If
+you list all the copies of one note first, the low notes end up flat and the high ones sharp.
 
 ## Find variations with a vibe
 

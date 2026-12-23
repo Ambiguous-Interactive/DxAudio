@@ -13,7 +13,8 @@ namespace WallstopStudios.DxAudio
     /// for every block size and for every sample rate that is a multiple of 100 Hz. The levels are divided by the sum of
     /// the authored amplitudes, and drift only lowers them, so the bank never peaks higher than one tone at the same
     /// <see cref="Gain"/>. Sine tones all start at phase 0, so a chord starts without a click, but detuned copies of one
-    /// ratio start loud. Tones of the other waveforms start spread out, so a detuned stack starts as loud as it goes on.
+    /// ratio start loud. In the other waveforms, the tones of one note start spread out, so a detuned stack starts as
+    /// loud as it goes on. Tones less than half a semitone apart are one note, before <see cref="DetuneCents"/>.
     /// The cost grows with the tones that sound. Silent ones cost almost nothing, so <see cref="MaximumTones"/> costs only
     /// memory.
     /// </remarks>
@@ -33,6 +34,9 @@ namespace WallstopStudios.DxAudio
         private const int SegmentsPerSecond = 100;
         private const double MinimumToneHz = 1d;
         private const double CentsPerOctave = 1_200d;
+
+        // Two to the power of 1 / 24.
+        private const double HalfSemitoneRatio = 1.0293022366434921d;
 
         // Far above every tone index, so a higher MaximumTones would not change how a seed sounds.
         private const ulong StartPhaseStream = 1UL << 32;
@@ -234,6 +238,11 @@ namespace WallstopStudios.DxAudio
             return audible;
         }
 
+        private static bool IsSameNote(float ratio, float other)
+        {
+            return ratio < other * HalfSemitoneRatio && other < ratio * HalfSemitoneRatio;
+        }
+
         private static void DrawGaussianPair(ref Voice voice, out double first, out double second)
         {
             SfxRandomMath.GaussianPairFromUniform(voice.Random.NextDouble(), voice.Random.NextDouble(), 0d, 1d, out first, out second);
@@ -405,31 +414,55 @@ namespace WallstopStudios.DxAudio
         }
 
         /// <summary>
-        /// Gives the voices that start together phases that add up to the level they keep afterwards. Equal phases would add
-        /// up to a loud spike, and random ones to anything between silence and that spike.
+        /// Gives the voices of one note that start together phases that add up to the level they keep afterwards. Equal
+        /// phases would add up to a loud spike, and random ones to anything between silence and that spike.
         /// </summary>
+        private void SpreadStartPhases()
+        {
+            int remaining = 0;
+            for (int index = 0; index < MaximumTones; ++index)
+            {
+                if (!_voices[index].HasStarted && 0d < _voices[index].Weight)
+                {
+                    _startingVoices[remaining] = index;
+                    ++remaining;
+                }
+            }
+
+            while (0 < remaining)
+            {
+                // Collect the note of the last voice at the end of the list, then go on with the voices before it.
+                int first = remaining - 1;
+                float ratio = _tunedTones[_startingVoices[first]].Ratio;
+                for (int slot = first - 1; 0 <= slot; --slot)
+                {
+                    int index = _startingVoices[slot];
+                    if (IsSameNote(_tunedTones[index].Ratio, ratio))
+                    {
+                        --first;
+                        _startingVoices[slot] = _startingVoices[first];
+                        _startingVoices[first] = index;
+                    }
+                }
+
+                SpreadNote(first, remaining - first);
+                remaining = first;
+            }
+        }
+
+        /// <summary>Sets the phases of the <paramref name="count"/> starting voices from <paramref name="first"/>, which play one note.</summary>
         /// <remarks>
         /// For n voices, phase i is i * i / 2n cycles, or i * (i + 1) / 2n when n is odd (Schroeder 1970; Chu 1972). These
         /// add up to the same level in any order. In their own order the voices would sweep through the detuning like one
         /// tone, so the seed shuffles them. One voice starts at phase 0.
         /// </remarks>
-        private void SpreadStartPhases()
+        private void SpreadNote(int first, int count)
         {
-            int count = 0;
-            for (int index = 0; index < MaximumTones; ++index)
-            {
-                if (!_voices[index].HasStarted && 0d < _voices[index].Weight)
-                {
-                    _startingVoices[count] = index;
-                    ++count;
-                }
-            }
-
             for (int step = count - 1; 0 <= step; --step)
             {
-                int pick = AudioMath.TruncateToInt(_startPhaseRandom.NextDouble() * (step + 1), 0, step);
+                int pick = first + AudioMath.TruncateToInt(_startPhaseRandom.NextDouble() * (step + 1), 0, step);
                 int index = _startingVoices[pick];
-                _startingVoices[pick] = _startingVoices[step];
+                _startingVoices[pick] = _startingVoices[first + step];
                 _voices[index].Phase = (step * (step + (count % 2)) % (2 * count)) / (2d * count);
             }
         }
