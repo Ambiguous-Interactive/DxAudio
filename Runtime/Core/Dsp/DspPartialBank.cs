@@ -90,6 +90,7 @@ namespace WallstopStudios.DxAudio
         private float _driftSeconds = DefaultDriftSeconds;
         private readonly DspPartial[] _partials = new DspPartial[MaximumPartials];
         private int _partialCount;
+        private readonly DspPartial[] _tunedPartials = new DspPartial[MaximumPartials];
 
         private readonly Voice[] _voices = new Voice[MaximumPartials];
         private double[] _mix = Array.Empty<double>();
@@ -274,22 +275,33 @@ namespace WallstopStudios.DxAudio
         private void Retune()
         {
             /*
-                Another thread can set partials during this call. Each value is read once, so the levels of a mix of old and
-                new partials still sum to 1, and the flag that the setter raises last tunes again on the next block.
+                Another thread can set partials during this call, so read each shared value once. A copy that mixes old and
+                new partials still has levels that sum to 1. The writer raises the flag last, which tunes again next block.
             */
             int partialCount = _partialCount;
             double baseFrequencyHz = _baseFrequencyHz;
             double detuneCents = _detuneCents;
+            Array.Copy(_partials, _tunedPartials, MaximumPartials);
+
+            double amplitudeSum = 0d;
+            for (int index = 0; index < partialCount; ++index)
+            {
+                amplitudeSum += _tunedPartials[index].Amplitude;
+            }
+
+            if (amplitudeSum <= 0d)
+            {
+                // Only a half-finished write has no level. Keep the last tuning until it is complete.
+                return;
+            }
+
             double maximumHz = _sampleRate * 0.45d;
             double centsStep = 1 < partialCount ? (2d * detuneCents) / (partialCount - 1) : 0d;
             double cents = 1 < partialCount ? -detuneCents : 0d;
-            double amplitudeSum = 0d;
             for (int index = 0; index < MaximumPartials; ++index)
             {
-                DspPartial partial = index < partialCount ? _partials[index] : new DspPartial();
-                amplitudeSum += partial.Amplitude;
-
                 ref Voice voice = ref _voices[index];
+                DspPartial partial = index < partialCount ? _tunedPartials[index] : new DspPartial();
                 double frequencyHz = baseFrequencyHz * partial.Ratio * Math.Pow(2d, (cents + (index * centsStep)) / CentsPerOctave);
                 if (partial.Amplitude <= 0f || frequencyHz < MinimumPartialHz || maximumHz <= frequencyHz)
                 {
@@ -301,12 +313,7 @@ namespace WallstopStudios.DxAudio
                 double angle = (2d * Math.PI * frequencyHz) / _sampleRate;
                 voice.StepSine = Math.Sin(angle);
                 voice.StepCosine = Math.Cos(angle);
-                voice.Weight = partial.Amplitude;
-            }
-
-            for (int index = 0; index < MaximumPartials; ++index)
-            {
-                _voices[index].Weight = 0d < amplitudeSum ? _voices[index].Weight / amplitudeSum : 0d;
+                voice.Weight = partial.Amplitude / amplitudeSum;
             }
         }
 

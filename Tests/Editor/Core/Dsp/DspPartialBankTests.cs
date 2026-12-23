@@ -14,10 +14,16 @@ namespace WallstopStudios.DxAudio.Tests.Editor
         private static IEnumerable<TestCaseData> RefusedPartialCases()
         {
             DspPartial tonic = new(1f, 1f);
+            DspPartial[] seventeen = new DspPartial[17];
+            for (int index = 0; index < 17; ++index)
+            {
+                seventeen[index] = tonic;
+            }
+
             yield return new TestCaseData(null, 1).SetName("PartialBank.Refuses.NullArray");
             yield return new TestCaseData(new DspPartial[] { tonic }, 0).SetName("PartialBank.Refuses.NoPartials");
             yield return new TestCaseData(new DspPartial[] { tonic }, 2).SetName("PartialBank.Refuses.CountPastTheArray");
-            yield return new TestCaseData(new DspPartial[DspPartialBank.MaximumPartials + 1], DspPartialBank.MaximumPartials + 1).SetName("PartialBank.Refuses.SeventeenPartials");
+            yield return new TestCaseData(seventeen, 17).SetName("PartialBank.Refuses.SeventeenPartials");
             yield return new TestCaseData(new DspPartial[] { tonic, new DspPartial() }, 2).SetName("PartialBank.Refuses.UnsetPartial");
             yield return new TestCaseData(new DspPartial[] { tonic, new DspPartial(-1f, 1f) }, 2).SetName("PartialBank.Refuses.NegativeRatio");
             yield return new TestCaseData(new DspPartial[] { tonic, new DspPartial(float.NaN, 1f) }, 2).SetName("PartialBank.Refuses.NanRatio");
@@ -332,6 +338,8 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             DspPartial[] quiet = { new DspPartial(1f, 0.001f) };
             DspPartialBank bank = Bank(first);
             Assert.That(bank.TryPrepare(8_000, 80, 1), Is.True);
+            float[] block = new float[80];
+            bank.Process(block, 0, block.Length, 1);
 
             using ManualResetEventSlim done = new(false);
             Thread writer = new(() =>
@@ -344,17 +352,22 @@ namespace WallstopStudios.DxAudio.Tests.Editor
                 }
             });
             writer.Start();
-            // Each block tunes the bank again and is one 10 ms segment long, so every broken tuning reaches the output.
-            float[] block = new float[80];
+
+            /*
+                Each block tunes the bank again and is one 10 ms segment long, so every broken tuning reaches the output.
+                Its last 8 frames hold most of a cycle at the final level, which is near 0 only when the bank drops out.
+            */
             int brokenBlocks = 0;
+            int silentBlocks = 0;
             try
             {
                 for (int index = 0; index < 40_000; ++index)
                 {
-                    bank.BaseFrequencyHz = 200f + (index % 100);
+                    bank.BaseFrequencyHz = 1_000f + (index % 100);
                     bank.Process(block, 0, block.Length, 1);
                     AudioLevelSummary level = AudioMeasure.MeasureLevel(block);
                     brokenBlocks += level.HasNonFinite || 1f < level.Peak ? 1 : 0;
+                    silentBlocks += Peak(block, 72, 8) < 0.2f ? 1 : 0;
                 }
             }
             finally
@@ -364,6 +377,7 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             }
 
             Assert.That(brokenBlocks, Is.EqualTo(0));
+            Assert.That(silentBlocks, Is.EqualTo(0));
         }
 
         [Test]
