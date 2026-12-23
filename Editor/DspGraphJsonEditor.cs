@@ -715,7 +715,16 @@ namespace WallstopStudios.DxAudio.Editor
 
             if (source is DspPartialBank partialBank)
             {
-                return DspPartialBankAsset.Create(partialBank);
+                return DspPartialBankAsset.Create(
+                    new DspPartialBankOptions(partialBank.CopyPartials())
+                    {
+                        BaseFrequencyHz = partialBank.BaseFrequencyHz,
+                        Gain = partialBank.Gain,
+                        DetuneCents = partialBank.DetuneCents,
+                        DriftDepth = partialBank.DriftDepth,
+                        DriftSeconds = partialBank.DriftSeconds,
+                    }
+                );
             }
 
             if (source is DspPolyBlepOscillator osc)

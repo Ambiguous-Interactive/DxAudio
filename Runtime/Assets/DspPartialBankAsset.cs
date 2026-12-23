@@ -56,23 +56,29 @@ namespace WallstopStudios.DxAudio
         [Tooltip("Time constant of the drift in seconds. A larger value swells more slowly.")]
         private float _driftSeconds = DspPartialBank.DefaultDriftSeconds;
 
-        /// <summary>
-        /// Builds an asset with the settings of <paramref name="settings"/>, which stays unchanged, as in
-        /// <c>Create(new DspPartialBank { BaseFrequencyHz = 147f, DriftDepth = 0.5f })</c>. Null keeps the defaults.
-        /// </summary>
-        public static DspPartialBankAsset Create(DspPartialBank settings = null)
+        /// <summary>Builds a partial bank asset in code. It copies the partials and brings every other value into its range.</summary>
+        public static DspPartialBankAsset Create(in DspPartialBankOptions options)
         {
             DspPartialBankAsset asset = CreateInstance<DspPartialBankAsset>();
-            if (settings != null)
+            if (options.Partials != null)
             {
-                asset._baseFrequencyHz = settings.BaseFrequencyHz;
-                asset._gain = settings.Gain;
-                asset._partials = settings.CopyPartials();
-                asset._detuneCents = settings.DetuneCents;
-                asset._driftDepth = settings.DriftDepth;
-                asset._driftSeconds = settings.DriftSeconds;
+                asset._partials = (DspPartial[])options.Partials.Clone();
             }
 
+            // The bank owns the ranges, so its setters apply them.
+            DspPartialBank bank = new()
+            {
+                BaseFrequencyHz = options.BaseFrequencyHz,
+                Gain = options.Gain,
+                DetuneCents = options.DetuneCents,
+                DriftDepth = options.DriftDepth,
+                DriftSeconds = options.DriftSeconds,
+            };
+            asset._baseFrequencyHz = bank.BaseFrequencyHz;
+            asset._gain = bank.Gain;
+            asset._detuneCents = bank.DetuneCents;
+            asset._driftDepth = bank.DriftDepth;
+            asset._driftSeconds = bank.DriftSeconds;
             return asset;
         }
 

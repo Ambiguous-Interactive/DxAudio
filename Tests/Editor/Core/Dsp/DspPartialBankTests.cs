@@ -500,6 +500,94 @@ namespace WallstopStudios.DxAudio.Tests.Editor
         }
 
         [Test]
+        public void OptionsStartAtTheDefaultsOfTheBank()
+        {
+            DspPartialBank bank = new();
+            DspPartialBankOptions options = new();
+
+            Assert.That(options.Partials == null, Is.True);
+            Assert.That(options.BaseFrequencyHz, Is.EqualTo(bank.BaseFrequencyHz));
+            Assert.That(options.Gain, Is.EqualTo(bank.Gain));
+            Assert.That(options.DetuneCents, Is.EqualTo(bank.DetuneCents));
+            Assert.That(options.DriftDepth, Is.EqualTo(bank.DriftDepth));
+            Assert.That(options.DriftSeconds, Is.EqualTo(bank.DriftSeconds));
+
+            DspPartialBankOptions silent = options.WithGain(0f).WithBaseFrequencyHz(0f).WithDriftSeconds(0f);
+            Assert.That(silent.Gain, Is.EqualTo(0f), "an explicit zero replaces a default");
+            Assert.That(silent.BaseFrequencyHz, Is.EqualTo(0f));
+            Assert.That(silent.DriftSeconds, Is.EqualTo(0f));
+        }
+
+        [Test]
+        public void FluentOptionsMatchInitializersAndLeaveTheTemplateAsItWas()
+        {
+            DspPartial[] partials = { new DspPartial(1f, 1f) };
+            DspPartialBankOptions template = DspPartialBankOptions.Default;
+            DspPartialBankOptions[] steps =
+            {
+                template.WithPartials(partials),
+                template.WithBaseFrequencyHz(147f),
+                template.WithGain(0.6f),
+                template.WithDetuneCents(7f),
+                template.WithDriftDepth(0.5f),
+                template.WithDriftSeconds(3f),
+            };
+            DspPartialBankOptions[] expected =
+            {
+                new DspPartialBankOptions(partials),
+                new DspPartialBankOptions { BaseFrequencyHz = 147f },
+                new DspPartialBankOptions { Gain = 0.6f },
+                new DspPartialBankOptions { DetuneCents = 7f },
+                new DspPartialBankOptions { DriftDepth = 0.5f },
+                new DspPartialBankOptions { DriftSeconds = 3f },
+            };
+
+            int count = steps.Length;
+            for (int index = 0; index < count; ++index)
+            {
+                Assert.That(steps[index], Is.EqualTo(expected[index]), $"step {index}");
+                Assert.That(steps[index].GetHashCode(), Is.EqualTo(expected[index].GetHashCode()), $"step {index}");
+                Assert.That(steps[index].Equals(template), Is.False, $"step {index} must differ from the template");
+                Assert.That(steps[index].GetHashCode(), Is.Not.EqualTo(template.GetHashCode()), $"step {index}");
+            }
+
+            Assert.That(template, Is.EqualTo(new DspPartialBankOptions()));
+        }
+
+        [Test]
+        public void FluentOptionsAllocateNothing()
+        {
+            DspPartial[] partials = { new DspPartial(1f, 1f) };
+            DspPartialBankOptions expected = new(partials)
+            {
+                BaseFrequencyHz = 147f,
+                Gain = 0f,
+                DetuneCents = 7f,
+                DriftDepth = 0.5f,
+                DriftSeconds = 3f,
+            };
+            int matches = 0;
+            Action build = () =>
+            {
+                DspPartialBankOptions options = DspPartialBankOptions
+                    .Default.WithPartials(partials)
+                    .WithBaseFrequencyHz(147f)
+                    .WithGain(0f)
+                    .WithDetuneCents(7f)
+                    .WithDriftDepth(0.5f)
+                    .WithDriftSeconds(3f);
+                if (options.Equals(expected))
+                {
+                    ++matches;
+                }
+            };
+            build();
+
+            AllocationCounter.AssertNoAllocations(build, 1_000, "Fluent DspPartialBankOptions");
+            Assert.That(matches, Is.EqualTo(1_001));
+        }
+
+        [Test]
         public void PartialsCompareAndHashByValue()
         {
             DspPartial partial = new(1.5f, 0.25f);
