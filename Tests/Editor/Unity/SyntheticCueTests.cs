@@ -647,16 +647,22 @@ namespace WallstopStudios.DxAudio.Tests.Editor
         public void APartialBankAssetBuildsItsPartialsAndRefusesUnusableOnes()
         {
             using MadeObjects made = new();
-            DspPartial[] partials = { new DspPartial(1f, 0.8f), new DspPartial(1.5f, 0.4f) };
-            DspPartialBankAsset asset = made.Track(DspPartialBankAsset.Create(partials, 147f, 0.6f, 7f, 0.5f, 3f));
-            partials[0] = new DspPartial();
+            DspPartialBank settings = new()
+            {
+                BaseFrequencyHz = 147f,
+                Gain = 0.6f,
+                DetuneCents = 7f,
+                DriftDepth = 0.5f,
+                DriftSeconds = 3f,
+            };
+            Assert.That(settings.TrySetPartials(new DspPartial[] { new DspPartial(1f, 0.8f), new DspPartial(1.5f, 0.4f) }, 2), Is.True);
+            DspPartialBankAsset asset = made.Track(DspPartialBankAsset.Create(settings));
+            Assert.That(settings.TrySetPartials(new DspPartial[] { new DspPartial(9f, 1f) }, 1), Is.True);
 
-            Assert.That(asset.HasValidPartials, Is.True, "the asset keeps its own copy");
+            Assert.That(asset.HasValidPartials, Is.True);
             Assert.That(asset.CreateSource() is DspPartialBank, Is.True);
             DspPartialBank bank = (DspPartialBank)asset.CreateSource();
-            Assert.That(bank.PartialCount, Is.EqualTo(2));
-            Assert.That(bank.GetPartial(0), Is.EqualTo(new DspPartial(1f, 0.8f)));
-            Assert.That(bank.GetPartial(1), Is.EqualTo(new DspPartial(1.5f, 0.4f)));
+            Assert.That(bank.CopyPartials(), Is.EqualTo(new DspPartial[] { new DspPartial(1f, 0.8f), new DspPartial(1.5f, 0.4f) }), "the asset keeps its own copy");
             Assert.That(bank.BaseFrequencyHz, Is.EqualTo(147f));
             Assert.That(bank.Gain, Is.EqualTo(0.6f));
             Assert.That(bank.DetuneCents, Is.EqualTo(7f));
@@ -664,8 +670,8 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             Assert.That(bank.DriftSeconds, Is.EqualTo(3f));
             Assert.That(asset.Describe(), Does.StartWith("2 partials, 147 Hz"));
 
-            DspPartialBankAsset menuAsset = made.Track(ScriptableObject.CreateInstance<DspPartialBankAsset>());
-            Assert.That(((DspPartialBank)menuAsset.CreateSource()).PartialCount, Is.EqualTo(new DspPartialBank().PartialCount));
+            DspPartialBankAsset menuAsset = made.Track(DspPartialBankAsset.Create());
+            Assert.That(((DspPartialBank)menuAsset.CreateSource()).CopyPartials(), Is.EqualTo(new DspPartialBank().CopyPartials()));
 
             SerializedObject serialized = new(menuAsset);
             serialized.FindProperty("_partials").arraySize = 0;

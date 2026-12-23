@@ -94,7 +94,6 @@ namespace WallstopStudios.DxAudio
 
         private readonly Voice[] _voices = new Voice[MaximumPartials];
         private double[] _mix = Array.Empty<double>();
-        private SfxXoshiro256StarStar _rng;
         private int _sampleRate;
         private int _channels;
         private int _segmentFrames;
@@ -104,8 +103,6 @@ namespace WallstopStudios.DxAudio
 
         public DspPartialBank()
         {
-            _rng = new SfxXoshiro256StarStar(Seed);
-
             DspPartial[] defaults = CreateDefaultPartials();
             _partialCount = defaults.Length;
             Array.Copy(defaults, _partials, _partialCount);
@@ -177,6 +174,11 @@ namespace WallstopStudios.DxAudio
             return audible;
         }
 
+        private static void DrawGaussianPair(ref Voice voice, out double first, out double second)
+        {
+            SfxRandomMath.GaussianPairFromUniform(voice.Random.NextDouble(), voice.Random.NextDouble(), 0d, 1d, out first, out second);
+        }
+
         /// <summary>
         /// Replaces the partials with the first <paramref name="count"/> entries of <paramref name="partials"/> without
         /// allocating. During playback, levels fade to the new values. A pitch changes at once, but a partial that turns
@@ -238,7 +240,7 @@ namespace WallstopStudios.DxAudio
 
         public override void Reset()
         {
-            _rng.Reset(Seed);
+            SeedWalks(Seed);
             _segmentFrame = 0;
             _started = false;
             for (int index = 0; index < MaximumPartials; ++index)
@@ -264,19 +266,32 @@ namespace WallstopStudios.DxAudio
 
         protected override void OnSeedChanged(ulong seed)
         {
-            _rng.Reset(seed);
+            SeedWalks(seed);
         }
 
-        internal DspPartial GetPartial(int index)
+        /// <summary>Copies the authored partials to a new array, for JSON export and editor tools.</summary>
+        internal DspPartial[] CopyPartials()
         {
-            return 0 <= index && index < _partialCount ? _partials[index] : new DspPartial();
+            DspPartial[] partials = new DspPartial[_partialCount];
+            Array.Copy(_partials, partials, partials.Length);
+            return partials;
+        }
+
+        /// <summary>Gives each partial its own stream, so a higher <see cref="MaximumPartials"/> would not change how a seed sounds.</summary>
+        private void SeedWalks(ulong seed)
+        {
+            for (int index = 0; index < MaximumPartials; ++index)
+            {
+                _voices[index].Random.Reset(SfxRandomSeeds.Derive(seed, (ulong)index));
+            }
         }
 
         private void Retune()
         {
             /*
-                Another thread can set partials during this call, so read each shared value once. A copy that mixes old and
-                new partials still has levels that sum to 1. The writer raises the flag last, which tunes again next block.
+                Another thread can set partials during this call, so read each shared value once. The copy can mix old and
+                new partials. Its levels are divided by its own sum, so they never pass full scale, and a copy with no level
+                is ignored. The writer raises the flag last, which tunes again on the next block.
             */
             int partialCount = _partialCount;
             double baseFrequencyHz = _baseFrequencyHz;
@@ -319,37 +334,29 @@ namespace WallstopStudios.DxAudio
 
         private void BeginSegment()
         {
-            // All 16 walks advance, so a partial keeps its drift when the partial count changes.
-            if (!_started)
+            // All walks advance, so a partial keeps its drift when the partial count changes.
+            double decay = Math.Exp(-_segmentFrames / ((double)_driftSeconds * _sampleRate));
+            double innovation = Math.Sqrt(1d - (decay * decay));
+            for (int index = 0; index < MaximumPartials; ++index)
             {
-                _started = true;
-                for (int index = 0; index < MaximumPartials; ++index)
+                ref Voice voice = ref _voices[index];
+                if (!_started)
                 {
-                    ref Voice voice = ref _voices[index];
-                    DrawGaussianPair(out double first, out double second);
+                    DrawGaussianPair(ref voice, out double first, out double second);
                     voice.SmoothedWalk = SmoothedDeviation * first;
                     voice.Walk = voice.SmoothedWalk + (SmoothedDeviation * second);
                     voice.TargetLevel = DriftedLevel(in voice);
                 }
+
+                DrawGaussianPair(ref voice, out double gaussian, out _);
+                voice.Walk = (voice.Walk * decay) + (innovation * gaussian);
+                voice.SmoothedWalk += (1d - decay) * (voice.Walk - voice.SmoothedWalk);
+                voice.Level = voice.TargetLevel;
+                voice.TargetLevel = DriftedLevel(in voice);
+                voice.LevelStep = (voice.TargetLevel - voice.Level) / _segmentFrames;
             }
 
-            double decay = Math.Exp(-_segmentFrames / ((double)_driftSeconds * _sampleRate));
-            double innovation = Math.Sqrt(1d - (decay * decay));
-            for (int index = 0; index < MaximumPartials; index += 2)
-            {
-                DrawGaussianPair(out double first, out double second);
-                AdvanceVoice(ref _voices[index], first, decay, innovation);
-                AdvanceVoice(ref _voices[index + 1], second, decay, innovation);
-            }
-        }
-
-        private void AdvanceVoice(ref Voice voice, double gaussian, double decay, double innovation)
-        {
-            voice.Walk = (voice.Walk * decay) + (innovation * gaussian);
-            voice.SmoothedWalk += (1d - decay) * (voice.Walk - voice.SmoothedWalk);
-            voice.Level = voice.TargetLevel;
-            voice.TargetLevel = DriftedLevel(in voice);
-            voice.LevelStep = (voice.TargetLevel - voice.Level) / _segmentFrames;
+            _started = true;
         }
 
         private double DriftedLevel(in Voice voice)
@@ -358,11 +365,6 @@ namespace WallstopStudios.DxAudio
             double walk = voice.SmoothedWalk;
             double swell = 0.5d + ((0.5d * walk) / Math.Sqrt(0.5d + (walk * walk)));
             return voice.Weight * (1d - (_driftDepth * swell));
-        }
-
-        private void DrawGaussianPair(out double first, out double second)
-        {
-            SfxRandomMath.GaussianPairFromUniform(_rng.NextDouble(), _rng.NextDouble(), 0d, 1d, out first, out second);
         }
 
         private void MixVoices(int frames)
@@ -400,6 +402,7 @@ namespace WallstopStudios.DxAudio
 
         private struct Voice
         {
+            public SfxXoshiro256StarStar Random;
             public double Sine;
             public double Cosine;
             public double StepSine;

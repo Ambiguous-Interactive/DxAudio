@@ -56,32 +56,23 @@ namespace WallstopStudios.DxAudio
         [Tooltip("Time constant of the drift in seconds. A larger value swells more slowly.")]
         private float _driftSeconds = DspPartialBank.DefaultDriftSeconds;
 
-        /// <summary>Builds a partial bank asset in code. A null <paramref name="partials"/> keeps the default tonic, fifth and ninth.</summary>
-        public static DspPartialBankAsset Create(
-            DspPartial[] partials = null,
-            float baseFrequencyHz = DspPartialBank.DefaultBaseFrequencyHz,
-            float gain = DspPartialBank.DefaultGain,
-            float detuneCents = 0f,
-            float driftDepth = 0f,
-            float driftSeconds = DspPartialBank.DefaultDriftSeconds
-        )
+        /// <summary>
+        /// Builds an asset with the settings of <paramref name="settings"/>, which stays unchanged, as in
+        /// <c>Create(new DspPartialBank { BaseFrequencyHz = 147f, DriftDepth = 0.5f })</c>. Null keeps the defaults.
+        /// </summary>
+        public static DspPartialBankAsset Create(DspPartialBank settings = null)
         {
             DspPartialBankAsset asset = CreateInstance<DspPartialBankAsset>();
-            if (partials != null)
+            if (settings != null)
             {
-                asset._partials = (DspPartial[])partials.Clone();
+                asset._baseFrequencyHz = settings.BaseFrequencyHz;
+                asset._gain = settings.Gain;
+                asset._partials = settings.CopyPartials();
+                asset._detuneCents = settings.DetuneCents;
+                asset._driftDepth = settings.DriftDepth;
+                asset._driftSeconds = settings.DriftSeconds;
             }
 
-            asset._baseFrequencyHz = AudioMath.ClampFinite(
-                baseFrequencyHz,
-                DspPartialBank.MinimumBaseFrequencyHz,
-                DspPartialBank.MaximumBaseFrequencyHz,
-                DspPartialBank.DefaultBaseFrequencyHz
-            );
-            asset._gain = AudioMath.ClampFinite(gain, 0f, 1f, DspPartialBank.DefaultGain);
-            asset._detuneCents = AudioMath.ClampFinite(detuneCents, 0f, DspPartialBank.MaximumDetuneCents, 0f);
-            asset._driftDepth = AudioMath.ClampFinite(driftDepth, 0f, 1f, 0f);
-            asset._driftSeconds = AudioMath.ClampFinite(driftSeconds, DspPartialBank.MinimumDriftSeconds, DspPartialBank.MaximumDriftSeconds, DspPartialBank.DefaultDriftSeconds);
             return asset;
         }
 

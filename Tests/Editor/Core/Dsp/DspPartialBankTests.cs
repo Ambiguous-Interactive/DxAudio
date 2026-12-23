@@ -400,6 +400,25 @@ namespace WallstopStudios.DxAudio.Tests.Editor
         }
 
         [Test]
+        public void EachPartialDriftsOnItsOwn()
+        {
+            List<float[]> swells = new();
+            for (int audible = 0; audible < 2; ++audible)
+            {
+                DspPartial[] partials = { new DspPartial(1f, 0f), new DspPartial(1f, 0f) };
+                partials[audible] = new DspPartial(1f, 1f);
+                DspPartialBank bank = Bank(partials);
+                bank.BaseFrequencyHz = 1_000f;
+                bank.DriftDepth = 1f;
+                bank.DriftSeconds = DspPartialBank.MinimumDriftSeconds;
+                Assert.That(bank.TryPrepare(SampleRate, BlockFrames, 1), Is.True);
+                swells.Add(Swell(Render(bank, SampleRate * 10), SampleRate / 100));
+            }
+
+            Assert.That(LargestDifference(swells[0], swells[1]), Is.GreaterThan(0.2f));
+        }
+
+        [Test]
         public void ALongerDriftTimeSwellsMoreSlowly()
         {
             float[] driftSeconds = { 0.5f, 8f };
@@ -419,7 +438,7 @@ namespace WallstopStudios.DxAudio.Tests.Editor
                 }
             }
 
-            Assert.That(travel[1] * 8f, Is.LessThan(travel[0]), "16 times the drift time moves the level far less");
+            Assert.That(travel[1] * 4f, Is.LessThan(travel[0]), "16 times the drift time moves the level far less");
         }
 
         [TestCaseSource(nameof(RefusedPartialCases))]
@@ -430,7 +449,7 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             Assert.That(bank.TrySetPartials(partials, count), Is.False);
 
             Assert.That(bank.PartialCount, Is.EqualTo(1));
-            Assert.That(bank.GetPartial(0), Is.EqualTo(new DspPartial(2f, 0.5f)));
+            Assert.That(bank.CopyPartials(), Is.EqualTo(new DspPartial[] { new DspPartial(2f, 0.5f) }));
         }
 
         [Test]

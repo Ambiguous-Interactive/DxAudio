@@ -648,26 +648,26 @@ namespace WallstopStudios.DxAudio
                 return false;
             }
 
-            List<DspJsonValue> items = value.ArrayItems;
-            DspPartial[] partials = new DspPartial[items.Count];
-            for (int index = 0; index < partials.Length; ++index)
+            List<DspPartial> partials = new(value.ArrayItems.Count);
+            foreach (DspJsonValue item in value.ArrayItems)
             {
-                DspJsonValue item = items[index];
                 if (
                     !item.IsObject
                     || item.ObjectEntries.Count != 2
                     || !item.TryGetProperty("ratio", out DspJsonValue ratio)
-                    || !ratio.TryGetSingle(out partials[index].Ratio)
+                    || !ratio.TryGetSingle(out float ratioValue)
                     || !item.TryGetProperty("amplitude", out DspJsonValue amplitude)
-                    || !amplitude.TryGetSingle(out partials[index].Amplitude)
+                    || !amplitude.TryGetSingle(out float amplitudeValue)
                 )
                 {
-                    errors.Add(new DspGraphJsonError(nodeName, $"Property \"{key}[{index}]\" must hold only a finite \"ratio\" and a finite \"amplitude\"."));
+                    errors.Add(new DspGraphJsonError(nodeName, $"Property \"{key}[{partials.Count}]\" must hold only a finite \"ratio\" and a finite \"amplitude\"."));
                     return false;
                 }
+
+                partials.Add(new DspPartial(ratioValue, amplitudeValue));
             }
 
-            if (!bank.TrySetPartials(partials, partials.Length))
+            if (!bank.TrySetPartials(partials.ToArray(), partials.Count))
             {
                 errors.Add(
                     new DspGraphJsonError(
@@ -878,12 +878,12 @@ namespace WallstopStudios.DxAudio
                         obj.Set("baseFrequencyHz", DspJsonValue.FromFloat(s.BaseFrequencyHz));
                         obj.Set("gain", DspJsonValue.FromFloat(s.Gain));
                         DspJsonValue partials = DspJsonValue.Array();
-                        for (int i = 0; i < s.PartialCount; ++i)
+                        foreach (DspPartial partial in s.CopyPartials())
                         {
-                            DspJsonValue partial = DspJsonValue.Object();
-                            partial.Set("ratio", DspJsonValue.FromFloat(s.GetPartial(i).Ratio));
-                            partial.Set("amplitude", DspJsonValue.FromFloat(s.GetPartial(i).Amplitude));
-                            partials.Add(partial);
+                            DspJsonValue item = DspJsonValue.Object();
+                            item.Set("ratio", DspJsonValue.FromFloat(partial.Ratio));
+                            item.Set("amplitude", DspJsonValue.FromFloat(partial.Amplitude));
+                            partials.Add(item);
                         }
 
                         obj.Set("partials", partials);
