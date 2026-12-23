@@ -27,6 +27,9 @@ namespace WallstopStudios.DxAudio
         /// <summary>Time constant of the drift in seconds.</summary>
         public float DriftSeconds => _driftSeconds;
 
+        /// <summary>How far the tones move apart on a stereo output, in [0, 1].</summary>
+        public float StereoWidth => _stereoWidth;
+
         /// <summary>
         /// Whether the tones can play: 1 to 64 of them, each with a ratio above 0 and an amplitude of at least 0, and
         /// one amplitude above 0. When they cannot, <see cref="CreateSource"/> returns <see langword="null"/>.
@@ -71,6 +74,11 @@ namespace WallstopStudios.DxAudio
         [Tooltip("Time constant of the drift in seconds. A larger value swells more slowly.")]
         private float _driftSeconds = DspToneBank.DefaultDriftSeconds;
 
+        [Range(0f, 1f)]
+        [SerializeField]
+        [Tooltip("How far the tones move apart on a stereo output. At 0 all are in the center. At 1 they take turns on the far left and right.")]
+        private float _stereoWidth;
+
         /// <summary>Builds a tone bank asset in code. It copies the tones and brings every other value into its range.</summary>
         public static DspToneBankAsset Create(in DspToneBankOptions options)
         {
@@ -90,6 +98,7 @@ namespace WallstopStudios.DxAudio
                 DetuneCents = options.DetuneCents,
                 DriftDepth = options.DriftDepth,
                 DriftSeconds = options.DriftSeconds,
+                StereoWidth = options.StereoWidth,
             };
             asset._waveform = bank.Waveform;
             asset._baseFrequencyHz = bank.BaseFrequencyHz;
@@ -98,6 +107,7 @@ namespace WallstopStudios.DxAudio
             asset._detuneCents = bank.DetuneCents;
             asset._driftDepth = bank.DriftDepth;
             asset._driftSeconds = bank.DriftSeconds;
+            asset._stereoWidth = bank.StereoWidth;
             return asset;
         }
 
@@ -120,6 +130,7 @@ namespace WallstopStudios.DxAudio
                 DetuneCents = _detuneCents,
                 DriftDepth = _driftDepth,
                 DriftSeconds = _driftSeconds,
+                StereoWidth = _stereoWidth,
             };
             return HasValidTones && bank.TrySetTones(_tones, _tones.Length) ? bank : null;
         }

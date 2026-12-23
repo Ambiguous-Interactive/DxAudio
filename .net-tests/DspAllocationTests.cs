@@ -278,6 +278,7 @@ namespace WallstopStudios.DxAudio.Tests
                 DspTone[] tones = pass % 2 == 0 ? twoTones : oneTone;
                 toneBank.TrySetTones(tones, tones.Length);
                 toneBank.Waveform = waveforms[pass % waveforms.Length];
+                toneBank.StereoWidth = pass % 4 * 0.25f;
                 toneBank.Process(block, 0, block.Length, Channels);
                 sourceGraph.Process(block, 0, block.Length, Channels);
                 ++pass;

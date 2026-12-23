@@ -1087,6 +1087,7 @@ namespace WallstopStudios.DxAudio.Tests
                         DetuneCents = 9f,
                         DriftDepth = 1f,
                         DriftSeconds = 0.5f,
+                        StereoWidth = 0.7f,
                     };
                 case "source.chance":
                     return new DspChance
