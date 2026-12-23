@@ -125,6 +125,9 @@ stack, set it to **Saw**, add seven tones with a ratio of 1 and set **Detune Cen
 from the first tone to the last. A stack never peaks higher than one tone, and it starts about as loud as it goes
 on. The recipe seed fixes how the tones beat against each other.
 
+For a wide sound, raise **Stereo Width**. At 1, neighbors in pitch take turns on the far left and the far right. Both
+sides stay equally loud. Render the recipe in stereo to hear it: the width does nothing on a mono output.
+
 For a stack on each note of a chord, repeat the whole chord: 1, 1.25, 1.5, then 1, 1.25, 1.5 again, and so on. If
 you list all the copies of one note first, the low notes end up flat and the high ones sharp.
 

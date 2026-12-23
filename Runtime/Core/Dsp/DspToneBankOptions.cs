@@ -89,6 +89,13 @@ namespace WallstopStudios.DxAudio
             }
         }
 
+        /// <inheritdoc cref="DspToneBank.StereoWidth"/>
+        public float StereoWidth
+        {
+            readonly get => _stereoWidth;
+            set => _stereoWidth = value;
+        }
+
         private DspTone[] _tones;
         private DspWaveform _waveform;
         private float _baseFrequencyHz;
@@ -97,6 +104,7 @@ namespace WallstopStudios.DxAudio
         private float _detuneCents;
         private float _driftDepth;
         private float _driftSeconds;
+        private float _stereoWidth;
         private bool _hasWaveform;
         private bool _hasBaseFrequencyHz;
         private bool _hasPulseWidth;
@@ -166,6 +174,13 @@ namespace WallstopStudios.DxAudio
             return copy;
         }
 
+        public readonly DspToneBankOptions WithStereoWidth(float stereoWidth)
+        {
+            DspToneBankOptions copy = this;
+            copy.StereoWidth = stereoWidth;
+            return copy;
+        }
+
         public readonly bool Equals(DspToneBankOptions other)
         {
             return ReferenceEquals(Tones, other.Tones)
@@ -175,7 +190,8 @@ namespace WallstopStudios.DxAudio
                 && Gain.Equals(other.Gain)
                 && DetuneCents.Equals(other.DetuneCents)
                 && DriftDepth.Equals(other.DriftDepth)
-                && DriftSeconds.Equals(other.DriftSeconds);
+                && DriftSeconds.Equals(other.DriftSeconds)
+                && StereoWidth.Equals(other.StereoWidth);
         }
 
         public override readonly bool Equals(object obj)
@@ -194,6 +210,7 @@ namespace WallstopStudios.DxAudio
             hash.Add(DetuneCents);
             hash.Add(DriftDepth);
             hash.Add(DriftSeconds);
+            hash.Add(StereoWidth);
             return hash.ToHashCode();
         }
     }

@@ -164,6 +164,7 @@ namespace WallstopStudios.DxAudio.Tests
                             DetuneCents = 7f,
                             DriftDepth = 0.8f,
                             DriftSeconds = 3f,
+                            StereoWidth = 0.75f,
                         };
                         bank.TrySetTones(new DspTone[] { new DspTone(1f, 0.9f), new DspTone(1.498f, 0.4f) }, 2);
                         return bank;

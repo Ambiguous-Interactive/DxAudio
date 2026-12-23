@@ -892,6 +892,7 @@ namespace WallstopStudios.DxAudio
                         obj.Set("detuneCents", DspJsonValue.FromFloat(s.DetuneCents));
                         obj.Set("driftDepth", DspJsonValue.FromFloat(s.DriftDepth));
                         obj.Set("driftSeconds", DspJsonValue.FromFloat(s.DriftSeconds));
+                        obj.Set("stereoWidth", DspJsonValue.FromFloat(s.StereoWidth));
                     },
                     (s, k, v, n, e) =>
                         string.Equals(k, "waveform", StringComparison.Ordinal) ? ReadEnum<DspWaveform>(v, k, n, e, x => s.Waveform = x)
@@ -902,6 +903,7 @@ namespace WallstopStudios.DxAudio
                         : string.Equals(k, "detuneCents", StringComparison.Ordinal) ? ReadFloat(v, k, n, e, x => s.DetuneCents = x)
                         : string.Equals(k, "driftDepth", StringComparison.Ordinal) ? ReadFloat(v, k, n, e, x => s.DriftDepth = x)
                         : string.Equals(k, "driftSeconds", StringComparison.Ordinal) ? ReadFloat(v, k, n, e, x => s.DriftSeconds = x)
+                        : string.Equals(k, "stereoWidth", StringComparison.Ordinal) ? ReadFloat(v, k, n, e, x => s.StereoWidth = x)
                         : UnknownProperty("source.tone-bank", k, n, e)
                 ),
                 Source(

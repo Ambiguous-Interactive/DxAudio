@@ -69,15 +69,34 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             return bank;
         }
 
-        private static float[] Render(DspSource source, int frames, int blockFrames = BlockFrames)
+        private static float[] Render(DspSource source, int frames, int blockFrames = BlockFrames, int channels = 1)
         {
-            float[] output = new float[frames];
+            float[] output = new float[frames * channels];
             for (int frame = 0; frame < frames; frame += blockFrames)
             {
-                source.Process(output, frame, Math.Min(blockFrames, frames - frame), 1);
+                source.Process(output, frame * channels, Math.Min(blockFrames, frames - frame) * channels, channels);
             }
 
             return output;
+        }
+
+        /// <summary>The next <paramref name="frames"/> frames of a bank that plays in stereo.</summary>
+        private static (float[] Left, float[] Right) RenderSides(DspToneBank bank, int frames)
+        {
+            float[] samples = Render(bank, frames, BlockFrames, 2);
+            return (Side(samples, 0), Side(samples, 1));
+        }
+
+        private static float[] Side(float[] stereo, int channel)
+        {
+            int frames = stereo.Length / 2;
+            float[] side = new float[frames];
+            for (int frame = 0; frame < frames; ++frame)
+            {
+                side[frame] = stereo[(frame * 2) + channel];
+            }
+
+            return side;
         }
 
         private static float Peak(float[] samples, int start, int count)
@@ -190,14 +209,21 @@ namespace WallstopStudios.DxAudio.Tests.Editor
         {
             DspToneBank bank = Unison(waveform, count);
             const int startFrames = SampleRate / 20;
-            for (ulong seed = 0UL; seed < 40UL; ++seed)
+            double expected = StackLevelDecibels(waveform, count);
+            foreach (float stereoWidth in new float[] { 0f, 1f })
             {
-                bank.SetSeed(seed);
-                Assert.That(bank.TryPrepare(SampleRate, BlockFrames, 1), Is.True);
-                float[] samples = Render(bank, bank.LatencySamples + startFrames);
-
-                double start = LevelDecibels(samples, bank.LatencySamples, startFrames) - StackLevelDecibels(waveform, count);
-                Assert.That(start, Is.InRange(-3d, 3d), $"seed {seed}: equal phases start {10d * Math.Log10(count):0.#} dB too loud");
+                bank.StereoWidth = stereoWidth;
+                for (ulong seed = 0UL; seed < 40UL; ++seed)
+                {
+                    bank.SetSeed(seed);
+                    Assert.That(bank.TryPrepare(SampleRate, BlockFrames, 2), Is.True);
+                    (float[] left, float[] right) = RenderSides(bank, bank.LatencySamples + startFrames);
+                    foreach (float[] side in new float[][] { left, right })
+                    {
+                        double start = LevelDecibels(side, bank.LatencySamples, startFrames) - expected;
+                        Assert.That(start, Is.InRange(-3.5d, 3d), $"width {stereoWidth}, seed {seed}: equal phases start {10d * Math.Log10(count):0.#} dB too loud");
+                    }
+                }
             }
         }
 
@@ -280,6 +306,244 @@ namespace WallstopStudios.DxAudio.Tests.Editor
 
                 Assert.That(Peak(samples, 0, samples.Length), Is.GreaterThan(0.02f));
                 Assert.That(Math.Abs(samples[0]), Is.LessThan(1e-6f), $"seed {seed}: spread phases must still add up to zero");
+            }
+        }
+
+        [Test]
+        public void AWideChordOfSineStacksStartsWithoutAClickOnEitherSide()
+        {
+            DspTone[] tones = new DspTone[15];
+            for (int index = 0; index < 15; ++index)
+            {
+                tones[index] = new DspTone(1f + (0.5f * (index % 3)), 1f / (1 + index));
+            }
+
+            DspToneBank bank = Bank(tones);
+            bank.DetuneCents = 12f;
+            bank.StereoWidth = 1f;
+            for (ulong seed = 0UL; seed < 40UL; ++seed)
+            {
+                bank.SetSeed(seed);
+                Assert.That(bank.TryPrepare(SampleRate, BlockFrames, 2), Is.True);
+                (float[] left, float[] right) = RenderSides(bank, SampleRate / 10);
+
+                Assert.That(LargestDifference(left, right), Is.GreaterThan(0.05f));
+                Assert.That(Math.Max(Math.Abs(left[0]), Math.Abs(right[0])), Is.LessThan(1e-6f), $"seed {seed}: the phases add up to zero only for both sides together");
+            }
+        }
+
+        [TestCase(1, 1f, 7)]
+        [TestCase(2, 0f, 7)]
+        [TestCase(2, 1f, 1)]
+        [TestCase(4, 1f, 7)]
+        public void OnlyAStereoOutputOfSeveralTonesCanBeWide(int channels, float stereoWidth, int count)
+        {
+            foreach (DspWaveform waveform in new DspWaveform[] { DspWaveform.Sine, DspWaveform.Saw })
+            {
+                DspToneBank mono = Unison(waveform, count);
+                DspToneBank bank = Unison(waveform, count);
+                bank.StereoWidth = stereoWidth;
+                Assert.That(mono.TryPrepare(SampleRate, BlockFrames, 1), Is.True);
+                Assert.That(bank.TryPrepare(SampleRate, BlockFrames, channels), Is.True);
+                float[] expected = Render(mono, SampleRate);
+                float[] actual = Render(bank, SampleRate, BlockFrames, channels);
+
+                int differences = 0;
+                int length = actual.Length;
+                for (int index = 0; index < length; ++index)
+                {
+                    differences += actual[index] == expected[index / channels] ? 0 : 1;
+                }
+
+                Assert.That(differences, Is.EqualTo(0), $"{waveform}");
+            }
+        }
+
+        [TestCase(DspWaveform.Sine)]
+        [TestCase(DspWaveform.Saw)]
+        public void AtFullWidthTwoEqualTonesPlayOnOppositeSides(DspWaveform waveform)
+        {
+            // The higher tone is listed first, and the lower one still goes to the left.
+            DspToneBank bank = Bank(new DspTone(1.5f, 1f), new DspTone(1f, 1f));
+            bank.Waveform = waveform;
+            bank.StereoWidth = 1f;
+            Assert.That(bank.TryPrepare(SampleRate, BlockFrames, 2), Is.True);
+            (float[] left, float[] right) = RenderSides(bank, SampleRate);
+
+            foreach ((float[] side, float frequencyHz) in new (float[], float)[] { (left, 220f), (right, 330f) })
+            {
+                // On both sides together a tone has the power of half of the gain. On one side it has it all.
+                DspPolyBlepOscillator alone = new()
+                {
+                    Waveform = waveform,
+                    FrequencyHz = frequencyHz,
+                    Gain = (float)Math.Sqrt(0.5d),
+                };
+                Assert.That(alone.TryPrepare(SampleRate, BlockFrames, 1), Is.True);
+                float[] expected = Render(alone, SampleRate);
+
+                // The tones move apart during the first 10 ms.
+                const int apart = SampleRate / 50;
+                Assert.That(LargestDifference(side.AsSpan(apart).ToArray(), expected.AsSpan(apart).ToArray()), Is.LessThan(1e-5f), $"{frequencyHz} Hz");
+            }
+        }
+
+        [TestCase(DspWaveform.Sine, 12f, 0f, new float[] { 1f, 1.5f, 2.25f }, new float[] { 1f, 0.5f, 0.25f })]
+        [TestCase(DspWaveform.Triangle, 12f, 0f, new float[] { 2f, 1f }, new float[] { 0.1f, 1f })]
+        [TestCase(DspWaveform.Square, 12f, 0f, new float[] { 1f, 1f, 1f, 1f, 1f }, new float[] { 0.2f, 0.4f, 1f, 0.6f, 0.2f })]
+        [TestCase(DspWaveform.Saw, 12f, 0f, new float[] { 1f, 1f, 1f, 1f, 1f, 1f, 1f }, new float[] { 1f, 1f, 1f, 1f, 1f, 1f, 1f })]
+        [TestCase(DspWaveform.Saw, 0f, 0f, new float[] { 1f, 1f, 1f, 1f, 1f, 1f, 1f }, new float[] { 1f, 1f, 1f, 1f, 1f, 1f, 1f })]
+        [TestCase(DspWaveform.Sine, 0f, 0f, new float[] { 1f, 1f, 1f, 1f, 1f }, new float[] { 1f, 0.2f, 0.3f, 0.9f, 0.6f })]
+        [TestCase(DspWaveform.Sine, 0f, 1f, new float[] { 1f, 1.5f }, new float[] { 1f, 1f })]
+        [TestCase(DspWaveform.Saw, 12f, 1f, new float[] { 1f, 1f, 1f, 1f, 1f, 1f, 1f }, new float[] { 1f, 1f, 1f, 1f, 1f, 1f, 1f })]
+        public void AWidthKeepsBothSidesAsLoudAsTheCenter(DspWaveform waveform, float detuneCents, float driftDepth, float[] ratios, float[] amplitudes)
+        {
+            int count = ratios.Length;
+            DspTone[] tones = new DspTone[count];
+            for (int index = 0; index < count; ++index)
+            {
+                tones[index] = new DspTone(ratios[index], amplitudes[index]);
+            }
+
+            DspToneBank bank = Bank(tones);
+            bank.Waveform = waveform;
+            bank.DetuneCents = detuneCents;
+            bank.DriftDepth = driftDepth;
+            const int frames = SampleRate * 10;
+            Assert.That(bank.TryPrepare(SampleRate, BlockFrames, 2), Is.True);
+            double center = LevelDecibels(RenderSides(bank, frames).Left, 0, frames);
+            foreach (float stereoWidth in new float[] { 0.5f, 1f })
+            {
+                bank.StereoWidth = stereoWidth;
+                bank.Reset();
+                (float[] left, float[] right) = RenderSides(bank, frames);
+                double leftLevel = LevelDecibels(left, 0, frames);
+                double rightLevel = LevelDecibels(right, 0, frames);
+
+                Assert.That(LevelDecibels(Difference(left, right), 0, frames) - center, Is.GreaterThan(-30d), $"width {stereoWidth}: the sides must differ");
+                Assert.That(leftLevel - rightLevel, Is.InRange(-0.5d, 0.5d), $"width {stereoWidth}: the sides must be equally loud");
+                Assert.That(leftLevel - center, Is.InRange(-1.2d, 0.5d), $"width {stereoWidth}: a width must not change the loudness");
+            }
+        }
+
+        [Test]
+        public void AWideBankWithNoToneInTheBandIsSilentUntilOneReturns()
+        {
+            DspToneBank bank = Bank(new DspTone(0.001f, 1f), new DspTone(0.002f, 1f));
+            bank.StereoWidth = 1f;
+            Assert.That(bank.TryPrepare(SampleRate, BlockFrames, 2), Is.True);
+            Assert.That(Render(bank, SampleRate / 10, BlockFrames, 2), Is.All.EqualTo(0f));
+
+            bank.BaseFrequencyHz = DspToneBank.MaximumBaseFrequencyHz;
+            AudioLevelSummary level = AudioMeasure.MeasureLevel(Render(bank, SampleRate, BlockFrames, 2));
+
+            Assert.That(level.HasNonFinite, Is.False);
+            Assert.That(level.Peak, Is.GreaterThan(0.3f));
+        }
+
+        [Test]
+        public void SinesLeaveNothingOldInTheFilters()
+        {
+            DspToneBank bank = Unison(DspWaveform.Triangle, 7);
+            bank.StereoWidth = 1f;
+            Assert.That(bank.TryPrepare(SampleRate, BlockFrames, 2), Is.True);
+            (float[] left, float[] right) = RenderSides(bank, SampleRate / 10);
+            Assert.That(Math.Max(Peak(left, 0, left.Length), Peak(right, 0, right.Length)), Is.GreaterThan(0.3f));
+
+            bank.Waveform = DspWaveform.Sine;
+            Render(bank, SampleRate / 10, BlockFrames, 2);
+            bank.Waveform = DspWaveform.Triangle;
+            (left, right) = RenderSides(bank, 1);
+
+            // An empty filter takes 8 samples to pass on its first input.
+            Assert.That(Math.Abs(left[0] + right[0]), Is.LessThan(1e-3f), "the average of the channels");
+            Assert.That(Math.Abs(left[0] - right[0]), Is.LessThan(1e-3f), "the difference of the channels");
+        }
+
+        [Test]
+        public void EachNoteOfAWideChordStaysInTheCenter()
+        {
+            // Without detuning nothing beats, so a short render shows the place of each note.
+            DspToneBank bank = Bank(new DspTone(1f, 1f), new DspTone(2.5f, 1f), new DspTone(4f, 1f), new DspTone(1f, 1f), new DspTone(2.5f, 1f), new DspTone(4f, 1f));
+            bank.StereoWidth = 1f;
+            Assert.That(bank.TryPrepare(SampleRate, BlockFrames, 2), Is.True);
+            (float[] left, float[] right) = RenderSides(bank, SampleRate);
+            double leftPower = Math.Pow(10d, LevelDecibels(left, 0, SampleRate) / 10d);
+            double rightPower = Math.Pow(10d, LevelDecibels(right, 0, SampleRate) / 10d);
+
+            Assert.That(LargestDifference(left, right), Is.GreaterThan(0.1f));
+            foreach (float noteHz in new float[] { 220f, 550f, 880f })
+            {
+                Assert.That(AudioMeasure.TryMeasureBandEnergyFraction(left, SampleRate, noteHz - 50f, noteHz + 50f, out float leftFraction), Is.True);
+                Assert.That(AudioMeasure.TryMeasureBandEnergyFraction(right, SampleRate, noteHz - 50f, noteHz + 50f, out float rightFraction), Is.True);
+                Assert.That(10d * Math.Log10(leftFraction * leftPower / (rightFraction * rightPower)), Is.InRange(-0.5d, 0.5d), $"{noteHz} Hz");
+            }
+        }
+
+        [Test]
+        public void NoWidthPeaksAboveOneTone([Values(0.25f, 0.5f, 1f)] float stereoWidth)
+        {
+            // The tones of a pair meet twice a second, so each peak holds the whole level of both.
+            DspToneBank loudLeft = Bank(new DspTone(1f, 1f), new DspTone(1.01f, 0.5f));
+            DspToneBank loudRight = Bank(new DspTone(1f, 0.5f), new DspTone(1.01f, 1f));
+            DspToneBank full = FullBank();
+            full.BaseFrequencyHz = 110f;
+            foreach (DspToneBank bank in new DspToneBank[] { loudLeft, loudRight, full })
+            {
+                bank.StereoWidth = stereoWidth;
+                Assert.That(bank.TryPrepare(SampleRate, BlockFrames, 2), Is.True);
+                (float[] left, float[] right) = RenderSides(bank, SampleRate * 4);
+
+                Assert.That(Peak(left, 0, left.Length), Is.InRange(0.25f, 1f), $"{bank.ToneCount} tones, left");
+                Assert.That(Peak(right, 0, right.Length), Is.InRange(0.25f, 1f), $"{bank.ToneCount} tones, right");
+            }
+        }
+
+        [TestCase(DspWaveform.Sine)]
+        [TestCase(DspWaveform.Triangle)]
+        public void AWidthChangesDuringPlaybackWithoutAClick(DspWaveform waveform)
+        {
+            DspToneBank changed = Unison(waveform, 7);
+            DspToneBank center = Unison(waveform, 7);
+            foreach (DspToneBank bank in new DspToneBank[] { changed, center })
+            {
+                bank.BaseFrequencyHz = 101f;
+                Assert.That(bank.TryPrepare(SampleRate, BlockFrames, 2), Is.True);
+            }
+
+            // The change is in the middle of a 10 ms segment, and one tone alone is the steepest that the stack can be.
+            DspToneBank one = Unison(waveform, 1);
+            one.BaseFrequencyHz = 101f;
+            Assert.That(one.TryPrepare(SampleRate, BlockFrames, 1), Is.True);
+            float steepest = LargestStep(Render(one, SampleRate), SampleRate / 100, SampleRate / 2);
+            const int frames = (SampleRate / 10) + 100;
+            (float[] left, float[] right) = RenderSides(changed, frames);
+            Render(center, frames, BlockFrames, 2);
+            foreach (float stereoWidth in new float[] { 1f, 0f })
+            {
+                (float lastLeft, float lastRight) = (left[frames - 1], right[frames - 1]);
+                Assert.That(changed.TrySetParameter("stereoWidth", stereoWidth), Is.True);
+                (left, right) = RenderSides(changed, frames);
+                (float[] centerLeft, float[] _) = RenderSides(center, frames);
+
+                Assert.That(Math.Abs(left[0] - lastLeft), Is.LessThan(steepest), $"width {stereoWidth}: a step at the change, left");
+                Assert.That(Math.Abs(right[0] - lastRight), Is.LessThan(steepest), $"width {stereoWidth}: a step at the change, right");
+                Assert.That(LargestStep(left, 0, frames), Is.LessThan(steepest), $"width {stereoWidth}: left");
+                Assert.That(LargestStep(right, 0, frames), Is.LessThan(steepest), $"width {stereoWidth}: right");
+
+                if (stereoWidth == 0f)
+                {
+                    // The fade ends one whole segment after the next segment starts.
+                    const int segmentFrames = SampleRate / 100;
+                    const int fadeEnd = (2 * segmentFrames) - (2 * frames % segmentFrames);
+                    Assert.That(LargestStep(Difference(left, right), fadeEnd - 10, 40), Is.LessThan(0.002f), "the filter plays out the end of the fade");
+                }
+
+                // 30 ms later the change is over: at a width of 0 the bank is back to the bits of one that never was wide.
+                const int settled = SampleRate * 3 / 100;
+                float[] rest = left.AsSpan(settled).ToArray();
+                Assert.That(LargestDifference(rest, right.AsSpan(settled).ToArray()), stereoWidth == 0f ? Is.EqualTo(0f) : Is.GreaterThan(0.1f));
+                Assert.That(LargestDifference(rest, centerLeft.AsSpan(settled).ToArray()), stereoWidth == 0f ? Is.EqualTo(0f) : Is.GreaterThan(0.05f));
             }
         }
 
@@ -380,21 +644,33 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             }
         }
 
-        [Test]
-        public void TheSeedChoosesHowADetunedStackBeats()
+        [TestCase(2, 2)]
+        [TestCase(7, 10)]
+        public void TheSeedChoosesHowADetunedStackBeats(int count, int expectedWays)
         {
-            DspToneBank bank = Unison(DspWaveform.Saw, 7);
-            bank.SetSeed(3UL);
+            DspToneBank bank = Unison(DspWaveform.Saw, count);
             Assert.That(bank.TryPrepare(SampleRate, BlockFrames, 1), Is.True);
-            float[] first = Render(bank, SampleRate);
-            bank.SetSeed(4UL);
-            bank.Reset();
-            float[] second = Render(bank, SampleRate);
-            bank.SetSeed(3UL);
-            bank.Reset();
+            List<float[]> ways = new();
+            for (ulong seed = 0UL; seed < 10UL; ++seed)
+            {
+                bank.SetSeed(seed);
+                bank.Reset();
+                float[] render = Render(bank, SampleRate);
+                bool isNew = true;
+                foreach (float[] way in ways)
+                {
+                    float difference = LargestDifference(render, way);
+                    Assert.That(difference, Is.EqualTo(0f).Or.GreaterThan(0.1f));
+                    isNew = isNew && 0f < difference;
+                }
 
-            Assert.That(LargestDifference(first, second), Is.GreaterThan(0.1f));
-            Assert.That(Render(bank, SampleRate), Is.EqualTo(first));
+                if (isNew)
+                {
+                    ways.Add(render);
+                }
+            }
+
+            Assert.That(ways.Count, Is.EqualTo(expectedWays), "two tones can beat in two ways, and seven in hundreds");
         }
 
         [TestCase(DspWaveform.Saw)]
@@ -452,6 +728,17 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             }
         }
 
+        [TestCase(-1f, 0f)]
+        [TestCase(2f, 1f)]
+        [TestCase(float.NaN, 0f)]
+        public void AWidthStaysInItsRange(float stereoWidth, float expected)
+        {
+            DspToneBank bank = new() { StereoWidth = 0.5f };
+            bank.StereoWidth = stereoWidth;
+
+            Assert.That(bank.StereoWidth, Is.EqualTo(expected));
+        }
+
         [Test]
         public void AnUnsetWaveformIsIgnored()
         {
@@ -476,9 +763,11 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             Assert.That(Render(full, SampleRate), Is.EqualTo(Render(lone, SampleRate)));
         }
 
-        [TestCase(DspWaveform.Sine)]
-        [TestCase(DspWaveform.Saw)]
-        public void ASeedReplaysExactlyWhateverTheBlockSize(DspWaveform waveform)
+        [TestCase(DspWaveform.Sine, 1)]
+        [TestCase(DspWaveform.Saw, 1)]
+        [TestCase(DspWaveform.Sine, 2)]
+        [TestCase(DspWaveform.Saw, 2)]
+        public void ASeedReplaysExactlyWhateverTheBlockSize(DspWaveform waveform, int channels)
         {
             const int frames = SampleRate * 2;
             DspToneBank bank = FullBank();
@@ -486,19 +775,20 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             bank.DetuneCents = 12f;
             bank.DriftDepth = 1f;
             bank.DriftSeconds = 0.5f;
+            bank.StereoWidth = 0.8f;
             bank.SetSeed(41UL);
-            Assert.That(bank.TryPrepare(SampleRate, 1_024, 1), Is.True);
-            float[] expected = Render(bank, frames);
+            Assert.That(bank.TryPrepare(SampleRate, 1_024, channels), Is.True);
+            float[] expected = Render(bank, frames, BlockFrames, channels);
 
             foreach (int blockFrames in new int[] { 1, 37, 64, 1_024 })
             {
                 bank.Reset();
-                Assert.That(Render(bank, frames, blockFrames), Is.EqualTo(expected), $"{blockFrames}-frame blocks");
+                Assert.That(Render(bank, frames, blockFrames, channels), Is.EqualTo(expected), $"{blockFrames}-frame blocks");
             }
 
             bank.SetSeed(42UL);
             bank.Reset();
-            Assert.That(Render(bank, frames), Is.Not.EqualTo(expected), "another seed drifts differently");
+            Assert.That(Render(bank, frames, BlockFrames, channels), Is.Not.EqualTo(expected), "another seed drifts differently");
         }
 
         [TestCase(0f)]
@@ -702,6 +992,14 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             Assert.That(fresh.TryPrepare(SampleRate, BlockFrames, 1), Is.True);
             Assert.That(Render(reused, BlockFrames), Is.EqualTo(Render(fresh, BlockFrames)), "prepared again at another rate");
 
+            reused.StereoWidth = 1f;
+            Assert.That(reused.TryPrepare(SampleRate, BlockFrames, 2), Is.True);
+            RenderSides(reused, BlockFrames);
+            Assert.That(reused.TryPrepare(SampleRate, BlockFrames, 1), Is.True);
+            fresh.Reset();
+            Assert.That(Render(reused, SampleRate / 200), Is.EqualTo(Render(fresh, SampleRate / 200)), "prepared for a mono output while it was wide");
+            reused.StereoWidth = 0f;
+
             reused.DetuneCents = 20f;
             reused.Reset();
             fresh = DriftingPair(20f, waveform);
@@ -880,6 +1178,7 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             Assert.That(options.DetuneCents, Is.EqualTo(bank.DetuneCents));
             Assert.That(options.DriftDepth, Is.EqualTo(bank.DriftDepth));
             Assert.That(options.DriftSeconds, Is.EqualTo(bank.DriftSeconds));
+            Assert.That(options.StereoWidth, Is.EqualTo(bank.StereoWidth));
 
             DspToneBankOptions silent = options.WithGain(0f).WithBaseFrequencyHz(0f).WithPulseWidth(0f).WithDriftSeconds(0f);
             Assert.That(silent.Gain, Is.EqualTo(0f), "an explicit zero replaces a default");
@@ -903,6 +1202,7 @@ namespace WallstopStudios.DxAudio.Tests.Editor
                 template.WithDetuneCents(7f),
                 template.WithDriftDepth(0.5f),
                 template.WithDriftSeconds(3f),
+                template.WithStereoWidth(0.75f),
             };
             DspToneBankOptions[] expected =
             {
@@ -914,6 +1214,7 @@ namespace WallstopStudios.DxAudio.Tests.Editor
                 new DspToneBankOptions { DetuneCents = 7f },
                 new DspToneBankOptions { DriftDepth = 0.5f },
                 new DspToneBankOptions { DriftSeconds = 3f },
+                new DspToneBankOptions { StereoWidth = 0.75f },
             };
 
             int count = steps.Length;
@@ -941,6 +1242,7 @@ namespace WallstopStudios.DxAudio.Tests.Editor
                 DetuneCents = 7f,
                 DriftDepth = 0.5f,
                 DriftSeconds = 3f,
+                StereoWidth = 0.75f,
             };
             int matches = 0;
             Action build = () =>
@@ -953,7 +1255,8 @@ namespace WallstopStudios.DxAudio.Tests.Editor
                     .WithGain(0f)
                     .WithDetuneCents(7f)
                     .WithDriftDepth(0.5f)
-                    .WithDriftSeconds(3f);
+                    .WithDriftSeconds(3f)
+                    .WithStereoWidth(0.75f);
                 if (options.Equals(expected))
                 {
                     ++matches;

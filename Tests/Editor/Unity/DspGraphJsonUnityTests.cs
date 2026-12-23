@@ -57,6 +57,7 @@ namespace WallstopStudios.DxAudio.Tests
                         .WithDetuneCents(7f)
                         .WithDriftDepth(0.5f)
                         .WithDriftSeconds(3f)
+                        .WithStereoWidth(0.75f)
                 )
             );
             DspFilterAsset filter = Track(DspFilterAsset.Create(DspFilterMode.LowPass, 1_100f, 1.1f, 0f));

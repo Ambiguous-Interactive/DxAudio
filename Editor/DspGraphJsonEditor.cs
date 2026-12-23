@@ -725,6 +725,7 @@ namespace WallstopStudios.DxAudio.Editor
                         DetuneCents = toneBank.DetuneCents,
                         DriftDepth = toneBank.DriftDepth,
                         DriftSeconds = toneBank.DriftSeconds,
+                        StereoWidth = toneBank.StereoWidth,
                     }
                 );
             }

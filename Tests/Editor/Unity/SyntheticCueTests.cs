@@ -655,7 +655,8 @@ namespace WallstopStudios.DxAudio.Tests.Editor
                 .WithGain(0.6f)
                 .WithDetuneCents(7f)
                 .WithDriftDepth(0.5f)
-                .WithDriftSeconds(3f);
+                .WithDriftSeconds(3f)
+                .WithStereoWidth(0.75f);
             DspToneBankAsset asset = made.Track(DspToneBankAsset.Create(in options));
             tones[0] = new DspTone();
 
@@ -670,6 +671,7 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             Assert.That(bank.DetuneCents, Is.EqualTo(7f));
             Assert.That(bank.DriftDepth, Is.EqualTo(0.5f));
             Assert.That(bank.DriftSeconds, Is.EqualTo(3f));
+            Assert.That(bank.StereoWidth, Is.EqualTo(0.75f));
             Assert.That(asset.Describe(), Does.StartWith("2 pulse tones, 147 Hz"));
 
             DspToneBankAsset menuAsset = made.Track(DspToneBankAsset.Create(new DspToneBankOptions()));
@@ -685,6 +687,7 @@ namespace WallstopStudios.DxAudio.Tests.Editor
                         .WithDetuneCents(-1f)
                         .WithDriftDepth(float.NaN)
                         .WithDriftSeconds(100f)
+                        .WithStereoWidth(2f)
                 )
             );
             Assert.That(clamped.Waveform, Is.EqualTo(DspToneBank.DefaultWaveform));
@@ -694,6 +697,7 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             Assert.That(clamped.DetuneCents, Is.EqualTo(0f));
             Assert.That(clamped.DriftDepth, Is.EqualTo(0f));
             Assert.That(clamped.DriftSeconds, Is.EqualTo(DspToneBank.MaximumDriftSeconds));
+            Assert.That(clamped.StereoWidth, Is.EqualTo(1f));
 
             SerializedObject serialized = new(menuAsset);
             serialized.FindProperty("_tones").arraySize = 0;
