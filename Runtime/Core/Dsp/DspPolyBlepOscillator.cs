@@ -225,9 +225,10 @@ namespace WallstopStudios.DxAudio
 
             double maxHz = _sampleRate * 0.45d;
             double freqHz = _frequencyHz < maxHz ? _frequencyHz : maxHz;
+            int frames = count / channels;
             if (_waveform == DspWaveform.Sine)
             {
-                RenderSine(buffer, offset, count, channels, freqHz / _sampleRate);
+                RenderSine(buffer, offset, frames, channels, freqHz / _sampleRate);
                 return;
             }
 
@@ -241,7 +242,6 @@ namespace WallstopStudios.DxAudio
             double[] halfTaps = DecimatorHalfTaps;
             int position = _historyPosition;
             double phase = _phase;
-            int frames = count / channels;
 
             for (int frame = 0; frame < frames; ++frame)
             {
@@ -306,17 +306,17 @@ namespace WallstopStudios.DxAudio
             Reset();
         }
 
-        private void RenderSine(float[] buffer, int offset, int count, int channels, double phaseStep)
+        private void RenderSine(float[] buffer, int offset, int frames, int channels, double phaseStep)
         {
             double gain = _gain;
             double phase = _phase;
-            int end = offset + count;
-            for (int frameStart = offset; frameStart < end; frameStart += channels)
+            for (int frame = 0; frame < frames; ++frame)
             {
+                int frameOffset = offset + (frame * channels);
                 float output = (float)(Math.Sin(2d * Math.PI * phase) * gain);
                 for (int channel = 0; channel < channels; ++channel)
                 {
-                    buffer[frameStart + channel] = output;
+                    buffer[frameOffset + channel] = output;
                 }
 
                 phase += phaseStep;

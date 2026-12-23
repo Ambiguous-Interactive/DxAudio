@@ -518,6 +518,30 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             Assert.That(RenderBlocks(osc, SampleRate, 37, 1), Is.EqualTo(samples), "Reset and other blocks must replay the same bits");
         }
 
+        [TestCase(DspWaveform.Saw, 2, 6, true)]
+        [TestCase(DspWaveform.Sine, 0, 10, true)]
+        [TestCase(DspWaveform.Sine, 2, 6, true)]
+        [TestCase(DspWaveform.Sine, 4, 6, true)]
+        [TestCase(DspWaveform.Sine, 2, 5, false)]
+        [TestCase(DspWaveform.Sine, 6, 6, false)]
+        [TestCase(DspWaveform.Sine, -2, 6, false)]
+        public void AnOscillatorWritesExactlyItsSliceOrNothing(DspWaveform waveform, int offset, int count, bool isValid)
+        {
+            const float untouched = 9f;
+            DspPolyBlepOscillator osc = new() { Waveform = waveform, FrequencyHz = 1_000f };
+            Assert.That(osc.TryPrepare(SampleRate, 8, 2), Is.True);
+            float[] buffer = new float[10];
+            Array.Fill(buffer, untouched);
+
+            osc.Process(buffer, offset, count, 2);
+
+            for (int index = 0; index < 10; ++index)
+            {
+                bool written = isValid && offset <= index && index < offset + count;
+                Assert.That(buffer[index] == untouched, Is.EqualTo(!written), $"sample {index}");
+            }
+        }
+
         [Test]
         public void ASineAppliesItsGainAndFrequencyLimitToEveryChannel()
         {
