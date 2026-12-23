@@ -13,8 +13,8 @@ namespace WallstopStudios.DxAudio
     /// for every block size and for every sample rate that is a multiple of 100 Hz. The levels are divided by the sum of
     /// the authored amplitudes, and drift only lowers them, so the bank never peaks higher than one tone at the same
     /// <see cref="Gain"/>. Sine tones all start at phase 0, so a chord starts without a click, but detuned copies of one
-    /// ratio start loud. In the other waveforms, the tones of one note start spread out, so a detuned stack starts as
-    /// loud as it goes on. Tones less than half a semitone apart are one note, before <see cref="DetuneCents"/>.
+    /// ratio start loud. In the other waveforms, the tones of one note start spread out, so a detuned stack starts about
+    /// as loud as it goes on. Tones less than half a semitone apart are one note, before <see cref="DetuneCents"/>.
     /// The cost grows with the tones that sound. Silent ones cost almost nothing, so <see cref="MaximumTones"/> costs only
     /// memory.
     /// </remarks>
@@ -452,18 +452,25 @@ namespace WallstopStudios.DxAudio
 
         /// <summary>Sets the phases of the <paramref name="count"/> starting voices from <paramref name="first"/>, which play one note.</summary>
         /// <remarks>
-        /// For n voices, phase i is i * i / 2n cycles, or i * (i + 1) / 2n when n is odd (Schroeder 1970; Chu 1972). These
-        /// add up to the same level in any order. In their own order the voices would sweep through the detuning like one
-        /// tone, so the seed shuffles them. One voice starts at phase 0.
+        /// Each voice starts a quarter cycle past the sum of the voices before it. Two waves a quarter cycle apart add up
+        /// their powers, so the fundamentals start at the level they keep on average, whatever the level of each voice. In
+        /// their own order the voices would sweep through the detuning like one tone, so the seed shuffles them. The first
+        /// voice starts at phase 0.
         /// </remarks>
         private void SpreadNote(int first, int count)
         {
-            for (int step = count - 1; 0 <= step; --step)
+            double sumPhase = -0.25d;
+            double sumPower = 0d;
+            for (int left = count; 0 < left; --left)
             {
-                int pick = first + AudioMath.TruncateToInt(_startPhaseRandom.NextDouble() * (step + 1), 0, step);
+                int pick = first + AudioMath.TruncateToInt(_startPhaseRandom.NextDouble() * left, 0, left - 1);
                 int index = _startingVoices[pick];
-                _startingVoices[pick] = _startingVoices[first + step];
-                _voices[index].Phase = (step * (step + (count % 2)) % (2 * count)) / (2d * count);
+                _startingVoices[pick] = _startingVoices[first + left - 1];
+
+                ref Voice voice = ref _voices[index];
+                voice.Phase = (sumPhase + 0.25d) % 1d;
+                sumPhase += Math.Atan2(voice.Weight, Math.Sqrt(sumPower)) / (2d * Math.PI);
+                sumPower += voice.Weight * voice.Weight;
             }
         }
 

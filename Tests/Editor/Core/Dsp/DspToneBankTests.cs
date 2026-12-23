@@ -221,6 +221,36 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             }
         }
 
+        [TestCase(DspWaveform.Square, new float[] { 0.25f, 1f, 1f, 0.25f })]
+        [TestCase(DspWaveform.Triangle, new float[] { 1f, 0.3f, 0.3f, 0.3f, 0.3f, 0.3f, 1f })]
+        [TestCase(DspWaveform.Saw, new float[] { 0.3f, 0.5f, 0.7f, 1f, 0.7f, 0.5f, 0.3f })]
+        public void AStackOfUnequalLevelsStartsAsLoudAsItGoesOn(DspWaveform waveform, float[] amplitudes)
+        {
+            int count = amplitudes.Length;
+            DspTone[] tones = new DspTone[count];
+            double sum = 0d;
+            double power = 0d;
+            for (int index = 0; index < count; ++index)
+            {
+                tones[index] = new DspTone(1f, amplitudes[index]);
+                sum += amplitudes[index];
+                power += amplitudes[index] * amplitudes[index];
+            }
+
+            // Without detuning nothing beats, so the level at the start is the work of the phases alone.
+            DspToneBank bank = Bank(tones);
+            bank.Waveform = waveform;
+            const int startFrames = SampleRate / 20;
+            double expected = StackLevelDecibels(waveform, 1) + (10d * Math.Log10(power / (sum * sum)));
+            for (ulong seed = 0UL; seed < 40UL; ++seed)
+            {
+                bank.SetSeed(seed);
+                Assert.That(bank.TryPrepare(SampleRate, BlockFrames, 1), Is.True);
+                double start = LevelDecibels(Render(bank, bank.LatencySamples + startFrames), bank.LatencySamples, startFrames);
+                Assert.That(start - expected, Is.InRange(-1.5d, 0.5d), $"seed {seed}: two loud tones half a cycle apart cancel");
+            }
+        }
+
         [Test]
         public void EveryNoteOfAChordOfStacksIsThereFromTheStart()
         {
