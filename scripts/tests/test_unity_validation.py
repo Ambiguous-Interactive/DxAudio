@@ -864,6 +864,8 @@ class PlayerBuildTests(unittest.TestCase):
             (smoke, '$"DxAudio {kind} build validation passed."'),
             (smoke, "new PlayerBuildErrors(kind)"),
             (errors, '$"DxAudio {_kind} build error: {error}"'),
+            # An IL2CPP error names its cause after a long command line, so the end of the line must survive.
+            (errors, "line.Substring(line.Length - MaximumEndLength)"),
             (build, f'Executable = "{validation.ALLOCATION_PLAYER}"'),
             (build, f'new PlayerBuildErrors("{validation.IL2CPP_BUILD.kind}")'),
             (build, '$"DxAudio IL2CPP build took {seconds} s."'),
