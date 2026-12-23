@@ -2,6 +2,7 @@ namespace WallstopStudios.DxAudio.Tests.Editor
 {
     using System;
     using System.Collections.Generic;
+    using System.Threading;
     using NUnit.Framework;
 
     /// <summary>Tuning, level, drift and determinism tests for <see cref="DspPartialBank"/>. Runs on plain .NET and Unity EditMode.</summary>
@@ -43,6 +44,15 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             return Bank(partials);
         }
 
+        private static DspPartialBank DriftingPair(float detuneCents)
+        {
+            DspPartialBank bank = Bank(new DspPartial(1f, 1f), new DspPartial(1f, 1f));
+            bank.DetuneCents = detuneCents;
+            bank.DriftDepth = 1f;
+            bank.DriftSeconds = DspPartialBank.MinimumDriftSeconds;
+            return bank;
+        }
+
         private static float[] Render(DspSource source, int frames, int blockFrames = BlockFrames)
         {
             float[] output = new float[frames];
@@ -69,6 +79,31 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             }
 
             return largest;
+        }
+
+        private static float[] Difference(float[] first, float[] second)
+        {
+            int count = first.Length;
+            float[] difference = new float[count];
+            for (int index = 0; index < count; ++index)
+            {
+                difference[index] = first[index] - second[index];
+            }
+
+            return difference;
+        }
+
+        /// <summary>The peak of each window in turn, which follows the level of a tone that has a whole cycle in each.</summary>
+        private static float[] Swell(float[] samples, int windowFrames)
+        {
+            int windows = samples.Length / windowFrames;
+            float[] peaks = new float[windows];
+            for (int window = 0; window < windows; ++window)
+            {
+                peaks[window] = Peak(samples, window * windowFrames, windowFrames);
+            }
+
+            return peaks;
         }
 
         private static float LargestStep(float[] samples, int start, int count)
@@ -207,23 +242,32 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             Assert.That(LargestDifference(Render(bank, SampleRate), Render(sine, SampleRate)), Is.LessThan(1e-3f));
         }
 
-        [Test]
-        public void APartialPastTheBandFadesOutAndLeavesTheOthersAlone()
+        [TestCase(0.001f, 100f)]
+        [TestCase(6f, 3_700f)]
+        public void APartialOutsideTheBandFadesOutAndLeavesTheOthersAlone(float ratio, float outsideHz)
         {
-            DspPartialBank bank = Bank(new DspPartial(1f, 1f), new DspPartial(6f, 1f));
-            bank.BaseFrequencyHz = 3_000f;
-            Assert.That(bank.TryPrepare(SampleRate, BlockFrames, 1), Is.True);
-            Render(bank, SampleRate / 10);
+            // The second partial starts in the band, at 6 Hz or 18 kHz, and the new base takes it to 0.1 Hz or 22.2 kHz.
+            float insideHz = ratio < 1f ? 6_000f : 3_000f;
+            DspPartialBank bank = Bank(new DspPartial(1f, 1f), new DspPartial(ratio, 1f));
+            DspPartialBank lone = Bank(new DspPartial(1f, 1f));
+            foreach (DspPartialBank each in new DspPartialBank[] { bank, lone })
+            {
+                each.BaseFrequencyHz = insideHz;
+                Assert.That(each.TryPrepare(SampleRate, BlockFrames, 1), Is.True);
+            }
 
-            // 6 x 4 kHz is above 0.45 x 48 kHz, and 4 kHz repeats every 12 frames.
-            bank.BaseFrequencyHz = 4_000f;
-            float[] samples = Render(bank, SampleRate / 10);
+            // One partial alone at half the gain renders the first partial's share, so the rest is the second partial.
+            lone.Gain = 0.5f;
+            const int beforeFrames = 1_997;
+            float[] before = Difference(Render(bank, beforeFrames), Render(lone, beforeFrames));
+            Assert.That(Peak(before, 0, beforeFrames), Is.GreaterThan(0.4f));
 
-            float[] settled = new float[SampleRate / 20];
-            Array.Copy(samples, SampleRate / 20, settled, 0, settled.Length);
-            Assert.That(Peak(settled, 0, settled.Length), Is.EqualTo(0.5f).Within(0.02f), "the remaining partial keeps its half of the level");
-            Assert.That(AudioMeasure.TryMeasureBandEnergyFraction(settled, SampleRate, 3_900f, 4_100f, out float fraction), Is.True);
-            Assert.That(fraction, Is.GreaterThan(0.9999f));
+            bank.BaseFrequencyHz = outsideHz;
+            lone.BaseFrequencyHz = outsideHz;
+            float[] after = Difference(Render(bank, SampleRate / 10), Render(lone, SampleRate / 10));
+
+            Assert.That(Peak(after, 0, SampleRate / 400), Is.GreaterThan(0.2f), "the partial fades and does not stop at once");
+            Assert.That(Peak(after, SampleRate / 40, SampleRate / 20), Is.LessThan(1e-6f), "only the partial inside the band is left");
         }
 
         [Test]
@@ -235,12 +279,118 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             float[] before = Render(bank, SampleRate / 4 / BlockFrames * BlockFrames);
             float steady = LargestStep(before, 0, before.Length);
 
-            Assert.That(bank.TrySetPartials(new DspPartial[] { new DspPartial(1f, 0.5f), new DspPartial(1.5f, 0.5f) }, 2), Is.True);
-            float[] after = Render(bank, SampleRate / 4);
+            Assert.That(bank.TrySetPartials(new DspPartial[] { new DspPartial(1f, 0.5f), new DspPartial(5f, 0.5f) }, 2), Is.True);
+            float[] after = Render(bank, SampleRate);
 
             Assert.That(bank.PartialCount, Is.EqualTo(2));
             Assert.That(Math.Abs(after[0] - before[before.Length - 1]), Is.LessThan(steady * 1.05f), "no step at the change");
-            Assert.That(LargestStep(after, 0, after.Length), Is.LessThan(steady * 1.5f), "no step in the fade");
+            Assert.That(LargestStep(after, 0, after.Length), Is.LessThan(steady * 3.1f), "no step above the new partials' own slope");
+            Assert.That(AudioMeasure.TryMeasureBandEnergyFraction(after, SampleRate, 450f, 550f, out float fraction), Is.True);
+            Assert.That(fraction, Is.EqualTo(0.5f).Within(0.02f), "the new partial takes half of the level");
+        }
+
+        [Test]
+        public void AReusedBankMatchesAFreshOne()
+        {
+            DspPartialBank reused = DriftingPair(0f);
+            Assert.That(reused.TryPrepare(44_100, BlockFrames, 1), Is.True);
+            Render(reused, BlockFrames);
+
+            Assert.That(reused.TryPrepare(SampleRate, BlockFrames, 1), Is.True);
+            DspPartialBank fresh = DriftingPair(0f);
+            Assert.That(fresh.TryPrepare(SampleRate, BlockFrames, 1), Is.True);
+            Assert.That(Render(reused, BlockFrames), Is.EqualTo(Render(fresh, BlockFrames)), "prepared again at another rate");
+
+            reused.DetuneCents = 20f;
+            reused.Reset();
+            fresh = DriftingPair(20f);
+            Assert.That(fresh.TryPrepare(SampleRate, BlockFrames, 1), Is.True);
+            Assert.That(Render(reused, SampleRate), Is.EqualTo(Render(fresh, SampleRate)), "detuned and reset");
+        }
+
+        [Test]
+        public void PartialsSetFromAnotherThreadNeverBreakTheLevel()
+        {
+            // A half-finished write between the first two can leave both partials loud, or both silent.
+            DspPartial[] first = { new DspPartial(1f, 1f), new DspPartial(1.5f, 0f) };
+            DspPartial[] second = { new DspPartial(1f, 0f), new DspPartial(1.5f, 1f) };
+            DspPartial[] one = { new DspPartial(1f, 1f) };
+            DspPartialBank bank = Bank(first);
+            Assert.That(bank.TryPrepare(8_000, 80, 1), Is.True);
+
+            using ManualResetEventSlim done = new(false);
+            Thread writer = new(() =>
+            {
+                while (!done.IsSet)
+                {
+                    bank.TrySetPartials(first, 2);
+                    bank.TrySetPartials(second, 2);
+                    bank.TrySetPartials(one, 1);
+                }
+            });
+            writer.Start();
+            // Each block tunes the bank again and is one 10 ms segment long, so every broken tuning reaches the output.
+            float[] block = new float[80];
+            int brokenBlocks = 0;
+            try
+            {
+                for (int index = 0; index < 40_000; ++index)
+                {
+                    bank.BaseFrequencyHz = 200f + (index % 100);
+                    bank.Process(block, 0, block.Length, 1);
+                    AudioLevelSummary level = AudioMeasure.MeasureLevel(block);
+                    brokenBlocks += level.HasNonFinite || 1f < level.Peak ? 1 : 0;
+                }
+            }
+            finally
+            {
+                done.Set();
+                writer.Join();
+            }
+
+            Assert.That(brokenBlocks, Is.EqualTo(0));
+        }
+
+        [Test]
+        public void ASeedSwellsTheSameWayAtEverySampleRate()
+        {
+            List<float[]> swells = new();
+            foreach (int sampleRate in new int[] { 44_100, SampleRate, 96_000 })
+            {
+                DspPartialBank bank = Bank(new DspPartial(1f, 1f));
+                bank.BaseFrequencyHz = 1_000f;
+                bank.DriftDepth = 1f;
+                bank.DriftSeconds = DspPartialBank.MinimumDriftSeconds;
+                bank.SetSeed(5UL);
+                Assert.That(bank.TryPrepare(sampleRate, BlockFrames, 1), Is.True);
+                swells.Add(Swell(Render(bank, sampleRate * 10), sampleRate / 100));
+            }
+
+            Assert.That(LargestDifference(swells[0], swells[1]), Is.LessThan(0.01f));
+            Assert.That(LargestDifference(swells[2], swells[1]), Is.LessThan(0.01f));
+        }
+
+        [Test]
+        public void ALongerDriftTimeSwellsMoreSlowly()
+        {
+            float[] driftSeconds = { 0.5f, 8f };
+            float[] travel = new float[2];
+            for (int index = 0; index < 2; ++index)
+            {
+                DspPartialBank bank = Bank(new DspPartial(1f, 1f));
+                bank.BaseFrequencyHz = 1_000f;
+                bank.DriftDepth = 1f;
+                bank.DriftSeconds = driftSeconds[index];
+                Assert.That(bank.TryPrepare(SampleRate, BlockFrames, 1), Is.True);
+                float[] swell = Swell(Render(bank, SampleRate * 20), SampleRate / 100);
+                int windows = swell.Length;
+                for (int window = 1; window < windows; ++window)
+                {
+                    travel[index] += Math.Abs(swell[window] - swell[window - 1]);
+                }
+            }
+
+            Assert.That(travel[1] * 8f, Is.LessThan(travel[0]), "16 times the drift time moves the level far less");
         }
 
         [TestCaseSource(nameof(RefusedPartialCases))]
