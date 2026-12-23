@@ -1080,8 +1080,8 @@ namespace WallstopStudios.DxAudio.Tests
                         SpreadSemitones = 10f,
                         Gain = 0.7f,
                     };
-                case "source.partial-bank":
-                    return new DspPartialBank
+                case "source.tone-bank":
+                    return new DspToneBank
                     {
                         BaseFrequencyHz = 440f,
                         DetuneCents = 9f,

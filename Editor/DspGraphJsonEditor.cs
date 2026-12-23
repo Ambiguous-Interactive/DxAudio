@@ -132,7 +132,7 @@ namespace WallstopStudios.DxAudio.Editor
                 || runtimeType == typeof(DspKickDrum)
                 || runtimeType == typeof(DspNoise)
                 || runtimeType == typeof(DspParticle)
-                || runtimeType == typeof(DspPartialBank)
+                || runtimeType == typeof(DspToneBank)
                 || runtimeType == typeof(DspPolyBlepOscillator)
                 || runtimeType == typeof(DspResonatorBank)
                 || runtimeType == typeof(DspSnareDrum)
@@ -713,16 +713,18 @@ namespace WallstopStudios.DxAudio.Editor
                 return DspParticleAsset.Create(particle.DensityHz, particle.BaseFrequencyHz, particle.SpreadSemitones, particle.RandomRateHz, particle.Resonance, particle.Gain);
             }
 
-            if (source is DspPartialBank partialBank)
+            if (source is DspToneBank toneBank)
             {
-                return DspPartialBankAsset.Create(
-                    new DspPartialBankOptions(partialBank.CopyPartials())
+                return DspToneBankAsset.Create(
+                    new DspToneBankOptions(toneBank.CopyTones())
                     {
-                        BaseFrequencyHz = partialBank.BaseFrequencyHz,
-                        Gain = partialBank.Gain,
-                        DetuneCents = partialBank.DetuneCents,
-                        DriftDepth = partialBank.DriftDepth,
-                        DriftSeconds = partialBank.DriftSeconds,
+                        Waveform = toneBank.Waveform,
+                        BaseFrequencyHz = toneBank.BaseFrequencyHz,
+                        PulseWidth = toneBank.PulseWidth,
+                        Gain = toneBank.Gain,
+                        DetuneCents = toneBank.DetuneCents,
+                        DriftDepth = toneBank.DriftDepth,
+                        DriftSeconds = toneBank.DriftSeconds,
                     }
                 );
             }

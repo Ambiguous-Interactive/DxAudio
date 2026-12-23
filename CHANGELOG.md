@@ -8,7 +8,7 @@ All notable changes to this package are documented here. The format follows [Kee
 
 - Add allocation-free typed equality and hashing to the DxMessaging music and pause messages ([#539](https://github.com/Ambiguous-Interactive/DxAudio/issues/539)).
 - Add a `Sine` waveform to `DspPolyBlepOscillator` and its asset for a pure tone with no harmonics and no delay ([#533](https://github.com/Ambiguous-Interactive/DxAudio/issues/533)).
-- Add a `DspPartialBank` source and a `DspPartialBankAsset` that hold a pad of up to 64 slowly drifting sine tones ([#533](https://github.com/Ambiguous-Interactive/DxAudio/issues/533)).
+- Add a `DspToneBank` source and a `DspToneBankAsset` that hold up to 64 detuned, slowly drifting sines, saws, squares, triangles or pulses ([#533](https://github.com/Ambiguous-Interactive/DxAudio/issues/533), [#545](https://github.com/Ambiguous-Interactive/DxAudio/issues/545)).
 - List the accepted names of each enum property under `choices` in the graph JSON specification ([#533](https://github.com/Ambiguous-Interactive/DxAudio/issues/533)).
 
 ## [0.8.0] - 2026-12-20
