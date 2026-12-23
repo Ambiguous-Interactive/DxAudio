@@ -10,11 +10,12 @@
     <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
     <RootNamespace>WallstopStudios.DxAudio</RootNamespace>
     <!--
-      Compile methods with loops fully on their first call. Otherwise the JIT replaces a hot loop's code while it runs
-      (on-stack replacement), on the test thread and inside an allocation window, which AllocationCounter refuses (#277).
+      Compile every method fully on its first call, and never again. Otherwise the JIT replaces a hot loop's code while it
+      runs (on-stack replacement, #277), or the new tier-1 code of a warmed caller calls a method that its first code
+      inlined (#477). Both compile on the test thread inside an allocation window, which AllocationCounter refuses.
       Fully optimized code can keep a new object on the stack, so DxAudio.runsettings turns that off for the test host.
     -->
-    <TieredCompilationQuickJitForLoops>false</TieredCompilationQuickJitForLoops>
+    <TieredCompilation>false</TieredCompilation>
     <RunSettingsFilePath>$(MSBuildThisFileDirectory)DxAudio.runsettings</RunSettingsFilePath>
     <!--
       Collect without background GCs. One ends its mark phase by voiding every thread's allocation context, and the
