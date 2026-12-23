@@ -118,8 +118,8 @@ or `Feature`. Bodies stay under 300 lines; bulk material moves to `.llm/referenc
     see [create-unity-meta](./skills/create-unity-meta/SKILL.md).
 12. The npm archive includes `Runtime`, `Editor`, `Tests`, the `Samples~` entries in `package.json` and package metadata.
     Keep `Documentation~` and development tools out of the archive. Verify with `npm run package:check`.
-13. Keep the public API additive where possible. Removing or renaming a public member is a breaking change and needs a
-    migration note. Bump the minor version during 0.x and the major version from 1.0.0.
+13. Break the API of the last release when the new one is simpler or more flexible, with a `**Breaking:**` CHANGELOG entry and its migration. Bump the minor version in 0.x and
+    the major version from 1.0.0. Renders must repeat within a version, not match an older one ([decision](./references/product-decisions.md#a-simpler-api-over-old-versions)).
 14. Audio callbacks and per-frame code must not allocate, box, or log in the steady state. Measure with the allocation probe before claiming a fix.
 15. Never hide a compiler warning. Every assembly compiles with warnings as errors: Unity feeds the generated `csc.rsp` and `WarningsAsErrors.ruleset` beside each assembly
     definition into that compile, and `scripts/sync_compiler_policy.py` writes them for local and CI runs. They are gitignored, so no consumer inherits the policy and

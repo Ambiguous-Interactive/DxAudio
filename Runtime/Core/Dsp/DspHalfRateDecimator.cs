@@ -15,61 +15,46 @@ namespace WallstopStudios.DxAudio
         public const int LatencySamples = HalfOrder / Factor;
 
         private const int HalfOrder = 16;
-        private const int HistoryMask = 63;
 
-        /*
-            33-tap symmetric Kaiser-windowed low-pass FIR (fc = 0.20 of the 2x rate = 0.40 * sampleRate, beta = 6.5).
-            Stored as the 17 unique half-taps from outer edge [0] to center [16].
-        */
-        private static readonly double[] HalfTaps =
-        {
-            +1.78031579634712830e-04d,
-            0d,
-            -1.11931686386051890e-03d,
-            -1.27699096544684723e-03d,
-            +2.15065089699755180e-03d,
-            +5.49895623450726272e-03d,
-            0d,
-            -1.20622210810399141e-02d,
-            -1.05603906735392324e-02d,
-            +1.46810712594971499e-02d,
-            +3.26758883799985814e-02d,
-            0d,
-            -6.26271596011439835e-02d,
-            -5.61068418926275042e-02d,
-            +8.92796873196855939e-02d,
-            +2.99258855898299370e-01d,
-            +4.00059559018076050e-01d,
-        };
+        // The 33 samples that the filter reads, rounded up to whole input pairs.
+        private const int Capacity = (HalfOrder * 2) + Factor;
 
-        private readonly double[] _history = new double[HistoryMask + 1];
+        // Holds every sample twice, one capacity apart, so the newest 33 always lie in one straight run.
+        private readonly double[] _history = new double[Capacity * 2];
         private int _position;
 
         /// <summary>Takes the next two input samples and returns the next output sample.</summary>
         public double Process(double first, double second)
         {
             double[] history = _history;
-            double[] halfTaps = HalfTaps;
-            int newest = (_position + 1) & HistoryMask;
-            history[_position] = first;
+            int position = _position;
+            int newest = position + Capacity + 1;
+            history[position] = first;
+            history[position + 1] = second;
+            history[newest - 1] = first;
             history[newest] = second;
-            _position = (newest + 1) & HistoryMask;
+            _position = (position + Factor) % Capacity;
 
-            // Symmetric convolution over the 33 most recent input samples.
-            int oldest = (newest - (HalfOrder * 2)) & HistoryMask;
-            double sum = halfTaps[HalfOrder] * history[(newest - HalfOrder) & HistoryMask];
-            for (int k = 0; k < HalfOrder; ++k)
-            {
-                double tap = halfTaps[k];
-                if (tap != 0d)
-                {
-                    int left = (oldest + k) & HistoryMask;
-                    int right = (newest - k) & HistoryMask;
-                    sum += tap * (history[left] + history[right]);
-                }
-            }
-
-            return sum;
+            /*
+                Symmetric Kaiser-windowed low-pass FIR (fc = 0.20 of the 2x rate = 0.40 * sampleRate, beta = 6.5), from
+                the center tap and then from the outer pairs in. Taps 1, 6 and 11 of each half are 0. Written out because
+                a loop over a table of taps doubles the cost of an oscillator.
+            */
+            int oldest = newest - (HalfOrder * 2);
+            return (4.00059559018076050e-01d * history[oldest + HalfOrder])
+                + (1.78031579634712830e-04d * (history[oldest] + history[newest]))
+                - (1.11931686386051890e-03d * (history[oldest + 2] + history[newest - 2]))
+                - (1.27699096544684723e-03d * (history[oldest + 3] + history[newest - 3]))
+                + (2.15065089699755180e-03d * (history[oldest + 4] + history[newest - 4]))
+                + (5.49895623450726272e-03d * (history[oldest + 5] + history[newest - 5]))
+                - (1.20622210810399141e-02d * (history[oldest + 7] + history[newest - 7]))
+                - (1.05603906735392324e-02d * (history[oldest + 8] + history[newest - 8]))
+                + (1.46810712594971499e-02d * (history[oldest + 9] + history[newest - 9]))
+                + (3.26758883799985814e-02d * (history[oldest + 10] + history[newest - 10]))
+                - (6.26271596011439835e-02d * (history[oldest + 12] + history[newest - 12]))
+                - (5.61068418926275042e-02d * (history[oldest + 13] + history[newest - 13]))
+                + (8.92796873196855939e-02d * (history[oldest + 14] + history[newest - 14]))
+                + (2.99258855898299370e-01d * (history[oldest + 15] + history[newest - 15]));
         }
 
         public void Reset()

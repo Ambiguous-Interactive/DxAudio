@@ -11,6 +11,10 @@ All notable changes to this package are documented here. The format follows [Kee
 - Add a `DspToneBank` source and a `DspToneBankAsset` that hold up to 64 detuned, slowly drifting sines, saws, squares, triangles or pulses ([#533](https://github.com/Ambiguous-Interactive/DxAudio/issues/533), [#545](https://github.com/Ambiguous-Interactive/DxAudio/issues/545)).
 - List the accepted names of each enum property under `choices` in the graph JSON specification ([#533](https://github.com/Ambiguous-Interactive/DxAudio/issues/533)).
 
+### Changed
+
+- Render the saws, squares, triangles and pulses of `DspPolyBlepOscillator` in about half the time, with the same output ([#545](https://github.com/Ambiguous-Interactive/DxAudio/issues/545)).
+
 ## [0.8.0] - 2026-12-20
 
 ### Added

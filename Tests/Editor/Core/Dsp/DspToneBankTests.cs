@@ -183,6 +183,9 @@ namespace WallstopStudios.DxAudio.Tests.Editor
         [TestCase(DspWaveform.Saw, 7)]
         [TestCase(DspWaveform.Square, 16)]
         [TestCase(DspWaveform.Triangle, 3)]
+        [TestCase(DspWaveform.Sine, 2)]
+        [TestCase(DspWaveform.Sine, 7)]
+        [TestCase(DspWaveform.Sine, 64)]
         public void ADetunedStackStartsAsLoudAsItGoesOn(DspWaveform waveform, int count)
         {
             DspToneBank bank = Unison(waveform, count);
@@ -224,6 +227,7 @@ namespace WallstopStudios.DxAudio.Tests.Editor
         [TestCase(DspWaveform.Square, new float[] { 0.25f, 1f, 1f, 0.25f })]
         [TestCase(DspWaveform.Triangle, new float[] { 1f, 0.3f, 0.3f, 0.3f, 0.3f, 0.3f, 1f })]
         [TestCase(DspWaveform.Saw, new float[] { 0.3f, 0.5f, 0.7f, 1f, 0.7f, 0.5f, 0.3f })]
+        [TestCase(DspWaveform.Sine, new float[] { 1f, 0.1f, 0.1f, 1f })]
         public void AStackOfUnequalLevelsStartsAsLoudAsItGoesOn(DspWaveform waveform, float[] amplitudes)
         {
             int count = amplitudes.Length;
@@ -248,6 +252,30 @@ namespace WallstopStudios.DxAudio.Tests.Editor
                 Assert.That(bank.TryPrepare(SampleRate, BlockFrames, 1), Is.True);
                 double start = LevelDecibels(Render(bank, bank.LatencySamples + startFrames), bank.LatencySamples, startFrames);
                 Assert.That(start - expected, Is.InRange(-1.5d, 0.5d), $"seed {seed}: two loud tones half a cycle apart cancel");
+            }
+        }
+
+        [Test]
+        public void AChordOfSineStacksStartsWithoutAClick([Values(0f, 1f)] float driftDepth)
+        {
+            const int count = 15;
+            DspTone[] tones = new DspTone[count];
+            for (int index = 0; index < count; ++index)
+            {
+                tones[index] = new DspTone(1f + (0.5f * (index % 3)), 1f / (1 + index));
+            }
+
+            DspToneBank bank = Bank(tones);
+            bank.DetuneCents = 12f;
+            bank.DriftDepth = driftDepth;
+            for (ulong seed = 0UL; seed < 40UL; ++seed)
+            {
+                bank.SetSeed(seed);
+                Assert.That(bank.TryPrepare(SampleRate, BlockFrames, 1), Is.True);
+                float[] samples = Render(bank, SampleRate / 100);
+
+                Assert.That(Peak(samples, 0, samples.Length), Is.GreaterThan(0.02f));
+                Assert.That(Math.Abs(samples[0]), Is.LessThan(1e-6f), $"seed {seed}: spread phases must still add up to zero");
             }
         }
 
@@ -280,17 +308,23 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             }
         }
 
-        [Test]
-        public void NotesASemitoneApartEachStartLikeTheOscillator()
+        [TestCase(DspWaveform.Saw)]
+        [TestCase(DspWaveform.Sine)]
+        public void NotesASemitoneApartEachStartLikeTheOscillator(DspWaveform waveform)
         {
             DspToneBank bank = Bank(new DspTone(1f, 1f), new DspTone(1.0595f, 1f));
-            bank.Waveform = DspWaveform.Saw;
+            bank.Waveform = waveform;
             Assert.That(bank.TryPrepare(SampleRate, BlockFrames, 1), Is.True);
             const int frames = SampleRate / 10;
             float[] expected = new float[frames];
             foreach (float frequencyHz in new float[] { 220f, 220f * 1.0595f })
             {
-                DspPolyBlepOscillator oscillator = new() { FrequencyHz = frequencyHz, Gain = 0.5f };
+                DspPolyBlepOscillator oscillator = new()
+                {
+                    Waveform = waveform,
+                    FrequencyHz = frequencyHz,
+                    Gain = 0.5f,
+                };
                 Assert.That(oscillator.TryPrepare(SampleRate, BlockFrames, 1), Is.True);
                 float[] note = Render(oscillator, frames);
                 for (int frame = 0; frame < frames; ++frame)
@@ -319,15 +353,16 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             }
         }
 
-        [Test]
-        public void TonesThatJoinTogetherDoNotSpike()
+        [TestCase(DspWaveform.Triangle)]
+        [TestCase(DspWaveform.Sine)]
+        public void TonesThatJoinTogetherDoNotSpike(DspWaveform waveform)
         {
             DspTone[] all = new DspTone[17];
             Array.Fill(all, new DspTone(1f, 1f));
-            double expected = StackLevelDecibels(DspWaveform.Triangle, all.Length);
+            double expected = StackLevelDecibels(waveform, all.Length);
             for (ulong seed = 0UL; seed < 40UL; ++seed)
             {
-                DspToneBank bank = Unison(DspWaveform.Triangle, 1);
+                DspToneBank bank = Unison(waveform, 1);
                 bank.SetSeed(seed);
                 Assert.That(bank.TryPrepare(SampleRate, BlockFrames, 1), Is.True);
                 Render(bank, SampleRate / 10);
