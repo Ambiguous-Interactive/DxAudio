@@ -485,6 +485,41 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             Assert.That(chunked, Is.EqualTo(full), "Reset + smaller blocks must match bit-identically");
         }
 
+        [TestCase(true)]
+        [TestCase(false)]
+        public void TheDecimatorAnswersAnImpulseTheSameWayWhereverItLands(bool isFirstOfPair)
+        {
+            // 40 impulses, 23 pairs apart, land on every place of a history that is shorter than their distance.
+            const int spacing = 23;
+            const int responseFrames = 17;
+            DspHalfRateDecimator decimator = new();
+            double[] expected = new double[spacing];
+            for (int frame = 0; frame < spacing * 40; ++frame)
+            {
+                int age = frame % spacing;
+                double impulse = age == 0 ? 1d : 0d;
+                double output = isFirstOfPair ? decimator.Process(impulse, 0d) : decimator.Process(0d, impulse);
+                if (frame < spacing)
+                {
+                    expected[age] = output;
+                }
+
+                Assert.That(output, Is.EqualTo(expected[age]), $"frame {frame}");
+            }
+
+            // The 33 taps split into 16 for the first input of a pair and 17 for the second, each symmetric around the delay.
+            int count = isFirstOfPair ? responseFrames - 1 : responseFrames;
+            double sum = 0d;
+            for (int frame = 0; frame < spacing; ++frame)
+            {
+                sum += expected[frame];
+                Assert.That(expected[frame], Is.EqualTo(frame < count ? expected[count - 1 - frame] : 0d), $"frame {frame}");
+            }
+
+            Assert.That(count / 2, Is.EqualTo(DspHalfRateDecimator.LatencySamples));
+            Assert.That(sum, Is.EqualTo(0.5d).Within(1e-3d), "each input of a pair carries half of a steady signal");
+        }
+
         [Test]
         public void ASineIsPureAndReachesFullScaleWithNoDelay()
         {

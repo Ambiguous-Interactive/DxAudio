@@ -198,5 +198,5 @@ The working specifications live in the local-only `progress/synthesis/` tree and
 
 Synthesis extends the existing assets and players without replacing them: a rendered clip plays
 through the same pooled `SfxPlayer` path as an imported clip, and `ISfxRandom` keeps its single
-method so existing implementers are untouched. Public API stays additive. See
-[audio design](./audio-design.md) for the shipped package behavior.
+method so existing implementers are untouched. See [audio design](./audio-design.md) for the shipped
+package behavior.

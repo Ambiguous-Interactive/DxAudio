@@ -12,11 +12,11 @@ namespace WallstopStudios.DxAudio
     /// Levels move in straight lines across 10 ms segments counted from <see cref="Reset"/>, so a seed swells the same way
     /// for every block size and for every sample rate that is a multiple of 100 Hz. The levels are divided by the sum of
     /// the authored amplitudes, and drift only lowers them, so the bank never peaks higher than one tone at the same
-    /// <see cref="Gain"/>. Sine tones all start at phase 0, so a chord starts without a click, but detuned copies of one
-    /// ratio start loud. In the other waveforms, the tones of one note start spread out, so a detuned stack starts about
-    /// as loud as it goes on. Tones less than half a semitone apart are one note, before <see cref="DetuneCents"/>.
-    /// The cost grows with the tones that sound. Silent ones cost almost nothing, so <see cref="MaximumTones"/> costs only
-    /// memory.
+    /// <see cref="Gain"/>. The tones of one note start spread out, so a detuned stack starts about as loud as it goes on.
+    /// Before <see cref="DetuneCents"/>, a gap of half a semitone or more between two neighboring tones starts a new note.
+    /// Each note starts where one tone would, so sines start without a click. Tones at exactly one pitch never beat, so
+    /// they stay below one tone: seven equal sines without drift by 8.5 dB. The cost grows with the tones that sound. Silent
+    /// ones cost almost nothing, so <see cref="MaximumTones"/> costs only memory.
     /// </remarks>
     public sealed class DspToneBank : DspSource
     {
@@ -238,11 +238,6 @@ namespace WallstopStudios.DxAudio
             return audible;
         }
 
-        private static bool IsSameNote(float ratio, float other)
-        {
-            return ratio < other * HalfSemitoneRatio && other < ratio * HalfSemitoneRatio;
-        }
-
         private static void DrawGaussianPair(ref Voice voice, out double first, out double second)
         {
             SfxRandomMath.GaussianPairFromUniform(voice.Random.NextDouble(), voice.Random.NextDouble(), 0d, 1d, out first, out second);
@@ -316,8 +311,6 @@ namespace WallstopStudios.DxAudio
             for (int index = 0; index < MaximumTones; ++index)
             {
                 ref Voice voice = ref _voices[index];
-                voice.Sine = 0d;
-                voice.Cosine = 1d;
                 voice.TargetLevel = 0d;
                 voice.HasStarted = false;
             }
@@ -410,73 +403,96 @@ namespace WallstopStudios.DxAudio
                 voice.StepCosine = Math.Cos(angle);
                 voice.PhaseStep = frequencyHz / (DspHalfRateDecimator.Factor * (double)_sampleRate);
                 voice.Weight = tone.Amplitude / amplitudeSum;
+                voice.Ratio = tone.Ratio;
             }
         }
 
-        /// <summary>
-        /// Gives the voices of one note that start together phases that add up to the level they keep afterwards. Equal
-        /// phases would add up to a loud spike, and random ones to anything between silence and that spike.
-        /// </summary>
-        private void SpreadStartPhases()
+        /// <summary>Starts the drift and the phase of each voice that sounds for the first time.</summary>
+        private void StartVoices()
         {
-            int remaining = 0;
+            int count = 0;
             for (int index = 0; index < MaximumTones; ++index)
             {
-                if (!_voices[index].HasStarted && 0d < _voices[index].Weight)
+                ref Voice voice = ref _voices[index];
+                if (voice.HasStarted || voice.Weight == 0d)
                 {
-                    _startingVoices[remaining] = index;
-                    ++remaining;
+                    continue;
                 }
+
+                DrawGaussianPair(ref voice, out double first, out double second);
+                voice.SmoothedWalk = SmoothedDeviation * first;
+                voice.Walk = voice.SmoothedWalk + (SmoothedDeviation * second);
+                voice.HasStarted = true;
+
+                // The first tones start at their level. One that joins later fades in from silence.
+                voice.Level = DriftedLevel(in voice);
+                voice.TargetLevel = _started ? 0d : voice.Level;
+
+                int slot = count;
+                while (0 < slot && voice.Ratio < _voices[_startingVoices[slot - 1]].Ratio)
+                {
+                    _startingVoices[slot] = _startingVoices[slot - 1];
+                    --slot;
+                }
+
+                _startingVoices[slot] = index;
+                ++count;
             }
 
-            while (0 < remaining)
-            {
-                // Collect the note of the last voice at the end of the list, then go on with the voices before it.
-                int first = remaining - 1;
-                float ratio = _tunedTones[_startingVoices[first]].Ratio;
-                for (int slot = first - 1; 0 <= slot; --slot)
-                {
-                    int index = _startingVoices[slot];
-                    if (IsSameNote(_tunedTones[index].Ratio, ratio))
-                    {
-                        --first;
-                        _startingVoices[slot] = _startingVoices[first];
-                        _startingVoices[first] = index;
-                    }
-                }
+            _started = true;
 
-                SpreadNote(first, remaining - first);
-                remaining = first;
+            // From the lowest voice to the highest, a wide gap ends one note and starts the next.
+            int noteStart = 0;
+            for (int slot = 1; slot <= count; ++slot)
+            {
+                if (slot == count || _voices[_startingVoices[slot - 1]].Ratio * HalfSemitoneRatio <= _voices[_startingVoices[slot]].Ratio)
+                {
+                    SpreadNote(noteStart, slot);
+                    noteStart = slot;
+                }
             }
         }
 
-        /// <summary>Sets the phases of the <paramref name="count"/> starting voices from <paramref name="first"/>, which play one note.</summary>
+        /// <summary>Sets the phases of the starting voices from <paramref name="start"/> up to <paramref name="end"/>, which play one note.</summary>
         /// <remarks>
-        /// Each voice starts a quarter cycle past the sum of the voices before it. Two waves a quarter cycle apart add up
-        /// their powers, so the fundamentals start at the level they keep on average, whatever the level of each voice. In
-        /// their own order the voices would sweep through the detuning like one tone, so the seed shuffles them. The first
-        /// voice starts at phase 0.
+        /// Equal phases would add up to a loud spike, and random ones to anything between silence and that spike. So each
+        /// voice starts a quarter cycle past the sum of the voices before it. Two waves a quarter cycle apart add up their
+        /// powers, so the fundamentals start at the level they keep on average, whatever the level of each voice. In their
+        /// own order the voices would sweep through the detuning like one tone, so the seed shuffles them. Then the whole
+        /// note turns until the sum of its fundamentals is at phase 0, where one tone starts.
         /// </remarks>
-        private void SpreadNote(int first, int count)
+        private void SpreadNote(int start, int end)
         {
-            double sumPhase = -0.25d;
+            double sumPhase = 0d;
             double sumPower = 0d;
-            for (int left = count; 0 < left; --left)
+            for (int slot = start; slot < end; ++slot)
             {
-                int pick = first + AudioMath.TruncateToInt(_startPhaseRandom.NextDouble() * left, 0, left - 1);
+                int left = end - slot;
+                int pick = slot + AudioMath.TruncateToInt(_startPhaseRandom.NextDouble() * left, 0, left - 1);
                 int index = _startingVoices[pick];
-                _startingVoices[pick] = _startingVoices[first + left - 1];
+                _startingVoices[pick] = _startingVoices[slot];
+                _startingVoices[slot] = index;
 
                 ref Voice voice = ref _voices[index];
-                voice.Phase = (sumPhase + 0.25d) % 1d;
-                sumPhase += Math.Atan2(voice.Weight, Math.Sqrt(sumPower)) / (2d * Math.PI);
-                sumPower += voice.Weight * voice.Weight;
+                voice.Phase = sumPhase + 0.25d;
+                sumPhase += Math.Atan2(voice.Level, Math.Sqrt(sumPower)) / (2d * Math.PI);
+                sumPower += voice.Level * voice.Level;
+            }
+
+            for (int slot = start; slot < end; ++slot)
+            {
+                // A voice moves the sum by at most a quarter cycle, so this many whole cycles keep the phase positive.
+                ref Voice voice = ref _voices[_startingVoices[slot]];
+                voice.Phase = (voice.Phase - sumPhase + MaximumTones) % 1d;
+                double angle = 2d * Math.PI * voice.Phase;
+                voice.Sine = Math.Sin(angle);
+                voice.Cosine = Math.Cos(angle);
             }
         }
 
         private void BeginSegment()
         {
-            SpreadStartPhases();
+            StartVoices();
             double decay = Math.Exp(-_segmentFrames / ((double)_driftSeconds * _sampleRate));
             double innovation = Math.Sqrt(1d - (decay * decay));
             for (int index = 0; index < MaximumTones; ++index)
@@ -488,17 +504,6 @@ namespace WallstopStudios.DxAudio
                     voice.Level = 0d;
                     voice.LevelStep = 0d;
                     continue;
-                }
-
-                if (!voice.HasStarted)
-                {
-                    DrawGaussianPair(ref voice, out double first, out double second);
-                    voice.SmoothedWalk = SmoothedDeviation * first;
-                    voice.Walk = voice.SmoothedWalk + (SmoothedDeviation * second);
-                    voice.HasStarted = true;
-
-                    // The first tones start at their level. One that joins later fades in from silence.
-                    voice.TargetLevel = _started ? 0d : DriftedLevel(in voice);
                 }
 
                 // Rounding stretches the phasor over hours, which would lift the peak above the gain.
@@ -513,8 +518,6 @@ namespace WallstopStudios.DxAudio
                 voice.TargetLevel = DriftedLevel(in voice);
                 voice.LevelStep = (voice.TargetLevel - voice.Level) / _segmentFrames;
             }
-
-            _started = true;
         }
 
         private double DriftedLevel(in Voice voice)
@@ -631,6 +634,7 @@ namespace WallstopStudios.DxAudio
             public double Phase;
             public double PhaseStep;
             public double Weight;
+            public double Ratio;
             public double Level;
             public double LevelStep;
             public double TargetLevel;

@@ -164,6 +164,20 @@ vibe amounts separate nudging what exists from searching around it and from star
 **Reopen if:** Unity ships a managed audio path on Web, a measured game needs live synthesis whose render cost
 fits its platforms, or a serialized-data path replaces the schema without a second format to keep in sync.
 
+## A simpler API over old versions
+
+**Decision:** a release may break the API of the last one when the new API is simpler or more flexible. It may also
+change the sound a little. Within one version, the same seed, settings and input give the same bits at every block size
+and after a reset. Between platforms, the limits in
+[Compare a take across platforms](../../Documentation~/synthesis.md#compare-a-take-across-platforms) apply. Saved assets
+keep their settings: migrate them, or ask the owner first.
+
+**Reason:** the owner decided it on 2026-12-23. Games need a take that repeats, not one that matches an older version.
+A rule to keep old bits also keeps old flaws: #550 left 7 detuned sines opening 8 dB too loud, in part to keep the bits
+of a type that no release had ([#545](https://github.com/Ambiguous-Interactive/DxAudio/issues/545)).
+
+**Reopen if:** a game must reproduce a render of an older version, for example to extend a set of baked clips.
+
 ## Fluent builders on options structs
 
 **Decision:** each asset type is created from one options struct, never from loose parameters
