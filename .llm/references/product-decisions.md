@@ -172,9 +172,9 @@ and after a reset. Between platforms, the limits in
 [Compare a take across platforms](../../Documentation~/synthesis.md#compare-a-take-across-platforms) apply. Saved assets
 keep their settings: migrate them, or ask the owner first.
 
-**Reason:** games need a take that repeats, not one that matches an older version. Keeping old bits also keeps old
-flaws: 7 detuned sines opened 8 dB too loud, and only the wish to keep bits held back the fix
-([#545](https://github.com/Ambiguous-Interactive/DxAudio/issues/545)).
+**Reason:** the owner decided it on 2026-12-23. Games need a take that repeats, not one that matches an older version.
+A rule to keep old bits also keeps old flaws: #550 left 7 detuned sines opening 8 dB too loud, in part to keep the bits
+of a type that no release had ([#545](https://github.com/Ambiguous-Interactive/DxAudio/issues/545)).
 
 **Reopen if:** a game must reproduce a render of an older version, for example to extend a set of baked clips.
 

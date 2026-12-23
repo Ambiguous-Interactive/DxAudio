@@ -201,26 +201,30 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             }
         }
 
-        [Test]
-        public void AStackDetunedByItsRatiosStartsAsLoudAsItGoesOn()
+        [TestCase(DspWaveform.Saw, 7, 3.5d, 220f)]
+        [TestCase(DspWaveform.Sine, 5, 25d, 40f)]
+        [TestCase(DspWaveform.Triangle, 4, 49d, 30f)]
+        public void AStackDetunedByItsRatiosStartsAsLoudAsItGoesOn(DspWaveform waveform, int count, double centsApart, float baseFrequencyHz)
         {
-            const int count = 7;
+            // The outer tones can be more than half a semitone apart, and the tones are not in the order of their pitch.
             DspTone[] tones = new DspTone[count];
             for (int index = 0; index < count; ++index)
             {
-                tones[index] = new DspTone(0.994f + (0.002f * index), 1f);
+                double cents = centsApart * ((index * 3 % count) - (0.5d * (count - 1)));
+                tones[index] = new DspTone((float)Math.Pow(2d, cents / 1_200d), 1f);
             }
 
             DspToneBank bank = Bank(tones);
-            bank.Waveform = DspWaveform.Saw;
+            bank.Waveform = waveform;
+            bank.BaseFrequencyHz = baseFrequencyHz;
             const int startFrames = SampleRate / 20;
-            double expected = StackLevelDecibels(DspWaveform.Saw, count);
+            double expected = StackLevelDecibels(waveform, count);
             for (ulong seed = 0UL; seed < 40UL; ++seed)
             {
                 bank.SetSeed(seed);
                 Assert.That(bank.TryPrepare(SampleRate, BlockFrames, 1), Is.True);
                 double start = LevelDecibels(Render(bank, bank.LatencySamples + startFrames), bank.LatencySamples, startFrames);
-                Assert.That(start - expected, Is.InRange(-3d, 3d), $"seed {seed}: equal phases start 8 dB too loud");
+                Assert.That(start - expected, Is.InRange(-3d, 3d), $"seed {seed}: equal phases start {10d * Math.Log10(count):0.#} dB too loud");
             }
         }
 
@@ -308,16 +312,17 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             }
         }
 
-        [TestCase(DspWaveform.Saw)]
-        [TestCase(DspWaveform.Sine)]
-        public void NotesASemitoneApartEachStartLikeTheOscillator(DspWaveform waveform)
+        [TestCase(DspWaveform.Saw, 1.0595f)]
+        [TestCase(DspWaveform.Sine, 1.0595f)]
+        [TestCase(DspWaveform.Sine, 1.0295f)]
+        public void NotesMoreThanHalfASemitoneApartEachStartLikeTheOscillator(DspWaveform waveform, float ratio)
         {
-            DspToneBank bank = Bank(new DspTone(1f, 1f), new DspTone(1.0595f, 1f));
+            DspToneBank bank = Bank(new DspTone(ratio, 1f), new DspTone(1f, 1f));
             bank.Waveform = waveform;
             Assert.That(bank.TryPrepare(SampleRate, BlockFrames, 1), Is.True);
             const int frames = SampleRate / 10;
             float[] expected = new float[frames];
-            foreach (float frequencyHz in new float[] { 220f, 220f * 1.0595f })
+            foreach (float frequencyHz in new float[] { 220f, 220f * ratio })
             {
                 DspPolyBlepOscillator oscillator = new()
                 {
