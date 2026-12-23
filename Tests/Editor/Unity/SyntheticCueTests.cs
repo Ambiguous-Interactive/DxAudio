@@ -644,6 +644,51 @@ namespace WallstopStudios.DxAudio.Tests.Editor
         }
 
         [Test]
+        public void APartialBankAssetBuildsItsPartialsAndRefusesUnusableOnes()
+        {
+            using MadeObjects made = new();
+            DspPartial[] partials = { new DspPartial(1f, 0.8f), new DspPartial(1.5f, 0.4f) };
+            DspPartialBankOptions options = new DspPartialBankOptions(partials)
+                .WithBaseFrequencyHz(147f)
+                .WithGain(0.6f)
+                .WithDetuneCents(7f)
+                .WithDriftDepth(0.5f)
+                .WithDriftSeconds(3f);
+            DspPartialBankAsset asset = made.Track(DspPartialBankAsset.Create(in options));
+            partials[0] = new DspPartial();
+
+            Assert.That(asset.HasValidPartials, Is.True);
+            Assert.That(asset.CreateSource() is DspPartialBank, Is.True);
+            DspPartialBank bank = (DspPartialBank)asset.CreateSource();
+            Assert.That(bank.CopyPartials(), Is.EqualTo(new DspPartial[] { new DspPartial(1f, 0.8f), new DspPartial(1.5f, 0.4f) }), "the asset keeps its own copy");
+            Assert.That(bank.BaseFrequencyHz, Is.EqualTo(147f));
+            Assert.That(bank.Gain, Is.EqualTo(0.6f));
+            Assert.That(bank.DetuneCents, Is.EqualTo(7f));
+            Assert.That(bank.DriftDepth, Is.EqualTo(0.5f));
+            Assert.That(bank.DriftSeconds, Is.EqualTo(3f));
+            Assert.That(asset.Describe(), Does.StartWith("2 partials, 147 Hz"));
+
+            DspPartialBankAsset menuAsset = made.Track(DspPartialBankAsset.Create(new DspPartialBankOptions()));
+            Assert.That(((DspPartialBank)menuAsset.CreateSource()).CopyPartials(), Is.EqualTo(new DspPartialBank().CopyPartials()));
+
+            DspPartialBankAsset clamped = made.Track(
+                DspPartialBankAsset.Create(DspPartialBankOptions.Default.WithBaseFrequencyHz(1f).WithGain(2f).WithDetuneCents(-1f).WithDriftDepth(float.NaN).WithDriftSeconds(100f))
+            );
+            Assert.That(clamped.BaseFrequencyHz, Is.EqualTo(DspPartialBank.MinimumBaseFrequencyHz));
+            Assert.That(clamped.Gain, Is.EqualTo(1f));
+            Assert.That(clamped.DetuneCents, Is.EqualTo(0f));
+            Assert.That(clamped.DriftDepth, Is.EqualTo(0f));
+            Assert.That(clamped.DriftSeconds, Is.EqualTo(DspPartialBank.MaximumDriftSeconds));
+
+            SerializedObject serialized = new(menuAsset);
+            serialized.FindProperty("_partials").arraySize = 0;
+            serialized.ApplyModifiedPropertiesWithoutUndo();
+            Assert.That(menuAsset.HasValidPartials, Is.False);
+            Assert.That(menuAsset.CreateSource() == null, Is.True);
+            Assert.That(menuAsset.Describe(), Does.StartWith("invalid partials"));
+        }
+
+        [Test]
         public void SourceAssetDescriptionsReportUnsetForUnknownEnums()
         {
             using MadeObjects made = new();

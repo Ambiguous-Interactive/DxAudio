@@ -52,6 +52,7 @@ namespace WallstopStudios.DxAudio.Tests
                 new DspAdEnvelope(),
                 new DspNoise(),
                 new DspPolyBlepOscillator(),
+                new DspPartialBank(),
                 new DspResonatorBank(),
                 new DspKarplusString(),
                 new DspFmBell(),

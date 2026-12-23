@@ -50,7 +50,7 @@ in the IL2CPP player (exceeding the 7% cap).
 
 All other `Runtime/Core` synthesis and loudness types (`DspAdEnvelope`, `DspChance`, `DspChorus` LFO, `DspClock._nextTickSample`,
 `DspDrift`, `DspDust`, `DspFmBell`, `DspHiHat`, `DspKarplusString`, `DspKickDrum`, `DspLfo`, `DspNoise`, `DspParticle` SVF,
-`DspPitchShifter` phase, `DspPolyBlepOscillator`, `DspResonatorBank`, `DspSnareDrum`, `DspThud`, `DspTremolo` phase,
+`DspPartialBank`, `DspPitchShifter` phase, `DspPolyBlepOscillator`, `DspResonatorBank`, `DspSnareDrum`, `DspThud`, `DspTremolo` phase,
 `LoudnessGate`, `MasterLoudness`) already keep their recursive state in `double`.
 
 ## Unity 6000.5.2f1 Editor and IL2CPP timing

@@ -55,12 +55,12 @@ def _expect_tier_error(body: Callable[[], object], expected_substring: str) -> s
 def _build_trx(
     *,
     tier1_count: int = 15,
-    tier2_count: int = 39,
+    tier2_count: int = 40,
     name_prefix: str = "",
     include_control: bool = True,
     include_report_case: bool = True,
     report_stdout: str = (
-        "CrossPlatformTier2: 39/39 bit-exact, 0 non-bit-exact. Non-bit-exact fixtures: none."
+        "CrossPlatformTier2: 40/40 bit-exact, 0 non-bit-exact. Non-bit-exact fixtures: none."
     ),
     failed_case: tuple[str, str, str] | None = None,
     skipped_case: str | None = None,
@@ -319,13 +319,13 @@ class CrossPlatformTierRunnerTests(unittest.TestCase):
                 summary = tiers.validate_trx_report(
                     clean_path, configuration="Release", exit_code=0
                 )
-            assert "CrossPlatformTier2: 39/39 bit-exact" in captured.getvalue()
-            assert summary.passed == 59
-            assert summary.total == 59
+            assert "CrossPlatformTier2: 40/40 bit-exact" in captured.getvalue()
+            assert summary.passed == 60
+            assert summary.total == 60
             assert summary.tier1_count == 15
-            assert summary.tier2_count == 39
+            assert summary.tier2_count == 40
             expected_clean = (
-                "CrossPlatformTier2: 39/39 bit-exact, 0 non-bit-exact. "
+                "CrossPlatformTier2: 40/40 bit-exact, 0 non-bit-exact. "
                 "Non-bit-exact fixtures: none."
             )
             assert summary.tier_two_report == (expected_clean,)
@@ -340,10 +340,10 @@ class CrossPlatformTierRunnerTests(unittest.TestCase):
                     fqn_path, configuration="Release", exit_code=0
                 )
             assert fqn_summary.tier1_count == 15
-            assert fqn_summary.tier2_count == 39
+            assert fqn_summary.tier2_count == 40
 
             non_exact_report = (
-                "CrossPlatformTier2: 37/39 bit-exact, 2 non-bit-exact. Non-bit-exact fixtures:\n"
+                "CrossPlatformTier2: 38/40 bit-exact, 2 non-bit-exact. Non-bit-exact fixtures:\n"
                 "  - effect.phaser: hash=1111111111111111 (ref=2222222222222222) "
                 "diff=12/480 maxDiff=2.235e-007 bound=9.537e-007\n"
                 "  - effect.reverb: hash=3333333333333333 (ref=4444444444444444) "
@@ -369,7 +369,7 @@ class CrossPlatformTierRunnerTests(unittest.TestCase):
                         "Tier 2 fixture exceeded bound 9.537e-007: maxDiff=1.505e-006",
                     ),
                     report_stdout=(
-                        "CrossPlatformTier2: 38/39 bit-exact, 1 non-bit-exact. "
+                        "CrossPlatformTier2: 39/40 bit-exact, 1 non-bit-exact. "
                         "Non-bit-exact fixtures:\n"
                         "  - effect.filter: hash=aaaa (ref=bbbb) diff=480/480 "
                         "maxDiff=1.505e-006 bound=9.537e-007"
@@ -398,7 +398,7 @@ class CrossPlatformTierRunnerTests(unittest.TestCase):
                 "CrossPlatformTier2:",
             ),
             ("too few Tier 1 cases", _build_trx(tier1_count=14), 0, "Tier 1"),
-            ("too few Tier 2 cases", _build_trx(tier2_count=38), 0, "Tier 2"),
+            ("too few Tier 2 cases", _build_trx(tier2_count=39), 0, "Tier 2"),
             ("nonzero exit despite clean TRX", _build_trx(), 1, "exited with code 1"),
             ("refused XML DOCTYPE", "<!DOCTYPE foo><TestRun />", 0, "DOCTYPE"),
             ("malformed XML", "<TestRun><broken>", 0, "Invalid TRX XML"),
