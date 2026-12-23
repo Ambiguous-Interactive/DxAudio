@@ -518,6 +518,30 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             Assert.That(RenderBlocks(osc, SampleRate, 37, 1), Is.EqualTo(samples), "Reset and other blocks must replay the same bits");
         }
 
+        [Test]
+        public void ASineAppliesItsGainAndFrequencyLimitToEveryChannel()
+        {
+            const int lowRate = 8_000;
+            DspPolyBlepOscillator osc = new()
+            {
+                Waveform = DspWaveform.Sine,
+                FrequencyHz = 20_000f,
+                Gain = 0.5f,
+            };
+            Assert.That(osc.TryPrepare(lowRate, 64, 2), Is.True);
+            float[] samples = RenderBlocks(osc, 640, 64, 2);
+
+            // 20 kHz is above the 0.45 limit, so 8 kHz audio plays 3.6 kHz.
+            float worst = 0f;
+            for (int frame = 0; frame < 640; ++frame)
+            {
+                float expected = (float)(0.5d * Math.Sin(2d * Math.PI * 0.45d * frame));
+                worst = Math.Max(worst, Math.Max(Math.Abs(samples[frame * 2] - expected), Math.Abs(samples[(frame * 2) + 1] - expected)));
+            }
+
+            Assert.That(worst, Is.LessThan(1e-6f));
+        }
+
         [TestCaseSource(nameof(ResonatorRatioCases))]
         public void ResonatorBankProducesPartialsWithinOnePercentOfAuthoredRatios(DspResonatorRatioSet ratioSet, int modeCount, float baseFrequencyHz, float[] expectedRatios)
         {

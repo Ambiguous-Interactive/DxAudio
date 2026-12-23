@@ -618,8 +618,28 @@ namespace WallstopStudios.DxAudio.Tests
             }
 
             Assert.That(described, Does.Contain("source.oscillator waveform: Saw Square Triangle Pulse Sine"));
-            Assert.That(described.Count, Is.EqualTo(9));
             Assert.That(string.Join(" ", described), Does.Not.Contain("Unknown"));
+
+            // Every exported name must be a described choice, so a new enum property cannot miss the specification.
+            int exportedNames = 0;
+            foreach (DspNodeDescriptor descriptor in DspNodeRegistry.All)
+            {
+                object prototype = (object)descriptor.SourceFactory?.Invoke() ?? descriptor.EffectFactory?.Invoke();
+                if (prototype == null)
+                {
+                    continue;
+                }
+
+                DspJsonValue properties = DspJsonValue.Object();
+                descriptor.ExportProperties(prototype, properties);
+                foreach (KeyValuePair<string, DspJsonValue> property in properties.ObjectEntries)
+                {
+                    exportedNames += property.Value.IsString ? 1 : 0;
+                }
+            }
+
+            Assert.That(described.Count, Is.EqualTo(exportedNames));
+            Assert.That(exportedNames, Is.GreaterThan(0));
         }
 
         [TestCaseSource(nameof(AllSourceCases))]
