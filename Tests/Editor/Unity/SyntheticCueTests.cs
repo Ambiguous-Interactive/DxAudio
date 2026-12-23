@@ -644,6 +644,38 @@ namespace WallstopStudios.DxAudio.Tests.Editor
         }
 
         [Test]
+        public void APartialBankAssetBuildsItsPartialsAndRefusesUnusableOnes()
+        {
+            using MadeObjects made = new();
+            DspPartial[] partials = { new DspPartial(1f, 0.8f), new DspPartial(1.5f, 0.4f) };
+            DspPartialBankAsset asset = made.Track(DspPartialBankAsset.Create(partials, 147f, 0.6f, 7f, 0.5f, 3f));
+            partials[0] = new DspPartial();
+
+            Assert.That(asset.HasValidPartials, Is.True, "the asset keeps its own copy");
+            Assert.That(asset.CreateSource() is DspPartialBank, Is.True);
+            DspPartialBank bank = (DspPartialBank)asset.CreateSource();
+            Assert.That(bank.PartialCount, Is.EqualTo(2));
+            Assert.That(bank.GetPartial(0), Is.EqualTo(new DspPartial(1f, 0.8f)));
+            Assert.That(bank.GetPartial(1), Is.EqualTo(new DspPartial(1.5f, 0.4f)));
+            Assert.That(bank.BaseFrequencyHz, Is.EqualTo(147f));
+            Assert.That(bank.Gain, Is.EqualTo(0.6f));
+            Assert.That(bank.DetuneCents, Is.EqualTo(7f));
+            Assert.That(bank.DriftDepth, Is.EqualTo(0.5f));
+            Assert.That(bank.DriftSeconds, Is.EqualTo(3f));
+            Assert.That(asset.Describe(), Does.StartWith("2 partials, 147 Hz"));
+
+            DspPartialBankAsset menuAsset = made.Track(ScriptableObject.CreateInstance<DspPartialBankAsset>());
+            Assert.That(((DspPartialBank)menuAsset.CreateSource()).PartialCount, Is.EqualTo(new DspPartialBank().PartialCount));
+
+            SerializedObject serialized = new(menuAsset);
+            serialized.FindProperty("_partials").arraySize = 0;
+            serialized.ApplyModifiedPropertiesWithoutUndo();
+            Assert.That(menuAsset.HasValidPartials, Is.False);
+            Assert.That(menuAsset.CreateSource() == null, Is.True);
+            Assert.That(menuAsset.Describe(), Does.StartWith("invalid partials"));
+        }
+
+        [Test]
         public void SourceAssetDescriptionsReportUnsetForUnknownEnums()
         {
             using MadeObjects made = new();

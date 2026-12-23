@@ -106,6 +106,18 @@ A pattern holds 1 to 16 steps. For a looping drum part in code, start with
 `DspLoopRenderer.CreateDrumPatternModule()`. It adds a snare and hi-hat on the same clock.
 Use `DspLoopRenderer.TryRenderLoop` to render a full loop with a warm-up pass for tails.
 
+## Hold a pad
+
+A **Partial Bank** holds a chord of pure tones until the recipe ends. Add one from the **Sources** menu, put it
+in a graph with an audio edge to `out`, and give it 1 to 16 partials. **Ratio** multiplies the base frequency,
+so 1.5 is a fifth above it. **Amplitude** sets each level against the others.
+
+Raise **Drift Depth** to let each partial swell on its own. **Drift Seconds** sets how slowly. The recipe seed
+fixes the drift, so a take always swells the same way. For a slow beat, give two partials the same ratio and
+raise **Detune Cents**. The peak never exceeds **Gain**.
+
+For one steady tone, use a **PolyBLEP Oscillator** with its **Waveform** set to **Sine**.
+
 ## Find variations with a vibe
 
 A **Vibe** describes a family of sounds. Expose the kick's `frequency` and `decay` parameters as named knobs

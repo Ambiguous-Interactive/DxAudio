@@ -640,6 +640,47 @@ namespace WallstopStudios.DxAudio
             return true;
         }
 
+        private static bool ReadPartials(DspJsonValue value, string key, string nodeName, List<DspGraphJsonError> errors, DspPartialBank bank)
+        {
+            if (!value.IsArray)
+            {
+                errors.Add(new DspGraphJsonError(nodeName, $"Property \"{key}\" must be an array of objects with a \"ratio\" and an \"amplitude\"."));
+                return false;
+            }
+
+            List<DspJsonValue> items = value.ArrayItems;
+            DspPartial[] partials = new DspPartial[items.Count];
+            for (int index = 0; index < partials.Length; ++index)
+            {
+                DspJsonValue item = items[index];
+                if (
+                    !item.IsObject
+                    || item.ObjectEntries.Count != 2
+                    || !item.TryGetProperty("ratio", out DspJsonValue ratio)
+                    || !ratio.TryGetSingle(out partials[index].Ratio)
+                    || !item.TryGetProperty("amplitude", out DspJsonValue amplitude)
+                    || !amplitude.TryGetSingle(out partials[index].Amplitude)
+                )
+                {
+                    errors.Add(new DspGraphJsonError(nodeName, $"Property \"{key}[{index}]\" must hold only a finite \"ratio\" and a finite \"amplitude\"."));
+                    return false;
+                }
+            }
+
+            if (!bank.TrySetPartials(partials, partials.Length))
+            {
+                errors.Add(
+                    new DspGraphJsonError(
+                        nodeName,
+                        $"Property \"{key}\" must contain 1 to {DspPartialBank.MaximumPartials} partials with a ratio above 0 and an amplitude of at least 0, and one amplitude above 0."
+                    )
+                );
+                return false;
+            }
+
+            return true;
+        }
+
         private static bool UnknownProperty(string typeId, string key, string nodeName, List<DspGraphJsonError> errors)
         {
             errors.Add(new DspGraphJsonError(nodeName, $"Unknown property \"{key}\" for type \"{typeId}\"."));
@@ -828,6 +869,36 @@ namespace WallstopStudios.DxAudio
                         : string.Equals(k, "pulseWidth", StringComparison.Ordinal) ? ReadFloat(v, k, n, e, x => s.PulseWidth = x)
                         : string.Equals(k, "gain", StringComparison.Ordinal) ? ReadFloat(v, k, n, e, x => s.Gain = x)
                         : UnknownProperty("source.oscillator", k, n, e)
+                ),
+                Source(
+                    "source.partial-bank",
+                    () => new DspPartialBank(),
+                    (s, obj) =>
+                    {
+                        obj.Set("baseFrequencyHz", DspJsonValue.FromFloat(s.BaseFrequencyHz));
+                        obj.Set("gain", DspJsonValue.FromFloat(s.Gain));
+                        DspJsonValue partials = DspJsonValue.Array();
+                        for (int i = 0; i < s.PartialCount; ++i)
+                        {
+                            DspJsonValue partial = DspJsonValue.Object();
+                            partial.Set("ratio", DspJsonValue.FromFloat(s.GetPartial(i).Ratio));
+                            partial.Set("amplitude", DspJsonValue.FromFloat(s.GetPartial(i).Amplitude));
+                            partials.Add(partial);
+                        }
+
+                        obj.Set("partials", partials);
+                        obj.Set("detuneCents", DspJsonValue.FromFloat(s.DetuneCents));
+                        obj.Set("driftDepth", DspJsonValue.FromFloat(s.DriftDepth));
+                        obj.Set("driftSeconds", DspJsonValue.FromFloat(s.DriftSeconds));
+                    },
+                    (s, k, v, n, e) =>
+                        string.Equals(k, "baseFrequencyHz", StringComparison.Ordinal) ? ReadFloat(v, k, n, e, x => s.BaseFrequencyHz = x)
+                        : string.Equals(k, "gain", StringComparison.Ordinal) ? ReadFloat(v, k, n, e, x => s.Gain = x)
+                        : string.Equals(k, "partials", StringComparison.Ordinal) ? ReadPartials(v, k, n, e, s)
+                        : string.Equals(k, "detuneCents", StringComparison.Ordinal) ? ReadFloat(v, k, n, e, x => s.DetuneCents = x)
+                        : string.Equals(k, "driftDepth", StringComparison.Ordinal) ? ReadFloat(v, k, n, e, x => s.DriftDepth = x)
+                        : string.Equals(k, "driftSeconds", StringComparison.Ordinal) ? ReadFloat(v, k, n, e, x => s.DriftSeconds = x)
+                        : UnknownProperty("source.partial-bank", k, n, e)
                 ),
                 Source(
                     "source.resonator-bank",

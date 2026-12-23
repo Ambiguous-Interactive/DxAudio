@@ -1,0 +1,388 @@
+namespace WallstopStudios.DxAudio
+{
+    using System;
+
+    /// <summary>Sustained additive source: up to 16 sine partials, each with its own slow level drift.</summary>
+    /// <remarks>
+    /// Every partial is a rotating phasor, so a sample costs a few multiplications and no trigonometry. In double
+    /// precision its length is off by 2e-7 after a day at 48 kHz, so nothing corrects it. The level of
+    /// each partial follows its own seeded mean-reverting walk, the one <see cref="DspDrift"/> uses, with one more pole
+    /// at the same time constant. Without that pole the walk is rough enough to add noise around a pure tone. Levels
+    /// move in straight lines across fixed segments counted from <see cref="Reset"/>, so the block size never changes
+    /// the output. The levels are divided by the sum of the authored amplitudes, and drift only lowers them, so the
+    /// output never exceeds <see cref="Gain"/>.
+    /// </remarks>
+    public sealed class DspPartialBank : DspSource
+    {
+        public const int MaximumPartials = 16;
+        public const float MinimumBaseFrequencyHz = 20f;
+        public const float MaximumBaseFrequencyHz = 8_000f;
+        public const float DefaultBaseFrequencyHz = 220f;
+        public const float DefaultGain = 1f;
+        public const float MaximumDetuneCents = 50f;
+        public const float MinimumDriftSeconds = 0.5f;
+        public const float MaximumDriftSeconds = 60f;
+        public const float DefaultDriftSeconds = 8f;
+
+        private const int SegmentFrames = 64;
+        private const double CentsPerOctave = 1_200d;
+
+        // Stationary deviation of the smoothed walk, for a walk of unit deviation and two equal time constants.
+        private static readonly double SmoothedDeviation = Math.Sqrt(0.5d);
+
+        public override string DisplayName => "Partial Bank";
+
+        /// <summary>Frequency of a partial with a ratio of 1, in hertz.</summary>
+        public float BaseFrequencyHz
+        {
+            get => _baseFrequencyHz;
+            set
+            {
+                _baseFrequencyHz = AudioMath.ClampFinite(value, MinimumBaseFrequencyHz, MaximumBaseFrequencyHz, DefaultBaseFrequencyHz);
+                _tuningDirty = true;
+            }
+        }
+
+        /// <summary>Linear output level in [0, 1], and the highest peak the bank can reach.</summary>
+        public float Gain
+        {
+            get => _gain;
+            set => _gain = AudioMath.ClampFinite(value, 0f, 1f, DefaultGain);
+        }
+
+        /// <summary>
+        /// Fixed detuning in cents, in [0, 50]. It runs evenly from this far below pitch on the first partial to this
+        /// far above on the last one. Two partials with one ratio then beat slowly against each other.
+        /// </summary>
+        public float DetuneCents
+        {
+            get => _detuneCents;
+            set
+            {
+                _detuneCents = AudioMath.ClampFinite(value, 0f, MaximumDetuneCents, 0f);
+                _tuningDirty = true;
+            }
+        }
+
+        /// <summary>How far each partial's level wanders below its authored level, in [0, 1]. At 1 a partial can fade out.</summary>
+        public float DriftDepth
+        {
+            get => _driftDepth;
+            set => _driftDepth = AudioMath.ClampFinite(value, 0f, 1f, 0f);
+        }
+
+        /// <summary>Time constant of the drift in seconds, in [0.5, 60]. A larger value swells more slowly.</summary>
+        public float DriftSeconds
+        {
+            get => _driftSeconds;
+            set => _driftSeconds = AudioMath.ClampFinite(value, MinimumDriftSeconds, MaximumDriftSeconds, DefaultDriftSeconds);
+        }
+
+        /// <summary>Number of authored partials, in [1, 16].</summary>
+        public int PartialCount => _partialCount;
+
+        private float _baseFrequencyHz = DefaultBaseFrequencyHz;
+        private float _gain = DefaultGain;
+        private float _detuneCents;
+        private float _driftDepth;
+        private float _driftSeconds = DefaultDriftSeconds;
+        private readonly DspPartial[] _partials = new DspPartial[MaximumPartials];
+        private int _partialCount;
+
+        private readonly Voice[] _voices = new Voice[MaximumPartials];
+        private readonly double[] _mix = new double[SegmentFrames];
+        private SfxXoshiro256StarStar _rng;
+        private int _sampleRate;
+        private int _channels;
+        private int _segmentFrame;
+        private bool _started;
+        private bool _tuningDirty = true;
+
+        public DspPartialBank()
+        {
+            _rng = new SfxXoshiro256StarStar(Seed);
+
+            DspPartial[] defaults = CreateDefaultPartials();
+            _partialCount = defaults.Length;
+            Array.Copy(defaults, _partials, _partialCount);
+
+            RegisterParameter(
+                new DspParameterDescriptor(
+                    "baseFrequencyHz",
+                    "Base Frequency",
+                    MinimumBaseFrequencyHz,
+                    MaximumBaseFrequencyHz,
+                    DefaultBaseFrequencyHz,
+                    DspParameterUnit.Hertz,
+                    DspPortKind.Control
+                ),
+                () => _baseFrequencyHz,
+                value => BaseFrequencyHz = value
+            );
+            RegisterParameter(new DspParameterDescriptor("gain", "Gain", 0f, 1f, DefaultGain, DspParameterUnit.None, DspPortKind.Control), () => _gain, value => Gain = value);
+            RegisterParameter(
+                new DspParameterDescriptor("detuneCents", "Detune", 0f, MaximumDetuneCents, 0f, DspParameterUnit.Custom, DspPortKind.Control, false, "cents"),
+                () => _detuneCents,
+                value => DetuneCents = value
+            );
+            RegisterParameter(
+                new DspParameterDescriptor("driftDepth", "Drift Depth", 0f, 1f, 0f, DspParameterUnit.None, DspPortKind.Control),
+                () => _driftDepth,
+                value => DriftDepth = value
+            );
+            RegisterParameter(
+                new DspParameterDescriptor(
+                    "driftSeconds",
+                    "Drift Time",
+                    MinimumDriftSeconds,
+                    MaximumDriftSeconds,
+                    DefaultDriftSeconds,
+                    DspParameterUnit.Seconds,
+                    DspPortKind.Control
+                ),
+                () => _driftSeconds,
+                value => DriftSeconds = value
+            );
+        }
+
+        /// <summary>A tonic, a fifth and a ninth: an open pad that fits a major or a minor key.</summary>
+        internal static DspPartial[] CreateDefaultPartials()
+        {
+            return new DspPartial[] { new DspPartial(1f, 1f), new DspPartial(1.5f, 0.5f), new DspPartial(2.25f, 0.25f) };
+        }
+
+        /// <summary>Whether <see cref="TrySetPartials"/> accepts the first <paramref name="count"/> entries of <paramref name="partials"/>.</summary>
+        internal static bool ArePartialsValid(DspPartial[] partials, int count)
+        {
+            if (partials == null || count <= 0 || MaximumPartials < count || partials.Length < count)
+            {
+                return false;
+            }
+
+            bool audible = false;
+            for (int index = 0; index < count; ++index)
+            {
+                if (!partials[index].IsValid)
+                {
+                    return false;
+                }
+
+                audible = audible || 0f < partials[index].Amplitude;
+            }
+
+            return audible;
+        }
+
+        /// <summary>
+        /// Replaces the partials with the first <paramref name="count"/> entries of <paramref name="partials"/> without
+        /// allocating. During playback, levels fade to the new values and pitches change at once.
+        /// </summary>
+        /// <returns><see langword="false"/>, with the partials unchanged, unless there are 1 to 16, each is <see cref="DspPartial.IsValid"/>, and at least one has a level above 0.</returns>
+        public bool TrySetPartials(DspPartial[] partials, int count)
+        {
+            if (!ArePartialsValid(partials, count))
+            {
+                return false;
+            }
+
+            Array.Copy(partials, _partials, count);
+            _partialCount = count;
+            _tuningDirty = true;
+            return true;
+        }
+
+        public override void Process(float[] buffer, int offset, int count, int channels)
+        {
+            if (buffer == null || _sampleRate <= 0 || channels <= 0 || channels != _channels || offset < 0 || count <= 0 || count % channels != 0 || buffer.Length - count < offset)
+            {
+                return;
+            }
+
+            if (_tuningDirty)
+            {
+                Retune();
+            }
+
+            double gain = _gain;
+            int position = offset;
+            int end = offset + count;
+            while (position < end)
+            {
+                if (_segmentFrame == 0)
+                {
+                    BeginSegment();
+                }
+
+                int frames = Math.Min((end - position) / channels, SegmentFrames - _segmentFrame);
+                MixVoices(frames);
+                for (int frame = 0; frame < frames; ++frame)
+                {
+                    float output = (float)(_mix[frame] * gain);
+                    for (int channel = 0; channel < channels; ++channel)
+                    {
+                        buffer[position + channel] = output;
+                    }
+
+                    position += channels;
+                }
+
+                _segmentFrame = (_segmentFrame + frames) % SegmentFrames;
+            }
+        }
+
+        public override void Reset()
+        {
+            _rng.Reset(Seed);
+            _segmentFrame = 0;
+            _started = false;
+            for (int index = 0; index < MaximumPartials; ++index)
+            {
+                _voices[index].Sine = 0d;
+                _voices[index].Cosine = 1d;
+            }
+        }
+
+        protected override void PrepareCore(int sampleRate, int maxBlockSize, int channels)
+        {
+            _sampleRate = sampleRate;
+            _channels = channels;
+            _tuningDirty = true;
+            Reset();
+        }
+
+        protected override void OnSeedChanged(ulong seed)
+        {
+            _rng.Reset(seed);
+        }
+
+        internal DspPartial GetPartial(int index)
+        {
+            return 0 <= index && index < _partialCount ? _partials[index] : new DspPartial();
+        }
+
+        private void Retune()
+        {
+            _tuningDirty = false;
+            double amplitudeSum = 0d;
+            for (int index = 0; index < _partialCount; ++index)
+            {
+                amplitudeSum += _partials[index].Amplitude;
+            }
+
+            double maximumHz = _sampleRate * 0.45d;
+            double centsStep = 1 < _partialCount ? (2d * _detuneCents) / (_partialCount - 1) : 0d;
+            double cents = 1 < _partialCount ? -_detuneCents : 0d;
+            for (int index = 0; index < MaximumPartials; ++index)
+            {
+                ref Voice voice = ref _voices[index];
+                double frequencyHz = index < _partialCount ? (double)_baseFrequencyHz * _partials[index].Ratio * Math.Pow(2d, (cents + (index * centsStep)) / CentsPerOctave) : 0d;
+                if (frequencyHz <= 0d || maximumHz <= frequencyHz)
+                {
+                    // Fade out at the last pitch it could play. The others keep their level.
+                    voice.Weight = 0d;
+                    continue;
+                }
+
+                double angle = (2d * Math.PI * frequencyHz) / _sampleRate;
+                voice.StepSine = Math.Sin(angle);
+                voice.StepCosine = Math.Cos(angle);
+                voice.Weight = _partials[index].Amplitude / amplitudeSum;
+            }
+        }
+
+        private void BeginSegment()
+        {
+            // All 16 walks advance, so a partial keeps its drift when the partial count changes.
+            if (!_started)
+            {
+                _started = true;
+                for (int index = 0; index < MaximumPartials; ++index)
+                {
+                    ref Voice voice = ref _voices[index];
+                    DrawGaussianPair(out double first, out double second);
+                    voice.SmoothedWalk = SmoothedDeviation * first;
+                    voice.Walk = voice.SmoothedWalk + (SmoothedDeviation * second);
+                    voice.TargetLevel = DriftedLevel(in voice);
+                }
+            }
+
+            double decay = Math.Exp(-SegmentFrames / ((double)_driftSeconds * _sampleRate));
+            double innovation = Math.Sqrt(1d - (decay * decay));
+            for (int index = 0; index < MaximumPartials; index += 2)
+            {
+                DrawGaussianPair(out double first, out double second);
+                AdvanceVoice(ref _voices[index], first, decay, innovation);
+                AdvanceVoice(ref _voices[index + 1], second, decay, innovation);
+            }
+        }
+
+        private void AdvanceVoice(ref Voice voice, double gaussian, double decay, double innovation)
+        {
+            voice.Walk = (voice.Walk * decay) + (innovation * gaussian);
+            voice.SmoothedWalk += (1d - decay) * (voice.Walk - voice.SmoothedWalk);
+            voice.Level = voice.TargetLevel;
+            voice.TargetLevel = DriftedLevel(in voice);
+            voice.LevelStep = (voice.TargetLevel - voice.Level) / SegmentFrames;
+        }
+
+        private double DriftedLevel(in Voice voice)
+        {
+            // Maps the walk smoothly into (0, 1), so the level never clips flat at either end.
+            double walk = voice.SmoothedWalk;
+            double swell = 0.5d + ((0.5d * walk) / Math.Sqrt(0.5d + (walk * walk)));
+            return voice.Weight * (1d - (_driftDepth * swell));
+        }
+
+        private void DrawGaussianPair(out double first, out double second)
+        {
+            SfxRandomMath.GaussianPairFromUniform(_rng.NextDouble(), _rng.NextDouble(), 0d, 1d, out first, out second);
+        }
+
+        private void MixVoices(int frames)
+        {
+            double[] mix = _mix;
+            Array.Clear(mix, 0, frames);
+            for (int index = 0; index < MaximumPartials; ++index)
+            {
+                ref Voice voice = ref _voices[index];
+                double level = voice.Level;
+                double levelStep = voice.LevelStep;
+                if (level == 0d && levelStep == 0d)
+                {
+                    continue;
+                }
+
+                double sine = voice.Sine;
+                double cosine = voice.Cosine;
+                double stepSine = voice.StepSine;
+                double stepCosine = voice.StepCosine;
+                for (int frame = 0; frame < frames; ++frame)
+                {
+                    mix[frame] += level * sine;
+                    level += levelStep;
+                    double nextSine = (sine * stepCosine) + (cosine * stepSine);
+                    cosine = (cosine * stepCosine) - (sine * stepSine);
+                    sine = nextSine;
+                }
+
+                voice.Level = level;
+                voice.Sine = sine;
+                voice.Cosine = cosine;
+            }
+        }
+
+        private struct Voice
+        {
+            public double Sine;
+            public double Cosine;
+            public double StepSine;
+            public double StepCosine;
+            public double Weight;
+            public double Level;
+            public double LevelStep;
+            public double TargetLevel;
+            public double Walk;
+            public double SmoothedWalk;
+        }
+    }
+}

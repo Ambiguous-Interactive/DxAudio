@@ -160,7 +160,7 @@ namespace WallstopStudios.DxAudio.Tests
                 ++assetCount;
             }
 
-            Assert.That(assetCount, Is.EqualTo(14));
+            Assert.That(assetCount, Is.EqualTo(15));
         }
 
         private T Track<T>(T obj)

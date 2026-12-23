@@ -1113,12 +1113,22 @@ namespace WallstopStudios.DxAudio.Tests.Editor
                 Excitation = DspResonatorExcitation.NoiseBurst,
             };
             resonator.SetSeed(3UL);
+            DspPartialBank partialBank = new()
+            {
+                DetuneCents = 8f,
+                DriftDepth = 1f,
+                DriftSeconds = 0.5f,
+            };
+            partialBank.SetSeed(6UL);
+            DspPartial[] twoPartials = { new DspPartial(1f, 1f), new DspPartial(1.5f, 0.5f) };
+            DspPartial[] onePartial = { new DspPartial(1f, 1f) };
 
             Assert.That(envelope.TryPrepare(Rate, Frames, Channels), Is.True);
             Assert.That(whiteNoise.TryPrepare(Rate, Frames, Channels), Is.True);
             Assert.That(pinkNoise.TryPrepare(Rate, Frames, Channels), Is.True);
             Assert.That(oscillator.TryPrepare(Rate, Frames, Channels), Is.True);
             Assert.That(resonator.TryPrepare(Rate, Frames, Channels), Is.True);
+            Assert.That(partialBank.TryPrepare(Rate, Frames, Channels), Is.True);
 
             DspGraph sourceGraph = new();
             DspResonatorBank graphResonator = new() { ModeCount = 12, RatioSet = DspResonatorRatioSet.Stretched };
@@ -1153,6 +1163,9 @@ namespace WallstopStudios.DxAudio.Tests.Editor
                 oscillator.Waveform = waveforms[step % waveforms.Length];
                 oscillator.Process(block, 0, block.Length, Channels);
                 resonator.Process(block, 0, block.Length, Channels);
+                DspPartial[] partials = step % 2 == 0 ? twoPartials : onePartial;
+                partialBank.TrySetPartials(partials, partials.Length);
+                partialBank.Process(block, 0, block.Length, Channels);
                 sourceGraph.Process(block, 0, block.Length, Channels);
                 ++step;
             }
