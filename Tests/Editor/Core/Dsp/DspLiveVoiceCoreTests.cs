@@ -346,7 +346,7 @@ namespace WallstopStudios.DxAudio.Tests
                 readCount += CountPhase(read);
             }
 
-            // Warm every path, its delegate and the counter, with >= 30 notify calls to clear .NET tiered-JIT promotion.
+            // Warm every path, its delegate and the counter.
             for (int step = 0; step < 320; ++step)
             {
                 Step(step, 1_000f + (step * 10f));

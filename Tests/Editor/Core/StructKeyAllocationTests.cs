@@ -38,6 +38,18 @@ namespace WallstopStudios.DxAudio.Tests.Editor
         }
 
         [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]
+        private static void ColdInTheFirstOfTwoWindows()
+        {
+            ++_coldCalls;
+        }
+
+        [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]
+        private static void ColdInTheSecondOfTwoWindows()
+        {
+            ++_coldCalls;
+        }
+
+        [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]
         private static void ColdOnAnotherThreadInTheWarmUp()
         {
             ++_coldCalls;
@@ -83,6 +95,29 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             AssertionException failure = Assert.Throws<AssertionException>(() => AllocationCounter.AssertNoAllocations(ColdInTheWindow, 1, "A cold call"));
 
             Assert.That(failure.Message, Does.Contain("the JIT compiled code on this thread"), "blind to compiles, the check would count runtime tables as allocations (#277)");
+            Assert.That(failure.Message, Does.Contain(nameof(ColdInTheWindow)), "without the method's name, nobody knows what to warm (#477)");
+        }
+
+        [Test]
+        public void SummedWindowsNameEachMethodThatTheyCompiled()
+        {
+            long counted = AllocationCounter.Count(ColdInTheFirstOfTwoWindows, 1, out long compiledFirst);
+            counted += AllocationCounter.Count(ColdInTheSecondOfTwoWindows, 1, out long compiledSecond);
+
+            AssertionException failure = Assert.Throws<AssertionException>(() => AllocationCounter.AssertNoAllocations(counted, compiledFirst + compiledSecond, "Two cold calls"));
+
+            Assert.That(failure.Message, Does.Contain(nameof(ColdInTheFirstOfTwoWindows)));
+            Assert.That(failure.Message, Does.Contain(nameof(ColdInTheSecondOfTwoWindows)));
+        }
+
+        [Test]
+        public void TheTestHostNeverCompilesAWarmedMethodAgain()
+        {
+            Assert.That(
+                AppContext.TryGetSwitch("System.Runtime.TieredCompilation", out bool tiered) && !tiered,
+                Is.True,
+                "tier-1 code can call a method that the warmed code inlined, which then compiles inside a window (#477), so the test project turns tiered compilation off"
+            );
         }
 
         [Test]

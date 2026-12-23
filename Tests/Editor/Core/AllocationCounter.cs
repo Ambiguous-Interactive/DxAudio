@@ -12,7 +12,8 @@ namespace WallstopStudios.DxAudio.Tests.Editor
     /// background GC voids the thread's allocation context, so the .NET test project turns those off (#277). The units
     /// differ, but zero means no allocation on both. Warm the action first, so that first-call work is not counted.
     /// On .NET, <see cref="AssertNoAllocations"/> also fails a window in which the JIT compiled code on the calling thread,
-    /// because compiling can make that thread grow a shared runtime table, such as the cast cache.
+    /// because compiling can make that thread grow a shared runtime table, such as the cast cache. The failure names the
+    /// methods, and the .NET test project turns tiered compilation off, so that no warmed method compiles again (#477).
     /// </remarks>
     public static class AllocationCounter
     {
@@ -71,13 +72,15 @@ namespace WallstopStudios.DxAudio.Tests.Editor
         /// <param name="what">What the windows ran, for the failure message, such as "Keyed Play (1,000 calls)".</param>
         internal static void AssertNoAllocations(long counted, long compiled, string what)
         {
-            Assert.That(
-                compiled,
-                Is.Zero,
-                $"{what}: the JIT compiled code on this thread inside the measured calls (methods: {compiled}; counted: {counted} {Unit}). "
-                    + "Compiling can grow a runtime table on this thread (#277). Warm the path that the measured calls take; "
-                    + "if a loop compiled, check that the test project still turns off quick JIT for loops."
-            );
+#if !UNITY_5_3_OR_NEWER
+            if (compiled != 0L)
+            {
+                Assert.Fail(
+                    $"{what}: the JIT compiled code on this thread inside the measured calls (methods: {compiled}: {JitMethodLog.Describe(compiled)}; counted: {counted} {Unit}). "
+                        + "Compiling can grow a runtime table on this thread (#277). Warm the path that the measured calls take."
+                );
+            }
+#endif
             Assert.That(counted, Is.Zero, $"{what} allocated {counted} {Unit}.");
         }
 
@@ -105,6 +108,7 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             compiled = 0L;
             return recorder.Count == 0 ? 0 : recorder.GetSample(0).Count;
 #else
+            DateTime start = JitMethodLog.StartWindow();
             long compiledBefore = System.Runtime.JitInfo.GetCompiledMethodCount(currentThread: true);
             long before = GC.GetAllocatedBytesForCurrentThread();
             for (int call = 0; call < calls; ++call)
@@ -114,6 +118,12 @@ namespace WallstopStudios.DxAudio.Tests.Editor
 
             long allocated = GC.GetAllocatedBytesForCurrentThread() - before;
             compiled = System.Runtime.JitInfo.GetCompiledMethodCount(currentThread: true) - compiledBefore;
+            DateTime end = DateTime.UtcNow;
+            if (compiled != 0L)
+            {
+                JitMethodLog.AddWindow(start, end, compiled);
+            }
+
             return allocated;
 #endif
         }

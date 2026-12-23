@@ -49,9 +49,11 @@ AllocationCounter.AssertNoAllocations(play, 1_000, "A pooled Play");
     allocates its larger copy. Only `AssertNoAllocations` fails a window in which the JIT compiled code on the calling
     thread. To count phases or calls in separate windows, sum `Count(run, calls, out compiled)` and pass both sums to
     `AssertNoAllocations(counted, compiled, what)`, as `DspLiveVoiceCoreTests` does.
-    The project turns off quick JIT for loops, so on-stack replacement never compiles inside a window. Its
-    `DxAudio.runsettings` turns off stack allocation, which that fully optimized code would use to hide an allocation
-    that Mono and IL2CPP make. That code still folds some boxes, such as `Enum.HasFlag`; the Debug pass catches those.
+    The failure names each method (#477). The project turns off tiered compilation, so a warmed method never compiles
+    again. With it on, the runtime can replace a warmed caller's code, and the new code can call a method that the first
+    code inlined. That method then compiles inside a window, on some hosts only. The project's `DxAudio.runsettings`
+    turns off stack allocation, which fully optimized code would use to hide an allocation that Mono and IL2CPP make.
+    Optimized code still folds some boxes, such as `Enum.HasFlag`; the Debug pass catches those.
 - Plant a known allocation as a positive control: `StructKeyAllocationTests` checks one-call and many-call windows, and
   `AllocationTests.TheProfilerSeesASingleTransientAllocation` checks one transient allocation in Unity.
 - A nightly lane runs the allocation suite in an IL2CPP player, where a path can allocate that does not allocate under
