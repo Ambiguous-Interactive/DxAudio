@@ -7,6 +7,8 @@ All notable changes to this package are documented here. The format follows [Kee
 ### Added
 
 - Add allocation-free typed equality and hashing to the DxMessaging music and pause messages ([#539](https://github.com/Ambiguous-Interactive/DxAudio/issues/539)).
+- Add a `Sine` waveform to `DspPolyBlepOscillator` and its asset for a pure tone with no harmonics and no delay ([#533](https://github.com/Ambiguous-Interactive/DxAudio/issues/533)).
+- List the accepted names of each enum property under `choices` in the graph JSON specification ([#533](https://github.com/Ambiguous-Interactive/DxAudio/issues/533)).
 
 ## [0.8.0] - 2026-12-20
 

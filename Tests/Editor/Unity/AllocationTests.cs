@@ -1135,7 +1135,7 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             Assert.That(sourceGraph.TryPrepare(Rate, Frames, Channels, outNode), Is.True);
 
             float[] block = new float[Frames * Channels];
-            DspWaveform[] waveforms = { DspWaveform.Saw, DspWaveform.Square, DspWaveform.Triangle, DspWaveform.Pulse };
+            DspWaveform[] waveforms = { DspWaveform.Saw, DspWaveform.Square, DspWaveform.Triangle, DspWaveform.Pulse, DspWaveform.Sine };
             int step = 0;
 
             void Render()

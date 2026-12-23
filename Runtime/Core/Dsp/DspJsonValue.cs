@@ -26,6 +26,9 @@ namespace WallstopStudios.DxAudio
         internal bool BoolValue => _boolValue;
         internal double NumberValue => _numberValue;
         internal string StringValue => _stringValue;
+
+        /// <summary>The enum that <see cref="FromEnum{TEnum}"/> took this name from, or null for any other value.</summary>
+        internal Type EnumType => _enumType;
         internal List<DspJsonValue> ArrayItems => _array;
         internal List<KeyValuePair<string, DspJsonValue>> ObjectEntries => _object;
 
@@ -37,6 +40,7 @@ namespace WallstopStudios.DxAudio
         private readonly bool _isSingleFloat;
         private readonly float _singleValue;
         private readonly string _stringValue;
+        private readonly Type _enumType;
         private readonly List<DspJsonValue> _array;
         private readonly List<KeyValuePair<string, DspJsonValue>> _object;
 
@@ -75,10 +79,11 @@ namespace WallstopStudios.DxAudio
             _integerValue = integerValue;
         }
 
-        private DspJsonValue(string value)
+        private DspJsonValue(string value, Type enumType)
         {
             _kind = KindString;
             _stringValue = value ?? string.Empty;
+            _enumType = enumType;
         }
 
         private DspJsonValue(List<DspJsonValue> array)
@@ -115,7 +120,13 @@ namespace WallstopStudios.DxAudio
 
         internal static DspJsonValue FromString(string value)
         {
-            return new DspJsonValue(value);
+            return new DspJsonValue(value, null);
+        }
+
+        internal static DspJsonValue FromEnum<TEnum>(TEnum value)
+            where TEnum : struct, Enum
+        {
+            return new DspJsonValue(value.ToString(), typeof(TEnum));
         }
 
         internal static DspJsonValue Array()

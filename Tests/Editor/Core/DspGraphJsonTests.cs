@@ -145,6 +145,12 @@ namespace WallstopStudios.DxAudio.Tests
             ).SetName("RoundTripSourceOscillator");
 
             yield return new TestCaseData(
+                "source.oscillator",
+                (Func<DspSource>)(() => new DspPolyBlepOscillator { Waveform = DspWaveform.Sine, FrequencyHz = 392f }),
+                false
+            ).SetName("RoundTripSourceOscillatorSine");
+
+            yield return new TestCaseData(
                 "source.resonator-bank",
                 (Func<DspSource>)(
                     () =>
@@ -585,6 +591,35 @@ namespace WallstopStudios.DxAudio.Tests
                 Assert.That(specJson, Does.Contain($"\"{typeId}\""));
                 Assert.That(specMarkdown, Does.Contain($"`{typeId}`"));
             }
+        }
+
+        [Test]
+        public void TheSpecificationNamesEveryChoiceButTheUnsetOne()
+        {
+            Assert.That(DspJsonValue.TryParse(DspNodeRegistry.GenerateSpecificationJson(), out DspJsonValue root, out _), Is.True);
+            Assert.That(root.TryGetProperty("nodes", out DspJsonValue nodes), Is.True);
+            List<string> described = new();
+            foreach (DspJsonValue node in nodes.ArrayItems)
+            {
+                Assert.That(node.TryGetProperty("type", out DspJsonValue type), Is.True);
+                Assert.That(node.TryGetProperty("choices", out DspJsonValue choices), Is.True);
+                foreach (DspJsonValue choice in choices.ArrayItems)
+                {
+                    Assert.That(choice.TryGetProperty("key", out DspJsonValue key), Is.True);
+                    Assert.That(choice.TryGetProperty("values", out DspJsonValue values), Is.True);
+                    List<string> names = new();
+                    foreach (DspJsonValue value in values.ArrayItems)
+                    {
+                        names.Add(value.StringValue);
+                    }
+
+                    described.Add($"{type.StringValue} {key.StringValue}: {string.Join(" ", names)}");
+                }
+            }
+
+            Assert.That(described, Does.Contain("source.oscillator waveform: Saw Square Triangle Pulse Sine"));
+            Assert.That(described.Count, Is.EqualTo(9));
+            Assert.That(string.Join(" ", described), Does.Not.Contain("Unknown"));
         }
 
         [TestCaseSource(nameof(AllSourceCases))]

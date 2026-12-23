@@ -99,6 +99,7 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             DspAdEnvelopeAsset env = made.Track(DspAdEnvelopeAsset.Create(0.01f, 0.4f, DspEnvelopeCurve.Linear));
             DspNoiseAsset noise = made.Track(DspNoiseAsset.Create(DspNoiseColor.Pink, 0.6f));
             DspPolyBlepOscillatorAsset osc = made.Track(DspPolyBlepOscillatorAsset.Create(DspWaveform.Pulse, 330f, 0.25f, 0.7f));
+            DspPolyBlepOscillatorAsset sine = made.Track(DspPolyBlepOscillatorAsset.Create(DspWaveform.Sine, 330f));
             DspResonatorBankAsset res = made.Track(
                 DspResonatorBankAsset.Create(5, 440f, DspResonatorRatioSet.Glass, 0.5f, 0.2f, 0.4f, DspResonatorExcitation.Click, 0.002f, 0.75f)
             );
@@ -124,6 +125,8 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             Assert.That(builtOsc.FrequencyHz, Is.EqualTo(330f).Within(1e-4f));
             Assert.That(builtOsc.PulseWidth, Is.EqualTo(0.25f).Within(1e-5f));
             Assert.That(builtOsc.Gain, Is.EqualTo(0.7f).Within(1e-5f));
+            Assert.That(((DspPolyBlepOscillator)sine.CreateSource()).Waveform, Is.EqualTo(DspWaveform.Sine));
+            Assert.That(sine.Describe(), Does.StartWith("sine 330"));
             Assert.That(osc.Describe(), Does.Contain("pulse"));
 
             Assert.That(builtRes != null, Is.True);
