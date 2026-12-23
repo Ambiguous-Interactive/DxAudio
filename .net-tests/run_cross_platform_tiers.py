@@ -21,7 +21,7 @@ FIXTURE_PREFIX = "WallstopStudios.DxAudio.Tests.CrossPlatformTierTests."
 TIER_TWO_REPORT_CASE = "NonBitExactTierTwoFixturesAreReported"
 TIER_TWO_REPORT_PREFIX = "CrossPlatformTier2:"
 MIN_TIER_ONE_CASES = 15
-MIN_TIER_TWO_CASES = 39
+MIN_TIER_TWO_CASES = 40
 REQUIRED_TESTS: tuple[str, ...] = (
     "CatalogAndReferencesCoverEveryTierOneAndRegisteredNodeFixture",
     "OnlyA17FloatFeedbackFixturesCarryEditorExceptionBound",

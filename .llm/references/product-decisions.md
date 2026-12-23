@@ -166,9 +166,12 @@ fits its platforms, or a serialized-data path replaces the schema without a seco
 
 ## Fluent builders on options structs
 
-**Decision:** every options struct (`SfxCueOptions`, `MusicTrackOptions`, `SfxPlayOptions`, `MusicPlayOptions`, and any
-future options struct) exposes non-mutating, zero-allocation `readonly` fluent `With*` methods covering every option
-property alongside standard property setters and object initializers ([#471](https://github.com/Ambiguous-Interactive/DxAudio/issues/471)).
+**Decision:** each asset type is created from one options struct, never from loose parameters
+([#548](https://github.com/Ambiguous-Interactive/DxAudio/issues/548)). `SfxCue`, `MusicTrack` and `DspPartialBankAsset`
+do this, and #548 converts the older DSP assets. Every options struct (`SfxCueOptions`, `MusicTrackOptions`,
+`SfxPlayOptions`, `MusicPlayOptions`, `DspPartialBankOptions`, and any future one) exposes non-mutating, zero-allocation
+`readonly` fluent `With*` methods covering every option property alongside standard property setters and object
+initializers ([#471](https://github.com/Ambiguous-Interactive/DxAudio/issues/471)).
 
 Each `With*` method copies `this`, assigns through the property setter so `_has*` default guards stay
 single-source-of-truth (explicit `false` or `0` overrides non-zero defaults), and returns the modified copy by value.

@@ -226,12 +226,22 @@ namespace WallstopStudios.DxAudio.Tests
                 Excitation = DspResonatorExcitation.NoiseBurst,
             };
             resonator.SetSeed(3UL);
+            DspPartialBank partialBank = new()
+            {
+                DetuneCents = 8f,
+                DriftDepth = 1f,
+                DriftSeconds = 0.5f,
+            };
+            partialBank.SetSeed(6UL);
+            DspPartial[] twoPartials = { new DspPartial(1f, 1f), new DspPartial(1.5f, 0.5f) };
+            DspPartial[] onePartial = { new DspPartial(1f, 1f) };
 
             Assert.That(envelope.TryPrepare(SampleRate, BlockFrames, Channels), Is.True);
             Assert.That(whiteNoise.TryPrepare(SampleRate, BlockFrames, Channels), Is.True);
             Assert.That(pinkNoise.TryPrepare(SampleRate, BlockFrames, Channels), Is.True);
             Assert.That(oscillator.TryPrepare(SampleRate, BlockFrames, Channels), Is.True);
             Assert.That(resonator.TryPrepare(SampleRate, BlockFrames, Channels), Is.True);
+            Assert.That(partialBank.TryPrepare(SampleRate, BlockFrames, Channels), Is.True);
 
             DspGraph sourceGraph = new();
             DspResonatorBank graphResonator = new() { ModeCount = 12, RatioSet = DspResonatorRatioSet.Stretched };
@@ -265,6 +275,9 @@ namespace WallstopStudios.DxAudio.Tests
                 oscillator.Waveform = waveforms[pass % waveforms.Length];
                 oscillator.Process(block, 0, block.Length, Channels);
                 resonator.Process(block, 0, block.Length, Channels);
+                DspPartial[] partials = pass % 2 == 0 ? twoPartials : onePartial;
+                partialBank.TrySetPartials(partials, partials.Length);
+                partialBank.Process(block, 0, block.Length, Channels);
                 sourceGraph.Process(block, 0, block.Length, Channels);
                 ++pass;
             };
@@ -275,6 +288,7 @@ namespace WallstopStudios.DxAudio.Tests
                 pinkNoise.Reset();
                 oscillator.Reset();
                 resonator.Reset();
+                partialBank.Reset();
                 sourceGraph.Reset();
                 pass = 0;
             };
@@ -287,8 +301,9 @@ namespace WallstopStudios.DxAudio.Tests
                 bool noiseReady = pinkNoise.TryPrepare(SampleRate, BlockFrames, Channels);
                 bool oscReady = oscillator.TryPrepare(SampleRate, BlockFrames, Channels);
                 bool resReady = resonator.TryPrepare(SampleRate, BlockFrames, Channels);
+                bool bankReady = partialBank.TryPrepare(SampleRate, BlockFrames, Channels);
                 bool envReady = envelope.TryPrepare(SampleRate, BlockFrames, Channels);
-                reprepareOk = reprepareOk && noiseReady && oscReady && resReady && envReady;
+                reprepareOk = reprepareOk && noiseReady && oscReady && resReady && bankReady && envReady;
             };
             Action sounding = () =>
             {

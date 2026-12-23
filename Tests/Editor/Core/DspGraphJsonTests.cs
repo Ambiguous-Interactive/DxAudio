@@ -151,6 +151,26 @@ namespace WallstopStudios.DxAudio.Tests
             ).SetName("RoundTripSourceOscillatorSine");
 
             yield return new TestCaseData(
+                "source.partial-bank",
+                (Func<DspSource>)(
+                    () =>
+                    {
+                        DspPartialBank bank = new()
+                        {
+                            BaseFrequencyHz = 146.83f,
+                            Gain = 0.6f,
+                            DetuneCents = 7f,
+                            DriftDepth = 0.8f,
+                            DriftSeconds = 3f,
+                        };
+                        bank.TrySetPartials(new DspPartial[] { new DspPartial(1f, 0.9f), new DspPartial(1.498f, 0.4f) }, 2);
+                        return bank;
+                    }
+                ),
+                false
+            ).SetName("RoundTripSourcePartialBank");
+
+            yield return new TestCaseData(
                 "source.resonator-bank",
                 (Func<DspSource>)(
                     () =>
@@ -440,6 +460,26 @@ namespace WallstopStudios.DxAudio.Tests
 
         private static IEnumerable<TestCaseData> RefusedJsonCases()
         {
+            (string Name, string Partials, string Reason)[] refusedPartials =
+            {
+                ("NotAnArray", "1", "\"partials\" must be an array"),
+                ("NoAmplitude", "[{\"ratio\": 1}]", "\"partials[0]\""),
+                ("UnknownKey", "[{\"ratio\": 1, \"amplitude\": 1, \"phase\": 0}]", "\"partials[0]\""),
+                ("TextRatio", "[{\"ratio\": 1, \"amplitude\": 1}, {\"ratio\": \"high\", \"amplitude\": 1}]", "\"partials[1]\""),
+                ("NoPartials", "[]", "1 to 64 partials"),
+                ("ZeroRatio", "[{\"ratio\": 0, \"amplitude\": 1}]", "ratio above 0"),
+            };
+            foreach ((string name, string partials, string reason) in refusedPartials)
+            {
+                yield return new TestCaseData(
+                    "{\"format\": \"dxaudio-graph\", \"version\": 1, \"outputNode\": \"pad\", \"nodes\": [{\"name\": \"pad\", \"type\": \"source.partial-bank\", \"properties\": {\"partials\": "
+                        + partials
+                        + "}}], \"edges\": []}",
+                    "pad",
+                    reason
+                ).SetName("RefusesPartials" + name);
+            }
+
             yield return new TestCaseData("", "<root>", "empty").SetName("RefusesEmptyDocument");
             yield return new TestCaseData("{ not valid json", "<root>", "syntax").SetName("RefusesMalformedJson");
             yield return new TestCaseData("[]", "<root>", "object").SetName("RefusesNonObjectRoot");

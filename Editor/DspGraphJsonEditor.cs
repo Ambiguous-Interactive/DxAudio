@@ -132,6 +132,7 @@ namespace WallstopStudios.DxAudio.Editor
                 || runtimeType == typeof(DspKickDrum)
                 || runtimeType == typeof(DspNoise)
                 || runtimeType == typeof(DspParticle)
+                || runtimeType == typeof(DspPartialBank)
                 || runtimeType == typeof(DspPolyBlepOscillator)
                 || runtimeType == typeof(DspResonatorBank)
                 || runtimeType == typeof(DspSnareDrum)
@@ -710,6 +711,20 @@ namespace WallstopStudios.DxAudio.Editor
             if (source is DspParticle particle)
             {
                 return DspParticleAsset.Create(particle.DensityHz, particle.BaseFrequencyHz, particle.SpreadSemitones, particle.RandomRateHz, particle.Resonance, particle.Gain);
+            }
+
+            if (source is DspPartialBank partialBank)
+            {
+                return DspPartialBankAsset.Create(
+                    new DspPartialBankOptions(partialBank.CopyPartials())
+                    {
+                        BaseFrequencyHz = partialBank.BaseFrequencyHz,
+                        Gain = partialBank.Gain,
+                        DetuneCents = partialBank.DetuneCents,
+                        DriftDepth = partialBank.DriftDepth,
+                        DriftSeconds = partialBank.DriftSeconds,
+                    }
+                );
             }
 
             if (source is DspPolyBlepOscillator osc)
