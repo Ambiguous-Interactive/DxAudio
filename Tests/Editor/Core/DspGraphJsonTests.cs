@@ -151,11 +151,11 @@ namespace WallstopStudios.DxAudio.Tests
             ).SetName("RoundTripSourceOscillatorSine");
 
             yield return new TestCaseData(
-                "source.partial-bank",
+                "source.tone-bank",
                 (Func<DspSource>)(
                     () =>
                     {
-                        DspPartialBank bank = new()
+                        DspToneBank bank = new()
                         {
                             BaseFrequencyHz = 146.83f,
                             Gain = 0.6f,
@@ -163,12 +163,12 @@ namespace WallstopStudios.DxAudio.Tests
                             DriftDepth = 0.8f,
                             DriftSeconds = 3f,
                         };
-                        bank.TrySetPartials(new DspPartial[] { new DspPartial(1f, 0.9f), new DspPartial(1.498f, 0.4f) }, 2);
+                        bank.TrySetTones(new DspTone[] { new DspTone(1f, 0.9f), new DspTone(1.498f, 0.4f) }, 2);
                         return bank;
                     }
                 ),
                 false
-            ).SetName("RoundTripSourcePartialBank");
+            ).SetName("RoundTripSourceToneBank");
 
             yield return new TestCaseData(
                 "source.resonator-bank",
@@ -460,24 +460,24 @@ namespace WallstopStudios.DxAudio.Tests
 
         private static IEnumerable<TestCaseData> RefusedJsonCases()
         {
-            (string Name, string Partials, string Reason)[] refusedPartials =
+            (string Name, string Tones, string Reason)[] refusedTones =
             {
-                ("NotAnArray", "1", "\"partials\" must be an array"),
-                ("NoAmplitude", "[{\"ratio\": 1}]", "\"partials[0]\""),
-                ("UnknownKey", "[{\"ratio\": 1, \"amplitude\": 1, \"phase\": 0}]", "\"partials[0]\""),
-                ("TextRatio", "[{\"ratio\": 1, \"amplitude\": 1}, {\"ratio\": \"high\", \"amplitude\": 1}]", "\"partials[1]\""),
-                ("NoPartials", "[]", "1 to 64 partials"),
+                ("NotAnArray", "1", "\"tones\" must be an array"),
+                ("NoAmplitude", "[{\"ratio\": 1}]", "\"tones[0]\""),
+                ("UnknownKey", "[{\"ratio\": 1, \"amplitude\": 1, \"phase\": 0}]", "\"tones[0]\""),
+                ("TextRatio", "[{\"ratio\": 1, \"amplitude\": 1}, {\"ratio\": \"high\", \"amplitude\": 1}]", "\"tones[1]\""),
+                ("NoTones", "[]", "1 to 64 tones"),
                 ("ZeroRatio", "[{\"ratio\": 0, \"amplitude\": 1}]", "ratio above 0"),
             };
-            foreach ((string name, string partials, string reason) in refusedPartials)
+            foreach ((string name, string tones, string reason) in refusedTones)
             {
                 yield return new TestCaseData(
-                    "{\"format\": \"dxaudio-graph\", \"version\": 1, \"outputNode\": \"pad\", \"nodes\": [{\"name\": \"pad\", \"type\": \"source.partial-bank\", \"properties\": {\"partials\": "
-                        + partials
+                    "{\"format\": \"dxaudio-graph\", \"version\": 1, \"outputNode\": \"pad\", \"nodes\": [{\"name\": \"pad\", \"type\": \"source.tone-bank\", \"properties\": {\"tones\": "
+                        + tones
                         + "}}], \"edges\": []}",
                     "pad",
                     reason
-                ).SetName("RefusesPartials" + name);
+                ).SetName("RefusesTones" + name);
             }
 
             yield return new TestCaseData("", "<root>", "empty").SetName("RefusesEmptyDocument");

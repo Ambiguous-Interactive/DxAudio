@@ -826,7 +826,7 @@ WYmeSvDlqfPyCWC13o8g1YYl5tSnqHSN6OoPe9n5Z/csDbqc/VccpVQiD3W/RdAvOIGHfmNWEoeM3zws
             new TierTwoReference("source.noise", 0xA28E881888E77B08UL, 960),
             new TierTwoReference("source.particle", 0xA653038CB694D0EDUL, 960),
             new TierTwoReference("source.oscillator", 0x10623AD04EC57A51UL, 960),
-            new TierTwoReference("source.partial-bank", 0x44D4EBCC31E431C9UL, 960),
+            new TierTwoReference("source.tone-bank", 0x44D4EBCC31E431C9UL, 960),
             new TierTwoReference("source.resonator-bank", 0x30CFCC1DA740FBD9UL, 960),
             new TierTwoReference("source.snare-drum", 0xC9254297E22F0765UL, 960),
             new TierTwoReference("source.thud", 0x1A7249D70F21BFF1UL, 960),

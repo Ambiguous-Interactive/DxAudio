@@ -5,55 +5,55 @@ namespace WallstopStudios.DxAudio.Tests.Editor
     using System.Threading;
     using NUnit.Framework;
 
-    /// <summary>Tuning, level, drift and determinism tests for <see cref="DspPartialBank"/>. Runs on plain .NET and Unity EditMode.</summary>
-    public sealed class DspPartialBankTests
+    /// <summary>Tuning, level, drift and determinism tests for <see cref="DspToneBank"/>. Runs on plain .NET and Unity EditMode.</summary>
+    public sealed class DspToneBankTests
     {
         private const int SampleRate = 48_000;
         private const int BlockFrames = 512;
 
-        private static IEnumerable<TestCaseData> RefusedPartialCases()
+        private static IEnumerable<TestCaseData> RefusedToneCases()
         {
-            DspPartial tonic = new(1f, 1f);
-            const int tooMany = DspPartialBank.MaximumPartials + 1;
-            DspPartial[] oneTooMany = new DspPartial[tooMany];
+            DspTone tonic = new(1f, 1f);
+            const int tooMany = DspToneBank.MaximumTones + 1;
+            DspTone[] oneTooMany = new DspTone[tooMany];
             Array.Fill(oneTooMany, tonic);
 
-            yield return new TestCaseData(null, 1).SetName("PartialBank.Refuses.NullArray");
-            yield return new TestCaseData(new DspPartial[] { tonic }, 0).SetName("PartialBank.Refuses.NoPartials");
-            yield return new TestCaseData(new DspPartial[] { tonic }, 2).SetName("PartialBank.Refuses.CountPastTheArray");
-            yield return new TestCaseData(oneTooMany, tooMany).SetName("PartialBank.Refuses.OnePartialTooMany");
-            yield return new TestCaseData(new DspPartial[] { tonic, new DspPartial() }, 2).SetName("PartialBank.Refuses.UnsetPartial");
-            yield return new TestCaseData(new DspPartial[] { tonic, new DspPartial(-1f, 1f) }, 2).SetName("PartialBank.Refuses.NegativeRatio");
-            yield return new TestCaseData(new DspPartial[] { tonic, new DspPartial(float.NaN, 1f) }, 2).SetName("PartialBank.Refuses.NanRatio");
-            yield return new TestCaseData(new DspPartial[] { tonic, new DspPartial(2f, -0.1f) }, 2).SetName("PartialBank.Refuses.NegativeAmplitude");
-            yield return new TestCaseData(new DspPartial[] { tonic, new DspPartial(2f, float.PositiveInfinity) }, 2).SetName("PartialBank.Refuses.InfiniteAmplitude");
-            yield return new TestCaseData(new DspPartial[] { new DspPartial(1f, 0f), new DspPartial(2f, 0f) }, 2).SetName("PartialBank.Refuses.AllSilent");
+            yield return new TestCaseData(null, 1).SetName("ToneBank.Refuses.NullArray");
+            yield return new TestCaseData(new DspTone[] { tonic }, 0).SetName("ToneBank.Refuses.NoTones");
+            yield return new TestCaseData(new DspTone[] { tonic }, 2).SetName("ToneBank.Refuses.CountPastTheArray");
+            yield return new TestCaseData(oneTooMany, tooMany).SetName("ToneBank.Refuses.OneToneTooMany");
+            yield return new TestCaseData(new DspTone[] { tonic, new DspTone() }, 2).SetName("ToneBank.Refuses.UnsetTone");
+            yield return new TestCaseData(new DspTone[] { tonic, new DspTone(-1f, 1f) }, 2).SetName("ToneBank.Refuses.NegativeRatio");
+            yield return new TestCaseData(new DspTone[] { tonic, new DspTone(float.NaN, 1f) }, 2).SetName("ToneBank.Refuses.NanRatio");
+            yield return new TestCaseData(new DspTone[] { tonic, new DspTone(2f, -0.1f) }, 2).SetName("ToneBank.Refuses.NegativeAmplitude");
+            yield return new TestCaseData(new DspTone[] { tonic, new DspTone(2f, float.PositiveInfinity) }, 2).SetName("ToneBank.Refuses.InfiniteAmplitude");
+            yield return new TestCaseData(new DspTone[] { new DspTone(1f, 0f), new DspTone(2f, 0f) }, 2).SetName("ToneBank.Refuses.AllSilent");
         }
 
-        private static DspPartialBank Bank(params DspPartial[] partials)
+        private static DspToneBank Bank(params DspTone[] tones)
         {
-            DspPartialBank bank = new();
-            Assert.That(bank.TrySetPartials(partials, partials.Length), Is.True);
+            DspToneBank bank = new();
+            Assert.That(bank.TrySetTones(tones, tones.Length), Is.True);
             return bank;
         }
 
-        private static DspPartialBank FullBank()
+        private static DspToneBank FullBank()
         {
-            DspPartial[] partials = new DspPartial[DspPartialBank.MaximumPartials];
-            for (int index = 0; index < DspPartialBank.MaximumPartials; ++index)
+            DspTone[] tones = new DspTone[DspToneBank.MaximumTones];
+            for (int index = 0; index < DspToneBank.MaximumTones; ++index)
             {
-                partials[index] = new DspPartial(index + 1f, 1f / (index + 1f));
+                tones[index] = new DspTone(index + 1f, 1f / (index + 1f));
             }
 
-            return Bank(partials);
+            return Bank(tones);
         }
 
-        private static DspPartialBank DriftingPair(float detuneCents)
+        private static DspToneBank DriftingPair(float detuneCents)
         {
-            DspPartialBank bank = Bank(new DspPartial(1f, 1f), new DspPartial(1f, 1f));
+            DspToneBank bank = Bank(new DspTone(1f, 1f), new DspTone(1f, 1f));
             bank.DetuneCents = detuneCents;
             bank.DriftDepth = 1f;
-            bank.DriftSeconds = DspPartialBank.MinimumDriftSeconds;
+            bank.DriftSeconds = DspToneBank.MinimumDriftSeconds;
             return bank;
         }
 
@@ -124,9 +124,9 @@ namespace WallstopStudios.DxAudio.Tests.Editor
         [TestCase(55f)]
         [TestCase(440f)]
         [TestCase(7_993f)]
-        public void OnePartialMatchesTheSineOscillator(float frequencyHz)
+        public void OneToneMatchesTheSineOscillator(float frequencyHz)
         {
-            DspPartialBank bank = Bank(new DspPartial(1f, 0.3f));
+            DspToneBank bank = Bank(new DspTone(1f, 0.3f));
             bank.BaseFrequencyHz = frequencyHz;
             DspPolyBlepOscillator sine = new() { Waveform = DspWaveform.Sine, FrequencyHz = frequencyHz };
             Assert.That(bank.TryPrepare(SampleRate, BlockFrames, 1), Is.True);
@@ -138,13 +138,13 @@ namespace WallstopStudios.DxAudio.Tests.Editor
         }
 
         [Test]
-        public void TheLastPartialOfAFullBankSounds()
+        public void TheLastToneOfAFullBankSounds()
         {
-            DspPartial[] partials = new DspPartial[DspPartialBank.MaximumPartials];
-            Array.Fill(partials, new DspPartial(1f, 0f));
-            partials[DspPartialBank.MaximumPartials - 1] = new DspPartial(1f, 1f);
-            DspPartialBank full = Bank(partials);
-            DspPartialBank lone = Bank(new DspPartial(1f, 1f));
+            DspTone[] tones = new DspTone[DspToneBank.MaximumTones];
+            Array.Fill(tones, new DspTone(1f, 0f));
+            tones[DspToneBank.MaximumTones - 1] = new DspTone(1f, 1f);
+            DspToneBank full = Bank(tones);
+            DspToneBank lone = Bank(new DspTone(1f, 1f));
             Assert.That(full.TryPrepare(SampleRate, BlockFrames, 1), Is.True);
             Assert.That(lone.TryPrepare(SampleRate, BlockFrames, 1), Is.True);
 
@@ -155,7 +155,7 @@ namespace WallstopStudios.DxAudio.Tests.Editor
         public void ASeedReplaysExactlyWhateverTheBlockSize()
         {
             const int frames = SampleRate * 2;
-            DspPartialBank bank = FullBank();
+            DspToneBank bank = FullBank();
             bank.DetuneCents = 12f;
             bank.DriftDepth = 1f;
             bank.DriftSeconds = 0.5f;
@@ -178,11 +178,11 @@ namespace WallstopStudios.DxAudio.Tests.Editor
         [TestCase(1f)]
         public void AFullBankNeverExceedsFullScale(float driftDepth)
         {
-            DspPartialBank bank = FullBank();
+            DspToneBank bank = FullBank();
             bank.BaseFrequencyHz = 110f;
-            bank.DetuneCents = DspPartialBank.MaximumDetuneCents;
+            bank.DetuneCents = DspToneBank.MaximumDetuneCents;
             bank.DriftDepth = driftDepth;
-            bank.DriftSeconds = DspPartialBank.MinimumDriftSeconds;
+            bank.DriftSeconds = DspToneBank.MinimumDriftSeconds;
             Assert.That(bank.TryPrepare(SampleRate, BlockFrames, 1), Is.True);
 
             AudioLevelSummary level = AudioMeasure.MeasureLevel(Render(bank, SampleRate * 60));
@@ -195,10 +195,10 @@ namespace WallstopStudios.DxAudio.Tests.Editor
         [Test]
         public void DriftMovesTheLevelButAddsNoNoiseAroundAPureTone()
         {
-            DspPartialBank bank = Bank(new DspPartial(1f, 1f));
+            DspToneBank bank = Bank(new DspTone(1f, 1f));
             bank.BaseFrequencyHz = 440f;
             bank.DriftDepth = 1f;
-            bank.DriftSeconds = DspPartialBank.MinimumDriftSeconds;
+            bank.DriftSeconds = DspToneBank.MinimumDriftSeconds;
             Assert.That(bank.TryPrepare(SampleRate, BlockFrames, 1), Is.True);
             const int seconds = 20;
             float[] samples = Render(bank, SampleRate * seconds);
@@ -223,18 +223,18 @@ namespace WallstopStudios.DxAudio.Tests.Editor
         }
 
         [Test]
-        public void APartialKeepsItsDriftWhenOthersAreAdded()
+        public void AToneKeepsItsDriftWhenOthersAreAdded()
         {
-            DspPartialBank alone = Bank(new DspPartial(1f, 1f));
-            DspPartialBank joined = Bank(new DspPartial(1f, 1f), new DspPartial(500f, 1f), new DspPartial(500f, 2f));
-            foreach (DspPartialBank bank in new DspPartialBank[] { alone, joined })
+            DspToneBank alone = Bank(new DspTone(1f, 1f));
+            DspToneBank joined = Bank(new DspTone(1f, 1f), new DspTone(500f, 1f), new DspTone(500f, 2f));
+            foreach (DspToneBank bank in new DspToneBank[] { alone, joined })
             {
                 bank.DriftDepth = 1f;
                 bank.SetSeed(9UL);
                 Assert.That(bank.TryPrepare(SampleRate, BlockFrames, 1), Is.True);
             }
 
-            // The added partials sit above the band, so they are silent and only the shared level sum tells the two apart.
+            // The added tones sit above the band, so they are silent and only the shared level sum tells the two apart.
             alone.Gain = 0.25f;
             float[] expected = Render(alone, SampleRate);
 
@@ -247,10 +247,10 @@ namespace WallstopStudios.DxAudio.Tests.Editor
         [TestCase(2, 30d)]
         public void DetuneRunsEvenlyFromBelowPitchToAbove(int audible, double expectedCents)
         {
-            // Every partial shares one ratio and only one is audible, so its pitch is the detuning of its place.
-            DspPartial[] partials = { new DspPartial(1f, 0f), new DspPartial(1f, 0f), new DspPartial(1f, 0f) };
-            partials[audible] = new DspPartial(1f, 1f);
-            DspPartialBank bank = Bank(partials);
+            // Every tone shares one ratio and only one is audible, so its pitch is the detuning of its place.
+            DspTone[] tones = { new DspTone(1f, 0f), new DspTone(1f, 0f), new DspTone(1f, 0f) };
+            tones[audible] = new DspTone(1f, 1f);
+            DspToneBank bank = Bank(tones);
             bank.BaseFrequencyHz = 1_000f;
             bank.DetuneCents = 30f;
             DspPolyBlepOscillator sine = new() { Waveform = DspWaveform.Sine, FrequencyHz = (float)(1_000d * Math.Pow(2d, expectedCents / 1_200d)) };
@@ -262,19 +262,19 @@ namespace WallstopStudios.DxAudio.Tests.Editor
 
         [TestCase(0.001f, 100f)]
         [TestCase(6f, 3_700f)]
-        public void APartialOutsideTheBandFadesOutAndLeavesTheOthersAlone(float ratio, float outsideHz)
+        public void AToneOutsideTheBandFadesOutAndLeavesTheOthersAlone(float ratio, float outsideHz)
         {
-            // The second partial starts in the band, at 6 Hz or 18 kHz, and the new base takes it to 0.1 Hz or 22.2 kHz.
+            // The second tone starts in the band, at 6 Hz or 18 kHz, and the new base takes it to 0.1 Hz or 22.2 kHz.
             float insideHz = ratio < 1f ? 6_000f : 3_000f;
-            DspPartialBank bank = Bank(new DspPartial(1f, 1f), new DspPartial(ratio, 1f));
-            DspPartialBank lone = Bank(new DspPartial(1f, 1f));
-            foreach (DspPartialBank each in new DspPartialBank[] { bank, lone })
+            DspToneBank bank = Bank(new DspTone(1f, 1f), new DspTone(ratio, 1f));
+            DspToneBank lone = Bank(new DspTone(1f, 1f));
+            foreach (DspToneBank each in new DspToneBank[] { bank, lone })
             {
                 each.BaseFrequencyHz = insideHz;
                 Assert.That(each.TryPrepare(SampleRate, BlockFrames, 1), Is.True);
             }
 
-            // One partial alone at half the gain renders the first partial's share, so the rest is the second partial.
+            // One tone alone at half the gain renders the first tone's share, so the rest is the second tone.
             lone.Gain = 0.5f;
             const int beforeFrames = 1_997;
             float[] before = Difference(Render(bank, beforeFrames), Render(lone, beforeFrames));
@@ -284,39 +284,39 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             lone.BaseFrequencyHz = outsideHz;
             float[] after = Difference(Render(bank, SampleRate / 10), Render(lone, SampleRate / 10));
 
-            Assert.That(Peak(after, 0, SampleRate / 400), Is.GreaterThan(0.2f), "the partial fades and does not stop at once");
-            Assert.That(Peak(after, SampleRate / 40, SampleRate / 20), Is.LessThan(1e-6f), "only the partial inside the band is left");
+            Assert.That(Peak(after, 0, SampleRate / 400), Is.GreaterThan(0.2f), "the tone fades and does not stop at once");
+            Assert.That(Peak(after, SampleRate / 40, SampleRate / 20), Is.LessThan(1e-6f), "only the tone inside the band is left");
         }
 
         [Test]
-        public void NewPartialsFadeInWithoutAClick()
+        public void NewTonesFadeInWithoutAClick()
         {
-            DspPartialBank bank = Bank(new DspPartial(1f, 1f));
+            DspToneBank bank = Bank(new DspTone(1f, 1f));
             bank.BaseFrequencyHz = 101f;
             Assert.That(bank.TryPrepare(SampleRate, BlockFrames, 1), Is.True);
             float[] before = Render(bank, SampleRate / 4 / BlockFrames * BlockFrames);
             float steady = LargestStep(before, 0, before.Length);
 
-            Assert.That(bank.TrySetPartials(new DspPartial[] { new DspPartial(1f, 0.5f), new DspPartial(5f, 0.5f) }, 2), Is.True);
+            Assert.That(bank.TrySetTones(new DspTone[] { new DspTone(1f, 0.5f), new DspTone(5f, 0.5f) }, 2), Is.True);
             float[] after = Render(bank, SampleRate);
 
-            Assert.That(bank.PartialCount, Is.EqualTo(2));
+            Assert.That(bank.ToneCount, Is.EqualTo(2));
             Assert.That(Math.Abs(after[0] - before[before.Length - 1]), Is.LessThan(steady * 1.05f), "no step at the change");
-            Assert.That(LargestStep(after, 0, after.Length), Is.LessThan(steady * 3.1f), "no step above the new partials' own slope");
+            Assert.That(LargestStep(after, 0, after.Length), Is.LessThan(steady * 3.1f), "no step above the new tones' own slope");
             Assert.That(AudioMeasure.TryMeasureBandEnergyFraction(after, SampleRate, 450f, 550f, out float fraction), Is.True);
-            Assert.That(fraction, Is.EqualTo(0.5f).Within(0.02f), "the new partial takes half of the level");
+            Assert.That(fraction, Is.EqualTo(0.5f).Within(0.02f), "the new tone takes half of the level");
         }
 
         [Test]
-        public void ASilencedPartialFadesAtItsLastPitch()
+        public void ASilencedToneFadesAtItsLastPitch()
         {
-            DspPartialBank bank = Bank(new DspPartial(1f, 1f));
+            DspToneBank bank = Bank(new DspTone(1f, 1f));
             bank.BaseFrequencyHz = 203f;
             Assert.That(bank.TryPrepare(SampleRate, BlockFrames, 1), Is.True);
             float[] before = Render(bank, SampleRate / 10);
 
-            // The old partial goes silent and gets a ratio that would play 4 kHz, and a new one takes over at 203 Hz.
-            Assert.That(bank.TrySetPartials(new DspPartial[] { new DspPartial(20f, 0f), new DspPartial(1f, 1f) }, 2), Is.True);
+            // The old tone goes silent and gets a ratio that would play 4 kHz, and a new one takes over at 203 Hz.
+            Assert.That(bank.TrySetTones(new DspTone[] { new DspTone(20f, 0f), new DspTone(1f, 1f) }, 2), Is.True);
             float[] fade = Render(bank, SampleRate / 25);
 
             float steady = LargestStep(before, 0, before.Length);
@@ -327,12 +327,12 @@ namespace WallstopStudios.DxAudio.Tests.Editor
         [Test]
         public void AReusedBankMatchesAFreshOne()
         {
-            DspPartialBank reused = DriftingPair(0f);
+            DspToneBank reused = DriftingPair(0f);
             Assert.That(reused.TryPrepare(44_100, BlockFrames, 1), Is.True);
             Render(reused, BlockFrames);
 
             Assert.That(reused.TryPrepare(SampleRate, BlockFrames, 1), Is.True);
-            DspPartialBank fresh = DriftingPair(0f);
+            DspToneBank fresh = DriftingPair(0f);
             Assert.That(fresh.TryPrepare(SampleRate, BlockFrames, 1), Is.True);
             Assert.That(Render(reused, BlockFrames), Is.EqualTo(Render(fresh, BlockFrames)), "prepared again at another rate");
 
@@ -342,28 +342,28 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             Assert.That(fresh.TryPrepare(SampleRate, BlockFrames, 1), Is.True);
             Assert.That(Render(reused, SampleRate), Is.EqualTo(Render(fresh, SampleRate)), "detuned and reset");
 
-            Assert.That(reused.TrySetPartials(new DspPartial[] { new DspPartial(1f, 1f) }, 1), Is.True);
+            Assert.That(reused.TrySetTones(new DspTone[] { new DspTone(1f, 1f) }, 1), Is.True);
             reused.Reset();
-            fresh = Bank(new DspPartial(1f, 1f));
+            fresh = Bank(new DspTone(1f, 1f));
             fresh.DetuneCents = reused.DetuneCents;
             fresh.DriftDepth = reused.DriftDepth;
             fresh.DriftSeconds = reused.DriftSeconds;
             Assert.That(fresh.TryPrepare(SampleRate, BlockFrames, 1), Is.True);
-            Assert.That(Render(reused, SampleRate), Is.EqualTo(Render(fresh, SampleRate)), "a removed partial leaves nothing behind after a reset");
+            Assert.That(Render(reused, SampleRate), Is.EqualTo(Render(fresh, SampleRate)), "a removed tone leaves nothing behind after a reset");
 
-            DspPartial[] pair = { new DspPartial(1f, 1f), new DspPartial(1f, 1f) };
-            Assert.That(reused.TrySetPartials(pair, 2) && fresh.TrySetPartials(pair, 2), Is.True);
+            DspTone[] pair = { new DspTone(1f, 1f), new DspTone(1f, 1f) };
+            Assert.That(reused.TrySetTones(pair, 2) && fresh.TrySetTones(pair, 2), Is.True);
             Assert.That(Render(reused, SampleRate), Is.EqualTo(Render(fresh, SampleRate)), "it drifts from the start of its stream when it returns");
         }
 
         [Test]
-        public void PartialsSetFromAnotherThreadNeverBreakTheLevel()
+        public void TonesSetFromAnotherThreadNeverBreakTheLevel()
         {
-            // A half-finished write can leave both partials silent, or make a quiet partial loud between two reads.
-            DspPartial[] first = { new DspPartial(1f, 1f), new DspPartial(1.5f, 0f) };
-            DspPartial[] second = { new DspPartial(1f, 0f), new DspPartial(1.5f, 1f) };
-            DspPartial[] quiet = { new DspPartial(1f, 0.001f) };
-            DspPartialBank bank = Bank(first);
+            // A half-finished write can leave both tones silent, or make a quiet tone loud between two reads.
+            DspTone[] first = { new DspTone(1f, 1f), new DspTone(1.5f, 0f) };
+            DspTone[] second = { new DspTone(1f, 0f), new DspTone(1.5f, 1f) };
+            DspTone[] quiet = { new DspTone(1f, 0.001f) };
+            DspToneBank bank = Bank(first);
             Assert.That(bank.TryPrepare(8_000, 80, 1), Is.True);
             float[] block = new float[80];
             bank.Process(block, 0, block.Length, 1);
@@ -373,9 +373,9 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             {
                 while (!done.IsSet)
                 {
-                    bank.TrySetPartials(first, 2);
-                    bank.TrySetPartials(second, 2);
-                    bank.TrySetPartials(quiet, 1);
+                    bank.TrySetTones(first, 2);
+                    bank.TrySetTones(second, 2);
+                    bank.TrySetTones(quiet, 1);
                 }
             });
             writer.Start();
@@ -413,10 +413,10 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             List<float[]> swells = new();
             foreach (int sampleRate in new int[] { 44_100, SampleRate, 96_000 })
             {
-                DspPartialBank bank = Bank(new DspPartial(1f, 1f));
+                DspToneBank bank = Bank(new DspTone(1f, 1f));
                 bank.BaseFrequencyHz = 1_000f;
                 bank.DriftDepth = 1f;
-                bank.DriftSeconds = DspPartialBank.MinimumDriftSeconds;
+                bank.DriftSeconds = DspToneBank.MinimumDriftSeconds;
                 bank.SetSeed(5UL);
                 Assert.That(bank.TryPrepare(sampleRate, BlockFrames, 1), Is.True);
                 swells.Add(Swell(Render(bank, sampleRate * 10), sampleRate / 100));
@@ -427,17 +427,17 @@ namespace WallstopStudios.DxAudio.Tests.Editor
         }
 
         [Test]
-        public void EachPartialDriftsOnItsOwn()
+        public void EachToneDriftsOnItsOwn()
         {
             List<float[]> swells = new();
             for (int audible = 0; audible < 2; ++audible)
             {
-                DspPartial[] partials = { new DspPartial(1f, 0f), new DspPartial(1f, 0f) };
-                partials[audible] = new DspPartial(1f, 1f);
-                DspPartialBank bank = Bank(partials);
+                DspTone[] tones = { new DspTone(1f, 0f), new DspTone(1f, 0f) };
+                tones[audible] = new DspTone(1f, 1f);
+                DspToneBank bank = Bank(tones);
                 bank.BaseFrequencyHz = 1_000f;
                 bank.DriftDepth = 1f;
-                bank.DriftSeconds = DspPartialBank.MinimumDriftSeconds;
+                bank.DriftSeconds = DspToneBank.MinimumDriftSeconds;
                 Assert.That(bank.TryPrepare(SampleRate, BlockFrames, 1), Is.True);
                 swells.Add(Swell(Render(bank, SampleRate * 10), SampleRate / 100));
             }
@@ -448,9 +448,9 @@ namespace WallstopStudios.DxAudio.Tests.Editor
         [Test]
         public void ASeedChangedDuringPlaybackSteersTheDriftWithoutAClick()
         {
-            DspPartialBank changed = DriftingPair(0f);
-            DspPartialBank unchanged = DriftingPair(0f);
-            foreach (DspPartialBank bank in new DspPartialBank[] { changed, unchanged })
+            DspToneBank changed = DriftingPair(0f);
+            DspToneBank unchanged = DriftingPair(0f);
+            foreach (DspToneBank bank in new DspToneBank[] { changed, unchanged })
             {
                 bank.BaseFrequencyHz = 1_003f;
                 Assert.That(bank.TryPrepare(SampleRate, BlockFrames, 1), Is.True);
@@ -472,7 +472,7 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             float[] travel = new float[2];
             for (int index = 0; index < 2; ++index)
             {
-                DspPartialBank bank = Bank(new DspPartial(1f, 1f));
+                DspToneBank bank = Bank(new DspTone(1f, 1f));
                 bank.BaseFrequencyHz = 1_000f;
                 bank.DriftDepth = 1f;
                 bank.DriftSeconds = driftSeconds[index];
@@ -488,31 +488,31 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             Assert.That(travel[1] * 4f, Is.LessThan(travel[0]), "16 times the drift time moves the level far less");
         }
 
-        [TestCaseSource(nameof(RefusedPartialCases))]
-        public void UnusablePartialsAreRefusedAndChangeNothing(DspPartial[] partials, int count)
+        [TestCaseSource(nameof(RefusedToneCases))]
+        public void UnusableTonesAreRefusedAndChangeNothing(DspTone[] tones, int count)
         {
-            DspPartialBank bank = Bank(new DspPartial(2f, 0.5f));
+            DspToneBank bank = Bank(new DspTone(2f, 0.5f));
 
-            Assert.That(bank.TrySetPartials(partials, count), Is.False);
+            Assert.That(bank.TrySetTones(tones, count), Is.False);
 
-            Assert.That(bank.PartialCount, Is.EqualTo(1));
-            Assert.That(bank.CopyPartials(), Is.EqualTo(new DspPartial[] { new DspPartial(2f, 0.5f) }));
+            Assert.That(bank.ToneCount, Is.EqualTo(1));
+            Assert.That(bank.CopyTones(), Is.EqualTo(new DspTone[] { new DspTone(2f, 0.5f) }));
         }
 
         [Test]
         public void OptionsStartAtTheDefaultsOfTheBank()
         {
-            DspPartialBank bank = new();
-            DspPartialBankOptions options = new();
+            DspToneBank bank = new();
+            DspToneBankOptions options = new();
 
-            Assert.That(options.Partials == null, Is.True);
+            Assert.That(options.Tones == null, Is.True);
             Assert.That(options.BaseFrequencyHz, Is.EqualTo(bank.BaseFrequencyHz));
             Assert.That(options.Gain, Is.EqualTo(bank.Gain));
             Assert.That(options.DetuneCents, Is.EqualTo(bank.DetuneCents));
             Assert.That(options.DriftDepth, Is.EqualTo(bank.DriftDepth));
             Assert.That(options.DriftSeconds, Is.EqualTo(bank.DriftSeconds));
 
-            DspPartialBankOptions silent = options.WithGain(0f).WithBaseFrequencyHz(0f).WithDriftSeconds(0f);
+            DspToneBankOptions silent = options.WithGain(0f).WithBaseFrequencyHz(0f).WithDriftSeconds(0f);
             Assert.That(silent.Gain, Is.EqualTo(0f), "an explicit zero replaces a default");
             Assert.That(silent.BaseFrequencyHz, Is.EqualTo(0f));
             Assert.That(silent.DriftSeconds, Is.EqualTo(0f));
@@ -521,25 +521,25 @@ namespace WallstopStudios.DxAudio.Tests.Editor
         [Test]
         public void FluentOptionsMatchInitializersAndLeaveTheTemplateAsItWas()
         {
-            DspPartial[] partials = { new DspPartial(1f, 1f) };
-            DspPartialBankOptions template = DspPartialBankOptions.Default;
-            DspPartialBankOptions[] steps =
+            DspTone[] tones = { new DspTone(1f, 1f) };
+            DspToneBankOptions template = DspToneBankOptions.Default;
+            DspToneBankOptions[] steps =
             {
-                template.WithPartials(partials),
+                template.WithTones(tones),
                 template.WithBaseFrequencyHz(147f),
                 template.WithGain(0.6f),
                 template.WithDetuneCents(7f),
                 template.WithDriftDepth(0.5f),
                 template.WithDriftSeconds(3f),
             };
-            DspPartialBankOptions[] expected =
+            DspToneBankOptions[] expected =
             {
-                new DspPartialBankOptions(partials),
-                new DspPartialBankOptions { BaseFrequencyHz = 147f },
-                new DspPartialBankOptions { Gain = 0.6f },
-                new DspPartialBankOptions { DetuneCents = 7f },
-                new DspPartialBankOptions { DriftDepth = 0.5f },
-                new DspPartialBankOptions { DriftSeconds = 3f },
+                new DspToneBankOptions(tones),
+                new DspToneBankOptions { BaseFrequencyHz = 147f },
+                new DspToneBankOptions { Gain = 0.6f },
+                new DspToneBankOptions { DetuneCents = 7f },
+                new DspToneBankOptions { DriftDepth = 0.5f },
+                new DspToneBankOptions { DriftSeconds = 3f },
             };
 
             int count = steps.Length;
@@ -551,14 +551,14 @@ namespace WallstopStudios.DxAudio.Tests.Editor
                 Assert.That(steps[index].GetHashCode(), Is.Not.EqualTo(template.GetHashCode()), $"step {index}");
             }
 
-            Assert.That(template, Is.EqualTo(new DspPartialBankOptions()));
+            Assert.That(template, Is.EqualTo(new DspToneBankOptions()));
         }
 
         [Test]
         public void FluentOptionsAllocateNothing()
         {
-            DspPartial[] partials = { new DspPartial(1f, 1f) };
-            DspPartialBankOptions expected = new(partials)
+            DspTone[] tones = { new DspTone(1f, 1f) };
+            DspToneBankOptions expected = new(tones)
             {
                 BaseFrequencyHz = 147f,
                 Gain = 0f,
@@ -569,8 +569,8 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             int matches = 0;
             Action build = () =>
             {
-                DspPartialBankOptions options = DspPartialBankOptions
-                    .Default.WithPartials(partials)
+                DspToneBankOptions options = DspToneBankOptions
+                    .Default.WithTones(tones)
                     .WithBaseFrequencyHz(147f)
                     .WithGain(0f)
                     .WithDetuneCents(7f)
@@ -583,20 +583,20 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             };
             build();
 
-            AllocationCounter.AssertNoAllocations(build, 1_000, "Fluent DspPartialBankOptions");
+            AllocationCounter.AssertNoAllocations(build, 1_000, "Fluent DspToneBankOptions");
             Assert.That(matches, Is.EqualTo(1_001));
         }
 
         [Test]
-        public void PartialsCompareAndHashByValue()
+        public void TonesCompareAndHashByValue()
         {
-            DspPartial partial = new(1.5f, 0.25f);
+            DspTone tone = new(1.5f, 0.25f);
 
-            Assert.That(partial.Equals((object)new DspPartial(1.5f, 0.25f)), Is.True);
-            Assert.That(partial.GetHashCode(), Is.EqualTo(new DspPartial(1.5f, 0.25f).GetHashCode()));
-            Assert.That(partial.Equals(new DspPartial(1.25f, 0.25f)), Is.False);
-            Assert.That(partial.Equals(new DspPartial(1.5f, 0.5f)), Is.False);
-            Assert.That(partial.Equals(null), Is.False);
+            Assert.That(tone.Equals((object)new DspTone(1.5f, 0.25f)), Is.True);
+            Assert.That(tone.GetHashCode(), Is.EqualTo(new DspTone(1.5f, 0.25f).GetHashCode()));
+            Assert.That(tone.Equals(new DspTone(1.25f, 0.25f)), Is.False);
+            Assert.That(tone.Equals(new DspTone(1.5f, 0.5f)), Is.False);
+            Assert.That(tone.Equals(null), Is.False);
         }
     }
 }

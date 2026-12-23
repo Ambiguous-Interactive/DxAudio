@@ -644,48 +644,43 @@ namespace WallstopStudios.DxAudio.Tests.Editor
         }
 
         [Test]
-        public void APartialBankAssetBuildsItsPartialsAndRefusesUnusableOnes()
+        public void AToneBankAssetBuildsItsTonesAndRefusesUnusableOnes()
         {
             using MadeObjects made = new();
-            DspPartial[] partials = { new DspPartial(1f, 0.8f), new DspPartial(1.5f, 0.4f) };
-            DspPartialBankOptions options = new DspPartialBankOptions(partials)
-                .WithBaseFrequencyHz(147f)
-                .WithGain(0.6f)
-                .WithDetuneCents(7f)
-                .WithDriftDepth(0.5f)
-                .WithDriftSeconds(3f);
-            DspPartialBankAsset asset = made.Track(DspPartialBankAsset.Create(in options));
-            partials[0] = new DspPartial();
+            DspTone[] tones = { new DspTone(1f, 0.8f), new DspTone(1.5f, 0.4f) };
+            DspToneBankOptions options = new DspToneBankOptions(tones).WithBaseFrequencyHz(147f).WithGain(0.6f).WithDetuneCents(7f).WithDriftDepth(0.5f).WithDriftSeconds(3f);
+            DspToneBankAsset asset = made.Track(DspToneBankAsset.Create(in options));
+            tones[0] = new DspTone();
 
-            Assert.That(asset.HasValidPartials, Is.True);
-            Assert.That(asset.CreateSource() is DspPartialBank, Is.True);
-            DspPartialBank bank = (DspPartialBank)asset.CreateSource();
-            Assert.That(bank.CopyPartials(), Is.EqualTo(new DspPartial[] { new DspPartial(1f, 0.8f), new DspPartial(1.5f, 0.4f) }), "the asset keeps its own copy");
+            Assert.That(asset.HasValidTones, Is.True);
+            Assert.That(asset.CreateSource() is DspToneBank, Is.True);
+            DspToneBank bank = (DspToneBank)asset.CreateSource();
+            Assert.That(bank.CopyTones(), Is.EqualTo(new DspTone[] { new DspTone(1f, 0.8f), new DspTone(1.5f, 0.4f) }), "the asset keeps its own copy");
             Assert.That(bank.BaseFrequencyHz, Is.EqualTo(147f));
             Assert.That(bank.Gain, Is.EqualTo(0.6f));
             Assert.That(bank.DetuneCents, Is.EqualTo(7f));
             Assert.That(bank.DriftDepth, Is.EqualTo(0.5f));
             Assert.That(bank.DriftSeconds, Is.EqualTo(3f));
-            Assert.That(asset.Describe(), Does.StartWith("2 partials, 147 Hz"));
+            Assert.That(asset.Describe(), Does.StartWith("2 tones, 147 Hz"));
 
-            DspPartialBankAsset menuAsset = made.Track(DspPartialBankAsset.Create(new DspPartialBankOptions()));
-            Assert.That(((DspPartialBank)menuAsset.CreateSource()).CopyPartials(), Is.EqualTo(new DspPartialBank().CopyPartials()));
+            DspToneBankAsset menuAsset = made.Track(DspToneBankAsset.Create(new DspToneBankOptions()));
+            Assert.That(((DspToneBank)menuAsset.CreateSource()).CopyTones(), Is.EqualTo(new DspToneBank().CopyTones()));
 
-            DspPartialBankAsset clamped = made.Track(
-                DspPartialBankAsset.Create(DspPartialBankOptions.Default.WithBaseFrequencyHz(1f).WithGain(2f).WithDetuneCents(-1f).WithDriftDepth(float.NaN).WithDriftSeconds(100f))
+            DspToneBankAsset clamped = made.Track(
+                DspToneBankAsset.Create(DspToneBankOptions.Default.WithBaseFrequencyHz(1f).WithGain(2f).WithDetuneCents(-1f).WithDriftDepth(float.NaN).WithDriftSeconds(100f))
             );
-            Assert.That(clamped.BaseFrequencyHz, Is.EqualTo(DspPartialBank.MinimumBaseFrequencyHz));
+            Assert.That(clamped.BaseFrequencyHz, Is.EqualTo(DspToneBank.MinimumBaseFrequencyHz));
             Assert.That(clamped.Gain, Is.EqualTo(1f));
             Assert.That(clamped.DetuneCents, Is.EqualTo(0f));
             Assert.That(clamped.DriftDepth, Is.EqualTo(0f));
-            Assert.That(clamped.DriftSeconds, Is.EqualTo(DspPartialBank.MaximumDriftSeconds));
+            Assert.That(clamped.DriftSeconds, Is.EqualTo(DspToneBank.MaximumDriftSeconds));
 
             SerializedObject serialized = new(menuAsset);
-            serialized.FindProperty("_partials").arraySize = 0;
+            serialized.FindProperty("_tones").arraySize = 0;
             serialized.ApplyModifiedPropertiesWithoutUndo();
-            Assert.That(menuAsset.HasValidPartials, Is.False);
+            Assert.That(menuAsset.HasValidTones, Is.False);
             Assert.That(menuAsset.CreateSource() == null, Is.True);
-            Assert.That(menuAsset.Describe(), Does.StartWith("invalid partials"));
+            Assert.That(menuAsset.Describe(), Does.StartWith("invalid tones"));
         }
 
         [Test]
