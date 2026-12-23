@@ -12,11 +12,12 @@ namespace WallstopStudios.DxAudio
     /// Levels move in straight lines across 10 ms segments counted from <see cref="Reset"/>, so a seed swells the same way
     /// for every block size and for every sample rate that is a multiple of 100 Hz. The levels are divided by the sum of
     /// the authored amplitudes, and drift only lowers them, so the bank never peaks higher than one tone at the same
-    /// <see cref="Gain"/>. The tones of one note start spread out, so a detuned stack starts about as loud as it goes on.
-    /// Before <see cref="DetuneCents"/>, a gap of half a semitone or more between two neighboring tones starts a new note.
-    /// Each note starts where one tone would, so sines start without a click. Tones at exactly one pitch never beat, so
-    /// they stay below one tone: seven equal sines without drift by 8.5 dB. The cost grows with the tones that sound. Silent
-    /// ones cost almost nothing, so <see cref="MaximumTones"/> costs only memory.
+    /// <see cref="Gain"/>, whatever the <see cref="StereoWidth"/>. The tones of one note start spread out, so a detuned
+    /// stack starts about as loud as it goes on. Before <see cref="DetuneCents"/>, a gap of half a semitone or more between
+    /// two neighboring tones starts a new note. Each note starts where one tone would, so sines start without a click.
+    /// Tones at exactly one pitch never beat, so they stay below one tone: seven equal sines without drift by 8.5 dB. When
+    /// such tones drift, a wide bank can lean to one side. The cost grows with the tones that sound. Silent ones cost
+    /// almost nothing, so <see cref="MaximumTones"/> costs only memory.
     /// </remarks>
     public sealed class DspToneBank : DspSource
     {
@@ -164,9 +165,6 @@ namespace WallstopStudios.DxAudio
         private double[] _mid = Array.Empty<double>();
         private double[] _side = Array.Empty<double>();
         private int _sortedCount;
-
-        // At full width the levels on one side can add up to 1 plus this, so the bank divides them by that sum.
-        private double _lean;
         private int _sampleRate;
         private int _channels;
         private int _segmentFrames;
@@ -470,50 +468,15 @@ namespace WallstopStudios.DxAudio
                 ++_sortedCount;
             }
 
-            PlaceVoices();
-        }
-
-        /// <summary>Gives each voice its place in the stereo field, from -1 at the left to 1 at the right.</summary>
-        /// <remarks>
-        /// Neighbors in pitch take turns on the two sides, so the copies of one note stay around the center. The side with
-        /// more power sits closer to the center, just so much that both channels end up with the same power.
-        /// </remarks>
-        private void PlaceVoices()
-        {
-            if (_sortedCount == 0)
-            {
-                return;
-            }
-
-            double leftPower = 0d;
-            double rightPower = 0d;
+            // Neighbors in pitch take turns on the two sides, so the copies of one note stay around the center.
             for (int slot = 0; slot < _sortedCount; ++slot)
             {
-                double weight = _voices[_sortedVoices[slot]].Weight;
-                if (slot % 2 == 0)
-                {
-                    leftPower += weight * weight;
-                }
-                else
-                {
-                    rightPower += weight * weight;
-                }
+                _voices[_sortedVoices[slot]].IsLeft = slot % 2 == 0;
             }
-
-            double loudest = Math.Max(leftPower, rightPower);
-            double levelPlace = 0d;
-            for (int slot = 0; slot < _sortedCount; ++slot)
-            {
-                ref Voice voice = ref _voices[_sortedVoices[slot]];
-                voice.Place = (slot % 2 == 0 ? -rightPower : leftPower) / loudest;
-                levelPlace += voice.Weight * voice.Place;
-            }
-
-            _lean = 0.5d * Math.Abs(levelPlace);
         }
 
         /// <summary>Starts the drift and the phase of each voice that sounds for the first time.</summary>
-        private void StartVoices(double width)
+        private void StartVoices()
         {
             int count = 0;
             for (int slot = 0; slot < _sortedCount; ++slot)
@@ -532,10 +495,10 @@ namespace WallstopStudios.DxAudio
 
                 /*
                     The first tones start at their level. One that joins later fades in from silence. All start in the
-                    center, where their sum starts at zero, and take their places within the first segment.
+                    center, where their sum starts at zero, and move apart within the first segment.
                 */
-                FindLevels(in voice, width, out voice.Mid.Level, out _);
-                voice.Mid.Target = _started ? 0d : voice.Mid.Level;
+                voice.Level = DriftedLevel(in voice);
+                voice.Mid.Target = _started ? 0d : voice.Level;
                 _startingVoices[count] = index;
                 ++count;
             }
@@ -575,7 +538,7 @@ namespace WallstopStudios.DxAudio
                 _startingVoices[slot] = index;
 
                 ref Voice voice = ref _voices[index];
-                voice.Phase = voice.Place < 0d ? left.Add(voice.Mid.Level) : right.Add(voice.Mid.Level);
+                voice.Phase = voice.IsLeft ? left.Add(voice.Level) : right.Add(voice.Level);
             }
 
             WaveSum note = left;
@@ -587,7 +550,7 @@ namespace WallstopStudios.DxAudio
             {
                 // A wave moves its sum by at most a quarter cycle, so this many whole cycles keep the phase positive.
                 ref Voice voice = ref _voices[_startingVoices[slot]];
-                double turn = voice.Place < 0d ? 0d : rightTurn;
+                double turn = voice.IsLeft ? 0d : rightTurn;
                 voice.Phase = ((direction * (voice.Phase + turn - note.Phase)) + MaximumTones) % 1d;
                 double angle = 2d * Math.PI * voice.Phase;
                 voice.Sine = Math.Sin(angle);
@@ -597,11 +560,7 @@ namespace WallstopStudios.DxAudio
 
         private void BeginSegment()
         {
-            double width = _channels == 2 ? _stereoWidth : 0d;
-            StartVoices(width);
-
-            // One more segment after the last side signal empties the filter.
-            _sideSegments = Math.Max(0, _sideSegments - 1);
+            StartVoices();
             double decay = Math.Exp(-_segmentFrames / ((double)_driftSeconds * _sampleRate));
             double innovation = Math.Sqrt(1d - (decay * decay));
             for (int index = 0; index < MaximumTones; ++index)
@@ -610,8 +569,7 @@ namespace WallstopStudios.DxAudio
                 if (voice.Weight == 0d && voice.Mid.Target == 0d)
                 {
                     // Silent, with no fade left. Its walk waits, which changes no other tone.
-                    voice.Mid.Aim(0d, _segmentFrames);
-                    voice.Side.Aim(0d, _segmentFrames);
+                    voice.Level = 0d;
                     continue;
                 }
 
@@ -623,9 +581,18 @@ namespace WallstopStudios.DxAudio
                 DrawGaussianPair(ref voice, out double gaussian, out _);
                 voice.Walk = (voice.Walk * decay) + (innovation * gaussian);
                 voice.SmoothedWalk += (1d - decay) * (voice.Walk - voice.SmoothedWalk);
-                FindLevels(in voice, width, out double mid, out double side);
-                voice.Mid.Aim(mid, _segmentFrames);
-                voice.Side.Aim(side, _segmentFrames);
+                voice.Level = DriftedLevel(in voice);
+            }
+
+            // One more segment after the last side signal empties the filter.
+            _sideSegments = Math.Max(0, _sideSegments - 1);
+            FindPans(out Pan left, out Pan right);
+            for (int index = 0; index < MaximumTones; ++index)
+            {
+                ref Voice voice = ref _voices[index];
+                Pan pan = voice.IsLeft ? left : right;
+                voice.Mid.Aim(voice.Level * pan.Mid, _segmentFrames);
+                voice.Side.Aim(voice.Level * pan.Side, _segmentFrames);
                 if (voice.Side.IsAudible)
                 {
                     _sideSegments = 2;
@@ -633,20 +600,56 @@ namespace WallstopStudios.DxAudio
             }
         }
 
-        /// <summary>
-        /// The level of a voice in the average of the two sides, and in half of their difference. Its power stays the same
-        /// at every place. The levels of all voices on one side add up to at most 1.
-        /// </summary>
-        private void FindLevels(in Voice voice, double width, out double mid, out double side)
+        private double DriftedLevel(in Voice voice)
         {
             // Maps the walk smoothly into (0, 1), so the level never clips flat at either end.
             double walk = voice.SmoothedWalk;
             double swell = 0.5d + ((0.5d * walk) / Math.Sqrt(0.5d + (walk * walk)));
-            double level = (voice.Weight * (1d - (_driftDepth * swell))) / (1d + (width * _lean));
-            double left = Math.Sqrt(1d - (width * voice.Place));
-            double right = Math.Sqrt(1d + (width * voice.Place));
-            mid = level * 0.5d * (right + left);
-            side = level * 0.5d * (right - left);
+            return voice.Weight * (1d - (_driftDepth * swell));
+        }
+
+        /// <summary>Finds where the voices of each side sit in the stereo field at the end of this segment.</summary>
+        /// <remarks>
+        /// The side with more power sits closer to the center, just so much that both channels end up with the same power.
+        /// The levels in one channel then add up to at most the levels of all voices plus <c>lean</c>, so dividing by 1 plus
+        /// <c>lean</c> keeps the peak of one tone.
+        /// </remarks>
+        private void FindPans(out Pan left, out Pan right)
+        {
+            double leftLevel = 0d;
+            double leftPower = 0d;
+            double rightLevel = 0d;
+            double rightPower = 0d;
+            for (int slot = 0; slot < _sortedCount; ++slot)
+            {
+                ref Voice voice = ref _voices[_sortedVoices[slot]];
+                if (voice.IsLeft)
+                {
+                    leftLevel += voice.Level;
+                    leftPower += voice.Level * voice.Level;
+                }
+                else
+                {
+                    rightLevel += voice.Level;
+                    rightPower += voice.Level * voice.Level;
+                }
+            }
+
+            double loudest = Math.Max(leftPower, rightPower);
+            if (_channels != 2 || loudest == 0d)
+            {
+                left = new Pan(0d, 1d);
+                right = left;
+                return;
+            }
+
+            // Divided first, because a place that rounds to more than 1 has no square root.
+            double width = _stereoWidth;
+            double leftPlace = -width * (rightPower / loudest);
+            double rightPlace = width * (leftPower / loudest);
+            double lean = 0.5d * Math.Abs((leftLevel * leftPlace) + (rightLevel * rightPlace));
+            left = new Pan(leftPlace, 1d / (1d + lean));
+            right = new Pan(rightPlace, 1d / (1d + lean));
         }
 
         /// <summary>
@@ -680,6 +683,10 @@ namespace WallstopStudios.DxAudio
             double[] mid = _mid;
             double[] side = _side;
             bool isWide = IsWide;
+
+            // Sines need no filter, and nothing old may come out of one when the waveform changes back.
+            _midFilter.Reset();
+            _sideFilter.Reset();
             Array.Clear(mid, 0, frames);
             if (isWide)
             {
@@ -799,6 +806,24 @@ namespace WallstopStudios.DxAudio
             }
         }
 
+        /// <summary>The gains for a place in the stereo field, from -1 at the far left to 1 at the far right. Every place is equally loud.</summary>
+        private readonly struct Pan
+        {
+            /// <summary>The gain in the average of the two channels.</summary>
+            public readonly double Mid;
+
+            /// <summary>The gain in half of their difference, right minus left.</summary>
+            public readonly double Side;
+
+            public Pan(double place, double gain)
+            {
+                double left = Math.Sqrt(1d - place);
+                double right = Math.Sqrt(1d + place);
+                Mid = gain * 0.5d * (right + left);
+                Side = gain * 0.5d * (right - left);
+            }
+        }
+
         /// <summary>A level that moves in a straight line across one segment.</summary>
         private struct Ramp
         {
@@ -828,7 +853,8 @@ namespace WallstopStudios.DxAudio
             public double PhaseStep;
             public double Weight;
             public double Ratio;
-            public double Place;
+            public double Level;
+            public bool IsLeft;
             public Ramp Mid;
             public Ramp Side;
             public double Walk;
