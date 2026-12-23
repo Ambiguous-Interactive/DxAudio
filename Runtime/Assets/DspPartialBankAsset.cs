@@ -2,7 +2,7 @@ namespace WallstopStudios.DxAudio
 {
     using UnityEngine;
 
-    /// <summary>A sustained additive source asset: up to 16 sine partials with slow seeded drift.</summary>
+    /// <summary>A sustained additive source asset: up to 64 sine partials with slow seeded drift.</summary>
     [CreateAssetMenu(fileName = "DspPartialBank", menuName = "Wallstop Studios/DxAudio/DSP/Sources/Partial Bank")]
     public sealed class DspPartialBankAsset : DspSourceAsset
     {
@@ -22,7 +22,7 @@ namespace WallstopStudios.DxAudio
         public float DriftSeconds => _driftSeconds;
 
         /// <summary>
-        /// Whether the partials can play: 1 to 16 of them, each with a ratio above 0 and an amplitude of at least 0, and
+        /// Whether the partials can play: 1 to 64 of them, each with a ratio above 0 and an amplitude of at least 0, and
         /// one amplitude above 0. When they cannot, <see cref="CreateSource"/> returns <see langword="null"/>.
         /// </summary>
         public bool HasValidPartials => _partials != null && DspPartialBank.ArePartialsValid(_partials, _partials.Length);
@@ -38,7 +38,7 @@ namespace WallstopStudios.DxAudio
         private float _gain = DspPartialBank.DefaultGain;
 
         [SerializeField]
-        [Tooltip("1 to 16 sine partials: a frequency ratio to the base, and a level relative to the others.")]
+        [Tooltip("1 to 64 sine partials: a frequency ratio to the base, and a level relative to the others.")]
         private DspPartial[] _partials = DspPartialBank.CreateDefaultPartials();
 
         [Range(0f, DspPartialBank.MaximumDetuneCents)]

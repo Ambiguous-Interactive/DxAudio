@@ -3,19 +3,19 @@ namespace WallstopStudios.DxAudio
     using System;
     using System.Threading;
 
-    /// <summary>Sustained additive source: up to 16 sine partials, each with its own slow level drift.</summary>
+    /// <summary>Sustained additive source: up to 64 sine partials, each with its own slow level drift.</summary>
     /// <remarks>
-    /// Every partial is a rotating phasor, so a sample costs a few multiplications and no trigonometry. In double
-    /// precision its length is off by less than 1e-6 after a day at 48 kHz, so nothing corrects it. The level of
+    /// Every partial is a rotating phasor, so a sample costs a few multiplications and no trigonometry. The level of
     /// each partial follows its own seeded mean-reverting walk, the one <see cref="DspDrift"/> uses, with one more pole
     /// at the same time constant. Without that pole the walk is rough enough to add noise around a pure tone. Levels
     /// move in straight lines across 10 ms segments counted from <see cref="Reset"/>, so a seed swells the same way for
     /// every block size and for every sample rate that is a multiple of 100 Hz. The levels are divided by the sum of the
-    /// authored amplitudes, and drift only lowers them, so the output never exceeds <see cref="Gain"/>.
+    /// authored amplitudes, and drift only lowers them, so the output never exceeds <see cref="Gain"/>. The cost grows
+    /// with the partials that sound. Silent ones cost almost nothing, so <see cref="MaximumPartials"/> costs only memory.
     /// </remarks>
     public sealed class DspPartialBank : DspSource
     {
-        public const int MaximumPartials = 16;
+        public const int MaximumPartials = 64;
         public const float MinimumBaseFrequencyHz = 20f;
         public const float MaximumBaseFrequencyHz = 8_000f;
         public const float DefaultBaseFrequencyHz = 220f;
@@ -80,7 +80,7 @@ namespace WallstopStudios.DxAudio
             set => _driftSeconds = AudioMath.ClampFinite(value, MinimumDriftSeconds, MaximumDriftSeconds, DefaultDriftSeconds);
         }
 
-        /// <summary>Number of authored partials, in [1, 16].</summary>
+        /// <summary>Number of authored partials, in [1, 64].</summary>
         public int PartialCount => _partialCount;
 
         private float _baseFrequencyHz = DefaultBaseFrequencyHz;
@@ -184,7 +184,7 @@ namespace WallstopStudios.DxAudio
         /// allocating. During playback, levels fade to the new values. A pitch changes at once, but a partial that turns
         /// silent keeps its last pitch while it fades.
         /// </summary>
-        /// <returns><see langword="false"/>, with the partials unchanged, unless there are 1 to 16, each is <see cref="DspPartial.IsValid"/>, and at least one has a level above 0.</returns>
+        /// <returns><see langword="false"/>, with the partials unchanged, unless there are 1 to 64, each is <see cref="DspPartial.IsValid"/>, and at least one has a level above 0.</returns>
         public bool TrySetPartials(DspPartial[] partials, int count)
         {
             if (!ArePartialsValid(partials, count))
@@ -245,8 +245,11 @@ namespace WallstopStudios.DxAudio
             _started = false;
             for (int index = 0; index < MaximumPartials; ++index)
             {
-                _voices[index].Sine = 0d;
-                _voices[index].Cosine = 1d;
+                ref Voice voice = ref _voices[index];
+                voice.Sine = 0d;
+                voice.Cosine = 1d;
+                voice.TargetLevel = 0d;
+                voice.HasWalk = false;
             }
         }
 
@@ -315,13 +318,18 @@ namespace WallstopStudios.DxAudio
             double cents = 1 < partialCount ? -detuneCents : 0d;
             for (int index = 0; index < MaximumPartials; ++index)
             {
+                // A partial that turns silent fades out at the last pitch it played. The others keep their level.
                 ref Voice voice = ref _voices[index];
-                DspPartial partial = index < partialCount ? _tunedPartials[index] : new DspPartial();
-                double frequencyHz = baseFrequencyHz * partial.Ratio * Math.Pow(2d, (cents + (index * centsStep)) / CentsPerOctave);
-                if (partial.Amplitude <= 0f || frequencyHz < MinimumPartialHz || maximumHz <= frequencyHz)
+                voice.Weight = 0d;
+                if (partialCount <= index || _tunedPartials[index].Amplitude <= 0f)
                 {
-                    // Fade out at the last pitch it played. The others keep their level.
-                    voice.Weight = 0d;
+                    continue;
+                }
+
+                DspPartial partial = _tunedPartials[index];
+                double frequencyHz = baseFrequencyHz * partial.Ratio * Math.Pow(2d, (cents + (index * centsStep)) / CentsPerOctave);
+                if (frequencyHz < MinimumPartialHz || maximumHz <= frequencyHz)
+                {
                     continue;
                 }
 
@@ -334,19 +342,34 @@ namespace WallstopStudios.DxAudio
 
         private void BeginSegment()
         {
-            // All walks advance, so a partial keeps its drift when the partial count changes.
             double decay = Math.Exp(-_segmentFrames / ((double)_driftSeconds * _sampleRate));
             double innovation = Math.Sqrt(1d - (decay * decay));
             for (int index = 0; index < MaximumPartials; ++index)
             {
                 ref Voice voice = ref _voices[index];
-                if (!_started)
+                if (voice.Weight == 0d && voice.TargetLevel == 0d)
+                {
+                    // Silent, with no fade left. Its walk waits, which changes no other partial.
+                    voice.Level = 0d;
+                    voice.LevelStep = 0d;
+                    continue;
+                }
+
+                if (!voice.HasWalk)
                 {
                     DrawGaussianPair(ref voice, out double first, out double second);
                     voice.SmoothedWalk = SmoothedDeviation * first;
                     voice.Walk = voice.SmoothedWalk + (SmoothedDeviation * second);
-                    voice.TargetLevel = DriftedLevel(in voice);
+                    voice.HasWalk = true;
+
+                    // The first partials start at their level. One that joins later fades in from silence.
+                    voice.TargetLevel = _started ? 0d : DriftedLevel(in voice);
                 }
+
+                // Rounding stretches the phasor over hours, which would lift the peak above the gain.
+                double lengthCorrection = 1.5d - (0.5d * ((voice.Sine * voice.Sine) + (voice.Cosine * voice.Cosine)));
+                voice.Sine *= lengthCorrection;
+                voice.Cosine *= lengthCorrection;
 
                 DrawGaussianPair(ref voice, out double gaussian, out _);
                 voice.Walk = (voice.Walk * decay) + (innovation * gaussian);
@@ -413,6 +436,7 @@ namespace WallstopStudios.DxAudio
             public double TargetLevel;
             public double Walk;
             public double SmoothedWalk;
+            public bool HasWalk;
         }
     }
 }

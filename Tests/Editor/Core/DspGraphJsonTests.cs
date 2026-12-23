@@ -466,7 +466,7 @@ namespace WallstopStudios.DxAudio.Tests
                 ("NoAmplitude", "[{\"ratio\": 1}]", "\"partials[0]\""),
                 ("UnknownKey", "[{\"ratio\": 1, \"amplitude\": 1, \"phase\": 0}]", "\"partials[0]\""),
                 ("TextRatio", "[{\"ratio\": 1, \"amplitude\": 1}, {\"ratio\": \"high\", \"amplitude\": 1}]", "\"partials[1]\""),
-                ("NoPartials", "[]", "1 to 16 partials"),
+                ("NoPartials", "[]", "1 to 64 partials"),
                 ("ZeroRatio", "[{\"ratio\": 0, \"amplitude\": 1}]", "ratio above 0"),
             };
             foreach ((string name, string partials, string reason) in refusedPartials)

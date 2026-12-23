@@ -14,16 +14,14 @@ namespace WallstopStudios.DxAudio.Tests.Editor
         private static IEnumerable<TestCaseData> RefusedPartialCases()
         {
             DspPartial tonic = new(1f, 1f);
-            DspPartial[] seventeen = new DspPartial[17];
-            for (int index = 0; index < 17; ++index)
-            {
-                seventeen[index] = tonic;
-            }
+            const int tooMany = DspPartialBank.MaximumPartials + 1;
+            DspPartial[] oneTooMany = new DspPartial[tooMany];
+            Array.Fill(oneTooMany, tonic);
 
             yield return new TestCaseData(null, 1).SetName("PartialBank.Refuses.NullArray");
             yield return new TestCaseData(new DspPartial[] { tonic }, 0).SetName("PartialBank.Refuses.NoPartials");
             yield return new TestCaseData(new DspPartial[] { tonic }, 2).SetName("PartialBank.Refuses.CountPastTheArray");
-            yield return new TestCaseData(seventeen, 17).SetName("PartialBank.Refuses.SeventeenPartials");
+            yield return new TestCaseData(oneTooMany, tooMany).SetName("PartialBank.Refuses.OnePartialTooMany");
             yield return new TestCaseData(new DspPartial[] { tonic, new DspPartial() }, 2).SetName("PartialBank.Refuses.UnsetPartial");
             yield return new TestCaseData(new DspPartial[] { tonic, new DspPartial(-1f, 1f) }, 2).SetName("PartialBank.Refuses.NegativeRatio");
             yield return new TestCaseData(new DspPartial[] { tonic, new DspPartial(float.NaN, 1f) }, 2).SetName("PartialBank.Refuses.NanRatio");
@@ -140,6 +138,20 @@ namespace WallstopStudios.DxAudio.Tests.Editor
         }
 
         [Test]
+        public void TheLastPartialOfAFullBankSounds()
+        {
+            DspPartial[] partials = new DspPartial[DspPartialBank.MaximumPartials];
+            Array.Fill(partials, new DspPartial(1f, 0f));
+            partials[DspPartialBank.MaximumPartials - 1] = new DspPartial(1f, 1f);
+            DspPartialBank full = Bank(partials);
+            DspPartialBank lone = Bank(new DspPartial(1f, 1f));
+            Assert.That(full.TryPrepare(SampleRate, BlockFrames, 1), Is.True);
+            Assert.That(lone.TryPrepare(SampleRate, BlockFrames, 1), Is.True);
+
+            Assert.That(Render(full, SampleRate), Is.EqualTo(Render(lone, SampleRate)));
+        }
+
+        [Test]
         public void ASeedReplaysExactlyWhateverTheBlockSize()
         {
             const int frames = SampleRate * 2;
@@ -164,7 +176,7 @@ namespace WallstopStudios.DxAudio.Tests.Editor
 
         [TestCase(0f)]
         [TestCase(1f)]
-        public void SixteenPartialsNeverExceedFullScale(float driftDepth)
+        public void AFullBankNeverExceedsFullScale(float driftDepth)
         {
             DspPartialBank bank = FullBank();
             bank.BaseFrequencyHz = 110f;
@@ -299,15 +311,17 @@ namespace WallstopStudios.DxAudio.Tests.Editor
         public void ASilencedPartialFadesAtItsLastPitch()
         {
             DspPartialBank bank = Bank(new DspPartial(1f, 1f));
-            bank.BaseFrequencyHz = 200f;
+            bank.BaseFrequencyHz = 203f;
             Assert.That(bank.TryPrepare(SampleRate, BlockFrames, 1), Is.True);
             float[] before = Render(bank, SampleRate / 10);
 
-            // The old partial goes silent and gets a ratio that would play 4 kHz, and a new one takes over at 200 Hz.
+            // The old partial goes silent and gets a ratio that would play 4 kHz, and a new one takes over at 203 Hz.
             Assert.That(bank.TrySetPartials(new DspPartial[] { new DspPartial(20f, 0f), new DspPartial(1f, 1f) }, 2), Is.True);
             float[] fade = Render(bank, SampleRate / 25);
 
-            Assert.That(LargestStep(fade, 0, fade.Length), Is.LessThan(LargestStep(before, 0, before.Length) * 1.5f), "4 kHz moves 20 times as fast as 200 Hz");
+            float steady = LargestStep(before, 0, before.Length);
+            Assert.That(Math.Abs(fade[0] - before[before.Length - 1]), Is.LessThan(steady * 1.05f), "no step at the change");
+            Assert.That(LargestStep(fade, 0, fade.Length), Is.LessThan(steady * 1.5f), "4 kHz moves 20 times as fast as 203 Hz");
         }
 
         [Test]
@@ -327,6 +341,19 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             fresh = DriftingPair(20f);
             Assert.That(fresh.TryPrepare(SampleRate, BlockFrames, 1), Is.True);
             Assert.That(Render(reused, SampleRate), Is.EqualTo(Render(fresh, SampleRate)), "detuned and reset");
+
+            Assert.That(reused.TrySetPartials(new DspPartial[] { new DspPartial(1f, 1f) }, 1), Is.True);
+            reused.Reset();
+            fresh = Bank(new DspPartial(1f, 1f));
+            fresh.DetuneCents = reused.DetuneCents;
+            fresh.DriftDepth = reused.DriftDepth;
+            fresh.DriftSeconds = reused.DriftSeconds;
+            Assert.That(fresh.TryPrepare(SampleRate, BlockFrames, 1), Is.True);
+            Assert.That(Render(reused, SampleRate), Is.EqualTo(Render(fresh, SampleRate)), "a removed partial leaves nothing behind after a reset");
+
+            DspPartial[] pair = { new DspPartial(1f, 1f), new DspPartial(1f, 1f) };
+            Assert.That(reused.TrySetPartials(pair, 2) && fresh.TrySetPartials(pair, 2), Is.True);
+            Assert.That(Render(reused, SampleRate), Is.EqualTo(Render(fresh, SampleRate)), "it drifts from the start of its stream when it returns");
         }
 
         [Test]
@@ -416,6 +443,26 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             }
 
             Assert.That(LargestDifference(swells[0], swells[1]), Is.GreaterThan(0.2f));
+        }
+
+        [Test]
+        public void ASeedChangedDuringPlaybackSteersTheDriftWithoutAClick()
+        {
+            DspPartialBank changed = DriftingPair(0f);
+            DspPartialBank unchanged = DriftingPair(0f);
+            foreach (DspPartialBank bank in new DspPartialBank[] { changed, unchanged })
+            {
+                bank.BaseFrequencyHz = 1_003f;
+                Assert.That(bank.TryPrepare(SampleRate, BlockFrames, 1), Is.True);
+            }
+
+            Assert.That(Render(changed, SampleRate), Is.EqualTo(Render(unchanged, SampleRate)));
+            changed.SetSeed(77UL);
+            float[] after = Render(changed, SampleRate * 5);
+            float[] expected = Render(unchanged, SampleRate * 5);
+
+            Assert.That(LargestDifference(after, expected), Is.GreaterThan(0.1f), "the new seed takes effect");
+            Assert.That(Peak(Difference(after, expected), 0, SampleRate / 100), Is.LessThan(0.05f), "the level moves on from where it was");
         }
 
         [Test]

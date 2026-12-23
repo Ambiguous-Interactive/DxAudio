@@ -109,7 +109,7 @@ Use `DspLoopRenderer.TryRenderLoop` to render a full loop with a warm-up pass fo
 ## Hold a pad
 
 A **Partial Bank** holds a chord of pure tones until the recipe ends. Add one from the **Sources** menu, put it
-in a graph with an audio edge to `out`, and give it 1 to 16 partials. **Ratio** multiplies the base frequency,
+in a graph with an audio edge to `out`, and give it 1 to 64 partials. **Ratio** multiplies the base frequency,
 so 1.5 is a fifth above it. **Amplitude** sets each level against the others.
 
 Raise **Drift Depth** to let each partial swell on its own. **Drift Seconds** sets how slowly. The recipe seed
