@@ -14,9 +14,9 @@ namespace WallstopStudios.DxAudio
     /// the authored amplitudes, and drift only lowers them, so the bank never peaks higher than one tone at the same
     /// <see cref="Gain"/>. The tones of one note start spread out, so a detuned stack starts about as loud as it goes on.
     /// Before <see cref="DetuneCents"/>, a gap of half a semitone or more between two neighboring tones starts a new note.
-    /// Each note starts where one tone would, so sines start without a click. Tones at exactly one pitch never beat, so they
-    /// keep the level they start with: seven of them stay 8.5 dB below one tone. The cost grows with the tones that sound.
-    /// Silent ones cost almost nothing, so <see cref="MaximumTones"/> costs only memory.
+    /// Each note starts where one tone would, so sines start without a click. Tones at exactly one pitch never beat, so
+    /// they stay below one tone: seven equal sines without drift by 8.5 dB. The cost grows with the tones that sound. Silent
+    /// ones cost almost nothing, so <see cref="MaximumTones"/> costs only memory.
     /// </remarks>
     public sealed class DspToneBank : DspSource
     {
