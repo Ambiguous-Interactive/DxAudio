@@ -86,6 +86,9 @@ A recipe stores the graph, seed and knob settings. Keep the graph, node names, s
 to reproduce a take. A new seed varies sources that use randomness, such as noise. To vary this kick, change
 its frequency or decay. The library draw seed controls which take the player picks.
 
+To hold a pure tone, use a **PolyBLEP Oscillator** as the source and set its **Waveform** to **Sine**. A sine has
+no harmonics, and it starts at frame zero. The other waveforms add 8 samples of delay.
+
 ## Turn the kick into a rhythm
 
 Add a **Clock** and a **Step Sequencer** from the same **Sources** menu. Use two modulation edges.

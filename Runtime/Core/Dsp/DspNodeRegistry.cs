@@ -20,6 +20,8 @@ namespace WallstopStudios.DxAudio
         /// <summary>Canonical type ID for a reusable module reference node.</summary>
         public const string ModuleTypeId = "module";
 
+        private const string UnsetEnumName = "Unknown";
+
         /// <summary>All registered node and effect descriptors in canonical order.</summary>
         public static IReadOnlyList<DspNodeDescriptor> All => AllReadOnly;
 
@@ -109,6 +111,7 @@ namespace WallstopStudios.DxAudio
                 }
 
                 entry.Set("parameters", parametersArray);
+                entry.Set("choices", DescribeChoices(descriptor));
                 nodesArray.Add(entry);
             }
 
@@ -142,6 +145,44 @@ namespace WallstopStudios.DxAudio
             }
 
             return builder.ToString();
+        }
+
+        /// <summary>Lists each JSON property that takes a name instead of a number, with the names it accepts.</summary>
+        private static DspJsonValue DescribeChoices(DspNodeDescriptor descriptor)
+        {
+            DspJsonValue choices = DspJsonValue.Array();
+            object prototype = (object)descriptor.SourceFactory?.Invoke() ?? descriptor.EffectFactory?.Invoke();
+            if (prototype == null)
+            {
+                return choices;
+            }
+
+            DspJsonValue properties = DspJsonValue.Object();
+            descriptor.ExportProperties(prototype, properties);
+            foreach (KeyValuePair<string, DspJsonValue> property in properties.ObjectEntries)
+            {
+                Type enumType = property.Value.EnumType;
+                if (enumType == null)
+                {
+                    continue;
+                }
+
+                DspJsonValue values = DspJsonValue.Array();
+                foreach (string name in Enum.GetNames(enumType))
+                {
+                    if (!string.Equals(name, UnsetEnumName, StringComparison.Ordinal))
+                    {
+                        values.Add(DspJsonValue.FromString(name));
+                    }
+                }
+
+                DspJsonValue choice = DspJsonValue.Object();
+                choice.Set("key", DspJsonValue.FromString(property.Key));
+                choice.Set("values", values);
+                choices.Add(choice);
+            }
+
+            return choices;
         }
 
         private static string FormatCategory(DspNodeCategory category)
@@ -556,7 +597,7 @@ namespace WallstopStudios.DxAudio
                 return false;
             }
 
-            if (string.Equals(value.StringValue, "Unknown", StringComparison.OrdinalIgnoreCase))
+            if (string.Equals(value.StringValue, UnsetEnumName, StringComparison.OrdinalIgnoreCase))
             {
                 errors.Add(new DspGraphJsonError(nodeName, $"Property \"{key}\" cannot use unset value \"Unknown\"."));
                 return false;
@@ -632,7 +673,7 @@ namespace WallstopStudios.DxAudio
                     {
                         obj.Set("attackSeconds", DspJsonValue.FromFloat(s.AttackSeconds));
                         obj.Set("decaySeconds", DspJsonValue.FromFloat(s.DecaySeconds));
-                        obj.Set("curve", DspJsonValue.FromString(s.Curve.ToString()));
+                        obj.Set("curve", DspJsonValue.FromEnum(s.Curve));
                     },
                     (s, k, v, n, e) =>
                         string.Equals(k, "attackSeconds", StringComparison.Ordinal) ? ReadFloat(v, k, n, e, x => s.AttackSeconds = x)
@@ -742,7 +783,7 @@ namespace WallstopStudios.DxAudio
                     () => new DspNoise(),
                     (s, obj) =>
                     {
-                        obj.Set("color", DspJsonValue.FromString(s.Color.ToString()));
+                        obj.Set("color", DspJsonValue.FromEnum(s.Color));
                         obj.Set("gain", DspJsonValue.FromFloat(s.Gain));
                     },
                     (s, k, v, n, e) =>
@@ -776,7 +817,7 @@ namespace WallstopStudios.DxAudio
                     () => new DspPolyBlepOscillator(),
                     (s, obj) =>
                     {
-                        obj.Set("waveform", DspJsonValue.FromString(s.Waveform.ToString()));
+                        obj.Set("waveform", DspJsonValue.FromEnum(s.Waveform));
                         obj.Set("frequencyHz", DspJsonValue.FromFloat(s.FrequencyHz));
                         obj.Set("pulseWidth", DspJsonValue.FromFloat(s.PulseWidth));
                         obj.Set("gain", DspJsonValue.FromFloat(s.Gain));
@@ -795,7 +836,7 @@ namespace WallstopStudios.DxAudio
                     {
                         obj.Set("modeCount", DspJsonValue.FromInt(s.ModeCount));
                         obj.Set("baseFrequencyHz", DspJsonValue.FromFloat(s.BaseFrequencyHz));
-                        obj.Set("ratioSet", DspJsonValue.FromString(s.RatioSet.ToString()));
+                        obj.Set("ratioSet", DspJsonValue.FromEnum(s.RatioSet));
                         if (s.UsesCustomRatios)
                         {
                             float[] ratios = new float[s.ModeCount];
@@ -806,7 +847,7 @@ namespace WallstopStudios.DxAudio
                         obj.Set("decaySeconds", DspJsonValue.FromFloat(s.DecaySeconds));
                         obj.Set("brightnessTilt", DspJsonValue.FromFloat(s.BrightnessTilt));
                         obj.Set("dampingSpread", DspJsonValue.FromFloat(s.DampingSpread));
-                        obj.Set("excitation", DspJsonValue.FromString(s.Excitation.ToString()));
+                        obj.Set("excitation", DspJsonValue.FromEnum(s.Excitation));
                         obj.Set("excitationDurationSeconds", DspJsonValue.FromFloat(s.ExcitationDurationSeconds));
                         obj.Set("velocity", DspJsonValue.FromFloat(s.Velocity));
                     },
@@ -930,7 +971,7 @@ namespace WallstopStudios.DxAudio
                     () => new DspChance(),
                     (s, obj) =>
                     {
-                        obj.Set("mode", DspJsonValue.FromString(s.Mode.ToString()));
+                        obj.Set("mode", DspJsonValue.FromEnum(s.Mode));
                         obj.Set("probability", DspJsonValue.FromFloat(s.Probability));
                         obj.Set("pityStep", DspJsonValue.FromFloat(s.PityStep));
                         obj.Set("pityMaxMisses", DspJsonValue.FromInt(s.PityMaxMisses));
@@ -991,7 +1032,7 @@ namespace WallstopStudios.DxAudio
                     () => new DspLfo(),
                     (s, obj) =>
                     {
-                        obj.Set("waveform", DspJsonValue.FromString(s.Waveform.ToString()));
+                        obj.Set("waveform", DspJsonValue.FromEnum(s.Waveform));
                         obj.Set("frequencyHz", DspJsonValue.FromFloat(s.FrequencyHz));
                         obj.Set("tempoSync", DspJsonValue.FromBool(s.TempoSync));
                         obj.Set("tempoBpm", DspJsonValue.FromFloat(s.TempoBpm));
@@ -1107,7 +1148,7 @@ namespace WallstopStudios.DxAudio
                     {
                         obj.Set("minimumValue", DspJsonValue.FromFloat(s.MinimumValue));
                         obj.Set("maximumValue", DspJsonValue.FromFloat(s.MaximumValue));
-                        obj.Set("outputMode", DspJsonValue.FromString(s.OutputMode.ToString()));
+                        obj.Set("outputMode", DspJsonValue.FromEnum(s.OutputMode));
                         obj.Set("gatePulseFrames", DspJsonValue.FromInt(s.GatePulseFrames));
                         DspJsonValue steps = DspJsonValue.Array();
                         for (int i = 0; i < s.StepCount; ++i)
@@ -1239,7 +1280,7 @@ namespace WallstopStudios.DxAudio
                     () => new DspFilter(),
                     (fx, obj) =>
                     {
-                        obj.Set("mode", DspJsonValue.FromString(fx.Mode.ToString()));
+                        obj.Set("mode", DspJsonValue.FromEnum(fx.Mode));
                         obj.Set("frequencyHz", DspJsonValue.FromFloat(fx.FrequencyHz));
                         obj.Set("quality", DspJsonValue.FromFloat(fx.Quality));
                         obj.Set("peakDecibels", DspJsonValue.FromFloat(fx.PeakDecibels));

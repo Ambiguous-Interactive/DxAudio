@@ -485,6 +485,87 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             Assert.That(chunked, Is.EqualTo(full), "Reset + smaller blocks must match bit-identically");
         }
 
+        [Test]
+        public void ASineIsPureAndReachesFullScaleWithNoDelay()
+        {
+            DspPolyBlepOscillator osc = new()
+            {
+                Waveform = DspWaveform.Sine,
+                FrequencyHz = 1_000f,
+                PulseWidth = 0.1f,
+            };
+            Assert.That(osc.LatencySamples, Is.Zero);
+            Assert.That(osc.TryPrepare(SampleRate, 512, 1), Is.True);
+            float[] samples = RenderBlocks(osc, SampleRate, 512, 1);
+
+            Assert.That(samples[0], Is.Zero);
+            Assert.That(AudioMeasure.MeasureLevel(samples, 1).Peak, Is.EqualTo(1f).Within(1e-4f));
+
+            // Everything that is not the 1 kHz fundamental: harmonics, aliases and rounding.
+            double inPhase = 0d;
+            double total = 0d;
+            for (int frame = 0; frame < SampleRate; ++frame)
+            {
+                inPhase += samples[frame] * Math.Sin((2d * Math.PI * (frame % 48)) / 48d);
+                total += (double)samples[frame] * samples[frame];
+            }
+
+            double fundamental = (2d * inPhase * inPhase) / SampleRate;
+            double distortionDecibels = 10d * Math.Log10(Math.Max(1e-30d, (total - fundamental) / total));
+            Assert.That(distortionDecibels, Is.LessThan(-90d));
+
+            osc.Reset();
+            Assert.That(RenderBlocks(osc, SampleRate, 37, 1), Is.EqualTo(samples), "Reset and other blocks must replay the same bits");
+        }
+
+        [TestCase(DspWaveform.Saw, 2, 6, true)]
+        [TestCase(DspWaveform.Sine, 0, 10, true)]
+        [TestCase(DspWaveform.Sine, 2, 6, true)]
+        [TestCase(DspWaveform.Sine, 4, 6, true)]
+        [TestCase(DspWaveform.Sine, 2, 5, false)]
+        [TestCase(DspWaveform.Sine, 6, 6, false)]
+        [TestCase(DspWaveform.Sine, -2, 6, false)]
+        public void AnOscillatorWritesExactlyItsSliceOrNothing(DspWaveform waveform, int offset, int count, bool isValid)
+        {
+            const float untouched = 9f;
+            DspPolyBlepOscillator osc = new() { Waveform = waveform, FrequencyHz = 1_000f };
+            Assert.That(osc.TryPrepare(SampleRate, 8, 2), Is.True);
+            float[] buffer = new float[10];
+            Array.Fill(buffer, untouched);
+
+            osc.Process(buffer, offset, count, 2);
+
+            for (int index = 0; index < 10; ++index)
+            {
+                bool written = isValid && offset <= index && index < offset + count;
+                Assert.That(buffer[index] == untouched, Is.EqualTo(!written), $"sample {index}");
+            }
+        }
+
+        [Test]
+        public void ASineAppliesItsGainAndFrequencyLimitToEveryChannel()
+        {
+            const int lowRate = 8_000;
+            DspPolyBlepOscillator osc = new()
+            {
+                Waveform = DspWaveform.Sine,
+                FrequencyHz = 20_000f,
+                Gain = 0.5f,
+            };
+            Assert.That(osc.TryPrepare(lowRate, 64, 2), Is.True);
+            float[] samples = RenderBlocks(osc, 640, 64, 2);
+
+            // 20 kHz is above the 0.45 limit, so 8 kHz audio plays 3.6 kHz.
+            float worst = 0f;
+            for (int frame = 0; frame < 640; ++frame)
+            {
+                float expected = (float)(0.5d * Math.Sin(2d * Math.PI * 0.45d * frame));
+                worst = Math.Max(worst, Math.Max(Math.Abs(samples[frame * 2] - expected), Math.Abs(samples[(frame * 2) + 1] - expected)));
+            }
+
+            Assert.That(worst, Is.LessThan(1e-6f));
+        }
+
         [TestCaseSource(nameof(ResonatorRatioCases))]
         public void ResonatorBankProducesPartialsWithinOnePercentOfAuthoredRatios(DspResonatorRatioSet ratioSet, int modeCount, float baseFrequencyHz, float[] expectedRatios)
         {

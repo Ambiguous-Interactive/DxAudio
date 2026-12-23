@@ -145,6 +145,12 @@ namespace WallstopStudios.DxAudio.Tests
             ).SetName("RoundTripSourceOscillator");
 
             yield return new TestCaseData(
+                "source.oscillator",
+                (Func<DspSource>)(() => new DspPolyBlepOscillator { Waveform = DspWaveform.Sine, FrequencyHz = 392f }),
+                false
+            ).SetName("RoundTripSourceOscillatorSine");
+
+            yield return new TestCaseData(
                 "source.resonator-bank",
                 (Func<DspSource>)(
                     () =>
@@ -585,6 +591,55 @@ namespace WallstopStudios.DxAudio.Tests
                 Assert.That(specJson, Does.Contain($"\"{typeId}\""));
                 Assert.That(specMarkdown, Does.Contain($"`{typeId}`"));
             }
+        }
+
+        [Test]
+        public void TheSpecificationNamesEveryChoiceButTheUnsetOne()
+        {
+            Assert.That(DspJsonValue.TryParse(DspNodeRegistry.GenerateSpecificationJson(), out DspJsonValue root, out _), Is.True);
+            Assert.That(root.TryGetProperty("nodes", out DspJsonValue nodes), Is.True);
+            List<string> described = new();
+            foreach (DspJsonValue node in nodes.ArrayItems)
+            {
+                Assert.That(node.TryGetProperty("type", out DspJsonValue type), Is.True);
+                Assert.That(node.TryGetProperty("choices", out DspJsonValue choices), Is.True);
+                foreach (DspJsonValue choice in choices.ArrayItems)
+                {
+                    Assert.That(choice.TryGetProperty("key", out DspJsonValue key), Is.True);
+                    Assert.That(choice.TryGetProperty("values", out DspJsonValue values), Is.True);
+                    List<string> names = new();
+                    foreach (DspJsonValue value in values.ArrayItems)
+                    {
+                        names.Add(value.StringValue);
+                    }
+
+                    described.Add($"{type.StringValue} {key.StringValue}: {string.Join(" ", names)}");
+                }
+            }
+
+            Assert.That(described, Does.Contain("source.oscillator waveform: Saw Square Triangle Pulse Sine"));
+            Assert.That(string.Join(" ", described), Does.Not.Contain("Unknown"));
+
+            // Every exported name must be a described choice, so a new enum property cannot miss the specification.
+            int exportedNames = 0;
+            foreach (DspNodeDescriptor descriptor in DspNodeRegistry.All)
+            {
+                object prototype = (object)descriptor.SourceFactory?.Invoke() ?? descriptor.EffectFactory?.Invoke();
+                if (prototype == null)
+                {
+                    continue;
+                }
+
+                DspJsonValue properties = DspJsonValue.Object();
+                descriptor.ExportProperties(prototype, properties);
+                foreach (KeyValuePair<string, DspJsonValue> property in properties.ObjectEntries)
+                {
+                    exportedNames += property.Value.IsString ? 1 : 0;
+                }
+            }
+
+            Assert.That(described.Count, Is.EqualTo(exportedNames));
+            Assert.That(exportedNames, Is.GreaterThan(0));
         }
 
         [TestCaseSource(nameof(AllSourceCases))]

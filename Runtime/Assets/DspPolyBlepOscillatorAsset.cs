@@ -19,7 +19,7 @@ namespace WallstopStudios.DxAudio
         public float Gain => _gain;
 
         [SerializeField]
-        [Tooltip("Band-limited waveform shape.")]
+        [Tooltip("Waveform shape. Sine is a pure tone; the others are band-limited.")]
         private DspWaveform _waveform = DspWaveform.Saw;
 
         [Range(DspPolyBlepOscillator.MinimumFrequencyHz, DspPolyBlepOscillator.MaximumFrequencyHz)]
@@ -46,8 +46,7 @@ namespace WallstopStudios.DxAudio
         )
         {
             DspPolyBlepOscillatorAsset asset = CreateInstance<DspPolyBlepOscillatorAsset>();
-            asset._waveform =
-                waveform == DspWaveform.Saw || waveform == DspWaveform.Square || waveform == DspWaveform.Triangle || waveform == DspWaveform.Pulse ? waveform : DspWaveform.Saw;
+            asset._waveform = DspPolyBlepOscillator.IsWaveform(waveform) ? waveform : DspWaveform.Saw;
             asset._frequencyHz = AudioMath.ClampFinite(
                 frequencyHz,
                 DspPolyBlepOscillator.MinimumFrequencyHz,
@@ -76,6 +75,8 @@ namespace WallstopStudios.DxAudio
                     return "triangle";
                 case DspWaveform.Pulse:
                     return "pulse";
+                case DspWaveform.Sine:
+                    return "sine";
                 default:
                     return "unset";
             }

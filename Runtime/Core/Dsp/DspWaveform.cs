@@ -19,5 +19,8 @@ namespace WallstopStudios.DxAudio
 
         /// <summary>Band-limited variable-duty-cycle pulse wave, DC-compensated.</summary>
         Pulse = 4,
+
+        /// <summary>Pure sine wave: one partial, with no harmonics and no latency.</summary>
+        Sine = 5,
     }
 }
