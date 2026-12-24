@@ -208,7 +208,7 @@ namespace WallstopStudios.DxAudio.Tests.Editor
         public void TopologyEditsKeepPathsUsedByAnotherGraph()
         {
             using MadeObjects made = new();
-            DspFilterAsset filter = made.Track(DspFilterAsset.Create(frequencyHz: 440f));
+            DspFilterAsset filter = made.Track(DspFilterAsset.Create(new DspFilterOptions { FrequencyHz = 440f }));
             DspChainAsset chain = made.Track(DspChainAsset.Create(new[] { filter }));
             DspGraphAsset local = made.Track(DspGraphAsset.Create(new[] { new DspGraphNode("Filter", chain) }, null, "Filter", "Filter"));
             DspGraphAsset parent = made.Track(
@@ -303,7 +303,7 @@ namespace WallstopStudios.DxAudio.Tests.Editor
         public void UnpackingSpacesUnpositionedCardsByTheirHeight()
         {
             using MadeObjects made = new();
-            DspChainAsset chain = made.Track(DspChainAsset.Create(new[] { made.Track(DspFilterAsset.Create(frequencyHz: 440f)) }));
+            DspChainAsset chain = made.Track(DspChainAsset.Create(new[] { made.Track(DspFilterAsset.Create(new DspFilterOptions { FrequencyHz = 440f })) }));
             DspGraphAsset inner = made.Track(
                 DspGraphAsset.Create(
                     new[] { new DspGraphNode("Filter", chain) },

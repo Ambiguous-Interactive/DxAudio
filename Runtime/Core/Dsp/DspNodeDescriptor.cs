@@ -98,7 +98,7 @@ namespace WallstopStudios.DxAudio
         {
             foreach (DspJsonProperty property in _properties)
             {
-                DspJsonValue value = property.Write(node);
+                DspJsonValue value = property.Write?.Invoke(node);
                 if (value != null)
                 {
                     target.Set(property.Key, value);

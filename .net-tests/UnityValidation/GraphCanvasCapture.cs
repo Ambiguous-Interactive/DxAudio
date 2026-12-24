@@ -992,7 +992,7 @@ namespace WallstopStudios.DxAudio.Validation
         {
             const int Nodes = 16;
             const int Edges = 32;
-            DspFilterAsset filter = DspFilterAsset.Create(frequencyHz: 1400f);
+            DspFilterAsset filter = DspFilterAsset.Create(new DspFilterOptions { FrequencyHz = 1400f });
             filter.name = "Low Pass";
             DspChainAsset chain = DspChainAsset.Create(new[] { filter });
             chain.name = "Repaint Filter";

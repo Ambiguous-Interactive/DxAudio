@@ -359,7 +359,7 @@ namespace WallstopStudios.DxAudio.Tests.Editor
         public void TheChainAddsUpItsStagesReductions()
         {
             DspChain chain = new();
-            chain.Add(new DspLimiter { Ceiling = 0.25f, LookaheadSeconds = 0f });
+            chain.Add(new DspLimiter { CeilingDecibels = AudioMath.LinearToDecibels(0.25f), LookaheadSeconds = 0f });
             chain.Add(
                 new DspCompressor
                 {
@@ -446,7 +446,7 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             chain.Add(new DspCompressor());
             chain.TryPrepare(SampleRate, 256, 1);
 
-            DspLimiter limiter = new() { LookaheadSeconds = 0.005f, Ceiling = 0.5f };
+            DspLimiter limiter = new() { LookaheadSeconds = 0.005f, CeilingDecibels = AudioMath.LinearToDecibels(0.5f) };
             chain.Add(limiter);
 
             Assert.That(chain.LatencySamples, Is.EqualTo(240), "a late stage still reports the delay it adds");
@@ -475,7 +475,7 @@ namespace WallstopStudios.DxAudio.Tests.Editor
         [Test]
         public void APartialFrameIsRefused()
         {
-            DspLimiter limiter = new() { Ceiling = 0.5f };
+            DspLimiter limiter = new() { CeilingDecibels = AudioMath.LinearToDecibels(0.5f) };
             limiter.TryPrepare(SampleRate, 16, 2);
             float[] block = new float[10];
             block[8] = 1f;

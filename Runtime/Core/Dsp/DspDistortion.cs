@@ -16,7 +16,10 @@ namespace WallstopStudios.DxAudio
         /// <summary>A cutoff at the top of hearing, which passes the shaper's top through.</summary>
         public const float OpenToneHz = 20_000f;
 
-        private const float MinimumToneHz = 20f;
+        internal const float DefaultDrive = 1f;
+        internal const float MinimumDrive = 0.01f;
+        internal const float MaximumDrive = 100f;
+        internal const float MinimumToneHz = 20f;
 
         private const float SmoothingSeconds = 0.01f;
 
@@ -37,7 +40,7 @@ namespace WallstopStudios.DxAudio
             {
                 if (AudioMath.IsFinite(value))
                 {
-                    _drive = AudioMath.Clamp(value, 0.01f, 100f);
+                    _drive = AudioMath.Clamp(value, MinimumDrive, MaximumDrive);
                 }
             }
         }
@@ -70,11 +73,11 @@ namespace WallstopStudios.DxAudio
 
         public DspDistortion()
         {
-            _drive = 1f;
+            _drive = DefaultDrive;
             _toneHz = OpenToneHz;
             _appliedToneHz = float.NaN;
             _toneCoefficient = 1d;
-            _activeDrive = 1d;
+            _activeDrive = DefaultDrive;
             _activeToneCoefficient = 1d;
             _smoothingCoefficient = 1d;
             _toneState = Array.Empty<double>();

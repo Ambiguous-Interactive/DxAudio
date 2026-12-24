@@ -280,7 +280,7 @@ namespace WallstopStudios.DxAudio.Tests.Editor
                         EchoLevel = 0.4f,
                     }
                 );
-                chain.Add(new DspLimiter { Ceiling = 0.9f, LookaheadSeconds = 0.005f });
+                chain.Add(new DspLimiter { CeilingDecibels = -1f, LookaheadSeconds = 0.005f });
                 Assert.That(chain.TryPrepare(sampleRate, blockSize, width), Is.True);
                 return chain;
             }

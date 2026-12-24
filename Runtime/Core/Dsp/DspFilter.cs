@@ -41,6 +41,8 @@ namespace WallstopStudios.DxAudio
         /// <summary>The highest peak gain a filter accepts, in decibels.</summary>
         public const float MaximumPeakDecibels = 24f;
 
+        internal const DspFilterMode DefaultMode = DspFilterMode.LowPass;
+
         /// <summary>How long a knob move takes to close about 63% of its step, in seconds.</summary>
         private const float SmoothingSeconds = 0.01f;
 
@@ -53,7 +55,8 @@ namespace WallstopStudios.DxAudio
             set => _mode = value;
         }
 
-        /// <summary>The corner of the band, in hertz, clamped to the authored range and capped below the Nyquist rate of the prepared block.</summary>
+        /// <summary>The corner of the band, from 10 to 20,000 Hz.</summary>
+        /// <remarks>The prepared sample rate caps it at 45% of that rate.</remarks>
         public float FrequencyHz
         {
             get => _frequencyHz;
@@ -122,7 +125,7 @@ namespace WallstopStudios.DxAudio
 
         public DspFilter()
         {
-            _mode = DspFilterMode.LowPass;
+            _mode = DefaultMode;
             _frequencyHz = DefaultFrequencyHz;
             _quality = DefaultQuality;
             _peakDecibels = 0f;

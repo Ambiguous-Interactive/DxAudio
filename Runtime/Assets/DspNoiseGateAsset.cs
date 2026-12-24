@@ -6,6 +6,15 @@ namespace WallstopStudios.DxAudio
     [CreateAssetMenu(fileName = "DspNoiseGate", menuName = "Wallstop Studios/DxAudio/DSP/Noise Gate")]
     public sealed class DspNoiseGateAsset : DspEffectAsset
     {
+        /// <inheritdoc cref="DspNoiseGate.ThresholdDecibels" path="/summary"/>
+        public float ThresholdDecibels => _thresholdDecibels;
+
+        /// <inheritdoc cref="DspNoiseGate.AttackSeconds" path="/summary"/>
+        public float AttackSeconds => _attackSeconds;
+
+        /// <inheritdoc cref="DspNoiseGate.ReleaseSeconds" path="/summary"/>
+        public float ReleaseSeconds => _releaseSeconds;
+
         [Range(DspNoiseGate.MinimumThresholdDecibels, 0f)]
         [SerializeField]
         [Tooltip("The peak level that opens the gate, in dBFS.")]
@@ -21,17 +30,26 @@ namespace WallstopStudios.DxAudio
         [Tooltip("The closing time constant in seconds. Zero closes at once.")]
         private float _releaseSeconds = DspNoiseGate.DefaultReleaseSeconds;
 
-        /// <summary>Builds a Noise Gate asset in code.</summary>
-        public static DspNoiseGateAsset Create(
-            float thresholdDecibels = DspNoiseGate.DefaultThresholdDecibels,
-            float attackSeconds = DspNoiseGate.DefaultAttackSeconds,
-            float releaseSeconds = DspNoiseGate.DefaultReleaseSeconds
-        )
+        /// <summary>Builds a noise gate asset in code. A value out of range moves to the nearest limit, and an invalid one becomes the default.</summary>
+        public static DspNoiseGateAsset Create(in DspNoiseGateOptions options)
+        {
+            // The effect owns the ranges, so its setters apply them.
+            DspNoiseGate effect = new()
+            {
+                ThresholdDecibels = options.ThresholdDecibels,
+                AttackSeconds = options.AttackSeconds,
+                ReleaseSeconds = options.ReleaseSeconds,
+            };
+            return From(effect);
+        }
+
+        /// <summary>Builds an asset with the settings of <paramref name="effect"/>.</summary>
+        internal static DspNoiseGateAsset From(DspNoiseGate effect)
         {
             DspNoiseGateAsset asset = CreateInstance<DspNoiseGateAsset>();
-            asset._thresholdDecibels = DspNoiseGate.ClampThreshold(thresholdDecibels);
-            asset._attackSeconds = DspNoiseGate.ClampTime(attackSeconds, DspNoiseGate.DefaultAttackSeconds);
-            asset._releaseSeconds = DspNoiseGate.ClampTime(releaseSeconds, DspNoiseGate.DefaultReleaseSeconds);
+            asset._thresholdDecibels = effect.ThresholdDecibels;
+            asset._attackSeconds = effect.AttackSeconds;
+            asset._releaseSeconds = effect.ReleaseSeconds;
             return asset;
         }
 

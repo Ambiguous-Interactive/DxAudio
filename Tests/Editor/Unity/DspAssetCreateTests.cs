@@ -149,20 +149,20 @@ namespace WallstopStudios.DxAudio.Tests.Editor
                 FieldInfo field = AssetType(optionsType).GetField(name, BindingFlags.Instance | BindingFlags.NonPublic);
                 Assert.That(field != null, $"{AssetType(optionsType).Name}.{name} is missing.");
 
-                // A field with neither attribute shows no limit, so there is none to compare.
+                // A field with neither attribute shows no limit, so there is none to compare. Min shows that no highest value exists.
                 UnityEngine.RangeAttribute range = field.GetCustomAttribute<UnityEngine.RangeAttribute>();
                 MinAttribute minimum = field.GetCustomAttribute<MinAttribute>();
-                if (range != null || minimum != null)
+                if (range == null && minimum == null)
                 {
-                    double lowest = Limited(optionsType, setting, isWhole ? (object)int.MinValue : float.MinValue);
-                    Assert.That(lowest, Is.EqualTo((double)(range != null ? range.min : minimum.min)), $"The lowest {setting.Name}");
+                    continue;
                 }
 
-                if (range != null)
-                {
-                    double highest = Limited(optionsType, setting, isWhole ? (object)int.MaxValue : float.MaxValue);
-                    Assert.That(highest, Is.EqualTo((double)range.max), $"The highest {setting.Name}");
-                }
+                double lowest = Limited(optionsType, setting, isWhole ? (object)int.MinValue : float.MinValue);
+                Assert.That(lowest, Is.EqualTo((double)(range != null ? range.min : minimum.min)), $"The lowest {setting.Name}");
+
+                double unlimited = isWhole ? (double)int.MaxValue : float.MaxValue;
+                double highest = Limited(optionsType, setting, isWhole ? (object)int.MaxValue : float.MaxValue);
+                Assert.That(highest, Is.EqualTo(range != null ? range.max : unlimited), $"The highest {setting.Name}");
             }
         }
 

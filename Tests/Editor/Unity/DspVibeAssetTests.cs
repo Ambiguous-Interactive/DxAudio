@@ -19,7 +19,7 @@ namespace WallstopStudios.DxAudio.Tests.Editor
                     }
                 )
             );
-            DspFilterAsset filter = made.Track(DspFilterAsset.Create(DspFilterMode.LowPass, 3200f, 0.8f));
+            DspFilterAsset filter = made.Track(DspFilterAsset.Create(new DspFilterOptions { FrequencyHz = 3200f, Quality = 0.8f }));
             DspChainAsset toneChain = made.Track(DspChainAsset.Create(new DspEffectAsset[] { filter }));
 
             DspGraphNode[] nodes = { DspGraphNode.ForSource("pluck", pluck), new DspGraphNode("tone", toneChain) };

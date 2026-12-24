@@ -171,8 +171,8 @@ namespace WallstopStudios.DxAudio.Tests.Editor
         {
             DspChainAsset branch = Chain(
                 made,
-                made.Track(DspFilterAsset.Create(DspFilterMode.LowPass, frequencyHz: 1_500f, quality: 0.7f)),
-                made.Track(DspFilterAsset.Create(DspFilterMode.LowPass, frequencyHz: 3_500f, quality: 1.1f))
+                made.Track(DspFilterAsset.Create(new DspFilterOptions { FrequencyHz = 1_500f, Quality = 0.7f })),
+                made.Track(DspFilterAsset.Create(new DspFilterOptions { FrequencyHz = 3_500f, Quality = 1.1f }))
             );
             DspPolyBlepOscillatorAsset osc = made.Track(DspPolyBlepOscillatorAsset.Create(new DspPolyBlepOscillatorOptions { FrequencyHz = 220f, Gain = 0.25f }));
             return made.Track(
@@ -235,7 +235,7 @@ namespace WallstopStudios.DxAudio.Tests.Editor
         public void AHostRunsItsChainOnASyntheticBlockWithoutAnAudioDevice()
         {
             using MadeObjects made = new();
-            AudioFilterHost host = Host(made, Chain(made, made.Track(DspLimiterAsset.Create(ceilingDecibels: -6f, lookaheadSeconds: 0f))));
+            AudioFilterHost host = Host(made, Chain(made, made.Track(DspLimiterAsset.Create(new DspLimiterOptions { CeilingDecibels = -6f, LookaheadSeconds = 0f }))));
             float[] block = FullScale(host.ChannelCount * 64);
 
             host.OnAudioFilterRead(block, host.ChannelCount);
@@ -249,7 +249,7 @@ namespace WallstopStudios.DxAudio.Tests.Editor
         public void AHostRunsItsChainOnANarrowerBlock()
         {
             using MadeObjects made = new();
-            AudioFilterHost host = Host(made, Chain(made, made.Track(DspLimiterAsset.Create(ceilingDecibels: -6f, lookaheadSeconds: 0f))));
+            AudioFilterHost host = Host(made, Chain(made, made.Track(DspLimiterAsset.Create(new DspLimiterOptions { CeilingDecibels = -6f, LookaheadSeconds = 0f }))));
             float[] block = FullScale(32);
 
             host.OnAudioFilterRead(block, 1);
@@ -262,7 +262,7 @@ namespace WallstopStudios.DxAudio.Tests.Editor
         public void AHostSkipsAndCountsABlockWiderThanItsLayout()
         {
             using MadeObjects made = new();
-            AudioFilterHost host = Host(made, Chain(made, made.Track(DspLimiterAsset.Create(ceilingDecibels: -6f, lookaheadSeconds: 0f))));
+            AudioFilterHost host = Host(made, Chain(made, made.Track(DspLimiterAsset.Create(new DspLimiterOptions { CeilingDecibels = -6f, LookaheadSeconds = 0f }))));
             float[] block = FullScale(12);
             int tooWide = host.ChannelCount + 1;
 
@@ -277,7 +277,7 @@ namespace WallstopStudios.DxAudio.Tests.Editor
         public void AHostReportsTheLatencyItsChainsAdd()
         {
             using MadeObjects made = new();
-            AudioFilterHost host = Host(made, Chain(made, made.Track(DspLimiterAsset.Create(lookaheadSeconds: 0.005f))));
+            AudioFilterHost host = Host(made, Chain(made, made.Track(DspLimiterAsset.Create(new DspLimiterOptions { LookaheadSeconds = 0.005f }))));
             int expected = Mathf.RoundToInt(0.005f * OutputSampleRate());
 
             Assert.That(host.LatencySamples, Is.EqualTo(expected));
@@ -374,7 +374,16 @@ namespace WallstopStudios.DxAudio.Tests.Editor
         public void ANoiseGateAssetClosesQuietFramesInAHostChainOrGraph()
         {
             using MadeObjects made = new();
-            DspNoiseGateAsset gate = made.Track(DspNoiseGateAsset.Create(-20f, attackSeconds: 0f, releaseSeconds: 0f));
+            DspNoiseGateAsset gate = made.Track(
+                DspNoiseGateAsset.Create(
+                    new DspNoiseGateOptions
+                    {
+                        ThresholdDecibels = -20f,
+                        AttackSeconds = 0f,
+                        ReleaseSeconds = 0f,
+                    }
+                )
+            );
             AudioFilterHost chainHost = Host(made, Chain(made, gate));
             AudioFilterHost graphHost = Host(made, null);
             graphHost.Graph = Graph(made, gate);
@@ -625,7 +634,16 @@ namespace WallstopStudios.DxAudio.Tests.Editor
         public void AChainAssetBuildsAFilterFromItsFields()
         {
             using MadeObjects made = new();
-            DspFilterAsset asset = made.Track(DspFilterAsset.Create(DspFilterMode.BandPass, frequencyHz: 1_200f, quality: 2f));
+            DspFilterAsset asset = made.Track(
+                DspFilterAsset.Create(
+                    new DspFilterOptions
+                    {
+                        Mode = DspFilterMode.BandPass,
+                        FrequencyHz = 1_200f,
+                        Quality = 2f,
+                    }
+                )
+            );
 
             DspFilter filter = (DspFilter)asset.CreateEffect();
 
@@ -634,12 +652,22 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             Assert.That(filter.FrequencyHz, Is.EqualTo(1_200f));
             Assert.That(filter.Quality, Is.EqualTo(2f));
 
-            DspFilterAsset peak = made.Track(DspFilterAsset.Create(DspFilterMode.Peak, frequencyHz: float.NaN, quality: 0f, peakDecibels: 6f));
+            DspFilterAsset peak = made.Track(
+                DspFilterAsset.Create(
+                    new DspFilterOptions
+                    {
+                        Mode = DspFilterMode.Peak,
+                        FrequencyHz = float.NaN,
+                        Quality = 0f,
+                        PeakDecibels = 6f,
+                    }
+                )
+            );
             Assert.That(peak.Describe(), Does.Contain("+6 dB"), "a peak names its lift in the inspector");
             Assert.That(peak.FrequencyHz, Is.EqualTo(DspFilter.DefaultFrequencyHz), "a non-number falls back rather than reaching the effect");
             Assert.That(peak.Quality, Is.EqualTo(DspFilter.MinimumQuality));
 
-            DspFilterAsset bell = made.Track(DspFilterAsset.Create(DspFilterMode.Bell, peakDecibels: -9f));
+            DspFilterAsset bell = made.Track(DspFilterAsset.Create(new DspFilterOptions { Mode = DspFilterMode.Bell, PeakDecibels = -9f }));
             Assert.That(bell.Describe(), Does.Contain("bell").And.Contain("-9 dB"), "a bell names its cut in the inspector");
         }
 
@@ -694,7 +722,14 @@ namespace WallstopStudios.DxAudio.Tests.Editor
         public void AChainAssetBuildsOneEffectPerAuthoredStageInOrder()
         {
             using MadeObjects made = new();
-            DspChainAsset asset = DspChainAsset.Create(new DspEffectAsset[] { made.Track(DspBitCrusherAsset.Create()), null, made.Track(DspDistortionAsset.Create()) });
+            DspChainAsset asset = DspChainAsset.Create(
+                new DspEffectAsset[]
+                {
+                    made.Track(DspBitCrusherAsset.Create(DspBitCrusherOptions.Default)),
+                    null,
+                    made.Track(DspDistortionAsset.Create(DspDistortionOptions.Default)),
+                }
+            );
 
             DspChain chain = asset.CreateChain();
 
@@ -707,7 +742,7 @@ namespace WallstopStudios.DxAudio.Tests.Editor
         public void ACueCarriesItsChainToTheVoiceThatPlaysIt()
         {
             using MadeObjects made = new();
-            DspChainAsset chain = Chain(made, made.Track(DspBitCrusherAsset.Create(bits: 4)));
+            DspChainAsset chain = Chain(made, made.Track(DspBitCrusherAsset.Create(new DspBitCrusherOptions { Bits = 4 })));
             SfxCue cue = made.Track(SfxCue.Create(new SfxCueOptions(new[] { new SfxVariant(Clip(made)) }) { Chain = chain }));
             SfxPlayer player = Player(made, SfxLibrary.Create(new[] { cue }, voiceCount: 1));
 
@@ -723,7 +758,19 @@ namespace WallstopStudios.DxAudio.Tests.Editor
         {
             using MadeObjects made = new();
             // A slow release leaves the last play's gain in the chain long enough to see it if it survives.
-            DspChainAsset chain = Chain(made, made.Track(DspLimiterAsset.Create(ceilingDecibels: -6f, lookaheadSeconds: 0f, releaseSeconds: 10f)));
+            DspChainAsset chain = Chain(
+                made,
+                made.Track(
+                    DspLimiterAsset.Create(
+                        new DspLimiterOptions
+                        {
+                            CeilingDecibels = -6f,
+                            LookaheadSeconds = 0f,
+                            ReleaseSeconds = 10f,
+                        }
+                    )
+                )
+            );
             SfxCue cue = made.Track(SfxCue.Create(new SfxCueOptions(new[] { new SfxVariant(Clip(made)) }) { MinimumIntervalSeconds = 0f, Chain = chain }));
             SfxPlayer player = Player(made, SfxLibrary.Create(new[] { cue }, voiceCount: 1));
             AudioFilterHost host = SyntheticVoiceHost(player);
@@ -745,7 +792,7 @@ namespace WallstopStudios.DxAudio.Tests.Editor
         public void ACueWithNoChainLeavesTheVoiceUnshaped()
         {
             using MadeObjects made = new();
-            DspChainAsset chain = Chain(made, made.Track(DspLimiterAsset.Create()));
+            DspChainAsset chain = Chain(made, made.Track(DspLimiterAsset.Create(DspLimiterOptions.Default)));
             SfxCue loud = made.Track(SfxCue.Create(new SfxCueOptions(new[] { new SfxVariant(Clip(made)) }) { Priority = SfxPriority.Low, Chain = chain }));
             SfxCue bare = made.Track(SfxCue.Create(new SfxCueOptions(new[] { new SfxVariant(Clip(made)) }) { Priority = SfxPriority.High }));
             SfxPlayer player = Player(made, SfxLibrary.Create(new[] { loud, bare }, voiceCount: 1));
@@ -761,10 +808,10 @@ namespace WallstopStudios.DxAudio.Tests.Editor
         public void ThePlayerBusRunsAfterTheCuesOwnChain()
         {
             using MadeObjects made = new();
-            DspChainAsset cueChain = Chain(made, made.Track(DspDistortionAsset.Create(drive: 30f)));
+            DspChainAsset cueChain = Chain(made, made.Track(DspDistortionAsset.Create(new DspDistortionOptions { Drive = 30f })));
             SfxCue cue = made.Track(SfxCue.Create(new SfxCueOptions(new[] { new SfxVariant(Clip(made)) }) { Chain = cueChain }));
             SfxPlayer player = Player(made, SfxLibrary.Create(new[] { cue }, voiceCount: 1));
-            player.BusChain = Chain(made, made.Track(DspLimiterAsset.Create(ceilingDecibels: -8f, lookaheadSeconds: 0f)));
+            player.BusChain = Chain(made, made.Track(DspLimiterAsset.Create(new DspLimiterOptions { CeilingDecibels = -8f, LookaheadSeconds = 0f })));
             AudioFilterHost host = SyntheticVoiceHost(player);
             Assert.That(player.Play(cue), Is.True);
             Assert.That(host.LiveBusChain.Count, Is.EqualTo(1), "the bus reaches the voice");
@@ -783,7 +830,7 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             using MadeObjects made = new();
             SfxCue cue = made.Track(SfxCue.Create(new SfxCueOptions(new[] { new SfxVariant(Clip(made)) })));
             SfxPlayer player = Player(made, SfxLibrary.Create(new[] { cue }, voiceCount: 1));
-            player.BusChain = Chain(made, made.Track(DspBitCrusherAsset.Create(bits: 1)));
+            player.BusChain = Chain(made, made.Track(DspBitCrusherAsset.Create(new DspBitCrusherOptions { Bits = 1 })));
             AudioFilterHost host = SyntheticVoiceHost(player);
             Assert.That(player.Play(cue), Is.True);
             float[] block = new float[host.ChannelCount * 4];
@@ -801,7 +848,7 @@ namespace WallstopStudios.DxAudio.Tests.Editor
         public void ARateChangeRepreparesTheChain()
         {
             using MadeObjects made = new();
-            AudioFilterHost host = Host(made, Chain(made, made.Track(DspLimiterAsset.Create(ceilingDecibels: -6f, lookaheadSeconds: 0f))));
+            AudioFilterHost host = Host(made, Chain(made, made.Track(DspLimiterAsset.Create(new DspLimiterOptions { CeilingDecibels = -6f, LookaheadSeconds = 0f }))));
             host.OnAudioFilterRead(FullScale(host.ChannelCount * 64), host.ChannelCount);
 
             host.OnAudioConfigurationChanged(deviceChanged: true);
@@ -817,7 +864,7 @@ namespace WallstopStudios.DxAudio.Tests.Editor
         public void EachVoiceHoldsItsOwnChainAndTheListedOnesArePrepared()
         {
             using MadeObjects made = new();
-            DspChainAsset chain = Chain(made, made.Track(DspCompressorAsset.Create()));
+            DspChainAsset chain = Chain(made, made.Track(DspCompressorAsset.Create(DspCompressorOptions.Default)));
             SfxCue cue = made.Track(SfxCue.Create(new SfxCueOptions(new[] { new SfxVariant(Clip(made)) }) { MinimumIntervalSeconds = 0f, Chain = chain }));
             SfxPlayer player = Player(made, SfxLibrary.Create(new[] { cue }, voiceCount: 2));
             IReadOnlyList<AudioFilterHost> hosts = player.GetComponentsInChildren<AudioFilterHost>();
@@ -833,11 +880,11 @@ namespace WallstopStudios.DxAudio.Tests.Editor
         public void AMusicTrackRunsItsChainAndItsPlayerBus()
         {
             using MadeObjects made = new();
-            DspChainAsset chain = Chain(made, made.Track(DspCompressorAsset.Create(thresholdDecibels: -20f)));
+            DspChainAsset chain = Chain(made, made.Track(DspCompressorAsset.Create(new DspCompressorOptions { ThresholdDecibels = -20f })));
             MusicTrack track = made.Track(MusicTrack.Create(new MusicTrackOptions(Clip(made)) { Chain = chain }));
             MusicPlayer player = made.Track(new GameObject("music")).AddComponent<MusicPlayer>();
             player.Library = made.Track(MusicLibrary.Create(new[] { track }, fadeInSeconds: 0f, fadeOutSeconds: 0f));
-            player.BusChain = Chain(made, made.Track(DspLimiterAsset.Create()));
+            player.BusChain = Chain(made, made.Track(DspLimiterAsset.Create(DspLimiterOptions.Default)));
 
             player.Play(track);
 
@@ -853,7 +900,7 @@ namespace WallstopStudios.DxAudio.Tests.Editor
         public void AGameCanWarmAReferenceCueBeforePlayingIt(bool loseFirstVoice)
         {
             using MadeObjects made = new();
-            DspChainAsset chain = Chain(made, made.Track(DspDistortionAsset.Create(drive: 4f)));
+            DspChainAsset chain = Chain(made, made.Track(DspDistortionAsset.Create(new DspDistortionOptions { Drive = 4f })));
             SfxCue cue = made.Track(SfxCue.Create(new SfxCueOptions(new[] { new SfxVariant(Clip(made)) }) { Chain = chain }));
             SfxPlayer player = Player(made, SfxLibrary.Create(new SfxCue[0], voiceCount: 2));
             if (loseFirstVoice)
@@ -877,7 +924,7 @@ namespace WallstopStudios.DxAudio.Tests.Editor
         public void ACueWithAGraphRunsItsBranchThroughItsVoice()
         {
             using MadeObjects made = new();
-            DspGraphAsset graph = Graph(made, made.Track(DspBitCrusherAsset.Create(bits: 1)));
+            DspGraphAsset graph = Graph(made, made.Track(DspBitCrusherAsset.Create(new DspBitCrusherOptions { Bits = 1 })));
             SfxCue cue = made.Track(SfxCue.Create(new SfxCueOptions(new[] { new SfxVariant(Clip(made)) }) { Graph = graph }));
             SfxPlayer player = Player(made, SfxLibrary.Create(new[] { cue }, voiceCount: 1));
             AudioFilterHost host = SyntheticVoiceHost(player);
@@ -898,7 +945,7 @@ namespace WallstopStudios.DxAudio.Tests.Editor
         {
             using MadeObjects made = new();
             AudioFilterHost host = made.Track(new GameObject("host")).AddComponent<AudioFilterHost>();
-            host.Graph = Graph(made, made.Track(DspLimiterAsset.Create(lookaheadSeconds: 0.005f)));
+            host.Graph = Graph(made, made.Track(DspLimiterAsset.Create(new DspLimiterOptions { LookaheadSeconds = 0.005f })));
 
             Assert.That(host.LiveGraph != null);
             Assert.That(host.LiveGraph.IsPrepared, Is.True, "only a prepared graph reports a delay");
@@ -909,7 +956,7 @@ namespace WallstopStudios.DxAudio.Tests.Editor
         public void ACueWithNoGraphLeavesTheVoiceUnbranched()
         {
             using MadeObjects made = new();
-            DspGraphAsset graph = Graph(made, made.Track(DspDistortionAsset.Create()));
+            DspGraphAsset graph = Graph(made, made.Track(DspDistortionAsset.Create(DspDistortionOptions.Default)));
             SfxCue branched = made.Track(SfxCue.Create(new SfxCueOptions(new[] { new SfxVariant(Clip(made)) }) { Graph = graph, Priority = SfxPriority.Low }));
             SfxCue bare = made.Track(SfxCue.Create(new SfxCueOptions(new[] { new SfxVariant(Clip(made)) }) { Priority = SfxPriority.High }));
             SfxPlayer player = Player(made, SfxLibrary.Create(new[] { branched, bare }, voiceCount: 1));
@@ -925,7 +972,7 @@ namespace WallstopStudios.DxAudio.Tests.Editor
         public void EachVoiceHoldsItsOwnGraphAndTheListedOnesArePrepared()
         {
             using MadeObjects made = new();
-            DspGraphAsset graph = Graph(made, made.Track(DspBitCrusherAsset.Create(bits: 4)));
+            DspGraphAsset graph = Graph(made, made.Track(DspBitCrusherAsset.Create(new DspBitCrusherOptions { Bits = 4 })));
             SfxCue cue = made.Track(SfxCue.Create(new SfxCueOptions(new[] { new SfxVariant(Clip(made)) }) { Graph = graph, MinimumIntervalSeconds = 0f }));
             SfxPlayer player = Player(made, SfxLibrary.Create(new[] { cue }, voiceCount: 2));
             IReadOnlyList<AudioFilterHost> hosts = player.GetComponentsInChildren<AudioFilterHost>();
@@ -941,7 +988,7 @@ namespace WallstopStudios.DxAudio.Tests.Editor
         public void AGameCanWarmAReferenceCuesGraphBeforePlayingIt()
         {
             using MadeObjects made = new();
-            DspGraphAsset graph = Graph(made, made.Track(DspDistortionAsset.Create(drive: 4f)));
+            DspGraphAsset graph = Graph(made, made.Track(DspDistortionAsset.Create(new DspDistortionOptions { Drive = 4f })));
             SfxCue cue = made.Track(SfxCue.Create(new SfxCueOptions(new[] { new SfxVariant(Clip(made)) }) { Graph = graph }));
             SfxPlayer player = Player(made, SfxLibrary.Create(new SfxCue[0], voiceCount: 2));
 
@@ -962,7 +1009,7 @@ namespace WallstopStudios.DxAudio.Tests.Editor
         public void AMusicTrackPreparesItsGraphOnItsVoice()
         {
             using MadeObjects made = new();
-            DspGraphAsset graph = Graph(made, made.Track(DspBitCrusherAsset.Create(bits: 1)));
+            DspGraphAsset graph = Graph(made, made.Track(DspBitCrusherAsset.Create(new DspBitCrusherOptions { Bits = 1 })));
             MusicTrack track = made.Track(MusicTrack.Create(new MusicTrackOptions(Clip(made)) { Graph = graph }));
             MusicPlayer player = made.Track(new GameObject("music")).AddComponent<MusicPlayer>();
             player.Library = made.Track(MusicLibrary.Create(new[] { track }, fadeInSeconds: 0f, fadeOutSeconds: 0f));
@@ -1004,7 +1051,16 @@ namespace WallstopStudios.DxAudio.Tests.Editor
         {
             using MadeObjects made = new();
             // A slow release keeps the last play's gain long enough to see it if the other prepared width survives.
-            DspEffectAsset held = made.Track(DspLimiterAsset.Create(ceilingDecibels: -6f, lookaheadSeconds: 0f, releaseSeconds: 10f));
+            DspEffectAsset held = made.Track(
+                DspLimiterAsset.Create(
+                    new DspLimiterOptions
+                    {
+                        CeilingDecibels = -6f,
+                        LookaheadSeconds = 0f,
+                        ReleaseSeconds = 10f,
+                    }
+                )
+            );
             DspChainAsset chain = Chain(made, held);
             DspGraphAsset graph = Graph(made, held);
             SfxCue cue = made.Track(
@@ -1297,7 +1353,7 @@ namespace WallstopStudios.DxAudio.Tests.Editor
                             }
                         )
                     ),
-                    made.Track(DspLimiterAsset.Create())
+                    made.Track(DspLimiterAsset.Create(DspLimiterOptions.Default))
                 );
                 chains[index] = chain;
                 chainCues[index] = made.Track(SfxCue.Create(new SfxCueOptions(new[] { new SfxVariant(clip) }) { MinimumIntervalSeconds = 0f, Chain = chain }));
@@ -1321,7 +1377,7 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             DspGraphAsset[] graphs = new DspGraphAsset[CueCount];
             for (int index = 0; index < CueCount; ++index)
             {
-                DspGraphAsset graph = Graph(made, made.Track(DspDistortionAsset.Create(drive: 2f)));
+                DspGraphAsset graph = Graph(made, made.Track(DspDistortionAsset.Create(new DspDistortionOptions { Drive = 2f })));
                 graphs[index] = graph;
                 graphCues[index] = made.Track(SfxCue.Create(new SfxCueOptions(new[] { new SfxVariant(clip) }) { Graph = graph, MinimumIntervalSeconds = 0f }));
             }
@@ -1342,8 +1398,8 @@ namespace WallstopStudios.DxAudio.Tests.Editor
         public void WarmChainAndWarmGraphRespectVoiceCountAndValidation()
         {
             using MadeObjects made = new();
-            DspChainAsset chain = Chain(made, made.Track(DspDistortionAsset.Create(drive: 3f)));
-            DspGraphAsset graph = Graph(made, made.Track(DspBitCrusherAsset.Create(bits: 4)));
+            DspChainAsset chain = Chain(made, made.Track(DspDistortionAsset.Create(new DspDistortionOptions { Drive = 3f })));
+            DspGraphAsset graph = Graph(made, made.Track(DspBitCrusherAsset.Create(new DspBitCrusherOptions { Bits = 4 })));
             SfxPlayer unready = made.Track(new GameObject("unready-sfx")).AddComponent<SfxPlayer>();
 
             Assert.That(unready.Warm((DspChainAsset)null), Is.False);
@@ -1496,7 +1552,16 @@ namespace WallstopStudios.DxAudio.Tests.Editor
         public void ReleasedPooledSlotClearsDelayLinesAcrossWidthsBeforeAnotherVoiceReusesIt()
         {
             using MadeObjects made = new();
-            DspEffectAsset held = made.Track(DspLimiterAsset.Create(ceilingDecibels: -6f, lookaheadSeconds: 0f, releaseSeconds: 10f));
+            DspEffectAsset held = made.Track(
+                DspLimiterAsset.Create(
+                    new DspLimiterOptions
+                    {
+                        CeilingDecibels = -6f,
+                        LookaheadSeconds = 0f,
+                        ReleaseSeconds = 10f,
+                    }
+                )
+            );
             DspEffectAsset delay = made.Track(
                 DspDelayAsset.Create(
                     new DspDelayOptions
@@ -1561,7 +1626,7 @@ namespace WallstopStudios.DxAudio.Tests.Editor
         public void FinishedOneShotVoicesReclaimPooledDspSlotsOnDemand()
         {
             using MadeObjects made = new();
-            DspChainAsset chain = Chain(made, made.Track(DspDistortionAsset.Create(drive: 2f)));
+            DspChainAsset chain = Chain(made, made.Track(DspDistortionAsset.Create(new DspDistortionOptions { Drive = 2f })));
             SfxCue cue = made.Track(SfxCue.Create(new SfxCueOptions(new[] { new SfxVariant(Clip(made)) }) { MinimumIntervalSeconds = 0f, Chain = chain }));
             SfxPlayer player = Player(made, SfxLibrary.Create(Array.Empty<SfxCue>(), voiceCount: 2));
             Assert.That(player.Warm(chain, 1), Is.True);
@@ -1766,7 +1831,7 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             CallbackGainAsset effect = made.Track(ScriptableObject.CreateInstance<CallbackGainAsset>());
             effect.Gain = 0.5f;
             DspChainAsset chain = Chain(made, effect);
-            DspChainAsset extraChain = Chain(made, made.Track(DspDistortionAsset.Create()));
+            DspChainAsset extraChain = Chain(made, made.Track(DspDistortionAsset.Create(DspDistortionOptions.Default)));
             SfxCue loopCue = made.Track(SfxCue.Create(new SfxCueOptions(new[] { new SfxVariant(Clip(made)) }) { Loop = true, Chain = chain }));
             SfxCue oneShot = made.Track(SfxCue.Create(new SfxCueOptions(new[] { new SfxVariant(Clip(made)) }) { MinimumIntervalSeconds = 0f }));
 
@@ -1831,7 +1896,7 @@ namespace WallstopStudios.DxAudio.Tests.Editor
         public void FailedColdGraphAndMidWarmupAssetDestructionLeakNoSlotsOrBuckets()
         {
             using MadeObjects made = new();
-            DspChainAsset goodChain = Chain(made, made.Track(DspDistortionAsset.Create()));
+            DspChainAsset goodChain = Chain(made, made.Track(DspDistortionAsset.Create(DspDistortionOptions.Default)));
             CallbackGainAsset throwingEffect = made.Track(ScriptableObject.CreateInstance<CallbackGainAsset>());
             throwingEffect.OnCreate = () => throw new InvalidOperationException("cold graph failed");
             DspGraphAsset throwingGraph = Graph(made, throwingEffect);
@@ -1914,10 +1979,10 @@ namespace WallstopStudios.DxAudio.Tests.Editor
         public void PlayChainContributesToLatencyGainReductionDeviceRebuildAndClearProtocol()
         {
             using MadeObjects made = new();
-            DspChainAsset chain = Chain(made, made.Track(DspLimiterAsset.Create(ceilingDecibels: -6f, lookaheadSeconds: 0.002f)));
-            DspChainAsset playChain = Chain(made, made.Track(DspLimiterAsset.Create(ceilingDecibels: -12f, lookaheadSeconds: 0.003f)));
-            DspGraphAsset graph = Graph(made, made.Track(DspLimiterAsset.Create(ceilingDecibels: -6f, lookaheadSeconds: 0.004f)));
-            DspChainAsset bus = Chain(made, made.Track(DspLimiterAsset.Create(ceilingDecibels: -18f, lookaheadSeconds: 0.005f)));
+            DspChainAsset chain = Chain(made, made.Track(DspLimiterAsset.Create(new DspLimiterOptions { CeilingDecibels = -6f, LookaheadSeconds = 0.002f })));
+            DspChainAsset playChain = Chain(made, made.Track(DspLimiterAsset.Create(new DspLimiterOptions { CeilingDecibels = -12f, LookaheadSeconds = 0.003f })));
+            DspGraphAsset graph = Graph(made, made.Track(DspLimiterAsset.Create(new DspLimiterOptions { CeilingDecibels = -6f, LookaheadSeconds = 0.004f })));
+            DspChainAsset bus = Chain(made, made.Track(DspLimiterAsset.Create(new DspLimiterOptions { CeilingDecibels = -18f, LookaheadSeconds = 0.005f })));
 
             AudioFilterHost host = made.Track(new GameObject("playchain-metrics")).AddComponent<AudioFilterHost>();
             host.enabled = false;
@@ -2077,8 +2142,8 @@ namespace WallstopStudios.DxAudio.Tests.Editor
         public void AGraphAppendOrAModeThatNamesNoMemberDropsThePlay(SfxDspOverrideMode chainMode, SfxDspOverrideMode graphMode)
         {
             using MadeObjects made = new();
-            DspChainAsset chain = Chain(made, made.Track(DspDistortionAsset.Create()));
-            DspGraphAsset graph = Graph(made, made.Track(DspDistortionAsset.Create()));
+            DspChainAsset chain = Chain(made, made.Track(DspDistortionAsset.Create(DspDistortionOptions.Default)));
+            DspGraphAsset graph = Graph(made, made.Track(DspDistortionAsset.Create(DspDistortionOptions.Default)));
             SfxCue cue = made.Track(
                 SfxCue.Create(
                     new SfxCueOptions(new[] { new SfxVariant(Clip(made)) })
@@ -2243,11 +2308,11 @@ namespace WallstopStudios.DxAudio.Tests.Editor
 
             host.Chain = Chain(
                 made,
-                made.Track(DspFilterAsset.Create(DspFilterMode.LowPass, frequencyHz: 2_000f, quality: 0.7f)),
-                made.Track(DspFilterAsset.Create(DspFilterMode.LowPass, frequencyHz: 4_000f, quality: 1.2f))
+                made.Track(DspFilterAsset.Create(new DspFilterOptions { FrequencyHz = 2_000f, Quality = 0.7f })),
+                made.Track(DspFilterAsset.Create(new DspFilterOptions { FrequencyHz = 4_000f, Quality = 1.2f }))
             );
-            host.PlayChain = Chain(made, made.Track(DspFilterAsset.Create(DspFilterMode.LowPass, frequencyHz: 3_000f, quality: 0.8f)));
-            host.BusChain = Chain(made, made.Track(DspFilterAsset.Create(DspFilterMode.LowPass, frequencyHz: 5_000f, quality: 0.9f)));
+            host.PlayChain = Chain(made, made.Track(DspFilterAsset.Create(new DspFilterOptions { FrequencyHz = 3_000f, Quality = 0.8f })));
+            host.BusChain = Chain(made, made.Track(DspFilterAsset.Create(new DspFilterOptions { FrequencyHz = 5_000f, Quality = 0.9f })));
             host.Graph = SourceAndBranchGraph(made);
 
             Assert.That(host.TrySetChainParameter("frequencyHz", 900f), Is.True);
@@ -2298,9 +2363,9 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             using MadeObjects made = new();
             CustomParamAsset custom = made.Track(ScriptableObject.CreateInstance<CustomParamAsset>());
             custom.InitialValue = 0.75f;
-            DspChainAsset chain = Chain(made, made.Track(DspFilterAsset.Create(DspFilterMode.LowPass, frequencyHz: 2_400f, quality: 0.75f)), custom);
-            DspChainAsset playChain = Chain(made, made.Track(DspFilterAsset.Create(DspFilterMode.LowPass, frequencyHz: 3_200f, quality: 0.9f)));
-            DspChainAsset busChain = Chain(made, made.Track(DspFilterAsset.Create(DspFilterMode.LowPass, frequencyHz: 4_800f, quality: 1f)));
+            DspChainAsset chain = Chain(made, made.Track(DspFilterAsset.Create(new DspFilterOptions { FrequencyHz = 2_400f, Quality = 0.75f })), custom);
+            DspChainAsset playChain = Chain(made, made.Track(DspFilterAsset.Create(new DspFilterOptions { FrequencyHz = 3_200f, Quality = 0.9f })));
+            DspChainAsset busChain = Chain(made, made.Track(DspFilterAsset.Create(new DspFilterOptions { FrequencyHz = 4_800f, Quality = 1f })));
             DspGraphAsset graph = SourceAndBranchGraph(made);
             AudioFilterHost host = made.Track(new GameObject("restore-host")).AddComponent<AudioFilterHost>();
             host.enabled = false;
@@ -2347,8 +2412,8 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             using MadeObjects made = new();
             DspChainAsset chain = Chain(
                 made,
-                made.Track(DspFilterAsset.Create(DspFilterMode.LowPass, frequencyHz: 2_400f)),
-                made.Track(DspFilterAsset.Create(DspFilterMode.LowPass, frequencyHz: 5_000f))
+                made.Track(DspFilterAsset.Create(new DspFilterOptions { FrequencyHz = 2_400f })),
+                made.Track(DspFilterAsset.Create(new DspFilterOptions { FrequencyHz = 5_000f }))
             );
             DspGraphAsset graph = SourceAndBranchGraph(made);
             AudioFilterHost host = made.Track(new GameObject("edited-host")).AddComponent<AudioFilterHost>();
@@ -2396,7 +2461,7 @@ namespace WallstopStudios.DxAudio.Tests.Editor
         public void ARestoreReturnsAWiredGraphParameterToItsKnobRatherThanTheWiredValue()
         {
             using MadeObjects made = new();
-            DspChainAsset branch = Chain(made, made.Track(DspFilterAsset.Create(DspFilterMode.LowPass, frequencyHz: 1_000f)));
+            DspChainAsset branch = Chain(made, made.Track(DspFilterAsset.Create(new DspFilterOptions { FrequencyHz = 1_000f })));
             DspGraphAsset graph = made.Track(
                 DspGraphAsset.Create(
                     new[]
@@ -2427,8 +2492,8 @@ namespace WallstopStudios.DxAudio.Tests.Editor
         public void APooledVoiceStartsEachPlayFromTheAuthoredParameters()
         {
             using MadeObjects made = new();
-            DspChainAsset chain = Chain(made, made.Track(DspFilterAsset.Create(DspFilterMode.LowPass, frequencyHz: 2_400f, quality: 0.75f)));
-            DspGraphAsset graph = Graph(made, made.Track(DspFilterAsset.Create(DspFilterMode.LowPass, frequencyHz: 1_900f, quality: 0.85f)));
+            DspChainAsset chain = Chain(made, made.Track(DspFilterAsset.Create(new DspFilterOptions { FrequencyHz = 2_400f, Quality = 0.75f })));
+            DspGraphAsset graph = Graph(made, made.Track(DspFilterAsset.Create(new DspFilterOptions { FrequencyHz = 1_900f, Quality = 0.85f })));
             SfxCue cue = made.Track(
                 SfxCue.Create(
                     new SfxCueOptions(new[] { new SfxVariant(Clip(made)) })
@@ -2442,7 +2507,7 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             SfxPlayer player = Player(made, SfxLibrary.Create(new[] { cue }, voiceCount: 1));
             AudioFilterHost host = SyntheticVoiceHost(player);
 
-            DspChainAsset muffle = Chain(made, made.Track(DspFilterAsset.Create(DspFilterMode.LowPass, frequencyHz: 600f)));
+            DspChainAsset muffle = Chain(made, made.Track(DspFilterAsset.Create(new DspFilterOptions { FrequencyHz = 600f })));
             Assert.That(player.TryPlayDrivenLoop(cue, out SfxLoopHandle first), Is.True);
             host.PlayChain = muffle;
             Assert.That(host.TrySetChainParameter("frequencyHz", 333f), Is.True);
@@ -2481,7 +2546,7 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             MusicTrack second = made.Track(MusicTrack.Create(new MusicTrackOptions(Clip(made))));
             MusicPlayer player = made.Track(new GameObject("music")).AddComponent<MusicPlayer>();
             player.Library = made.Track(MusicLibrary.Create(new[] { first, second }, fadeInSeconds: 0f, fadeOutSeconds: 0f));
-            DspChainAsset muffle = Chain(made, made.Track(DspFilterAsset.Create(DspFilterMode.LowPass, frequencyHz: 600f)));
+            DspChainAsset muffle = Chain(made, made.Track(DspFilterAsset.Create(new DspFilterOptions { FrequencyHz = 600f })));
 
             player.Play(first);
             AudioFilterHost[] hosts = player.GetComponentsInChildren<AudioFilterHost>();

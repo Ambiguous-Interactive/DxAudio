@@ -203,7 +203,7 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             MusicTrack town = made.Track(MusicTrack.Create(new MusicTrackOptions(Clip(made))));
             MusicTrack bridge = made.Track(MusicTrack.Create(new MusicTrackOptions(Clip(made))));
             MusicTrack chorus = made.Track(MusicTrack.Create(new MusicTrackOptions(Clip(made))));
-            DspChainAsset filter = made.Track(DspChainAsset.Create(new[] { made.Track(DspDistortionAsset.Create()) }));
+            DspChainAsset filter = made.Track(DspChainAsset.Create(new[] { made.Track(DspDistortionAsset.Create(DspDistortionOptions.Default)) }));
             MusicPlayer player = made.Track(new GameObject("music")).AddComponent<MusicPlayer>();
             player.Library = made.Track(MusicLibrary.Create(new[] { town, bridge, chorus }, fadeInSeconds: 0f, fadeOutSeconds: 0.2f));
             MusicOverrideLease current = new();
@@ -238,7 +238,7 @@ namespace WallstopStudios.DxAudio.Tests.Editor
 
             MusicTrack retired = made.Track(MusicTrack.Create(new MusicTrackOptions(town.Clip) { Context = "town-retired", VolumeScale = town.VolumeScale }));
             MusicTrack equivalent = made.Track(MusicTrack.Create(new MusicTrackOptions(town.Clip) { Context = "town-copy", VolumeScale = town.VolumeScale }));
-            DspChainAsset alternateBus = made.Track(DspChainAsset.Create(new[] { made.Track(DspDistortionAsset.Create()) }));
+            DspChainAsset alternateBus = made.Track(DspChainAsset.Create(new[] { made.Track(DspDistortionAsset.Create(DspDistortionOptions.Default)) }));
             player.BusChain = alternateBus;
             player.BusChain = filter;
             player.BusChain = null;
@@ -805,9 +805,9 @@ namespace WallstopStudios.DxAudio.Tests.Editor
         public void PlayingATakeWithPerPlayChainsAndGraphsDoesNotAllocate()
         {
             using MadeObjects made = new();
-            DspChainAsset cueChain = made.Track(DspChainAsset.Create(new[] { made.Track(DspLimiterAsset.Create()) }));
-            DspChainAsset insert = made.Track(DspChainAsset.Create(new[] { made.Track(DspFilterAsset.Create(DspFilterMode.LowPass, frequencyHz: 1_200f, quality: 0.7f)) }));
-            DspChainAsset branch = made.Track(DspChainAsset.Create(new[] { made.Track(DspDistortionAsset.Create()) }));
+            DspChainAsset cueChain = made.Track(DspChainAsset.Create(new[] { made.Track(DspLimiterAsset.Create(DspLimiterOptions.Default)) }));
+            DspChainAsset insert = made.Track(DspChainAsset.Create(new[] { made.Track(DspFilterAsset.Create(new DspFilterOptions { FrequencyHz = 1_200f, Quality = 0.7f })) }));
+            DspChainAsset branch = made.Track(DspChainAsset.Create(new[] { made.Track(DspDistortionAsset.Create(DspDistortionOptions.Default)) }));
             DspGraphAsset cueGraph = made.Track(
                 DspGraphAsset.Create(new[] { new DspGraphNode("in", null), new DspGraphNode("out", null) }, new[] { new DspGraphEdge("in", "out") }, "in", "out")
             );
@@ -922,16 +922,16 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             using MadeObjects made = new();
             DspEffectAsset effect = stage switch
             {
-                "Distortion" => made.Track(DspDistortionAsset.Create()),
+                "Distortion" => made.Track(DspDistortionAsset.Create(DspDistortionOptions.Default)),
                 "Delay" => made.Track(DspDelayAsset.Create(new DspDelayOptions { DelaySeconds = DspDelay.MaximumDelaySeconds })),
                 "Chorus" => made.Track(DspChorusAsset.Create(DspChorusOptions.Default)),
                 "Tremolo" => made.Track(DspTremoloAsset.Create(DspTremoloOptions.Default)),
                 "Phaser" => made.Track(DspPhaserAsset.Create(DspPhaserOptions.Default)),
                 "Reverb" => made.Track(DspReverbAsset.Create(DspReverbOptions.Default)),
                 "Stereo Width" => made.Track(DspStereoWidthAsset.Create(new DspStereoWidthOptions { Width = 0.5f })),
-                _ => made.Track(DspNoiseGateAsset.Create()),
+                _ => made.Track(DspNoiseGateAsset.Create(DspNoiseGateOptions.Default)),
             };
-            DspChainAsset chain = made.Track(DspChainAsset.Create(new[] { made.Track(DspLimiterAsset.Create()), effect }));
+            DspChainAsset chain = made.Track(DspChainAsset.Create(new[] { made.Track(DspLimiterAsset.Create(DspLimiterOptions.Default)), effect }));
             SfxCue cue = made.Track(SfxCue.Create(new SfxCueOptions(new[] { new SfxVariant(Clip(made)) }) { MinimumIntervalSeconds = 0f, Chain = chain }));
             AssertPooledPlayDoesNotAllocate(made, cue);
         }
@@ -1032,9 +1032,9 @@ namespace WallstopStudios.DxAudio.Tests.Editor
                 "Phaser" => made.Track(DspPhaserAsset.Create(DspPhaserOptions.Default)),
                 "Reverb" => made.Track(DspReverbAsset.Create(DspReverbOptions.Default)),
                 "Stereo Width" => made.Track(DspStereoWidthAsset.Create(new DspStereoWidthOptions { Width = 0.5f })),
-                _ => made.Track(DspDistortionAsset.Create()),
+                _ => made.Track(DspDistortionAsset.Create(DspDistortionOptions.Default)),
             };
-            DspChainAsset branch = made.Track(DspChainAsset.Create(new[] { made.Track(DspLimiterAsset.Create()), effect }));
+            DspChainAsset branch = made.Track(DspChainAsset.Create(new[] { made.Track(DspLimiterAsset.Create(DspLimiterOptions.Default)), effect }));
             DspGraphAsset graph = made.Track(
                 DspGraphAsset.Create(
                     new[] { new DspGraphNode("in", null), new DspGraphNode("branch", branch), new DspGraphNode("out", null) },
@@ -1052,7 +1052,11 @@ namespace WallstopStudios.DxAudio.Tests.Editor
         public void RenderingAMixBusBlockDoesNotAllocate()
         {
             using MadeObjects made = new();
-            DspChainAsset chain = made.Track(DspChainAsset.Create(new DspEffectAsset[] { made.Track(DspLimiterAsset.Create()), made.Track(DspCompressorAsset.Create()) }));
+            DspChainAsset chain = made.Track(
+                DspChainAsset.Create(
+                    new DspEffectAsset[] { made.Track(DspLimiterAsset.Create(DspLimiterOptions.Default)), made.Track(DspCompressorAsset.Create(DspCompressorOptions.Default)) }
+                )
+            );
             AudioMixBus bus = made.Track(new GameObject("mix bus")).AddComponent<AudioMixBus>();
             bus.Chain = chain;
             float[] block = new float[64];
@@ -1298,7 +1302,7 @@ namespace WallstopStudios.DxAudio.Tests.Editor
                     }
                 )
             );
-            DspFilterAsset filter = made.Track(DspFilterAsset.Create(DspFilterMode.LowPass, frequencyHz: 3_600f));
+            DspFilterAsset filter = made.Track(DspFilterAsset.Create(new DspFilterOptions { FrequencyHz = 3_600f }));
             DspChainAsset chain = made.Track(DspChainAsset.Create(new DspEffectAsset[] { filter }));
             DspGraphAsset graph = made.Track(
                 DspGraphAsset.CreateSourceGraph(new[] { DspGraphNode.ForSource("hit", resonator), new DspGraphNode("out", chain) }, new[] { new DspGraphEdge("hit", "out") }, "out")
@@ -1760,7 +1764,7 @@ namespace WallstopStudios.DxAudio.Tests.Editor
                                     }
                                 )
                             ),
-                            made.Track(DspLimiterAsset.Create(ceilingDecibels: -1f, lookaheadSeconds: 0.005f)),
+                            made.Track(DspLimiterAsset.Create(new DspLimiterOptions { CeilingDecibels = -1f, LookaheadSeconds = 0.005f })),
                         }
                     )
                 );
@@ -1812,8 +1816,12 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             );
 
             // Now verify 0-byte allocation on warmed Play, TryPlayLooping, dynamic Warm(chain/graph), and ProcessBuffer.
-            DspChainAsset dynamicChain = made.Track(DspChainAsset.Create(new DspEffectAsset[] { made.Track(DspLimiterAsset.Create()), made.Track(DspDistortionAsset.Create()) }));
-            DspChainAsset branch = made.Track(DspChainAsset.Create(new DspEffectAsset[] { made.Track(DspLimiterAsset.Create()) }));
+            DspChainAsset dynamicChain = made.Track(
+                DspChainAsset.Create(
+                    new DspEffectAsset[] { made.Track(DspLimiterAsset.Create(DspLimiterOptions.Default)), made.Track(DspDistortionAsset.Create(DspDistortionOptions.Default)) }
+                )
+            );
+            DspChainAsset branch = made.Track(DspChainAsset.Create(new DspEffectAsset[] { made.Track(DspLimiterAsset.Create(DspLimiterOptions.Default)) }));
             DspGraphAsset dynamicGraph = made.Track(
                 DspGraphAsset.Create(
                     new[] { new DspGraphNode("in", null), new DspGraphNode("branch", branch), new DspGraphNode("out", null) },
@@ -1908,7 +1916,7 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             AudioClip clip = Clip(made);
             SfxVariant[] variants = { new SfxVariant(clip) };
             SfxCue leader = Cue(made, key: "leader");
-            DspChainAsset chain = made.Track(DspChainAsset.Create(new[] { made.Track(DspLimiterAsset.Create()) }));
+            DspChainAsset chain = made.Track(DspChainAsset.Create(new[] { made.Track(DspLimiterAsset.Create(DspLimiterOptions.Default)) }));
             DspGraphAsset graph = made.Track(
                 DspGraphAsset.Create(new[] { new DspGraphNode("in", null), new DspGraphNode("out", null) }, new[] { new DspGraphEdge("in", "out") }, "in", "out")
             );
@@ -2024,14 +2032,16 @@ namespace WallstopStudios.DxAudio.Tests.Editor
                 DspChainAsset.Create(
                     new[]
                     {
-                        made.Track(DspFilterAsset.Create(DspFilterMode.LowPass, frequencyHz: 2_400f, quality: 0.7f)),
-                        made.Track(DspFilterAsset.Create(DspFilterMode.LowPass, frequencyHz: 4_200f, quality: 1.0f)),
+                        made.Track(DspFilterAsset.Create(new DspFilterOptions { FrequencyHz = 2_400f, Quality = 0.7f })),
+                        made.Track(DspFilterAsset.Create(new DspFilterOptions { FrequencyHz = 4_200f, Quality = 1.0f })),
                     }
                 )
             );
-            DspChainAsset playChain = made.Track(DspChainAsset.Create(new[] { made.Track(DspFilterAsset.Create(DspFilterMode.LowPass, frequencyHz: 3_000f, quality: 0.8f)) }));
-            DspChainAsset busChain = made.Track(DspChainAsset.Create(new[] { made.Track(DspFilterAsset.Create(DspFilterMode.LowPass, frequencyHz: 5_000f, quality: 0.9f)) }));
-            DspChainAsset branchChain = made.Track(DspChainAsset.Create(new[] { made.Track(DspFilterAsset.Create(DspFilterMode.LowPass, frequencyHz: 1_800f, quality: 0.75f)) }));
+            DspChainAsset playChain = made.Track(DspChainAsset.Create(new[] { made.Track(DspFilterAsset.Create(new DspFilterOptions { FrequencyHz = 3_000f, Quality = 0.8f })) }));
+            DspChainAsset busChain = made.Track(DspChainAsset.Create(new[] { made.Track(DspFilterAsset.Create(new DspFilterOptions { FrequencyHz = 5_000f, Quality = 0.9f })) }));
+            DspChainAsset branchChain = made.Track(
+                DspChainAsset.Create(new[] { made.Track(DspFilterAsset.Create(new DspFilterOptions { FrequencyHz = 1_800f, Quality = 0.75f })) })
+            );
             DspPolyBlepOscillatorAsset osc = made.Track(DspPolyBlepOscillatorAsset.Create(new DspPolyBlepOscillatorOptions { FrequencyHz = 220f, Gain = 0.25f }));
             DspGraphAsset graph = made.Track(
                 DspGraphAsset.Create(

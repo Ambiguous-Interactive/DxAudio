@@ -71,7 +71,16 @@ namespace WallstopStudios.DxAudio.Tests
                         .WithStereoWidth(0.75f)
                 )
             );
-            DspFilterAsset filter = Track(DspFilterAsset.Create(DspFilterMode.LowPass, 1_100f, 1.1f, 0f));
+            DspFilterAsset filter = Track(
+                DspFilterAsset.Create(
+                    new DspFilterOptions
+                    {
+                        FrequencyHz = 1_100f,
+                        Quality = 1.1f,
+                        PeakDecibels = 0f,
+                    }
+                )
+            );
             DspDelayAsset delay = Track(
                 DspDelayAsset.Create(
                     new DspDelayOptions

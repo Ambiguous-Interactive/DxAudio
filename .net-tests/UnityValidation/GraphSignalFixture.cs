@@ -118,10 +118,28 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             DspGraphNode[] nodes =
             {
                 Node("Input", 0, 158),
-                Node("Body", 232, 0, made.Track(DspFilterAsset.Create(DspFilterMode.HighPass, 120f)), made.Track(DspCompressorAsset.Create(-18f, 3f))),
-                Node("Crunch", 232, 158, made.Track(DspDistortionAsset.Create(0.45f)), made.Track(DspBitCrusherAsset.Create(10, 2))),
+                Node(
+                    "Body",
+                    232,
+                    0,
+                    made.Track(DspFilterAsset.Create(new DspFilterOptions { Mode = DspFilterMode.HighPass, FrequencyHz = 120f })),
+                    made.Track(DspCompressorAsset.Create(new DspCompressorOptions { ThresholdDecibels = -18f, Ratio = 3f }))
+                ),
+                Node(
+                    "Crunch",
+                    232,
+                    158,
+                    made.Track(DspDistortionAsset.Create(new DspDistortionOptions { Drive = 0.45f })),
+                    made.Track(DspBitCrusherAsset.Create(new DspBitCrusherOptions { Bits = 10, RateReduction = 2 }))
+                ),
                 Node("Air", 232, 316, made.Track(DspPitchShifterAsset.Create(new DspPitchShifterOptions { Semitones = 12f })), null),
-                Node("Glue", 464, 158, made.Track(DspCompressorAsset.Create(-12f, 2f)), made.Track(DspLimiterAsset.Create(-1f))),
+                Node(
+                    "Glue",
+                    464,
+                    158,
+                    made.Track(DspCompressorAsset.Create(new DspCompressorOptions { ThresholdDecibels = -12f, Ratio = 2f })),
+                    made.Track(DspLimiterAsset.Create(new DspLimiterOptions { CeilingDecibels = -1f }))
+                ),
                 Node("Output", 696, 158),
             };
             DspGraphEdge[] edges =

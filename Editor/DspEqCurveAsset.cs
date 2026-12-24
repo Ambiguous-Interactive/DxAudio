@@ -37,7 +37,9 @@ namespace WallstopStudios.DxAudio.Editor
                 {
                     if (entry.Filter == stage)
                     {
-                        bands.Add(new DspEqCurveFit.Band(stage.FrequencyHz, stage.Quality, stage.PeakDecibels));
+                        // The effect holds a damaged field to its range, so read what plays.
+                        DspFilter filter = (DspFilter)stage.CreateEffect();
+                        bands.Add(new DspEqCurveFit.Band(filter.FrequencyHz, filter.Quality, filter.PeakDecibels));
                         break;
                     }
                 }
@@ -262,7 +264,15 @@ namespace WallstopStudios.DxAudio.Editor
 
         private static DspFilterAsset CreateBand(DspEqCurveFit.Band band, int index)
         {
-            DspFilterAsset stage = DspFilterAsset.Create(DspFilterMode.Bell, band.FrequencyHz, band.Quality, band.GainDecibels);
+            DspFilterAsset stage = DspFilterAsset.Create(
+                new DspFilterOptions
+                {
+                    Mode = DspFilterMode.Bell,
+                    FrequencyHz = band.FrequencyHz,
+                    Quality = band.Quality,
+                    PeakDecibels = band.GainDecibels,
+                }
+            );
             stage.name = $"Bell {index + 1}";
             return stage;
         }

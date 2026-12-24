@@ -318,17 +318,6 @@ namespace WallstopStudios.DxAudio.Editor
                     for (int effectIndex = 0; effectIndex < chain.Count; ++effectIndex)
                     {
                         DspEffect effect = chain[effectIndex];
-                        if (effect is DspLimiter limiter && AudioMath.LinearToDecibels(limiter.Ceiling) < -48f)
-                        {
-                            errors.Add(
-                                new DspGraphJsonError(
-                                    node.Name,
-                                    $"Effect[{effectIndex}] DspLimiter ceiling ({AudioMath.LinearToDecibels(limiter.Ceiling):0.##} dB) is below DspLimiterAsset minimum (-48 dB)."
-                                )
-                            );
-                            continue;
-                        }
-
                         DspEffectAsset effectAsset = CreateEffectAsset(effect);
                         if (effectAsset == null)
                         {
@@ -749,7 +738,7 @@ namespace WallstopStudios.DxAudio.Editor
         {
             if (effect is DspBitCrusher crusher)
             {
-                return DspBitCrusherAsset.Create(crusher.Bits, crusher.RateReduction);
+                return DspBitCrusherAsset.From(crusher);
             }
 
             if (effect is DspChorus chorus)
@@ -759,7 +748,7 @@ namespace WallstopStudios.DxAudio.Editor
 
             if (effect is DspCompressor comp)
             {
-                return DspCompressorAsset.Create(comp.ThresholdDecibels, comp.Ratio, comp.AttackSeconds, comp.ReleaseSeconds, comp.MakeupDecibels);
+                return DspCompressorAsset.From(comp);
             }
 
             if (effect is DspDelay delay)
@@ -769,22 +758,22 @@ namespace WallstopStudios.DxAudio.Editor
 
             if (effect is DspDistortion dist)
             {
-                return DspDistortionAsset.Create(dist.Drive, dist.ToneHz);
+                return DspDistortionAsset.From(dist);
             }
 
             if (effect is DspFilter filter)
             {
-                return DspFilterAsset.Create(filter.Mode, filter.FrequencyHz, filter.Quality, filter.PeakDecibels);
+                return DspFilterAsset.From(filter);
             }
 
             if (effect is DspLimiter limiter)
             {
-                return DspLimiterAsset.Create(AudioMath.LinearToDecibels(limiter.Ceiling), limiter.LookaheadSeconds, limiter.ReleaseSeconds, limiter.TruePeak);
+                return DspLimiterAsset.From(limiter);
             }
 
             if (effect is DspNoiseGate gate)
             {
-                return DspNoiseGateAsset.Create(gate.ThresholdDecibels, gate.AttackSeconds, gate.ReleaseSeconds);
+                return DspNoiseGateAsset.From(gate);
             }
 
             if (effect is DspPhaser phaser)

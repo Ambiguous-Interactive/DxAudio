@@ -59,6 +59,7 @@ namespace WallstopStudios.DxAudio.Tests
                 ("PropertiesThatAreNotAnObject", "source.dust", "3", "\"properties\" for type \"source.dust\" must be a JSON object."),
                 ("AMisspelledKey", "effect.reverb", "{\"wetlevel\": 1}", "Unknown property \"wetlevel\" for type \"effect.reverb\"."),
                 ("TextForANumber", "source.dust", "{\"gain\": \"1\"}", "Property \"gain\" must be a finite number."),
+                ("TextForAnOldNumber", "effect.limiter", "{\"ceiling\": \"1\"}", "Property \"ceiling\" must be a finite number."),
                 ("AFractionForAnInteger", "source.clock", "{\"division\": 1.5}", "Property \"division\" must be an integer."),
                 ("ANumberForABoolean", "source.dust", "{\"bipolar\": 1}", "Property \"bipolar\" must be a boolean."),
                 ("ANumberForAName", "effect.filter", "{\"mode\": 3}", filterModes + "."),
@@ -141,7 +142,11 @@ namespace WallstopStudios.DxAudio.Tests
             HashSet<string> declared = new(StringComparer.Ordinal);
             foreach (DspJsonProperty property in descriptor.Properties)
             {
-                Assert.That(declared.Add(property.Key), Is.True, $"\"{property.Key}\" is declared twice.");
+                // An older document has this key. It names no setting now, and an export never writes it.
+                if (property.Write != null)
+                {
+                    Assert.That(declared.Add(property.Key), Is.True, $"\"{property.Key}\" is declared twice.");
+                }
             }
 
             HashSet<string> settings = new(StringComparer.Ordinal);
@@ -286,6 +291,33 @@ namespace WallstopStudios.DxAudio.Tests
 
             Assert.That(descriptor.ImportProperties(Create(descriptor), document, "node", errors), Is.False);
             Assert.That(errors, Is.EqualTo(new DspGraphJsonError[] { new DspGraphJsonError("node", expectedReason) }));
+        }
+
+        [TestCase("{\"ceiling\": 0.5}", -6.0206f, TestName = "AnOldDocumentHoldsTheCeilingAsAGain")]
+        [TestCase("{\"ceiling\": 1}", 0f, TestName = "AnOldCeilingAtFullScaleIsZeroDecibels")]
+        [TestCase("{\"ceiling\": 0.0001}", -48f, TestName = "AnOldCeilingUnderTheRangeMovesToTheLowest")]
+        [TestCase("{\"ceiling\": 0.5, \"ceilingDecibels\": -3}", -3f, TestName = "TheNewCeilingWinsOverTheOldOne")]
+        [TestCase("{\"ceilingDecibels\": -3, \"ceiling\": 0.5}", -3f, TestName = "TheNewCeilingWinsInAnyOrder")]
+        public void ALimiterStillReadsTheCeilingOfAnOldDocument(string properties, float expectedDecibels)
+        {
+            DspNodeDescriptor descriptor = Find("effect.limiter");
+            Assert.That(DspJsonValue.TryParse(properties, out DspJsonValue document, out _), Is.True);
+
+            DspLimiter limiter = (DspLimiter)Import(descriptor, document);
+            Assert.That(limiter.CeilingDecibels, Is.EqualTo(expectedDecibels).Within(0.0001f));
+            Assert.That(Export(descriptor, limiter).TryGetProperty("ceiling", out _), Is.False);
+        }
+
+        [Test]
+        public void EveryCeilingInTenthsOfADecibelSurvivesADocument()
+        {
+            DspNodeDescriptor descriptor = Find("effect.limiter");
+            for (int tenths = -480; tenths <= 0; ++tenths)
+            {
+                DspLimiter limiter = new() { CeilingDecibels = tenths / 10f };
+                Assert.That(DspJsonValue.TryParse(Export(descriptor, limiter).ToFormattedJson(), out DspJsonValue document, out _), Is.True);
+                Assert.That(((DspLimiter)Import(descriptor, document)).CeilingDecibels, Is.EqualTo(tenths / 10f));
+            }
         }
 
         [Test]

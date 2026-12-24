@@ -95,7 +95,7 @@ namespace WallstopStudios.DxAudio.Tests.Editor
         public void AMixBusHoldsACeilingThatTheSumOfTwoVoicesPasses()
         {
             using MadeObjects made = new();
-            DspChainAsset ceiling = Chain(made, made.Track(DspLimiterAsset.Create(ceilingDecibels: -6f, lookaheadSeconds: 0f)));
+            DspChainAsset ceiling = Chain(made, made.Track(DspLimiterAsset.Create(new DspLimiterOptions { CeilingDecibels = -6f, LookaheadSeconds = 0f })));
             AudioFilterHost first = Host(made, ceiling);
             AudioFilterHost second = Host(made, ceiling);
             int channels = first.ChannelCount;
@@ -120,7 +120,7 @@ namespace WallstopStudios.DxAudio.Tests.Editor
         public void TheMasterMeterReadsTheSignalAfterTheBusChain()
         {
             using MadeObjects made = new();
-            AudioMixBus bus = Bus(made, Chain(made, made.Track(DspLimiterAsset.Create(ceilingDecibels: -6f, lookaheadSeconds: 0f))));
+            AudioMixBus bus = Bus(made, Chain(made, made.Track(DspLimiterAsset.Create(new DspLimiterOptions { CeilingDecibels = -6f, LookaheadSeconds = 0f }))));
             StereoPeakTap tap = AttachSyntheticTap(bus);
             MixMonitorMasterMeter meter = new();
             meter.ReadCapturedAudio(tap, 0d);
@@ -140,7 +140,7 @@ namespace WallstopStudios.DxAudio.Tests.Editor
         public void TheMasterDisplaysPostChainTruePeakAndHoldsItThroughSilence()
         {
             using MadeObjects made = new();
-            AudioMixBus bus = Bus(made, Chain(made, made.Track(DspLimiterAsset.Create(ceilingDecibels: -6f, lookaheadSeconds: 0f))));
+            AudioMixBus bus = Bus(made, Chain(made, made.Track(DspLimiterAsset.Create(new DspLimiterOptions { CeilingDecibels = -6f, LookaheadSeconds = 0f }))));
             StereoPeakTap tap = AttachSyntheticTap(bus);
             MixMonitorMasterMeter meter = new();
             meter.ReadCapturedAudio(tap, 0d);
@@ -174,7 +174,17 @@ namespace WallstopStudios.DxAudio.Tests.Editor
         public void ATruePeakLimiterAssetHoldsTheMasterTruePeakUnderItsCeiling()
         {
             using MadeObjects made = new();
-            DspLimiterAsset limiter = made.Track(DspLimiterAsset.Create(-6f, 0.005f, 0.05f, truePeak: true));
+            DspLimiterAsset limiter = made.Track(
+                DspLimiterAsset.Create(
+                    new DspLimiterOptions
+                    {
+                        CeilingDecibels = -6f,
+                        LookaheadSeconds = 0.005f,
+                        ReleaseSeconds = 0.05f,
+                        TruePeak = true,
+                    }
+                )
+            );
             Assert.That(limiter.Describe(), Does.Contain("dBTP"));
             AudioMixBus bus = Bus(made, Chain(made, limiter));
             StereoPeakTap tap = AttachSyntheticTap(bus);
@@ -205,7 +215,7 @@ namespace WallstopStudios.DxAudio.Tests.Editor
         public void TheMasterReadsPostChainLoudnessAndClearsItAfterAStop()
         {
             using MadeObjects made = new();
-            AudioMixBus bus = Bus(made, Chain(made, made.Track(DspLimiterAsset.Create(ceilingDecibels: -12f, lookaheadSeconds: 0f))));
+            AudioMixBus bus = Bus(made, Chain(made, made.Track(DspLimiterAsset.Create(new DspLimiterOptions { CeilingDecibels = -12f, LookaheadSeconds = 0f }))));
             StereoPeakTap tap = AttachSyntheticTap(bus);
             MixMonitorMasterMeter meter = new();
             meter.ReadCapturedAudio(tap, 0d);
@@ -260,7 +270,7 @@ namespace WallstopStudios.DxAudio.Tests.Editor
         public void MasterAuditionFollowsTheInsertsAndClearsOnDetach()
         {
             using MadeObjects made = new();
-            DspChainAsset chain = Chain(made, made.Track(DspLimiterAsset.Create(ceilingDecibels: -6f, lookaheadSeconds: 0f)));
+            DspChainAsset chain = Chain(made, made.Track(DspLimiterAsset.Create(new DspLimiterOptions { CeilingDecibels = -6f, LookaheadSeconds = 0f })));
             AudioMixBus bus = Bus(made, chain);
             _ = bus.gameObject.AddComponent<AudioListener>();
             MixMonitorMasterMeter meter = new();
@@ -556,7 +566,7 @@ namespace WallstopStudios.DxAudio.Tests.Editor
         public void AMixBusAddsOnlyItsChainsLatency()
         {
             using MadeObjects made = new();
-            AudioMixBus bus = Bus(made, Chain(made, made.Track(DspLimiterAsset.Create(lookaheadSeconds: 0.005f))));
+            AudioMixBus bus = Bus(made, Chain(made, made.Track(DspLimiterAsset.Create(new DspLimiterOptions { LookaheadSeconds = 0.005f }))));
             int lookahead = Mathf.RoundToInt(0.005f * bus.PreparedSampleRate);
             int channels = bus.ChannelCount;
             float[] block = new float[channels * (lookahead + 16)];
@@ -589,7 +599,7 @@ namespace WallstopStudios.DxAudio.Tests.Editor
         public void AMixBusSkipsAndCountsABlockWiderThanItsLayout()
         {
             using MadeObjects made = new();
-            AudioMixBus bus = Bus(made, Chain(made, made.Track(DspLimiterAsset.Create(ceilingDecibels: -6f, lookaheadSeconds: 0f))));
+            AudioMixBus bus = Bus(made, Chain(made, made.Track(DspLimiterAsset.Create(new DspLimiterOptions { CeilingDecibels = -6f, LookaheadSeconds = 0f }))));
             float[] block = FullScale(12);
 
             bus.ProcessBuffer(block, bus.ChannelCount + 1);
@@ -604,7 +614,19 @@ namespace WallstopStudios.DxAudio.Tests.Editor
         {
             using MadeObjects made = new();
             // A slow release leaves the last block's gain in the chain long enough to see it if it survives.
-            DspChainAsset chain = Chain(made, made.Track(DspLimiterAsset.Create(ceilingDecibels: -6f, lookaheadSeconds: 0f, releaseSeconds: 10f)));
+            DspChainAsset chain = Chain(
+                made,
+                made.Track(
+                    DspLimiterAsset.Create(
+                        new DspLimiterOptions
+                        {
+                            CeilingDecibels = -6f,
+                            LookaheadSeconds = 0f,
+                            ReleaseSeconds = 10f,
+                        }
+                    )
+                )
+            );
             AudioMixBus bus = Bus(made, chain);
             int channels = bus.ChannelCount;
 
@@ -625,7 +647,19 @@ namespace WallstopStudios.DxAudio.Tests.Editor
         public void SettingTheRunningChainAgainKeepsItsState()
         {
             using MadeObjects made = new();
-            DspChainAsset chain = Chain(made, made.Track(DspLimiterAsset.Create(ceilingDecibels: -6f, lookaheadSeconds: 0f, releaseSeconds: 10f)));
+            DspChainAsset chain = Chain(
+                made,
+                made.Track(
+                    DspLimiterAsset.Create(
+                        new DspLimiterOptions
+                        {
+                            CeilingDecibels = -6f,
+                            LookaheadSeconds = 0f,
+                            ReleaseSeconds = 10f,
+                        }
+                    )
+                )
+            );
             AudioMixBus bus = Bus(made, chain);
             int channels = bus.ChannelCount;
             bus.ProcessBuffer(FullScale(channels * 16), channels);
@@ -641,7 +675,7 @@ namespace WallstopStudios.DxAudio.Tests.Editor
         public void ARateChangeRepreparesTheChain()
         {
             using MadeObjects made = new();
-            AudioMixBus bus = Bus(made, Chain(made, made.Track(DspLimiterAsset.Create(ceilingDecibels: -6f, lookaheadSeconds: 0f))));
+            AudioMixBus bus = Bus(made, Chain(made, made.Track(DspLimiterAsset.Create(new DspLimiterOptions { CeilingDecibels = -6f, LookaheadSeconds = 0f }))));
             int channels = bus.ChannelCount;
             bus.ProcessBuffer(FullScale(channels * 64), channels);
             DspChain before = bus.LiveChain;
@@ -660,7 +694,7 @@ namespace WallstopStudios.DxAudio.Tests.Editor
         public void InitializePreparesTheSavedChain()
         {
             using MadeObjects made = new();
-            DspChainAsset chain = Chain(made, made.Track(DspBitCrusherAsset.Create(bits: 1)));
+            DspChainAsset chain = Chain(made, made.Track(DspBitCrusherAsset.Create(new DspBitCrusherOptions { Bits = 1 })));
             AudioMixBus bus = made.Track(new GameObject("mix bus")).AddComponent<AudioMixBus>();
             SerializedObject serialized = new(bus);
             serialized.FindProperty("_chain").objectReferenceValue = chain;
@@ -702,7 +736,7 @@ namespace WallstopStudios.DxAudio.Tests.Editor
         public void AMixBusPreparesAChainBeforeItRuns()
         {
             using MadeObjects made = new();
-            DspChainAsset chain = Chain(made, made.Track(DspCompressorAsset.Create(thresholdDecibels: -20f)));
+            DspChainAsset chain = Chain(made, made.Track(DspCompressorAsset.Create(new DspCompressorOptions { ThresholdDecibels = -20f })));
 
             AudioMixBus bus = Bus(made, null);
             bus.Warm(chain);
@@ -724,10 +758,10 @@ namespace WallstopStudios.DxAudio.Tests.Editor
 
             DspChainAsset primary = Chain(
                 made,
-                made.Track(DspFilterAsset.Create(DspFilterMode.LowPass, frequencyHz: 2_500f, quality: 0.7f)),
-                made.Track(DspFilterAsset.Create(DspFilterMode.LowPass, frequencyHz: 4_500f, quality: 1.1f))
+                made.Track(DspFilterAsset.Create(new DspFilterOptions { FrequencyHz = 2_500f, Quality = 0.7f })),
+                made.Track(DspFilterAsset.Create(new DspFilterOptions { FrequencyHz = 4_500f, Quality = 1.1f }))
             );
-            DspChainAsset alternate = Chain(made, made.Track(DspFilterAsset.Create(DspFilterMode.LowPass, frequencyHz: 1_800f, quality: 0.8f)));
+            DspChainAsset alternate = Chain(made, made.Track(DspFilterAsset.Create(new DspFilterOptions { FrequencyHz = 1_800f, Quality = 0.8f })));
 
             bus.Chain = primary;
             Assert.That(bus.TrySetParameter("frequencyHz", 800f), Is.True);
