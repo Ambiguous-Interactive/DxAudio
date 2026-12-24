@@ -30,6 +30,30 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             yield return new TestCaseData(new DspTone[] { new DspTone(1f, 0f), new DspTone(2f, 0f) }, 2).SetName("ToneBank.Refuses.AllSilent");
         }
 
+        private static IEnumerable<TestCaseData> ToneProblemCases()
+        {
+            const string rule = "needs a finite ratio above 0 and a finite amplitude of at least 0, not";
+            DspTone tonic = new(1f, 1f);
+            DspTone[] most = new DspTone[DspToneBank.MaximumTones];
+            Array.Fill(most, tonic);
+            DspTone[] tooMany = new DspTone[DspToneBank.MaximumTones + 1];
+            Array.Fill(tooMany, tonic);
+
+            yield return new TestCaseData(new DspTone[] { tonic }, string.Empty).SetName("ToneBank.Problem.OneTone");
+            yield return new TestCaseData(most, string.Empty).SetName("ToneBank.Problem.MostTones");
+            yield return new TestCaseData(null, "A tone bank has 1 to 64 tones, not 0.").SetName("ToneBank.Problem.NullArray");
+            yield return new TestCaseData(new DspTone[0], "A tone bank has 1 to 64 tones, not 0.").SetName("ToneBank.Problem.NoTones");
+            yield return new TestCaseData(tooMany, "A tone bank has 1 to 64 tones, not 65.").SetName("ToneBank.Problem.OneToneTooMany");
+            yield return new TestCaseData(new DspTone[] { new DspTone(), tonic }, $"Tone 1 of 2 {rule} 0 and 0.").SetName("ToneBank.Problem.UnsetTone");
+            yield return new TestCaseData(new DspTone[] { tonic, new DspTone(float.NaN, 0.5f), new DspTone() }, $"Tone 2 of 3 {rule} NaN and 0.5.").SetName(
+                "ToneBank.Problem.FirstOfTwoBadTones"
+            );
+            yield return new TestCaseData(new DspTone[] { tonic, new DspTone(2f, -0.1f) }, $"Tone 2 of 2 {rule} 2 and -0.1.").SetName("ToneBank.Problem.NegativeAmplitude");
+            yield return new TestCaseData(new DspTone[] { new DspTone(1f, 0f), new DspTone(2f, 0f) }, "At least one tone needs an amplitude above 0.").SetName(
+                "ToneBank.Problem.AllSilent"
+            );
+        }
+
         private static DspToneBank Bank(params DspTone[] tones)
         {
             DspToneBank bank = new();
@@ -1385,6 +1409,14 @@ namespace WallstopStudios.DxAudio.Tests.Editor
 
             Assert.That(bank.ToneCount, Is.EqualTo(1));
             Assert.That(bank.CopyTones(), Is.EqualTo(new DspTone[] { new DspTone(2f, 0.5f) }));
+        }
+
+        [SetCulture("de-DE")]
+        [TestCaseSource(nameof(ToneProblemCases))]
+        public void TheProblemNamesTheFirstToneThatCannotPlay(DspTone[] tones, string problem)
+        {
+            Assert.That(DspToneBank.FindProblem(tones), Is.EqualTo(problem));
+            Assert.That(new DspToneBank().TrySetTones(tones, tones?.Length ?? 0), Is.EqualTo(problem.Length == 0));
         }
 
         [Test]

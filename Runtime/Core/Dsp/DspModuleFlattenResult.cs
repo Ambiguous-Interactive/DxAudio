@@ -18,7 +18,7 @@ namespace WallstopStudios.DxAudio
         /// <summary>Number of flattened edges placed into the <see cref="DspGraph"/>.</summary>
         public int FlattenedEdgeCount { get; }
 
-        /// <summary>Whether at least one flattened node is a <see cref="DspSource"/> root.</summary>
+        /// <summary>Whether the graph uses a source node, in a module or not. A bypassed module uses none.</summary>
         public bool HasSources { get; }
 
         /// <summary>Ordered node paths indexed by flattened <see cref="DspGraph"/> node index.</summary>

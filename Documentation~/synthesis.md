@@ -125,12 +125,14 @@ if (!DspLoopRenderer.TryCreateDrumPatternModule(options, out DspModuleDefinition
 A `DspStepPattern` takes text, numbers or the steps to hit, where the first step is 0. The loop lasts exactly the
 **Bars** that you set, so each pattern must repeat evenly in it. A 6-step pattern needs 3 bars of 16 steps. If the
 patterns do not fit, the error tells you how many bars to set. If a pattern has a bad step, the error names the step.
+In a graph asset, the problem names the node and the step.
 
 ## Hold a pad
 
 A **Tone Bank** holds a chord until the recipe ends. Add one from the **Sources** menu, put it in a graph with an
 audio edge to `out`, and give it 1 to 64 tones. **Ratio** multiplies the base frequency, so 1.5 is a fifth above
-it. **Amplitude** sets each level against the others.
+it. **Amplitude** sets each level against the others. If a tone has a ratio or an amplitude that is not valid, the
+graph's problem names the node and the tone.
 
 Raise **Drift Depth** to let each tone swell on its own. **Drift Seconds** sets how slowly. The recipe seed fixes
 the drift, so a take always swells the same way. For a slow beat, give two tones the same ratio and raise

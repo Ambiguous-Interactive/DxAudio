@@ -6,7 +6,10 @@ namespace WallstopStudios.DxAudio
     [CreateAssetMenu(fileName = "DspStepSequencer", menuName = "Wallstop Studios/DxAudio/DSP/Sources/Step Sequencer")]
     public sealed class DspStepSequencerAsset : DspSourceAsset
     {
-        /// <summary>The steps in the asset, which each read converts from text. The <see cref="DspStepPattern.Problem"/> says why the asset creates no source.</summary>
+        /// <summary>What is wrong with the <see cref="Pattern"/>, or empty when it can play.</summary>
+        public override string Problem => Pattern.Problem;
+
+        /// <summary>The steps in the asset, which each read converts from text.</summary>
         public DspStepPattern Pattern => _pattern;
 
         public float MinimumValue => _minimumValue;
@@ -40,7 +43,8 @@ namespace WallstopStudios.DxAudio
 
         /// <summary>
         /// Builds a step sequencer asset in code. A value out of range moves to the nearest limit, and an invalid one becomes the default.
-        /// The asset saves the pattern as text, also when it is not valid, and <see cref="Pattern"/> reports the problem.
+        /// The asset saves the pattern as text, also when it is not valid, and <see cref="Problem"/> says why. <see cref="DspStepPattern.Hits"/> that
+        /// do not fit have no text, so check the <see cref="DspStepPattern.Problem"/> of the pattern first.
         /// </summary>
         public static DspStepSequencerAsset Create(in DspStepSequencerOptions options)
         {

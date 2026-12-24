@@ -47,7 +47,7 @@ namespace WallstopStudios.DxAudio.Editor
         private readonly VisualElement _levelLabels = new() { pickingMode = PickingMode.Ignore };
         private readonly VisualElement _cards = new() { pickingMode = PickingMode.Ignore };
         private readonly Label _empty = new("Right-click or choose Add Node to start a signal path.") { pickingMode = PickingMode.Ignore };
-        private readonly Label _connectionFeedback = new() { pickingMode = PickingMode.Ignore };
+        private readonly Label _connectionFeedback = new() { enableRichText = false, pickingMode = PickingMode.Ignore };
         private Color _accent;
         private readonly Color[] _wireColors = new Color[WireColors.Length];
         private Color _rejected;

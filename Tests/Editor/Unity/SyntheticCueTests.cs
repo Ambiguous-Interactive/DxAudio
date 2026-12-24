@@ -674,7 +674,7 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             DspToneBankAsset asset = made.Track(DspToneBankAsset.Create(in options));
             tones[0] = new DspTone();
 
-            Assert.That(asset.HasValidTones, Is.True);
+            Assert.That(asset.Problem, Is.Empty);
             Assert.That(asset.CreateSource() is DspToneBank, Is.True);
             DspToneBank bank = (DspToneBank)asset.CreateSource();
             Assert.That(bank.CopyTones(), Is.EqualTo(new DspTone[] { new DspTone(1f, 0.8f), new DspTone(1.5f, 0.4f) }), "the asset keeps its own copy");
@@ -716,7 +716,7 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             SerializedObject serialized = new(menuAsset);
             serialized.FindProperty("_tones").arraySize = 0;
             serialized.ApplyModifiedPropertiesWithoutUndo();
-            Assert.That(menuAsset.HasValidTones, Is.False);
+            Assert.That(menuAsset.Problem, Is.EqualTo("A tone bank has 1 to 64 tones, not 0."));
             Assert.That(menuAsset.CreateSource() == null, Is.True);
             Assert.That(menuAsset.Describe(), Does.StartWith("invalid tones"));
 

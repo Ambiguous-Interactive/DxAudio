@@ -251,8 +251,36 @@ namespace WallstopStudios.DxAudio
             return new DspTone[] { new DspTone(1f, 1f), new DspTone(1.5f, 0.5f), new DspTone(2.25f, 0.25f) };
         }
 
+        /// <summary>Why <see cref="TrySetTones"/> refuses all of <paramref name="tones"/>, as one sentence, or empty when it accepts them.</summary>
+        internal static string FindProblem(DspTone[] tones)
+        {
+            int count = tones?.Length ?? 0;
+            if (AreTonesValid(tones, count))
+            {
+                return string.Empty;
+            }
+
+            if (count == 0 || MaximumTones < count)
+            {
+                return $"A tone bank has 1 to {MaximumTones} tones, not {count}.";
+            }
+
+            for (int index = 0; index < count; ++index)
+            {
+                DspTone tone = tones[index];
+                if (!tone.IsValid)
+                {
+                    return FormattableString.Invariant(
+                        $"Tone {index + 1} of {count} needs a finite ratio above 0 and a finite amplitude of at least 0, not {tone.Ratio} and {tone.Amplitude}."
+                    );
+                }
+            }
+
+            return "At least one tone needs an amplitude above 0.";
+        }
+
         /// <summary>Whether <see cref="TrySetTones"/> accepts the first <paramref name="count"/> entries of <paramref name="tones"/>.</summary>
-        internal static bool AreTonesValid(DspTone[] tones, int count)
+        private static bool AreTonesValid(DspTone[] tones, int count)
         {
             if (tones == null || count <= 0 || MaximumTones < count || tones.Length < count)
             {

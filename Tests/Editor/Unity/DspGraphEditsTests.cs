@@ -370,6 +370,35 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             Assert.That(graph.EdgeCount, Is.EqualTo(1));
         }
 
+        [TestCase("seq", "kick", "trigger", "seq", TestName = "AWireFromASequencerWithABadPatternNamesTheStep")]
+        [TestCase("clock", "seq", "trigger", "seq", TestName = "AWireToASequencerWithABadPatternNamesTheStep")]
+        [TestCase("seq", "out", null, "seq", TestName = "AnAudioWireFromASequencerWithABadPatternNamesTheStep")]
+        [TestCase("drums", "out", null, "drums/seq", TestName = "AWireFromAModuleWithABadPatternNamesThePathAndTheStep")]
+        public void AWireThatNeedsASourceThatCannotPlayGivesTheReason(string from, string to, string parameterKey, string path)
+        {
+            using MadeObjects made = new();
+            DspStepSequencerAsset sequencer = made.Track(DspStepSequencerAsset.Create(new DspStepSequencerOptions { Pattern = "1 0 O 0" }));
+            DspGraphAsset drums = made.Track(DspGraphAsset.CreateSourceGraph(new[] { DspGraphNode.ForSource("seq", sequencer) }, null, "seq"));
+            DspGraphAsset graph = made.Track(
+                DspGraphAsset.CreateSourceGraph(
+                    new[]
+                    {
+                        DspGraphNode.ForSource("clock", made.Track(DspClockAsset.Create(DspClockOptions.Default))),
+                        DspGraphNode.ForSource("seq", sequencer),
+                        DspGraphNode.ForSource("kick", made.Track(DspKickDrumAsset.Create(DspKickDrumOptions.Default))),
+                        DspGraphNode.ForModule("drums", drums),
+                        new DspGraphNode("out", null),
+                    },
+                    null,
+                    "out"
+                )
+            );
+            DspGraphEdge wire = parameterKey == null ? new DspGraphEdge(from, to) : DspGraphEdge.ForModulation(from, to, parameterKey);
+
+            Assert.That(new DspGraphEdits(graph).CanConnect(wire, out string reason), Is.False);
+            Assert.That(reason, Is.EqualTo($"Source node \"{path}\" failed to create a source instance. Step 3 of 4, \"O\", is not a finite number."));
+        }
+
         [Test]
         public void ARejectedCycleLeavesTheOriginalEdgeIntact()
         {

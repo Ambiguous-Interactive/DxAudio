@@ -35,6 +35,13 @@ namespace WallstopStudios.DxAudio
             return result.Problems;
         }
 
+        /// <summary>Says that the source node at <paramref name="path"/> creates no source, and why when <paramref name="problem"/> tells it.</summary>
+        internal static string DescribeMissingSource(string path, string problem)
+        {
+            string message = $"Source node \"{path}\" failed to create a source instance.";
+            return string.IsNullOrEmpty(problem) ? message : $"{message} {problem}";
+        }
+
         internal static bool TryFlatten(
             DspModuleDefinition root,
             Action<int, int, string> report,
@@ -140,6 +147,8 @@ namespace WallstopStudios.DxAudio
                     continue;
                 }
 
+                // A source that fails is one problem, so the graph must not also report that its input is missing.
+                hasAnySources = hasAnySources || node.IsSource;
                 if (string.IsNullOrWhiteSpace(node.Name))
                 {
                     context.Report(
@@ -249,7 +258,8 @@ namespace WallstopStudios.DxAudio
                     DspSource source = node.SourceFactory();
                     if (source == null)
                     {
-                        context.Report(topNode, -1, $"Source node \"{fullPath}\" failed to create a source instance.");
+                        context.Report(topNode, -1, DescribeMissingSource(fullPath, node.SourceProblem?.Invoke()));
+                        context.FailedSources.Add(fullPath);
                         continue;
                     }
 
@@ -263,7 +273,6 @@ namespace WallstopStudios.DxAudio
                     context.TopLevelOwners.Add(ownerIndex);
                     context.PathToNode[fullPath] = placed;
                     bindings[index] = new LocalNodeBinding(-1, placed, true, false, true);
-                    hasAnySources = true;
                 }
                 else
                 {
@@ -483,7 +492,7 @@ namespace WallstopStudios.DxAudio
             foreach ((string relativePath, string key, float value) in module.InitialParameters)
             {
                 string path = string.IsNullOrEmpty(pathPrefix) ? relativePath ?? string.Empty : $"{pathPrefix}/{relativePath}";
-                if (IsUnderBypassedModule(context.BypassedModulePrefixes, path))
+                if (IsUnchecked(context, path))
                 {
                     continue;
                 }
@@ -532,7 +541,7 @@ namespace WallstopStudios.DxAudio
                 }
 
                 string targetPath = string.IsNullOrEmpty(pathPrefix) ? knob.NodePath : $"{pathPrefix}/{knob.NodePath}";
-                if (IsUnderBypassedModule(context.BypassedModulePrefixes, targetPath))
+                if (IsUnchecked(context, targetPath))
                 {
                     continue;
                 }
@@ -620,7 +629,7 @@ namespace WallstopStudios.DxAudio
                 }
 
                 string targetPath = string.IsNullOrEmpty(instancePath) ? exposed.NodePath : $"{instancePath}/{exposed.NodePath}";
-                if (IsUnderBypassedModule(context.BypassedModulePrefixes, targetPath))
+                if (IsUnchecked(context, targetPath))
                 {
                     continue;
                 }
@@ -642,9 +651,16 @@ namespace WallstopStudios.DxAudio
             }
         }
 
-        private static bool IsUnderBypassedModule(List<string> bypassedModulePrefixes, string targetPath)
+        /// <summary>Whether the graph leaves out the node at <paramref name="targetPath"/> for a known reason, so its parameters are not a problem of their own.</summary>
+        private static bool IsUnchecked(FlattenContext context, string targetPath)
         {
-            foreach (string prefix in bypassedModulePrefixes)
+            // A node name can hold a slash, so a source that fails can share its path with a node that plays.
+            if (context.FailedSources.Contains(targetPath) && !context.PathToNode.ContainsKey(targetPath))
+            {
+                return true;
+            }
+
+            foreach (string prefix in context.BypassedModulePrefixes)
             {
                 if (
                     string.Equals(targetPath, prefix, StringComparison.Ordinal)
@@ -908,6 +924,7 @@ namespace WallstopStudios.DxAudio
             public readonly Dictionary<string, int> PathToNode = new(StringComparer.Ordinal);
             public readonly HashSet<int> BypassedFlatNodes = new();
             public readonly List<string> BypassedModulePrefixes = new();
+            public readonly HashSet<string> FailedSources = new(StringComparer.Ordinal);
             public readonly List<object> AncestorIdentities;
             public readonly List<string> AncestorNames;
             public readonly ulong RootInstanceIndex;

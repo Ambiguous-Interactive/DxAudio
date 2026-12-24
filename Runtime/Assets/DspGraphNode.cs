@@ -35,6 +35,9 @@ namespace WallstopStudios.DxAudio
         /// <summary>Whether this node references a reusable <see cref="DspGraphAsset"/> module.</summary>
         public bool IsModule => _module != null;
 
+        /// <summary>Why <see cref="CreateSource"/> returns null for the <see cref="Source"/>, or null when the node holds none.</summary>
+        internal string SourceProblem => _source != null ? _source.Problem : null;
+
         [SerializeField]
         [Tooltip("The name edges use. It must be unique in the graph, and a rename needs every edge updated.")]
         private string _name;
@@ -105,7 +108,7 @@ namespace WallstopStudios.DxAudio
             return _chain != null ? _chain.CreateChain() : new DspChain();
         }
 
-        /// <summary>Builds a fresh <see cref="DspSource"/> from <see cref="Source"/>, or null when this node is not a source.</summary>
+        /// <summary>Builds a fresh <see cref="DspSource"/> from <see cref="Source"/>, or null when this node is not a source or its asset has a <see cref="DspSourceAsset.Problem"/>.</summary>
         public DspSource CreateSource()
         {
             return _source != null ? _source.CreateSource() : null;
