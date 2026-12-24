@@ -59,6 +59,22 @@ namespace WallstopStudios.DxAudio.Editor
             return true;
         }
 
+        /// <summary>Builds the source of <paramref name="node"/>, or null for a node that holds none. A source that cannot play is an error.</summary>
+        private static bool TryCreateSource(DspGraphNode node, string path, out DspSource source, out string error)
+        {
+            DspSource created = node.CreateSource();
+            if (created == null && node.IsSource)
+            {
+                source = null;
+                error = DspModuleFlattener.DescribeMissingSource(path, node.Source.Problem);
+                return false;
+            }
+
+            source = created;
+            error = string.Empty;
+            return true;
+        }
+
         private static SerializedProperty Append(SerializedProperty array)
         {
             int index = array.arraySize;
@@ -827,6 +843,7 @@ namespace WallstopStudios.DxAudio.Editor
         {
             // Check only the edited ports. Building an unfinished graph would invoke unrelated factories.
             int depth = 0;
+            string path = from.Name;
             while (from.Module != null)
             {
                 int output = from.Module.IndexOfNode(from.Module.OutputNode);
@@ -837,14 +854,24 @@ namespace WallstopStudios.DxAudio.Editor
                 }
 
                 from = from.Module.Nodes[output];
+                path = $"{path}/{from.Name}";
             }
 
             try
             {
-                DspSource source = from.CreateSource();
+                if (!TryCreateSource(from, path, out DspSource source, out error))
+                {
+                    return false;
+                }
+
                 if (wire?.IsModulation == true)
                 {
-                    if (!CanModulate(edge, source, to, wire))
+                    if (!TryCreateSource(to, to.Name, out DspSource target, out error))
+                    {
+                        return false;
+                    }
+
+                    if (!CanModulate(edge, source, to, target, wire))
                     {
                         error = $"Choose a control source and a free {wire.ParameterKey} socket.";
                         return false;
@@ -866,7 +893,7 @@ namespace WallstopStudios.DxAudio.Editor
             return true;
         }
 
-        private bool CanModulate(int edge, DspSource source, DspGraphNode target, DspGraphEdge wire)
+        private bool CanModulate(int edge, DspSource source, DspGraphNode target, DspSource targetSource, DspGraphEdge wire)
         {
             DspGraph ports = new();
             if (target.Module != null || !ports.TryAddSource(source, out int from))
@@ -875,7 +902,7 @@ namespace WallstopStudios.DxAudio.Editor
             }
 
             int to;
-            if (!(target.IsSource ? ports.TryAddSource(target.CreateSource(), out to) : ports.TryAddNode(target.CreateChain(), out to)))
+            if (!(target.IsSource ? ports.TryAddSource(targetSource, out to) : ports.TryAddNode(target.CreateChain(), out to)))
             {
                 return false;
             }

@@ -9,10 +9,17 @@ namespace WallstopStudios.DxAudio
     /// </remarks>
     public abstract class DspSourceAsset : ScriptableObject
     {
+        /// <summary>Why <see cref="CreateSource"/> returns <see langword="null"/>, as one sentence, or empty when it creates a source.</summary>
+        /// <remarks>
+        /// A graph that holds this asset adds the sentence to its own problem, so name the setting to change. Override this
+        /// together with <see cref="CreateSource"/> when some settings cannot play.
+        /// </remarks>
+        public virtual string Problem => string.Empty;
+
         /// <summary>The settings this source holds, as one line an inspector shows.</summary>
         public abstract string Describe();
 
-        /// <summary>Builds a source carrying this asset's settings, ready for <see cref="DspSource.TryPrepare"/>.</summary>
+        /// <summary>Builds a source carrying this asset's settings, ready for <see cref="DspSource.TryPrepare"/>, or returns <see langword="null"/> when they cannot play.</summary>
         public abstract DspSource CreateSource();
     }
 }

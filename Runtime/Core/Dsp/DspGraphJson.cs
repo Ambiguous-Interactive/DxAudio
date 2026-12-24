@@ -298,7 +298,8 @@ namespace WallstopStudios.DxAudio
                 DspSource source = node.SourceFactory();
                 if (source == null)
                 {
-                    errors.Add(new DspGraphJsonError(nodeName, "Source factory returned null."));
+                    string problem = node.SourceProblem?.Invoke();
+                    errors.Add(new DspGraphJsonError(nodeName, string.IsNullOrEmpty(problem) ? "Source factory returned null." : problem));
                     return null;
                 }
 

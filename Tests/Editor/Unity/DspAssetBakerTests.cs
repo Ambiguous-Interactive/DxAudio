@@ -215,6 +215,32 @@ namespace WallstopStudios.DxAudio.Tests
         }
 
         [Test]
+        public void ACueBakeSaysWhichToneCannotPlay()
+        {
+            string folder = CreateTempAssetFolder();
+            try
+            {
+                DspToneBankAsset pad = DspToneBankAsset.Create(new DspToneBankOptions(new DspTone[] { new DspTone(1f, 1f), new DspTone(0f, 0.5f) }));
+                AssetDatabase.CreateAsset(pad, $"{folder}/Pad.asset");
+                DspGraphAsset graph = DspGraphAsset.CreateSourceGraph(new[] { DspGraphNode.ForSource("pad", pad) }, null, "pad");
+                AssetDatabase.CreateAsset(graph, $"{folder}/PadGraph.asset");
+                SfxRenderRecipe recipe = new(graph, seed: 11UL, lengthSeconds: 0.2f, sampleRate: 48_000, channels: 1);
+                SfxCue cue = SfxCue.Create(new SfxCueOptions(new[] { SfxVariant.FromRecipe(recipe) }) { Key = "bake-bad-tone" });
+                AssetDatabase.CreateAsset(cue, $"{folder}/PadCue.asset");
+
+                Assert.That(DspAssetBaker.TryBakeCueSyntheticVariants(cue, null, out string error), Is.False);
+                Assert.That(
+                    error,
+                    Does.EndWith("Source node \"pad\" failed to create a source instance. Tone 2 of 2 needs a ratio above 0 and an amplitude of at least 0, not 0 and 0.5.")
+                );
+            }
+            finally
+            {
+                DeleteTempAssetFolder(folder);
+            }
+        }
+
+        [Test]
         public void PreprocessBuildBakesSyntheticVariantsAndSkipsUnchangedOnSecondRun()
         {
             string folder = CreateTempAssetFolder();

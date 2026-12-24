@@ -1,0 +1,106 @@
+namespace WallstopStudios.DxAudio.Tests.Editor
+{
+    using System;
+    using System.Collections.Generic;
+    using NUnit.Framework;
+    using UnityEngine;
+
+    /// <summary>Checks that a source asset says why it creates no source, and that the graphs that hold it repeat the reason.</summary>
+    [TestFixture]
+    public sealed class DspSourceProblemTests
+    {
+        private static IEnumerable<Type> SourceAssetTypes()
+        {
+            foreach (Type type in typeof(DspSourceAsset).Assembly.GetTypes())
+            {
+                if (type.IsSubclassOf(typeof(DspSourceAsset)) && !type.IsAbstract)
+                {
+                    yield return type;
+                }
+            }
+        }
+
+        private static IEnumerable<TestCaseData> AssetsThatCreateNoSource()
+        {
+            yield return Sequencer("1 0 O 0", "Step 3 of 4, \"O\", is not a finite number.").SetName("SourceProblem.LetterInAPattern");
+            yield return Sequencer("1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1", "A pattern has 1 to 16 steps, not 17.").SetName("SourceProblem.PatternTooLong");
+            yield return Sequencer(string.Empty, "A pattern has 1 to 16 steps, not 0.").SetName("SourceProblem.BlankPattern");
+            yield return ToneBank("Tone 2 of 2 needs a ratio above 0 and an amplitude of at least 0, not -1.5 and 0.5.", new DspTone(1f, 1f), new DspTone(-1.5f, 0.5f))
+                .SetName("SourceProblem.NegativeRatio");
+            yield return ToneBank("At least one tone needs an amplitude above 0.", new DspTone(1f, 0f)).SetName("SourceProblem.SilentTones");
+            yield return ToneBank("A tone bank has 1 to 64 tones, not 0.").SetName("SourceProblem.NoTones");
+            yield return Custom("Choose a wavetable.").SetName("SourceProblem.CustomReason");
+            yield return Custom(string.Empty).SetName("SourceProblem.CustomWithNoReason");
+            yield return Custom(null).SetName("SourceProblem.CustomWithNullReason");
+        }
+
+        private static TestCaseData Sequencer(string pattern, string problem)
+        {
+            return new TestCaseData((Func<DspSourceAsset>)(() => DspStepSequencerAsset.Create(new DspStepSequencerOptions { Pattern = pattern })), problem);
+        }
+
+        private static TestCaseData ToneBank(string problem, params DspTone[] tones)
+        {
+            return new TestCaseData((Func<DspSourceAsset>)(() => DspToneBankAsset.Create(new DspToneBankOptions(tones))), problem);
+        }
+
+        private static TestCaseData Custom(string problem)
+        {
+            Func<DspSourceAsset> create = () =>
+            {
+                SilentAsset asset = ScriptableObject.CreateInstance<SilentAsset>();
+                asset.Reason = problem;
+                return asset;
+            };
+            return new TestCaseData(create, problem);
+        }
+
+        [TestCaseSource(nameof(AssetsThatCreateNoSource))]
+        public void AGraphNamesTheNodeAndTheReasonInOneProblem(Func<DspSourceAsset> create, string problem)
+        {
+            using MadeObjects made = new();
+            DspSourceAsset asset = made.Track(create());
+            Assert.That(asset.CreateSource() == null, Is.True);
+            Assert.That(asset.Problem, Is.EqualTo(problem));
+
+            DspGraphAsset drums = made.Track(
+                DspGraphAsset.CreateSourceGraph(new[] { DspGraphNode.ForSource("seq", asset), new DspGraphNode("out", null) }, new[] { new DspGraphEdge("seq", "out") }, "out")
+            );
+            DspGraphAsset song = made.Track(DspGraphAsset.CreateSourceGraph(new[] { DspGraphNode.ForModule("drums", drums) }, null, "drums"));
+            string reason = string.IsNullOrEmpty(problem) ? string.Empty : " " + problem;
+            Assert.That(drums.FindProblems(), Is.EqualTo(new[] { $"Source node \"seq\" failed to create a source instance.{reason}" }));
+            Assert.That(song.FindProblems(), Is.EqualTo(new[] { $"Source node \"drums/seq\" failed to create a source instance.{reason}" }));
+
+            Assert.That(DspGraphJson.TryExport(drums.ToModuleDefinition(), out _, out IReadOnlyList<DspGraphJsonError> errors), Is.False);
+            Assert.That(errors, Is.EqualTo(new[] { new DspGraphJsonError("seq", string.IsNullOrEmpty(problem) ? "Source factory returned null." : problem) }));
+        }
+
+        [TestCaseSource(nameof(SourceAssetTypes))]
+        public void AnAssetFromTheCreateMenuCreatesASourceAndHasNoProblem(Type type)
+        {
+            using MadeObjects made = new();
+            DspSourceAsset asset = made.Track((DspSourceAsset)ScriptableObject.CreateInstance(type));
+
+            Assert.That(asset.CreateSource() != null, Is.True);
+            Assert.That(asset.Problem, Is.Empty);
+        }
+
+        /// <summary>A game's own source asset with settings that cannot play.</summary>
+        private sealed class SilentAsset : DspSourceAsset
+        {
+            public override string Problem => Reason;
+
+            public string Reason { get; set; }
+
+            public override string Describe()
+            {
+                return "Silent source";
+            }
+
+            public override DspSource CreateSource()
+            {
+                return null;
+            }
+        }
+    }
+}

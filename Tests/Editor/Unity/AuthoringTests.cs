@@ -825,6 +825,27 @@ namespace WallstopStudios.DxAudio.Tests.Editor
         }
 
         [Test]
+        public void AStudioFindingMarksTheNodeWithABadPatternAndNamesTheStep()
+        {
+            using MadeObjects made = new();
+            DspClockAsset clock = made.Track(DspClockAsset.Create(DspClockOptions.Default));
+            DspStepSequencerAsset sequencer = made.Track(DspStepSequencerAsset.Create(new DspStepSequencerOptions { Pattern = "1 0 O 0" }));
+            DspGraphAsset graph = made.Track(
+                DspGraphAsset.CreateSourceGraph(new[] { DspGraphNode.ForSource("clock", clock), DspGraphNode.ForSource("seq", sequencer) }, null, "clock")
+            );
+
+            List<Finding> findings = new();
+            DxAudioValidation.CollectGraph(graph, (node, _, finding) =>
+            {
+                Assert.That(node, Is.EqualTo(1));
+                findings.Add(finding);
+            });
+
+            AssertRules(findings, Rule.InvalidGraph);
+            Assert.That(findings[0].Message, Is.EqualTo("Source node \"seq\" failed to create a source instance. Step 3 of 4, \"O\", is not a finite number."));
+        }
+
+        [Test]
         public void TheGraphProblemsStripKeepsSilencedFindingsVisibleAcrossRefresh()
         {
             const Rule RuleToHide = Rule.MissingChainEffect;

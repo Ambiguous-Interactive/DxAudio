@@ -6,6 +6,12 @@ namespace WallstopStudios.DxAudio
     [CreateAssetMenu(fileName = "DspToneBank", menuName = "Wallstop Studios/DxAudio/DSP/Sources/Tone Bank")]
     public sealed class DspToneBankAsset : DspSourceAsset
     {
+        /// <summary>
+        /// Why the tones cannot play, or empty when they can: 1 to 64 of them, each with a ratio above 0 and an amplitude
+        /// of at least 0, and one amplitude above 0.
+        /// </summary>
+        public override string Problem => DspToneBank.FindProblem(_tones);
+
         /// <summary>Waveform of every tone.</summary>
         public DspWaveform Waveform => _waveform;
 
@@ -29,12 +35,6 @@ namespace WallstopStudios.DxAudio
 
         /// <summary>How far the tones move apart on a stereo output, in [0, 1].</summary>
         public float StereoWidth => _stereoWidth;
-
-        /// <summary>
-        /// Whether the tones can play: 1 to 64 of them, each with a ratio above 0 and an amplitude of at least 0, and
-        /// one amplitude above 0. When they cannot, <see cref="CreateSource"/> returns <see langword="null"/>.
-        /// </summary>
-        public bool HasValidTones => _tones != null && DspToneBank.AreTonesValid(_tones, _tones.Length);
 
         [SerializeField]
         [Tooltip("Waveform of every tone. Sine is a pure tone; the others are band-limited.")]
@@ -80,8 +80,8 @@ namespace WallstopStudios.DxAudio
         private float _stereoWidth;
 
         /// <summary>
-        /// Builds a tone bank asset in code. It copies the tones, also when <see cref="HasValidTones"/> refuses them. Any
-        /// other value out of range moves to the nearest limit, and an invalid one becomes the default.
+        /// Builds a tone bank asset in code. It copies the tones, also when they cannot play, and <see cref="Problem"/> says
+        /// why. Any other value out of range moves to the nearest limit, and an invalid one becomes the default.
         /// </summary>
         public static DspToneBankAsset Create(in DspToneBankOptions options)
         {
@@ -125,7 +125,7 @@ namespace WallstopStudios.DxAudio
         public override string Describe()
         {
             string wave = DspPolyBlepOscillatorAsset.DescribeWaveform(_waveform);
-            return HasValidTones
+            return string.IsNullOrEmpty(Problem)
                 ? $"{_tones.Length} {wave} tones, {_baseFrequencyHz:0.#} Hz, drift {_driftDepth:P0} over {_driftSeconds:0.#} s"
                 : $"invalid tones, {_baseFrequencyHz:0.#} Hz";
         }
@@ -143,7 +143,7 @@ namespace WallstopStudios.DxAudio
                 DriftSeconds = _driftSeconds,
                 StereoWidth = _stereoWidth,
             };
-            return HasValidTones && bank.TrySetTones(_tones, _tones.Length) ? bank : null;
+            return bank.TrySetTones(_tones, _tones.Length) ? bank : null;
         }
     }
 }

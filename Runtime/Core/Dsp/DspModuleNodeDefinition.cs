@@ -55,6 +55,9 @@ namespace WallstopStudios.DxAudio
             }
         }
 
+        /// <summary>Tells why <see cref="SourceFactory"/> returned null, or null when the node cannot know.</summary>
+        internal Func<string> SourceProblem { get; private set; }
+
         private DspModuleNodeDefinition(string name, Func<DspChain> chainFactory, Func<DspSource> sourceFactory, DspModuleDefinition module, IReadOnlyList<DspKnobValue> knobValues)
         {
             Name = name ?? string.Empty;
@@ -107,11 +110,12 @@ namespace WallstopStudios.DxAudio
             string name,
             Func<DspChain> chainFactory,
             Func<DspSource> sourceFactory,
+            Func<string> sourceProblem,
             DspModuleDefinition module,
             IReadOnlyList<DspKnobValue> knobValues
         )
         {
-            return new DspModuleNodeDefinition(name, chainFactory, sourceFactory, module, knobValues);
+            return new DspModuleNodeDefinition(name, chainFactory, sourceFactory, module, knobValues) { SourceProblem = sourceProblem };
         }
     }
 }

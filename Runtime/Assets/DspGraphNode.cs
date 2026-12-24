@@ -105,7 +105,7 @@ namespace WallstopStudios.DxAudio
             return _chain != null ? _chain.CreateChain() : new DspChain();
         }
 
-        /// <summary>Builds a fresh <see cref="DspSource"/> from <see cref="Source"/>, or null when this node is not a source.</summary>
+        /// <summary>Builds a fresh <see cref="DspSource"/> from <see cref="Source"/>, or null when this node is not a source or its asset has a <see cref="DspSourceAsset.Problem"/>.</summary>
         public DspSource CreateSource()
         {
             return _source != null ? _source.CreateSource() : null;

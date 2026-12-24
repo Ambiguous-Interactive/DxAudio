@@ -11,6 +11,7 @@ All notable changes to this package are documented here. The format follows [Kee
 - Add a `DspToneBank` source and a `DspToneBankAsset` that hold up to 64 detuned, slowly drifting sines, saws, squares, triangles or pulses, from the center to a wide stereo sound that also holds up in mono ([#533](https://github.com/Ambiguous-Interactive/DxAudio/issues/533), [#545](https://github.com/Ambiguous-Interactive/DxAudio/issues/545), [#553](https://github.com/Ambiguous-Interactive/DxAudio/issues/553)).
 - Add `AudioMeasure.TryMeasureMonoLossDecibels`, and warn on a Studio take card when the channels cancel in mono, which is how Unity plays a cue in 3D ([#553](https://github.com/Ambiguous-Interactive/DxAudio/issues/553)).
 - Add `DspStepPattern`, which reads step patterns from text, numbers or `Hits`, compares them by their steps and names a step that is not valid ([#558](https://github.com/Ambiguous-Interactive/DxAudio/issues/558)).
+- Add `DspSourceAsset.Problem`, so graph checks, cue bakes, Studio wires and JSON exports say why a source asset creates no source, such as the step that is not a number ([#560](https://github.com/Ambiguous-Interactive/DxAudio/issues/560)).
 - List the accepted names of each enum property under `choices` in the graph JSON specification ([#533](https://github.com/Ambiguous-Interactive/DxAudio/issues/533)).
 
 ### Changed
@@ -27,6 +28,7 @@ All notable changes to this package are documented here. The format follows [Kee
 
 ### Fixed
 
+- Report only the source node that fails, not also a missing input node, when a source asset creates no source ([#560](https://github.com/Ambiguous-Interactive/DxAudio/issues/560)).
 - Keep a resonator's `ratioSet` when a graph JSON document lists `customRatios` before it ([#544](https://github.com/Ambiguous-Interactive/DxAudio/issues/544)).
 
 ## [0.8.0] - 2026-12-20

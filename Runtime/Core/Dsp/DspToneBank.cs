@@ -273,6 +273,32 @@ namespace WallstopStudios.DxAudio
             return audible;
         }
 
+        /// <summary>Why <see cref="TrySetTones"/> refuses all of <paramref name="tones"/>, as one sentence, or empty when it accepts them.</summary>
+        internal static string FindProblem(DspTone[] tones)
+        {
+            int count = tones?.Length ?? 0;
+            if (AreTonesValid(tones, count))
+            {
+                return string.Empty;
+            }
+
+            if (count == 0 || MaximumTones < count)
+            {
+                return $"A tone bank has 1 to {MaximumTones} tones, not {count}.";
+            }
+
+            for (int index = 0; index < count; ++index)
+            {
+                DspTone tone = tones[index];
+                if (!tone.IsValid)
+                {
+                    return FormattableString.Invariant($"Tone {index + 1} of {count} needs a ratio above 0 and an amplitude of at least 0, not {tone.Ratio} and {tone.Amplitude}.");
+                }
+            }
+
+            return "At least one tone needs an amplitude above 0.";
+        }
+
         private static void DrawGaussianPair(ref Voice voice, out double first, out double second)
         {
             SfxRandomMath.GaussianPairFromUniform(voice.Random.NextDouble(), voice.Random.NextDouble(), 0d, 1d, out first, out second);

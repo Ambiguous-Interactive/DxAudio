@@ -35,6 +35,13 @@ namespace WallstopStudios.DxAudio
             return result.Problems;
         }
 
+        /// <summary>Says that the source node at <paramref name="path"/> creates no source, and why when <paramref name="problem"/> tells it.</summary>
+        internal static string DescribeMissingSource(string path, string problem)
+        {
+            string message = $"Source node \"{path}\" failed to create a source instance.";
+            return string.IsNullOrEmpty(problem) ? message : $"{message} {problem}";
+        }
+
         internal static bool TryFlatten(
             DspModuleDefinition root,
             Action<int, int, string> report,
@@ -240,6 +247,8 @@ namespace WallstopStudios.DxAudio
                 }
                 else if (node.IsSource)
                 {
+                    // A source that fails is one problem. It must not also count as a missing input node.
+                    hasAnySources = true;
                     if (DspGraph.MaximumNodes <= context.Built.NodeCount)
                     {
                         context.Report(topNode, -1, $"The flattened graph plays at most {DspGraph.MaximumNodes} nodes (exceeded at \"{fullPath}\").");
@@ -249,7 +258,7 @@ namespace WallstopStudios.DxAudio
                     DspSource source = node.SourceFactory();
                     if (source == null)
                     {
-                        context.Report(topNode, -1, $"Source node \"{fullPath}\" failed to create a source instance.");
+                        context.Report(topNode, -1, DescribeMissingSource(fullPath, node.SourceProblem?.Invoke()));
                         continue;
                     }
 
@@ -263,7 +272,6 @@ namespace WallstopStudios.DxAudio
                     context.TopLevelOwners.Add(ownerIndex);
                     context.PathToNode[fullPath] = placed;
                     bindings[index] = new LocalNodeBinding(-1, placed, true, false, true);
-                    hasAnySources = true;
                 }
                 else
                 {
