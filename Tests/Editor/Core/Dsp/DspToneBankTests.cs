@@ -32,7 +32,7 @@ namespace WallstopStudios.DxAudio.Tests.Editor
 
         private static IEnumerable<TestCaseData> ToneProblemCases()
         {
-            const string rule = "needs a ratio above 0 and an amplitude of at least 0, not";
+            const string rule = "needs a finite ratio above 0 and a finite amplitude of at least 0, not";
             DspTone tonic = new(1f, 1f);
             DspTone[] most = new DspTone[DspToneBank.MaximumTones];
             Array.Fill(most, tonic);

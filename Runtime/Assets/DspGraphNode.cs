@@ -35,6 +35,9 @@ namespace WallstopStudios.DxAudio
         /// <summary>Whether this node references a reusable <see cref="DspGraphAsset"/> module.</summary>
         public bool IsModule => _module != null;
 
+        /// <summary>Why <see cref="CreateSource"/> returns null for the <see cref="Source"/>, or null when the node holds none.</summary>
+        internal string SourceProblem => _source != null ? _source.Problem : null;
+
         [SerializeField]
         [Tooltip("The name edges use. It must be unique in the graph, and a rename needs every edge updated.")]
         private string _name;

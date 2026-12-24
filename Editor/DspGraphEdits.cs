@@ -66,7 +66,7 @@ namespace WallstopStudios.DxAudio.Editor
             if (created == null && node.IsSource)
             {
                 source = null;
-                error = DspModuleFlattener.DescribeMissingSource(path, node.Source.Problem);
+                error = DspModuleFlattener.DescribeMissingSource(path, node.SourceProblem);
                 return false;
             }
 

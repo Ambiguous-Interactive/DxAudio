@@ -251,28 +251,6 @@ namespace WallstopStudios.DxAudio
             return new DspTone[] { new DspTone(1f, 1f), new DspTone(1.5f, 0.5f), new DspTone(2.25f, 0.25f) };
         }
 
-        /// <summary>Whether <see cref="TrySetTones"/> accepts the first <paramref name="count"/> entries of <paramref name="tones"/>.</summary>
-        internal static bool AreTonesValid(DspTone[] tones, int count)
-        {
-            if (tones == null || count <= 0 || MaximumTones < count || tones.Length < count)
-            {
-                return false;
-            }
-
-            bool audible = false;
-            for (int index = 0; index < count; ++index)
-            {
-                if (!tones[index].IsValid)
-                {
-                    return false;
-                }
-
-                audible = audible || 0f < tones[index].Amplitude;
-            }
-
-            return audible;
-        }
-
         /// <summary>Why <see cref="TrySetTones"/> refuses all of <paramref name="tones"/>, as one sentence, or empty when it accepts them.</summary>
         internal static string FindProblem(DspTone[] tones)
         {
@@ -292,11 +270,35 @@ namespace WallstopStudios.DxAudio
                 DspTone tone = tones[index];
                 if (!tone.IsValid)
                 {
-                    return FormattableString.Invariant($"Tone {index + 1} of {count} needs a ratio above 0 and an amplitude of at least 0, not {tone.Ratio} and {tone.Amplitude}.");
+                    return FormattableString.Invariant(
+                        $"Tone {index + 1} of {count} needs a finite ratio above 0 and a finite amplitude of at least 0, not {tone.Ratio} and {tone.Amplitude}."
+                    );
                 }
             }
 
             return "At least one tone needs an amplitude above 0.";
+        }
+
+        /// <summary>Whether <see cref="TrySetTones"/> accepts the first <paramref name="count"/> entries of <paramref name="tones"/>.</summary>
+        private static bool AreTonesValid(DspTone[] tones, int count)
+        {
+            if (tones == null || count <= 0 || MaximumTones < count || tones.Length < count)
+            {
+                return false;
+            }
+
+            bool audible = false;
+            for (int index = 0; index < count; ++index)
+            {
+                if (!tones[index].IsValid)
+                {
+                    return false;
+                }
+
+                audible = audible || 0f < tones[index].Amplitude;
+            }
+
+            return audible;
         }
 
         private static void DrawGaussianPair(ref Voice voice, out double first, out double second)

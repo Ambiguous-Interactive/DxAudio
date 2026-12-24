@@ -25,7 +25,7 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             yield return Sequencer("1 0 O 0", "Step 3 of 4, \"O\", is not a finite number.").SetName("SourceProblem.LetterInAPattern");
             yield return Sequencer("1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1", "A pattern has 1 to 16 steps, not 17.").SetName("SourceProblem.PatternTooLong");
             yield return Sequencer(string.Empty, "A pattern has 1 to 16 steps, not 0.").SetName("SourceProblem.BlankPattern");
-            yield return ToneBank("Tone 2 of 2 needs a ratio above 0 and an amplitude of at least 0, not -1.5 and 0.5.", new DspTone(1f, 1f), new DspTone(-1.5f, 0.5f))
+            yield return ToneBank("Tone 2 of 2 needs a finite ratio above 0 and a finite amplitude of at least 0, not -1.5 and 0.5.", new DspTone(1f, 1f), new DspTone(-1.5f, 0.5f))
                 .SetName("SourceProblem.NegativeRatio");
             yield return ToneBank("At least one tone needs an amplitude above 0.", new DspTone(1f, 0f)).SetName("SourceProblem.SilentTones");
             yield return ToneBank("A tone bank has 1 to 64 tones, not 0.").SetName("SourceProblem.NoTones");
@@ -36,19 +36,22 @@ namespace WallstopStudios.DxAudio.Tests.Editor
 
         private static TestCaseData Sequencer(string pattern, string problem)
         {
-            return new TestCaseData((Func<DspSourceAsset>)(() => DspStepSequencerAsset.Create(new DspStepSequencerOptions { Pattern = pattern })), problem);
+            return new TestCaseData(
+                (Func<MadeObjects, DspSourceAsset>)(made => made.Track(DspStepSequencerAsset.Create(new DspStepSequencerOptions { Pattern = pattern }))),
+                problem
+            );
         }
 
         private static TestCaseData ToneBank(string problem, params DspTone[] tones)
         {
-            return new TestCaseData((Func<DspSourceAsset>)(() => DspToneBankAsset.Create(new DspToneBankOptions(tones))), problem);
+            return new TestCaseData((Func<MadeObjects, DspSourceAsset>)(made => made.Track(DspToneBankAsset.Create(new DspToneBankOptions(tones)))), problem);
         }
 
         private static TestCaseData Custom(string problem)
         {
-            Func<DspSourceAsset> create = () =>
+            Func<MadeObjects, DspSourceAsset> create = made =>
             {
-                SilentAsset asset = ScriptableObject.CreateInstance<SilentAsset>();
+                SilentAsset asset = made.Track(ScriptableObject.CreateInstance<SilentAsset>());
                 asset.Reason = problem;
                 return asset;
             };
@@ -56,23 +59,70 @@ namespace WallstopStudios.DxAudio.Tests.Editor
         }
 
         [TestCaseSource(nameof(AssetsThatCreateNoSource))]
-        public void AGraphNamesTheNodeAndTheReasonInOneProblem(Func<DspSourceAsset> create, string problem)
+        public void AGraphNamesTheNodeAndTheReasonInOneProblem(Func<MadeObjects, DspSourceAsset> create, string problem)
         {
             using MadeObjects made = new();
-            DspSourceAsset asset = made.Track(create());
+            DspSourceAsset asset = create(made);
             Assert.That(asset.CreateSource() == null, Is.True);
             Assert.That(asset.Problem, Is.EqualTo(problem));
 
+            // The knob, its override, the initial value and the edges all need the source, but only the source is wrong.
             DspGraphAsset drums = made.Track(
-                DspGraphAsset.CreateSourceGraph(new[] { DspGraphNode.ForSource("seq", asset), new DspGraphNode("out", null) }, new[] { new DspGraphEdge("seq", "out") }, "out")
+                DspGraphAsset.CreateSourceGraph(
+                    new[] { DspGraphNode.ForSource("seq", asset), new DspGraphNode("out", null) },
+                    new[] { new DspGraphEdge("seq", "out") },
+                    "out",
+                    new[] { new DspExposedKnob("level", "seq", "gain", 0.5f, 0f, 1f) }
+                )
             );
-            DspGraphAsset song = made.Track(DspGraphAsset.CreateSourceGraph(new[] { DspGraphNode.ForModule("drums", drums) }, null, "drums"));
+            drums.SetInitialParameters(new List<SfxRenderKnob> { new("seq", "gain", 0.25f) });
+            DspGraphAsset song = made.Track(
+                DspGraphAsset.CreateSourceGraph(new[] { DspGraphNode.ForModule("drums", drums, new[] { new DspKnobValue("level", 0.75f) }) }, null, "drums")
+            );
             string reason = string.IsNullOrEmpty(problem) ? string.Empty : " " + problem;
             Assert.That(drums.FindProblems(), Is.EqualTo(new[] { $"Source node \"seq\" failed to create a source instance.{reason}" }));
             Assert.That(song.FindProblems(), Is.EqualTo(new[] { $"Source node \"drums/seq\" failed to create a source instance.{reason}" }));
 
             Assert.That(DspGraphJson.TryExport(drums.ToModuleDefinition(), out _, out IReadOnlyList<DspGraphJsonError> errors), Is.False);
             Assert.That(errors, Is.EqualTo(new[] { new DspGraphJsonError("seq", string.IsNullOrEmpty(problem) ? "Source factory returned null." : problem) }));
+        }
+
+        [Test]
+        public void AKnobOfAMissingNodeIsStillAProblemBesideASourceThatFails()
+        {
+            using MadeObjects made = new();
+            DspStepSequencerAsset sequencer = made.Track(DspStepSequencerAsset.Create(new DspStepSequencerOptions { Pattern = "1 x" }));
+            DspGraphAsset graph = made.Track(
+                DspGraphAsset.CreateSourceGraph(
+                    new[] { DspGraphNode.ForSource("seq", sequencer) },
+                    null,
+                    "seq",
+                    new[] { new DspExposedKnob("level", "seq2", "gain", 0.5f, 0f, 1f) }
+                )
+            );
+
+            Assert.That(
+                graph.FindProblems(),
+                Is.EqualTo(
+                    new[]
+                    {
+                        "Source node \"seq\" failed to create a source instance. Step 2 of 2, \"x\", is not a finite number.",
+                        "Exposed knob \"level\" targets node \"seq2\", which does not exist.",
+                    }
+                )
+            );
+        }
+
+        [Test]
+        public void ASourceThatIsDestroyedAfterTheDefinitionIsMadeIsStillReported()
+        {
+            using MadeObjects made = new();
+            SilentAsset asset = made.Track(ScriptableObject.CreateInstance<SilentAsset>());
+            asset.Reason = "Choose a wavetable.";
+            DspModuleDefinition definition = made.Track(DspGraphAsset.CreateSourceGraph(new[] { DspGraphNode.ForSource("seq", asset) }, null, "seq")).ToModuleDefinition();
+            made.DestroyNow(asset);
+
+            Assert.That(DspModuleFlattener.FindProblems(definition), Is.EqualTo(new[] { "Source node \"seq\" failed to create a source instance." }));
         }
 
         [TestCaseSource(nameof(SourceAssetTypes))]

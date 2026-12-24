@@ -887,6 +887,23 @@ namespace WallstopStudios.DxAudio.Tests.Editor
         }
 
         [Test]
+        public void AnAuditionNamesTheStepThatStopsTheGraphOfACue()
+        {
+            using MadeObjects made = new();
+            AudioClip clip = made.Track(AudioClip.Create("Audition reason", 4_800, 1, 48_000, false));
+            DspStepSequencerAsset sequencer = made.Track(DspStepSequencerAsset.Create(new DspStepSequencerOptions { Pattern = "1 0 O 0" }));
+            DspGraphAsset graph = made.Track(DspGraphAsset.CreateSourceGraph(new[] { DspGraphNode.ForSource("seq", sequencer) }, null, "seq"));
+            SfxCue cue = made.Track(SfxCue.Create(new SfxCueOptions(new[] { new SfxVariant(clip) }) { Graph = graph }));
+            DspAuditionPanel panel = new(_ => { }, () => { });
+            panel.SetTarget(cue);
+
+            Press(panel, "Play Cue");
+
+            Assert.That(panel.IsPlaying, Is.False);
+            Assert.That(panel.Status, Is.EqualTo("Source node \"seq\" failed to create a source instance. Step 3 of 4, \"O\", is not a finite number."));
+        }
+
+        [Test]
         public void EditingATrimInvalidatesTheCapturedComparison()
         {
             using MadeObjects made = new();

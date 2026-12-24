@@ -1162,6 +1162,13 @@ namespace WallstopStudios.DxAudio.Editor
             _meter.title = 1f < peak ? PeakCaption + " · Above 0 dBFS" : PeakCaption;
         }
 
+        /// <summary>The first problem that stops the audition from building <paramref name="graph"/>, or null when it builds.</summary>
+        private string FindGraphProblem(DspGraphAsset graph)
+        {
+            ISet<string> bypassed = graph == _asset ? _bypassedGraphNodes : null;
+            return graph != null && !graph.TryCreateGraph(bypassed, out _, out DspModuleFlattenResult flatten) ? flatten.Problems[0] : null;
+        }
+
         private bool TryPrepare(out DspAuditionProcessor.Revision revision, out string problem)
         {
             (DspChainAsset chainAsset, DspGraphAsset graphAsset) = TargetDsp;
@@ -1220,7 +1227,7 @@ namespace WallstopStudios.DxAudio.Editor
             int currentChannels = _processor?.Channels ?? 0;
             if (!prepared || (0 < currentChannels && paths[currentChannels - 1] == null))
             {
-                problem = "The current draft cannot play on this audio layout. Check the signal path and DSP budget.";
+                problem = FindGraphProblem(graphAsset) ?? "The current draft cannot play on this audio layout. Check the signal path and DSP budget.";
                 revision = null;
                 return false;
             }

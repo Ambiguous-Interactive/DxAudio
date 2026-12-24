@@ -147,6 +147,8 @@ namespace WallstopStudios.DxAudio
                     continue;
                 }
 
+                // A source that fails is one problem, so the graph must not also report that its input is missing.
+                hasAnySources = hasAnySources || node.IsSource;
                 if (string.IsNullOrWhiteSpace(node.Name))
                 {
                     context.Report(
@@ -205,7 +207,7 @@ namespace WallstopStudios.DxAudio
                             continue;
                         }
 
-                        context.BypassedModulePrefixes.Add(fullPath);
+                        context.UncheckedPaths.Add(fullPath);
                         bindings[index] = new LocalNodeBinding(bypassIndex, bypassIndex, false, true, false);
                         continue;
                     }
@@ -247,8 +249,6 @@ namespace WallstopStudios.DxAudio
                 }
                 else if (node.IsSource)
                 {
-                    // A source that fails is one problem. It must not also count as a missing input node.
-                    hasAnySources = true;
                     if (DspGraph.MaximumNodes <= context.Built.NodeCount)
                     {
                         context.Report(topNode, -1, $"The flattened graph plays at most {DspGraph.MaximumNodes} nodes (exceeded at \"{fullPath}\").");
@@ -259,6 +259,7 @@ namespace WallstopStudios.DxAudio
                     if (source == null)
                     {
                         context.Report(topNode, -1, DescribeMissingSource(fullPath, node.SourceProblem?.Invoke()));
+                        context.UncheckedPaths.Add(fullPath);
                         continue;
                     }
 
@@ -491,7 +492,7 @@ namespace WallstopStudios.DxAudio
             foreach ((string relativePath, string key, float value) in module.InitialParameters)
             {
                 string path = string.IsNullOrEmpty(pathPrefix) ? relativePath ?? string.Empty : $"{pathPrefix}/{relativePath}";
-                if (IsUnderBypassedModule(context.BypassedModulePrefixes, path))
+                if (IsUnchecked(context.UncheckedPaths, path))
                 {
                     continue;
                 }
@@ -540,7 +541,7 @@ namespace WallstopStudios.DxAudio
                 }
 
                 string targetPath = string.IsNullOrEmpty(pathPrefix) ? knob.NodePath : $"{pathPrefix}/{knob.NodePath}";
-                if (IsUnderBypassedModule(context.BypassedModulePrefixes, targetPath))
+                if (IsUnchecked(context.UncheckedPaths, targetPath))
                 {
                     continue;
                 }
@@ -628,7 +629,7 @@ namespace WallstopStudios.DxAudio
                 }
 
                 string targetPath = string.IsNullOrEmpty(instancePath) ? exposed.NodePath : $"{instancePath}/{exposed.NodePath}";
-                if (IsUnderBypassedModule(context.BypassedModulePrefixes, targetPath))
+                if (IsUnchecked(context.UncheckedPaths, targetPath))
                 {
                     continue;
                 }
@@ -650,9 +651,9 @@ namespace WallstopStudios.DxAudio
             }
         }
 
-        private static bool IsUnderBypassedModule(List<string> bypassedModulePrefixes, string targetPath)
+        private static bool IsUnchecked(List<string> uncheckedPaths, string targetPath)
         {
-            foreach (string prefix in bypassedModulePrefixes)
+            foreach (string prefix in uncheckedPaths)
             {
                 if (
                     string.Equals(targetPath, prefix, StringComparison.Ordinal)
@@ -915,7 +916,9 @@ namespace WallstopStudios.DxAudio
             public readonly List<int> TopLevelOwners = new();
             public readonly Dictionary<string, int> PathToNode = new(StringComparer.Ordinal);
             public readonly HashSet<int> BypassedFlatNodes = new();
-            public readonly List<string> BypassedModulePrefixes = new();
+
+            /// <summary>Bypassed modules and failed sources. The graph does not hold them, so no parameter under these paths is checked.</summary>
+            public readonly List<string> UncheckedPaths = new();
             public readonly List<object> AncestorIdentities;
             public readonly List<string> AncestorNames;
             public readonly ulong RootInstanceIndex;

@@ -366,7 +366,7 @@ namespace WallstopStudios.DxAudio
 
                 Func<DspChain> chainFactory = node.Chain != null ? () => node.CreateChain() : null;
                 Func<DspSource> sourceFactory = node.Source != null ? () => node.CreateSource() : null;
-                Func<string> sourceProblem = node.Source != null ? () => node.Source.Problem : null;
+                Func<string> sourceProblem = node.Source != null ? () => node.SourceProblem : null;
                 DspModuleDefinition childModule = node.Module != null ? node.Module.ToModuleDefinition(cache) : null;
                 nodes.Add(DspModuleNodeDefinition.CreateRaw(node.Name, chainFactory, sourceFactory, sourceProblem, childModule, node.KnobValues));
             }

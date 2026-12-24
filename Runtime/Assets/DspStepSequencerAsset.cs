@@ -43,7 +43,8 @@ namespace WallstopStudios.DxAudio
 
         /// <summary>
         /// Builds a step sequencer asset in code. A value out of range moves to the nearest limit, and an invalid one becomes the default.
-        /// The asset saves the pattern as text, also when it is not valid, and <see cref="Problem"/> says why.
+        /// The asset saves the pattern as text, also when it is not valid, and <see cref="Problem"/> says why. <see cref="DspStepPattern.Hits"/> that
+        /// do not fit have no text, so check the <see cref="DspStepPattern.Problem"/> of the pattern first.
         /// </summary>
         public static DspStepSequencerAsset Create(in DspStepSequencerOptions options)
         {

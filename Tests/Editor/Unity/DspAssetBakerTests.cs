@@ -231,7 +231,9 @@ namespace WallstopStudios.DxAudio.Tests
                 Assert.That(DspAssetBaker.TryBakeCueSyntheticVariants(cue, null, out string error), Is.False);
                 Assert.That(
                     error,
-                    Does.EndWith("Source node \"pad\" failed to create a source instance. Tone 2 of 2 needs a ratio above 0 and an amplitude of at least 0, not 0 and 0.5.")
+                    Does.EndWith(
+                        "Source node \"pad\" failed to create a source instance. Tone 2 of 2 needs a finite ratio above 0 and a finite amplitude of at least 0, not 0 and 0.5."
+                    )
                 );
             }
             finally
