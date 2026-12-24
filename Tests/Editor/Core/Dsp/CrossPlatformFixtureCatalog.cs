@@ -600,9 +600,25 @@ namespace WallstopStudios.DxAudio.Tests
             }
         }
 
+        private static DspModuleDefinition CreateDrums(float bpm)
+        {
+            DspDrumPatternOptions options = new()
+            {
+                Bpm = bpm,
+                HatChanceProbability = 0.85f,
+                ReverbMix = 0.12f,
+            };
+            if (!DspLoopRenderer.TryCreateDrumPatternModule(options, out DspModuleDefinition drums, out string error))
+            {
+                throw new InvalidOperationException($"Drum module failed: {error}");
+            }
+
+            return drums;
+        }
+
         private static TierOneOutcome RunDrumPatternGraphJson()
         {
-            DspModuleDefinition drum = DspLoopRenderer.CreateDrumPatternModule(bpm: 120f, bars: 1, stepsPerBeat: 4, hatChanceProbability: 0.85f, reverbMix: 0.12f);
+            DspModuleDefinition drum = CreateDrums(120f);
             if (!DspGraphJson.TryExport(drum, out string json, out IReadOnlyList<DspGraphJsonError> errors) || 0 < errors.Count)
             {
                 throw new InvalidOperationException("Failed to export drum pattern graph JSON.");
@@ -1010,7 +1026,7 @@ namespace WallstopStudios.DxAudio.Tests
 
         private static float[] RenderDrumLoopFixture()
         {
-            DspModuleDefinition module = DspLoopRenderer.CreateDrumPatternModule(bpm: DrumLoopBpm, bars: 1, stepsPerBeat: 4, hatChanceProbability: 0.85f, reverbMix: 0.12f);
+            DspModuleDefinition module = CreateDrums(DrumLoopBpm);
             if (!DspLoopRenderer.TryRenderLoop(module, DrumLoopSampleRate, DrumLoopChannels, Seed, out float[] samples, out string error, NodeBlockFrames, 1))
             {
                 throw new InvalidOperationException($"Drum loop render failed: {error}");

@@ -10,6 +10,7 @@ All notable changes to this package are documented here. The format follows [Kee
 - Add a `Sine` waveform to `DspPolyBlepOscillator` and its asset for a pure tone with no harmonics and no delay ([#533](https://github.com/Ambiguous-Interactive/DxAudio/issues/533)).
 - Add a `DspToneBank` source and a `DspToneBankAsset` that hold up to 64 detuned, slowly drifting sines, saws, squares, triangles or pulses, from the center to a wide stereo sound that also holds up in mono ([#533](https://github.com/Ambiguous-Interactive/DxAudio/issues/533), [#545](https://github.com/Ambiguous-Interactive/DxAudio/issues/545), [#553](https://github.com/Ambiguous-Interactive/DxAudio/issues/553)).
 - Add `AudioMeasure.TryMeasureMonoLossDecibels`, and warn on a Studio take card when the channels cancel in mono, which is how Unity plays a cue in 3D ([#553](https://github.com/Ambiguous-Interactive/DxAudio/issues/553)).
+- Add `DspStepPattern`, which reads step patterns from text, numbers or `Hits`, compares them by their steps and names a step that is not valid ([#558](https://github.com/Ambiguous-Interactive/DxAudio/issues/558)).
 - List the accepted names of each enum property under `choices` in the graph JSON specification ([#533](https://github.com/Ambiguous-Interactive/DxAudio/issues/533)).
 
 ### Changed
@@ -21,6 +22,8 @@ All notable changes to this package are documented here. The format follows [Kee
 
 - **Breaking:** Remove the loose parameters of `DspFmBellAsset`, `DspParticleAsset`, `DspResonatorBankAsset` and `DspThudAsset` `Create`; pass an options struct instead, as in `DspThudAsset.Create(new DspThudOptions { FrequencyHz = 50f })` ([#548](https://github.com/Ambiguous-Interactive/DxAudio/issues/548)).
 - **Breaking:** Remove the loose parameters of `DspClockAsset`, `DspHiHatAsset`, `DspKickDrumAsset`, `DspSnareDrumAsset` and `DspStepSequencerAsset` `Create`; pass an options struct instead, as in `DspKickDrumAsset.Create(new DspKickDrumOptions { FrequencyHz = 50f })` ([#548](https://github.com/Ambiguous-Interactive/DxAudio/issues/548)).
+- **Breaking:** Remove `DspLoopRenderer.CreateDrumPatternModule`; pass a `DspDrumPatternOptions` to `TryCreateDrumPatternModule`, which refuses a pattern that does not repeat evenly in `Bars` instead of making the loop longer ([#558](https://github.com/Ambiguous-Interactive/DxAudio/issues/558)).
+- **Breaking:** Remove `DspStepSequencer.TryValidatePattern` and `DspStepSequencerAsset.HasValidPattern`; read `IsValid` of a `DspStepPattern`, the new type of the asset's `Pattern`, where blank text is no longer the default pattern ([#558](https://github.com/Ambiguous-Interactive/DxAudio/issues/558)).
 
 ### Fixed
 

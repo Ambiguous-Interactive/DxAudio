@@ -14,7 +14,7 @@ namespace WallstopStudios.DxAudio.Tests.Editor
         private static readonly Dictionary<string, (object Value, Func<object, object> Read)> Lists = new(StringComparer.Ordinal)
         {
             { nameof(DspToneBankOptions.Tones), (new DspTone[] { new DspTone(2f, 0.5f) }, node => ((DspToneBank)node).CopyTones()) },
-            { nameof(DspStepSequencerOptions.Pattern), ("0.333333343 0 1", node => ((DspStepSequencer)node).FormatPattern()) },
+            { nameof(DspStepSequencerOptions.Pattern), (new DspStepPattern(0.333333343f, 0f, 1f), node => ((DspStepSequencer)node).CopyPattern()) },
         };
 
         private static object CreateNode(ScriptableObject asset)
@@ -62,7 +62,7 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             return values;
         }
 
-        [TestCaseSource(typeof(DspOptionsTests), nameof(DspOptionsTests.OptionsTypes))]
+        [TestCaseSource(typeof(DspOptionsTests), nameof(DspOptionsTests.NodeOptionsTypes))]
         public void EachOptionReachesTheAssetAndItsNodeWithinItsRange(Type optionsType)
         {
             using MadeObjects made = new();
@@ -96,7 +96,7 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             }
         }
 
-        [TestCaseSource(typeof(DspOptionsTests), nameof(DspOptionsTests.OptionsTypes))]
+        [TestCaseSource(typeof(DspOptionsTests), nameof(DspOptionsTests.NodeOptionsTypes))]
         public void AnAssetFromTheCreateMenuHasTheDefaultsOfItsNode(Type optionsType)
         {
             using MadeObjects made = new();
@@ -122,7 +122,7 @@ namespace WallstopStudios.DxAudio.Tests.Editor
         {
             using MadeObjects made = new();
             int lists = 0;
-            foreach (Type optionsType in DspOptionsTests.OptionsTypes())
+            foreach (Type optionsType in DspOptionsTests.NodeOptionsTypes())
             {
                 Type nodeType = DspOptionsTests.CreateNode(optionsType).GetType();
                 foreach (PropertyInfo option in SettingValues.SettingsOf(optionsType))
