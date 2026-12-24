@@ -11,34 +11,87 @@ namespace WallstopStudios.DxAudio.Tests.Editor
         {
             using MadeObjects made = new();
 
-            DspClockAsset clockAsset = made.Track(DspClockAsset.Create(128f, 3, 0.4f));
+            DspClockAsset clockAsset = made.Track(
+                DspClockAsset.Create(
+                    new DspClockOptions
+                    {
+                        Bpm = 128f,
+                        Division = 3,
+                        PulseWidth = 0.4f,
+                    }
+                )
+            );
             DspSource clockSource = clockAsset.CreateSource();
             Assert.That(clockSource is DspClock, Is.True);
             Assert.That(((DspClock)clockSource).Division, Is.EqualTo(2));
             Assert.That(string.IsNullOrWhiteSpace(clockAsset.Describe()), Is.False);
 
-            DspStepSequencerAsset seqAsset = made.Track(DspStepSequencerAsset.Create("1 0 0.5 0", DspStepSequencerOutputMode.Gate));
+            DspStepSequencerAsset seqAsset = made.Track(DspStepSequencerAsset.Create(new DspStepSequencerOptions { Pattern = "1 0 0.5 0" }));
             Assert.That(seqAsset.HasValidPattern, Is.True);
             DspSource seqSource = seqAsset.CreateSource();
             Assert.That(seqSource is DspStepSequencer, Is.True);
             Assert.That(((DspStepSequencer)seqSource).StepCount, Is.EqualTo(4));
             Assert.That(string.IsNullOrWhiteSpace(seqAsset.Describe()), Is.False);
 
-            DspStepSequencerAsset invalidSeqAsset = made.Track(DspStepSequencerAsset.Create("1 nope 0", DspStepSequencerOutputMode.Gate));
+            DspStepSequencerAsset invalidSeqAsset = made.Track(DspStepSequencerAsset.Create(new DspStepSequencerOptions { Pattern = "1 nope 0" }));
             Assert.That(invalidSeqAsset.HasValidPattern, Is.False);
             Assert.That(invalidSeqAsset.CreateSource() == null, Is.True);
 
-            DspKickDrumAsset kickAsset = made.Track(DspKickDrumAsset.Create(52f, 170f, 0.05f, 0.3f, 0.2f, 0.3f, 0.9f));
+            DspKickDrumAsset kickAsset = made.Track(
+                DspKickDrumAsset.Create(
+                    new DspKickDrumOptions
+                    {
+                        FrequencyHz = 52f,
+                        StartFrequencyHz = 170f,
+                        PitchDecaySeconds = 0.05f,
+                        DecaySeconds = 0.3f,
+                        Tone = 0.2f,
+                        Click = 0.3f,
+                        Accent = 0.9f,
+                    }
+                )
+            );
             Assert.That(kickAsset.CreateSource() is DspKickDrum, Is.True);
             Assert.That(string.IsNullOrWhiteSpace(kickAsset.Describe()), Is.False);
 
-            DspSnareDrumAsset snareAsset = made.Track(DspSnareDrumAsset.Create(190f, 0.2f, 0.8f, 0.6f, 0.85f));
+            DspSnareDrumAsset snareAsset = made.Track(
+                DspSnareDrumAsset.Create(
+                    new DspSnareDrumOptions
+                    {
+                        FrequencyHz = 190f,
+                        DecaySeconds = 0.2f,
+                        Snappy = 0.8f,
+                        Tone = 0.6f,
+                        Accent = 0.85f,
+                    }
+                )
+            );
             Assert.That(snareAsset.CreateSource() is DspSnareDrum, Is.True);
             Assert.That(string.IsNullOrWhiteSpace(snareAsset.Describe()), Is.False);
 
-            DspHiHatAsset hatAsset = made.Track(DspHiHatAsset.Create(0.04f, 0.7f, 0.75f));
+            DspHiHatAsset hatAsset = made.Track(
+                DspHiHatAsset.Create(
+                    new DspHiHatOptions
+                    {
+                        DecaySeconds = 0.04f,
+                        Tone = 0.7f,
+                        Accent = 0.75f,
+                    }
+                )
+            );
             Assert.That(hatAsset.CreateSource() is DspHiHat, Is.True);
             Assert.That(string.IsNullOrWhiteSpace(hatAsset.Describe()), Is.False);
+        }
+
+        [TestCase(" .5\t2  -1 ", true)]
+        [TestCase("1 nope 0", false)]
+        public void AStepSequencerAssetKeepsThePatternTextItIsGiven(string pattern, bool isValid)
+        {
+            using MadeObjects made = new();
+            DspStepSequencerAsset asset = made.Track(DspStepSequencerAsset.Create(new DspStepSequencerOptions { Pattern = pattern }));
+            Assert.That(asset.Pattern, Is.EqualTo(pattern));
+            Assert.That(asset.HasValidPattern, Is.EqualTo(isValid));
+            Assert.That(asset.CreateSource() != null, Is.EqualTo(isValid));
         }
 
         [Test]
@@ -46,9 +99,9 @@ namespace WallstopStudios.DxAudio.Tests.Editor
         {
             using MadeObjects made = new();
 
-            DspClockAsset clock = made.Track(DspClockAsset.Create(120f, 4, 0.5f));
-            DspStepSequencerAsset snareSeq = made.Track(DspStepSequencerAsset.Create("0 0 0 0 1 0 0 0 0 0 0 0 1 0 0 0", DspStepSequencerOutputMode.Gate));
-            DspSnareDrumAsset snare = made.Track(DspSnareDrumAsset.Create(185f, 0.16f, 0.6f, 0.5f, 0.8f));
+            DspClockAsset clock = made.Track(DspClockAsset.Create(new DspClockOptions { Bpm = 120f, Division = 4 }));
+            DspStepSequencerAsset snareSeq = made.Track(DspStepSequencerAsset.Create(new DspStepSequencerOptions { Pattern = "0 0 0 0 1 0 0 0 0 0 0 0 1 0 0 0" }));
+            DspSnareDrumAsset snare = made.Track(DspSnareDrumAsset.Create(new DspSnareDrumOptions { DecaySeconds = 0.16f, Snappy = 0.6f }));
 
             DspGraphNode[] nodes =
             {
@@ -94,8 +147,8 @@ namespace WallstopStudios.DxAudio.Tests.Editor
         {
             using MadeObjects made = new();
 
-            DspClockAsset clock = made.Track(DspClockAsset.Create(120f, 4, 0.5f));
-            DspKickDrumAsset kick = made.Track(DspKickDrumAsset.Create());
+            DspClockAsset clock = made.Track(DspClockAsset.Create(new DspClockOptions { Bpm = 120f, Division = 4 }));
+            DspKickDrumAsset kick = made.Track(DspKickDrumAsset.Create(DspKickDrumOptions.Default));
 
             DspGraphAsset childTwoBars = made.Track(
                 DspGraphAsset.CreateSourceGraph(

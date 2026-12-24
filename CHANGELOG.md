@@ -20,6 +20,7 @@ All notable changes to this package are documented here. The format follows [Kee
 ### Removed
 
 - **Breaking:** Remove the loose parameters of `DspFmBellAsset`, `DspParticleAsset`, `DspResonatorBankAsset` and `DspThudAsset` `Create`; pass an options struct instead, as in `DspThudAsset.Create(new DspThudOptions { FrequencyHz = 50f })` ([#548](https://github.com/Ambiguous-Interactive/DxAudio/issues/548)).
+- **Breaking:** Remove the loose parameters of `DspClockAsset`, `DspHiHatAsset`, `DspKickDrumAsset`, `DspSnareDrumAsset` and `DspStepSequencerAsset` `Create`; pass an options struct instead, as in `DspKickDrumAsset.Create(new DspKickDrumOptions { FrequencyHz = 50f })` ([#548](https://github.com/Ambiguous-Interactive/DxAudio/issues/548)).
 
 ### Fixed
 

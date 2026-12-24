@@ -110,6 +110,46 @@ namespace WallstopStudios.DxAudio.Tests
             Assert.That(edges[3], Is.EqualTo(36_000));
         }
 
+        [SetCulture("de-DE")]
+        [TestCase(null, "1 0 0 0")]
+        [TestCase("0.333333343 0 1", "0.333333343 0 1")]
+        [TestCase(" .5\t2  -1 ", "0.5 1 0")]
+        [TestCase("0 1 0 1 0 1 0 1 0 1 0 1 0 1 0 0.1", "0 1 0 1 0 1 0 1 0 1 0 1 0 1 0 0.100000001")]
+        public void StepsFormatAsAPatternThatGivesTheSameSteps(string pattern, string expected)
+        {
+            DspStepSequencer sequencer = new();
+            Assert.That(pattern == null || sequencer.TrySetPattern(pattern), Is.True);
+            Assert.That(sequencer.FormatPattern(), Is.EqualTo(expected));
+
+            DspStepSequencer copy = new();
+            Assert.That(copy.TrySetPattern(expected), Is.True);
+            Assert.That(copy.StepCount, Is.EqualTo(sequencer.StepCount));
+            for (int step = 0; step < sequencer.StepCount; ++step)
+            {
+                Assert.That(copy.GetStep(step), Is.EqualTo(sequencer.GetStep(step)), $"Step {step}");
+            }
+        }
+
+        [TestCase(null)]
+        [TestCase("")]
+        [TestCase(" \t")]
+        public void ABlankPatternOptionIsTheDefaultPattern(string blank)
+        {
+            DspStepSequencerOptions options = DspStepSequencerOptions.Default.WithPattern("1 1").WithPattern(blank);
+            Assert.That(options.Pattern, Is.EqualTo("1 0 0 0"));
+            Assert.That(options, Is.EqualTo(DspStepSequencerOptions.Default));
+            Assert.That(options.GetHashCode(), Is.EqualTo(DspStepSequencerOptions.Default.GetHashCode()));
+        }
+
+        [Test]
+        public void PatternOptionsCompareByTheirText()
+        {
+            DspStepSequencerOptions options = DspStepSequencerOptions.Default.WithPattern("1 1");
+            DspStepSequencerOptions sameText = DspStepSequencerOptions.Default.WithPattern(new string("1 1".ToCharArray()));
+            Assert.That(sameText, Is.EqualTo(options));
+            Assert.That(sameText.GetHashCode(), Is.EqualTo(options.GetHashCode()));
+        }
+
         [Test]
         public void StepSequencerParsesPatternScalesValuesEmitsGatePulsesAndResets()
         {

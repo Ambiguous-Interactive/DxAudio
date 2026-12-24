@@ -34,18 +34,28 @@ namespace WallstopStudios.DxAudio
         [Tooltip("Gate high duration as a fraction of the tick interval.")]
         private float _pulseWidth = DspClock.DefaultPulseWidth;
 
-        public static DspClockAsset Create(
-            float bpm = DspClock.DefaultBpm,
-            int division = DspClock.DefaultDivision,
-            float pulseWidth = DspClock.DefaultPulseWidth,
-            float secondsPerPulse = 0f
-        )
+        /// <summary>Builds a clock asset in code. A value out of range moves to the nearest limit, and an invalid one becomes the default.</summary>
+        public static DspClockAsset Create(in DspClockOptions options)
+        {
+            // The source owns the ranges, so its setters apply them.
+            DspClock source = new()
+            {
+                Bpm = options.Bpm,
+                SecondsPerPulse = options.SecondsPerPulse,
+                Division = options.Division,
+                PulseWidth = options.PulseWidth,
+            };
+            return From(source);
+        }
+
+        /// <summary>Builds an asset with the settings of <paramref name="source"/>.</summary>
+        internal static DspClockAsset From(DspClock source)
         {
             DspClockAsset asset = CreateInstance<DspClockAsset>();
-            asset._bpm = AudioMath.ClampFinite(bpm, DspClock.MinimumBpm, DspClock.MaximumBpm, DspClock.DefaultBpm);
-            asset._division = DspClock.SnapDivision(division);
-            asset._pulseWidth = AudioMath.ClampFinite(pulseWidth, DspClock.MinimumPulseWidth, DspClock.MaximumPulseWidth, DspClock.DefaultPulseWidth);
-            asset._secondsPerPulse = AudioMath.ClampFinite(secondsPerPulse, DspClock.MinimumSecondsPerPulse, DspClock.MaximumSecondsPerPulse, 0f);
+            asset._bpm = source.Bpm;
+            asset._secondsPerPulse = source.SecondsPerPulse;
+            asset._division = source.Division;
+            asset._pulseWidth = source.PulseWidth;
             return asset;
         }
 

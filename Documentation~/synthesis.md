@@ -12,7 +12,7 @@ Make a kick drum from a graph and play it as a cue. You need [DxAudio](install.m
 1. Create an empty GameObject named **Drums**.
 2. Save the script below as `Assets/FirstKick.cs` and attach it to **Drums**. Unity adds an **Sfx Player**.
 3. Turn down your speakers and press **Play**. Listen for one low thump when the scene starts.
-4. Stop Play Mode, change `frequencyHz` from `50f` to `95f` and press **Play** again. The body of the kick rises in pitch.
+4. Stop Play Mode, change `FrequencyHz` from `50f` to `95f` and press **Play** again. The body of the kick rises in pitch.
 
 <!-- snippet: unity file -->
 
@@ -30,7 +30,7 @@ public sealed class FirstKick : MonoBehaviour
 
     private void Start()
     {
-        _kick = DspKickDrumAsset.Create(frequencyHz: 50f);
+        _kick = DspKickDrumAsset.Create(new DspKickDrumOptions { FrequencyHz = 50f });
         _graph = DspGraphAsset.CreateSourceGraph(
             new[] { DspGraphNode.ForSource("kick", _kick), new DspGraphNode("out", null) },
             new[] { new DspGraphEdge("kick", "out") },

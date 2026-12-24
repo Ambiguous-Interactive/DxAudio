@@ -6,7 +6,7 @@ namespace WallstopStudios.DxAudio.Tests.Editor
     using NUnit.Framework;
     using UnityEngine;
 
-    /// <summary>Checks the asset that each DSP options struct builds. <see cref="DspOptionsTests"/> finds the structs, so only a list needs an entry here.</summary>
+    /// <summary>Checks the asset that each DSP options struct builds. <see cref="DspOptionsTests"/> finds the structs, so only a list or a pattern needs an entry here.</summary>
     [TestFixture]
     public sealed class DspAssetCreateTests
     {
@@ -14,6 +14,7 @@ namespace WallstopStudios.DxAudio.Tests.Editor
         private static readonly Dictionary<string, (object Value, Func<object, object> Read)> Lists = new(StringComparer.Ordinal)
         {
             { nameof(DspToneBankOptions.Tones), (new DspTone[] { new DspTone(2f, 0.5f) }, node => ((DspToneBank)node).CopyTones()) },
+            { nameof(DspStepSequencerOptions.Pattern), ("0.333333343 0 1", node => ((DspStepSequencer)node).FormatPattern()) },
         };
 
         private static object CreateNode(ScriptableObject asset)
@@ -21,12 +22,17 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             return asset is DspSourceAsset source ? source.CreateSource() : (object)((DspEffectAsset)asset).CreateEffect();
         }
 
+        private static Type AssetType(Type optionsType)
+        {
+            return optionsType.Assembly.GetType(DspOptionsTests.CreateNode(optionsType).GetType().FullName + "Asset");
+        }
+
         /// <summary>Builds an asset with one option set, through the only public factory. It fails when the asset has another one.</summary>
         private static ScriptableObject Create(MadeObjects made, Type optionsType, PropertyInfo option, object value)
         {
             object options = Activator.CreateInstance(optionsType);
             option.SetValue(options, value);
-            Type assetType = optionsType.Assembly.GetType(DspOptionsTests.CreateNode(optionsType).GetType().FullName + "Asset");
+            Type assetType = AssetType(optionsType);
             List<MethodInfo> factories = new();
             foreach (MethodInfo method in assetType.GetMethods(BindingFlags.Static | BindingFlags.Public | BindingFlags.DeclaredOnly))
             {
@@ -90,6 +96,27 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             }
         }
 
+        [TestCaseSource(typeof(DspOptionsTests), nameof(DspOptionsTests.OptionsTypes))]
+        public void AnAssetFromTheCreateMenuHasTheDefaultsOfItsNode(Type optionsType)
+        {
+            using MadeObjects made = new();
+            object defaults = DspOptionsTests.CreateNode(optionsType);
+            ScriptableObject asset = made.Track(ScriptableObject.CreateInstance(AssetType(optionsType)));
+            object node = CreateNode(asset);
+            foreach (PropertyInfo setting in SettingValues.SettingsOf(defaults.GetType()))
+            {
+                Assert.That(setting.GetValue(node), Is.EqualTo(setting.GetValue(defaults)), setting.Name);
+            }
+
+            foreach (PropertyInfo option in SettingValues.SettingsOf(optionsType))
+            {
+                if (Lists.TryGetValue(option.Name, out (object Value, Func<object, object> Read) list))
+                {
+                    Assert.That(list.Read(node), Is.EqualTo(list.Read(defaults)), option.Name);
+                }
+            }
+        }
+
         [Test]
         public void EachOptionThatIsNoSettingOfTheNodeIsAListThatReachesIt()
         {
@@ -108,7 +135,17 @@ namespace WallstopStudios.DxAudio.Tests.Editor
                     ++lists;
                     string label = $"{optionsType.Name}.{option.Name}";
                     Assert.That(Lists.TryGetValue(option.Name, out (object Value, Func<object, object> Read) list), Is.True, $"{label} needs an entry in {nameof(Lists)}.");
-                    Assert.That(list.Read(CreateNode(Create(made, optionsType, option, list.Value))), Is.EqualTo(list.Value), label);
+                    ScriptableObject asset = Create(made, optionsType, option, list.Value);
+                    object node = CreateNode(asset);
+                    Assert.That(list.Read(node), Is.EqualTo(list.Value), label);
+
+                    MethodInfo from = asset.GetType().GetMethod("From", BindingFlags.Static | BindingFlags.NonPublic);
+                    ScriptableObject copy = made.Track((ScriptableObject)from.Invoke(null, new object[] { node }));
+                    Assert.That(list.Read(CreateNode(copy)), Is.EqualTo(list.Value), $"{label} from a node");
+
+                    object unset = option.GetValue(Activator.CreateInstance(optionsType));
+                    object defaults = list.Read(CreateNode(Create(made, optionsType, option, unset)));
+                    Assert.That(defaults, Is.EqualTo(list.Read(DspOptionsTests.CreateNode(optionsType))), $"The default {label}");
                 }
             }
 

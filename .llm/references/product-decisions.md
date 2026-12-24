@@ -181,7 +181,7 @@ of a type that no release had ([#545](https://github.com/Ambiguous-Interactive/D
 ## Fluent builders on options structs
 
 **Decision:** each asset type is created from one options struct, never from loose parameters
-([#548](https://github.com/Ambiguous-Interactive/DxAudio/issues/548)). `SfxCue`, `MusicTrack` and five DSP sources do
+([#548](https://github.com/Ambiguous-Interactive/DxAudio/issues/548)). `SfxCue`, `MusicTrack` and ten DSP sources do
 this, and #548 converts the older assets. Every options struct exposes non-mutating, zero-allocation `readonly` fluent
 `With*` methods covering every option property alongside standard property setters and object initializers
 ([#471](https://github.com/Ambiguous-Interactive/DxAudio/issues/471)).
@@ -194,7 +194,7 @@ the field with a `_has*` flag, and #548 changes them too.
 A converted DSP asset repeats no range. `Create` sets the options on a new source or effect, whose setters own the ranges, and
 the internal `From` reads the values back. The graph JSON import calls `From` as well. `DspOptionsTests` and
 `DspAssetCreateTests` find each `Dsp*Options` struct by name and hold it to this contract. A new struct needs an entry
-there only for a list, which a source or effect takes through a method.
+there only for a list or a pattern, which a source or effect takes through a method.
 
 **Reason:** callers can chain options inline or derive variants from a shared template without mutating the template or
 allocating managed memory, while existing object-initializer syntax composes seamlessly.
