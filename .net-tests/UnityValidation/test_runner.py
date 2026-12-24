@@ -1,6 +1,8 @@
 """Negative controls for the disposable Unity CI runner."""
 
 from concurrent.futures import ThreadPoolExecutor
+import contextlib
+import http.client
 import io
 import json
 import os
@@ -14,6 +16,7 @@ import tempfile
 import time
 import unittest
 from unittest import mock
+import urllib.error
 
 import _fake_lifetime
 
@@ -21,7 +24,9 @@ import _fake_lifetime
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "scripts"))
 sys.path.insert(0, str(ROOT / "scripts" / "unity"))
+sys.path.insert(0, str(ROOT / ".net-tests"))
 import lint_atomic_state  # noqa: E402 - scripts/ is on the path only from here.
+import prepare_analyzers  # noqa: E402 - .net-tests/ is on the path only from here.
 import unity_validation  # noqa: E402 - the validator's folder is on the path only from here.
 VERSION = "2021.3.45f1"
 FAKE_EDITOR = r"""import json
@@ -1684,6 +1689,45 @@ def run_controls():
     failed = sum(not passed for passed, _ in results)
     print(f"Ran {len(results)} tests in {time.monotonic() - started:.3f}s, {failed} failed.")
     return int(failed != 0)
+
+
+class AnalyzerDownloadTests(unittest.TestCase):
+    """The pinned analyzers come from two CDNs, and a short outage of one must not fail a job."""
+
+    def download(self, *answers):
+        """Return the payload, or the error that ends the download, with the number of requests and the pauses."""
+        replies = [answer if isinstance(answer, Exception) else contextlib.nullcontext(answer) for answer in answers]
+        with (
+            mock.patch("urllib.request.urlopen", side_effect=replies) as requests,
+            mock.patch("time.sleep") as sleep,
+            contextlib.redirect_stderr(io.StringIO()),
+        ):
+            try:
+                result = prepare_analyzers.download("https://example.invalid/analyzer.dll")
+            except (OSError, http.client.HTTPException) as error:
+                result = error
+        return result, requests.call_count, [call.args[0] for call in sleep.call_args_list]
+
+    @staticmethod
+    def status(code):
+        return urllib.error.HTTPError("https://example.invalid/analyzer.dll", code, "status", {}, io.BytesIO())
+
+    def test_a_short_outage_is_retried(self):
+        cut = mock.Mock()
+        cut.read.side_effect = http.client.IncompleteRead(b"analy")
+        for failure in (self.status(503), self.status(429), urllib.error.URLError("refused"), TimeoutError(), cut):
+            with self.subTest(failure=failure):
+                self.assertEqual(self.download(failure, io.BytesIO(b"analyzer")), (b"analyzer", 2, [5.0]))
+
+    def test_a_long_outage_fails_after_three_requests(self):
+        last = self.status(502)
+        self.assertEqual(self.download(self.status(503), self.status(503), last), (last, 3, [5.0, 15.0]))
+
+    def test_a_wrong_address_fails_at_once(self):
+        for code in (403, 404):
+            with self.subTest(code=code):
+                missing = self.status(code)
+                self.assertEqual(self.download(missing), (missing, 1, []))
 
 
 class ControlWorkerTests(unittest.TestCase):

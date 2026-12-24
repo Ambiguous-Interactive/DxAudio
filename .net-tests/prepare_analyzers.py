@@ -3,8 +3,12 @@
 
 import argparse
 import hashlib
+import http.client
 import io
+import sys
 import tempfile
+import time
+import urllib.error
 import urllib.request
 import zipfile
 from collections.abc import Callable
@@ -19,14 +23,29 @@ NUNIT_NAME = "nunit.analyzers.dll"
 NUNIT_VERSION = "3.3.0"
 NUNIT_URL = f"https://api.nuget.org/v3-flatcontainer/nunit.analyzers/{NUNIT_VERSION}/nunit.analyzers.{NUNIT_VERSION}.nupkg"
 
+# A CDN outage such as "503 Backend.max_conn reached" is short. The checksum still decides what is accepted.
+DOWNLOAD_PAUSES = (5.0, 15.0)
+
 
 def sha256(value: bytes) -> str:
     return hashlib.sha256(value).hexdigest()
 
 
-def download(url: str) -> bytes:
+def request(url: str) -> bytes:
     with urllib.request.urlopen(url, timeout=30) as response:  # noqa: S310 - pinned HTTPS inputs.
         return cast("bytes", response.read())
+
+
+def download(url: str) -> bytes:
+    for pause in DOWNLOAD_PAUSES:
+        try:
+            return request(url)
+        except (OSError, http.client.HTTPException) as error:
+            if isinstance(error, urllib.error.HTTPError) and error.code < 500 and error.code != 429:
+                raise
+            print(f"Retrying {url} in {pause:g} s: {error}", file=sys.stderr, flush=True)
+            time.sleep(pause)
+    return request(url)
 
 
 def stage(path: Path, expected: str, get_payload: Callable[[], bytes]) -> None:
