@@ -9,6 +9,13 @@ namespace WallstopStudios.DxAudio.Tests
     {
         private const int SampleRate = 48_000;
 
+        /// <summary>One loop of the standard drums at 120 BPM with <paramref name="options"/>.</summary>
+        private static DspModuleDefinition Drums(DspDrumPatternOptions options)
+        {
+            Assert.That(DspLoopRenderer.TryCreateDrumPatternModule(options, out DspModuleDefinition module, out string error), Is.True, error);
+            return module;
+        }
+
         private static float[] RenderClock(float bpm, int division, int totalFrames, int blockFrames, float secondsPerPulse = 0f)
         {
             DspClock clock = new()
@@ -108,46 +115,6 @@ namespace WallstopStudios.DxAudio.Tests
             Assert.That(edges[1], Is.EqualTo(12_000));
             Assert.That(edges[2], Is.EqualTo(24_000));
             Assert.That(edges[3], Is.EqualTo(36_000));
-        }
-
-        [SetCulture("de-DE")]
-        [TestCase(null, "1 0 0 0")]
-        [TestCase("0.333333343 0 1", "0.333333343 0 1")]
-        [TestCase(" .5\t2  -1 ", "0.5 1 0")]
-        [TestCase("0 1 0 1 0 1 0 1 0 1 0 1 0 1 0 0.1", "0 1 0 1 0 1 0 1 0 1 0 1 0 1 0 0.100000001")]
-        public void StepsFormatAsAPatternThatGivesTheSameSteps(string pattern, string expected)
-        {
-            DspStepSequencer sequencer = new();
-            Assert.That(pattern == null || sequencer.TrySetPattern(pattern), Is.True);
-            Assert.That(sequencer.FormatPattern(), Is.EqualTo(expected));
-
-            DspStepSequencer copy = new();
-            Assert.That(copy.TrySetPattern(expected), Is.True);
-            Assert.That(copy.StepCount, Is.EqualTo(sequencer.StepCount));
-            for (int step = 0; step < sequencer.StepCount; ++step)
-            {
-                Assert.That(copy.GetStep(step), Is.EqualTo(sequencer.GetStep(step)), $"Step {step}");
-            }
-        }
-
-        [TestCase(null)]
-        [TestCase("")]
-        [TestCase(" \t")]
-        public void ABlankPatternOptionIsTheDefaultPattern(string blank)
-        {
-            DspStepSequencerOptions options = DspStepSequencerOptions.Default.WithPattern("1 1").WithPattern(blank);
-            Assert.That(options.Pattern, Is.EqualTo("1 0 0 0"));
-            Assert.That(options, Is.EqualTo(DspStepSequencerOptions.Default));
-            Assert.That(options.GetHashCode(), Is.EqualTo(DspStepSequencerOptions.Default.GetHashCode()));
-        }
-
-        [Test]
-        public void PatternOptionsCompareByTheirText()
-        {
-            DspStepSequencerOptions options = DspStepSequencerOptions.Default.WithPattern("1 1");
-            DspStepSequencerOptions sameText = DspStepSequencerOptions.Default.WithPattern(new string("1 1".ToCharArray()));
-            Assert.That(sameText, Is.EqualTo(options));
-            Assert.That(sameText.GetHashCode(), Is.EqualTo(options.GetHashCode()));
         }
 
         [Test]
@@ -370,7 +337,7 @@ namespace WallstopStudios.DxAudio.Tests
         [Test]
         public void DrumPatternRendersIdenticallyAcrossBlockSizes()
         {
-            DspModuleDefinition module = DspLoopRenderer.CreateDrumPatternModule(bpm: 120f, bars: 1, stepsPerBeat: 4, hatChanceProbability: 1f, reverbMix: 0.12f);
+            DspModuleDefinition module = Drums(new DspDrumPatternOptions { ReverbMix = 0.12f });
 
             Assert.That(DspLoopRenderer.TryRenderLoop(module, SampleRate, 1, 1337UL, out float[] loop64, out string err64, 64), Is.True, err64);
             Assert.That(DspLoopRenderer.TryRenderLoop(module, SampleRate, 1, 1337UL, out float[] loop256, out string err256, 256), Is.True, err256);
@@ -383,7 +350,7 @@ namespace WallstopStudios.DxAudio.Tests
         [Test]
         public void LoopRenderWithTailWrapMeetsSeamAndPeriodicityContracts()
         {
-            DspModuleDefinition module = DspLoopRenderer.CreateDrumPatternModule(bpm: 120f, bars: 1, stepsPerBeat: 4, hatChanceProbability: 1f, reverbMix: 0.2f);
+            DspModuleDefinition module = Drums(new DspDrumPatternOptions { ReverbMix = 0.2f });
 
             Assert.That(DspLoopRenderer.TryRenderLoop(module, SampleRate, 1, 42UL, out float[] loop2, out string err2, 256, 1), Is.True, err2);
             AudioLevelSummary level = AudioMeasure.MeasureLevel(loop2, 1);
@@ -393,49 +360,29 @@ namespace WallstopStudios.DxAudio.Tests
             Assert.That(AudioMeasure.TryMeasureLoopSeam(loop2, out AudioLoopSeam seam, 1), Is.True);
             Assert.That(seam.SeamStep <= seam.Percentile99Step, Is.True, $"Seam step {seam.SeamStep} exceeded p99 step {seam.Percentile99Step}.");
 
-            DspModuleDefinition dryModule = DspLoopRenderer.CreateDrumPatternModule(
-                bpm: 120f,
-                bars: 1,
-                stepsPerBeat: 4,
-                hatChanceProbability: 1f,
-                reverbMix: 0f,
-                deterministicDrums: true
-            );
+            DspModuleDefinition dryModule = Drums(new DspDrumPatternOptions { DeterministicDrums = true });
             Assert.That(DspLoopRenderer.TryRenderLoop(dryModule, SampleRate, 1, 42UL, out float[] dryLoop2, out string dryErr2, 256, 1), Is.True, dryErr2);
             Assert.That(DspLoopRenderer.TryRenderLoop(dryModule, SampleRate, 1, 42UL, out float[] dryLoop3, out string dryErr3, 256, 2), Is.True, dryErr3);
             Assert.That(dryLoop3, Is.EqualTo(dryLoop2));
 
-            // With stepsPerBeat=2 and default 16-step patterns, declared bars align to 2 bars so the loop finishes a complete pattern cycle.
-            DspModuleDefinition halfRateModule = DspLoopRenderer.CreateDrumPatternModule(
-                bpm: 120f,
-                bars: 1,
-                stepsPerBeat: 2,
-                hatChanceProbability: 1f,
-                reverbMix: 0f,
-                deterministicDrums: true
+            // With 2 steps per beat, the default 16-step patterns need 2 bars to finish.
+            DspModuleDefinition halfRateModule = Drums(
+                new DspDrumPatternOptions
+                {
+                    Bars = 2,
+                    StepsPerBeat = 2,
+                    DeterministicDrums = true,
+                }
             );
-            Assert.That(halfRateModule.LoopLength.Bars, Is.EqualTo(2));
             Assert.That(DspLoopRenderer.TryRenderLoop(halfRateModule, SampleRate, 1, 42UL, out float[] halfLoop2, out string halfErr2, 256, 1), Is.True, halfErr2);
             Assert.That(DspLoopRenderer.TryRenderLoop(halfRateModule, SampleRate, 1, 42UL, out float[] halfLoop3, out string halfErr3, 256, 2), Is.True, halfErr3);
             Assert.That(halfLoop3, Is.EqualTo(halfLoop2));
-
-            // Coprime patterns (13, 14, 15 steps) need 1,365 bars > MaximumBars (256) and must be refused rather than silently truncated.
-            DspModuleDefinition oversizedCycle = DspLoopRenderer.CreateDrumPatternModule(
-                bpm: 120f,
-                bars: 1,
-                stepsPerBeat: 4,
-                kickPattern: "1 0 0 0 1 0 0 0 1 0 0 0 0",
-                snarePattern: "0 0 0 0 1 0 0 0 0 0 0 0 1 0",
-                hatPattern: "1 0 1 0 1 0 1 0 1 0 1 0 1 0 1"
-            );
-            Assert.That(oversizedCycle.LoopLength.IsValid, Is.False);
-            Assert.That(DspLoopRenderer.TryRenderLoop(oversizedCycle, SampleRate, 1, 42UL, out _, out _, 256, 1), Is.False);
         }
 
         [Test]
         public void ModuleFlattenerValidatesLoopLengthMultiplesAndRejectsInvalidDeclarations()
         {
-            DspModuleDefinition twoBarDrums = DspLoopRenderer.CreateDrumPatternModule(bpm: 120f, bars: 2, stepsPerBeat: 4);
+            DspModuleDefinition twoBarDrums = Drums(new DspDrumPatternOptions { Bars = 2 });
 
             DspModuleDefinition validFourBarParent = new(
                 "FourBarBed",
@@ -485,7 +432,7 @@ namespace WallstopStudios.DxAudio.Tests
         [Test]
         public void WarmedDrumPatternGraphProcessesWithoutAllocations()
         {
-            DspModuleDefinition module = DspLoopRenderer.CreateDrumPatternModule(bpm: 120f, bars: 1, stepsPerBeat: 4, hatChanceProbability: 0.75f, reverbMix: 0.15f);
+            DspModuleDefinition module = Drums(new DspDrumPatternOptions { HatChanceProbability = 0.75f, ReverbMix = 0.15f });
             Assert.That(DspModuleFlattener.TryFlatten(module, out DspGraph graph, out DspModuleFlattenResult flatten), Is.True);
             Assert.That(graph.TryPrepare(SampleRate, 256, 2, flatten.InputNode, flatten.OutputNode, out string error), Is.True, error);
 

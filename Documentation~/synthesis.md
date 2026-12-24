@@ -103,8 +103,26 @@ Try `1 0 0 0 1 0 0 0 1 0 0 0 1 0 1 0`. Set **Length Seconds** to `2` and play th
 You should hear four steady kicks and an extra kick at 1.75 seconds. The clip stops after step 16.
 
 A pattern holds 1 to 16 steps. For a looping drum part in code, start with
-`DspLoopRenderer.CreateDrumPatternModule()`. It adds a snare and hi-hat on the same clock.
+`DspLoopRenderer.TryCreateDrumPatternModule`. It adds a snare and hi-hat on the same clock.
 Use `DspLoopRenderer.TryRenderLoop` to render a full loop with a warm-up pass for tails.
+
+```csharp
+DspDrumPatternOptions options = new()
+{
+    Bpm = 96f,
+    Bars = 2,
+    KickPattern = "1 0 0 0  0 0 1 0  1 0 0 0  0 0 0 0",
+    SnarePattern = DspStepPattern.Hits(16, 4, 12),
+};
+if (!DspLoopRenderer.TryCreateDrumPatternModule(options, out DspModuleDefinition drums, out string error))
+{
+    Debug.LogError(error);
+}
+```
+
+A `DspStepPattern` takes text, numbers or the steps to hit, where the first step is 0. The loop lasts exactly the
+**Bars** that you set, so each pattern must repeat evenly in it. A 6-step pattern needs 3 bars of 16 steps. If a pattern
+does not fit or has a bad step, the error names it.
 
 ## Hold a pad
 

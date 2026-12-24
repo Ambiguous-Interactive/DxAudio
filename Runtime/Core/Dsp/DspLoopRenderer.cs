@@ -142,35 +142,41 @@ namespace WallstopStudios.DxAudio
         }
 
         /// <summary>
-        /// Builds a reusable engine-free drum-pattern module: clock, kick/snare/hi-hat step sequencers, optional hat
-        /// chance gate, three drum sources, and a summing output chain (with optional reverb tail), declaring its
-        /// musical <see cref="DspLoopLength"/> and exposed knobs.
+        /// Builds a reusable drum loop: a clock, a step sequencer for each of the kick, snare and hi-hat, and a mix with optional reverb.
+        /// The module declares its <see cref="DspLoopLength"/> and exposes the tempo and drum sounds as knobs.
         /// </summary>
-        public static DspModuleDefinition CreateDrumPatternModule(
-            float bpm = 120f,
-            int bars = 1,
-            int stepsPerBeat = 4,
-            string kickPattern = "1 0 0 0 1 0 0 0 1 0 0 0 1 0 0 0",
-            string snarePattern = "0 0 0 0 1 0 0 0 0 0 0 0 1 0 0 0",
-            string hatPattern = "1 0 1 0 1 0 1 0 1 0 1 0 1 0 1 0",
-            float hatChanceProbability = 1f,
-            float reverbMix = 0f,
-            bool deterministicDrums = false
-        )
+        /// <param name="options">The patterns and settings. A number out of range moves to the nearest limit.</param>
+        /// <param name="error">The pattern that is not valid, or that does not repeat evenly in <see cref="DspDrumPatternOptions.Bars"/>.</param>
+        public static bool TryCreateDrumPatternModule(DspDrumPatternOptions options, out DspModuleDefinition module, out string error)
         {
-            float clampedBpm = AudioMath.ClampFinite(bpm, DspClock.MinimumBpm, DspClock.MaximumBpm, DspClock.DefaultBpm);
-            int clampedBars = bars < 1 ? 1 : (DspLoopLength.MaximumBars < bars ? DspLoopLength.MaximumBars : bars);
-            int clampedSteps = DspClock.SnapDivision(stepsPerBeat);
-            float clampedHatChance = AudioMath.ClampFinite(hatChanceProbability, 0f, 1f, 1f);
-            float clampedReverbMix = AudioMath.ClampFinite(reverbMix, 0f, 1f, 0f);
+            float bpm = AudioMath.ClampFinite(options.Bpm, DspClock.MinimumBpm, DspClock.MaximumBpm, DspClock.DefaultBpm);
+            int bars = Math.Min(Math.Max(options.Bars, 1), DspLoopLength.MaximumBars);
+            int stepsPerBeat = DspClock.SnapDivision(options.StepsPerBeat);
+            DspStepPattern kickPattern = options.KickPattern;
+            DspStepPattern snarePattern = options.SnarePattern;
+            DspStepPattern hatPattern = options.HatPattern;
+            float hatChance = AudioMath.ClampFinite(options.HatChanceProbability, 0f, 1f, 1f);
+            float reverbMix = AudioMath.ClampFinite(options.ReverbMix, 0f, 1f, 0f);
+            float kickClick = options.DeterministicDrums ? 0f : 0.25f;
+            float snareSnappy = options.DeterministicDrums ? 0f : 0.7f;
+
+            string problem = FindPatternProblem("kick", kickPattern, bars, stepsPerBeat)
+                ?? FindPatternProblem("snare", snarePattern, bars, stepsPerBeat)
+                ?? FindPatternProblem("hi-hat", hatPattern, bars, stepsPerBeat);
+            if (problem != null)
+            {
+                module = null;
+                error = problem;
+                return false;
+            }
 
             DspModuleNodeDefinition[] nodes =
             {
                 DspModuleNodeDefinition.ForSource("clock", () =>
                     new DspClock
                     {
-                        Bpm = clampedBpm,
-                        Division = clampedSteps,
+                        Bpm = bpm,
+                        Division = stepsPerBeat,
                         PulseWidth = 0.5f,
                     }
                 ),
@@ -181,7 +187,7 @@ namespace WallstopStudios.DxAudio
                     new DspChance
                     {
                         Mode = DspChanceMode.Plain,
-                        Probability = clampedHatChance,
+                        Probability = hatChance,
                         HoldResult = false,
                     }
                 ),
@@ -192,7 +198,7 @@ namespace WallstopStudios.DxAudio
                         StartFrequencyHz = 160f,
                         PitchDecaySeconds = 0.05f,
                         DecaySeconds = 0.25f,
-                        Click = deterministicDrums ? 0f : 0.25f,
+                        Click = kickClick,
                         Accent = 0.85f,
                     }
                 ),
@@ -201,7 +207,7 @@ namespace WallstopStudios.DxAudio
                     {
                         FrequencyHz = 185f,
                         DecaySeconds = 0.16f,
-                        Snappy = deterministicDrums ? 0f : 0.7f,
+                        Snappy = snareSnappy,
                         Tone = 0.55f,
                         Accent = 0.75f,
                     }
@@ -217,9 +223,9 @@ namespace WallstopStudios.DxAudio
                 DspModuleNodeDefinition.ForChain("mix", () =>
                 {
                     DspChain chain = new();
-                    if (0f < clampedReverbMix)
+                    if (0f < reverbMix)
                     {
-                        DspReverb reverb = new() { DecaySeconds = 0.65f, WetLevel = clampedReverbMix };
+                        DspReverb reverb = new() { DecaySeconds = 0.65f, WetLevel = reverbMix };
                         chain.Add(reverb);
                     }
 
@@ -243,69 +249,45 @@ namespace WallstopStudios.DxAudio
 
             DspExposedKnob[] exposedKnobs =
             {
-                new DspExposedKnob("bpm", "clock", "bpm", clampedBpm, DspClock.MinimumBpm, DspClock.MaximumBpm),
+                new DspExposedKnob("bpm", "clock", "bpm", bpm, DspClock.MinimumBpm, DspClock.MaximumBpm),
                 new DspExposedKnob("kickDecay", "kick", "decay", 0.25f, DspKickDrum.MinimumDecaySeconds, DspKickDrum.MaximumDecaySeconds),
-                new DspExposedKnob("snareSnappy", "snare", "snappy", deterministicDrums ? 0f : 0.7f, 0f, 1f),
+                new DspExposedKnob("snareSnappy", "snare", "snappy", snareSnappy, 0f, 1f),
                 new DspExposedKnob("hatDecay", "hat", "decay", 0.045f, DspHiHat.MinimumDecaySeconds, DspHiHat.MaximumDecaySeconds),
-                new DspExposedKnob("hatChance", "hatChance", "probability", clampedHatChance, 0f, 1f),
+                new DspExposedKnob("hatChance", "hatChance", "probability", hatChance, 0f, 1f),
             };
 
-            int ticksPerBar = DspLoopLength.DefaultBeatsPerBar * clampedSteps;
-            int kickSteps = DspStepSequencer.TryValidatePattern(kickPattern, out int parsedKickSteps) ? parsedKickSteps : 4;
-            int snareSteps = DspStepSequencer.TryValidatePattern(snarePattern, out int parsedSnareSteps) ? parsedSnareSteps : 4;
-            int hatSteps = DspStepSequencer.TryValidatePattern(hatPattern, out int parsedHatSteps) ? parsedHatSteps : 4;
-            int cycleSteps = LeastCommonMultiple(kickSteps, LeastCommonMultiple(snareSteps, hatSteps));
-            int effectiveBars = AlignBarsToStepCycle(clampedBars, ticksPerBar, cycleSteps);
-
-            DspLoopLength loopLength = DspLoopLength.FromBars(effectiveBars, clampedBpm, clampedSteps, DspLoopLength.DefaultBeatsPerBar);
-            return new DspModuleDefinition("DrumPattern", nodes, edges, string.Empty, "mix", exposedKnobs, null, loopLength);
+            DspLoopLength loopLength = DspLoopLength.FromBars(bars, bpm, stepsPerBeat, DspLoopLength.DefaultBeatsPerBar);
+            module = new DspModuleDefinition("DrumPattern", nodes, edges, string.Empty, "mix", exposedKnobs, null, loopLength);
+            error = string.Empty;
+            return true;
         }
 
-        private static int GreatestCommonDivisor(int a, int b)
+        /// <summary>Why <paramref name="pattern"/> cannot play in a loop of <paramref name="bars"/>, or null when it can.</summary>
+        private static string FindPatternProblem(string drum, DspStepPattern pattern, int bars, int stepsPerBeat)
         {
-            int x = a < 0 ? -a : a;
-            int y = b < 0 ? -b : b;
-            while (y != 0)
+            if (!pattern.IsValid)
             {
-                int rem = x % y;
-                x = y;
-                y = rem;
+                return $"The {drum} pattern is not valid. {pattern.Problem}";
             }
 
-            return x == 0 ? 1 : x;
+            // The number of steps is a number of bars that always works, so the search ends there.
+            int stepsPerBar = DspLoopLength.DefaultBeatsPerBar * stepsPerBeat;
+            int evenBars = 1;
+            while (evenBars * stepsPerBar % pattern.StepCount != 0)
+            {
+                ++evenBars;
+            }
+
+            return bars % evenBars == 0
+                ? null
+                : $"The {drum} pattern has {pattern.StepCount} steps, so it repeats evenly only in a multiple of {evenBars} bars of {stepsPerBar} steps. The loop has {bars}.";
         }
 
-        private static int LeastCommonMultiple(int a, int b)
-        {
-            if (a <= 0 || b <= 0)
-            {
-                return 1;
-            }
-
-            return (a / GreatestCommonDivisor(a, b)) * b;
-        }
-
-        private static int AlignBarsToStepCycle(int requestedBars, int ticksPerBar, int cycleSteps)
-        {
-            if (ticksPerBar <= 0 || cycleSteps <= 0)
-            {
-                return requestedBars;
-            }
-
-            int barStep = cycleSteps / GreatestCommonDivisor(ticksPerBar, cycleSteps);
-            if (barStep <= 1)
-            {
-                return requestedBars;
-            }
-
-            long aligned = (((long)requestedBars + barStep - 1L) / barStep) * barStep;
-            return int.MaxValue < aligned ? DspLoopLength.MaximumBars + 1 : (int)aligned;
-        }
-
-        private static DspStepSequencer CreateSequencer(string pattern)
+        private static DspStepSequencer CreateSequencer(DspStepPattern pattern)
         {
             DspStepSequencer sequencer = new() { OutputMode = DspStepSequencerOutputMode.Gate, GatePulseFrames = 1 };
-            return sequencer.TrySetPattern(pattern) ? sequencer : null;
+            sequencer.TrySetPattern(pattern);
+            return sequencer;
         }
     }
 }

@@ -102,7 +102,13 @@ namespace WallstopStudios.DxAudio.Tests
         [TestCase("1 0 0 0", 4_800, true)]
         public void CandidateRespectsSequencerTiming(string pattern, int frames, bool hit)
         {
-            DspModuleDefinition drums = DspLoopRenderer.CreateDrumPatternModule(kickPattern: pattern, snarePattern: "0", hatPattern: "0");
+            DspDrumPatternOptions options = new()
+            {
+                KickPattern = pattern,
+                SnarePattern = "0",
+                HatPattern = "0",
+            };
+            Assert.That(DspLoopRenderer.TryCreateDrumPatternModule(options, out DspModuleDefinition drums, out string moduleError), Is.True, moduleError);
             DspKnobRange[] ranges = { new("kick", "kickDecay", 0.09f, 0.1f) };
             // At 120 bpm and four steps per beat the second step starts at frame 6,000.
             const int SampleRate = 48_000;

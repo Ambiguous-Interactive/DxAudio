@@ -26,6 +26,18 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             }
         }
 
+        /// <summary>The structs that build the asset of one source or effect. The others are named here, so a misspelled name fails a test.</summary>
+        internal static IEnumerable<Type> NodeOptionsTypes()
+        {
+            foreach (Type type in OptionsTypes())
+            {
+                if (type != typeof(DspDrumPatternOptions))
+                {
+                    yield return type;
+                }
+            }
+        }
+
         /// <summary>The source or effect that <paramref name="optionsType"/> sets up, such as <see cref="DspToneBank"/> for <see cref="DspToneBankOptions"/>.</summary>
         internal static object CreateNode(Type optionsType)
         {
@@ -93,7 +105,7 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             Assert.That(matches, Is.EqualTo(1_001));
         }
 
-        [TestCaseSource(nameof(OptionsTypes))]
+        [TestCaseSource(nameof(NodeOptionsTypes))]
         public void EverySettingOfTheNodeIsAnOptionWithTheSameDefault(Type optionsType)
         {
             object node = CreateNode(optionsType);
@@ -104,13 +116,12 @@ namespace WallstopStudios.DxAudio.Tests.Editor
                 Assert.That(option != null, $"{optionsType.Name}.{setting.Name} is missing.");
                 Assert.That(option.GetValue(options), Is.EqualTo(setting.GetValue(node)), setting.Name);
             }
-
-            Assert.That(Default(optionsType), Is.EqualTo(options));
         }
 
         [TestCaseSource(nameof(OptionsTypes))]
         public void EachWithMethodChangesItsOwnOptionInACopy(Type optionsType)
         {
+            Assert.That(Default(optionsType), Is.EqualTo(Activator.CreateInstance(optionsType)));
             List<PropertyInfo> settings = SettingValues.SettingsOf(optionsType);
             object template = Default(optionsType);
             object untouched = Default(optionsType);

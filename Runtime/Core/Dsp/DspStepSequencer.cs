@@ -1,8 +1,6 @@
 namespace WallstopStudios.DxAudio
 {
     using System;
-    using System.Globalization;
-    using System.Text;
 
     /// <summary>
     /// Control-rate step sequencer holding up to 16 normalized step values (0..1), scaled to
@@ -16,9 +14,10 @@ namespace WallstopStudios.DxAudio
         public const int DefaultGatePulseFrames = 1;
         public const int MaximumGatePulseFrames = 48_000;
 
-        internal const string DefaultPattern = "1 0 0 0";
         internal const float DefaultMaximumValue = 1f;
         internal const DspStepSequencerOutputMode DefaultOutputMode = DspStepSequencerOutputMode.Gate;
+
+        internal static readonly DspStepPattern DefaultPattern = DspStepPattern.Hits(4, 0);
 
         public override string DisplayName => "Step Sequencer";
 
@@ -109,131 +108,10 @@ namespace WallstopStudios.DxAudio
             RegisterWriteOnlyParameter(new DspParameterDescriptor("reset", "Reset", 0f, 1f, 0f, DspParameterUnit.None, DspPortKind.Control, true), HandleResetParameter);
         }
 
-        /// <summary>Validates a space-separated pattern of up to 16 finite step values and reports its step count.</summary>
-        public static bool TryValidatePattern(string pattern, out int stepCount)
+        /// <summary>Copies the steps of <paramref name="pattern"/> without allocating. A pattern that is not valid changes nothing.</summary>
+        public bool TrySetPattern(DspStepPattern pattern)
         {
-            if (string.IsNullOrWhiteSpace(pattern))
-            {
-                stepCount = 0;
-                return false;
-            }
-
-            int parsedCount = 0;
-            int length = pattern.Length;
-            int index = 0;
-
-            while (index < length)
-            {
-                while (index < length && char.IsWhiteSpace(pattern[index]))
-                {
-                    ++index;
-                }
-
-                if (length <= index)
-                {
-                    break;
-                }
-
-                int tokenStart = index;
-                while (index < length && !char.IsWhiteSpace(pattern[index]))
-                {
-                    ++index;
-                }
-
-                if (MaximumSteps <= parsedCount)
-                {
-                    stepCount = 0;
-                    return false;
-                }
-
-                string token = pattern.Substring(tokenStart, index - tokenStart);
-                if (!float.TryParse(token, NumberStyles.Float, CultureInfo.InvariantCulture, out float raw) || !AudioMath.IsFinite(raw))
-                {
-                    stepCount = 0;
-                    return false;
-                }
-
-                ++parsedCount;
-            }
-
-            if (parsedCount <= 0)
-            {
-                stepCount = 0;
-                return false;
-            }
-
-            stepCount = parsedCount;
-            return true;
-        }
-
-        /// <summary>Parses a space-separated string of up to 16 normalized step values in [0, 1].</summary>
-        public bool TrySetPattern(string pattern)
-        {
-            if (string.IsNullOrWhiteSpace(pattern))
-            {
-                return false;
-            }
-
-            float[] parsed = new float[MaximumSteps];
-            int parsedCount = 0;
-            int length = pattern.Length;
-            int index = 0;
-
-            while (index < length)
-            {
-                while (index < length && char.IsWhiteSpace(pattern[index]))
-                {
-                    ++index;
-                }
-
-                if (length <= index)
-                {
-                    break;
-                }
-
-                int tokenStart = index;
-                while (index < length && !char.IsWhiteSpace(pattern[index]))
-                {
-                    ++index;
-                }
-
-                if (MaximumSteps <= parsedCount)
-                {
-                    return false;
-                }
-
-                string token = pattern.Substring(tokenStart, index - tokenStart);
-                if (!float.TryParse(token, NumberStyles.Float, CultureInfo.InvariantCulture, out float raw) || !AudioMath.IsFinite(raw))
-                {
-                    return false;
-                }
-
-                parsed[parsedCount] = AudioMath.Clamp01(raw);
-                ++parsedCount;
-            }
-
-            if (parsedCount <= 0)
-            {
-                return false;
-            }
-
-            for (int i = 0; i < parsedCount; ++i)
-            {
-                _steps[i] = parsed[i];
-            }
-
-            for (int i = parsedCount; i < MaximumSteps; ++i)
-            {
-                _steps[i] = 0f;
-            }
-
-            _stepCount = parsedCount;
-            if (_stepCount <= _currentStep)
-            {
-                _currentStep = -1;
-            }
-
-            return true;
+            return TrySetSteps(pattern.Steps, pattern.StepCount);
         }
 
         /// <summary>Copies <paramref name="count"/> normalized step values from <paramref name="values"/> without allocating.</summary>
@@ -361,21 +239,10 @@ namespace WallstopStudios.DxAudio
             Reset();
         }
 
-        /// <summary>Writes the steps as text that <see cref="TrySetPattern"/> reads back to the same values.</summary>
-        internal string FormatPattern()
+        /// <summary>Copies the steps to a new pattern, for JSON import and editor tools.</summary>
+        internal DspStepPattern CopyPattern()
         {
-            StringBuilder pattern = new();
-            for (int i = 0; i < _stepCount; ++i)
-            {
-                if (0 < i)
-                {
-                    pattern.Append(' ');
-                }
-
-                pattern.Append(_steps[i].ToString("G9", CultureInfo.InvariantCulture));
-            }
-
-            return pattern.ToString();
+            return new DspStepPattern(_steps.AsSpan(0, _stepCount).ToArray());
         }
 
         private void AdvanceStep()

@@ -12,10 +12,10 @@ namespace WallstopStudios.DxAudio
         /// <summary>Options with every default, the same as <c>new DspStepSequencerOptions()</c>.</summary>
         public static DspStepSequencerOptions Default => new();
 
-        /// <summary>Up to <see cref="DspStepSequencer.MaximumSteps"/> space-separated step values in [0, 1]. Blank text is the default pattern, "1 0 0 0".</summary>
-        public string Pattern
+        /// <summary>The steps to play, "1 0 0 0" by default. The asset keeps a pattern that is not valid, so that you can see its <see cref="DspStepPattern.Problem"/>.</summary>
+        public DspStepPattern Pattern
         {
-            readonly get => string.IsNullOrWhiteSpace(_pattern) ? DspStepSequencer.DefaultPattern : _pattern;
+            readonly get => _pattern ?? DspStepSequencer.DefaultPattern;
             set => _pattern = value;
         }
 
@@ -43,12 +43,12 @@ namespace WallstopStudios.DxAudio
             set => _gatePulseFrames = value;
         }
 
-        private string _pattern;
+        private DspStepPattern? _pattern;
         private float? _maximumValue;
         private DspStepSequencerOutputMode? _outputMode;
         private int? _gatePulseFrames;
 
-        public readonly DspStepSequencerOptions WithPattern(string pattern)
+        public readonly DspStepSequencerOptions WithPattern(DspStepPattern pattern)
         {
             DspStepSequencerOptions copy = this;
             copy.Pattern = pattern;
@@ -85,7 +85,7 @@ namespace WallstopStudios.DxAudio
 
         public readonly bool Equals(DspStepSequencerOptions other)
         {
-            return string.Equals(Pattern, other.Pattern, StringComparison.Ordinal)
+            return Pattern.Equals(other.Pattern)
                 && MinimumValue.Equals(other.MinimumValue)
                 && MaximumValue.Equals(other.MaximumValue)
                 && OutputMode == other.OutputMode
@@ -100,7 +100,7 @@ namespace WallstopStudios.DxAudio
         public override readonly int GetHashCode()
         {
             DxAudioHashCode hash = new();
-            hash.Add(Pattern);
+            hash.Add(Pattern.GetHashCode());
             hash.Add(MinimumValue);
             hash.Add(MaximumValue);
             hash.Add((int)OutputMode);

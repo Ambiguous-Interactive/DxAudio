@@ -27,14 +27,14 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             Assert.That(string.IsNullOrWhiteSpace(clockAsset.Describe()), Is.False);
 
             DspStepSequencerAsset seqAsset = made.Track(DspStepSequencerAsset.Create(new DspStepSequencerOptions { Pattern = "1 0 0.5 0" }));
-            Assert.That(seqAsset.HasValidPattern, Is.True);
+            Assert.That(seqAsset.Pattern, Is.EqualTo(new DspStepPattern(1f, 0f, 0.5f, 0f)));
             DspSource seqSource = seqAsset.CreateSource();
             Assert.That(seqSource is DspStepSequencer, Is.True);
             Assert.That(((DspStepSequencer)seqSource).StepCount, Is.EqualTo(4));
             Assert.That(string.IsNullOrWhiteSpace(seqAsset.Describe()), Is.False);
 
             DspStepSequencerAsset invalidSeqAsset = made.Track(DspStepSequencerAsset.Create(new DspStepSequencerOptions { Pattern = "1 nope 0" }));
-            Assert.That(invalidSeqAsset.HasValidPattern, Is.False);
+            Assert.That(invalidSeqAsset.Pattern.Problem, Is.EqualTo("Step 2 of 3 is not a finite number."));
             Assert.That(invalidSeqAsset.CreateSource() == null, Is.True);
 
             DspKickDrumAsset kickAsset = made.Track(
@@ -85,12 +85,13 @@ namespace WallstopStudios.DxAudio.Tests.Editor
 
         [TestCase(" .5\t2  -1 ", true)]
         [TestCase("1 nope 0", false)]
+        [TestCase("", false)]
         public void AStepSequencerAssetKeepsThePatternTextItIsGiven(string pattern, bool isValid)
         {
             using MadeObjects made = new();
             DspStepSequencerAsset asset = made.Track(DspStepSequencerAsset.Create(new DspStepSequencerOptions { Pattern = pattern }));
-            Assert.That(asset.Pattern, Is.EqualTo(pattern));
-            Assert.That(asset.HasValidPattern, Is.EqualTo(isValid));
+            Assert.That(asset.Pattern.ToString(), Is.EqualTo(pattern));
+            Assert.That(asset.Pattern.IsValid, Is.EqualTo(isValid));
             Assert.That(asset.CreateSource() != null, Is.EqualTo(isValid));
         }
 

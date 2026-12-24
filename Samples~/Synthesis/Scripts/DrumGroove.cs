@@ -7,14 +7,26 @@ namespace WallstopStudios.DxAudio.Samples
     {
         public const int SampleRate = 48_000;
         public const ulong Seed = 81UL;
-        public const string Kick = "1 0 0 0 1 0 0 0 1 0 0 0 1 0 1 0";
-        public const string Snare = "0 0 0 0 1 0 0 0 0 0 0 0 1 0 0 0";
-        public const string Hat = "0 0 1 0 0 0 1 0 0 0 1 0 0 0 1 0";
+
+        public static readonly DspStepPattern Kick = "1 0 0 0 1 0 0 0 1 0 0 0 1 0 1 0";
+        public static readonly DspStepPattern Snare = "0 0 0 0 1 0 0 0 0 0 0 0 1 0 0 0";
+        public static readonly DspStepPattern Hat = "0 0 1 0 0 0 1 0 0 0 1 0 0 0 1 0";
 
         public static bool TryRender(bool open, ulong seed, out float[] samples, out string error)
         {
             samples = null;
-            DspModuleDefinition drums = DspLoopRenderer.CreateDrumPatternModule(bpm: 120f, kickPattern: Kick, snarePattern: Snare, hatPattern: Hat);
+            DspDrumPatternOptions options = new()
+            {
+                Bpm = 120f,
+                KickPattern = Kick,
+                SnarePattern = Snare,
+                HatPattern = Hat,
+            };
+            if (!DspLoopRenderer.TryCreateDrumPatternModule(options, out DspModuleDefinition drums, out error))
+            {
+                return false;
+            }
+
             DspKnobRange[] ranges = open
                 ? new[] { new DspKnobRange("kick", "kickDecay", 0.35f, 0.55f), new DspKnobRange("hat", "hatDecay", 0.12f, 0.18f) }
                 : new[] { new DspKnobRange("kick", "kickDecay", 0.06f, 0.10f), new DspKnobRange("hat", "hatDecay", 0.02f, 0.04f) };

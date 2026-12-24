@@ -10,7 +10,7 @@ namespace WallstopStudios.DxAudio.Tests.Editor
         private static readonly object[] Numbers = { 0f, float.NaN, float.PositiveInfinity, 0.3f, 0.7f, 1.7f, 25f, 310f, 1_500f, -7f };
         private static readonly object[] WholeNumbers = { 0, 2, 3, 5, 9, 100 };
         private static readonly object[] Switches = { false, true };
-        private static readonly object[] Texts = { "0", "0.5 1" };
+        private static readonly object[] Patterns = { new DspStepPattern(), (DspStepPattern)"1 nope", new DspStepPattern(0.5f, 1f) };
 
         /// <summary>Every public property of <paramref name="type"/> that a caller can set.</summary>
         internal static List<PropertyInfo> SettingsOf(Type type)
@@ -39,7 +39,7 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             {
                 return settingType == typeof(bool) ? Switches
                     : settingType == typeof(int) ? WholeNumbers
-                    : settingType == typeof(string) ? Texts
+                    : settingType == typeof(DspStepPattern) ? Patterns
                     : Numbers;
             }
 

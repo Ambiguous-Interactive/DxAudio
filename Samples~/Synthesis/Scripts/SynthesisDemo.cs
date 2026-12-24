@@ -7,9 +7,6 @@ namespace WallstopStudios.DxAudio.Samples
     public sealed class SynthesisDemo : MonoBehaviour
     {
         private static readonly string BeatDescription = $"120 BPM     /     16 steps     /     Seed {DrumGroove.Seed}";
-        private readonly DspStepSequencer _kick = new();
-        private readonly DspStepSequencer _snare = new();
-        private readonly DspStepSequencer _hat = new();
         private AudioSource _player;
         private AudioClip _tight;
         private AudioClip _open;
@@ -48,19 +45,6 @@ namespace WallstopStudios.DxAudio.Samples
             _player = gameObject.AddComponent<AudioSource>();
             _player.playOnAwake = false;
             _player.loop = true;
-            if (
-                !_kick.TrySetPattern(DrumGroove.Kick)
-                || !_snare.TrySetPattern(DrumGroove.Snare)
-                || !_hat.TrySetPattern(DrumGroove.Hat)
-                || _kick.StepCount != 16
-                || _snare.StepCount != 16
-                || _hat.StepCount != 16
-            )
-            {
-                _error = "Check the patterns in DrumGroove.cs. Use 16 steps per row.";
-                Debug.LogError(_error, this);
-                return;
-            }
             _tight = MakeLoop(false, out _error);
             if (_tight != null)
             {
@@ -88,13 +72,13 @@ namespace WallstopStudios.DxAudio.Samples
             _player.Play();
         }
 
-        private void Row(float y, string name, DspStepSequencer pattern, int current, Color color)
+        private void Row(float y, string name, DspStepPattern pattern, int current, Color color)
         {
             GUI.Label(new Rect(32f, y, 80f, 28f), name, _label);
             for (int step = 0; step < 16; ++step)
             {
                 float x = 120f + step * 35f;
-                Color tile = 0f < pattern.GetStep(step) ? color : new Color(0.17f, 0.20f, 0.24f);
+                Color tile = 0f < pattern.GetStep(step % pattern.StepCount) ? color : new Color(0.17f, 0.20f, 0.24f);
                 Fill(new Rect(x, y, 29f, 28f), tile);
                 if (step == current)
                 {
@@ -128,9 +112,9 @@ namespace WallstopStudios.DxAudio.Samples
 
                 GUI.Label(new Rect(32f, 72f, 650f, 32f), BeatDescription, _label);
                 int step = _player.isPlaying ? _player.timeSamples * 16 / _player.clip.samples : -1;
-                Row(123f, "Kick", _kick, step, new Color(1f, 0.65f, 0.24f));
-                Row(166f, "Snare", _snare, step, new Color(0.61f, 0.78f, 1f));
-                Row(209f, "Hi-hat", _hat, step, new Color(0.36f, 0.9f, 0.76f));
+                Row(123f, "Kick", DrumGroove.Kick, step, new Color(1f, 0.65f, 0.24f));
+                Row(166f, "Snare", DrumGroove.Snare, step, new Color(0.61f, 0.78f, 1f));
+                Row(209f, "Hi-hat", DrumGroove.Hat, step, new Color(0.36f, 0.9f, 0.76f));
 
                 if (GUI.Button(new Rect(32f, 271f, 220f, 48f), "Play Tight"))
                 {
