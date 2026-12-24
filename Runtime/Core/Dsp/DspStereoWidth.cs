@@ -9,7 +9,8 @@ namespace WallstopStudios.DxAudio
 
         public override string DisplayName => "Stereo Width";
 
-        /// <summary>The side gain from zero to two. One bypasses the effect. Changes apply at the next preparation.</summary>
+        /// <summary>The side gain from zero to two. One bypasses the effect.</summary>
+        /// <remarks>Changes apply at the next preparation.</remarks>
         public float Width
         {
             get => _width;

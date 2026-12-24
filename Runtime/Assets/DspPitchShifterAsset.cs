@@ -6,9 +6,10 @@ namespace WallstopStudios.DxAudio
     [CreateAssetMenu(fileName = "DspPitchShifter", menuName = "Wallstop Studios/DxAudio/DSP/Pitch Shifter")]
     public sealed class DspPitchShifterAsset : DspEffectAsset
     {
-        /// <summary>How far this stage moves the pitch, in semitones.</summary>
+        /// <inheritdoc cref="DspPitchShifter.Semitones" path="/summary"/>
         public float Semitones => _semitones;
 
+        /// <inheritdoc cref="DspPitchShifter.WindowSeconds" path="/summary"/>
         public float WindowSeconds => _windowSeconds;
 
         [Range(DspPitchShifter.MinimumSemitones, DspPitchShifter.MaximumSemitones)]
@@ -21,14 +22,20 @@ namespace WallstopStudios.DxAudio
         [Tooltip("How long each read head sweeps. The delay is half this window, so a short window lowers the latency and adds warble.")]
         private float _windowSeconds = DspPitchShifter.DefaultWindowSeconds;
 
-        /// <summary>Builds a pitch shifter asset in code, for tests and for games that author audio at runtime.</summary>
-        public static DspPitchShifterAsset Create(float semitones = 0f, float windowSeconds = DspPitchShifter.DefaultWindowSeconds)
+        /// <summary>Builds a pitch shifter asset in code. A value out of range moves to the nearest limit, and an invalid one becomes the default.</summary>
+        public static DspPitchShifterAsset Create(in DspPitchShifterOptions options)
+        {
+            // The effect owns the ranges, so its setters apply them.
+            DspPitchShifter effect = new() { Semitones = options.Semitones, WindowSeconds = options.WindowSeconds };
+            return From(effect);
+        }
+
+        /// <summary>Builds an asset with the settings of <paramref name="effect"/>.</summary>
+        internal static DspPitchShifterAsset From(DspPitchShifter effect)
         {
             DspPitchShifterAsset asset = CreateInstance<DspPitchShifterAsset>();
-            asset._semitones = AudioMath.IsFinite(semitones) ? Mathf.Clamp(semitones, DspPitchShifter.MinimumSemitones, DspPitchShifter.MaximumSemitones) : 0f;
-            asset._windowSeconds = AudioMath.IsFinite(windowSeconds)
-                ? Mathf.Clamp(windowSeconds, DspPitchShifter.MinimumWindowSeconds, DspPitchShifter.MaximumWindowSeconds)
-                : DspPitchShifter.DefaultWindowSeconds;
+            asset._semitones = effect.Semitones;
+            asset._windowSeconds = effect.WindowSeconds;
             return asset;
         }
 

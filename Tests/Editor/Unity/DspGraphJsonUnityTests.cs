@@ -2,9 +2,11 @@ namespace WallstopStudios.DxAudio.Tests
 {
     using System;
     using System.Collections.Generic;
+    using System.Reflection;
     using NUnit.Framework;
     using UnityEngine;
     using WallstopStudios.DxAudio.Editor;
+    using WallstopStudios.DxAudio.Tests.Editor;
 
     [TestFixture]
     public sealed class DspGraphJsonUnityTests
@@ -70,7 +72,16 @@ namespace WallstopStudios.DxAudio.Tests
                 )
             );
             DspFilterAsset filter = Track(DspFilterAsset.Create(DspFilterMode.LowPass, 1_100f, 1.1f, 0f));
-            DspDelayAsset delay = Track(DspDelayAsset.Create(0.012f, 0.3f, 0.45f));
+            DspDelayAsset delay = Track(
+                DspDelayAsset.Create(
+                    new DspDelayOptions
+                    {
+                        DelaySeconds = 0.012f,
+                        Feedback = 0.3f,
+                        EchoLevel = 0.45f,
+                    }
+                )
+            );
             DspChainAsset chain = Track(DspChainAsset.Create(new DspEffectAsset[] { filter, delay }));
 
             DspGraphAsset original = Track(
@@ -142,6 +153,30 @@ namespace WallstopStudios.DxAudio.Tests
             float[] expected = RenderAsset(parent);
             float[] actual = RenderAsset(imported);
             Assert.That(actual, Is.EqualTo(expected));
+        }
+
+        [TestCaseSource(typeof(DspOptionsTests), nameof(DspOptionsTests.NodeOptionsTypes))]
+        public void AnExportAndImportKeepEverySettingOfASourceOrAnEffect(Type optionsType)
+        {
+            ScriptableObject original = Track(DspAssetCreateTests.Create(DspOptionsTests.ChangedOptions(optionsType)));
+            DspSourceAsset source = original as DspSourceAsset;
+            DspGraphAsset graph = Track(
+                source != null
+                    ? DspGraphAsset.CreateSourceGraph(new[] { DspGraphNode.ForSource("node", source) }, null, "node")
+                    : DspGraphAsset.Create(new[] { new DspGraphNode("node", Track(DspChainAsset.Create(new[] { (DspEffectAsset)original }))) }, null, "node", "node")
+            );
+
+            Assert.That(DspGraphJsonEditor.TryExport(graph, out string json, out IReadOnlyList<DspGraphJsonError> errors), Is.True, DspGraphJsonEditor.FormatErrors(errors));
+            Assert.That(DspGraphJsonEditor.TryImport(json, out DspGraphAsset imported, out errors), Is.True, DspGraphJsonEditor.FormatErrors(errors));
+            TrackGraphAndSubAssets(imported);
+
+            ScriptableObject copy = source != null ? imported.Nodes[0].Source : (ScriptableObject)imported.Nodes[0].Chain.Effects[0];
+            Assert.That(copy.GetType(), Is.EqualTo(original.GetType()));
+            foreach (PropertyInfo setting in SettingValues.SettingsOf(DspOptionsTests.CreateNode(optionsType).GetType()))
+            {
+                PropertyInfo stored = original.GetType().GetProperty(setting.Name);
+                Assert.That(stored.GetValue(copy), Is.EqualTo(stored.GetValue(original)), setting.Name);
+            }
         }
 
         [Test]

@@ -2,6 +2,7 @@ namespace WallstopStudios.DxAudio.Tests.Editor
 {
     using System;
     using System.Collections.Generic;
+    using System.Globalization;
     using System.Reflection;
     using NUnit.Framework;
     using UnityEngine;
@@ -17,21 +18,10 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             { nameof(DspStepSequencerOptions.Pattern), (new DspStepPattern(0.333333343f, 0f, 1f), node => ((DspStepSequencer)node).CopyPattern()) },
         };
 
-        private static object CreateNode(ScriptableObject asset)
+        /// <summary>Builds an asset through its only public factory. It fails when the asset has another one.</summary>
+        internal static ScriptableObject Create(object options)
         {
-            return asset is DspSourceAsset source ? source.CreateSource() : (object)((DspEffectAsset)asset).CreateEffect();
-        }
-
-        private static Type AssetType(Type optionsType)
-        {
-            return optionsType.Assembly.GetType(DspOptionsTests.CreateNode(optionsType).GetType().FullName + "Asset");
-        }
-
-        /// <summary>Builds an asset with one option set, through the only public factory. It fails when the asset has another one.</summary>
-        private static ScriptableObject Create(MadeObjects made, Type optionsType, PropertyInfo option, object value)
-        {
-            object options = Activator.CreateInstance(optionsType);
-            option.SetValue(options, value);
+            Type optionsType = options.GetType();
             Type assetType = AssetType(optionsType);
             List<MethodInfo> factories = new();
             foreach (MethodInfo method in assetType.GetMethods(BindingFlags.Static | BindingFlags.Public | BindingFlags.DeclaredOnly))
@@ -46,7 +36,32 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             ParameterInfo[] parameters = factories[0].GetParameters();
             Assert.That(parameters, Has.Length.EqualTo(1), $"{assetType.Name}.{factories[0].Name} takes only options.");
             Assert.That(parameters[0].ParameterType, Is.EqualTo(optionsType.MakeByRefType()));
-            return made.Track((ScriptableObject)factories[0].Invoke(null, new object[] { options }));
+            return (ScriptableObject)factories[0].Invoke(null, new object[] { options });
+        }
+
+        private static object CreateNode(ScriptableObject asset)
+        {
+            return asset is DspSourceAsset source ? source.CreateSource() : (object)((DspEffectAsset)asset).CreateEffect();
+        }
+
+        private static Type AssetType(Type optionsType)
+        {
+            return optionsType.Assembly.GetType(DspOptionsTests.CreateNode(optionsType).GetType().FullName + "Asset");
+        }
+
+        private static ScriptableObject Create(MadeObjects made, Type optionsType, PropertyInfo option, object value)
+        {
+            object options = Activator.CreateInstance(optionsType);
+            option.SetValue(options, value);
+            return made.Track(Create(options));
+        }
+
+        /// <summary>What a node keeps of <paramref name="value"/>, which can be out of its range.</summary>
+        private static double Limited(Type optionsType, PropertyInfo setting, object value)
+        {
+            object node = DspOptionsTests.CreateNode(optionsType);
+            setting.SetValue(node, value);
+            return Convert.ToDouble(setting.GetValue(node), CultureInfo.InvariantCulture);
         }
 
         /// <summary>Adds an unset and an unnamed enum value, which an asset must replace, although a document or a filter can hold one.</summary>
@@ -115,6 +130,38 @@ namespace WallstopStudios.DxAudio.Tests.Editor
                 if (Lists.TryGetValue(option.Name, out (object Value, Func<object, object> Read) list))
                 {
                     Assert.That(list.Read(node), Is.EqualTo(list.Read(defaults)), option.Name);
+                }
+            }
+        }
+
+        [TestCaseSource(typeof(DspOptionsTests), nameof(DspOptionsTests.NodeOptionsTypes))]
+        public void TheLimitsInTheInspectorAreTheLimitsOfTheNode(Type optionsType)
+        {
+            foreach (PropertyInfo setting in SettingValues.SettingsOf(DspOptionsTests.CreateNode(optionsType).GetType()))
+            {
+                bool isWhole = setting.PropertyType == typeof(int);
+                if (!isWhole && setting.PropertyType != typeof(float))
+                {
+                    continue;
+                }
+
+                string name = "_" + char.ToLowerInvariant(setting.Name[0]) + setting.Name.Substring(1);
+                FieldInfo field = AssetType(optionsType).GetField(name, BindingFlags.Instance | BindingFlags.NonPublic);
+                Assert.That(field != null, $"{AssetType(optionsType).Name}.{name} is missing.");
+
+                // A field with neither attribute shows no limit, so there is none to compare.
+                UnityEngine.RangeAttribute range = field.GetCustomAttribute<UnityEngine.RangeAttribute>();
+                MinAttribute minimum = field.GetCustomAttribute<MinAttribute>();
+                if (range != null || minimum != null)
+                {
+                    double lowest = Limited(optionsType, setting, isWhole ? (object)int.MinValue : float.MinValue);
+                    Assert.That(lowest, Is.EqualTo((double)(range != null ? range.min : minimum.min)), $"The lowest {setting.Name}");
+                }
+
+                if (range != null)
+                {
+                    double highest = Limited(optionsType, setting, isWhole ? (object)int.MaxValue : float.MaxValue);
+                    Assert.That(highest, Is.EqualTo((double)range.max), $"The highest {setting.Name}");
                 }
             }
         }

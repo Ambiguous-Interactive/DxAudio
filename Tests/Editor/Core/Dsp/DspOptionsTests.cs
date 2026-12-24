@@ -48,6 +48,31 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             return Activator.CreateInstance(nodeType);
         }
 
+        /// <summary>Options with a value other than the default for every setting of their node, after the node applies its range.</summary>
+        internal static object ChangedOptions(Type optionsType)
+        {
+            object options = Activator.CreateInstance(optionsType);
+            object defaults = CreateNode(optionsType);
+            foreach (PropertyInfo setting in SettingValues.SettingsOf(defaults.GetType()))
+            {
+                bool isChanged = false;
+                foreach (object value in SettingValues.For(setting.PropertyType))
+                {
+                    object node = CreateNode(optionsType);
+                    setting.SetValue(node, value);
+                    if (!Equals(setting.GetValue(node), setting.GetValue(defaults)))
+                    {
+                        optionsType.GetProperty(setting.Name).SetValue(options, value);
+                        isChanged = true;
+                    }
+                }
+
+                Assert.That(isChanged, Is.True, $"No test value changes {setting.Name}.");
+            }
+
+            return options;
+        }
+
         private static object Default(Type optionsType)
         {
             return optionsType.GetProperty("Default", BindingFlags.Static | BindingFlags.Public).GetValue(null);
@@ -122,6 +147,26 @@ namespace WallstopStudios.DxAudio.Tests.Editor
                 PropertyInfo option = optionsType.GetProperty(setting.Name);
                 Assert.That(option != null, $"{optionsType.Name}.{setting.Name} is missing.");
                 Assert.That(option.GetValue(options), Is.EqualTo(setting.GetValue(node)), setting.Name);
+            }
+        }
+
+        [TestCaseSource(nameof(NodeOptionsTypes))]
+        public void ANumberThatIsNotFiniteGivesANodeItsDefault(Type optionsType)
+        {
+            object defaults = CreateNode(optionsType);
+            foreach (PropertyInfo setting in SettingValues.SettingsOf(defaults.GetType()))
+            {
+                if (setting.PropertyType != typeof(float))
+                {
+                    continue;
+                }
+
+                foreach (float value in new[] { float.NaN, float.PositiveInfinity, float.NegativeInfinity })
+                {
+                    object node = CreateNode(optionsType);
+                    setting.SetValue(node, value);
+                    Assert.That(setting.GetValue(node), Is.EqualTo(setting.GetValue(defaults)), $"{setting.Name} = {value}");
+                }
             }
         }
 

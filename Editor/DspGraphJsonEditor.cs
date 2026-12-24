@@ -754,7 +754,7 @@ namespace WallstopStudios.DxAudio.Editor
 
             if (effect is DspChorus chorus)
             {
-                return DspChorusAsset.Create(chorus.RateHertz, chorus.DepthSeconds, chorus.Mix);
+                return DspChorusAsset.From(chorus);
             }
 
             if (effect is DspCompressor comp)
@@ -764,7 +764,7 @@ namespace WallstopStudios.DxAudio.Editor
 
             if (effect is DspDelay delay)
             {
-                return DspDelayAsset.Create(delay.DelaySeconds, delay.Feedback, delay.EchoLevel);
+                return DspDelayAsset.From(delay);
             }
 
             if (effect is DspDistortion dist)
@@ -789,27 +789,27 @@ namespace WallstopStudios.DxAudio.Editor
 
             if (effect is DspPhaser phaser)
             {
-                return DspPhaserAsset.Create(phaser.RateHertz, phaser.Depth);
+                return DspPhaserAsset.From(phaser);
             }
 
             if (effect is DspPitchShifter pitch)
             {
-                return DspPitchShifterAsset.Create(pitch.Semitones, pitch.WindowSeconds);
+                return DspPitchShifterAsset.From(pitch);
             }
 
             if (effect is DspReverb reverb)
             {
-                return DspReverbAsset.Create(reverb.DecaySeconds, reverb.WetLevel);
+                return DspReverbAsset.From(reverb);
             }
 
             if (effect is DspStereoWidth width)
             {
-                return DspStereoWidthAsset.Create(width.Width);
+                return DspStereoWidthAsset.From(width);
             }
 
             if (effect is DspTremolo tremolo)
             {
-                return DspTremoloAsset.Create(tremolo.RateHertz, tremolo.Depth);
+                return DspTremoloAsset.From(tremolo);
             }
 
             return null;

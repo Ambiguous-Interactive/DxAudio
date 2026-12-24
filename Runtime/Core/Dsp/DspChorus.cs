@@ -18,21 +18,24 @@ namespace WallstopStudios.DxAudio
 
         public override string DisplayName => "Chorus";
 
-        /// <summary>The modulation cycles per second. Changes apply at the next preparation.</summary>
+        /// <summary>The modulation cycles per second.</summary>
+        /// <remarks>Changes apply at the next preparation.</remarks>
         public float RateHertz
         {
             get => _rateHertz;
             set => _rateHertz = AudioMath.ClampFinite(value, MinimumRateHertz, MaximumRateHertz, DefaultRateHertz);
         }
 
-        /// <summary>The maximum change in delay from 15 ms. Changes apply at the next preparation.</summary>
+        /// <summary>The maximum change in delay from 15 ms.</summary>
+        /// <remarks>Changes apply at the next preparation.</remarks>
         public float DepthSeconds
         {
             get => _depthSeconds;
             set => _depthSeconds = AudioMath.ClampFinite(value, 0f, MaximumDepthSeconds, DefaultDepthSeconds);
         }
 
-        /// <summary>The fraction of the output from the delay taps. Changes apply at the next preparation.</summary>
+        /// <summary>The fraction of the output from the delay taps.</summary>
+        /// <remarks>Changes apply at the next preparation.</remarks>
         public float Mix
         {
             get => _mix;

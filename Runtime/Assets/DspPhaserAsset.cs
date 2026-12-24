@@ -6,6 +6,12 @@ namespace WallstopStudios.DxAudio
     [CreateAssetMenu(fileName = "DspPhaser", menuName = "Wallstop Studios/DxAudio/DSP/Phaser")]
     public sealed class DspPhaserAsset : DspEffectAsset
     {
+        /// <inheritdoc cref="DspPhaser.RateHertz" path="/summary"/>
+        public float RateHertz => _rateHertz;
+
+        /// <inheritdoc cref="DspPhaser.Depth" path="/summary"/>
+        public float Depth => _depth;
+
         [Range(DspPhaser.MinimumRateHertz, DspPhaser.MaximumRateHertz)]
         [SerializeField]
         [Tooltip("Sweep cycles per second.")]
@@ -16,12 +22,20 @@ namespace WallstopStudios.DxAudio
         [Tooltip("Zero leaves the signal dry. One gives the strongest notches.")]
         private float _depth = DspPhaser.DefaultDepth;
 
-        /// <summary>Builds a Phaser asset in code.</summary>
-        public static DspPhaserAsset Create(float rateHertz = DspPhaser.DefaultRateHertz, float depth = DspPhaser.DefaultDepth)
+        /// <summary>Builds a phaser asset in code. A value out of range moves to the nearest limit, and an invalid one becomes the default.</summary>
+        public static DspPhaserAsset Create(in DspPhaserOptions options)
+        {
+            // The effect owns the ranges, so its setters apply them.
+            DspPhaser effect = new() { RateHertz = options.RateHertz, Depth = options.Depth };
+            return From(effect);
+        }
+
+        /// <summary>Builds an asset with the settings of <paramref name="effect"/>.</summary>
+        internal static DspPhaserAsset From(DspPhaser effect)
         {
             DspPhaserAsset asset = CreateInstance<DspPhaserAsset>();
-            asset._rateHertz = DspPhaser.ClampRate(rateHertz);
-            asset._depth = DspPhaser.ClampDepth(depth);
+            asset._rateHertz = effect.RateHertz;
+            asset._depth = effect.Depth;
             return asset;
         }
 
