@@ -323,7 +323,7 @@ namespace WallstopStudios.DxAudio.Tests.Editor
         public void EditingARecipeKnobInvalidatesTheAuditionComparison()
         {
             using MadeObjects made = new();
-            DspNoiseAsset noise = made.Track(DspNoiseAsset.Create());
+            DspNoiseAsset noise = made.Track(DspNoiseAsset.Create(DspNoiseOptions.Default));
             DspGraphAsset graph = made.Track(DspGraphAsset.CreateSourceGraph(new[] { DspGraphNode.ForSource("noise", noise) }, null, "noise"));
             SfxRenderRecipe recipe = new(graph, knobs: new[] { new SfxRenderKnob("noise", "gain", 0.25f) });
             SfxCue cue = made.Track(SfxCue.Create(new SfxCueOptions(new[] { SfxVariant.FromRecipe(recipe) })));

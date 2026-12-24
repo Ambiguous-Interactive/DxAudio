@@ -669,7 +669,7 @@ namespace WallstopStudios.DxAudio.Editor
         {
             if (source is DspAdEnvelope env)
             {
-                return DspAdEnvelopeAsset.Create(env.AttackSeconds, env.DecaySeconds, env.Curve);
+                return DspAdEnvelopeAsset.From(env);
             }
 
             if (source is DspClock clock)
@@ -679,7 +679,7 @@ namespace WallstopStudios.DxAudio.Editor
 
             if (source is DspDust dust)
             {
-                return DspDustAsset.Create(dust.DensityHz, dust.Gain, dust.Bipolar);
+                return DspDustAsset.From(dust);
             }
 
             if (source is DspFmBell bell)
@@ -694,7 +694,7 @@ namespace WallstopStudios.DxAudio.Editor
 
             if (source is DspKarplusString ks)
             {
-                return DspKarplusStringAsset.Create(ks.FrequencyHz, ks.DecaySeconds, ks.Brightness, ks.Damping, ks.ExcitationDurationSeconds, ks.Velocity, ks.Feedback);
+                return DspKarplusStringAsset.From(ks);
             }
 
             if (source is DspKickDrum kick)
@@ -704,7 +704,7 @@ namespace WallstopStudios.DxAudio.Editor
 
             if (source is DspNoise noise)
             {
-                return DspNoiseAsset.Create(noise.Color, noise.Gain);
+                return DspNoiseAsset.From(noise);
             }
 
             if (source is DspParticle particle)
@@ -719,7 +719,7 @@ namespace WallstopStudios.DxAudio.Editor
 
             if (source is DspPolyBlepOscillator osc)
             {
-                return DspPolyBlepOscillatorAsset.Create(osc.Waveform, osc.FrequencyHz, osc.PulseWidth, osc.Gain);
+                return DspPolyBlepOscillatorAsset.From(osc);
             }
 
             if (source is DspResonatorBank res)

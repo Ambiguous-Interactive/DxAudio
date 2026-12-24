@@ -830,7 +830,7 @@ namespace WallstopStudios.DxAudio.Tests.Editor
         {
             using MadeObjects made = new();
             AudioClip clip = Clip(made);
-            DspNoiseAsset noise = made.Track(DspNoiseAsset.Create());
+            DspNoiseAsset noise = made.Track(DspNoiseAsset.Create(DspNoiseOptions.Default));
             DspGraphAsset graph = made.Track(DspGraphAsset.CreateSourceGraph(new[] { DspGraphNode.ForSource("noise", noise) }, null, "noise"));
             SfxRenderRecipe first = new(graph, seed: 1UL, lengthSeconds: 0.1f);
             SfxRenderRecipe other = new(graph, seed: 2UL, lengthSeconds: 0.1f);

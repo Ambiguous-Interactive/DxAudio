@@ -17,6 +17,7 @@ namespace WallstopStudios.DxAudio
         public const float MinimumDecaySeconds = 0f;
         public const float MaximumDecaySeconds = 30f;
         public const float DefaultDecaySeconds = 0.25f;
+        internal const DspEnvelopeCurve DefaultCurve = DspEnvelopeCurve.Exponential;
 
         private const int StageIdle = 0;
         private const int StageAttack = 1;
@@ -69,7 +70,7 @@ namespace WallstopStudios.DxAudio
 
         private float _attackSeconds = DefaultAttackSeconds;
         private float _decaySeconds = DefaultDecaySeconds;
-        private DspEnvelopeCurve _curve = DspEnvelopeCurve.Exponential;
+        private DspEnvelopeCurve _curve = DefaultCurve;
         private int _sampleRate;
         private int _channels;
         private int _stage = StageIdle;

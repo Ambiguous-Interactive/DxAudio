@@ -20,7 +20,7 @@ namespace WallstopStudios.DxAudio
 
         [SerializeField]
         [Tooltip("Waveform shape. Sine is a pure tone; the others are band-limited.")]
-        private DspWaveform _waveform = DspWaveform.Saw;
+        private DspWaveform _waveform = DspPolyBlepOscillator.DefaultWaveform;
 
         [Range(DspPolyBlepOscillator.MinimumFrequencyHz, DspPolyBlepOscillator.MaximumFrequencyHz)]
         [SerializeField]
@@ -37,29 +37,28 @@ namespace WallstopStudios.DxAudio
         [Tooltip("Linear output level.")]
         private float _gain = DspPolyBlepOscillator.DefaultGain;
 
-        /// <summary>Builds a PolyBLEP oscillator asset in code.</summary>
-        public static DspPolyBlepOscillatorAsset Create(
-            DspWaveform waveform = DspWaveform.Saw,
-            float frequencyHz = DspPolyBlepOscillator.DefaultFrequencyHz,
-            float pulseWidth = DspPolyBlepOscillator.DefaultPulseWidth,
-            float gain = DspPolyBlepOscillator.DefaultGain
-        )
+        /// <summary>Builds a PolyBLEP oscillator asset in code. A value out of range moves to the nearest limit, and an invalid one becomes the default.</summary>
+        public static DspPolyBlepOscillatorAsset Create(in DspPolyBlepOscillatorOptions options)
+        {
+            // The source owns the ranges, so its setters apply them.
+            DspPolyBlepOscillator source = new()
+            {
+                Waveform = options.Waveform,
+                FrequencyHz = options.FrequencyHz,
+                PulseWidth = options.PulseWidth,
+                Gain = options.Gain,
+            };
+            return From(source);
+        }
+
+        /// <summary>Builds an asset with the settings of <paramref name="source"/>.</summary>
+        internal static DspPolyBlepOscillatorAsset From(DspPolyBlepOscillator source)
         {
             DspPolyBlepOscillatorAsset asset = CreateInstance<DspPolyBlepOscillatorAsset>();
-            asset._waveform = DspPolyBlepOscillator.IsWaveform(waveform) ? waveform : DspWaveform.Saw;
-            asset._frequencyHz = AudioMath.ClampFinite(
-                frequencyHz,
-                DspPolyBlepOscillator.MinimumFrequencyHz,
-                DspPolyBlepOscillator.MaximumFrequencyHz,
-                DspPolyBlepOscillator.DefaultFrequencyHz
-            );
-            asset._pulseWidth = AudioMath.ClampFinite(
-                pulseWidth,
-                DspPolyBlepOscillator.MinimumPulseWidth,
-                DspPolyBlepOscillator.MaximumPulseWidth,
-                DspPolyBlepOscillator.DefaultPulseWidth
-            );
-            asset._gain = AudioMath.ClampFinite(gain, 0f, 1f, DspPolyBlepOscillator.DefaultGain);
+            asset._waveform = source.Waveform;
+            asset._frequencyHz = source.FrequencyHz;
+            asset._pulseWidth = source.PulseWidth;
+            asset._gain = source.Gain;
             return asset;
         }
 

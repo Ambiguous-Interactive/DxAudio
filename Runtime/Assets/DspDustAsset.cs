@@ -27,15 +27,28 @@ namespace WallstopStudios.DxAudio
 
         [SerializeField]
         [Tooltip("Randomize impulse sign between negative and positive.")]
-        private bool _bipolar = true;
+        private bool _bipolar = DspDust.DefaultBipolar;
 
-        /// <summary>Builds a dust asset in code.</summary>
-        public static DspDustAsset Create(float densityHz = DspDust.DefaultDensityHz, float gain = DspDust.DefaultGain, bool bipolar = true)
+        /// <summary>Builds a dust asset in code. A value out of range moves to the nearest limit, and an invalid one becomes the default.</summary>
+        public static DspDustAsset Create(in DspDustOptions options)
+        {
+            // The source owns the ranges, so its setters apply them.
+            DspDust source = new()
+            {
+                DensityHz = options.DensityHz,
+                Gain = options.Gain,
+                Bipolar = options.Bipolar,
+            };
+            return From(source);
+        }
+
+        /// <summary>Builds an asset with the settings of <paramref name="source"/>.</summary>
+        internal static DspDustAsset From(DspDust source)
         {
             DspDustAsset asset = CreateInstance<DspDustAsset>();
-            asset._densityHz = AudioMath.ClampFinite(densityHz, DspDust.MinimumDensityHz, DspDust.MaximumDensityHz, DspDust.DefaultDensityHz);
-            asset._gain = AudioMath.ClampFinite(gain, DspDust.MinimumGain, DspDust.MaximumGain, DspDust.DefaultGain);
-            asset._bipolar = bipolar;
+            asset._densityHz = source.DensityHz;
+            asset._gain = source.Gain;
+            asset._bipolar = source.Bipolar;
             return asset;
         }
 

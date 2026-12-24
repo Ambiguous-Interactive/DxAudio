@@ -391,6 +391,8 @@ namespace WallstopStudios.DxAudio.Tests.Editor
         [Test]
         public void WhiteNoiseIsFlatLowDcSeedDeterministicAndBlockSizeIndependent()
         {
+            Assert.That(new DspNoise().Color, Is.EqualTo(DspNoiseColor.White), "A graph document that names no color plays white noise.");
+
             DspNoise first = new() { Color = DspNoiseColor.White };
             first.SetSeed(777UL);
             Assert.That(first.TryPrepare(SampleRate, 256, 2), Is.True);

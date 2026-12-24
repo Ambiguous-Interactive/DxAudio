@@ -174,7 +174,7 @@ namespace WallstopStudios.DxAudio.Tests.Editor
                 made.Track(DspFilterAsset.Create(DspFilterMode.LowPass, frequencyHz: 1_500f, quality: 0.7f)),
                 made.Track(DspFilterAsset.Create(DspFilterMode.LowPass, frequencyHz: 3_500f, quality: 1.1f))
             );
-            DspPolyBlepOscillatorAsset osc = made.Track(DspPolyBlepOscillatorAsset.Create(DspWaveform.Saw, frequencyHz: 220f, gain: 0.25f));
+            DspPolyBlepOscillatorAsset osc = made.Track(DspPolyBlepOscillatorAsset.Create(new DspPolyBlepOscillatorOptions { FrequencyHz = 220f, Gain = 0.25f }));
             return made.Track(
                 DspGraphAsset.Create(
                     new[] { new DspGraphNode("in", null), DspGraphNode.ForSource("osc", osc), new DspGraphNode("branch", branch), new DspGraphNode("out", null) },

@@ -1493,7 +1493,7 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             AllocationCounter.AssertNoAllocations(processSources, 500, "An R6 source block");
 
             using MadeObjects made = new();
-            DspKarplusStringAsset pluckAsset = made.Track(DspKarplusStringAsset.Create(frequencyHz: 260f, decaySeconds: 0.3f));
+            DspKarplusStringAsset pluckAsset = made.Track(DspKarplusStringAsset.Create(new DspKarplusStringOptions { FrequencyHz = 260f, DecaySeconds = 0.3f }));
             DspGraphAsset graph = made.Track(DspGraphAsset.CreateSourceGraph(new[] { DspGraphNode.ForSource("pluck", pluckAsset) }, null, "pluck"));
             SfxRenderRecipe baseRecipe = new(graph, seed: 505UL, lengthSeconds: 0.1f, sampleRate: 16_000, channels: 1);
             SfxVariant[] variants = SfxVariant.FromRecipeVariations(baseRecipe, 4, new[] { new SfxRenderKnobRange("pluck", "frequencyHz", 200f, 340f) });
@@ -2023,7 +2023,7 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             DspChainAsset playChain = made.Track(DspChainAsset.Create(new[] { made.Track(DspFilterAsset.Create(DspFilterMode.LowPass, frequencyHz: 3_000f, quality: 0.8f)) }));
             DspChainAsset busChain = made.Track(DspChainAsset.Create(new[] { made.Track(DspFilterAsset.Create(DspFilterMode.LowPass, frequencyHz: 5_000f, quality: 0.9f)) }));
             DspChainAsset branchChain = made.Track(DspChainAsset.Create(new[] { made.Track(DspFilterAsset.Create(DspFilterMode.LowPass, frequencyHz: 1_800f, quality: 0.75f)) }));
-            DspPolyBlepOscillatorAsset osc = made.Track(DspPolyBlepOscillatorAsset.Create(DspWaveform.Saw, frequencyHz: 220f, gain: 0.25f));
+            DspPolyBlepOscillatorAsset osc = made.Track(DspPolyBlepOscillatorAsset.Create(new DspPolyBlepOscillatorOptions { FrequencyHz = 220f, Gain = 0.25f }));
             DspGraphAsset graph = made.Track(
                 DspGraphAsset.Create(
                     new[] { new DspGraphNode("in", null), DspGraphNode.ForSource("osc", osc), new DspGraphNode("branch", branchChain), new DspGraphNode("out", null) },

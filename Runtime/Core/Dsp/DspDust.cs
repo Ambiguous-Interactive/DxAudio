@@ -15,6 +15,7 @@ namespace WallstopStudios.DxAudio
         public const float MinimumGain = 0f;
         public const float MaximumGain = 2f;
         public const float DefaultGain = 1f;
+        internal const bool DefaultBipolar = true;
 
         private const double MinimumUniform = 1e-12d;
 
@@ -51,7 +52,7 @@ namespace WallstopStudios.DxAudio
 
         private float _densityHz = DefaultDensityHz;
         private float _gain = DefaultGain;
-        private bool _bipolar = true;
+        private bool _bipolar = DefaultBipolar;
 
         private SfxXoshiro256StarStar _rng;
         private int _sampleRate;
@@ -73,7 +74,7 @@ namespace WallstopStudios.DxAudio
                 value => Gain = value
             );
             RegisterParameter(
-                new DspParameterDescriptor("bipolar", "Bipolar", 0f, 1f, 1f, DspParameterUnit.None, DspPortKind.Control),
+                new DspParameterDescriptor("bipolar", "Bipolar", 0f, 1f, DefaultBipolar ? 1f : 0f, DspParameterUnit.None, DspPortKind.Control),
                 () => _bipolar ? 1f : 0f,
                 value => Bipolar = 0.5f <= value
             );

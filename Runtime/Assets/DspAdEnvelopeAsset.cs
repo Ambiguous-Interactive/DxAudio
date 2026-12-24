@@ -27,19 +27,28 @@ namespace WallstopStudios.DxAudio
 
         [SerializeField]
         [Tooltip("Whether the envelope uses a linear or exponential curve.")]
-        private DspEnvelopeCurve _curve = DspEnvelopeCurve.Exponential;
+        private DspEnvelopeCurve _curve = DspAdEnvelope.DefaultCurve;
 
-        /// <summary>Builds an AD envelope asset in code.</summary>
-        public static DspAdEnvelopeAsset Create(
-            float attackSeconds = DspAdEnvelope.DefaultAttackSeconds,
-            float decaySeconds = DspAdEnvelope.DefaultDecaySeconds,
-            DspEnvelopeCurve curve = DspEnvelopeCurve.Exponential
-        )
+        /// <summary>Builds an AD envelope asset in code. A value out of range moves to the nearest limit, and an invalid one becomes the default.</summary>
+        public static DspAdEnvelopeAsset Create(in DspAdEnvelopeOptions options)
+        {
+            // The source owns the ranges, so its setters apply them.
+            DspAdEnvelope source = new()
+            {
+                AttackSeconds = options.AttackSeconds,
+                DecaySeconds = options.DecaySeconds,
+                Curve = options.Curve,
+            };
+            return From(source);
+        }
+
+        /// <summary>Builds an asset with the settings of <paramref name="source"/>.</summary>
+        internal static DspAdEnvelopeAsset From(DspAdEnvelope source)
         {
             DspAdEnvelopeAsset asset = CreateInstance<DspAdEnvelopeAsset>();
-            asset._attackSeconds = AudioMath.ClampFinite(attackSeconds, DspAdEnvelope.MinimumAttackSeconds, DspAdEnvelope.MaximumAttackSeconds, DspAdEnvelope.DefaultAttackSeconds);
-            asset._decaySeconds = AudioMath.ClampFinite(decaySeconds, DspAdEnvelope.MinimumDecaySeconds, DspAdEnvelope.MaximumDecaySeconds, DspAdEnvelope.DefaultDecaySeconds);
-            asset._curve = curve == DspEnvelopeCurve.Linear || curve == DspEnvelopeCurve.Exponential ? curve : DspEnvelopeCurve.Exponential;
+            asset._attackSeconds = source.AttackSeconds;
+            asset._decaySeconds = source.DecaySeconds;
+            asset._curve = source.Curve;
             return asset;
         }
 

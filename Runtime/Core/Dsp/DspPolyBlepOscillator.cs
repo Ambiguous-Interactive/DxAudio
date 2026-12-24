@@ -21,6 +21,7 @@ namespace WallstopStudios.DxAudio
         public const float MaximumPulseWidth = 0.95f;
         public const float DefaultPulseWidth = 0.5f;
         public const float DefaultGain = 1f;
+        internal const DspWaveform DefaultWaveform = DspWaveform.Saw;
 
         public override string DisplayName => "PolyBLEP Oscillator";
 
@@ -67,7 +68,7 @@ namespace WallstopStudios.DxAudio
             set => _gain = AudioMath.ClampFinite(value, 0f, 1f, DefaultGain);
         }
 
-        private DspWaveform _waveform = DspWaveform.Saw;
+        private DspWaveform _waveform = DefaultWaveform;
         private float _frequencyHz = DefaultFrequencyHz;
         private float _pulseWidth = DefaultPulseWidth;
         private float _gain = DefaultGain;

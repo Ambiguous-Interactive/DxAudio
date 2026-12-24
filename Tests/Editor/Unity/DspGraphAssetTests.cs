@@ -485,7 +485,7 @@ namespace WallstopStudios.DxAudio.Tests.Editor
         public void ModuleAssetRendersBitIdenticallyToPastedAssetThroughClipSink()
         {
             using MadeObjects made = new();
-            DspPolyBlepOscillatorAsset osc = made.Track(DspPolyBlepOscillatorAsset.Create(DspWaveform.Saw, 220f));
+            DspPolyBlepOscillatorAsset osc = made.Track(DspPolyBlepOscillatorAsset.Create(new DspPolyBlepOscillatorOptions { FrequencyHz = 220f }));
             DspFilterAsset filter = made.Track(DspFilterAsset.Create(DspFilterMode.LowPass, 1_400f));
             DspChainAsset filterChain = made.Track(DspChainAsset.Create(new DspEffectAsset[] { filter }));
 
@@ -530,7 +530,7 @@ namespace WallstopStudios.DxAudio.Tests.Editor
         public void ModuleAssetKnobOverrideChangesOnlyTargetedInstance()
         {
             using MadeObjects made = new();
-            DspPolyBlepOscillatorAsset osc = made.Track(DspPolyBlepOscillatorAsset.Create(DspWaveform.Saw, 220f));
+            DspPolyBlepOscillatorAsset osc = made.Track(DspPolyBlepOscillatorAsset.Create(new DspPolyBlepOscillatorOptions { FrequencyHz = 220f }));
             DspGraphAsset voice = made.Track(
                 DspGraphAsset.CreateSourceGraph(
                     new[] { DspGraphNode.ForSource("osc", osc) },
@@ -586,7 +586,7 @@ namespace WallstopStudios.DxAudio.Tests.Editor
         public void WarmClipCacheVersionChangesWhenReferencedModuleSourceChanges()
         {
             using MadeObjects made = new();
-            DspPolyBlepOscillatorAsset osc = made.Track(DspPolyBlepOscillatorAsset.Create(DspWaveform.Saw, 220f));
+            DspPolyBlepOscillatorAsset osc = made.Track(DspPolyBlepOscillatorAsset.Create(new DspPolyBlepOscillatorOptions { FrequencyHz = 220f }));
             DspGraphAsset voice = made.Track(DspGraphAsset.CreateSourceGraph(new[] { DspGraphNode.ForSource("osc", osc) }, Array.Empty<DspGraphEdge>(), "osc"));
             DspGraphAsset root = made.Track(DspGraphAsset.CreateSourceGraph(new[] { DspGraphNode.ForModule("lead", voice) }, Array.Empty<DspGraphEdge>(), "lead"));
 

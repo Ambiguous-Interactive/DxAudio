@@ -14,19 +14,27 @@ namespace WallstopStudios.DxAudio
 
         [SerializeField]
         [Tooltip("White noise has a flat spectrum; pink noise rolls off at -3 dB per octave.")]
-        private DspNoiseColor _color = DspNoiseColor.White;
+        private DspNoiseColor _color = DspNoise.DefaultColor;
 
         [Range(0f, 1f)]
         [SerializeField]
         [Tooltip("Linear output level.")]
         private float _gain = DspNoise.DefaultGain;
 
-        /// <summary>Builds a noise source asset in code.</summary>
-        public static DspNoiseAsset Create(DspNoiseColor color = DspNoiseColor.White, float gain = DspNoise.DefaultGain)
+        /// <summary>Builds a noise asset in code. A value out of range moves to the nearest limit, and an invalid one becomes the default.</summary>
+        public static DspNoiseAsset Create(in DspNoiseOptions options)
+        {
+            // The source owns the ranges, so its setters apply them.
+            DspNoise source = new() { Color = options.Color, Gain = options.Gain };
+            return From(source);
+        }
+
+        /// <summary>Builds an asset with the settings of <paramref name="source"/>.</summary>
+        internal static DspNoiseAsset From(DspNoise source)
         {
             DspNoiseAsset asset = CreateInstance<DspNoiseAsset>();
-            asset._color = color == DspNoiseColor.White || color == DspNoiseColor.Pink ? color : DspNoiseColor.White;
-            asset._gain = AudioMath.ClampFinite(gain, 0f, 1f, DspNoise.DefaultGain);
+            asset._color = source.Color;
+            asset._gain = source.Gain;
             return asset;
         }
 
