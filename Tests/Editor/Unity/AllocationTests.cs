@@ -1289,7 +1289,14 @@ namespace WallstopStudios.DxAudio.Tests.Editor
         {
             using MadeObjects made = new();
             DspResonatorBankAsset resonator = made.Track(
-                DspResonatorBankAsset.Create(modeCount: 6, baseFrequencyHz: 260f, ratioSet: DspResonatorRatioSet.Metal, decaySeconds: 0.25f)
+                DspResonatorBankAsset.Create(
+                    new DspResonatorBankOptions
+                    {
+                        ModeCount = 6,
+                        BaseFrequencyHz = 260f,
+                        DecaySeconds = 0.25f,
+                    }
+                )
             );
             DspFilterAsset filter = made.Track(DspFilterAsset.Create(DspFilterMode.LowPass, frequencyHz: 3_600f));
             DspChainAsset chain = made.Track(DspChainAsset.Create(new DspEffectAsset[] { filter }));

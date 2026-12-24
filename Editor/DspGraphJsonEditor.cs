@@ -685,7 +685,7 @@ namespace WallstopStudios.DxAudio.Editor
 
             if (source is DspFmBell bell)
             {
-                return DspFmBellAsset.Create(bell.BaseFrequencyHz, bell.ModulatorRatio, bell.ModulationIndex, bell.DecaySeconds, bell.IndexDecaySeconds, bell.Velocity);
+                return DspFmBellAsset.From(bell);
             }
 
             if (source is DspHiHat hat)
@@ -710,24 +710,12 @@ namespace WallstopStudios.DxAudio.Editor
 
             if (source is DspParticle particle)
             {
-                return DspParticleAsset.Create(particle.DensityHz, particle.BaseFrequencyHz, particle.SpreadSemitones, particle.RandomRateHz, particle.Resonance, particle.Gain);
+                return DspParticleAsset.From(particle);
             }
 
             if (source is DspToneBank toneBank)
             {
-                return DspToneBankAsset.Create(
-                    new DspToneBankOptions(toneBank.CopyTones())
-                    {
-                        Waveform = toneBank.Waveform,
-                        BaseFrequencyHz = toneBank.BaseFrequencyHz,
-                        PulseWidth = toneBank.PulseWidth,
-                        Gain = toneBank.Gain,
-                        DetuneCents = toneBank.DetuneCents,
-                        DriftDepth = toneBank.DriftDepth,
-                        DriftSeconds = toneBank.DriftSeconds,
-                        StereoWidth = toneBank.StereoWidth,
-                    }
-                );
+                return DspToneBankAsset.From(toneBank);
             }
 
             if (source is DspPolyBlepOscillator osc)
@@ -737,17 +725,7 @@ namespace WallstopStudios.DxAudio.Editor
 
             if (source is DspResonatorBank res)
             {
-                return DspResonatorBankAsset.Create(
-                    res.ModeCount,
-                    res.BaseFrequencyHz,
-                    res.RatioSet,
-                    res.DecaySeconds,
-                    res.BrightnessTilt,
-                    res.DampingSpread,
-                    res.Excitation,
-                    res.ExcitationDurationSeconds,
-                    res.Velocity
-                );
+                return DspResonatorBankAsset.From(res);
             }
 
             if (source is DspSnareDrum snare)
@@ -773,15 +751,7 @@ namespace WallstopStudios.DxAudio.Editor
 
             if (source is DspThud thud)
             {
-                return DspThudAsset.Create(
-                    thud.FrequencyHz,
-                    thud.StartFrequencyHz,
-                    thud.PitchDecaySeconds,
-                    thud.DecaySeconds,
-                    thud.ClickAmount,
-                    thud.ClickDurationSeconds,
-                    thud.Velocity
-                );
+                return DspThudAsset.From(thud);
             }
 
             return null;

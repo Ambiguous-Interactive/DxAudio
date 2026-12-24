@@ -54,28 +54,32 @@ namespace WallstopStudios.DxAudio
         [Tooltip("Default strike velocity.")]
         private float _velocity = DspFmBell.DefaultVelocity;
 
-        /// <summary>Builds an FM bell asset in code.</summary>
-        public static DspFmBellAsset Create(
-            float baseFrequencyHz = DspFmBell.DefaultBaseFrequencyHz,
-            float modulatorRatio = DspFmBell.DefaultModulatorRatio,
-            float modulationIndex = DspFmBell.DefaultModulationIndex,
-            float decaySeconds = DspFmBell.DefaultDecaySeconds,
-            float indexDecaySeconds = DspFmBell.DefaultIndexDecaySeconds,
-            float velocity = DspFmBell.DefaultVelocity
-        )
+        /// <summary>Builds an FM bell asset in code, and brings every value into its range.</summary>
+        public static DspFmBellAsset Create(in DspFmBellOptions options)
+        {
+            // The source owns the ranges, so its setters apply them.
+            DspFmBell source = new()
+            {
+                BaseFrequencyHz = options.BaseFrequencyHz,
+                ModulatorRatio = options.ModulatorRatio,
+                ModulationIndex = options.ModulationIndex,
+                DecaySeconds = options.DecaySeconds,
+                IndexDecaySeconds = options.IndexDecaySeconds,
+                Velocity = options.Velocity,
+            };
+            return From(source);
+        }
+
+        /// <summary>Builds an asset with the settings of <paramref name="source"/>.</summary>
+        internal static DspFmBellAsset From(DspFmBell source)
         {
             DspFmBellAsset asset = CreateInstance<DspFmBellAsset>();
-            asset._baseFrequencyHz = AudioMath.ClampFinite(baseFrequencyHz, DspFmBell.MinimumBaseFrequencyHz, DspFmBell.MaximumBaseFrequencyHz, DspFmBell.DefaultBaseFrequencyHz);
-            asset._modulatorRatio = AudioMath.ClampFinite(modulatorRatio, DspFmBell.MinimumModulatorRatio, DspFmBell.MaximumModulatorRatio, DspFmBell.DefaultModulatorRatio);
-            asset._modulationIndex = AudioMath.ClampFinite(modulationIndex, DspFmBell.MinimumModulationIndex, DspFmBell.MaximumModulationIndex, DspFmBell.DefaultModulationIndex);
-            asset._decaySeconds = AudioMath.ClampFinite(decaySeconds, DspFmBell.MinimumDecaySeconds, DspFmBell.MaximumDecaySeconds, DspFmBell.DefaultDecaySeconds);
-            asset._indexDecaySeconds = AudioMath.ClampFinite(
-                indexDecaySeconds,
-                DspFmBell.MinimumIndexDecaySeconds,
-                DspFmBell.MaximumIndexDecaySeconds,
-                DspFmBell.DefaultIndexDecaySeconds
-            );
-            asset._velocity = AudioMath.ClampFinite(velocity, 0f, 1f, DspFmBell.DefaultVelocity);
+            asset._baseFrequencyHz = source.BaseFrequencyHz;
+            asset._modulatorRatio = source.ModulatorRatio;
+            asset._modulationIndex = source.ModulationIndex;
+            asset._decaySeconds = source.DecaySeconds;
+            asset._indexDecaySeconds = source.IndexDecaySeconds;
+            asset._velocity = source.Velocity;
             return asset;
         }
 

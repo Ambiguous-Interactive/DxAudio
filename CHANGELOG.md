@@ -17,6 +17,10 @@ All notable changes to this package are documented here. The format follows [Kee
 - Render the saws, squares, triangles and pulses of `DspPolyBlepOscillator` in about half the time, with the same output ([#545](https://github.com/Ambiguous-Interactive/DxAudio/issues/545)).
 - List the accepted names when a graph JSON import refuses an enum name ([#544](https://github.com/Ambiguous-Interactive/DxAudio/issues/544)).
 
+### Removed
+
+- **Breaking:** Remove the loose parameters of `DspFmBellAsset`, `DspParticleAsset`, `DspResonatorBankAsset` and `DspThudAsset` `Create`; pass an options struct instead, as in `DspThudAsset.Create(new DspThudOptions { FrequencyHz = 50f })` ([#548](https://github.com/Ambiguous-Interactive/DxAudio/issues/548)).
+
 ### Fixed
 
 - Keep a resonator's `ratioSet` when a graph JSON document lists `customRatios` before it ([#544](https://github.com/Ambiguous-Interactive/DxAudio/issues/544)).
