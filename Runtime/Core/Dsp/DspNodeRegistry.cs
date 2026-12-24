@@ -480,7 +480,7 @@ namespace WallstopStudios.DxAudio
                         node => node.ChoiceCount,
                         (node, index) => node.GetChoiceValue(index),
                         TrySetPickValues,
-                        $"must contain 1 to {DspPick.MaximumChoices} finite values and must match \"weights\" in length"
+                        $"must contain 1 to {DspPick.MaximumChoices} finite values and must match \"weights\" in length if both are present"
                     )
                     .Build(),
                 Source("source.quantizer", () => new DspQuantizer())

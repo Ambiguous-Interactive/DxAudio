@@ -12,24 +12,34 @@ namespace WallstopStudios.DxAudio.Tests
         private static readonly object[] WholeNumbers = { 2, 3, 5, 9, 100 };
         private static readonly object[] Switches = { false, true };
 
-        /// <summary>The settings that take a list through a method, with their JSON properties. A new method needs an entry here.</summary>
-        private static readonly Dictionary<string, (string[] Keys, Func<object, bool> Apply)> ListSettings = new(StringComparer.Ordinal)
+        /// <summary>Public methods that act on a playing node or change a parameter by its key, so a document does not hold them.</summary>
+        private static readonly HashSet<string> Actions = new(StringComparer.Ordinal)
+        {
+            nameof(DspSource.SetSeed),
+            nameof(DspSource.TrySetParameter),
+            nameof(DspAdEnvelope.SetGate),
+        };
+
+        /// <summary>The settings that take a list through a method, with the JSON properties each call gives. A new method needs an entry here.</summary>
+        private static readonly Dictionary<string, (string Document, Func<object, bool> Apply)> ListSettings = new(StringComparer.Ordinal)
         {
             {
                 nameof(DspToneBank.TrySetTones),
-                (new string[] { "tones" }, node => ((DspToneBank)node).TrySetTones(new DspTone[] { new DspTone(1f, 0.5f), new DspTone(1.5f, 0.25f) }, 2))
+                ("{\"tones\": [{\"ratio\": 1, \"amplitude\": 0.5}, {\"ratio\": 1.5, \"amplitude\": 0.25}]}", node =>
+                    ((DspToneBank)node).TrySetTones(new DspTone[] { new DspTone(1f, 0.5f), new DspTone(1.5f, 0.25f) }, 2)
+                )
             },
             {
                 nameof(DspResonatorBank.TrySetCustomRatios),
-                (new string[] { "customRatios" }, node => ((DspResonatorBank)node).TrySetCustomRatios(new float[] { 1f, 1.5f, 2.25f }))
+                ("{\"customRatios\": [1, 1.5, 2.25, 3, 4, 5.5, 7, 9]}", node => ((DspResonatorBank)node).TrySetCustomRatios(new float[] { 1f, 1.5f, 2.25f, 3f, 4f, 5.5f, 7f, 9f }))
             },
             {
                 nameof(DspPick.TrySetChoices),
-                (new string[] { "weights", "values" }, node => ((DspPick)node).TrySetChoices(new float[] { 1f, 2f, 0.5f }, 3, new float[] { 9f, 8f, 7f }))
+                ("{\"weights\": [1, 2, 0.5], \"values\": [9, 8, 7]}", node => ((DspPick)node).TrySetChoices(new float[] { 1f, 2f, 0.5f }, 3, new float[] { 9f, 8f, 7f }))
             },
-            { nameof(DspQuantizer.TrySetScale), (new string[] { "scale" }, node => ((DspQuantizer)node).TrySetScale(new float[] { 0f, 2f, 4f }, 3)) },
-            { nameof(DspStepSequencer.TrySetPattern), (new string[] { "steps" }, node => ((DspStepSequencer)node).TrySetPattern("1 0 0.5 0")) },
-            { nameof(DspStepSequencer.TrySetSteps), (new string[] { "steps" }, node => ((DspStepSequencer)node).TrySetSteps(new float[] { 0f, 0.5f, 1f }, 3)) },
+            { nameof(DspQuantizer.TrySetScale), ("{\"scale\": [0, 2, 4]}", node => ((DspQuantizer)node).TrySetScale(new float[] { 0f, 2f, 4f }, 3)) },
+            { nameof(DspStepSequencer.TrySetPattern), ("{\"steps\": [1, 0, 0.5]}", node => ((DspStepSequencer)node).TrySetPattern("1 0 0.5")) },
+            { nameof(DspStepSequencer.TrySetSteps), ("{\"steps\": [0, 0.5, 1]}", node => ((DspStepSequencer)node).TrySetSteps(new float[] { 0f, 0.5f, 1f }, 3)) },
         };
 
         private static IEnumerable<string> NodeTypeIds()
@@ -67,7 +77,7 @@ namespace WallstopStudios.DxAudio.Tests
                     "MoreValuesThanWeights",
                     "source.pick",
                     "{\"values\": [1, 2], \"weights\": [1]}",
-                    "Property \"values\" must contain 1 to 32 finite values and must match \"weights\" in length."
+                    "Property \"values\" must contain 1 to 32 finite values and must match \"weights\" in length if both are present."
                 ),
             };
             foreach ((string name, string typeId, string properties, string reason) in cases)
@@ -117,18 +127,28 @@ namespace WallstopStudios.DxAudio.Tests
             return settings;
         }
 
-        private static List<string> ListSettingsOf(DspNodeDescriptor descriptor)
+        /// <summary>Finds each public method that sets something, and the JSON properties it must have.</summary>
+        private static List<(DspJsonValue Properties, Func<object, bool> Apply)> ListSettingsOf(DspNodeDescriptor descriptor)
         {
-            List<string> methods = new();
+            List<(DspJsonValue Properties, Func<object, bool> Apply)> settings = new();
             foreach (MethodInfo method in descriptor.RuntimeType.GetMethods(BindingFlags.Instance | BindingFlags.Public))
             {
-                if (method.Name.StartsWith("TrySet", StringComparison.Ordinal) && !string.Equals(method.Name, nameof(DspSource.TrySetParameter), StringComparison.Ordinal))
+                bool isSetter = method.Name.StartsWith("Set", StringComparison.Ordinal) || method.Name.StartsWith("TrySet", StringComparison.Ordinal);
+                if (!isSetter || Actions.Contains(method.Name))
                 {
-                    methods.Add(method.Name);
+                    continue;
                 }
+
+                Assert.That(
+                    ListSettings.TryGetValue(method.Name, out (string Document, Func<object, bool> Apply) list),
+                    Is.True,
+                    $"{method.Name} needs a JSON property and an entry in {nameof(ListSettings)}."
+                );
+                Assert.That(DspJsonValue.TryParse(list.Document, out DspJsonValue properties, out _), Is.True);
+                settings.Add((properties, list.Apply));
             }
 
-            return methods;
+            return settings;
         }
 
         private static object[] ValuesOf(Type settingType)
@@ -163,17 +183,16 @@ namespace WallstopStudios.DxAudio.Tests
                 settings.Add(char.ToLowerInvariant(setting.Name[0]) + setting.Name.Substring(1));
             }
 
-            foreach (string method in ListSettingsOf(descriptor))
+            foreach ((DspJsonValue properties, _) in ListSettingsOf(descriptor))
             {
-                Assert.That(
-                    ListSettings.TryGetValue(method, out (string[] Keys, Func<object, bool> Apply) list),
-                    Is.True,
-                    $"{method} needs a JSON property and an entry in {nameof(ListSettings)}."
-                );
-                settings.UnionWith(list.Keys);
+                foreach (KeyValuePair<string, DspJsonValue> property in properties.ObjectEntries)
+                {
+                    settings.Add(property.Key);
+                }
             }
 
             Assert.That(declared, Is.EquivalentTo(settings));
+            Assert.That(descriptor.RuntimeType.GetFields(BindingFlags.Instance | BindingFlags.Public), Is.Empty, "Make a setting a property.");
         }
 
         [TestCaseSource(nameof(NodeTypeIds))]
@@ -213,6 +232,30 @@ namespace WallstopStudios.DxAudio.Tests
             }
         }
 
+        [Test]
+        public void EachListIsWrittenAsItWasSet()
+        {
+            int lists = 0;
+            foreach (string typeId in NodeTypeIds())
+            {
+                DspNodeDescriptor descriptor = Find(typeId);
+                foreach ((DspJsonValue properties, Func<object, bool> apply) in ListSettingsOf(descriptor))
+                {
+                    ++lists;
+                    object node = Create(descriptor);
+                    Assert.That(apply(node), Is.True, typeId);
+                    DspJsonValue exported = Export(descriptor, node);
+                    foreach (KeyValuePair<string, DspJsonValue> property in properties.ObjectEntries)
+                    {
+                        Assert.That(exported.TryGetProperty(property.Key, out DspJsonValue list), Is.True, property.Key);
+                        Assert.That(list.ToFormattedJson(), Is.EqualTo(property.Value.ToFormattedJson()), property.Key);
+                    }
+                }
+            }
+
+            Assert.That(lists, Is.EqualTo(ListSettings.Count));
+        }
+
         [TestCaseSource(nameof(NodeTypeIds))]
         public void ADocumentGivesTheSameNodeWhateverTheOrderOfItsProperties(string typeId)
         {
@@ -226,9 +269,9 @@ namespace WallstopStudios.DxAudio.Tests
                 }
             }
 
-            foreach (string method in ListSettingsOf(descriptor))
+            foreach ((_, Func<object, bool> apply) in ListSettingsOf(descriptor))
             {
-                Assert.That(ListSettings.TryGetValue(method, out (string[] Keys, Func<object, bool> Apply) list) && list.Apply(node), Is.True, method);
+                Assert.That(apply(node), Is.True);
             }
 
             DspJsonValue exported = Export(descriptor, node);
