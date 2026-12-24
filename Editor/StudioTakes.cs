@@ -10,8 +10,8 @@ namespace WallstopStudios.DxAudio.Editor
 
     internal sealed class StudioTakes : VisualElement
     {
-        // Two unrelated channels lose 3 dB, so a loss of 6 dB means that they cancel.
-        private const float MonoLossWarningDecibels = 6f;
+        // Added to the loss of unrelated channels, which is 3 dB for two of them.
+        private const float CancelingDecibels = 3f;
 
         internal event Action SelectionChanged;
 
@@ -105,7 +105,7 @@ namespace WallstopStudios.DxAudio.Editor
             level.text = maximum == 0f ? "Silent" : AudioMath.LinearToDecibels(maximum).ToString("0.0", CultureInfo.InvariantCulture) + " dBFS";
             level.tooltip = "Sample peak of the whole source before cue gain, offsets and effects.";
             float monoLoss = waveform.MonoLossDecibels;
-            if (MonoLossWarningDecibels <= monoLoss)
+            if ((10f * Mathf.Log10(waveform.Channels)) + CancelingDecibels <= monoLoss)
             {
                 level.tooltip = $"The channels cancel in mono, which is how this take plays in 3D and on a mono speaker. Its sample peak is {level.text}.";
                 level.text = -AudioMath.SilentDecibels <= monoLoss ? "Silent in mono" : $"-{monoLoss.ToString("0", CultureInfo.InvariantCulture)} dB in mono";

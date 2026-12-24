@@ -44,7 +44,7 @@ namespace WallstopStudios.DxAudio
         // Tones closer than this need more than 100 s for one beat, so they count as one pitch.
         private const double UnisonHz = 0.01d;
 
-        // Too small a change of pitch to hear, and enough to end a full cancellation in about half a second.
+        // Ends a full cancellation in about half a second. A tone turns within its side and along with it, so by up to twice as much.
         private const double MaximumTurnHz = 1d;
 
         // Far above every tone index, so a higher MaximumTones would not change how a seed sounds.
@@ -655,12 +655,13 @@ namespace WallstopStudios.DxAudio
             UnisonSum both = new();
             both.Add(left.Sine, left.Cosine);
             both.Add(right.Sine, right.Cosine);
+
+            // The sum lies between the two sides, so they turn in opposite directions.
             double leftTurnHz = both.TurnHz(left.Sine, left.Cosine);
-            double rightTurnHz = both.TurnHz(right.Sine, right.Cosine);
             for (int slot = start; slot < end; ++slot)
             {
                 ref Voice voice = ref _voices[_sortedVoices[slot]];
-                double turnHz = voice.IsLeft ? leftTurnHz + left.TurnHz(voice.Sine, voice.Cosine) : rightTurnHz + right.TurnHz(voice.Sine, voice.Cosine);
+                double turnHz = voice.IsLeft ? left.TurnHz(voice.Sine, voice.Cosine) + leftTurnHz : right.TurnHz(voice.Sine, voice.Cosine) - leftTurnHz;
                 if (voice.TurnHz != turnHz)
                 {
                     voice.TurnHz = turnHz;

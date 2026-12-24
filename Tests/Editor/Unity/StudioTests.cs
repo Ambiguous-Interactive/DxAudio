@@ -210,6 +210,16 @@ namespace WallstopStudios.DxAudio.Tests.Editor
         }
 
         [Test]
+        public void ASoundInOneOfFourChannelsDoesNotCancel()
+        {
+            using MadeObjects made = new();
+            AudioClip clip = made.Track(AudioClip.Create("Surround", 2, 4, 8_000, false));
+            Assert.That(clip.SetData(new[] { 0.5f, 0f, 0f, 0f, -0.5f, 0f, 0f, 0f }, 0), Is.True);
+            StudioTakes takes = new(made.Track(SfxCue.Create(new SfxCueOptions(new[] { new SfxVariant(clip) }))));
+            Assert.That(takes.Q<Label>("peak-0").text, Is.EqualTo("-6.0 dBFS"), "one of four channels loses 6 dB in mono, as unrelated ones do");
+        }
+
+        [Test]
         public void TheHeaderDistinguishesShufflingFromRandomDraws()
         {
             using MadeObjects made = new();

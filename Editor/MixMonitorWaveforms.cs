@@ -31,8 +31,8 @@ namespace WallstopStudios.DxAudio.Editor
 
         internal static Waveform FromPcm(float[] samples, int frames, int channels)
         {
-            Waveform waveform = new(frames);
-            waveform.Add(samples, channels, 0, frames);
+            Waveform waveform = new(frames, channels);
+            waveform.Add(samples, 0, frames);
             return waveform;
         }
 
@@ -90,7 +90,7 @@ namespace WallstopStudios.DxAudio.Editor
                 _samples = new float[bufferSize];
             }
 
-            Waveform waveform = new(frames);
+            Waveform waveform = new(frames, channels);
             for (int offset = 0; offset < frames; offset += readFrames)
             {
                 if (!clip.GetData(_samples, offset))
@@ -100,7 +100,7 @@ namespace WallstopStudios.DxAudio.Editor
 
                 // Unity wraps the final read to the beginning. Only keep frames before the end.
                 int count = Math.Min(readFrames, frames - offset);
-                waveform.Add(_samples, channels, offset, count);
+                waveform.Add(_samples, offset, count);
             }
 
             return waveform;
@@ -110,6 +110,7 @@ namespace WallstopStudios.DxAudio.Editor
         internal sealed class Waveform
         {
             internal float[] Peaks { get; }
+            internal int Channels { get; }
 
             /// <summary>Zero for silence and for samples that are not finite.</summary>
             internal float MonoLossDecibels => _mono.TryGetLossDecibels(out float loss) ? loss : 0f;
@@ -117,15 +118,17 @@ namespace WallstopStudios.DxAudio.Editor
             private readonly int _frames;
             private AudioMeasure.MonoMix _mono;
 
-            internal Waveform(int frames)
+            internal Waveform(int frames, int channels)
             {
                 _frames = frames;
+                Channels = channels;
                 Peaks = new float[Math.Min(MaxPeaks, frames)];
             }
 
             /// <summary>Adds the first <paramref name="count"/> frames of a buffer, which start at <paramref name="offset"/> in the sound.</summary>
-            internal void Add(float[] samples, int channels, int offset, int count)
+            internal void Add(float[] samples, int offset, int count)
             {
+                int channels = Channels;
                 _mono.Add(samples, 0, count, channels);
                 for (int frame = 0; frame < count; ++frame)
                 {

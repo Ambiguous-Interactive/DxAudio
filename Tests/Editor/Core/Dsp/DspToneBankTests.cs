@@ -764,23 +764,49 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             Assert.That(Peak(Render(bank, frames), 0, frames), Is.LessThan(bank.Gain));
         }
 
-        [TestCase(0f, 0.5f)]
-        [TestCase(1f, 0.5f)]
-        [TestCase(1f, 8f)]
-        public void DriftingTonesAtOnePitchStayBalanced(float stereoWidth, float driftSeconds)
+        [TestCase(DspWaveform.Saw, 1_500f)]
+        [TestCase(DspWaveform.Square, 750f)]
+        public void AToneThatJoinsInPhaseTurnsAway(DspWaveform waveform, float frequencyHz)
         {
+            // Whole or half cycles fit into each 10 ms segment, so the new tone starts exactly in phase or exactly opposite.
+            DspToneBank one = Unison(waveform, 1);
+            one.BaseFrequencyHz = frequencyHz;
+            Assert.That(one.TryPrepare(SampleRate, BlockFrames, 1), Is.True);
+            double expected = LevelDecibels(Render(one, SampleRate), 0, SampleRate) - (10d * Math.Log10(2d));
+            foreach (float stereoWidth in new float[] { 0f, 1f })
+            {
+                DspToneBank bank = Bank(new DspTone(1f, 1f));
+                bank.Waveform = waveform;
+                bank.BaseFrequencyHz = frequencyHz;
+                bank.StereoWidth = stereoWidth;
+                Assert.That(bank.TryPrepare(SampleRate, BlockFrames, 2), Is.True);
+                RenderSides(bank, SampleRate);
+                Assert.That(bank.TrySetTones(new DspTone[] { new(1f, 1f), new(1f, 1f) }, 2), Is.True);
+                RenderSides(bank, SampleRate * 2);
+                (float[] left, float[] right) = RenderSides(bank, SampleRate);
+                Assert.That(LevelDecibels(MonoMix(left, right), 0, SampleRate) - expected, Is.EqualTo(-3d * stereoWidth).Within(1d), $"width {stereoWidth}");
+            }
+        }
+
+        [TestCase(0.5f)]
+        [TestCase(8f)]
+        public void DriftingTonesAtOnePitchStayBalanced(float driftSeconds)
+        {
+            const int frames = SampleRate * 30;
             for (ulong seed = 0UL; seed < 8UL; ++seed)
             {
                 DspToneBank bank = Unison(DspWaveform.Sine, 7);
-                bank.DetuneCents = 0f;
                 bank.DriftDepth = 1f;
                 bank.DriftSeconds = driftSeconds;
-                bank.StereoWidth = stereoWidth;
+                bank.StereoWidth = 1f;
                 bank.SetSeed(seed);
                 Assert.That(bank.TryPrepare(SampleRate, BlockFrames, 2), Is.True);
-                const int frames = SampleRate * 30;
+                double detuned = LevelDecibels(RenderSides(bank, frames).Left, 0, frames);
+                bank.DetuneCents = 0f;
+                bank.Reset();
                 (float[] left, float[] right) = RenderSides(bank, frames);
                 double leftLevel = LevelDecibels(left, 0, frames);
+                Assert.That(leftLevel - detuned, Is.InRange(-1d, 1d), $"seed {seed}: the same drift at one pitch");
                 Assert.That(leftLevel - LevelDecibels(right, 0, frames), Is.InRange(-0.2d, 0.2d), $"seed {seed}");
                 Assert.That(LevelDecibels(MonoMix(left, right), 0, frames) - leftLevel, Is.InRange(-3.2d, 0d), $"seed {seed}: mono");
             }
