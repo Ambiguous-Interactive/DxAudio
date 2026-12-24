@@ -83,6 +83,17 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             Assert.That(string.IsNullOrWhiteSpace(hatAsset.Describe()), Is.False);
         }
 
+        [TestCase(" .5\t2  -1 ", true)]
+        [TestCase("1 nope 0", false)]
+        public void AStepSequencerAssetKeepsThePatternTextItIsGiven(string pattern, bool isValid)
+        {
+            using MadeObjects made = new();
+            DspStepSequencerAsset asset = made.Track(DspStepSequencerAsset.Create(new DspStepSequencerOptions { Pattern = pattern }));
+            Assert.That(asset.Pattern, Is.EqualTo(pattern));
+            Assert.That(asset.HasValidPattern, Is.EqualTo(isValid));
+            Assert.That(asset.CreateSource() != null, Is.EqualTo(isValid));
+        }
+
         [Test]
         public void LoopedDrumGraphAssetRendersViaClipSinkWithoutFalseFrameZeroTriggers()
         {

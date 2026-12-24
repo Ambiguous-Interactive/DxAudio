@@ -25,14 +25,14 @@ namespace WallstopStudios.DxAudio
         /// <inheritdoc cref="DspStepSequencer.MaximumValue"/>
         public float MaximumValue
         {
-            readonly get => _maximumValue ?? 1f;
+            readonly get => _maximumValue ?? DspStepSequencer.DefaultMaximumValue;
             set => _maximumValue = value;
         }
 
         /// <inheritdoc cref="DspStepSequencer.OutputMode"/>
         public DspStepSequencerOutputMode OutputMode
         {
-            readonly get => _outputMode ?? DspStepSequencerOutputMode.Gate;
+            readonly get => _outputMode ?? DspStepSequencer.DefaultOutputMode;
             set => _outputMode = value;
         }
 

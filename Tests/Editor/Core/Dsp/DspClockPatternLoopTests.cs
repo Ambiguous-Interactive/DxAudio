@@ -110,6 +110,7 @@ namespace WallstopStudios.DxAudio.Tests
             Assert.That(edges[3], Is.EqualTo(36_000));
         }
 
+        [SetCulture("de-DE")]
         [TestCase(null, "1 0 0 0")]
         [TestCase("0.333333343 0 1", "0.333333343 0 1")]
         [TestCase(" .5\t2  -1 ", "0.5 1 0")]

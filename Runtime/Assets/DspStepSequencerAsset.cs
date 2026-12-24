@@ -29,11 +29,11 @@ namespace WallstopStudios.DxAudio
 
         [SerializeField]
         [Tooltip("Scaled output value corresponding to step 1.")]
-        private float _maximumValue = 1f;
+        private float _maximumValue = DspStepSequencer.DefaultMaximumValue;
 
         [SerializeField]
         [Tooltip("Which control signal this sequencer outputs (Value, Gate, or StepIndex).")]
-        private DspStepSequencerOutputMode _outputMode = DspStepSequencerOutputMode.Gate;
+        private DspStepSequencerOutputMode _outputMode = DspStepSequencer.DefaultOutputMode;
 
         [Min(1)]
         [SerializeField]

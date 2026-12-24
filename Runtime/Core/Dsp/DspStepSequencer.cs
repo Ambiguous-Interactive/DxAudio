@@ -17,6 +17,8 @@ namespace WallstopStudios.DxAudio
         public const int MaximumGatePulseFrames = 48_000;
 
         internal const string DefaultPattern = "1 0 0 0";
+        internal const float DefaultMaximumValue = 1f;
+        internal const DspStepSequencerOutputMode DefaultOutputMode = DspStepSequencerOutputMode.Gate;
 
         public override string DisplayName => "Step Sequencer";
 
@@ -45,7 +47,7 @@ namespace WallstopStudios.DxAudio
         public float MaximumValue
         {
             get => _maximumValue;
-            set => _maximumValue = AudioMath.ClampFinite(value, MinimumValueBound, MaximumValueBound, 1f);
+            set => _maximumValue = AudioMath.ClampFinite(value, MinimumValueBound, MaximumValueBound, DefaultMaximumValue);
         }
 
         /// <summary>Which signal <see cref="Process"/> writes to the control stream.</summary>
@@ -71,8 +73,8 @@ namespace WallstopStudios.DxAudio
         private readonly float[] _steps = new float[MaximumSteps];
         private int _stepCount;
         private float _minimumValue;
-        private float _maximumValue = 1f;
-        private DspStepSequencerOutputMode _outputMode = DspStepSequencerOutputMode.Gate;
+        private float _maximumValue = DefaultMaximumValue;
+        private DspStepSequencerOutputMode _outputMode = DefaultOutputMode;
         private int _gatePulseFrames = DefaultGatePulseFrames;
         private int _channels;
         private int _currentStep = -1;
@@ -90,12 +92,12 @@ namespace WallstopStudios.DxAudio
                 value => MinimumValue = value
             );
             RegisterParameter(
-                new DspParameterDescriptor("maximumValue", "Maximum", MinimumValueBound, MaximumValueBound, 1f, DspParameterUnit.None, DspPortKind.Control),
+                new DspParameterDescriptor("maximumValue", "Maximum", MinimumValueBound, MaximumValueBound, DefaultMaximumValue, DspParameterUnit.None, DspPortKind.Control),
                 () => _maximumValue,
                 value => MaximumValue = value
             );
             RegisterParameter(
-                new DspParameterDescriptor("outputMode", "Output Mode", 1f, 3f, (float)DspStepSequencerOutputMode.Gate, DspParameterUnit.None, DspPortKind.Control),
+                new DspParameterDescriptor("outputMode", "Output Mode", 1f, 3f, (float)DefaultOutputMode, DspParameterUnit.None, DspPortKind.Control),
                 () => (float)_outputMode,
                 HandleOutputModeParameter
             );
@@ -402,7 +404,7 @@ namespace WallstopStudios.DxAudio
 
         private void HandleOutputModeParameter(float value)
         {
-            int rounded = (int)Math.Round(AudioMath.ClampFinite(value, 1f, 3f, (float)DspStepSequencerOutputMode.Gate));
+            int rounded = (int)Math.Round(AudioMath.ClampFinite(value, 1f, 3f, (float)DefaultOutputMode));
             if (rounded == 1)
             {
                 _outputMode = DspStepSequencerOutputMode.Value;
