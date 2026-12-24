@@ -37,9 +37,7 @@ namespace WallstopStudios.DxAudio.Editor
                 {
                     if (entry.Filter == stage)
                     {
-                        // The effect holds a damaged field to its range, so read what plays.
-                        DspFilter filter = (DspFilter)stage.CreateEffect();
-                        bands.Add(new DspEqCurveFit.Band(filter.FrequencyHz, filter.Quality, filter.PeakDecibels));
+                        bands.Add(new DspEqCurveFit.Band(stage.FrequencyHz, stage.Quality, stage.PeakDecibels));
                         break;
                     }
                 }

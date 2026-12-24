@@ -10,13 +10,13 @@ namespace WallstopStudios.DxAudio
         public DspFilterMode Mode => _mode;
 
         /// <inheritdoc cref="DspFilter.FrequencyHz" path="/summary"/>
-        public float FrequencyHz => _frequencyHz;
+        public float FrequencyHz => DspFilter.LimitFrequencyHz(_frequencyHz);
 
         /// <inheritdoc cref="DspFilter.Quality" path="/summary"/>
-        public float Quality => _quality;
+        public float Quality => DspFilter.LimitQuality(_quality);
 
         /// <inheritdoc cref="DspFilter.PeakDecibels" path="/summary"/>
-        public float PeakDecibels => _peakDecibels;
+        public float PeakDecibels => DspFilter.LimitPeakDecibels(_peakDecibels);
 
         [SerializeField]
         [Tooltip("Which part of the spectrum the stage keeps. The default, Low Pass, muffles the sound above the corner.")]
@@ -85,8 +85,8 @@ namespace WallstopStudios.DxAudio
 
         public override string Describe()
         {
-            string corner = $"{DescribeMode(_mode)} {_frequencyHz:0.#} Hz, Q {_quality:0.##}";
-            return _mode == DspFilterMode.Peak || _mode == DspFilterMode.Bell ? $"{corner}, {_peakDecibels:+0.#;-0.#;0} dB" : corner;
+            string corner = $"{DescribeMode(_mode)} {FrequencyHz:0.#} Hz, Q {Quality:0.##}";
+            return _mode == DspFilterMode.Peak || _mode == DspFilterMode.Bell ? $"{corner}, {PeakDecibels:+0.#;-0.#;0} dB" : corner;
         }
 
         public override DspEffect CreateEffect()

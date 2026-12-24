@@ -64,6 +64,15 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             return Convert.ToDouble(setting.GetValue(node), CultureInfo.InvariantCulture);
         }
 
+        /// <summary>The saved field of an asset for a setting of its node, which a property of the asset may correct.</summary>
+        private static FieldInfo FieldOf(Type assetType, string setting)
+        {
+            string name = "_" + char.ToLowerInvariant(setting[0]) + setting.Substring(1);
+            FieldInfo field = assetType.GetField(name, BindingFlags.Instance | BindingFlags.NonPublic);
+            Assert.That(field != null, $"{assetType.Name}.{name} is missing.");
+            return field;
+        }
+
         /// <summary>Adds an unset and an unnamed enum value, which an asset must replace, although a document or a filter can hold one.</summary>
         private static List<object> ValuesFor(Type settingType)
         {
@@ -103,6 +112,7 @@ namespace WallstopStudios.DxAudio.Tests.Editor
                         PropertyInfo stored = asset.GetType().GetProperty(other.Name);
                         Assert.That(stored != null, $"{asset.GetType().Name}.{other.Name} is missing.");
                         Assert.That(stored.GetValue(asset), Is.EqualTo(other.GetValue(expected)), $"The asset's {label}");
+                        Assert.That(FieldOf(asset.GetType(), other.Name).GetValue(asset), Is.EqualTo(other.GetValue(expected)), $"The saved {label}");
                         Assert.That(other.GetValue(node), Is.EqualTo(other.GetValue(expected)), $"The node's {label}");
                     }
                 }
@@ -145,9 +155,7 @@ namespace WallstopStudios.DxAudio.Tests.Editor
                     continue;
                 }
 
-                string name = "_" + char.ToLowerInvariant(setting.Name[0]) + setting.Name.Substring(1);
-                FieldInfo field = AssetType(optionsType).GetField(name, BindingFlags.Instance | BindingFlags.NonPublic);
-                Assert.That(field != null, $"{AssetType(optionsType).Name}.{name} is missing.");
+                FieldInfo field = FieldOf(AssetType(optionsType), setting.Name);
 
                 // A field with neither attribute shows no limit, so there is none to compare. Min shows that no highest value exists.
                 UnityEngine.RangeAttribute range = field.GetCustomAttribute<UnityEngine.RangeAttribute>();
@@ -164,6 +172,24 @@ namespace WallstopStudios.DxAudio.Tests.Editor
                 double highest = Limited(optionsType, setting, isWhole ? (object)int.MaxValue : float.MaxValue);
                 Assert.That(highest, Is.EqualTo(range != null ? range.max : unlimited), $"The highest {setting.Name}");
             }
+        }
+
+        [TestCase(float.NaN, float.NaN, float.NaN)]
+        [TestCase(1f, -5f, -100f)]
+        [TestCase(30_000f, 100f, 100f)]
+        public void ADamagedFilterAssetReportsTheSettingsThatPlay(float frequencyHz, float quality, float peakDecibels)
+        {
+            using MadeObjects made = new();
+            DspFilterAsset asset = made.Track(DspFilterAsset.Create(new DspFilterOptions { Mode = DspFilterMode.Bell }));
+            FieldOf(typeof(DspFilterAsset), nameof(DspFilterAsset.FrequencyHz)).SetValue(asset, frequencyHz);
+            FieldOf(typeof(DspFilterAsset), nameof(DspFilterAsset.Quality)).SetValue(asset, quality);
+            FieldOf(typeof(DspFilterAsset), nameof(DspFilterAsset.PeakDecibels)).SetValue(asset, peakDecibels);
+
+            DspFilter filter = (DspFilter)asset.CreateEffect();
+            Assert.That(asset.FrequencyHz, Is.EqualTo(filter.FrequencyHz));
+            Assert.That(asset.Quality, Is.EqualTo(filter.Quality));
+            Assert.That(asset.PeakDecibels, Is.EqualTo(filter.PeakDecibels));
+            Assert.That(asset.Describe(), Is.EqualTo(made.Track(DspFilterAsset.From(filter)).Describe()));
         }
 
         [Test]

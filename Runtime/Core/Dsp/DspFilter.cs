@@ -64,7 +64,7 @@ namespace WallstopStudios.DxAudio
             {
                 if (AudioMath.IsFinite(value))
                 {
-                    _frequencyHz = AudioMath.Clamp(value, MinimumFrequencyHz, MaximumFrequencyHz);
+                    _frequencyHz = LimitFrequencyHz(value);
                 }
             }
         }
@@ -83,7 +83,7 @@ namespace WallstopStudios.DxAudio
             {
                 if (AudioMath.IsFinite(value))
                 {
-                    _quality = AudioMath.Clamp(value, MinimumQuality, MaximumQuality);
+                    _quality = LimitQuality(value);
                 }
             }
         }
@@ -99,7 +99,7 @@ namespace WallstopStudios.DxAudio
             {
                 if (AudioMath.IsFinite(value))
                 {
-                    _peakDecibels = AudioMath.Clamp(value, MinimumPeakDecibels, MaximumPeakDecibels);
+                    _peakDecibels = LimitPeakDecibels(value);
                 }
             }
         }
@@ -156,6 +156,24 @@ namespace WallstopStudios.DxAudio
                 () => _peakDecibels,
                 value => PeakDecibels = value
             );
+        }
+
+        /// <summary>The nearest frequency that a filter takes, or the default for a value that is not finite.</summary>
+        internal static float LimitFrequencyHz(float value)
+        {
+            return AudioMath.ClampFinite(value, MinimumFrequencyHz, MaximumFrequencyHz, DefaultFrequencyHz);
+        }
+
+        /// <summary>The nearest quality that a filter takes, or the default for a value that is not finite.</summary>
+        internal static float LimitQuality(float value)
+        {
+            return AudioMath.ClampFinite(value, MinimumQuality, MaximumQuality, DefaultQuality);
+        }
+
+        /// <summary>The nearest peak that a filter takes, or 0 dB for a value that is not finite.</summary>
+        internal static float LimitPeakDecibels(float value)
+        {
+            return AudioMath.ClampFinite(value, MinimumPeakDecibels, MaximumPeakDecibels, 0f);
         }
 
         private static double Shape(DspFilterMode mode, double input, double band, double low, double damping, double peakGain)

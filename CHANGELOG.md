@@ -19,7 +19,6 @@ All notable changes to this package are documented here. The format follows [Kee
 
 - Render the saws, squares, triangles and pulses of `DspPolyBlepOscillator` in about half the time, with the same output ([#545](https://github.com/Ambiguous-Interactive/DxAudio/issues/545)).
 - **Breaking:** Write the ceiling of a limiter to graph JSON as `ceilingDecibels`, which 0.8.0 refuses; an old `ceiling` still loads, but one under -48 dB becomes -48 dB, where the import into Unity refused it ([#548](https://github.com/Ambiguous-Interactive/DxAudio/issues/548)).
-- Return the saved settings from the properties and `Describe()` of `DspFilterAsset`, as the other effect assets do; a damaged setting still plays within its limits ([#548](https://github.com/Ambiguous-Interactive/DxAudio/issues/548)).
 - **Breaking:** Limit `DspCompressor.ThresholdDecibels` to -60 to 0 dB, the range of `DspCompressorAsset`; a lower threshold becomes -60 dB, also from a graph JSON document ([#548](https://github.com/Ambiguous-Interactive/DxAudio/issues/548)).
 - List the accepted names when a graph JSON import refuses an enum name ([#544](https://github.com/Ambiguous-Interactive/DxAudio/issues/544)).
 
