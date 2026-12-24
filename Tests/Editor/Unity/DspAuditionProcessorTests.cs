@@ -85,7 +85,7 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             const int Rate = 48_000;
             const int Block = 64;
             DspChain chain = new();
-            chain.Add(new DspLimiter { LookaheadSeconds = 0f, Ceiling = 0.1f });
+            chain.Add(new DspLimiter { LookaheadSeconds = 0f, CeilingDecibels = AudioMath.LinearToDecibels(0.1f) });
             Assert.That(chain.TryPrepare(Rate, Block, 1), Is.True);
             DspFilter lowPass = new() { FrequencyHz = 1_000f };
             Assert.That(lowPass.TryPrepare(Rate, Block, 1), Is.True);
@@ -110,7 +110,7 @@ namespace WallstopStudios.DxAudio.Tests.Editor
         {
             DspAuditionProcessor processor = new(1_000, 8, 1);
             DspChain chain = new();
-            chain.Add(new DspLimiter { LookaheadSeconds = 0f, Ceiling = 0.2f });
+            chain.Add(new DspLimiter { LookaheadSeconds = 0f, CeilingDecibels = AudioMath.LinearToDecibels(0.2f) });
             Assert.That(chain.TryPrepare(1_000, 8, 1), Is.True);
             processor.Publish(new DspAuditionProcessor.Revision(1, new[] { new DspAuditionProcessor.Path(8, 1, chain, null) }));
             processor.SetMonitor(0.25f);

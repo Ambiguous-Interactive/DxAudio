@@ -24,7 +24,7 @@ namespace WallstopStudios.DxAudio.Tests.Editor
         public void AGraphAssetBuildsANodePerAuthoredNodeAndAFreshChainForEach()
         {
             using MadeObjects made = new();
-            DspChainAsset shared = made.Track(DspChainAsset.Create(new DspEffectAsset[] { made.Track(DspDistortionAsset.Create()) }));
+            DspChainAsset shared = made.Track(DspChainAsset.Create(new DspEffectAsset[] { made.Track(DspDistortionAsset.Create(DspDistortionOptions.Default)) }));
             DspGraphAsset asset = made.Track(
                 DspGraphAsset.Create(
                     new[] { new DspGraphNode("in", null), new DspGraphNode("left", shared), new DspGraphNode("right", shared), new DspGraphNode("out", null) },
@@ -51,7 +51,7 @@ namespace WallstopStudios.DxAudio.Tests.Editor
         {
             const int Frames = 32;
             using MadeObjects made = new();
-            DspChainAsset chain = made.Track(DspChainAsset.Create(new[] { made.Track(DspBitCrusherAsset.Create(bits: 1)) }));
+            DspChainAsset chain = made.Track(DspChainAsset.Create(new[] { made.Track(DspBitCrusherAsset.Create(new DspBitCrusherOptions { Bits = 1 })) }));
             DspGraphNode left = new("left", chain);
             DspGraphAsset asset = made.Track(
                 DspGraphAsset.Create(
@@ -164,7 +164,7 @@ namespace WallstopStudios.DxAudio.Tests.Editor
         {
             const int Frames = 32;
             using MadeObjects made = new();
-            DspChainAsset chain = made.Track(DspChainAsset.Create(new[] { made.Track(DspBitCrusherAsset.Create(bits: 1)) }));
+            DspChainAsset chain = made.Track(DspChainAsset.Create(new[] { made.Track(DspBitCrusherAsset.Create(new DspBitCrusherOptions { Bits = 1 })) }));
             DspGraphNode left = new("left", chain);
             DspGraphNode right = new("right", null);
             DspGraphAsset asset = made.Track(
@@ -402,8 +402,8 @@ namespace WallstopStudios.DxAudio.Tests.Editor
         {
             using MadeObjects made = new();
             AudioClip clip = Clip(made);
-            DspChainAsset firstChain = made.Track(DspChainAsset.Create(new DspEffectAsset[] { made.Track(DspDistortionAsset.Create(drive: 4f)) }));
-            DspChainAsset secondChain = made.Track(DspChainAsset.Create(new DspEffectAsset[] { made.Track(DspDistortionAsset.Create(drive: 12f)) }));
+            DspChainAsset firstChain = made.Track(DspChainAsset.Create(new DspEffectAsset[] { made.Track(DspDistortionAsset.Create(new DspDistortionOptions { Drive = 4f })) }));
+            DspChainAsset secondChain = made.Track(DspChainAsset.Create(new DspEffectAsset[] { made.Track(DspDistortionAsset.Create(new DspDistortionOptions { Drive = 12f })) }));
             DspGraphAsset firstGraph = made.Track(
                 DspGraphAsset.Create(new[] { new DspGraphNode("in", null), new DspGraphNode("out", null) }, new[] { new DspGraphEdge("in", "out") }, "in", "out")
             );
@@ -428,7 +428,7 @@ namespace WallstopStudios.DxAudio.Tests.Editor
         public void AnAuditionShowsTheModuleReturnAndItsOwnWires(bool solo)
         {
             using MadeObjects made = new();
-            DspChainAsset chain = made.Track(DspChainAsset.Create(new[] { made.Track(DspBitCrusherAsset.Create(bits: 1)) }));
+            DspChainAsset chain = made.Track(DspChainAsset.Create(new[] { made.Track(DspBitCrusherAsset.Create(new DspBitCrusherOptions { Bits = 1 })) }));
             DspGraphAsset module = made.Track(
                 DspGraphAsset.Create(new[] { new DspGraphNode("send", null), new DspGraphNode("crush", chain) }, new[] { new DspGraphEdge("send", "crush") }, "send", "crush")
             );
@@ -486,7 +486,7 @@ namespace WallstopStudios.DxAudio.Tests.Editor
         {
             using MadeObjects made = new();
             DspPolyBlepOscillatorAsset osc = made.Track(DspPolyBlepOscillatorAsset.Create(new DspPolyBlepOscillatorOptions { FrequencyHz = 220f }));
-            DspFilterAsset filter = made.Track(DspFilterAsset.Create(DspFilterMode.LowPass, 1_400f));
+            DspFilterAsset filter = made.Track(DspFilterAsset.Create(new DspFilterOptions { FrequencyHz = 1_400f }));
             DspChainAsset filterChain = made.Track(DspChainAsset.Create(new DspEffectAsset[] { filter }));
 
             DspGraphAsset voiceModule = made.Track(

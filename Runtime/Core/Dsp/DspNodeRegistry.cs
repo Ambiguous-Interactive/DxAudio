@@ -548,11 +548,12 @@ namespace WallstopStudios.DxAudio
                     .Float("peakDecibels", node => node.PeakDecibels, (node, value) => node.PeakDecibels = value)
                     .Build(),
                 Effect("effect.limiter", () => new DspLimiter())
-                    .Float("ceiling", node => node.Ceiling, (node, value) => node.Ceiling = value)
+                    // Up to 0.8.0, a document held the ceiling as a linear gain.
+                    .OldFloat("ceiling", (node, value) => node.CeilingDecibels = AudioMath.LinearToDecibels(value))
+                    .Float("ceilingDecibels", node => node.CeilingDecibels, (node, value) => node.CeilingDecibels = value)
                     .Float("lookaheadSeconds", node => node.LookaheadSeconds, (node, value) => node.LookaheadSeconds = value)
                     .Float("releaseSeconds", node => node.ReleaseSeconds, (node, value) => node.ReleaseSeconds = value)
-                    // Left out while off, so a sample-peak limiter still loads in a version that refuses unknown keys.
-                    .Bool("truePeak", node => node.TruePeak, (node, value) => node.TruePeak = value, omitFalse: true)
+                    .Bool("truePeak", node => node.TruePeak, (node, value) => node.TruePeak = value)
                     .Build(),
                 Effect("effect.noise-gate", () => new DspNoiseGate())
                     .Float("thresholdDecibels", node => node.ThresholdDecibels, (node, value) => node.ThresholdDecibels = value)

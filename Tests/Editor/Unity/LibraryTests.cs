@@ -523,7 +523,7 @@ namespace WallstopStudios.DxAudio.Tests.Editor
 
             SfxVariant[] variants = { Variant(made), Variant(made) };
             SfxCue leader = made.Track(SfxCue.Create(new SfxCueOptions(new[] { Variant(made) }) { Key = "leader" }));
-            DspChainAsset chain = made.Track(DspChainAsset.Create(new[] { made.Track(DspLimiterAsset.Create()) }));
+            DspChainAsset chain = made.Track(DspChainAsset.Create(new[] { made.Track(DspLimiterAsset.Create(DspLimiterOptions.Default)) }));
             DspGraphAsset graph = made.Track(
                 DspGraphAsset.Create(new[] { new DspGraphNode("in", null), new DspGraphNode("out", null) }, new[] { new DspGraphEdge("in", "out") }, "in", "out")
             );
@@ -619,7 +619,7 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             Assert.That(nonLoopingSilent.VolumeScale, Is.Zero);
             Assert.That(nonLoopingSilent.ClipLoadType, Is.EqualTo(MusicClipLoadType.Auto));
 
-            DspChainAsset chain = made.Track(DspChainAsset.Create(new[] { made.Track(DspLimiterAsset.Create()) }));
+            DspChainAsset chain = made.Track(DspChainAsset.Create(new[] { made.Track(DspLimiterAsset.Create(DspLimiterOptions.Default)) }));
             DspGraphAsset graph = made.Track(
                 DspGraphAsset.Create(new[] { new DspGraphNode("in", null), new DspGraphNode("out", null) }, new[] { new DspGraphEdge("in", "out") }, "in", "out")
             );
@@ -669,7 +669,7 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             SfxVariant[] variants = { Variant(made), Variant(made) };
             SfxVariant[] otherVariants = { Variant(made) };
             SfxCue leader = made.Track(SfxCue.Create(new SfxCueOptions(new[] { Variant(made) }) { Key = "leader" }));
-            DspChainAsset chain = made.Track(DspChainAsset.Create(new[] { made.Track(DspLimiterAsset.Create()) }));
+            DspChainAsset chain = made.Track(DspChainAsset.Create(new[] { made.Track(DspLimiterAsset.Create(DspLimiterOptions.Default)) }));
             DspGraphAsset graph = made.Track(
                 DspGraphAsset.Create(new[] { new DspGraphNode("in", null), new DspGraphNode("out", null) }, new[] { new DspGraphEdge("in", "out") }, "in", "out")
             );
@@ -822,7 +822,7 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             using MadeObjects made = new();
             AudioClip clip = Clip(made, seconds: 1f);
             AudioClip otherClip = Clip(made, seconds: 2f);
-            DspChainAsset chain = made.Track(DspChainAsset.Create(new[] { made.Track(DspLimiterAsset.Create()) }));
+            DspChainAsset chain = made.Track(DspChainAsset.Create(new[] { made.Track(DspLimiterAsset.Create(DspLimiterOptions.Default)) }));
             DspGraphAsset graph = made.Track(
                 DspGraphAsset.Create(new[] { new DspGraphNode("in", null), new DspGraphNode("out", null) }, new[] { new DspGraphEdge("in", "out") }, "in", "out")
             );

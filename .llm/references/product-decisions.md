@@ -181,8 +181,8 @@ of a type that no release had ([#545](https://github.com/Ambiguous-Interactive/D
 ## Fluent builders on options structs
 
 **Decision:** each asset type is created from one options struct, never from loose parameters
-([#548](https://github.com/Ambiguous-Interactive/DxAudio/issues/548)). `SfxCue`, `MusicTrack`, every DSP source
-and seven DSP effects do this, and #548 converts the older assets. Every options struct exposes non-mutating,
+([#548](https://github.com/Ambiguous-Interactive/DxAudio/issues/548)). `SfxCue`, `MusicTrack` and every DSP source
+and effect do this, and #548 converts the older assets. Every options struct exposes non-mutating,
 zero-allocation `readonly` fluent `With*` methods covering every option property alongside standard property setters and object initializers
 ([#471](https://github.com/Ambiguous-Interactive/DxAudio/issues/471)).
 
@@ -191,7 +191,8 @@ Each `With*` method copies `this`, assigns through the property setter, and retu
 nullable field, where null means "not set", so an explicit `false` or `0` replaces the default. The older structs pair
 the field with a `_has*` flag, and #548 changes them too.
 
-A converted DSP asset repeats no range. `Create` sets the options on a new source or effect, whose setters own the ranges, and
+A converted DSP asset repeats no range and converts no unit: the effect, the options, the asset and the document hold the
+same number. `Create` sets the options on a new source or effect, whose setters own the ranges, and
 the internal `From` reads the values back. The graph JSON import calls `From` as well. `DspOptionsTests`,
 `DspAssetCreateTests` and `DspGraphJsonUnityTests` find each `Dsp*Options` struct by name and hold it to this contract, which
 includes the limits in the Inspector and a JSON round trip. A new struct needs an entry

@@ -486,8 +486,17 @@ namespace WallstopStudios.DxAudio.Tests.Editor
         public void ChainMeterSkipsReorderedStagesUntilTheyMatchAgain()
         {
             using MadeObjects made = new();
-            DspNoiseGateAsset gate = made.Track(DspNoiseGateAsset.Create(-6f, 0f, 0f));
-            DspLimiterAsset limiter = made.Track(DspLimiterAsset.Create(ceilingDecibels: -18f, lookaheadSeconds: 0f));
+            DspNoiseGateAsset gate = made.Track(
+                DspNoiseGateAsset.Create(
+                    new DspNoiseGateOptions
+                    {
+                        ThresholdDecibels = -6f,
+                        AttackSeconds = 0f,
+                        ReleaseSeconds = 0f,
+                    }
+                )
+            );
+            DspLimiterAsset limiter = made.Track(DspLimiterAsset.Create(new DspLimiterOptions { CeilingDecibels = -18f, LookaheadSeconds = 0f }));
             DspChainAsset chain = made.Track(DspChainAsset.Create(new DspEffectAsset[] { gate, limiter }));
             AudioMixBus bus = made.Track(new GameObject("Meter bus")).AddComponent<AudioMixBus>();
             bus.Chain = chain;
@@ -743,7 +752,7 @@ namespace WallstopStudios.DxAudio.Tests.Editor
         public void StructuredFindingsPreserveTheLocationsWhenALibraryOwnsTheGraph()
         {
             using MadeObjects made = new();
-            DspChainAsset chain = made.Track(DspChainAsset.Create(new DspEffectAsset[] { made.Track(DspLimiterAsset.Create()), null }));
+            DspChainAsset chain = made.Track(DspChainAsset.Create(new DspEffectAsset[] { made.Track(DspLimiterAsset.Create(DspLimiterOptions.Default)), null }));
             DspGraphAsset graph = made.Track(DspGraphAsset.Create(new[] { new DspGraphNode("Input", chain) }, null, "Input", "Input"));
             SfxCue cue = made.Track(SfxCue.Create(new SfxCueOptions(new[] { Variant(made) }) { Graph = graph, Key = "Gate" }));
             SfxLibrary library = made.Track(SfxLibrary.Create(new[] { cue, cue, null }));
@@ -963,7 +972,7 @@ namespace WallstopStudios.DxAudio.Tests.Editor
         public void GraphCardsAndRackIdentifyTheSameStagesAndKeepTheHighestSeverity()
         {
             using MadeObjects made = new();
-            DspEffectAsset effect = made.Track(DspBitCrusherAsset.Create(bits: 6));
+            DspEffectAsset effect = made.Track(DspBitCrusherAsset.Create(new DspBitCrusherOptions { Bits = 6 }));
             effect.name = string.Empty;
             DspChainAsset chain = made.Track(DspChainAsset.Create(new[] { effect, null }));
             DspGraphAsset graph = made.Track(DspGraphAsset.Create(new[] { new DspGraphNode("Crunch", chain) }, null, "", ""));
@@ -1062,7 +1071,13 @@ namespace WallstopStudios.DxAudio.Tests.Editor
         {
             using MadeObjects made = new();
             DspChainAsset chain = made.Track(
-                DspChainAsset.Create(new DspEffectAsset[] { made.Track(DspBitCrusherAsset.Create(bits: 6)), made.Track(DspLimiterAsset.Create(ceilingDecibels: -3f)) })
+                DspChainAsset.Create(
+                    new DspEffectAsset[]
+                    {
+                        made.Track(DspBitCrusherAsset.Create(new DspBitCrusherOptions { Bits = 6 })),
+                        made.Track(DspLimiterAsset.Create(new DspLimiterOptions { CeilingDecibels = -3f })),
+                    }
+                )
             );
             SfxCue cue = made.Track(SfxCue.Create(new SfxCueOptions(new[] { Variant(made) }) { Chain = chain }));
 
@@ -1100,7 +1115,14 @@ namespace WallstopStudios.DxAudio.Tests.Editor
         {
             using MadeObjects made = new();
             DspChainAsset chain = made.Track(
-                DspChainAsset.Create(new DspEffectAsset[] { made.Track(DspBitCrusherAsset.Create(bits: 6)), null, made.Track(DspLimiterAsset.Create()) })
+                DspChainAsset.Create(
+                    new DspEffectAsset[]
+                    {
+                        made.Track(DspBitCrusherAsset.Create(new DspBitCrusherOptions { Bits = 6 })),
+                        null,
+                        made.Track(DspLimiterAsset.Create(DspLimiterOptions.Default)),
+                    }
+                )
             );
             UnityEditor.Editor editor = null;
             try

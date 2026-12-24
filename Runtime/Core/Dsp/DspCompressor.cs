@@ -16,12 +16,17 @@ namespace WallstopStudios.DxAudio
         public const float DefaultThresholdDecibels = -24f;
         public const float DefaultRatio = 4f;
 
-        private const float MinimumMakeupDecibels = -60f;
-        private const float MaximumMakeupDecibels = 24f;
+        internal const float MinimumThresholdDecibels = -60f;
+        internal const float MinimumRatio = 1f;
+        internal const float MaximumRatio = 100f;
+        internal const float DefaultAttackSeconds = 0.005f;
+        internal const float DefaultReleaseSeconds = 0.1f;
+        internal const float MinimumMakeupDecibels = -60f;
+        internal const float MaximumMakeupDecibels = 24f;
 
         public override string DisplayName => "Compressor";
 
-        /// <summary>The level where reduction starts, in dBFS.</summary>
+        /// <summary>The level where reduction starts, from -60 to 0 dBFS.</summary>
         public float ThresholdDecibels
         {
             get => _thresholdDecibels;
@@ -29,12 +34,12 @@ namespace WallstopStudios.DxAudio
             {
                 if (AudioMath.IsFinite(value))
                 {
-                    _thresholdDecibels = value;
+                    _thresholdDecibels = AudioMath.Clamp(value, MinimumThresholdDecibels, 0f);
                 }
             }
         }
 
-        /// <summary>Decibels over the threshold for each decibel that leaves, clamped to one or more.</summary>
+        /// <summary>Decibels over the threshold for each decibel that leaves, from 1 to 100.</summary>
         public float Ratio
         {
             get => _ratio;
@@ -42,7 +47,7 @@ namespace WallstopStudios.DxAudio
             {
                 if (AudioMath.IsFinite(value))
                 {
-                    _ratio = AudioMath.Clamp(value, 1f, 100f);
+                    _ratio = AudioMath.Clamp(value, MinimumRatio, MaximumRatio);
                 }
             }
         }
@@ -115,8 +120,8 @@ namespace WallstopStudios.DxAudio
         {
             _thresholdDecibels = DefaultThresholdDecibels;
             _ratio = DefaultRatio;
-            _attackSeconds = 0.005f;
-            _releaseSeconds = 0.1f;
+            _attackSeconds = DefaultAttackSeconds;
+            _releaseSeconds = DefaultReleaseSeconds;
             _makeupDecibels = 0f;
             _appliedThresholdDecibels = float.NaN;
             _appliedAttackSeconds = float.NaN;
@@ -160,10 +165,7 @@ namespace WallstopStudios.DxAudio
                 double targetDecibels = 0d;
                 if (thresholdLinear < peak)
                 {
-                    /*
-                        Full-range decibels, not the mixer helpers: those floor a level at -80 dB, which would
-                        turn a threshold below that into silence and reduce a signal under its own threshold.
-                    */
+                    // Stays in double: AudioMath.LinearToDecibels rounds the level to a float.
                     double levelDecibels = 20d * Math.Log10(peak);
                     targetDecibels = -(levelDecibels - thresholdDecibels) * slope;
                 }

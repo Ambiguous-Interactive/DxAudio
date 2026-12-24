@@ -97,7 +97,7 @@ namespace WallstopStudios.DxAudio.Tests.Editor
         [Test]
         public void TheLimiterPassesASignalBelowItsCeilingUntouched()
         {
-            DspLimiter limiter = new() { Ceiling = 0.5f, LookaheadSeconds = 0.0015f };
+            DspLimiter limiter = new() { CeilingDecibels = AudioMath.LinearToDecibels(0.5f), LookaheadSeconds = 0.0015f };
             float[] source = Sine(440f, 0.1f, 4_800);
 
             Prepare(limiter);
@@ -121,7 +121,7 @@ namespace WallstopStudios.DxAudio.Tests.Editor
         {
             DspLimiter limiter = new()
             {
-                Ceiling = 0.5f,
+                CeilingDecibels = AudioMath.LinearToDecibels(0.5f),
                 LookaheadSeconds = 0.0015f,
                 ReleaseSeconds = 0.05f,
             };
@@ -135,12 +135,24 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             Assert.That(limiter.GainReductionDecibels, Is.LessThan(-5f), "the reduction is reported for a meter");
         }
 
+        [TestCase(6f, 0f)]
+        [TestCase(-60f, -48f)]
+        public void ACeilingOutOfItsRangePlaysAtTheNearestLimit(float ceilingDecibels, float limitDecibels)
+        {
+            DspLimiter limiter = new() { CeilingDecibels = ceilingDecibels };
+            Assert.That(limiter.CeilingDecibels, Is.EqualTo(limitDecibels));
+
+            Prepare(limiter);
+            float[] output = Render(limiter, Sine(1_000f, 4f, 9_600));
+            Assert.That(Peak(output, 2_400), Is.EqualTo(AudioMath.DecibelsToLinear(limitDecibels)).Within(1).Percent);
+        }
+
         [Test]
         public void TheLimiterHoldsASparsePeakUnderTheCeiling()
         {
             DspLimiter limiter = new()
             {
-                Ceiling = 0.1f,
+                CeilingDecibels = AudioMath.LinearToDecibels(0.1f),
                 LookaheadSeconds = 0.005f,
                 ReleaseSeconds = 0.05f,
             };
@@ -158,7 +170,7 @@ namespace WallstopStudios.DxAudio.Tests.Editor
         {
             DspLimiter limiter = new()
             {
-                Ceiling = 1f,
+                CeilingDecibels = 0f,
                 LookaheadSeconds = 1f / SampleRate,
                 ReleaseSeconds = 0.05f,
             };
@@ -167,7 +179,7 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             loud[0] = 1f;
             _ = Render(limiter, loud);
 
-            limiter.Ceiling = 0.5f;
+            limiter.CeilingDecibels = AudioMath.LinearToDecibels(0.5f);
             float[] output = Render(limiter, new float[1]);
 
             Assert.That(output[0], Is.EqualTo(0.5f).Within(0.001f), "the frame that leaves is measured against the ceiling of its own block");
@@ -178,7 +190,7 @@ namespace WallstopStudios.DxAudio.Tests.Editor
         {
             DspLimiter limiter = new()
             {
-                Ceiling = 0.5f,
+                CeilingDecibels = AudioMath.LinearToDecibels(0.5f),
                 LookaheadSeconds = 0.005f,
                 ReleaseSeconds = 0f,
             };
@@ -213,7 +225,7 @@ namespace WallstopStudios.DxAudio.Tests.Editor
         {
             DspLimiter limiter = new()
             {
-                Ceiling = 0.5f,
+                CeilingDecibels = AudioMath.LinearToDecibels(0.5f),
                 LookaheadSeconds = 1f,
                 ReleaseSeconds = 0f,
             };
@@ -229,7 +241,7 @@ namespace WallstopStudios.DxAudio.Tests.Editor
         [Test]
         public void TheLimiterWithoutLookaheadStillHoldsTheCeiling()
         {
-            DspLimiter limiter = new() { Ceiling = 0.25f, LookaheadSeconds = 0f };
+            DspLimiter limiter = new() { CeilingDecibels = AudioMath.LinearToDecibels(0.25f), LookaheadSeconds = 0f };
             float[] source = Sine(1_000f, 1f, 4_800);
 
             Prepare(limiter);
@@ -244,7 +256,7 @@ namespace WallstopStudios.DxAudio.Tests.Editor
         {
             DspLimiter limiter = new()
             {
-                Ceiling = 0.5f,
+                CeilingDecibels = AudioMath.LinearToDecibels(0.5f),
                 LookaheadSeconds = 0.0015f,
                 ReleaseSeconds = 0.05f,
             };
@@ -263,7 +275,7 @@ namespace WallstopStudios.DxAudio.Tests.Editor
         {
             DspLimiter limiter = new()
             {
-                Ceiling = 0.5f,
+                CeilingDecibels = AudioMath.LinearToDecibels(0.5f),
                 LookaheadSeconds = 1f,
                 ReleaseSeconds = 0f,
             };
@@ -286,7 +298,7 @@ namespace WallstopStudios.DxAudio.Tests.Editor
         {
             DspLimiter limiter = new()
             {
-                Ceiling = 0.5f,
+                CeilingDecibels = AudioMath.LinearToDecibels(0.5f),
                 LookaheadSeconds = 0f,
                 ReleaseSeconds = 0.05f,
             };
@@ -340,16 +352,17 @@ namespace WallstopStudios.DxAudio.Tests.Editor
         }
 
         [Test]
-        public void TheCompressorLeavesASignalBelowADeepThresholdAlone()
+        public void TheCompressorLeavesASignalBelowItsLowestThresholdAlone()
         {
             DspCompressor compressor = new() { ThresholdDecibels = -90f, Ratio = 4f };
-            float[] source = Constant(0.00001f, 4_800);
+            Assert.That(compressor.ThresholdDecibels, Is.EqualTo(-60f), "a deeper threshold moves to the lowest one");
+            float[] source = Constant(0.0009f, 4_800);
 
             Prepare(compressor);
             float[] output = Render(compressor, source);
 
-            Assert.That(compressor.GainReductionDecibels, Is.Zero.Within(0.001f), "-100 dBFS is under a -90 dB threshold");
-            Assert.That(output[output.Length - 1], Is.EqualTo(0.00001f).Within(0.000001f));
+            Assert.That(compressor.GainReductionDecibels, Is.Zero.Within(0.001f), "-60.9 dBFS is under a -60 dB threshold");
+            Assert.That(output[output.Length - 1], Is.EqualTo(0.0009f).Within(0.000001f));
         }
 
         [Test]
@@ -478,12 +491,12 @@ namespace WallstopStudios.DxAudio.Tests.Editor
         {
             DspLimiter limiter = new();
             DspCompressor compressor = new();
-            float ceiling = limiter.Ceiling;
+            float ceiling = limiter.CeilingDecibels;
             float release = limiter.ReleaseSeconds;
             float threshold = compressor.ThresholdDecibels;
             float ratio = compressor.Ratio;
 
-            limiter.Ceiling = float.NaN;
+            limiter.CeilingDecibels = float.NaN;
             limiter.LookaheadSeconds = float.PositiveInfinity;
             limiter.ReleaseSeconds = float.NaN;
             compressor.ThresholdDecibels = float.NaN;
@@ -491,7 +504,7 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             compressor.AttackSeconds = float.NaN;
             compressor.MakeupDecibels = float.NaN;
 
-            Assert.That(limiter.Ceiling, Is.EqualTo(ceiling));
+            Assert.That(limiter.CeilingDecibels, Is.EqualTo(ceiling));
             Assert.That(limiter.LookaheadSeconds, Is.EqualTo(0.005f));
             Assert.That(limiter.ReleaseSeconds, Is.EqualTo(release));
             Assert.That(compressor.ThresholdDecibels, Is.EqualTo(threshold));
@@ -527,7 +540,7 @@ namespace WallstopStudios.DxAudio.Tests.Editor
         {
             DspLimiter limiter = new()
             {
-                Ceiling = 0.5f,
+                CeilingDecibels = AudioMath.LinearToDecibels(0.5f),
                 LookaheadSeconds = 0.0015f,
                 ReleaseSeconds = 0.05f,
             };
@@ -563,7 +576,7 @@ namespace WallstopStudios.DxAudio.Tests.Editor
         {
             DspLimiter limiter = new()
             {
-                Ceiling = 0.5f,
+                CeilingDecibels = AudioMath.LinearToDecibels(0.5f),
                 LookaheadSeconds = 0f,
                 ReleaseSeconds = 600f,
             };

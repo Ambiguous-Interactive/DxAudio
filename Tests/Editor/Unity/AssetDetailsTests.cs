@@ -167,7 +167,7 @@ namespace WallstopStudios.DxAudio.Tests.Editor
         public void AToolCanSelectAndInspectAGraphWithoutChangingTheAsset()
         {
             using MadeObjects made = new();
-            DspChainAsset chain = made.Track(DspChainAsset.Create(new[] { made.Track(DspBitCrusherAsset.Create(bits: 1)) }));
+            DspChainAsset chain = made.Track(DspChainAsset.Create(new[] { made.Track(DspBitCrusherAsset.Create(new DspBitCrusherOptions { Bits = 1 })) }));
             DspGraphAsset graph = made.Track(
                 DspGraphAsset.Create(
                     new[] { new DspGraphNode("in", null), new DspGraphNode("fx", chain), new DspGraphNode("out", null) },

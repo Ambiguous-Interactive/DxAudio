@@ -34,8 +34,10 @@ namespace WallstopStudios.DxAudio
         /// </remarks>
         public const int MinimumTruePeakLatencySamples = 48;
 
-        private const float QuietestCeiling = 0.0001f;
-        private const float MaximumLookaheadSeconds = 1f;
+        internal const float MinimumCeilingDecibels = -48f;
+        internal const float DefaultLookaheadSeconds = 0.005f;
+        internal const float MaximumLookaheadSeconds = 1f;
+        internal const float DefaultReleaseSeconds = 0.05f;
 
         /*
             The meter's points at frame n read samples n - 11 to n, so the gain has to be down for all twelve. A peak
@@ -56,20 +58,21 @@ namespace WallstopStudios.DxAudio
 
         public override string DisplayName => "Limiter";
 
-        /// <summary>The loudest sample that leaves the limiter, as a linear gain; with <see cref="TruePeak"/>, the loudest true peak.</summary>
+        /// <summary>The loudest sample that leaves the limiter, from -48 to 0 dBFS; with <see cref="TruePeak"/>, the loudest true peak, in dBTP.</summary>
         /// <remarks>
-        /// Clamped between a hair above silence and full scale; a limiter never lifts a signal. A lowered ceiling
-        /// holds every sample at once. In true-peak mode it holds the peaks between samples again 11 samples after the
-        /// lookahead has passed, when the samples measured against the old ceiling have left the meter's window.
+        /// A lowered ceiling holds every sample at once. In true-peak mode it holds the peaks between samples again 11
+        /// samples after the lookahead has passed, when the samples measured against the old ceiling have left the
+        /// meter's window.
         /// </remarks>
-        public float Ceiling
+        public float CeilingDecibels
         {
-            get => _ceiling;
+            get => _ceilingDecibels;
             set
             {
                 if (AudioMath.IsFinite(value))
                 {
-                    _ceiling = AudioMath.Clamp(value, QuietestCeiling, 1f);
+                    _ceilingDecibels = AudioMath.Clamp(value, MinimumCeilingDecibels, 0f);
+                    _ceiling = AudioMath.DecibelsToLinear(_ceilingDecibels);
                 }
             }
         }
@@ -120,6 +123,7 @@ namespace WallstopStudios.DxAudio
         /// <summary>How far the gain is currently held down, in decibels; zero is not limiting.</summary>
         public override float GainReductionDecibels => AudioMath.LinearToDecibels(_lastGain);
 
+        private float _ceilingDecibels;
         private float _ceiling;
         private float _lookaheadSeconds;
         private float _releaseSeconds;
@@ -143,9 +147,9 @@ namespace WallstopStudios.DxAudio
 
         public DspLimiter()
         {
-            _ceiling = AudioMath.DecibelsToLinear(DefaultCeilingDecibels);
-            _lookaheadSeconds = 0.005f;
-            _releaseSeconds = 0.05f;
+            CeilingDecibels = DefaultCeilingDecibels;
+            _lookaheadSeconds = DefaultLookaheadSeconds;
+            _releaseSeconds = DefaultReleaseSeconds;
             _appliedReleaseSeconds = float.NaN;
             _delay = Array.Empty<float>();
             _ramp = Array.Empty<int>();

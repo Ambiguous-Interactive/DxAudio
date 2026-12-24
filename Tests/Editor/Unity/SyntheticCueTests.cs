@@ -27,7 +27,7 @@ namespace WallstopStudios.DxAudio.Tests.Editor
                     }
                 )
             );
-            DspFilterAsset filter = made.Track(DspFilterAsset.Create(DspFilterMode.LowPass, frequencyHz: cutoffHz));
+            DspFilterAsset filter = made.Track(DspFilterAsset.Create(new DspFilterOptions { FrequencyHz = cutoffHz }));
             DspChainAsset chain = made.Track(DspChainAsset.Create(new DspEffectAsset[] { filter }));
             return made.Track(
                 DspGraphAsset.CreateSourceGraph(new[] { DspGraphNode.ForSource("hit", resonator), new DspGraphNode("out", chain) }, new[] { new DspGraphEdge("hit", "out") }, "out")
@@ -182,7 +182,7 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             Assert.That(built.TryGetSource(hitIndex, out _), Is.True);
 
             DspNoiseAsset noise = made.Track(DspNoiseAsset.Create(DspNoiseOptions.Default));
-            DspChainAsset chain = made.Track(DspChainAsset.Create(new DspEffectAsset[] { made.Track(DspLimiterAsset.Create()) }));
+            DspChainAsset chain = made.Track(DspChainAsset.Create(new DspEffectAsset[] { made.Track(DspLimiterAsset.Create(DspLimiterOptions.Default)) }));
             DspGraphAsset incomingToSource = made.Track(
                 DspGraphAsset.CreateSourceGraph(
                     new[] { DspGraphNode.ForSource("a", noise), DspGraphNode.ForSource("b", noise), new DspGraphNode("out", null) },
@@ -600,7 +600,7 @@ namespace WallstopStudios.DxAudio.Tests.Editor
         public void ValidatorAndDiagnosticsReportWebUnsupportedDspWithoutFlaggingPureSyntheticCues()
         {
             using MadeObjects made = new();
-            DspChainAsset chain = made.Track(DspChainAsset.Create(new DspEffectAsset[] { made.Track(DspLimiterAsset.Create()) }));
+            DspChainAsset chain = made.Track(DspChainAsset.Create(new DspEffectAsset[] { made.Track(DspLimiterAsset.Create(DspLimiterOptions.Default)) }));
             DspGraphAsset synthGraph = CreateImpactGraph(made);
 
             SfxCue chainedCue = made.Track(SfxCue.Create(new SfxCueOptions(new[] { new SfxVariant(Clip(made)) }) { Key = "chained", Chain = chain }));

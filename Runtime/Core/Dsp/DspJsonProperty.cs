@@ -11,7 +11,7 @@ namespace WallstopStudios.DxAudio
         /// <summary>The names this property accepts, or empty when it does not take a name.</summary>
         internal IReadOnlyList<string> Choices { get; }
 
-        /// <summary>Returns the node's value, or null to leave the property out of the document.</summary>
+        /// <summary>Returns the node's value, or null to leave the property out of the document. Null itself for a key that only an older document has.</summary>
         internal Func<object, DspJsonValue> Write { get; }
 
         /// <summary>Gives the node a value. Returns null, or what the value must be when the node refuses it.</summary>

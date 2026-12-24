@@ -6,26 +6,36 @@ namespace WallstopStudios.DxAudio
     [CreateAssetMenu(fileName = "DspDistortion", menuName = "Wallstop Studios/DxAudio/DSP/Distortion")]
     public sealed class DspDistortionAsset : DspEffectAsset
     {
+        /// <inheritdoc cref="DspDistortion.Drive" path="/summary"/>
         public float Drive => _drive;
 
+        /// <inheritdoc cref="DspDistortion.ToneHz" path="/summary"/>
         public float ToneHz => _toneHz;
 
-        [Range(0.01f, 100f)]
+        [Range(DspDistortion.MinimumDrive, DspDistortion.MaximumDrive)]
         [SerializeField]
         [Tooltip("Pre-gain into the shape. One is its own curve; higher bends more of the signal.")]
-        private float _drive = 1f;
+        private float _drive = DspDistortion.DefaultDrive;
 
-        [Min(20f)]
+        [Min(DspDistortion.MinimumToneHz)]
         [SerializeField]
         [Tooltip("The corner of the tone control, in hertz. Lower is darker; twenty kilohertz passes the shaper's top.")]
         private float _toneHz = DspDistortion.OpenToneHz;
 
-        /// <summary>Builds a distortion asset in code, for tests and for games that author audio at runtime.</summary>
-        public static DspDistortionAsset Create(float drive = 1f, float toneHz = DspDistortion.OpenToneHz)
+        /// <summary>Builds a distortion asset in code. A value out of range moves to the nearest limit, and an invalid one becomes the default.</summary>
+        public static DspDistortionAsset Create(in DspDistortionOptions options)
+        {
+            // The effect owns the ranges, so its setters apply them.
+            DspDistortion effect = new() { Drive = options.Drive, ToneHz = options.ToneHz };
+            return From(effect);
+        }
+
+        /// <summary>Builds an asset with the settings of <paramref name="effect"/>.</summary>
+        internal static DspDistortionAsset From(DspDistortion effect)
         {
             DspDistortionAsset asset = CreateInstance<DspDistortionAsset>();
-            asset._drive = Mathf.Clamp(drive, 0.01f, 100f);
-            asset._toneHz = Mathf.Max(20f, toneHz);
+            asset._drive = effect.Drive;
+            asset._toneHz = effect.ToneHz;
             return asset;
         }
 

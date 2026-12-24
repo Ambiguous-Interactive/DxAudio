@@ -493,7 +493,7 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             DspEqCurveFit.Result updatedFit = DspEqCurveFit.FitDrawing(updated, UpdatedRate, 3);
             Assert.That(updatedFit.Bands.Count, Is.GreaterThan(1));
 
-            DspFilterAsset manual = DspFilterAsset.Create();
+            DspFilterAsset manual = DspFilterAsset.Create(DspFilterOptions.Default);
             try
             {
                 DspChainAsset chain = DspEqCurveAsset.SaveChain(chainPath, original, InitialRate, 1, originalFit);
@@ -584,7 +584,7 @@ namespace WallstopStudios.DxAudio.Tests.Editor
         public void AChainWithoutSavedSettingsKeepsItsExistingStages()
         {
             using MadeObjects made = new();
-            DspFilterAsset stage = made.Track(DspFilterAsset.Create());
+            DspFilterAsset stage = made.Track(DspFilterAsset.Create(DspFilterOptions.Default));
             DspChainAsset chain = made.Track(DspChainAsset.Create(new[] { stage }));
             DspEqCurveAuthoring inspector = new(chain);
             Assert.That(DspEqCurveAsset.ReadSettings(chain) == null, Is.True);
@@ -602,7 +602,7 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             float[] target = DspEqCurveFit.CreateTarget(DspEqCurveFit.Preset.OverlappingBoosts);
             DspEqCurveFit.Result fit = DspEqCurveFit.FitDrawing(target, Rate, BandLimit);
             Assert.That(fit.Bands.Count, Is.EqualTo(BandLimit));
-            DspDistortionAsset manual = DspDistortionAsset.Create(4f);
+            DspDistortionAsset manual = DspDistortionAsset.Create(new DspDistortionOptions { Drive = 4f });
             try
             {
                 DspChainAsset chain = DspEqCurveAsset.SaveChain(path, target, Rate, BandLimit, fit);

@@ -99,7 +99,7 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             DspLimiter limiter = new()
             {
                 TruePeak = true,
-                Ceiling = AudioMath.DecibelsToLinear(-1f),
+                CeilingDecibels = -1f,
                 ReleaseSeconds = 0.02f,
             };
             Assert.That(limiter.TryPrepare(SampleRate, BlockFrames, channels), Is.True);
@@ -340,7 +340,7 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             DspLimiter limiter = new()
             {
                 TruePeak = true,
-                Ceiling = ceiling,
+                CeilingDecibels = ceilingDecibels,
                 LookaheadSeconds = lookaheadSeconds,
                 ReleaseSeconds = releaseSeconds,
             };
@@ -362,7 +362,7 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             DspLimiter limiter = new()
             {
                 TruePeak = true,
-                Ceiling = ceiling,
+                CeilingDecibels = -2f,
                 ReleaseSeconds = 0.01f,
             };
             Assert.That(limiter.TryPrepare(sampleRate, BlockFrames, channels), Is.True);
@@ -389,7 +389,7 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             DspLimiter limiter = new()
             {
                 TruePeak = true,
-                Ceiling = ceiling,
+                CeilingDecibels = -1f,
                 LookaheadSeconds = lookaheadSeconds,
                 ReleaseSeconds = releaseSeconds,
             };
@@ -458,7 +458,7 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             DspLimiter limiter = new()
             {
                 TruePeak = true,
-                Ceiling = ceiling,
+                CeilingDecibels = -1f,
                 LookaheadSeconds = lookaheadSeconds,
             };
             Assert.That(limiter.TryPrepare(SampleRate, BlockFrames, 1), Is.True);
@@ -503,7 +503,7 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             DspLimiter limiter = new()
             {
                 TruePeak = true,
-                Ceiling = ceiling,
+                CeilingDecibels = -1f,
                 LookaheadSeconds = lookaheadSeconds,
                 ReleaseSeconds = releaseSeconds,
             };
@@ -554,7 +554,7 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             }
 
             float ceiling = AudioMath.DecibelsToLinear(-1f);
-            DspLimiter limiter = new() { Ceiling = ceiling };
+            DspLimiter limiter = new() { CeilingDecibels = -1f };
             Assert.That(limiter.TruePeak, Is.False, "sample-peak mode is the default");
             Assert.That(limiter.TryPrepare(SampleRate, BlockFrames, 1), Is.True);
 
@@ -571,7 +571,7 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             const int channels = 2;
             const int blocksPerRead = 3;
             float[] output = Signal("stereo mix");
-            DspLimiter limiter = new() { TruePeak = true, Ceiling = AudioMath.DecibelsToLinear(-3f) };
+            DspLimiter limiter = new() { TruePeak = true, CeilingDecibels = -3f };
             Assert.That(limiter.TryPrepare(SampleRate, BlockFrames, channels), Is.True);
             Assert.That(limiter.TryReadTruePeak(out float unread), Is.False, "nothing has left the limiter yet");
             Assert.That(unread, Is.EqualTo(AudioMath.SilentDecibels));
@@ -594,7 +594,7 @@ namespace WallstopStudios.DxAudio.Tests.Editor
 
             Assert.That(limiter.GainReductionDecibels, Is.LessThan(-1f), "the gain reduction is still reported");
 
-            DspLimiter samplePeak = new() { Ceiling = AudioMath.DecibelsToLinear(-3f) };
+            DspLimiter samplePeak = new() { CeilingDecibels = -3f };
             Assert.That(samplePeak.TryPrepare(SampleRate, BlockFrames, channels), Is.True);
             _ = Render(samplePeak, Signal("stereo mix"), channels, BlockFrames);
             Assert.That(samplePeak.TryReadTruePeak(out _), Is.False, "sample-peak mode does not pay for a meter");
@@ -603,7 +603,7 @@ namespace WallstopStudios.DxAudio.Tests.Editor
         [Test]
         public void TrueModeDelaysAtLeastItsMinimumAndPassesAQuietSignalUntouched()
         {
-            DspLimiter limiter = new() { Ceiling = 0.5f, LookaheadSeconds = 0f };
+            DspLimiter limiter = new() { CeilingDecibels = AudioMath.LinearToDecibels(0.5f), LookaheadSeconds = 0f };
             Assert.That(limiter.TryPrepare(SampleRate, BlockFrames, 1), Is.True);
             Assert.That(limiter.LatencySamples, Is.Zero);
 
@@ -672,7 +672,7 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             DspLimiter limiter = new()
             {
                 TruePeak = true,
-                Ceiling = 1f,
+                CeilingDecibels = 0f,
                 LookaheadSeconds = lookaheadSeconds,
                 ReleaseSeconds = 0f,
             };
@@ -681,7 +681,7 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             {
                 if (start == loweredAt)
                 {
-                    limiter.Ceiling = lowered;
+                    limiter.CeilingDecibels = AudioMath.LinearToDecibels(lowered);
                 }
 
                 limiter.Process(output, start, BlockFrames, 1);

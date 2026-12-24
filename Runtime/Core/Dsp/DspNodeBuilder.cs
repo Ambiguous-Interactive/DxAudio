@@ -18,22 +18,29 @@ namespace WallstopStudios.DxAudio
             _describe = describe;
         }
 
+        private static string ReadFloat(TNode node, DspJsonValue value, Action<TNode, float> set)
+        {
+            if (!value.TryGetSingle(out float number))
+            {
+                return "must be a finite number";
+            }
+
+            set(node, number);
+            return null;
+        }
+
         internal DspNodeBuilder<TNode> Float(string key, Func<TNode, float> get, Action<TNode, float> set)
         {
-            return Property(
-                key,
-                node => DspJsonValue.FromFloat(get(node)),
-                (node, value) =>
-                {
-                    if (!value.TryGetSingle(out float number))
-                    {
-                        return "must be a finite number";
-                    }
+            return Property(key, node => DspJsonValue.FromFloat(get(node)), (node, value) => ReadFloat(node, value, set));
+        }
 
-                    set(node, number);
-                    return null;
-                }
-            );
+        /// <summary>
+        /// Reads a number under a key that an older version wrote and this one does not. Declare it before the setting that
+        /// replaced it, which then wins in a document with both.
+        /// </summary>
+        internal DspNodeBuilder<TNode> OldFloat(string key, Action<TNode, float> set)
+        {
+            return Property(key, null, (node, value) => ReadFloat(node, value, set));
         }
 
         internal DspNodeBuilder<TNode> Int(string key, Func<TNode, int> get, Action<TNode, int> set)
@@ -54,16 +61,11 @@ namespace WallstopStudios.DxAudio
             );
         }
 
-        /// <param name="omitFalse">Leaves the property out while it is off, so an older version that refuses an unknown key still loads the document.</param>
-        internal DspNodeBuilder<TNode> Bool(string key, Func<TNode, bool> get, Action<TNode, bool> set, bool omitFalse = false)
+        internal DspNodeBuilder<TNode> Bool(string key, Func<TNode, bool> get, Action<TNode, bool> set)
         {
             return Property(
                 key,
-                node =>
-                {
-                    bool isOn = get(node);
-                    return isOn || !omitFalse ? DspJsonValue.FromBool(isOn) : null;
-                },
+                node => DspJsonValue.FromBool(get(node)),
                 (node, value) =>
                 {
                     if (!value.IsBool)
@@ -147,7 +149,8 @@ namespace WallstopStudios.DxAudio
         /// <summary>Declares a setting that no other method fits. See <see cref="DspJsonProperty"/> for the two functions.</summary>
         internal DspNodeBuilder<TNode> Property(string key, Func<TNode, DspJsonValue> write, Func<TNode, DspJsonValue, string> read, IReadOnlyList<string> choices = null)
         {
-            _properties.Add(new DspJsonProperty(key, choices ?? Array.Empty<string>(), node => write((TNode)node), (node, value) => read((TNode)node, value)));
+            Func<object, DspJsonValue> writeNode = write == null ? null : node => write((TNode)node);
+            _properties.Add(new DspJsonProperty(key, choices ?? Array.Empty<string>(), writeNode, (node, value) => read((TNode)node, value)));
             return this;
         }
 

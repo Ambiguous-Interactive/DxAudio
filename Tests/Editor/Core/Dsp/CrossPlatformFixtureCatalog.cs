@@ -667,7 +667,7 @@ namespace WallstopStudios.DxAudio.Tests
                                 Quality = 1.1f,
                             }
                         );
-                        chain.Add(new DspLimiter { Ceiling = 0.6f, TruePeak = true });
+                        chain.Add(new DspLimiter { CeilingDecibels = -4.5f, TruePeak = true });
                         return chain;
                     }),
                 },
@@ -1204,7 +1204,7 @@ namespace WallstopStudios.DxAudio.Tests
                 case "effect.limiter":
                     return new DspLimiter
                     {
-                        Ceiling = 0.35f,
+                        CeilingDecibels = -9.118639f,
                         LookaheadSeconds = 0.002f,
                         ReleaseSeconds = 0.006f,
                         TruePeak = truePeak,

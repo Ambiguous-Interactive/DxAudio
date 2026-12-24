@@ -41,7 +41,7 @@ namespace WallstopStudios.DxAudio.Tests
             DspPolyBlepOscillatorAsset osc = DspPolyBlepOscillatorAsset.Create(new DspPolyBlepOscillatorOptions { FrequencyHz = 220f, Gain = 0.5f });
             AssetDatabase.CreateAsset(osc, $"{folder}/TestOsc.asset");
 
-            filterAsset = DspFilterAsset.Create(DspFilterMode.LowPass, frequencyHz: 1_800f);
+            filterAsset = DspFilterAsset.Create(new DspFilterOptions { FrequencyHz = 1_800f });
             AssetDatabase.CreateAsset(filterAsset, $"{folder}/TestFilter.asset");
 
             DspChainAsset chain = DspChainAsset.Create(new DspEffectAsset[] { filterAsset });
@@ -311,14 +311,14 @@ namespace WallstopStudios.DxAudio.Tests
                 AudioClip dryClip = AssetDatabase.LoadAssetAtPath<AudioClip>(dryWavPath);
                 Assert.That(dryClip != null, Is.True);
 
-                DspFilterAsset chainFilter = DspFilterAsset.Create(DspFilterMode.LowPass, frequencyHz: 250f);
-                DspDistortionAsset chainDistortion = DspDistortionAsset.Create(drive: 3f);
+                DspFilterAsset chainFilter = DspFilterAsset.Create(new DspFilterOptions { FrequencyHz = 250f });
+                DspDistortionAsset chainDistortion = DspDistortionAsset.Create(new DspDistortionOptions { Drive = 3f });
                 AssetDatabase.CreateAsset(chainFilter, $"{folder}/WebChainFilter.asset");
                 AssetDatabase.CreateAsset(chainDistortion, $"{folder}/WebChainDistortion.asset");
                 DspChainAsset cueChain = DspChainAsset.Create(new DspEffectAsset[] { chainFilter, chainDistortion });
                 AssetDatabase.CreateAsset(cueChain, $"{folder}/WebCueChain.asset");
 
-                DspFilterAsset branchFilter = DspFilterAsset.Create(DspFilterMode.HighPass, frequencyHz: 200f);
+                DspFilterAsset branchFilter = DspFilterAsset.Create(new DspFilterOptions { Mode = DspFilterMode.HighPass, FrequencyHz = 200f });
                 AssetDatabase.CreateAsset(branchFilter, $"{folder}/WebBranchFilter.asset");
                 DspChainAsset branchChain = DspChainAsset.Create(new DspEffectAsset[] { branchFilter });
                 AssetDatabase.CreateAsset(branchChain, $"{folder}/WebBranchChain.asset");

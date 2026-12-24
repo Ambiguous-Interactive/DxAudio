@@ -36,7 +36,7 @@ namespace WallstopStudios.DxAudio
         [Tooltip("Which control signal this sequencer outputs (Value, Gate, or StepIndex).")]
         private DspStepSequencerOutputMode _outputMode = DspStepSequencer.DefaultOutputMode;
 
-        [Min(1)]
+        [Range(1, DspStepSequencer.MaximumGatePulseFrames)]
         [SerializeField]
         [Tooltip("Pulse length in frames when OutputMode is Gate.")]
         private int _gatePulseFrames = DspStepSequencer.DefaultGatePulseFrames;

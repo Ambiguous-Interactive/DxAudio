@@ -251,7 +251,7 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             using MadeObjects made = new();
             GameObject owner = made.Track(new GameObject("DSP timing probe"));
             owner.SetActive(false);
-            DspChainAsset chain = made.Track(DspChainAsset.Create(new[] { made.Track(DspDistortionAsset.Create()) }));
+            DspChainAsset chain = made.Track(DspChainAsset.Create(new[] { made.Track(DspDistortionAsset.Create(DspDistortionOptions.Default)) }));
             Action<float[], int> process;
             if (master)
             {
@@ -355,7 +355,7 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             Finding finding = new(Rule.ClipLoadType, clip, "Load type");
             SharedSilence silence = new(Rule.ClipLoadType, "asset", 3L, "Muted");
             DspEqCurveFit.Band band = new(440f, 1.5f, -6f);
-            DspChainAsset chain = made.Track(DspChainAsset.Create(new[] { made.Track(DspDistortionAsset.Create()) }));
+            DspChainAsset chain = made.Track(DspChainAsset.Create(new[] { made.Track(DspDistortionAsset.Create(DspDistortionOptions.Default)) }));
             DspGraphAsset graph = made.Track(DspGraphAsset.Create(new[] { new DspGraphNode("fx", chain) }, null, "fx", "fx"));
             DspAuditionPanel panel = new(null, null);
             panel.SetTarget(graph);

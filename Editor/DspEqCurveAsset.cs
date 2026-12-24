@@ -262,7 +262,15 @@ namespace WallstopStudios.DxAudio.Editor
 
         private static DspFilterAsset CreateBand(DspEqCurveFit.Band band, int index)
         {
-            DspFilterAsset stage = DspFilterAsset.Create(DspFilterMode.Bell, band.FrequencyHz, band.Quality, band.GainDecibels);
+            DspFilterAsset stage = DspFilterAsset.Create(
+                new DspFilterOptions
+                {
+                    Mode = DspFilterMode.Bell,
+                    FrequencyHz = band.FrequencyHz,
+                    Quality = band.Quality,
+                    PeakDecibels = band.GainDecibels,
+                }
+            );
             stage.name = $"Bell {index + 1}";
             return stage;
         }

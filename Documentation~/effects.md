@@ -68,7 +68,7 @@ A limiter holds its output under a ceiling. It delays the signal by its lookahea
 loud sample leaves.
 
 - **Ceiling Decibels** sets the loudest level that leaves the limiter, from -48 to 0 dB.
-- **Lookahead Seconds** sets how far ahead the gain comes down. It is also the delay that `LatencySamples` reports.
+- **Lookahead Seconds** sets how far ahead the gain comes down, up to 1 second. It is also the delay that `LatencySamples` reports.
 - **Release Seconds** sets how fast the gain comes back after a peak.
 - **True Peak** also holds the peaks between samples under the ceiling.
 

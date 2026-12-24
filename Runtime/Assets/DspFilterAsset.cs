@@ -6,21 +6,21 @@ namespace WallstopStudios.DxAudio
     [CreateAssetMenu(fileName = "DspFilter", menuName = "Wallstop Studios/DxAudio/DSP/Filter")]
     public sealed class DspFilterAsset : DspEffectAsset
     {
-        /// <summary>The band this stage shapes.</summary>
+        /// <inheritdoc cref="DspFilter.Mode" path="/summary"/>
         public DspFilterMode Mode => _mode;
 
-        /// <summary>The corner of the band, in hertz.</summary>
-        public float FrequencyHz => LimitFrequencyHz(_frequencyHz);
+        /// <inheritdoc cref="DspFilter.FrequencyHz" path="/summary"/>
+        public float FrequencyHz => DspFilter.LimitFrequencyHz(_frequencyHz);
 
-        /// <summary>How narrow the band is.</summary>
-        public float Quality => LimitQuality(_quality);
+        /// <inheritdoc cref="DspFilter.Quality" path="/summary"/>
+        public float Quality => DspFilter.LimitQuality(_quality);
 
-        /// <summary>How far the Peak or Bell mode moves its band, in decibels.</summary>
-        public float PeakDecibels => LimitPeakDecibels(_peakDecibels);
+        /// <inheritdoc cref="DspFilter.PeakDecibels" path="/summary"/>
+        public float PeakDecibels => DspFilter.LimitPeakDecibels(_peakDecibels);
 
         [SerializeField]
         [Tooltip("Which part of the spectrum the stage keeps. The default, Low Pass, muffles the sound above the corner.")]
-        private DspFilterMode _mode = DspFilterMode.LowPass;
+        private DspFilterMode _mode = DspFilter.DefaultMode;
 
         [Range(DspFilter.MinimumFrequencyHz, DspFilter.MaximumFrequencyHz)]
         [SerializeField]
@@ -37,35 +37,29 @@ namespace WallstopStudios.DxAudio
         [Tooltip("How far the Peak or Bell mode moves its band, in decibels. Every other mode ignores it.")]
         private float _peakDecibels;
 
-        /// <summary>Builds a filter asset in code, for tests and for games that author audio at runtime.</summary>
-        public static DspFilterAsset Create(
-            DspFilterMode mode = DspFilterMode.LowPass,
-            float frequencyHz = DspFilter.DefaultFrequencyHz,
-            float quality = DspFilter.DefaultQuality,
-            float peakDecibels = 0f
-        )
+        /// <summary>Builds a filter asset in code. A value out of range moves to the nearest limit, and an invalid one becomes the default.</summary>
+        public static DspFilterAsset Create(in DspFilterOptions options)
+        {
+            // The effect owns the ranges, so its setters apply them.
+            DspFilter effect = new()
+            {
+                Mode = options.Mode,
+                FrequencyHz = options.FrequencyHz,
+                Quality = options.Quality,
+                PeakDecibels = options.PeakDecibels,
+            };
+            return From(effect);
+        }
+
+        /// <summary>Builds an asset with the settings of <paramref name="effect"/>.</summary>
+        internal static DspFilterAsset From(DspFilter effect)
         {
             DspFilterAsset asset = CreateInstance<DspFilterAsset>();
-            asset._mode = mode;
-            asset._frequencyHz = LimitFrequencyHz(frequencyHz);
-            asset._quality = LimitQuality(quality);
-            asset._peakDecibels = LimitPeakDecibels(peakDecibels);
+            asset._mode = effect.Mode;
+            asset._frequencyHz = effect.FrequencyHz;
+            asset._quality = effect.Quality;
+            asset._peakDecibels = effect.PeakDecibels;
             return asset;
-        }
-
-        private static float LimitFrequencyHz(float value)
-        {
-            return AudioMath.ClampFinite(value, DspFilter.MinimumFrequencyHz, DspFilter.MaximumFrequencyHz, DspFilter.DefaultFrequencyHz);
-        }
-
-        private static float LimitQuality(float value)
-        {
-            return AudioMath.ClampFinite(value, DspFilter.MinimumQuality, DspFilter.MaximumQuality, DspFilter.DefaultQuality);
-        }
-
-        private static float LimitPeakDecibels(float value)
-        {
-            return AudioMath.ClampFinite(value, DspFilter.MinimumPeakDecibels, DspFilter.MaximumPeakDecibels, 0f);
         }
 
         private static string DescribeMode(DspFilterMode mode)

@@ -79,10 +79,10 @@ namespace WallstopStudios.DxAudio.Validation
 
             AudioClip clip = _ownedObjects.Track(MakeTone("SmokeTone", 440f, 0.5f, 0.8f));
             AudioClip shapedClip = _ownedObjects.Track(MakeTone("SmokeToneShaped", 440f, 0.25f, 0.8f));
-            DspBitCrusherAsset chainCrusher = _ownedObjects.Track(DspBitCrusherAsset.Create(bits: 1));
-            DspDistortionAsset chainDistortion = _ownedObjects.Track(DspDistortionAsset.Create(drive: 20f));
+            DspBitCrusherAsset chainCrusher = _ownedObjects.Track(DspBitCrusherAsset.Create(new DspBitCrusherOptions { Bits = 1 }));
+            DspDistortionAsset chainDistortion = _ownedObjects.Track(DspDistortionAsset.Create(new DspDistortionOptions { Drive = 20f }));
             DspChainAsset chain = _ownedObjects.Track(DspChainAsset.Create(new DspEffectAsset[] { chainCrusher, chainDistortion }));
-            DspBitCrusherAsset branchCrusher = _ownedObjects.Track(DspBitCrusherAsset.Create(bits: 1));
+            DspBitCrusherAsset branchCrusher = _ownedObjects.Track(DspBitCrusherAsset.Create(new DspBitCrusherOptions { Bits = 1 }));
             DspChainAsset branchChain = _ownedObjects.Track(DspChainAsset.Create(new DspEffectAsset[] { branchCrusher }));
             DspGraphAsset graph = _ownedObjects.Track(
                 DspGraphAsset.Create(
@@ -117,7 +117,7 @@ namespace WallstopStudios.DxAudio.Validation
             DspPolyBlepOscillatorAsset syntheticSource = _ownedObjects.Track(
                 DspPolyBlepOscillatorAsset.Create(new DspPolyBlepOscillatorOptions { FrequencyHz = 330f, Gain = 0.5f })
             );
-            DspFilterAsset syntheticFilter = _ownedObjects.Track(DspFilterAsset.Create(DspFilterMode.LowPass, frequencyHz: 2_400f));
+            DspFilterAsset syntheticFilter = _ownedObjects.Track(DspFilterAsset.Create(new DspFilterOptions { FrequencyHz = 2_400f }));
             DspChainAsset syntheticChain = _ownedObjects.Track(DspChainAsset.Create(new DspEffectAsset[] { syntheticFilter }));
             DspGraphAsset syntheticGraph = _ownedObjects.Track(
                 DspGraphAsset.CreateSourceGraph(

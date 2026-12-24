@@ -104,7 +104,7 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             DspAuditionPanel panel = new(null, null);
             panel.SetTarget(cue);
             int original = panel.ContentHash();
-            DspDistortionAsset effect = made.Track(DspDistortionAsset.Create());
+            DspDistortionAsset effect = made.Track(DspDistortionAsset.Create(DspDistortionOptions.Default));
 
             Assert.That(new DspChainEdits(chain).TryInsert(0, effect, out string error), Is.True, error);
             int withChain = panel.ContentHash();

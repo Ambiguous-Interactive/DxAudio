@@ -6,32 +6,34 @@ namespace WallstopStudios.DxAudio
     [CreateAssetMenu(fileName = "DspLimiter", menuName = "Wallstop Studios/DxAudio/DSP/Limiter")]
     public sealed class DspLimiterAsset : DspEffectAsset
     {
-        /// <summary>The loudest sample that leaves this stage, in dBFS; with <see cref="TruePeak"/>, the loudest true peak in dBTP.</summary>
+        /// <inheritdoc cref="DspLimiter.CeilingDecibels" path="/summary"/>
         public float CeilingDecibels => _ceilingDecibels;
 
+        /// <inheritdoc cref="DspLimiter.LookaheadSeconds" path="/summary"/>
         public float LookaheadSeconds => _lookaheadSeconds;
 
+        /// <inheritdoc cref="DspLimiter.ReleaseSeconds" path="/summary"/>
         public float ReleaseSeconds => _releaseSeconds;
 
-        /// <summary>Whether the ceiling also holds the peaks between samples; see <see cref="DspLimiter.TruePeak"/>.</summary>
+        /// <inheritdoc cref="DspLimiter.TruePeak" path="/summary"/>
         public bool TruePeak => _truePeak;
 
-        [Range(-48f, 0f)]
+        [Range(DspLimiter.MinimumCeilingDecibels, 0f)]
         [SerializeField]
         [Tooltip(
             "The loudest sample that leaves the limiter, in dBFS. With True Peak on, the loudest true peak, in dBTP. Without it, leave room under zero for inter-sample peaks."
         )]
         private float _ceilingDecibels = DspLimiter.DefaultCeilingDecibels;
 
-        [Min(0f)]
+        [Range(0f, DspLimiter.MaximumLookaheadSeconds)]
         [SerializeField]
         [Tooltip("How far ahead the gain comes down, so a peak is turned down before it arrives. A new value reaches the voices that have not met this chain yet.")]
-        private float _lookaheadSeconds = 0.005f;
+        private float _lookaheadSeconds = DspLimiter.DefaultLookaheadSeconds;
 
         [Min(0f)]
         [SerializeField]
         [Tooltip("How quickly the gain returns after a peak. Too short pumps; too long stays quiet.")]
-        private float _releaseSeconds = 0.05f;
+        private float _releaseSeconds = DspLimiter.DefaultReleaseSeconds;
 
         [SerializeField]
         [Tooltip(
@@ -39,20 +41,28 @@ namespace WallstopStudios.DxAudio
         )]
         private bool _truePeak;
 
-        /// <summary>Builds a limiter asset in code, for tests and for games that author audio at runtime.</summary>
-        public static DspLimiterAsset Create(float ceilingDecibels = DspLimiter.DefaultCeilingDecibels, float lookaheadSeconds = 0.005f, float releaseSeconds = 0.05f)
+        /// <summary>Builds a limiter asset in code. A value out of range moves to the nearest limit, and an invalid one becomes the default.</summary>
+        public static DspLimiterAsset Create(in DspLimiterOptions options)
         {
-            return Create(ceilingDecibels, lookaheadSeconds, releaseSeconds, false);
+            // The effect owns the ranges, so its setters apply them.
+            DspLimiter effect = new()
+            {
+                CeilingDecibels = options.CeilingDecibels,
+                LookaheadSeconds = options.LookaheadSeconds,
+                ReleaseSeconds = options.ReleaseSeconds,
+                TruePeak = options.TruePeak,
+            };
+            return From(effect);
         }
 
-        /// <summary>Builds a limiter asset in code; <paramref name="truePeak"/> holds the peaks between samples under the ceiling too.</summary>
-        public static DspLimiterAsset Create(float ceilingDecibels, float lookaheadSeconds, float releaseSeconds, bool truePeak)
+        /// <summary>Builds an asset with the settings of <paramref name="effect"/>.</summary>
+        internal static DspLimiterAsset From(DspLimiter effect)
         {
             DspLimiterAsset asset = CreateInstance<DspLimiterAsset>();
-            asset._ceilingDecibels = Mathf.Clamp(ceilingDecibels, -48f, 0f);
-            asset._lookaheadSeconds = Mathf.Max(0f, lookaheadSeconds);
-            asset._releaseSeconds = Mathf.Max(0f, releaseSeconds);
-            asset._truePeak = truePeak;
+            asset._ceilingDecibels = effect.CeilingDecibels;
+            asset._lookaheadSeconds = effect.LookaheadSeconds;
+            asset._releaseSeconds = effect.ReleaseSeconds;
+            asset._truePeak = effect.TruePeak;
             return asset;
         }
 
@@ -66,7 +76,7 @@ namespace WallstopStudios.DxAudio
         {
             return new DspLimiter
             {
-                Ceiling = AudioMath.DecibelsToLinear(_ceilingDecibels),
+                CeilingDecibels = _ceilingDecibels,
                 LookaheadSeconds = _lookaheadSeconds,
                 ReleaseSeconds = _releaseSeconds,
                 TruePeak = _truePeak,

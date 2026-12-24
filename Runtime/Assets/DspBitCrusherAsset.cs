@@ -6,26 +6,36 @@ namespace WallstopStudios.DxAudio
     [CreateAssetMenu(fileName = "DspBitCrusher", menuName = "Wallstop Studios/DxAudio/DSP/Bit Crusher")]
     public sealed class DspBitCrusherAsset : DspEffectAsset
     {
+        /// <inheritdoc cref="DspBitCrusher.Bits" path="/summary"/>
         public int Bits => _bits;
 
+        /// <inheritdoc cref="DspBitCrusher.RateReduction" path="/summary"/>
         public int RateReduction => _rateReduction;
 
-        [Range(1, 24)]
+        [Range(DspBitCrusher.MinimumBits, DspBitCrusher.MaximumBits)]
         [SerializeField]
         [Tooltip("How many bits each sample keeps. Eight is audible grit; one keeps only the two ends of the range.")]
         private int _bits = DspBitCrusher.DefaultBits;
 
-        [Min(1)]
+        [Min(DspBitCrusher.MinimumRateReduction)]
         [SerializeField]
         [Tooltip("How many frames each kept sample lasts. One rewrites every frame; four is a rough, lower sample rate.")]
         private int _rateReduction = DspBitCrusher.DefaultRateReduction;
 
-        /// <summary>Builds a bit crusher asset in code, for tests and for games that author audio at runtime.</summary>
-        public static DspBitCrusherAsset Create(int bits = DspBitCrusher.DefaultBits, int rateReduction = DspBitCrusher.DefaultRateReduction)
+        /// <summary>Builds a bit crusher asset in code. A value out of range moves to the nearest limit, and an invalid one becomes the default.</summary>
+        public static DspBitCrusherAsset Create(in DspBitCrusherOptions options)
+        {
+            // The effect owns the ranges, so its setters apply them.
+            DspBitCrusher effect = new() { Bits = options.Bits, RateReduction = options.RateReduction };
+            return From(effect);
+        }
+
+        /// <summary>Builds an asset with the settings of <paramref name="effect"/>.</summary>
+        internal static DspBitCrusherAsset From(DspBitCrusher effect)
         {
             DspBitCrusherAsset asset = CreateInstance<DspBitCrusherAsset>();
-            asset._bits = Mathf.Clamp(bits, 1, 24);
-            asset._rateReduction = Mathf.Max(1, rateReduction);
+            asset._bits = effect.Bits;
+            asset._rateReduction = effect.RateReduction;
             return asset;
         }
 

@@ -24,7 +24,7 @@ namespace WallstopStudios.DxAudio
             get => _thresholdDecibels;
             set
             {
-                _thresholdDecibels = ClampThreshold(value);
+                _thresholdDecibels = AudioMath.ClampFinite(value, MinimumThresholdDecibels, 0f, DefaultThresholdDecibels);
                 _openThreshold = AudioMath.DecibelsToLinear(_thresholdDecibels);
             }
         }
@@ -33,14 +33,14 @@ namespace WallstopStudios.DxAudio
         public float AttackSeconds
         {
             get => _attackSeconds;
-            set => _attackSeconds = ClampTime(value, DefaultAttackSeconds);
+            set => _attackSeconds = AudioMath.ClampFinite(value, 0f, MaximumTimeSeconds, DefaultAttackSeconds);
         }
 
         /// <summary>The closing time constant in seconds. Zero closes at once.</summary>
         public float ReleaseSeconds
         {
             get => _releaseSeconds;
-            set => _releaseSeconds = ClampTime(value, DefaultReleaseSeconds);
+            set => _releaseSeconds = AudioMath.ClampFinite(value, 0f, MaximumTimeSeconds, DefaultReleaseSeconds);
         }
 
         private float _thresholdDecibels = DefaultThresholdDecibels;
@@ -58,16 +58,6 @@ namespace WallstopStudios.DxAudio
         // Keep the envelope in double so a slow attack can reach full gain at high sample rates.
         private double _gain;
         private float _lastGain;
-
-        internal static float ClampThreshold(float value)
-        {
-            return AudioMath.IsFinite(value) ? AudioMath.Clamp(value, MinimumThresholdDecibels, 0f) : DefaultThresholdDecibels;
-        }
-
-        internal static float ClampTime(float value, float fallback)
-        {
-            return AudioMath.IsFinite(value) ? AudioMath.Clamp(value, 0f, MaximumTimeSeconds) : fallback;
-        }
 
         public override void Process(float[] buffer, int offset, int count, int channels)
         {

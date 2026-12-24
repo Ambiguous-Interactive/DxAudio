@@ -16,8 +16,9 @@ namespace WallstopStudios.DxAudio
         public const int DefaultBits = 8;
         public const int DefaultRateReduction = 1;
 
-        private const int MinimumBits = 1;
-        private const int MaximumBits = 24;
+        internal const int MinimumBits = 1;
+        internal const int MaximumBits = 24;
+        internal const int MinimumRateReduction = 1;
 
         public override string DisplayName => "Bit Crusher";
 
@@ -36,7 +37,7 @@ namespace WallstopStudios.DxAudio
         public int RateReduction
         {
             get => _rateReduction;
-            set => _rateReduction = Math.Max(1, value);
+            set => _rateReduction = Math.Max(MinimumRateReduction, value);
         }
 
         private int _bits;

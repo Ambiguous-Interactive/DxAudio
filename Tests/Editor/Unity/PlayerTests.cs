@@ -1328,7 +1328,7 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             SfxPlayer player = made.Track(new GameObject("Bus replacement")).AddComponent<SfxPlayer>();
             ReleaseRecording effect = made.Track(ScriptableObject.CreateInstance<ReleaseRecording>());
             DspChainAsset requested = made.Track(DspChainAsset.Create(new[] { effect }));
-            DspChainAsset next = remove ? null : made.Track(DspChainAsset.Create(new[] { made.Track(DspLimiterAsset.Create()) }));
+            DspChainAsset next = remove ? null : made.Track(DspChainAsset.Create(new[] { made.Track(DspLimiterAsset.Create(DspLimiterOptions.Default)) }));
             effect.release = () =>
             {
                 Assert.That(player.TryPlayDrivenLoop(cue, out _), Is.False);
@@ -1367,7 +1367,7 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             using MadeObjects made = new();
             SfxCue cue = Cue(made, loop: true);
             SfxPlayer player = SfxPlayer(made, SfxLibrary.Create(new[] { cue }, voiceCount: 3, loopingVoiceLimit: 3));
-            DspChainAsset original = made.Track(DspChainAsset.Create(new[] { made.Track(DspLimiterAsset.Create()) }));
+            DspChainAsset original = made.Track(DspChainAsset.Create(new[] { made.Track(DspLimiterAsset.Create(DspLimiterOptions.Default)) }));
             player.BusChain = original;
             Assert.That(player.TryPlayLooping(cue, out SfxLoopHandle held), Is.True);
             ReleaseRecording effect = made.Track(ScriptableObject.CreateInstance<ReleaseRecording>());
