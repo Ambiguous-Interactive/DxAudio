@@ -12,7 +12,7 @@ namespace WallstopStudios.DxAudio
         /// <summary>Options with every default, the same as <c>new DspStepSequencerOptions()</c>.</summary>
         public static DspStepSequencerOptions Default => new();
 
-        /// <summary>The steps to play, "1 0 0 0" by default. The asset keeps a pattern that is not valid, so that you can see its <see cref="DspStepPattern.Problem"/>.</summary>
+        /// <summary>The steps to play, "1 0 0 0" by default. The asset saves its text, also when the pattern is not valid.</summary>
         public DspStepPattern Pattern
         {
             readonly get => _pattern ?? DspStepSequencer.DefaultPattern;

@@ -66,7 +66,7 @@ namespace WallstopStudios.DxAudio
         /// <summary>Reads step values that are separated by white space, with a point for decimals.</summary>
         public static implicit operator DspStepPattern(string text)
         {
-            string[] words = (text ?? string.Empty).Split((char[])null, StringSplitOptions.RemoveEmptyEntries);
+            string[] words = SplitWords(text ?? string.Empty);
             int count = words.Length;
             float[] steps = new float[count];
             for (int i = 0; i < count; ++i)
@@ -82,7 +82,7 @@ namespace WallstopStudios.DxAudio
             int count = steps.Length;
             if (!IsStepCount(count))
             {
-                return new Content(null, text, DescribeCount(count));
+                return new Content(null, text ?? Format(steps), DescribeCount(count));
             }
 
             float[] copy = new float[count];
@@ -90,13 +90,30 @@ namespace WallstopStudios.DxAudio
             {
                 if (!AudioMath.IsFinite(steps[i]))
                 {
-                    return new Content(null, text, $"Step {i + 1} of {count} is not a finite number.");
+                    string written = text ?? Format(steps);
+                    return new Content(null, written, $"Step {i + 1} of {count}, \"{SplitWords(written)[i]}\", is not a finite number.");
                 }
 
                 copy[i] = AudioMath.Clamp01(steps[i]);
             }
 
             return new Content(copy, text, null);
+        }
+
+        private static string[] SplitWords(string text)
+        {
+            return text.Split((char[])null, StringSplitOptions.RemoveEmptyEntries);
+        }
+
+        private static string Format(float[] steps)
+        {
+            StringBuilder text = new();
+            foreach (float step in steps)
+            {
+                text.Append(text.Length == 0 ? string.Empty : " ").Append(step.ToString("G9", CultureInfo.InvariantCulture));
+            }
+
+            return text.ToString();
         }
 
         private static bool IsStepCount(int count)
@@ -152,21 +169,10 @@ namespace WallstopStudios.DxAudio
             return hash.ToHashCode();
         }
 
-        /// <summary>The text that the pattern was made from, or else its steps as text that converts back to an equal pattern.</summary>
+        /// <summary>The text that the pattern was made from, or else its numbers as text. Both convert back to an equal pattern. Empty for <see cref="Hits"/> that do not fit.</summary>
         public override string ToString()
         {
-            if (!IsValid || _content.Text != null)
-            {
-                return _content?.Text ?? string.Empty;
-            }
-
-            StringBuilder text = new();
-            foreach (float step in Steps)
-            {
-                text.Append(text.Length == 0 ? string.Empty : " ").Append(step.ToString("G9", CultureInfo.InvariantCulture));
-            }
-
-            return text.ToString();
+            return _content?.Text ?? (IsValid ? Format(Steps) : string.Empty);
         }
 
         /// <summary>What every copy of one pattern shares, so that passing a pattern costs no more than a reference.</summary>

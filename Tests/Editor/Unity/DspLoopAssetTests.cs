@@ -34,7 +34,7 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             Assert.That(string.IsNullOrWhiteSpace(seqAsset.Describe()), Is.False);
 
             DspStepSequencerAsset invalidSeqAsset = made.Track(DspStepSequencerAsset.Create(new DspStepSequencerOptions { Pattern = "1 nope 0" }));
-            Assert.That(invalidSeqAsset.Pattern.Problem, Is.EqualTo("Step 2 of 3 is not a finite number."));
+            Assert.That(invalidSeqAsset.Pattern.Problem, Is.EqualTo("Step 2 of 3, \"nope\", is not a finite number."));
             Assert.That(invalidSeqAsset.CreateSource() == null, Is.True);
 
             DspKickDrumAsset kickAsset = made.Track(
@@ -86,6 +86,7 @@ namespace WallstopStudios.DxAudio.Tests.Editor
         [TestCase(" .5\t2  -1 ", true)]
         [TestCase("1 nope 0", false)]
         [TestCase("", false)]
+        [TestCase("1 0 1 0 1 0 1 0 1 0 1 0 1 0 1 0 1", false)]
         public void AStepSequencerAssetKeepsThePatternTextItIsGiven(string pattern, bool isValid)
         {
             using MadeObjects made = new();

@@ -109,6 +109,7 @@ namespace WallstopStudios.DxAudio
         }
 
         /// <summary>Copies the steps of <paramref name="pattern"/> without allocating. A pattern that is not valid changes nothing.</summary>
+        /// <remarks>Text allocates when it converts, so keep the <see cref="DspStepPattern"/> of a pattern that you set often.</remarks>
         public bool TrySetPattern(DspStepPattern pattern)
         {
             return TrySetSteps(pattern.Steps, pattern.StepCount);

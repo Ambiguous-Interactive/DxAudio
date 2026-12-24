@@ -106,6 +106,8 @@ A pattern holds 1 to 16 steps. For a looping drum part in code, start with
 `DspLoopRenderer.TryCreateDrumPatternModule`. It adds a snare and hi-hat on the same clock.
 Use `DspLoopRenderer.TryRenderLoop` to render a full loop with a warm-up pass for tails.
 
+<!-- snippet: unity statements -->
+
 ```csharp
 DspDrumPatternOptions options = new()
 {
@@ -121,8 +123,8 @@ if (!DspLoopRenderer.TryCreateDrumPatternModule(options, out DspModuleDefinition
 ```
 
 A `DspStepPattern` takes text, numbers or the steps to hit, where the first step is 0. The loop lasts exactly the
-**Bars** that you set, so each pattern must repeat evenly in it. A 6-step pattern needs 3 bars of 16 steps. If a pattern
-does not fit or has a bad step, the error names it.
+**Bars** that you set, so each pattern must repeat evenly in it. A 6-step pattern needs 3 bars of 16 steps. If the
+patterns do not fit, the error tells you how many bars to set. If a pattern has a bad step, the error names the step.
 
 ## Hold a pad
 

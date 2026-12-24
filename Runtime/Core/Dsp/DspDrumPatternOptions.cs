@@ -23,35 +23,35 @@ namespace WallstopStudios.DxAudio
             set => _bpm = value;
         }
 
-        /// <summary>Length of the loop in bars of four beats, from 1 to <see cref="DspLoopLength.MaximumBars"/>. Every pattern must repeat evenly in it.</summary>
+        /// <summary>Length of the loop in bars of four beats, from 1 to <see cref="DspLoopLength.MaximumBars"/>. Every pattern must repeat evenly in it. The default is 1.</summary>
         public int Bars
         {
             readonly get => _bars ?? 1;
             set => _bars = value;
         }
 
-        /// <summary>Pattern steps in each beat: 1, 2, 4, 8, 16 or 32. Another number becomes the next lower one of these.</summary>
+        /// <summary>Pattern steps in each beat: 1, 2, 4, 8, 16 or 32. Another number becomes the nearest of these. The default is 4, and the default patterns are one bar long at 4.</summary>
         public int StepsPerBeat
         {
             readonly get => _stepsPerBeat ?? DspClock.DefaultDivision;
             set => _stepsPerBeat = value;
         }
 
-        /// <summary>Steps of the kick drum, by default a hit on each beat.</summary>
+        /// <summary>Steps of the kick drum, by default a hit on every fourth of 16 steps, which is each beat at 4 steps per beat.</summary>
         public DspStepPattern KickPattern
         {
             readonly get => _kickPattern ?? DefaultKickPattern;
             set => _kickPattern = value;
         }
 
-        /// <summary>Steps of the snare drum, by default a hit on the second and fourth beats.</summary>
+        /// <summary>Steps of the snare drum, by default a hit on the second and fourth beats at 4 steps per beat.</summary>
         public DspStepPattern SnarePattern
         {
             readonly get => _snarePattern ?? DefaultSnarePattern;
             set => _snarePattern = value;
         }
 
-        /// <summary>Steps of the hi-hat, by default two hits in each beat.</summary>
+        /// <summary>Steps of the hi-hat, by default a hit on every second of 16 steps.</summary>
         public DspStepPattern HatPattern
         {
             readonly get => _hatPattern ?? DefaultHatPattern;

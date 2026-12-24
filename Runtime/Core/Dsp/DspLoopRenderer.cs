@@ -146,7 +146,7 @@ namespace WallstopStudios.DxAudio
         /// The module declares its <see cref="DspLoopLength"/> and exposes the tempo and drum sounds as knobs.
         /// </summary>
         /// <param name="options">The patterns and settings. A number out of range moves to the nearest limit.</param>
-        /// <param name="error">The pattern that is not valid, or that does not repeat evenly in <see cref="DspDrumPatternOptions.Bars"/>.</param>
+        /// <param name="error">Which pattern is not valid, or how many <see cref="DspDrumPatternOptions.Bars"/> the patterns need to repeat together.</param>
         public static bool TryCreateDrumPatternModule(DspDrumPatternOptions options, out DspModuleDefinition module, out string error)
         {
             float bpm = AudioMath.ClampFinite(options.Bpm, DspClock.MinimumBpm, DspClock.MaximumBpm, DspClock.DefaultBpm);
@@ -160,9 +160,7 @@ namespace WallstopStudios.DxAudio
             float kickClick = options.DeterministicDrums ? 0f : 0.25f;
             float snareSnappy = options.DeterministicDrums ? 0f : 0.7f;
 
-            string problem = FindPatternProblem("kick", kickPattern, bars, stepsPerBeat)
-                ?? FindPatternProblem("snare", snarePattern, bars, stepsPerBeat)
-                ?? FindPatternProblem("hi-hat", hatPattern, bars, stepsPerBeat);
+            string problem = FindPatternProblem(kickPattern, snarePattern, hatPattern, bars, stepsPerBeat);
             if (problem != null)
             {
                 module = null;
@@ -262,25 +260,35 @@ namespace WallstopStudios.DxAudio
             return true;
         }
 
-        /// <summary>Why <paramref name="pattern"/> cannot play in a loop of <paramref name="bars"/>, or null when it can.</summary>
-        private static string FindPatternProblem(string drum, DspStepPattern pattern, int bars, int stepsPerBeat)
+        /// <summary>Why the patterns cannot play in a loop of <paramref name="bars"/>, or null when they can.</summary>
+        private static string FindPatternProblem(DspStepPattern kick, DspStepPattern snare, DspStepPattern hat, int bars, int stepsPerBeat)
         {
-            if (!pattern.IsValid)
+            foreach ((string drum, DspStepPattern pattern) in new[] { ("kick", kick), ("snare", snare), ("hi-hat", hat) })
             {
-                return $"The {drum} pattern is not valid. {pattern.Problem}";
+                if (!pattern.IsValid)
+                {
+                    return $"The {drum} pattern is not valid. {pattern.Problem}";
+                }
             }
 
-            // The number of steps is a number of bars that always works, so the search ends there.
             int stepsPerBar = DspLoopLength.DefaultBeatsPerBar * stepsPerBeat;
             int evenBars = 1;
-            while (evenBars * stepsPerBar % pattern.StepCount != 0)
+            int steps = stepsPerBar;
+            while (evenBars <= DspLoopLength.MaximumBars && (steps % kick.StepCount != 0 || steps % snare.StepCount != 0 || steps % hat.StepCount != 0))
             {
                 ++evenBars;
+                steps += stepsPerBar;
             }
 
-            return bars % evenBars == 0
-                ? null
-                : $"The {drum} pattern has {pattern.StepCount} steps, so it repeats evenly only in a multiple of {evenBars} bars of {stepsPerBar} steps. The loop has {bars}.";
+            if (bars % evenBars == 0)
+            {
+                return null;
+            }
+
+            string counts = $"The kick, snare and hi-hat patterns have {kick.StepCount}, {snare.StepCount} and {hat.StepCount} steps";
+            return DspLoopLength.MaximumBars < evenBars
+                ? $"{counts}, which do not repeat together within {DspLoopLength.MaximumBars} bars of {stepsPerBar} steps."
+                : $"{counts}, which repeat together only in a multiple of {evenBars} bars of {stepsPerBar} steps. The loop has {bars}.";
         }
 
         private static DspStepSequencer CreateSequencer(DspStepPattern pattern)
