@@ -88,7 +88,7 @@ jobs:
       # docs/ contains site assets and decisions. Documentation~/ supplies C#
       # examples to both editor runs, so it must still select Unity.
       - id: classify
-        uses: Ambiguous-Interactive/ambiguous-organization-build-lock/.github/actions/classify-unity-changes@5f9cab6878b0ada700e1913db566cc8447c88761 # v1.18.3
+        uses: Ambiguous-Interactive/ambiguous-organization-build-lock/.github/actions/classify-unity-changes@607205243614ef36af5d21922af569f108ebac71 # v1.19.0
         with:
           event-name: ${{ github.event_name }}
           base-sha: ${{ github.event.pull_request.base.sha }}
@@ -114,7 +114,7 @@ jobs:
     timeout-minutes: 3
     steps:
       - name: Require a registered Unity runner
-        uses: Ambiguous-Interactive/ambiguous-organization-build-lock/.github/actions/check-unity-runner-availability@5f9cab6878b0ada700e1913db566cc8447c88761 # v1.18.3
+        uses: Ambiguous-Interactive/ambiguous-organization-build-lock/.github/actions/check-unity-runner-availability@607205243614ef36af5d21922af569f108ebac71 # v1.19.0
         with:
           reader-app-id: ${{ secrets.BUILD_LOCK_READER_APP_ID }}
           reader-app-private-key: ${{ secrets.BUILD_LOCK_READER_APP_PRIVATE_KEY }}
@@ -140,7 +140,7 @@ jobs:
     steps:
       - name: Require current PR head before setup
         timeout-minutes: 2
-        uses: Ambiguous-Interactive/ambiguous-organization-build-lock/.github/actions/require-current-pr-head@5f9cab6878b0ada700e1913db566cc8447c88761 # v1.18.3
+        uses: Ambiguous-Interactive/ambiguous-organization-build-lock/.github/actions/require-current-pr-head@607205243614ef36af5d21922af569f108ebac71 # v1.19.0
         with:
           github-token: ${{ github.token }}
           pull-request-number: ${{ github.event.pull_request.number }}
@@ -154,7 +154,7 @@ jobs:
       - name: Require manually installed Unity editor
         id: ensure_unity_editor
         timeout-minutes: 10
-        uses: Ambiguous-Interactive/ambiguous-organization-build-lock/.github/actions/ensure-unity-editor@5f9cab6878b0ada700e1913db566cc8447c88761 # v1.18.3
+        uses: Ambiguous-Interactive/ambiguous-organization-build-lock/.github/actions/ensure-unity-editor@607205243614ef36af5d21922af569f108ebac71 # v1.19.0
         with:
           unity-version: 6000.5.2f1
           install-root: ${{ runner.tool_cache }}\u6-v3
@@ -210,7 +210,7 @@ jobs:
 
       - name: Validate Unity license secrets
         timeout-minutes: 2
-        uses: Ambiguous-Interactive/ambiguous-organization-build-lock/.github/actions/validate-unity-license@5f9cab6878b0ada700e1913db566cc8447c88761 # v1.18.3
+        uses: Ambiguous-Interactive/ambiguous-organization-build-lock/.github/actions/validate-unity-license@607205243614ef36af5d21922af569f108ebac71 # v1.19.0
         env:
           UNITY_SERIAL: ${{ secrets.UNITY_SERIAL }}
           UNITY_EMAIL: ${{ secrets.UNITY_EMAIL }}
@@ -219,7 +219,7 @@ jobs:
 
       - name: Require current PR head before lock acquisition
         timeout-minutes: 2
-        uses: Ambiguous-Interactive/ambiguous-organization-build-lock/.github/actions/require-current-pr-head@5f9cab6878b0ada700e1913db566cc8447c88761 # v1.18.3
+        uses: Ambiguous-Interactive/ambiguous-organization-build-lock/.github/actions/require-current-pr-head@607205243614ef36af5d21922af569f108ebac71 # v1.19.0
         with:
           github-token: ${{ github.token }}
           pull-request-number: ${{ github.event.pull_request.number }}
@@ -228,7 +228,7 @@ jobs:
       - name: Acquire organization Unity lock
         id: acquire_lock
         timeout-minutes: 305
-        uses: Ambiguous-Interactive/ambiguous-organization-build-lock/.github/actions/acquire-build-lock@5f9cab6878b0ada700e1913db566cc8447c88761 # v1.18.3
+        uses: Ambiguous-Interactive/ambiguous-organization-build-lock/.github/actions/acquire-build-lock@607205243614ef36af5d21922af569f108ebac71 # v1.19.0
         with:
           lock-name: wallstop-organization-builds
           holder-id-suffix: 6000.5.2f1-editmode
@@ -384,7 +384,7 @@ jobs:
       - name: Require current PR head after Unity validation
         if: ${{ github.event_name == 'pull_request' }}
         timeout-minutes: 2
-        uses: Ambiguous-Interactive/ambiguous-organization-build-lock/.github/actions/require-current-pr-head@5f9cab6878b0ada700e1913db566cc8447c88761 # v1.18.3
+        uses: Ambiguous-Interactive/ambiguous-organization-build-lock/.github/actions/require-current-pr-head@607205243614ef36af5d21922af569f108ebac71 # v1.19.0
         with:
           github-token: ${{ github.token }}
           pull-request-number: ${{ github.event.pull_request.number }}
@@ -394,7 +394,7 @@ jobs:
         id: return_unity_license
         if: ${{ always() && steps.acquire_lock.outputs.acquired == 'true' }}
         timeout-minutes: 5
-        uses: Ambiguous-Interactive/ambiguous-organization-build-lock/.github/actions/return-unity-license@5f9cab6878b0ada700e1913db566cc8447c88761 # v1.18.3
+        uses: Ambiguous-Interactive/ambiguous-organization-build-lock/.github/actions/return-unity-license@607205243614ef36af5d21922af569f108ebac71 # v1.19.0
         with:
           unity-version: 6000.5.2f1
           tool-cache: ${{ runner.tool_cache }}
@@ -406,7 +406,7 @@ jobs:
         id: cleanup_classification
         if: ${{ always() && steps.acquire_lock.outputs.acquired == 'true' }}
         timeout-minutes: 2
-        uses: Ambiguous-Interactive/ambiguous-organization-build-lock/.github/actions/classify-unity-cleanup-evidence@5f9cab6878b0ada700e1913db566cc8447c88761 # v1.18.3
+        uses: Ambiguous-Interactive/ambiguous-organization-build-lock/.github/actions/classify-unity-cleanup-evidence@607205243614ef36af5d21922af569f108ebac71 # v1.19.0
         with:
           return-log-path: ${{ steps.return_unity_license.outputs.return-log-path }}
           return-command-completed: ${{ steps.return_unity_license.outputs.return-command-completed }}
@@ -418,7 +418,7 @@ jobs:
         id: release_unity_lock
         if: always()
         timeout-minutes: 5
-        uses: Ambiguous-Interactive/ambiguous-organization-build-lock/.github/actions/release-build-lock@5f9cab6878b0ada700e1913db566cc8447c88761 # v1.18.3
+        uses: Ambiguous-Interactive/ambiguous-organization-build-lock/.github/actions/release-build-lock@607205243614ef36af5d21922af569f108ebac71 # v1.19.0
         with:
           lock-name: wallstop-organization-builds
           holder-id-suffix: 6000.5.2f1-editmode
@@ -433,7 +433,7 @@ jobs:
       - name: Require confirmed Unity cleanup
         if: always()
         timeout-minutes: 2
-        uses: Ambiguous-Interactive/ambiguous-organization-build-lock/.github/actions/require-confirmed-unity-cleanup@5f9cab6878b0ada700e1913db566cc8447c88761 # v1.18.3
+        uses: Ambiguous-Interactive/ambiguous-organization-build-lock/.github/actions/require-confirmed-unity-cleanup@607205243614ef36af5d21922af569f108ebac71 # v1.19.0
         with:
           acquired: ${{ steps.acquire_lock.outputs.acquired }}
           classification-complete: ${{ steps.cleanup_classification.outputs.classification-complete }}
@@ -476,7 +476,7 @@ jobs:
       - name: Require manually installed Unity editor
         id: ensure_unity_editor
         timeout-minutes: 10
-        uses: Ambiguous-Interactive/ambiguous-organization-build-lock/.github/actions/ensure-unity-editor@5f9cab6878b0ada700e1913db566cc8447c88761 # v1.18.3
+        uses: Ambiguous-Interactive/ambiguous-organization-build-lock/.github/actions/ensure-unity-editor@607205243614ef36af5d21922af569f108ebac71 # v1.19.0
         with:
           unity-version: 2021.3.45f1
           install-root: ${{ runner.tool_cache }}\u6-v3
@@ -521,7 +521,7 @@ jobs:
 
       - name: Validate Unity license secrets
         timeout-minutes: 2
-        uses: Ambiguous-Interactive/ambiguous-organization-build-lock/.github/actions/validate-unity-license@5f9cab6878b0ada700e1913db566cc8447c88761 # v1.18.3
+        uses: Ambiguous-Interactive/ambiguous-organization-build-lock/.github/actions/validate-unity-license@607205243614ef36af5d21922af569f108ebac71 # v1.19.0
         env:
           UNITY_SERIAL: ${{ secrets.UNITY_SERIAL }}
           UNITY_EMAIL: ${{ secrets.UNITY_EMAIL }}
@@ -531,7 +531,7 @@ jobs:
       - name: Acquire organization Unity lock
         id: acquire_lock
         timeout-minutes: 305
-        uses: Ambiguous-Interactive/ambiguous-organization-build-lock/.github/actions/acquire-build-lock@5f9cab6878b0ada700e1913db566cc8447c88761 # v1.18.3
+        uses: Ambiguous-Interactive/ambiguous-organization-build-lock/.github/actions/acquire-build-lock@607205243614ef36af5d21922af569f108ebac71 # v1.19.0
         with:
           lock-name: wallstop-organization-builds
           holder-id-suffix: 2021.3.45f1-editmode
@@ -603,7 +603,7 @@ jobs:
         id: return_unity_license
         if: ${{ always() && steps.acquire_lock.outputs.acquired == 'true' }}
         timeout-minutes: 5
-        uses: Ambiguous-Interactive/ambiguous-organization-build-lock/.github/actions/return-unity-license@5f9cab6878b0ada700e1913db566cc8447c88761 # v1.18.3
+        uses: Ambiguous-Interactive/ambiguous-organization-build-lock/.github/actions/return-unity-license@607205243614ef36af5d21922af569f108ebac71 # v1.19.0
         with:
           unity-version: 2021.3.45f1
           tool-cache: ${{ runner.tool_cache }}
@@ -615,7 +615,7 @@ jobs:
         id: cleanup_classification
         if: ${{ always() && steps.acquire_lock.outputs.acquired == 'true' }}
         timeout-minutes: 2
-        uses: Ambiguous-Interactive/ambiguous-organization-build-lock/.github/actions/classify-unity-cleanup-evidence@5f9cab6878b0ada700e1913db566cc8447c88761 # v1.18.3
+        uses: Ambiguous-Interactive/ambiguous-organization-build-lock/.github/actions/classify-unity-cleanup-evidence@607205243614ef36af5d21922af569f108ebac71 # v1.19.0
         with:
           return-log-path: ${{ steps.return_unity_license.outputs.return-log-path }}
           return-command-completed: ${{ steps.return_unity_license.outputs.return-command-completed }}
@@ -627,7 +627,7 @@ jobs:
         id: release_unity_lock
         if: always()
         timeout-minutes: 5
-        uses: Ambiguous-Interactive/ambiguous-organization-build-lock/.github/actions/release-build-lock@5f9cab6878b0ada700e1913db566cc8447c88761 # v1.18.3
+        uses: Ambiguous-Interactive/ambiguous-organization-build-lock/.github/actions/release-build-lock@607205243614ef36af5d21922af569f108ebac71 # v1.19.0
         with:
           lock-name: wallstop-organization-builds
           holder-id-suffix: 2021.3.45f1-editmode
@@ -642,7 +642,7 @@ jobs:
       - name: Require confirmed Unity cleanup
         if: always()
         timeout-minutes: 2
-        uses: Ambiguous-Interactive/ambiguous-organization-build-lock/.github/actions/require-confirmed-unity-cleanup@5f9cab6878b0ada700e1913db566cc8447c88761 # v1.18.3
+        uses: Ambiguous-Interactive/ambiguous-organization-build-lock/.github/actions/require-confirmed-unity-cleanup@607205243614ef36af5d21922af569f108ebac71 # v1.19.0
         with:
           acquired: ${{ steps.acquire_lock.outputs.acquired }}
           classification-complete: ${{ steps.cleanup_classification.outputs.classification-complete }}
@@ -678,7 +678,7 @@ jobs:
     steps:
       - id: fallback
         if: always()
-        uses: Ambiguous-Interactive/ambiguous-organization-build-lock/.github/actions/release-build-lock@5f9cab6878b0ada700e1913db566cc8447c88761 # v1.18.3
+        uses: Ambiguous-Interactive/ambiguous-organization-build-lock/.github/actions/release-build-lock@607205243614ef36af5d21922af569f108ebac71 # v1.19.0
         with:
           lock-name: wallstop-organization-builds
           holder-id: ${{ github.repository }}:${{ github.run_id }}:unity-tests:6000.5.2f1-editmode
@@ -698,7 +698,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
-      - uses: Ambiguous-Interactive/ambiguous-organization-build-lock/.github/actions/require-unity-validation@5f9cab6878b0ada700e1913db566cc8447c88761 # v1.18.3
+      - uses: Ambiguous-Interactive/ambiguous-organization-build-lock/.github/actions/require-unity-validation@607205243614ef36af5d21922af569f108ebac71 # v1.19.0
         with:
           static-validation-result: ${{ needs.static-validation.result }}
           classifier-result: ${{ needs.change-classifier.result }}
