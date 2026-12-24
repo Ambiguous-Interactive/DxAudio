@@ -2308,7 +2308,8 @@ def run(options: argparse.Namespace) -> int:
         editor = assets_path / "Editor"
         editor.mkdir()
         renderer = editor / Path(CAPTURE_RENDERER).name
-        shutil.copyfile(TOOLING_ROOT / CAPTURE_RENDERER, renderer)
+        # The package's own file: this checkout's may call an API that a baseline does not have.
+        shutil.copyfile(package_root / CAPTURE_RENDERER, renderer)
         if manual_sources is not None:
             # Check the staged bytes too, in case an edit was reverted while the files copied.
             for name, digest in manual_sources.items():

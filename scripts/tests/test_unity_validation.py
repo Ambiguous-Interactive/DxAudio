@@ -655,7 +655,9 @@ class GraphCanvasCaptureTests(unittest.TestCase):
             assert not watch_tests
             assert command[command.index("-executeMethod") + 1].endswith("GraphCanvasCapture.Run")
             project = Path(command[command.index("-projectPath") + 1])
-            assert (project / "Assets/Editor/GraphCanvasCapture.cs").is_file()
+            # A baseline may lack an API that this checkout's renderer calls, so each renders itself.
+            staged = project / "Assets/Editor/GraphCanvasCapture.cs"
+            assert staged.read_bytes() == (REPO_ROOT / validation.CAPTURE_RENDERER).read_bytes()
             assert (project / "Assets/DxAudioCaptureTheme.tss").is_file()
             for name in ("MixMonitorFixture.cs", "GraphSignalFixture.cs"):
                 fixture = project / "DxAudio/Tests/Editor" / name
@@ -711,7 +713,7 @@ class GraphCanvasCaptureTests(unittest.TestCase):
             )
             renderer = tools / validation.CAPTURE_RENDERER
             renderer.parent.mkdir(parents=True)
-            shutil.copyfile(REPO_ROOT / validation.CAPTURE_RENDERER, renderer)
+            renderer.write_text("// The renderer of another revision.\n", encoding="utf-8")
             for checkout in (REPO_ROOT, tools):
                 with (
                     self.subTest(checkout=checkout),
