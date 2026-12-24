@@ -9,6 +9,8 @@ namespace WallstopStudios.DxAudio
     /// </summary>
     public sealed class DspNodeDescriptor
     {
+        private delegate bool ParameterReader(int index, out DspParameterDescriptor descriptor);
+
         /// <summary>Canonical lowercase schema identifier (for example <c>source.oscillator</c>, <c>effect.filter</c>, <c>junction</c>).</summary>
         public string TypeId { get; }
 
@@ -38,32 +40,108 @@ namespace WallstopStudios.DxAudio
 
         internal Func<DspSource> SourceFactory { get; }
         internal Func<DspEffect> EffectFactory { get; }
-        internal Action<object, DspJsonValue> ExportProperties { get; }
-        internal Func<object, DspJsonValue, string, List<DspGraphJsonError>, bool> ImportProperties { get; }
 
-        internal DspNodeDescriptor(
-            string typeId,
-            string displayName,
-            DspNodeCategory category,
-            DspPortKind outputKind,
-            Type runtimeType,
-            IReadOnlyList<DspParameterDescriptor> parameters,
-            Func<DspSource> sourceFactory,
-            Func<DspEffect> effectFactory,
-            Action<object, DspJsonValue> exportProperties,
-            Func<object, DspJsonValue, string, List<DspGraphJsonError>, bool> importProperties
-        )
+        /// <summary>The settings a graph document holds for this node type, in the order export writes them.</summary>
+        internal IReadOnlyList<DspJsonProperty> Properties => _properties;
+
+        private readonly DspJsonProperty[] _properties;
+
+        internal DspNodeDescriptor(string typeId, string displayName)
         {
-            TypeId = typeId ?? string.Empty;
-            DisplayName = string.IsNullOrWhiteSpace(displayName) ? TypeId : displayName;
-            Category = category;
-            OutputKind = outputKind;
-            RuntimeType = runtimeType;
-            Parameters = parameters ?? Array.Empty<DspParameterDescriptor>();
-            SourceFactory = sourceFactory;
-            EffectFactory = effectFactory;
-            ExportProperties = exportProperties;
-            ImportProperties = importProperties;
+            TypeId = typeId;
+            DisplayName = displayName;
+            Category = DspNodeCategory.Structural;
+            OutputKind = DspPortKind.Audio;
+            Parameters = Array.Empty<DspParameterDescriptor>();
+            _properties = Array.Empty<DspJsonProperty>();
+        }
+
+        internal DspNodeDescriptor(string typeId, Func<DspSource> factory, DspJsonProperty[] properties)
+        {
+            DspSource prototype = factory();
+            TypeId = typeId;
+            DisplayName = prototype.DisplayName;
+            Category = prototype.OutputKind == DspPortKind.Control ? DspNodeCategory.ControlSource : DspNodeCategory.AudioSource;
+            OutputKind = prototype.OutputKind;
+            RuntimeType = prototype.GetType();
+            Parameters = ReadParameters(prototype.TryGetParameterDescriptor);
+            SourceFactory = factory;
+            _properties = properties;
+        }
+
+        internal DspNodeDescriptor(string typeId, Func<DspEffect> factory, DspJsonProperty[] properties)
+        {
+            DspEffect prototype = factory();
+            TypeId = typeId;
+            DisplayName = prototype.DisplayName;
+            Category = DspNodeCategory.Effect;
+            OutputKind = DspPortKind.Audio;
+            RuntimeType = prototype.GetType();
+            Parameters = ReadParameters(prototype.TryGetParameterDescriptor);
+            EffectFactory = factory;
+            _properties = properties;
+        }
+
+        private static DspParameterDescriptor[] ReadParameters(ParameterReader tryRead)
+        {
+            List<DspParameterDescriptor> parameters = new();
+            while (tryRead(parameters.Count, out DspParameterDescriptor parameter))
+            {
+                parameters.Add(parameter);
+            }
+
+            return parameters.ToArray();
+        }
+
+        /// <summary>Writes the settings of <paramref name="node"/>, a source or effect of this type, to <paramref name="target"/>.</summary>
+        internal void ExportProperties(object node, DspJsonValue target)
+        {
+            foreach (DspJsonProperty property in _properties)
+            {
+                DspJsonValue value = property.Write(node);
+                if (value != null)
+                {
+                    target.Set(property.Key, value);
+                }
+            }
+        }
+
+        /// <summary>Applies <paramref name="properties"/> to a new <paramref name="node"/> of this type and adds an error for each one it refuses.</summary>
+        internal bool ImportProperties(object node, DspJsonValue properties, string nodeName, List<DspGraphJsonError> errors)
+        {
+            if (properties == null || properties.IsNull)
+            {
+                return true;
+            }
+
+            if (!properties.IsObject)
+            {
+                errors.Add(new DspGraphJsonError(nodeName, $"\"properties\" for type \"{TypeId}\" must be a JSON object."));
+                return false;
+            }
+
+            // The properties of a JSON object have no order, so apply them in the declared one.
+            bool ok = true;
+            foreach (DspJsonProperty property in _properties)
+            {
+                string requirement = properties.TryGetProperty(property.Key, out DspJsonValue value) ? property.Read(node, value) : null;
+                if (requirement != null)
+                {
+                    errors.Add(new DspGraphJsonError(nodeName, $"Property \"{property.Key}\" {requirement}."));
+                    ok = false;
+                }
+            }
+
+            foreach (KeyValuePair<string, DspJsonValue> entry in properties.ObjectEntries)
+            {
+                if (!Array.Exists(_properties, property => string.Equals(property.Key, entry.Key, StringComparison.Ordinal)))
+                {
+                    errors.Add(new DspGraphJsonError(nodeName, $"Unknown property \"{entry.Key}\" for type \"{TypeId}\"."));
+                    ok = false;
+                }
+            }
+
+            return ok;
         }
     }
 }

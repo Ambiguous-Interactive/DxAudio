@@ -15,6 +15,11 @@ All notable changes to this package are documented here. The format follows [Kee
 ### Changed
 
 - Render the saws, squares, triangles and pulses of `DspPolyBlepOscillator` in about half the time, with the same output ([#545](https://github.com/Ambiguous-Interactive/DxAudio/issues/545)).
+- List the accepted names when a graph JSON import refuses an enum name, and refuse a name with spaces around it ([#544](https://github.com/Ambiguous-Interactive/DxAudio/issues/544)).
+
+### Fixed
+
+- Keep a resonator's `ratioSet` when a graph JSON document lists `customRatios` before it ([#544](https://github.com/Ambiguous-Interactive/DxAudio/issues/544)).
 
 ## [0.8.0] - 2026-12-20
 
