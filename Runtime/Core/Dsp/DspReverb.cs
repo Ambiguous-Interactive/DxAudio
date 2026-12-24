@@ -15,14 +15,16 @@ namespace WallstopStudios.DxAudio
 
         public override string DisplayName => "Reverb";
 
-        /// <summary>The nominal time for reflections to fall by 60 dB. Changes apply at the next preparation.</summary>
+        /// <summary>The nominal time for reflections to fall by 60 dB.</summary>
+        /// <remarks>Changes apply at the next preparation.</remarks>
         public float DecaySeconds
         {
             get => _decaySeconds;
             set => _decaySeconds = AudioMath.ClampFinite(value, MinimumDecaySeconds, MaximumDecaySeconds, DefaultDecaySeconds);
         }
 
-        /// <summary>The gain of the added reflections. Changes apply at the next preparation.</summary>
+        /// <summary>The gain of the added reflections.</summary>
+        /// <remarks>Changes apply at the next preparation.</remarks>
         public float WetLevel
         {
             get => _wetLevel;

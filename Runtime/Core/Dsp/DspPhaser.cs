@@ -16,18 +16,20 @@ namespace WallstopStudios.DxAudio
 
         public override string DisplayName => "Phaser";
 
-        /// <summary>Sweep cycles per second. Changes apply at the next preparation.</summary>
+        /// <summary>Sweep cycles per second.</summary>
+        /// <remarks>Changes apply at the next preparation.</remarks>
         public float RateHertz
         {
             get => _rateHertz;
-            set => _rateHertz = ClampRate(value);
+            set => _rateHertz = AudioMath.ClampFinite(value, MinimumRateHertz, MaximumRateHertz, DefaultRateHertz);
         }
 
-        /// <summary>Zero leaves the signal dry. One mixes equal dry and filtered signals. Changes apply at the next preparation.</summary>
+        /// <summary>Zero leaves the signal dry. One mixes equal dry and filtered signals.</summary>
+        /// <remarks>Changes apply at the next preparation.</remarks>
         public float Depth
         {
             get => _depth;
-            set => _depth = ClampDepth(value);
+            set => _depth = AudioMath.ClampFinite(value, 0f, 1f, DefaultDepth);
         }
 
         private float _rateHertz = DefaultRateHertz;
@@ -39,16 +41,6 @@ namespace WallstopStudios.DxAudio
         private int _sweepFrames;
         private SweepState _sweep;
         private ChannelHistory[] _history = Array.Empty<ChannelHistory>();
-
-        internal static float ClampRate(float value)
-        {
-            return AudioMath.ClampFinite(value, MinimumRateHertz, MaximumRateHertz, DefaultRateHertz);
-        }
-
-        internal static float ClampDepth(float value)
-        {
-            return AudioMath.ClampFinite(value, 0f, 1f, DefaultDepth);
-        }
 
         private static float Coefficient(double normalizedCorner)
         {

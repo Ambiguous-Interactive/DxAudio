@@ -6,6 +6,15 @@ namespace WallstopStudios.DxAudio
     [CreateAssetMenu(fileName = "DspChorus", menuName = "Wallstop Studios/DxAudio/DSP/Chorus")]
     public sealed class DspChorusAsset : DspEffectAsset
     {
+        /// <inheritdoc cref="DspChorus.RateHertz" path="/summary"/>
+        public float RateHertz => _rateHertz;
+
+        /// <inheritdoc cref="DspChorus.DepthSeconds" path="/summary"/>
+        public float DepthSeconds => _depthSeconds;
+
+        /// <inheritdoc cref="DspChorus.Mix" path="/summary"/>
+        public float Mix => _mix;
+
         [Range(DspChorus.MinimumRateHertz, DspChorus.MaximumRateHertz)]
         [SerializeField]
         [Tooltip("Modulation cycles per second.")]
@@ -21,13 +30,26 @@ namespace WallstopStudios.DxAudio
         [Tooltip("The fraction of the output from the delayed taps. Zero leaves the dry signal unchanged.")]
         private float _mix = DspChorus.DefaultMix;
 
-        /// <summary>Builds a Chorus asset in code.</summary>
-        public static DspChorusAsset Create(float rateHertz = DspChorus.DefaultRateHertz, float depthSeconds = DspChorus.DefaultDepthSeconds, float mix = DspChorus.DefaultMix)
+        /// <summary>Builds a chorus asset in code. A value out of range moves to the nearest limit, and an invalid one becomes the default.</summary>
+        public static DspChorusAsset Create(in DspChorusOptions options)
+        {
+            // The effect owns the ranges, so its setters apply them.
+            DspChorus effect = new()
+            {
+                RateHertz = options.RateHertz,
+                DepthSeconds = options.DepthSeconds,
+                Mix = options.Mix,
+            };
+            return From(effect);
+        }
+
+        /// <summary>Builds an asset with the settings of <paramref name="effect"/>.</summary>
+        internal static DspChorusAsset From(DspChorus effect)
         {
             DspChorusAsset asset = CreateInstance<DspChorusAsset>();
-            asset._rateHertz = AudioMath.ClampFinite(rateHertz, DspChorus.MinimumRateHertz, DspChorus.MaximumRateHertz, DspChorus.DefaultRateHertz);
-            asset._depthSeconds = AudioMath.ClampFinite(depthSeconds, 0f, DspChorus.MaximumDepthSeconds, DspChorus.DefaultDepthSeconds);
-            asset._mix = AudioMath.ClampFinite(mix, 0f, 1f, DspChorus.DefaultMix);
+            asset._rateHertz = effect.RateHertz;
+            asset._depthSeconds = effect.DepthSeconds;
+            asset._mix = effect.Mix;
             return asset;
         }
 

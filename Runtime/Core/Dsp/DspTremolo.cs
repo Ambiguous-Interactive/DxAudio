@@ -14,18 +14,20 @@ namespace WallstopStudios.DxAudio
 
         public override float GainReductionDecibels => AudioMath.LinearToDecibels(_lastGain);
 
-        /// <summary>The gain cycles per second. Changes apply at the next preparation.</summary>
+        /// <summary>The gain cycles per second.</summary>
+        /// <remarks>Changes apply at the next preparation.</remarks>
         public float RateHertz
         {
             get => _rateHertz;
-            set => _rateHertz = ClampRate(value);
+            set => _rateHertz = AudioMath.ClampFinite(value, MinimumRateHertz, MaximumRateHertz, DefaultRateHertz);
         }
 
-        /// <summary>The largest drop from full gain, from zero to one. Changes apply at the next preparation.</summary>
+        /// <summary>The largest drop from full gain, from zero to one.</summary>
+        /// <remarks>Changes apply at the next preparation.</remarks>
         public float Depth
         {
             get => _depth;
-            set => _depth = ClampDepth(value);
+            set => _depth = AudioMath.ClampFinite(value, 0f, 1f, DefaultDepth);
         }
 
         private float _rateHertz = DefaultRateHertz;
@@ -35,16 +37,6 @@ namespace WallstopStudios.DxAudio
         private double _phaseStep;
         private double _phase;
         private float _lastGain = 1f;
-
-        internal static float ClampRate(float value)
-        {
-            return AudioMath.ClampFinite(value, MinimumRateHertz, MaximumRateHertz, DefaultRateHertz);
-        }
-
-        internal static float ClampDepth(float value)
-        {
-            return AudioMath.ClampFinite(value, 0f, 1f, DefaultDepth);
-        }
 
         public override void Process(float[] buffer, int offset, int count, int channels)
         {

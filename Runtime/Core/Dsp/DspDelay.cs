@@ -14,7 +14,8 @@ namespace WallstopStudios.DxAudio
 
         public override string DisplayName => "Delay";
 
-        /// <summary>The time between repeats. Changes apply at the next preparation.</summary>
+        /// <summary>The time between repeats.</summary>
+        /// <remarks>Changes apply at the next preparation.</remarks>
         public float DelaySeconds
         {
             get => _delaySeconds;

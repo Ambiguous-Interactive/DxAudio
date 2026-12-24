@@ -6,6 +6,12 @@ namespace WallstopStudios.DxAudio
     [CreateAssetMenu(fileName = "DspReverb", menuName = "Wallstop Studios/DxAudio/DSP/Reverb")]
     public sealed class DspReverbAsset : DspEffectAsset
     {
+        /// <inheritdoc cref="DspReverb.DecaySeconds" path="/summary"/>
+        public float DecaySeconds => _decaySeconds;
+
+        /// <inheritdoc cref="DspReverb.WetLevel" path="/summary"/>
+        public float WetLevel => _wetLevel;
+
         [Range(DspReverb.MinimumDecaySeconds, DspReverb.MaximumDecaySeconds)]
         [SerializeField]
         [Tooltip("The time in seconds for the reflections to fall by 60 dB.")]
@@ -16,12 +22,20 @@ namespace WallstopStudios.DxAudio
         [Tooltip("The level of the reflections. The dry signal stays at full level.")]
         private float _wetLevel = DspReverb.DefaultWetLevel;
 
-        /// <summary>Builds a Reverb asset in code.</summary>
-        public static DspReverbAsset Create(float decaySeconds = DspReverb.DefaultDecaySeconds, float wetLevel = DspReverb.DefaultWetLevel)
+        /// <summary>Builds a reverb asset in code. A value out of range moves to the nearest limit, and an invalid one becomes the default.</summary>
+        public static DspReverbAsset Create(in DspReverbOptions options)
+        {
+            // The effect owns the ranges, so its setters apply them.
+            DspReverb effect = new() { DecaySeconds = options.DecaySeconds, WetLevel = options.WetLevel };
+            return From(effect);
+        }
+
+        /// <summary>Builds an asset with the settings of <paramref name="effect"/>.</summary>
+        internal static DspReverbAsset From(DspReverb effect)
         {
             DspReverbAsset asset = CreateInstance<DspReverbAsset>();
-            asset._decaySeconds = AudioMath.ClampFinite(decaySeconds, DspReverb.MinimumDecaySeconds, DspReverb.MaximumDecaySeconds, DspReverb.DefaultDecaySeconds);
-            asset._wetLevel = AudioMath.ClampFinite(wetLevel, 0f, 1f, DspReverb.DefaultWetLevel);
+            asset._decaySeconds = effect.DecaySeconds;
+            asset._wetLevel = effect.WetLevel;
             return asset;
         }
 

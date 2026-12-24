@@ -288,7 +288,16 @@ namespace WallstopStudios.DxAudio.Tests.Editor
         public void RestartClearsThePreviousPassInTheVoiceGraphAndBus(bool duringReset)
         {
             using MadeObjects made = new();
-            DspDelayAsset delay = made.Track(DspDelayAsset.Create(DspDelay.MinimumDelaySeconds, feedback: 0f, echoLevel: 0.5f));
+            DspDelayAsset delay = made.Track(
+                DspDelayAsset.Create(
+                    new DspDelayOptions
+                    {
+                        DelaySeconds = DspDelay.MinimumDelaySeconds,
+                        Feedback = 0f,
+                        EchoLevel = 0.5f,
+                    }
+                )
+            );
             DspChainAsset chain = Chain(made, delay);
             SfxCue cue = made.Track(
                 SfxCue.Create(
@@ -330,7 +339,16 @@ namespace WallstopStudios.DxAudio.Tests.Editor
         public void ADelayAssetAddsEchoInAHostChainOrGraph()
         {
             using MadeObjects made = new();
-            DspDelayAsset delay = made.Track(DspDelayAsset.Create(DspDelay.MinimumDelaySeconds, feedback: 0f, echoLevel: 0.5f));
+            DspDelayAsset delay = made.Track(
+                DspDelayAsset.Create(
+                    new DspDelayOptions
+                    {
+                        DelaySeconds = DspDelay.MinimumDelaySeconds,
+                        Feedback = 0f,
+                        EchoLevel = 0.5f,
+                    }
+                )
+            );
             AudioFilterHost chainHost = Host(made, Chain(made, delay));
             AudioFilterHost graphHost = Host(made, null);
             graphHost.Graph = Graph(made, delay);
@@ -378,7 +396,7 @@ namespace WallstopStudios.DxAudio.Tests.Editor
         public void AChorusAssetReachesTheHostChainAndGraph()
         {
             using MadeObjects made = new();
-            DspChorusAsset chorus = made.Track(DspChorusAsset.Create(depthSeconds: 0f, mix: 0.5f));
+            DspChorusAsset chorus = made.Track(DspChorusAsset.Create(new DspChorusOptions { DepthSeconds = 0f, Mix = 0.5f }));
             AudioFilterHost chainHost = Host(made, Chain(made, chorus));
             AudioFilterHost graphHost = Host(made, null);
             graphHost.Graph = Graph(made, chorus);
@@ -402,7 +420,7 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             using MadeObjects made = new();
             const float Rate = 10f;
             const float Depth = 0.75f;
-            DspTremoloAsset tremolo = made.Track(DspTremoloAsset.Create(Rate, Depth));
+            DspTremoloAsset tremolo = made.Track(DspTremoloAsset.Create(new DspTremoloOptions { RateHertz = Rate, Depth = Depth }));
             AudioFilterHost chainHost = Host(made, Chain(made, tremolo));
             AudioFilterHost graphHost = Host(made, null);
             graphHost.Graph = Graph(made, tremolo);
@@ -427,7 +445,7 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             using MadeObjects made = new();
             const float Rate = 2f;
             const float Depth = 0.6f;
-            DspPhaserAsset phaser = made.Track(DspPhaserAsset.Create(Rate, Depth));
+            DspPhaserAsset phaser = made.Track(DspPhaserAsset.Create(new DspPhaserOptions { RateHertz = Rate, Depth = Depth }));
             AudioFilterHost chainHost = Host(made, Chain(made, phaser));
             AudioFilterHost graphHost = Host(made, null);
             graphHost.Graph = Graph(made, phaser);
@@ -457,7 +475,7 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             const float Decay = 1.3f;
             const float Wet = 0.4f;
             const int Frames = 128;
-            DspReverbAsset asset = made.Track(DspReverbAsset.Create(Decay, Wet));
+            DspReverbAsset asset = made.Track(DspReverbAsset.Create(new DspReverbOptions { DecaySeconds = Decay, WetLevel = Wet }));
             DspChainAsset chain = Chain(made, asset);
             DspGraphAsset graph = Graph(made, asset);
             AudioFilterHost chainHost = Host(made, chain);
@@ -629,7 +647,7 @@ namespace WallstopStudios.DxAudio.Tests.Editor
         public void AChainAssetBuildsAPitchShifterFromItsFields()
         {
             using MadeObjects made = new();
-            DspPitchShifterAsset asset = made.Track(DspPitchShifterAsset.Create(semitones: 7f, windowSeconds: 0.01f));
+            DspPitchShifterAsset asset = made.Track(DspPitchShifterAsset.Create(new DspPitchShifterOptions { Semitones = 7f, WindowSeconds = 0.01f }));
 
             DspPitchShifter shifter = (DspPitchShifter)asset.CreateEffect();
 
@@ -637,7 +655,7 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             Assert.That(shifter.Semitones, Is.EqualTo(7f));
             Assert.That(shifter.WindowSeconds, Is.EqualTo(0.01f));
 
-            DspPitchShifterAsset fallback = made.Track(DspPitchShifterAsset.Create(semitones: float.NaN, windowSeconds: float.PositiveInfinity));
+            DspPitchShifterAsset fallback = made.Track(DspPitchShifterAsset.Create(new DspPitchShifterOptions { Semitones = float.NaN, WindowSeconds = float.PositiveInfinity }));
             Assert.That(fallback.Semitones, Is.Zero, "a non-number falls back to unison rather than reaching the effect");
             Assert.That(fallback.WindowSeconds, Is.EqualTo(DspPitchShifter.DefaultWindowSeconds));
         }
@@ -646,7 +664,7 @@ namespace WallstopStudios.DxAudio.Tests.Editor
         public void AHostRunsAPitchShifterAndReportsItsDelay()
         {
             using MadeObjects made = new();
-            AudioFilterHost host = Host(made, Chain(made, made.Track(DspPitchShifterAsset.Create(semitones: 0f, windowSeconds: 0.005f))));
+            AudioFilterHost host = Host(made, Chain(made, made.Track(DspPitchShifterAsset.Create(new DspPitchShifterOptions { WindowSeconds = 0.005f }))));
             int window = Mathf.RoundToInt(0.005f * OutputSampleRate());
             if (window < 2)
             {
@@ -1267,7 +1285,20 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             DspChainAsset[] chains = new DspChainAsset[CueCount];
             for (int index = 0; index < CueCount; ++index)
             {
-                DspChainAsset chain = Chain(made, made.Track(DspDelayAsset.Create(0.1f, feedback: 0.2f, echoLevel: 0.4f)), made.Track(DspLimiterAsset.Create()));
+                DspChainAsset chain = Chain(
+                    made,
+                    made.Track(
+                        DspDelayAsset.Create(
+                            new DspDelayOptions
+                            {
+                                DelaySeconds = 0.1f,
+                                Feedback = 0.2f,
+                                EchoLevel = 0.4f,
+                            }
+                        )
+                    ),
+                    made.Track(DspLimiterAsset.Create())
+                );
                 chains[index] = chain;
                 chainCues[index] = made.Track(SfxCue.Create(new SfxCueOptions(new[] { new SfxVariant(clip) }) { MinimumIntervalSeconds = 0f, Chain = chain }));
             }
@@ -1466,7 +1497,16 @@ namespace WallstopStudios.DxAudio.Tests.Editor
         {
             using MadeObjects made = new();
             DspEffectAsset held = made.Track(DspLimiterAsset.Create(ceilingDecibels: -6f, lookaheadSeconds: 0f, releaseSeconds: 10f));
-            DspEffectAsset delay = made.Track(DspDelayAsset.Create(DspDelay.MinimumDelaySeconds, feedback: 0f, echoLevel: 0.5f));
+            DspEffectAsset delay = made.Track(
+                DspDelayAsset.Create(
+                    new DspDelayOptions
+                    {
+                        DelaySeconds = DspDelay.MinimumDelaySeconds,
+                        Feedback = 0f,
+                        EchoLevel = 0.5f,
+                    }
+                )
+            );
             DspChainAsset chain = Chain(made, held, delay);
             DspGraphAsset graph = Graph(made, held, delay);
             SfxCue cue = made.Track(
@@ -1915,7 +1955,19 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             Assert.That(ReferenceEquals(beforeRebuild, host.LivePlayChain), Is.False, "device change must rebuild PlayChain");
 
             // Generation clear on re-assignment and RestartEffects must wipe PlayChain delay history.
-            DspChainAsset delayChain = Chain(made, made.Track(DspDelayAsset.Create(delaySeconds: 0.002f, feedback: 0.6f, echoLevel: 1f)));
+            DspChainAsset delayChain = Chain(
+                made,
+                made.Track(
+                    DspDelayAsset.Create(
+                        new DspDelayOptions
+                        {
+                            DelaySeconds = 0.002f,
+                            Feedback = 0.6f,
+                            EchoLevel = 1f,
+                        }
+                    )
+                )
+            );
             host.Chain = null;
             host.Graph = null;
             host.BusChain = null;

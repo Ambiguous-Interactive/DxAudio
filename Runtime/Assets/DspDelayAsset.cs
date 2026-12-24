@@ -6,6 +6,15 @@ namespace WallstopStudios.DxAudio
     [CreateAssetMenu(fileName = "DspDelay", menuName = "Wallstop Studios/DxAudio/DSP/Delay")]
     public sealed class DspDelayAsset : DspEffectAsset
     {
+        /// <inheritdoc cref="DspDelay.DelaySeconds" path="/summary"/>
+        public float DelaySeconds => _delaySeconds;
+
+        /// <inheritdoc cref="DspDelay.Feedback" path="/summary"/>
+        public float Feedback => _feedback;
+
+        /// <inheritdoc cref="DspDelay.EchoLevel" path="/summary"/>
+        public float EchoLevel => _echoLevel;
+
         [Range(DspDelay.MinimumDelaySeconds, DspDelay.MaximumDelaySeconds)]
         [SerializeField]
         [Tooltip("The time between repeats in seconds.")]
@@ -21,17 +30,26 @@ namespace WallstopStudios.DxAudio
         [Tooltip("The level of the first repeat. The dry signal stays at full level.")]
         private float _echoLevel = DspDelay.DefaultEchoLevel;
 
-        /// <summary>Builds a Delay asset in code.</summary>
-        public static DspDelayAsset Create(
-            float delaySeconds = DspDelay.DefaultDelaySeconds,
-            float feedback = DspDelay.DefaultFeedback,
-            float echoLevel = DspDelay.DefaultEchoLevel
-        )
+        /// <summary>Builds a delay asset in code. A value out of range moves to the nearest limit, and an invalid one becomes the default.</summary>
+        public static DspDelayAsset Create(in DspDelayOptions options)
+        {
+            // The effect owns the ranges, so its setters apply them.
+            DspDelay effect = new()
+            {
+                DelaySeconds = options.DelaySeconds,
+                Feedback = options.Feedback,
+                EchoLevel = options.EchoLevel,
+            };
+            return From(effect);
+        }
+
+        /// <summary>Builds an asset with the settings of <paramref name="effect"/>.</summary>
+        internal static DspDelayAsset From(DspDelay effect)
         {
             DspDelayAsset asset = CreateInstance<DspDelayAsset>();
-            asset._delaySeconds = AudioMath.ClampFinite(delaySeconds, DspDelay.MinimumDelaySeconds, DspDelay.MaximumDelaySeconds, DspDelay.DefaultDelaySeconds);
-            asset._feedback = AudioMath.ClampFinite(feedback, 0f, DspDelay.MaximumFeedback, DspDelay.DefaultFeedback);
-            asset._echoLevel = AudioMath.ClampFinite(echoLevel, 0f, 1f, DspDelay.DefaultEchoLevel);
+            asset._delaySeconds = effect.DelaySeconds;
+            asset._feedback = effect.Feedback;
+            asset._echoLevel = effect.EchoLevel;
             return asset;
         }
 

@@ -923,12 +923,12 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             DspEffectAsset effect = stage switch
             {
                 "Distortion" => made.Track(DspDistortionAsset.Create()),
-                "Delay" => made.Track(DspDelayAsset.Create(DspDelay.MaximumDelaySeconds)),
-                "Chorus" => made.Track(DspChorusAsset.Create()),
-                "Tremolo" => made.Track(DspTremoloAsset.Create()),
-                "Phaser" => made.Track(DspPhaserAsset.Create()),
-                "Reverb" => made.Track(DspReverbAsset.Create()),
-                "Stereo Width" => made.Track(DspStereoWidthAsset.Create(0.5f)),
+                "Delay" => made.Track(DspDelayAsset.Create(new DspDelayOptions { DelaySeconds = DspDelay.MaximumDelaySeconds })),
+                "Chorus" => made.Track(DspChorusAsset.Create(DspChorusOptions.Default)),
+                "Tremolo" => made.Track(DspTremoloAsset.Create(DspTremoloOptions.Default)),
+                "Phaser" => made.Track(DspPhaserAsset.Create(DspPhaserOptions.Default)),
+                "Reverb" => made.Track(DspReverbAsset.Create(DspReverbOptions.Default)),
+                "Stereo Width" => made.Track(DspStereoWidthAsset.Create(new DspStereoWidthOptions { Width = 0.5f })),
                 _ => made.Track(DspNoiseGateAsset.Create()),
             };
             DspChainAsset chain = made.Track(DspChainAsset.Create(new[] { made.Track(DspLimiterAsset.Create()), effect }));
@@ -1027,11 +1027,11 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             using MadeObjects made = new();
             DspEffectAsset effect = stage switch
             {
-                "Chorus" => made.Track(DspChorusAsset.Create()),
-                "Tremolo" => made.Track(DspTremoloAsset.Create()),
-                "Phaser" => made.Track(DspPhaserAsset.Create()),
-                "Reverb" => made.Track(DspReverbAsset.Create()),
-                "Stereo Width" => made.Track(DspStereoWidthAsset.Create(0.5f)),
+                "Chorus" => made.Track(DspChorusAsset.Create(DspChorusOptions.Default)),
+                "Tremolo" => made.Track(DspTremoloAsset.Create(DspTremoloOptions.Default)),
+                "Phaser" => made.Track(DspPhaserAsset.Create(DspPhaserOptions.Default)),
+                "Reverb" => made.Track(DspReverbAsset.Create(DspReverbOptions.Default)),
+                "Stereo Width" => made.Track(DspStereoWidthAsset.Create(new DspStereoWidthOptions { Width = 0.5f })),
                 _ => made.Track(DspDistortionAsset.Create()),
             };
             DspChainAsset branch = made.Track(DspChainAsset.Create(new[] { made.Track(DspLimiterAsset.Create()), effect }));
@@ -1750,7 +1750,16 @@ namespace WallstopStudios.DxAudio.Tests.Editor
                     DspChainAsset.Create(
                         new DspEffectAsset[]
                         {
-                            made.Track(DspDelayAsset.Create(0.25f, feedback: 0.3f, echoLevel: 0.4f)),
+                            made.Track(
+                                DspDelayAsset.Create(
+                                    new DspDelayOptions
+                                    {
+                                        DelaySeconds = 0.25f,
+                                        Feedback = 0.3f,
+                                        EchoLevel = 0.4f,
+                                    }
+                                )
+                            ),
                             made.Track(DspLimiterAsset.Create(ceilingDecibels: -1f, lookaheadSeconds: 0.005f)),
                         }
                     )

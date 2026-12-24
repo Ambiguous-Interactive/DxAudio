@@ -330,7 +330,7 @@ namespace WallstopStudios.DxAudio.Tests.Editor
                 DspEffectAsset[] effects = new DspEffectAsset[stages[branch]];
                 for (int index = 0, effectsLength = effects.Length; index < effectsLength; ++index)
                 {
-                    effects[index] = made.Track(DspPitchShifterAsset.Create(semitones: 0f, windowSeconds: 0.2f));
+                    effects[index] = made.Track(DspPitchShifterAsset.Create(new DspPitchShifterOptions { WindowSeconds = 0.2f }));
                 }
 
                 string name = $"branch{branch}";

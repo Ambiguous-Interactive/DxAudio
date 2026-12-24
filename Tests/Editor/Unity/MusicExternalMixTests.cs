@@ -228,7 +228,16 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             using MadeObjects made = new();
             MusicPlayer player = Player(made);
             Assert.That(player.TryUseExternalMix(), Is.True);
-            DspDelayAsset delay = made.Track(DspDelayAsset.Create(DspDelay.MinimumDelaySeconds, feedback: 0f, echoLevel: 0.5f));
+            DspDelayAsset delay = made.Track(
+                DspDelayAsset.Create(
+                    new DspDelayOptions
+                    {
+                        DelaySeconds = DspDelay.MinimumDelaySeconds,
+                        Feedback = 0f,
+                        EchoLevel = 0.5f,
+                    }
+                )
+            );
             player.BusChain = made.Track(DspChainAsset.Create(new[] { delay }));
             // Drive the first host with a test signal. It must be disabled before the source starts.
             DspChainAsset setup = MusicPlaybackTests.Chain(made, 1f, () => player.GetMonitorSource(0).GetComponent<AudioFilterHost>().enabled = false);
