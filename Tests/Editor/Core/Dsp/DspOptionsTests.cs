@@ -3,6 +3,7 @@ namespace WallstopStudios.DxAudio.Tests.Editor
     using System;
     using System.Collections.Generic;
     using System.Reflection;
+    using System.Runtime.CompilerServices;
     using NUnit.Framework;
 
     /// <summary>Holds every options struct of a DSP asset to one contract. It finds them by name, so a new one needs no entry here.</summary>
@@ -57,6 +58,7 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             MethodInfo with = setting.DeclaringType.GetMethod("With" + setting.Name, new Type[] { setting.PropertyType });
             Assert.That(with != null, $"{setting.DeclaringType.Name}.With{setting.Name}({setting.PropertyType.Name}) is missing.");
             Assert.That(with.ReturnType, Is.EqualTo(setting.DeclaringType), with.Name);
+            Assert.That(with.IsDefined(typeof(IsReadOnlyAttribute), false), Is.True, $"{with.Name} needs readonly.");
             if (setting.PropertyType == typeof(bool))
             {
                 Assert.That(with.GetParameters()[0].DefaultValue, Is.EqualTo(true), $"{with.Name}() turns its option on.");
@@ -133,7 +135,10 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             foreach (PropertyInfo setting in settings)
             {
                 MethodInfo with = WithMethod(setting);
-                foreach (object value in SettingValues.For(setting.PropertyType))
+
+                // A default that a caller sets equals one that nobody set.
+                List<object> values = new(SettingValues.For(setting.PropertyType)) { setting.GetValue(untouched) };
+                foreach (object value in values)
                 {
                     string label = $"{setting.Name} = {value ?? "null"}";
                     object changed = with.Invoke(template, new object[] { value });
