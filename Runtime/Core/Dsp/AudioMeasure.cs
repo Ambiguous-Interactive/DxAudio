@@ -7,7 +7,7 @@ namespace WallstopStudios.DxAudio
     /// </summary>
     /// <remarks>
     /// Measures level, crest, spectral shape, non-harmonic alias floor, T60 decay, fundamental pitch, attack time,
-    /// and loop-seam continuity on mono or interleaved multi-channel PCM buffers. Spectral metrics share one
+    /// loop-seam continuity, and the loss in a mono mix on mono or interleaved multi-channel PCM buffers. Spectral metrics share one
     /// Blackman-Harris windowed Welch FFT so power ratios stay accurate even for non-bin-aligned tones.
     /// </remarks>
     public static class AudioMeasure
@@ -1038,6 +1038,28 @@ namespace WallstopStudios.DxAudio
             return true;
         }
 
+        /// <summary>
+        /// Measures how much quieter a sound gets when its channels are mixed to mono, as they are for a cue in 3D: 0 dB
+        /// for equal channels, 3 dB for two unrelated ones, and infinity for two that cancel each other.
+        /// </summary>
+        /// <returns><see langword="false"/> for silence, for a sample that is not finite, and for a buffer that does not fit <paramref name="channels"/>.</returns>
+        public static bool TryMeasureMonoLossDecibels(float[] samples, out float lossDecibels, int channels = 2)
+        {
+            return TryMeasureMonoLossDecibels(samples, 0, samples != null ? samples.Length : 0, out lossDecibels, channels);
+        }
+
+        /// <inheritdoc cref="TryMeasureMonoLossDecibels(float[], out float, int)"/>
+        public static bool TryMeasureMonoLossDecibels(float[] samples, int offset, int count, out float lossDecibels, int channels = 2)
+        {
+            MonoMix mix = new();
+            if (TryGetFrameCount(samples, offset, count, channels, out int frameCount))
+            {
+                mix.Add(samples, offset, frameCount, channels);
+            }
+
+            return mix.TryGetLossDecibels(out lossDecibels);
+        }
+
         private static bool TryGetFrameCount(float[] samples, int offset, int count, int channels, out int frameCount)
         {
             if (samples == null || channels <= 0 || offset < 0 || count <= 0 || samples.Length - offset < count || count % channels != 0)
@@ -1449,6 +1471,47 @@ namespace WallstopStudios.DxAudio
 
             double fraction = position - lower;
             return lowerValue + ((upperValue - lowerValue) * fraction);
+        }
+
+        /// <summary>The power of a sound and of its mono mix, added up over any number of buffers.</summary>
+        internal struct MonoMix
+        {
+            /// <summary>The power that the sum of the channels has when they are equal.</summary>
+            private double _equalPower;
+            private double _power;
+
+            public void Add(float[] samples, int offset, int frameCount, int channels)
+            {
+                for (int frame = 0; frame < frameCount; ++frame)
+                {
+                    double sum = 0d;
+                    double squares = 0d;
+                    for (int channel = 0; channel < channels; ++channel)
+                    {
+                        double sample = samples[offset + channel];
+                        sum += sample;
+                        squares += sample * sample;
+                    }
+
+                    _equalPower += channels * squares;
+                    _power += sum * sum;
+                    offset += channels;
+                }
+            }
+
+            /// <inheritdoc cref="AudioMeasure.TryMeasureMonoLossDecibels(float[], out float, int)"/>
+            public readonly bool TryGetLossDecibels(out float lossDecibels)
+            {
+                // Any sample that is not finite reaches this sum of squares.
+                if (!(0d < _equalPower && _equalPower <= double.MaxValue))
+                {
+                    lossDecibels = 0f;
+                    return false;
+                }
+
+                lossDecibels = (float)Math.Max(0d, 10d * Math.Log10(_equalPower / _power));
+                return true;
+            }
         }
     }
 }

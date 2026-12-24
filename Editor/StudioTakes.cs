@@ -10,6 +10,9 @@ namespace WallstopStudios.DxAudio.Editor
 
     internal sealed class StudioTakes : VisualElement
     {
+        // Added to the loss of unrelated channels, which is 3 dB for two of them.
+        private const float CancelingDecibels = 3f;
+
         internal event Action SelectionChanged;
 
         internal int SelectedIndex { get; private set; } = -1;
@@ -80,9 +83,9 @@ namespace WallstopStudios.DxAudio.Editor
             }
         }
 
-        private static void SetPeaks(VisualElement waveform, Label level, float[] peaks)
+        private static void SetWaveform(VisualElement view, Label level, MixMonitorWaveforms.Waveform waveform)
         {
-            if (peaks == null)
+            if (waveform == null)
             {
                 level.text = "No waveform";
                 level.tooltip = "The clip needs loaded PCM data and at most two million samples.";
@@ -90,7 +93,7 @@ namespace WallstopStudios.DxAudio.Editor
             }
 
             float maximum = 0f;
-            foreach (float peak in peaks)
+            foreach (float peak in waveform.Peaks)
             {
                 maximum = Math.Max(maximum, peak);
             }
@@ -101,8 +104,16 @@ namespace WallstopStudios.DxAudio.Editor
             }
             level.text = maximum == 0f ? "Silent" : AudioMath.LinearToDecibels(maximum).ToString("0.0", CultureInfo.InvariantCulture) + " dBFS";
             level.tooltip = "Sample peak of the whole source before cue gain, offsets and effects.";
-            waveform.userData = peaks;
-            waveform.MarkDirtyRepaint();
+            float monoLoss = waveform.MonoLossDecibels;
+            if ((10f * Mathf.Log10(waveform.Channels)) + CancelingDecibels <= monoLoss)
+            {
+                level.tooltip = $"The channels cancel in mono, which is how this take plays in 3D and on a mono speaker. Its sample peak is {level.text}.";
+                level.text = -AudioMath.SilentDecibels <= monoLoss ? "Silent in mono" : $"-{monoLoss.ToString("0", CultureInfo.InvariantCulture)} dB in mono";
+                level.AddToClassList("dxa-take-warning");
+            }
+
+            view.userData = waveform.Peaks;
+            view.MarkDirtyRepaint();
         }
 
         internal bool Select(int index, bool render = true)
@@ -136,7 +147,7 @@ namespace WallstopStudios.DxAudio.Editor
             Label level = _cards[index].Q<Label>($"peak-{index}");
             if (MixMonitorWaveforms.MaxSamples * sizeof(float) < recipe.EstimatedPcmBytes)
             {
-                SetPeaks(waveform, level, null);
+                SetWaveform(waveform, level, null);
                 return true;
             }
             if (!DspClipSink.TryRenderPcm(recipe, out float[] samples, out int frames, out int channels, out _, out string reason))
@@ -146,7 +157,7 @@ namespace WallstopStudios.DxAudio.Editor
                 return true;
             }
 
-            SetPeaks(waveform, level, MixMonitorWaveforms.FromPcm(samples, frames, channels));
+            SetWaveform(waveform, level, MixMonitorWaveforms.FromPcm(samples, frames, channels));
             return true;
         }
 
@@ -246,7 +257,7 @@ namespace WallstopStudios.DxAudio.Editor
             if (clip != null)
             {
                 bool canRead = true;
-                SetPeaks(waveform, level, _waveforms.Observe(clip, ref canRead));
+                SetWaveform(waveform, level, _waveforms.Observe(clip, ref canRead));
             }
             else
             {

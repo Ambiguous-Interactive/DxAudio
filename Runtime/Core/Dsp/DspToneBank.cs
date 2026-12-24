@@ -15,9 +15,10 @@ namespace WallstopStudios.DxAudio
     /// never peaks higher than one tone at the same <see cref="Gain"/>, whatever the <see cref="StereoWidth"/>. The tones of
     /// one note start spread out, so a detuned stack starts about as loud as it goes on. Before <see cref="DetuneCents"/>, a
     /// gap of half a semitone or more between two neighboring tones starts a new note. Each note starts where one tone
-    /// would, so sines start without a click. Tones at exactly one pitch never beat, so they stay below one tone: seven
-    /// equal sines without drift by 8.5 dB. When such tones drift, join later or lose their detuning during playback, a wide
-    /// bank can lean to one side. The cost grows with the tones that sound. Silent ones cost almost nothing, so
+    /// would, so sines start without a click. Tones at one pitch never beat, so they stay below one tone: seven equal sines
+    /// without drift by 8.5 dB. When they lose their detuning in the middle of a beat, join late or drift, their pitches move
+    /// by up to 2 Hz for about a second, until they are that loud again. So they never cancel for long, neither in one
+    /// channel nor in a mono mix of both. The cost grows with the tones that sound. Silent ones cost almost nothing, so
     /// <see cref="MaximumTones"/> costs only memory.
     /// </remarks>
     public sealed class DspToneBank : DspSource
@@ -39,6 +40,12 @@ namespace WallstopStudios.DxAudio
 
         // Two to the power of 1 / 24.
         private const double HalfSemitoneRatio = 1.0293022366434921d;
+
+        // Tones closer than this need more than 100 s for one beat, so they count as one pitch.
+        private const double UnisonHz = 0.01d;
+
+        // Ends a full cancellation in about half a second. A tone turns within its side and along with it, so by up to twice as much.
+        private const double MaximumTurnHz = 1d;
 
         // Far above every tone index, so a higher MaximumTones would not change how a seed sounds.
         private const ulong StartPhaseStream = 1UL << 32;
@@ -159,6 +166,7 @@ namespace WallstopStudios.DxAudio
 
         private readonly Voice[] _voices = new Voice[MaximumTones];
         private readonly int[] _sortedVoices = new int[MaximumTones];
+        private readonly int[] _voicesByPitch = new int[MaximumTones];
         private readonly int[] _startingVoices = new int[MaximumTones];
         private SfxXoshiro256StarStar _startPhaseRandom;
         private readonly DspHalfRateDecimator _midFilter = new();
@@ -451,10 +459,8 @@ namespace WallstopStudios.DxAudio
                     continue;
                 }
 
-                double angle = (2d * Math.PI * frequencyHz) / _sampleRate;
-                voice.StepSine = Math.Sin(angle);
-                voice.StepCosine = Math.Cos(angle);
-                voice.PhaseStep = frequencyHz / (DspHalfRateDecimator.Factor * (double)_sampleRate);
+                voice.FrequencyHz = frequencyHz;
+                voice.UpdateStep(_sampleRate);
                 voice.Weight = tone.Amplitude / amplitudeSum;
                 voice.Ratio = tone.Ratio;
 
@@ -466,6 +472,16 @@ namespace WallstopStudios.DxAudio
                 }
 
                 _sortedVoices[slot] = index;
+
+                // Detuning can move a tone past another one, so the pitches have an order of their own.
+                slot = _sortedCount;
+                while (0 < slot && voice.FrequencyHz < _voices[_voicesByPitch[slot - 1]].FrequencyHz)
+                {
+                    _voicesByPitch[slot] = _voicesByPitch[slot - 1];
+                    --slot;
+                }
+
+                _voicesByPitch[slot] = index;
                 ++_sortedCount;
             }
 
@@ -585,6 +601,8 @@ namespace WallstopStudios.DxAudio
                 voice.Level = DriftedLevel(in voice);
             }
 
+            HoldUnisons();
+
             // One more segment after the last side signal empties the filter.
             _sideSegments = Math.Max(0, _sideSegments - 1);
             FindPans(out Pan left, out Pan right);
@@ -597,6 +615,67 @@ namespace WallstopStudios.DxAudio
                 if (voice.Side.IsAudible)
                 {
                     _sideSegments = 2;
+                }
+            }
+        }
+
+        /// <summary>Keeps the tones of each pitch as loud as they started, for as long as they share it.</summary>
+        /// <remarks>
+        /// Tones at one pitch keep their phases, so a stack that lost its detuning in the middle of a beat would stay silent.
+        /// So the tones turn toward their sum while it is too quiet, and away from it while it is too loud. The two sides
+        /// turn in the same way toward the sum of both, so a mono mix does not cancel either. A turn is a small change of
+        /// pitch that ends as the level arrives.
+        /// </remarks>
+        private void HoldUnisons()
+        {
+            int start = 0;
+            while (start < _sortedCount)
+            {
+                double frequencyHz = _voices[_voicesByPitch[start]].FrequencyHz;
+                int end = start + 1;
+                while (end < _sortedCount && _voices[_voicesByPitch[end]].FrequencyHz - frequencyHz < UnisonHz)
+                {
+                    ++end;
+                }
+
+                HoldUnison(start, end);
+                start = end;
+            }
+        }
+
+        /// <summary>Turns the voices from slot <paramref name="start"/> up to <paramref name="end"/>, which play one pitch.</summary>
+        private void HoldUnison(int start, int end)
+        {
+            UnisonSum left = new();
+            UnisonSum right = new();
+            bool isAlone = end - start == 1;
+            for (int slot = start; slot < end && !isAlone; ++slot)
+            {
+                ref Voice voice = ref _voices[_voicesByPitch[slot]];
+                if (_waveform != DspWaveform.Sine)
+                {
+                    double angle = 2d * Math.PI * voice.Phase;
+                    voice.Sine = Math.Sin(angle);
+                    voice.Cosine = Math.Cos(angle);
+                }
+
+                ref UnisonSum side = ref voice.IsLeft ? ref left : ref right;
+                side.Add(voice.Level * voice.Sine, voice.Level * voice.Cosine);
+            }
+
+            UnisonSum both = new();
+            both.Add(left.Sine, left.Cosine);
+            both.Add(right.Sine, right.Cosine);
+            double leftTurnHz = both.TurnHz(left.Sine, left.Cosine);
+            double rightTurnHz = both.TurnHz(right.Sine, right.Cosine);
+            for (int slot = start; slot < end; ++slot)
+            {
+                ref Voice voice = ref _voices[_voicesByPitch[slot]];
+                double turnHz = voice.IsLeft ? leftTurnHz + left.TurnHz(voice.Sine, voice.Cosine) : rightTurnHz + right.TurnHz(voice.Sine, voice.Cosine);
+                if (voice.TurnHz != turnHz)
+                {
+                    voice.TurnHz = turnHz;
+                    voice.UpdateStep(_sampleRate);
                 }
             }
         }
@@ -807,6 +886,45 @@ namespace WallstopStudios.DxAudio
             }
         }
 
+        /// <summary>The sum of waves that share one pitch.</summary>
+        private struct UnisonSum
+        {
+            public double Sine;
+            public double Cosine;
+
+            /// <summary>The power of the sum when the waves neither help nor cancel each other.</summary>
+            private double _power;
+            private bool _isAheadInLine;
+
+            public void Add(double sine, double cosine)
+            {
+                Sine += sine;
+                Cosine += cosine;
+                _power += (sine * sine) + (cosine * cosine);
+            }
+
+            /// <returns>The change of pitch that turns one of the waves toward a sum that is too quiet, or away from one that is too loud.</returns>
+            /// <remarks>Waves exactly in line with the sum are ahead by turns. If they all turned the same way, they would stay in line.</remarks>
+            public double TurnHz(double sine, double cosine)
+            {
+                if (_power == 0d)
+                {
+                    return 0d;
+                }
+
+                double power = (Sine * Sine) + (Cosine * Cosine);
+                double turnHz = MaximumTurnHz * (_power - power) / (_power + power);
+                double lag = (Sine * cosine) - (Cosine * sine);
+                if (lag == 0d)
+                {
+                    _isAheadInLine = !_isAheadInLine;
+                }
+
+                bool isAhead = lag < 0d || (lag == 0d && _isAheadInLine);
+                return isAhead ? -turnHz : turnHz;
+            }
+        }
+
         /// <summary>The gains for a place in the stereo field, from -1 at the far left to 1 at the far right. Every place is equally loud.</summary>
         private readonly struct Pan
         {
@@ -852,6 +970,8 @@ namespace WallstopStudios.DxAudio
             public double StepCosine;
             public double Phase;
             public double PhaseStep;
+            public double FrequencyHz;
+            public double TurnHz;
             public double Weight;
             public double Ratio;
             public double Level;
@@ -861,6 +981,16 @@ namespace WallstopStudios.DxAudio
             public double Walk;
             public double SmoothedWalk;
             public bool HasStarted;
+
+            public void UpdateStep(int sampleRate)
+            {
+                // A turn can slow the lowest tones to a stop, but a wave must not run backward.
+                double frequencyHz = Math.Max(0d, FrequencyHz + TurnHz);
+                double angle = (2d * Math.PI * frequencyHz) / sampleRate;
+                StepSine = Math.Sin(angle);
+                StepCosine = Math.Cos(angle);
+                PhaseStep = frequencyHz / (DspHalfRateDecimator.Factor * (double)sampleRate);
+            }
         }
     }
 }

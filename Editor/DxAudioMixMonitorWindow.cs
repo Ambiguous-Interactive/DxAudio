@@ -728,7 +728,7 @@ namespace WallstopStudios.DxAudio.Editor
             {
                 if (_player.TryObserveVoiceState(voice, out SfxVoiceState state, out AudioClip clip, out float clipSeconds, out int playbackId, out int stolenPlaybackId))
                 {
-                    Timeline.SetVoice(voice, state, clip, clipSeconds, _waveforms.Observe(clip, ref canReadWaveform), playbackId, stolenPlaybackId);
+                    Timeline.SetVoice(voice, state, clip, clipSeconds, _waveforms.Observe(clip, ref canReadWaveform)?.Peaks, playbackId, stolenPlaybackId);
                 }
             }
 

@@ -8,7 +8,8 @@ All notable changes to this package are documented here. The format follows [Kee
 
 - Add allocation-free typed equality and hashing to the DxMessaging music and pause messages ([#539](https://github.com/Ambiguous-Interactive/DxAudio/issues/539)).
 - Add a `Sine` waveform to `DspPolyBlepOscillator` and its asset for a pure tone with no harmonics and no delay ([#533](https://github.com/Ambiguous-Interactive/DxAudio/issues/533)).
-- Add a `DspToneBank` source and a `DspToneBankAsset` that hold up to 64 detuned, slowly drifting sines, saws, squares, triangles or pulses, from the center to a wide stereo sound ([#533](https://github.com/Ambiguous-Interactive/DxAudio/issues/533), [#545](https://github.com/Ambiguous-Interactive/DxAudio/issues/545)).
+- Add a `DspToneBank` source and a `DspToneBankAsset` that hold up to 64 detuned, slowly drifting sines, saws, squares, triangles or pulses, from the center to a wide stereo sound that also holds up in mono ([#533](https://github.com/Ambiguous-Interactive/DxAudio/issues/533), [#545](https://github.com/Ambiguous-Interactive/DxAudio/issues/545), [#553](https://github.com/Ambiguous-Interactive/DxAudio/issues/553)).
+- Add `AudioMeasure.TryMeasureMonoLossDecibels`, and warn on a Studio take card when the channels cancel in mono, which is how Unity plays a cue in 3D ([#553](https://github.com/Ambiguous-Interactive/DxAudio/issues/553)).
 - List the accepted names of each enum property under `choices` in the graph JSON specification ([#533](https://github.com/Ambiguous-Interactive/DxAudio/issues/533)).
 
 ### Changed

@@ -17,7 +17,9 @@ Use **Music**, **Ducks** or **Effects** to inspect other assets.
 
 1. Select a take. Each card shows its length and the highest sample in the whole source, before cue gain and
    start offsets. **No waveform** means Studio could not read the samples. It leaves streamed clips and sources
-   above two million samples alone. Select a synthetic take to render its preview.
+   above two million samples alone. Select a synthetic take to render its preview. A card that shows a level
+   **in mono**, such as **-14 dB in mono**, warns that the channels
+   [cancel each other in 3D](troubleshooting.md#a-sound-is-thin-or-silent-in-3d).
 2. Choose **Play take** to hear the authored start and gain. With the selected cue or take focused, press
    **Space** to play or stop. Studio uses the cue's mixer group, then the selected library's group, then the
    default output. The peak meter reads the source from -48 to 0 dBFS. **Next take** cycles through playable takes

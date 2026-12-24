@@ -257,6 +257,50 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             Assert.That(Math.Abs(summary.DcOffset), Is.EqualTo(0.4f).Within(1e-5f));
         }
 
+        [TestCase(1, 1f, 0f, 0f, TestName = "One channel loses nothing in mono")]
+        [TestCase(2, 1f, 0f, 0f, TestName = "Two equal channels lose nothing in mono")]
+        [TestCase(2, 0f, 0.8f, 3.0103f, TestName = "Two unrelated channels lose 3 dB in mono")]
+        [TestCase(2, 0f, 0f, 3.0103f, TestName = "A sound in one of two channels loses 3 dB in mono")]
+        [TestCase(2, -0.5f, 0f, 10f, TestName = "A channel against a louder one loses 10 dB in mono")]
+        [TestCase(2, -1f, 0f, float.PositiveInfinity, TestName = "Two mirrored channels lose everything in mono")]
+        [TestCase(4, 1f, 0f, 0f, TestName = "Four equal channels lose nothing in mono")]
+        [TestCase(4, 0f, 0f, 6.0206f, TestName = "A sound in one of four channels loses 6 dB in mono")]
+        public void MonoLossIsHowMuchQuieterTheMixOfTheChannelsIs(int channels, float sameWave, float quarterCycleLater, float expectedDecibels)
+        {
+            // Whole cycles, so a wave and the same wave a quarter cycle later are unrelated.
+            const int frames = 4_800;
+            float[] sine = GenerateSine(1_000f, 0.8f, frames);
+            float[] later = GenerateSine(1_000f, 1f, frames, SampleRate, Math.PI / 2d);
+            float[] samples = new float[1 + (frames * channels) + 1];
+            samples[0] = float.NaN;
+            samples[samples.Length - 1] = float.NaN;
+            for (int frame = 0; frame < frames; ++frame)
+            {
+                for (int channel = 0; channel < channels; ++channel)
+                {
+                    samples[1 + (frame * channels) + channel] = channel == 0 ? sine[frame] : (sine[frame] * sameWave) + (later[frame] * quarterCycleLater);
+                }
+            }
+
+            Assert.That(AudioMeasure.TryMeasureMonoLossDecibels(samples, 1, samples.Length - 2, out float loss, channels), Is.True);
+            Assert.That(loss, float.IsPositiveInfinity(expectedDecibels) ? Is.EqualTo(expectedDecibels) : Is.EqualTo(expectedDecibels).Within(1e-3f));
+            Assert.That(AudioMeasure.TryMeasureMonoLossDecibels(samples, out _, channels), Is.False, "a sample that is not finite has no level");
+        }
+
+        [Test]
+        public void MonoLossRefusesWhatHasNoLevel()
+        {
+            float loss = 1f;
+            Assert.That(AudioMeasure.TryMeasureMonoLossDecibels(null, out loss), Is.False, "no buffer");
+            Assert.That(loss, Is.Zero);
+            Assert.That(AudioMeasure.TryMeasureMonoLossDecibels(new float[64], out _), Is.False, "silence");
+            Assert.That(AudioMeasure.TryMeasureMonoLossDecibels(new float[] { 1f, 1f, 1f }, out _), Is.False, "half a frame");
+            Assert.That(AudioMeasure.TryMeasureMonoLossDecibels(new float[] { 1f, 1f }, 1, 2, out _), Is.False, "past the end");
+            Assert.That(AudioMeasure.TryMeasureMonoLossDecibels(new float[] { 1f, float.PositiveInfinity }, out _), Is.False, "infinity");
+            Assert.That(AudioMeasure.TryMeasureMonoLossDecibels(new float[] { float.MaxValue, float.MaxValue }, out loss), Is.True, "the loudest samples");
+            Assert.That(loss, Is.Zero);
+        }
+
         [TestCase(float.NaN, TestName = "NaN sample sets HasNonFinite")]
         [TestCase(float.PositiveInfinity, TestName = "Positive infinity sample sets HasNonFinite")]
         [TestCase(float.NegativeInfinity, TestName = "Negative infinity sample sets HasNonFinite")]

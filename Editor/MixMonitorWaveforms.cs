@@ -11,7 +11,7 @@ namespace WallstopStudios.DxAudio.Editor
         private const int ReadFrames = 4096;
         private const int Capacity = 64;
 
-        private readonly Dictionary<AudioClip, float[]> _cache = new(Capacity);
+        private readonly Dictionary<AudioClip, Waveform> _cache = new(Capacity);
         private readonly AudioClip[] _order = new AudioClip[Capacity];
         private float[] _samples = Array.Empty<float>();
         private int _next;
@@ -29,24 +29,11 @@ namespace WallstopStudios.DxAudio.Editor
             return Mathf.Clamp01(peak);
         }
 
-        internal static float[] FromPcm(float[] samples, int frames, int channels)
+        internal static Waveform FromPcm(float[] samples, int frames, int channels)
         {
-            float[] peaks = new float[Math.Min(MaxPeaks, frames)];
-            Accumulate(samples, frames, channels, 0, frames, peaks);
-            return peaks;
-        }
-
-        private static void Accumulate(float[] samples, int frames, int channels, int offset, int count, float[] peaks)
-        {
-            for (int frame = 0; frame < count; ++frame)
-            {
-                int peak = (offset + frame) * peaks.Length / frames;
-                int first = frame * channels;
-                for (int sample = first; sample < first + channels; ++sample)
-                {
-                    peaks[peak] = Math.Max(peaks[peak], Math.Abs(samples[sample]));
-                }
-            }
+            Waveform waveform = new(frames, channels);
+            waveform.Add(samples, 0, frames);
+            return waveform;
         }
 
         internal void Clear()
@@ -56,16 +43,16 @@ namespace WallstopStudios.DxAudio.Editor
             _next = 0;
         }
 
-        internal float[] Observe(AudioClip clip, ref bool canRead)
+        internal Waveform Observe(AudioClip clip, ref bool canRead)
         {
             if (clip == null)
             {
                 return null;
             }
 
-            if (_cache.TryGetValue(clip, out float[] peaks))
+            if (_cache.TryGetValue(clip, out Waveform waveform))
             {
-                return peaks;
+                return waveform;
             }
 
             if (!canRead || clip.loadType != AudioClipLoadType.DecompressOnLoad || clip.loadState != AudioDataLoadState.Loaded)
@@ -81,20 +68,20 @@ namespace WallstopStudios.DxAudio.Editor
             }
 
             canRead = false;
-            peaks = Read(clip, frames, channels);
+            waveform = Read(clip, frames, channels);
             AudioClip oldest = _order[_next];
             if (!ReferenceEquals(oldest, null))
             {
                 _cache.Remove(oldest);
             }
 
-            _cache.Add(clip, peaks);
+            _cache.Add(clip, waveform);
             _order[_next] = clip;
             _next = (_next + 1) % Capacity;
-            return peaks;
+            return waveform;
         }
 
-        private float[] Read(AudioClip clip, int frames, int channels)
+        private Waveform Read(AudioClip clip, int frames, int channels)
         {
             int readFrames = Math.Min(ReadFrames, frames);
             int bufferSize = readFrames * channels;
@@ -103,7 +90,7 @@ namespace WallstopStudios.DxAudio.Editor
                 _samples = new float[bufferSize];
             }
 
-            float[] peaks = new float[Math.Min(MaxPeaks, frames)];
+            Waveform waveform = new(frames, channels);
             for (int offset = 0; offset < frames; offset += readFrames)
             {
                 if (!clip.GetData(_samples, offset))
@@ -113,10 +100,46 @@ namespace WallstopStudios.DxAudio.Editor
 
                 // Unity wraps the final read to the beginning. Only keep frames before the end.
                 int count = Math.Min(readFrames, frames - offset);
-                Accumulate(_samples, frames, channels, offset, count, peaks);
+                waveform.Add(_samples, offset, count);
             }
 
-            return peaks;
+            return waveform;
+        }
+
+        /// <summary>The peaks of a sound to draw, and what its mono mix loses.</summary>
+        internal sealed class Waveform
+        {
+            internal float[] Peaks { get; }
+            internal int Channels { get; }
+
+            /// <summary>Zero for silence and for samples that are not finite.</summary>
+            internal float MonoLossDecibels => _mono.TryGetLossDecibels(out float loss) ? loss : 0f;
+
+            private readonly int _frames;
+            private AudioMeasure.MonoMix _mono;
+
+            internal Waveform(int frames, int channels)
+            {
+                _frames = frames;
+                Channels = channels;
+                Peaks = new float[Math.Min(MaxPeaks, frames)];
+            }
+
+            /// <summary>Adds the first <paramref name="count"/> frames of a buffer, which start at <paramref name="offset"/> in the sound.</summary>
+            internal void Add(float[] samples, int offset, int count)
+            {
+                int channels = Channels;
+                _mono.Add(samples, 0, count, channels);
+                for (int frame = 0; frame < count; ++frame)
+                {
+                    int peak = (offset + frame) * Peaks.Length / _frames;
+                    int first = frame * channels;
+                    for (int sample = first; sample < first + channels; ++sample)
+                    {
+                        Peaks[peak] = Math.Max(Peaks[peak], Math.Abs(samples[sample]));
+                    }
+                }
+            }
         }
     }
 }

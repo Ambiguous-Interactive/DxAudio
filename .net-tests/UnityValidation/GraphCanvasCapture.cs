@@ -406,6 +406,24 @@ namespace WallstopStudios.DxAudio.Validation
             root.SendEvent(up);
         }
 
+        private static SfxVariant ImportTake(string name, float[] samples, int channels)
+        {
+            if (!DspWavWriter.TryWriteBytes(samples, samples.Length / channels, channels, 48000, DspWavBitDepth.Pcm24, out byte[] bytes, out string error))
+            {
+                throw new InvalidOperationException(error);
+            }
+            string audioPath = $"Assets/{name}.wav";
+            File.WriteAllBytes(audioPath, bytes);
+            AssetDatabase.ImportAsset(audioPath, ImportAssetOptions.ForceSynchronousImport);
+            AudioClip clip = AssetDatabase.LoadAssetAtPath<AudioClip>(audioPath);
+            if (clip == null)
+            {
+                throw new InvalidOperationException("Missing fixture clip.");
+            }
+            clip.LoadAudioData();
+            return new SfxVariant(clip);
+        }
+
         private static void CaptureCue(string output, UIDocument document, RenderTexture target, Action<Event> repaint, Action render, Event redraw)
         {
             Type studio = Type.GetType("WallstopStudios.DxAudio.Editor.DxAudioStudioWindow, WallstopStudios.DxAudio.Editor", false);
@@ -424,20 +442,7 @@ namespace WallstopStudios.DxAudio.Validation
                     float seconds = index / 48000f;
                     samples[index] = 0.8f * Mathf.Sin((800 + 200 * take) * seconds) * Mathf.Exp(-seconds * (13f + 3f * take));
                 }
-                if (!DspWavWriter.TryWriteBytes(samples, samples.Length, 1, 48000, DspWavBitDepth.Pcm24, out byte[] bytes, out string error))
-                {
-                    throw new InvalidOperationException(error);
-                }
-                string audioPath = $"Assets/wood_0{take + 1}.wav";
-                File.WriteAllBytes(audioPath, bytes);
-                AssetDatabase.ImportAsset(audioPath, ImportAssetOptions.ForceSynchronousImport);
-                AudioClip clip = AssetDatabase.LoadAssetAtPath<AudioClip>(audioPath);
-                if (clip == null)
-                {
-                    throw new InvalidOperationException("Missing fixture clip.");
-                }
-                clip.LoadAudioData();
-                variants[take] = new SfxVariant(clip);
+                variants[take] = ImportTake($"wood_0{take + 1}", samples, 1);
             }
 
             SfxCue steps = SfxCue.Create(
@@ -651,6 +656,48 @@ namespace WallstopStudios.DxAudio.Validation
                     Required(browser.GetType(), "Refresh").Invoke(browser, null);
                     frame.style.height = Height;
                     CaptureFindings();
+                    CaptureCancelingTakes();
+                }
+
+                void CaptureCancelingTakes()
+                {
+                    float[] rightLevels = { 1f, -0.7f, -1f };
+                    SfxVariant[] wide = new SfxVariant[rightLevels.Length];
+                    for (int take = 0, takes = wide.Length; take < takes; ++take)
+                    {
+                        const int Frames = 24000;
+                        float[] samples = new float[Frames * 2];
+                        for (int index = 0; index < Frames; ++index)
+                        {
+                            float seconds = index / 48000f;
+                            samples[index * 2] = 0.5f * Mathf.Sin(700f * seconds) * Mathf.Sin(Mathf.PI * 2f * seconds);
+                            samples[(index * 2) + 1] = rightLevels[take] * samples[index * 2];
+                        }
+                        wide[take] = ImportTake($"wind_0{take + 1}", samples, 2);
+                    }
+
+                    SfxCue wind = SfxCue.Create(new SfxCueOptions(wide) { Key = "wind_wide", SpatialBlend = 1f });
+                    AssetDatabase.CreateAsset(wind, "Assets/Wind_wide.asset");
+                    using (SerializedObject bank = new(library))
+                    {
+                        SerializedProperty cues = bank.FindProperty("_cues");
+                        cues.arraySize += 1;
+                        cues.GetArrayElementAtIndex(cues.arraySize - 1).objectReferenceValue = wind;
+                        bank.ApplyModifiedPropertiesWithoutUndo();
+                    }
+                    AssetDatabase.SaveAssets();
+                    Required(browser.GetType(), "Refresh").Invoke(browser, null);
+                    Required(browser.GetType(), "Select", typeof(Object), typeof(Object)).Invoke(browser, new object[] { library, wind });
+                    for (int skin = 0; skin < 2; ++skin)
+                    {
+                        browser.ToggleInClassList("dxaudio--light");
+                        for (int pass = 0; pass < 6; ++pass)
+                        {
+                            Paint(frame, repaint, render, redraw);
+                        }
+                        string name = browser.ClassListContains("dxaudio--light") ? "mono-loss-light.png" : "mono-loss-dark.png";
+                        WritePng(target, Path.Combine(output, name), frame, repaint, render, redraw, 1440, Height);
+                    }
                 }
 
                 void CaptureFindings()

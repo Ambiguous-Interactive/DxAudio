@@ -174,7 +174,7 @@ namespace WallstopStudios.DxAudio.Tests.Editor
                     throw new InvalidOperationException("Cannot load the monitor waveform.");
                 }
                 clips[i] = clip;
-                peaks[i] = MixMonitorWaveforms.FromPcm(samples, samples.Length, 1);
+                peaks[i] = MixMonitorWaveforms.FromPcm(samples, samples.Length, 1).Peaks;
             }
 
             MusicTrack first = made.Track(MusicTrack.Create(new MusicTrackOptions(clips[0]) { Context = "Cave" }));
