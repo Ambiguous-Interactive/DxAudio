@@ -130,7 +130,8 @@ sides stay equally loud. Render the recipe in stereo to hear it: the width does 
 a mono speaker, a wide stack sounds like the narrow one, up to 3 dB quieter.
 
 You can lower **Detune Cents** to 0 while a stack plays. The tones then share one pitch, where they could cancel each
-other for good. Instead they shift a little, and the stack is as loud as before within about a second.
+other for good. Instead they shift a little, and within about a second the stack is about as loud as before. Narrow
+pulses can stay a few decibels quieter.
 
 For a stack on each note of a chord, repeat the whole chord: 1, 1.25, 1.5, then 1, 1.25, 1.5 again, and so on. If
 you list all the copies of one note first, the low notes end up flat and the high ones sharp.

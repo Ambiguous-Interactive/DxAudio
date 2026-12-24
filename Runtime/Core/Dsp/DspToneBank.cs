@@ -166,6 +166,7 @@ namespace WallstopStudios.DxAudio
 
         private readonly Voice[] _voices = new Voice[MaximumTones];
         private readonly int[] _sortedVoices = new int[MaximumTones];
+        private readonly int[] _voicesByPitch = new int[MaximumTones];
         private readonly int[] _startingVoices = new int[MaximumTones];
         private SfxXoshiro256StarStar _startPhaseRandom;
         private readonly DspHalfRateDecimator _midFilter = new();
@@ -471,6 +472,16 @@ namespace WallstopStudios.DxAudio
                 }
 
                 _sortedVoices[slot] = index;
+
+                // Detuning can move a tone past another one, so the pitches have an order of their own.
+                slot = _sortedCount;
+                while (0 < slot && voice.FrequencyHz < _voices[_voicesByPitch[slot - 1]].FrequencyHz)
+                {
+                    _voicesByPitch[slot] = _voicesByPitch[slot - 1];
+                    --slot;
+                }
+
+                _voicesByPitch[slot] = index;
                 ++_sortedCount;
             }
 
@@ -620,9 +631,9 @@ namespace WallstopStudios.DxAudio
             int start = 0;
             while (start < _sortedCount)
             {
-                double frequencyHz = _voices[_sortedVoices[start]].FrequencyHz;
+                double frequencyHz = _voices[_voicesByPitch[start]].FrequencyHz;
                 int end = start + 1;
-                while (end < _sortedCount && Math.Abs(_voices[_sortedVoices[end]].FrequencyHz - frequencyHz) < UnisonHz)
+                while (end < _sortedCount && _voices[_voicesByPitch[end]].FrequencyHz - frequencyHz < UnisonHz)
                 {
                     ++end;
                 }
@@ -640,7 +651,7 @@ namespace WallstopStudios.DxAudio
             bool isAlone = end - start == 1;
             for (int slot = start; slot < end && !isAlone; ++slot)
             {
-                ref Voice voice = ref _voices[_sortedVoices[slot]];
+                ref Voice voice = ref _voices[_voicesByPitch[slot]];
                 if (_waveform != DspWaveform.Sine)
                 {
                     double angle = 2d * Math.PI * voice.Phase;
@@ -655,13 +666,12 @@ namespace WallstopStudios.DxAudio
             UnisonSum both = new();
             both.Add(left.Sine, left.Cosine);
             both.Add(right.Sine, right.Cosine);
-
-            // The sum lies between the two sides, so they turn in opposite directions.
             double leftTurnHz = both.TurnHz(left.Sine, left.Cosine);
+            double rightTurnHz = both.TurnHz(right.Sine, right.Cosine);
             for (int slot = start; slot < end; ++slot)
             {
-                ref Voice voice = ref _voices[_sortedVoices[slot]];
-                double turnHz = voice.IsLeft ? left.TurnHz(voice.Sine, voice.Cosine) + leftTurnHz : right.TurnHz(voice.Sine, voice.Cosine) - leftTurnHz;
+                ref Voice voice = ref _voices[_voicesByPitch[slot]];
+                double turnHz = voice.IsLeft ? leftTurnHz + left.TurnHz(voice.Sine, voice.Cosine) : rightTurnHz + right.TurnHz(voice.Sine, voice.Cosine);
                 if (voice.TurnHz != turnHz)
                 {
                     voice.TurnHz = turnHz;
@@ -884,6 +894,7 @@ namespace WallstopStudios.DxAudio
 
             /// <summary>The power of the sum when the waves neither help nor cancel each other.</summary>
             private double _power;
+            private bool _isAheadInLine;
 
             public void Add(double sine, double cosine)
             {
@@ -893,7 +904,8 @@ namespace WallstopStudios.DxAudio
             }
 
             /// <returns>The change of pitch that turns one of the waves toward a sum that is too quiet, or away from one that is too loud.</returns>
-            public readonly double TurnHz(double sine, double cosine)
+            /// <remarks>Waves exactly in line with the sum are ahead by turns. If they all turned the same way, they would stay in line.</remarks>
+            public double TurnHz(double sine, double cosine)
             {
                 if (_power == 0d)
                 {
@@ -902,7 +914,13 @@ namespace WallstopStudios.DxAudio
 
                 double power = (Sine * Sine) + (Cosine * Cosine);
                 double turnHz = MaximumTurnHz * (_power - power) / (_power + power);
-                bool isAhead = (Sine * cosine) - (Cosine * sine) < 0d;
+                double lag = (Sine * cosine) - (Cosine * sine);
+                if (lag == 0d)
+                {
+                    _isAheadInLine = !_isAheadInLine;
+                }
+
+                bool isAhead = lag < 0d || (lag == 0d && _isAheadInLine);
                 return isAhead ? -turnHz : turnHz;
             }
         }

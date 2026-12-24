@@ -764,27 +764,57 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             Assert.That(Peak(Render(bank, frames), 0, frames), Is.LessThan(bank.Gain));
         }
 
-        [TestCase(DspWaveform.Saw, 1_500f)]
-        [TestCase(DspWaveform.Square, 750f)]
-        public void AToneThatJoinsInPhaseTurnsAway(DspWaveform waveform, float frequencyHz)
+        [TestCase(DspWaveform.Saw, 1_500f, 1)]
+        [TestCase(DspWaveform.Square, 750f, 1)]
+        [TestCase(DspWaveform.Sine, 375f, 2)]
+        [TestCase(DspWaveform.Triangle, 750f, 2)]
+        public void AStackThatDoublesDoesNotStayInPhase(DspWaveform waveform, float frequencyHz, int count)
         {
-            // Whole or half cycles fit into each 10 ms segment, so the new tone starts exactly in phase or exactly opposite.
+            // Whole or half cycles fit into the time before the new tones start, so they start exactly in phase or exactly opposite.
             DspToneBank one = Unison(waveform, 1);
             one.BaseFrequencyHz = frequencyHz;
             Assert.That(one.TryPrepare(SampleRate, BlockFrames, 1), Is.True);
-            double expected = LevelDecibels(Render(one, SampleRate), 0, SampleRate) - (10d * Math.Log10(2d));
+            double expected = LevelDecibels(Render(one, SampleRate), 0, SampleRate) - (10d * Math.Log10(2 * count));
             foreach (float stereoWidth in new float[] { 0f, 1f })
             {
-                DspToneBank bank = Bank(new DspTone(1f, 1f));
-                bank.Waveform = waveform;
-                bank.BaseFrequencyHz = frequencyHz;
-                bank.StereoWidth = stereoWidth;
-                Assert.That(bank.TryPrepare(SampleRate, BlockFrames, 2), Is.True);
-                RenderSides(bank, SampleRate);
-                Assert.That(bank.TrySetTones(new DspTone[] { new(1f, 1f), new(1f, 1f) }, 2), Is.True);
-                RenderSides(bank, SampleRate * 2);
-                (float[] left, float[] right) = RenderSides(bank, SampleRate);
-                Assert.That(LevelDecibels(MonoMix(left, right), 0, SampleRate) - expected, Is.EqualTo(-3d * stereoWidth).Within(1d), $"width {stereoWidth}");
+                for (ulong seed = 0UL; seed < 4UL; ++seed)
+                {
+                    DspToneBank bank = Unison(waveform, count);
+                    bank.BaseFrequencyHz = frequencyHz;
+                    bank.DetuneCents = 0f;
+                    bank.StereoWidth = stereoWidth;
+                    bank.SetSeed(seed);
+                    Assert.That(bank.TryPrepare(SampleRate, BlockFrames, 2), Is.True);
+                    RenderSides(bank, SampleRate);
+                    DspTone[] tones = new DspTone[2 * count];
+                    Array.Fill(tones, new DspTone(1f, 1f));
+                    Assert.That(bank.TrySetTones(tones, tones.Length), Is.True);
+                    RenderSides(bank, SampleRate * 2);
+                    (float[] left, float[] right) = RenderSides(bank, SampleRate);
+                    string message = $"width {stereoWidth}, seed {seed}";
+                    Assert.That(LevelDecibels(left, 0, SampleRate) - expected, Is.InRange(-1d, 1d), $"{message}: left");
+                    Assert.That(LevelDecibels(right, 0, SampleRate) - expected, Is.InRange(-1d, 1d), $"{message}: right");
+                    Assert.That(LevelDecibels(MonoMix(left, right), 0, SampleRate) - expected, Is.EqualTo(-3d * stereoWidth).Within(1d), $"{message}: mono");
+                }
+            }
+        }
+
+        [Test]
+        public void TonesThatMeetAcrossAnotherToneDoNotCancel()
+        {
+            // At 50 cents of detuning, the first and the last tone share one pitch. The quiet one between them has another.
+            for (int step = 0; step < 20; ++step)
+            {
+                DspToneBank bank = Bank(new DspTone(1f, 1f), new DspTone(0.98f, 0.01f), new DspTone(0.9438743f, 1f));
+                bank.DetuneCents = 20f;
+                Assert.That(bank.TryPrepare(SampleRate, BlockFrames, 1), Is.True);
+                Render(bank, SampleRate + (step * 480));
+                bank.DetuneCents = 50f;
+                Render(bank, SampleRate * 2);
+
+                // The bank divides the gain by the sum of the amplitudes.
+                double expected = 20d * Math.Log10(bank.Gain / 2.01d);
+                Assert.That(LevelDecibels(Render(bank, SampleRate), 0, SampleRate) - expected, Is.InRange(-1d, 1d), $"step {step}");
             }
         }
 
