@@ -67,7 +67,7 @@ namespace WallstopStudios.DxAudio.Tests
                 ("ANumberForAName", "effect.filter", "{\"mode\": 3}", filterModes + "."),
                 ("ANumberInTextForAName", "effect.filter", "{\"mode\": \"3\"}", filterModes + ", not \"3\"."),
                 ("TheUnsetName", "effect.filter", "{\"mode\": \"unknown\"}", filterModes + ", not \"unknown\"."),
-                ("ANameWithSpaces", "effect.filter", "{\"mode\": \" Bell \"}", filterModes + ", not \" Bell \"."),
+                ("ANumberInTextWithSpaces", "effect.filter", "{\"mode\": \" 3 \"}", filterModes + ", not \" 3 \"."),
                 ("TwoNames", "effect.filter", "{\"mode\": \"Peak, Bell\"}", filterModes + ", not \"Peak, Bell\"."),
                 ("ANumberForAList", "source.quantizer", "{\"scale\": 1}", $"Property \"scale\" {numbers}."),
                 ("TextInAList", "source.quantizer", "{\"scale\": [0, \"a\"]}", $"Property \"scale\" {numbers}, and \"scale[1]\" is not one."),
@@ -288,7 +288,7 @@ namespace WallstopStudios.DxAudio.Tests
         }
 
         [Test]
-        public void EveryListedChoiceIsAcceptedInAnyLetterCase()
+        public void EveryListedChoiceIsAcceptedInAnyLetterCaseAndWithSpacesAroundIt()
         {
             int choices = 0;
             foreach (string typeId in NodeTypeIds())
@@ -300,7 +300,7 @@ namespace WallstopStudios.DxAudio.Tests
                     {
                         ++choices;
                         DspJsonValue document = DspJsonValue.Object();
-                        document.Set(property.Key, DspJsonValue.FromString(choice.ToUpperInvariant()));
+                        document.Set(property.Key, DspJsonValue.FromString($" {choice.ToUpperInvariant()} "));
                         Assert.That(Export(descriptor, Import(descriptor, document)).TryGetProperty(property.Key, out DspJsonValue exported), Is.True);
                         Assert.That(exported.StringValue, Is.EqualTo(choice));
                     }

@@ -19,10 +19,11 @@ namespace WallstopStudios.DxAudio
             return index < 0 ? value.ToString() : NameList[index];
         }
 
-        /// <summary>Finds the value with this name, in any letter case.</summary>
+        /// <summary>Finds the value with this name, in any letter case, with or without spaces around it.</summary>
         internal static bool TryParse(string name, out TEnum value)
         {
-            int index = Array.FindIndex(NameList, candidate => string.Equals(candidate, name, StringComparison.OrdinalIgnoreCase));
+            string trimmed = name?.Trim();
+            int index = Array.FindIndex(NameList, candidate => string.Equals(candidate, trimmed, StringComparison.OrdinalIgnoreCase));
             value = index < 0 ? default : Values[index];
             return 0 <= index;
         }
