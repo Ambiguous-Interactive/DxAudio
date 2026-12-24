@@ -131,8 +131,8 @@ In a graph asset, the problem names the node and the step.
 
 A **Tone Bank** holds a chord until the recipe ends. Add one from the **Sources** menu, put it in a graph with an
 audio edge to `out`, and give it 1 to 64 tones. **Ratio** multiplies the base frequency, so 1.5 is a fifth above
-it. **Amplitude** sets each level against the others. If a tone cannot play, the graph's problem names the node and
-the tone.
+it. **Amplitude** sets each level against the others. If a tone has a ratio or an amplitude that is not valid, the
+graph's problem names the node and the tone.
 
 Raise **Drift Depth** to let each tone swell on its own. **Drift Seconds** sets how slowly. The recipe seed fixes
 the drift, so a take always swells the same way. For a slow beat, give two tones the same ratio and raise

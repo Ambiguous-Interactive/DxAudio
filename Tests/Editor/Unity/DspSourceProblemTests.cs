@@ -115,6 +115,34 @@ namespace WallstopStudios.DxAudio.Tests.Editor
         }
 
         [Test]
+        public void AKnobIsCheckedOnTheSourceThatPlaysWhenOneThatFailsHasTheSamePath()
+        {
+            using MadeObjects made = new();
+            DspStepSequencerAsset plays = made.Track(DspStepSequencerAsset.Create(new DspStepSequencerOptions { Pattern = "1" }));
+            DspStepSequencerAsset fails = made.Track(DspStepSequencerAsset.Create(new DspStepSequencerOptions { Pattern = "1 x" }));
+            DspGraphAsset drums = made.Track(DspGraphAsset.CreateSourceGraph(new[] { DspGraphNode.ForSource("seq", plays) }, null, "seq"));
+            DspGraphAsset graph = made.Track(
+                DspGraphAsset.CreateSourceGraph(
+                    new[] { DspGraphNode.ForModule("drums", drums), DspGraphNode.ForSource("drums/seq", fails) },
+                    null,
+                    "drums",
+                    new[] { new DspExposedKnob("level", "drums/seq", "loudness", 0.5f, 0f, 1f) }
+                )
+            );
+
+            Assert.That(
+                graph.FindProblems(),
+                Is.EqualTo(
+                    new[]
+                    {
+                        "Source node \"drums/seq\" failed to create a source instance. Step 2 of 2, \"x\", is not a finite number.",
+                        "Exposed knob \"level\" targets parameter \"loudness\" on \"drums/seq\", which does not exist.",
+                    }
+                )
+            );
+        }
+
+        [Test]
         public void ASourceThatIsDestroyedAfterTheDefinitionIsMadeIsStillReported()
         {
             using MadeObjects made = new();

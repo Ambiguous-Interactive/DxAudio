@@ -654,7 +654,8 @@ namespace WallstopStudios.DxAudio
         /// <summary>Whether the graph leaves out the node at <paramref name="targetPath"/> for a known reason, so its parameters are not a problem of their own.</summary>
         private static bool IsUnchecked(FlattenContext context, string targetPath)
         {
-            if (context.FailedSources.Contains(targetPath))
+            // A node name can hold a slash, so a source that fails can share its path with a node that plays.
+            if (context.FailedSources.Contains(targetPath) && !context.PathToNode.ContainsKey(targetPath))
             {
                 return true;
             }
