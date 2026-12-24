@@ -181,15 +181,20 @@ of a type that no release had ([#545](https://github.com/Ambiguous-Interactive/D
 ## Fluent builders on options structs
 
 **Decision:** each asset type is created from one options struct, never from loose parameters
-([#548](https://github.com/Ambiguous-Interactive/DxAudio/issues/548)). `SfxCue`, `MusicTrack` and `DspToneBankAsset`
-do this, and #548 converts the older DSP assets. Every options struct (`SfxCueOptions`, `MusicTrackOptions`,
-`SfxPlayOptions`, `MusicPlayOptions`, `DspToneBankOptions`, and any future one) exposes non-mutating, zero-allocation
-`readonly` fluent `With*` methods covering every option property alongside standard property setters and object
-initializers ([#471](https://github.com/Ambiguous-Interactive/DxAudio/issues/471)).
+([#548](https://github.com/Ambiguous-Interactive/DxAudio/issues/548)). `SfxCue`, `MusicTrack` and five DSP sources do
+this, and #548 converts the older assets. Every options struct exposes non-mutating, zero-allocation `readonly` fluent
+`With*` methods covering every option property alongside standard property setters and object initializers
+([#471](https://github.com/Ambiguous-Interactive/DxAudio/issues/471)).
 
-Each `With*` method copies `this`, assigns through the property setter so `_has*` default guards stay
-single-source-of-truth (explicit `false` or `0` overrides non-zero defaults), and returns the modified copy by value.
-Boolean `With*` methods default their parameter to `true`.
+Each `With*` method copies `this`, assigns through the property setter, and returns the modified copy by value. Boolean
+`With*` methods default their parameter to `true`. A property with a default other than zero keeps its value in a
+nullable field, where null means "not set", so an explicit `false` or `0` replaces the default. The older structs pair
+the field with a `_has*` flag, and #548 changes them too.
+
+A converted DSP asset repeats no range. `Create` sets the options on a new source or effect, whose setters own the ranges, and
+the internal `From` reads the values back. The graph JSON import calls `From` as well. `DspOptionsTests` and
+`DspAssetCreateTests` find each `Dsp*Options` struct by name and hold it to this contract. A new struct needs an entry
+there only for a list, which a source or effect takes through a method.
 
 **Reason:** callers can chain options inline or derive variants from a shared template without mutating the template or
 allocating managed memory, while existing object-initializer syntax composes seamlessly.

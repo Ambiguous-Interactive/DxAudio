@@ -62,35 +62,34 @@ namespace WallstopStudios.DxAudio
         [Tooltip("Default strike velocity.")]
         private float _velocity = DspThud.DefaultVelocity;
 
-        /// <summary>Builds a thud asset in code.</summary>
-        public static DspThudAsset Create(
-            float frequencyHz = DspThud.DefaultFrequencyHz,
-            float startFrequencyHz = DspThud.DefaultStartFrequencyHz,
-            float pitchDecaySeconds = DspThud.DefaultPitchDecaySeconds,
-            float decaySeconds = DspThud.DefaultDecaySeconds,
-            float clickAmount = DspThud.DefaultClickAmount,
-            float clickDurationSeconds = DspThud.DefaultClickDurationSeconds,
-            float velocity = DspThud.DefaultVelocity
-        )
+        /// <summary>Builds a thud asset in code. A value out of range moves to the nearest limit, and an invalid one becomes the default.</summary>
+        public static DspThudAsset Create(in DspThudOptions options)
+        {
+            // The source owns the ranges, so its setters apply them.
+            DspThud source = new()
+            {
+                FrequencyHz = options.FrequencyHz,
+                StartFrequencyHz = options.StartFrequencyHz,
+                PitchDecaySeconds = options.PitchDecaySeconds,
+                DecaySeconds = options.DecaySeconds,
+                ClickAmount = options.ClickAmount,
+                ClickDurationSeconds = options.ClickDurationSeconds,
+                Velocity = options.Velocity,
+            };
+            return From(source);
+        }
+
+        /// <summary>Builds an asset with the settings of <paramref name="source"/>.</summary>
+        internal static DspThudAsset From(DspThud source)
         {
             DspThudAsset asset = CreateInstance<DspThudAsset>();
-            asset._frequencyHz = AudioMath.ClampFinite(frequencyHz, DspThud.MinimumFrequencyHz, DspThud.MaximumFrequencyHz, DspThud.DefaultFrequencyHz);
-            asset._startFrequencyHz = AudioMath.ClampFinite(startFrequencyHz, DspThud.MinimumStartFrequencyHz, DspThud.MaximumStartFrequencyHz, DspThud.DefaultStartFrequencyHz);
-            asset._pitchDecaySeconds = AudioMath.ClampFinite(
-                pitchDecaySeconds,
-                DspThud.MinimumPitchDecaySeconds,
-                DspThud.MaximumPitchDecaySeconds,
-                DspThud.DefaultPitchDecaySeconds
-            );
-            asset._decaySeconds = AudioMath.ClampFinite(decaySeconds, DspThud.MinimumDecaySeconds, DspThud.MaximumDecaySeconds, DspThud.DefaultDecaySeconds);
-            asset._clickAmount = AudioMath.ClampFinite(clickAmount, 0f, 1f, DspThud.DefaultClickAmount);
-            asset._clickDurationSeconds = AudioMath.ClampFinite(
-                clickDurationSeconds,
-                DspThud.MinimumClickDurationSeconds,
-                DspThud.MaximumClickDurationSeconds,
-                DspThud.DefaultClickDurationSeconds
-            );
-            asset._velocity = AudioMath.ClampFinite(velocity, 0f, 1f, DspThud.DefaultVelocity);
+            asset._frequencyHz = source.FrequencyHz;
+            asset._startFrequencyHz = source.StartFrequencyHz;
+            asset._pitchDecaySeconds = source.PitchDecaySeconds;
+            asset._decaySeconds = source.DecaySeconds;
+            asset._clickAmount = source.ClickAmount;
+            asset._clickDurationSeconds = source.ClickDurationSeconds;
+            asset._velocity = source.Velocity;
             return asset;
         }
 

@@ -4,9 +4,8 @@ namespace WallstopStudios.DxAudio
 
     /// <summary>What <c>DspToneBankAsset.Create</c> builds an asset from.</summary>
     /// <remarks>
-    /// <see cref="Default"/> and <c>new DspToneBankOptions()</c> are the same value, with the defaults of
-    /// <see cref="DspToneBank"/>. Assign any property or chain a fluent <c>With*</c> method, including zero, to
-    /// change it. Every <c>With*</c> method returns a modified copy without mutating the source value.
+    /// <see cref="Default"/> and <c>new DspToneBankOptions()</c> are the same value, with the defaults of <see cref="DspToneBank"/>.
+    /// Set any property, or chain <c>With*</c> methods, which each return a changed copy. A zero that you set replaces the default.
     /// </remarks>
     public struct DspToneBankOptions : IEquatable<DspToneBankOptions>
     {
@@ -14,108 +13,63 @@ namespace WallstopStudios.DxAudio
         public static DspToneBankOptions Default => new();
 
         /// <summary>The tones to play, which the asset copies. Null plays the default tonic, fifth and ninth. Options compare this array by reference.</summary>
-        public DspTone[] Tones
-        {
-            readonly get => _tones;
-            set => _tones = value;
-        }
+        public DspTone[] Tones { readonly get; set; }
 
         /// <inheritdoc cref="DspToneBank.Waveform"/>
         public DspWaveform Waveform
         {
-            readonly get => _hasWaveform ? _waveform : DspToneBank.DefaultWaveform;
-            set
-            {
-                _waveform = value;
-                _hasWaveform = true;
-            }
+            readonly get => _waveform ?? DspToneBank.DefaultWaveform;
+            set => _waveform = value;
         }
 
         /// <inheritdoc cref="DspToneBank.BaseFrequencyHz"/>
         public float BaseFrequencyHz
         {
-            readonly get => _hasBaseFrequencyHz ? _baseFrequencyHz : DspToneBank.DefaultBaseFrequencyHz;
-            set
-            {
-                _baseFrequencyHz = value;
-                _hasBaseFrequencyHz = true;
-            }
+            readonly get => _baseFrequencyHz ?? DspToneBank.DefaultBaseFrequencyHz;
+            set => _baseFrequencyHz = value;
         }
 
         /// <inheritdoc cref="DspToneBank.PulseWidth"/>
         public float PulseWidth
         {
-            readonly get => _hasPulseWidth ? _pulseWidth : DspPolyBlepOscillator.DefaultPulseWidth;
-            set
-            {
-                _pulseWidth = value;
-                _hasPulseWidth = true;
-            }
+            readonly get => _pulseWidth ?? DspPolyBlepOscillator.DefaultPulseWidth;
+            set => _pulseWidth = value;
         }
 
         /// <inheritdoc cref="DspToneBank.Gain"/>
         public float Gain
         {
-            readonly get => _hasGain ? _gain : DspToneBank.DefaultGain;
-            set
-            {
-                _gain = value;
-                _hasGain = true;
-            }
+            readonly get => _gain ?? DspToneBank.DefaultGain;
+            set => _gain = value;
         }
 
         /// <inheritdoc cref="DspToneBank.DetuneCents"/>
-        public float DetuneCents
-        {
-            readonly get => _detuneCents;
-            set => _detuneCents = value;
-        }
+        public float DetuneCents { readonly get; set; }
 
         /// <inheritdoc cref="DspToneBank.DriftDepth"/>
-        public float DriftDepth
-        {
-            readonly get => _driftDepth;
-            set => _driftDepth = value;
-        }
+        public float DriftDepth { readonly get; set; }
 
         /// <inheritdoc cref="DspToneBank.DriftSeconds"/>
         public float DriftSeconds
         {
-            readonly get => _hasDriftSeconds ? _driftSeconds : DspToneBank.DefaultDriftSeconds;
-            set
-            {
-                _driftSeconds = value;
-                _hasDriftSeconds = true;
-            }
+            readonly get => _driftSeconds ?? DspToneBank.DefaultDriftSeconds;
+            set => _driftSeconds = value;
         }
 
         /// <inheritdoc cref="DspToneBank.StereoWidth"/>
-        public float StereoWidth
-        {
-            readonly get => _stereoWidth;
-            set => _stereoWidth = value;
-        }
+        public float StereoWidth { readonly get; set; }
 
-        private DspTone[] _tones;
-        private DspWaveform _waveform;
-        private float _baseFrequencyHz;
-        private float _pulseWidth;
-        private float _gain;
-        private float _detuneCents;
-        private float _driftDepth;
-        private float _driftSeconds;
-        private float _stereoWidth;
-        private bool _hasWaveform;
-        private bool _hasBaseFrequencyHz;
-        private bool _hasPulseWidth;
-        private bool _hasGain;
-        private bool _hasDriftSeconds;
+        private DspWaveform? _waveform;
+        private float? _baseFrequencyHz;
+        private float? _pulseWidth;
+        private float? _gain;
+        private float? _driftSeconds;
 
         /// <summary>Creates options with <paramref name="tones"/> and default settings.</summary>
         public DspToneBankOptions(DspTone[] tones)
         {
             this = new();
-            _tones = tones;
+            Tones = tones;
         }
 
         public readonly DspToneBankOptions WithTones(params DspTone[] tones)

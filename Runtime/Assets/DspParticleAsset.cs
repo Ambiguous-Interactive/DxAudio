@@ -54,33 +54,32 @@ namespace WallstopStudios.DxAudio
         [Tooltip("Output gain scale.")]
         private float _gain = DspParticle.DefaultGain;
 
-        /// <summary>Builds a particle asset in code.</summary>
-        public static DspParticleAsset Create(
-            float densityHz = DspParticle.DefaultDensityHz,
-            float baseFrequencyHz = DspParticle.DefaultBaseFrequencyHz,
-            float spreadSemitones = DspParticle.DefaultSpreadSemitones,
-            float randomRateHz = DspParticle.DefaultRandomRateHz,
-            float resonance = DspParticle.DefaultResonance,
-            float gain = DspParticle.DefaultGain
-        )
+        /// <summary>Builds a particle asset in code. A value out of range moves to the nearest limit, and an invalid one becomes the default.</summary>
+        public static DspParticleAsset Create(in DspParticleOptions options)
+        {
+            // The source owns the ranges, so its setters apply them.
+            DspParticle source = new()
+            {
+                DensityHz = options.DensityHz,
+                BaseFrequencyHz = options.BaseFrequencyHz,
+                SpreadSemitones = options.SpreadSemitones,
+                RandomRateHz = options.RandomRateHz,
+                Resonance = options.Resonance,
+                Gain = options.Gain,
+            };
+            return From(source);
+        }
+
+        /// <summary>Builds an asset with the settings of <paramref name="source"/>.</summary>
+        internal static DspParticleAsset From(DspParticle source)
         {
             DspParticleAsset asset = CreateInstance<DspParticleAsset>();
-            asset._densityHz = AudioMath.ClampFinite(densityHz, DspParticle.MinimumDensityHz, DspParticle.MaximumDensityHz, DspParticle.DefaultDensityHz);
-            asset._baseFrequencyHz = AudioMath.ClampFinite(
-                baseFrequencyHz,
-                DspParticle.MinimumBaseFrequencyHz,
-                DspParticle.MaximumBaseFrequencyHz,
-                DspParticle.DefaultBaseFrequencyHz
-            );
-            asset._spreadSemitones = AudioMath.ClampFinite(
-                spreadSemitones,
-                DspParticle.MinimumSpreadSemitones,
-                DspParticle.MaximumSpreadSemitones,
-                DspParticle.DefaultSpreadSemitones
-            );
-            asset._randomRateHz = AudioMath.ClampFinite(randomRateHz, DspParticle.MinimumRandomRateHz, DspParticle.MaximumRandomRateHz, DspParticle.DefaultRandomRateHz);
-            asset._resonance = AudioMath.ClampFinite(resonance, DspParticle.MinimumResonance, DspParticle.MaximumResonance, DspParticle.DefaultResonance);
-            asset._gain = AudioMath.ClampFinite(gain, DspParticle.MinimumGain, DspParticle.MaximumGain, DspParticle.DefaultGain);
+            asset._densityHz = source.DensityHz;
+            asset._baseFrequencyHz = source.BaseFrequencyHz;
+            asset._spreadSemitones = source.SpreadSemitones;
+            asset._randomRateHz = source.RandomRateHz;
+            asset._resonance = source.Resonance;
+            asset._gain = source.Gain;
             return asset;
         }
 

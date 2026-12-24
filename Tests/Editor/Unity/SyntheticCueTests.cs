@@ -18,12 +18,13 @@ namespace WallstopStudios.DxAudio.Tests.Editor
         {
             DspResonatorBankAsset resonator = made.Track(
                 DspResonatorBankAsset.Create(
-                    modeCount: 6,
-                    baseFrequencyHz: frequencyHz,
-                    ratioSet: DspResonatorRatioSet.Metal,
-                    decaySeconds: 0.25f,
-                    excitation: DspResonatorExcitation.NoiseBurst,
-                    velocity: 0.85f
+                    new DspResonatorBankOptions
+                    {
+                        ModeCount = 6,
+                        BaseFrequencyHz = frequencyHz,
+                        DecaySeconds = 0.25f,
+                        Velocity = 0.85f,
+                    }
                 )
             );
             DspFilterAsset filter = made.Track(DspFilterAsset.Create(DspFilterMode.LowPass, frequencyHz: cutoffHz));
@@ -101,7 +102,20 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             DspPolyBlepOscillatorAsset osc = made.Track(DspPolyBlepOscillatorAsset.Create(DspWaveform.Pulse, 330f, 0.25f, 0.7f));
             DspPolyBlepOscillatorAsset sine = made.Track(DspPolyBlepOscillatorAsset.Create(DspWaveform.Sine, 330f));
             DspResonatorBankAsset res = made.Track(
-                DspResonatorBankAsset.Create(5, 440f, DspResonatorRatioSet.Glass, 0.5f, 0.2f, 0.4f, DspResonatorExcitation.Click, 0.002f, 0.75f)
+                DspResonatorBankAsset.Create(
+                    new DspResonatorBankOptions
+                    {
+                        ModeCount = 5,
+                        BaseFrequencyHz = 440f,
+                        RatioSet = DspResonatorRatioSet.Glass,
+                        DecaySeconds = 0.5f,
+                        BrightnessTilt = 0.2f,
+                        DampingSpread = 0.4f,
+                        Excitation = DspResonatorExcitation.Click,
+                        ExcitationDurationSeconds = 0.002f,
+                        Velocity = 0.75f,
+                    }
+                )
             );
 
             DspAdEnvelope builtEnv = env.CreateSource() as DspAdEnvelope;
@@ -744,10 +758,47 @@ namespace WallstopStudios.DxAudio.Tests.Editor
         {
             using MadeObjects made = new();
             DspKarplusStringAsset pluck = made.Track(DspKarplusStringAsset.Create(330f, 1.4f, 0.8f, 0.3f, 0.005f, 0.9f, 0.95f));
-            DspFmBellAsset bell = made.Track(DspFmBellAsset.Create(520f, 1.41f, 3.5f, 1.8f, 0.4f, 0.85f));
-            DspThudAsset thud = made.Track(DspThudAsset.Create(50f, 210f, 0.07f, 0.4f, 0.35f, 0.004f, 0.8f));
+            DspFmBellAsset bell = made.Track(
+                DspFmBellAsset.Create(
+                    new DspFmBellOptions
+                    {
+                        BaseFrequencyHz = 520f,
+                        ModulatorRatio = 1.41f,
+                        ModulationIndex = 3.5f,
+                        DecaySeconds = 1.8f,
+                        IndexDecaySeconds = 0.4f,
+                        Velocity = 0.85f,
+                    }
+                )
+            );
+            DspThudAsset thud = made.Track(
+                DspThudAsset.Create(
+                    new DspThudOptions
+                    {
+                        FrequencyHz = 50f,
+                        StartFrequencyHz = 210f,
+                        PitchDecaySeconds = 0.07f,
+                        DecaySeconds = 0.4f,
+                        ClickAmount = 0.35f,
+                        ClickDurationSeconds = 0.004f,
+                        Velocity = 0.8f,
+                    }
+                )
+            );
             DspDustAsset dust = made.Track(DspDustAsset.Create(25f, 0.7f, bipolar: false));
-            DspParticleAsset particle = made.Track(DspParticleAsset.Create(18f, 1_400f, 9f, 12f, 15f, 0.9f));
+            DspParticleAsset particle = made.Track(
+                DspParticleAsset.Create(
+                    new DspParticleOptions
+                    {
+                        DensityHz = 18f,
+                        BaseFrequencyHz = 1_400f,
+                        SpreadSemitones = 9f,
+                        RandomRateHz = 12f,
+                        Resonance = 15f,
+                        Gain = 0.9f,
+                    }
+                )
+            );
 
             DspKarplusString builtPluck = pluck.CreateSource() as DspKarplusString;
             DspFmBell builtBell = bell.CreateSource() as DspFmBell;

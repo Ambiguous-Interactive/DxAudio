@@ -1,0 +1,118 @@
+namespace WallstopStudios.DxAudio.Tests.Editor
+{
+    using System;
+    using System.Collections.Generic;
+    using System.Reflection;
+    using NUnit.Framework;
+    using UnityEngine;
+
+    /// <summary>Checks the asset that each DSP options struct builds. <see cref="DspOptionsTests"/> finds the structs, so only a list needs an entry here.</summary>
+    [TestFixture]
+    public sealed class DspAssetCreateTests
+    {
+        /// <summary>The options that a node takes through a method, with a value and how to read it back from the node.</summary>
+        private static readonly Dictionary<string, (object Value, Func<object, object> Read)> Lists = new(StringComparer.Ordinal)
+        {
+            { nameof(DspToneBankOptions.Tones), (new DspTone[] { new DspTone(2f, 0.5f) }, node => ((DspToneBank)node).CopyTones()) },
+        };
+
+        private static object CreateNode(ScriptableObject asset)
+        {
+            return asset is DspSourceAsset source ? source.CreateSource() : (object)((DspEffectAsset)asset).CreateEffect();
+        }
+
+        /// <summary>Builds an asset with one option set, through the only public factory. It fails when the asset has another one.</summary>
+        private static ScriptableObject Create(MadeObjects made, Type optionsType, PropertyInfo option, object value)
+        {
+            object options = Activator.CreateInstance(optionsType);
+            option.SetValue(options, value);
+            Type assetType = optionsType.Assembly.GetType(DspOptionsTests.CreateNode(optionsType).GetType().FullName + "Asset");
+            List<MethodInfo> factories = new();
+            foreach (MethodInfo method in assetType.GetMethods(BindingFlags.Static | BindingFlags.Public | BindingFlags.DeclaredOnly))
+            {
+                if (method.ReturnType == assetType)
+                {
+                    factories.Add(method);
+                }
+            }
+
+            Assert.That(factories, Has.Count.EqualTo(1), $"{assetType.Name} needs one public factory.");
+            ParameterInfo[] parameters = factories[0].GetParameters();
+            Assert.That(parameters, Has.Length.EqualTo(1), $"{assetType.Name}.{factories[0].Name} takes only options.");
+            Assert.That(parameters[0].ParameterType, Is.EqualTo(optionsType.MakeByRefType()));
+            return made.Track((ScriptableObject)factories[0].Invoke(null, new object[] { options }));
+        }
+
+        /// <summary>Adds an unset and an unnamed enum value, which an asset must replace, although a document or a filter can hold one.</summary>
+        private static List<object> ValuesFor(Type settingType)
+        {
+            List<object> values = new(SettingValues.For(settingType));
+            if (settingType.IsEnum)
+            {
+                values.Add(Enum.ToObject(settingType, 0));
+                values.Add(Enum.ToObject(settingType, 99));
+            }
+
+            return values;
+        }
+
+        [TestCaseSource(typeof(DspOptionsTests), nameof(DspOptionsTests.OptionsTypes))]
+        public void EachOptionReachesTheAssetAndItsNodeWithinItsRange(Type optionsType)
+        {
+            using MadeObjects made = new();
+            object defaults = DspOptionsTests.CreateNode(optionsType);
+            List<PropertyInfo> settings = SettingValues.SettingsOf(defaults.GetType());
+            foreach (PropertyInfo setting in settings)
+            {
+                int changes = 0;
+                foreach (object value in ValuesFor(setting.PropertyType))
+                {
+                    object expected = DspOptionsTests.CreateNode(optionsType);
+                    setting.SetValue(expected, value);
+                    if (!Equals(setting.GetValue(expected), setting.GetValue(defaults)))
+                    {
+                        ++changes;
+                    }
+
+                    ScriptableObject asset = Create(made, optionsType, optionsType.GetProperty(setting.Name), value);
+                    object node = CreateNode(asset);
+                    foreach (PropertyInfo other in settings)
+                    {
+                        string label = $"{other.Name} after {setting.Name} = {value}";
+                        PropertyInfo stored = asset.GetType().GetProperty(other.Name);
+                        Assert.That(stored != null, $"{asset.GetType().Name}.{other.Name} is missing.");
+                        Assert.That(stored.GetValue(asset), Is.EqualTo(other.GetValue(expected)), $"The asset's {label}");
+                        Assert.That(other.GetValue(node), Is.EqualTo(other.GetValue(expected)), $"The node's {label}");
+                    }
+                }
+
+                Assert.That(changes, Is.GreaterThan(0), $"No test value changes {setting.Name}.");
+            }
+        }
+
+        [Test]
+        public void EachOptionThatIsNoSettingOfTheNodeIsAListThatReachesIt()
+        {
+            using MadeObjects made = new();
+            int lists = 0;
+            foreach (Type optionsType in DspOptionsTests.OptionsTypes())
+            {
+                Type nodeType = DspOptionsTests.CreateNode(optionsType).GetType();
+                foreach (PropertyInfo option in SettingValues.SettingsOf(optionsType))
+                {
+                    if (nodeType.GetProperty(option.Name)?.GetSetMethod() != null)
+                    {
+                        continue;
+                    }
+
+                    ++lists;
+                    string label = $"{optionsType.Name}.{option.Name}";
+                    Assert.That(Lists.TryGetValue(option.Name, out (object Value, Func<object, object> Read) list), Is.True, $"{label} needs an entry in {nameof(Lists)}.");
+                    Assert.That(list.Read(CreateNode(Create(made, optionsType, option, list.Value))), Is.EqualTo(list.Value), label);
+                }
+            }
+
+            Assert.That(lists, Is.EqualTo(Lists.Count));
+        }
+    }
+}

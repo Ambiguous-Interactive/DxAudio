@@ -4,14 +4,11 @@ namespace WallstopStudios.DxAudio.Tests
     using System.Collections.Generic;
     using System.Reflection;
     using NUnit.Framework;
+    using WallstopStudios.DxAudio.Tests.Editor;
 
     [TestFixture]
     public sealed class DspNodePropertyTests
     {
-        private static readonly object[] Numbers = { 0.3f, 0.7f, 1.7f, 25f, 310f, 1_500f, -7f };
-        private static readonly object[] WholeNumbers = { 2, 3, 5, 9, 100 };
-        private static readonly object[] Switches = { false, true };
-
         /// <summary>Public methods that act on a playing node or change a parameter by its key, so a document does not hold them.</summary>
         private static readonly HashSet<string> Actions = new(StringComparer.Ordinal)
         {
@@ -113,20 +110,6 @@ namespace WallstopStudios.DxAudio.Tests
             return node;
         }
 
-        private static List<PropertyInfo> SettingsOf(DspNodeDescriptor descriptor)
-        {
-            List<PropertyInfo> settings = new();
-            foreach (PropertyInfo property in descriptor.RuntimeType.GetProperties(BindingFlags.Instance | BindingFlags.Public))
-            {
-                if (property.GetSetMethod() != null)
-                {
-                    settings.Add(property);
-                }
-            }
-
-            return settings;
-        }
-
         /// <summary>Finds each public method that sets something, and the JSON properties it must have.</summary>
         private static List<(DspJsonValue Properties, Func<object, bool> Apply)> ListSettingsOf(DspNodeDescriptor descriptor)
         {
@@ -151,22 +134,6 @@ namespace WallstopStudios.DxAudio.Tests
             return settings;
         }
 
-        private static object[] ValuesOf(Type settingType)
-        {
-            if (!settingType.IsEnum)
-            {
-                return settingType == typeof(bool) ? Switches
-                    : settingType == typeof(int) ? WholeNumbers
-                    : Numbers;
-            }
-
-            // The first member is the unset one, which no document can hold.
-            Array members = Enum.GetValues(settingType);
-            object[] values = new object[members.Length - 1];
-            Array.Copy(members, 1, values, 0, values.Length);
-            return values;
-        }
-
         [TestCaseSource(nameof(NodeTypeIds))]
         public void EveryPublicSettingHasItsOwnJsonProperty(string typeId)
         {
@@ -178,7 +145,7 @@ namespace WallstopStudios.DxAudio.Tests
             }
 
             HashSet<string> settings = new(StringComparer.Ordinal);
-            foreach (PropertyInfo setting in SettingsOf(descriptor))
+            foreach (PropertyInfo setting in SettingValues.SettingsOf(descriptor.RuntimeType))
             {
                 settings.Add(char.ToLowerInvariant(setting.Name[0]) + setting.Name.Substring(1));
             }
@@ -200,10 +167,10 @@ namespace WallstopStudios.DxAudio.Tests
         {
             DspNodeDescriptor descriptor = Find(typeId);
             DspJsonValue defaults = Export(descriptor, Create(descriptor));
-            foreach (PropertyInfo setting in SettingsOf(descriptor))
+            foreach (PropertyInfo setting in SettingValues.SettingsOf(descriptor.RuntimeType))
             {
                 int changes = 0;
-                foreach (object value in ValuesOf(setting.PropertyType))
+                foreach (object value in SettingValues.For(setting.PropertyType))
                 {
                     object node = Create(descriptor);
                     object initial = setting.GetValue(node);
@@ -261,9 +228,9 @@ namespace WallstopStudios.DxAudio.Tests
         {
             DspNodeDescriptor descriptor = Find(typeId);
             object node = Create(descriptor);
-            foreach (PropertyInfo setting in SettingsOf(descriptor))
+            foreach (PropertyInfo setting in SettingValues.SettingsOf(descriptor.RuntimeType))
             {
-                foreach (object value in ValuesOf(setting.PropertyType))
+                foreach (object value in SettingValues.For(setting.PropertyType))
                 {
                     setting.SetValue(node, value);
                 }

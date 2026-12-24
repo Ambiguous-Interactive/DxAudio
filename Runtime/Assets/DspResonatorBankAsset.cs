@@ -76,51 +76,38 @@ namespace WallstopStudios.DxAudio
         [Tooltip("Default strike velocity.")]
         private float _velocity = DspResonatorBank.DefaultVelocity;
 
-        /// <summary>Builds a resonator bank asset in code.</summary>
-        public static DspResonatorBankAsset Create(
-            int modeCount = DspResonatorBank.DefaultModeCount,
-            float baseFrequencyHz = DspResonatorBank.DefaultBaseFrequencyHz,
-            DspResonatorRatioSet ratioSet = DspResonatorRatioSet.Metal,
-            float decaySeconds = DspResonatorBank.DefaultDecaySeconds,
-            float brightnessTilt = 0f,
-            float dampingSpread = DspResonatorBank.DefaultDampingSpread,
-            DspResonatorExcitation excitation = DspResonatorExcitation.NoiseBurst,
-            float excitationDurationSeconds = DspResonatorBank.DefaultExcitationSeconds,
-            float velocity = DspResonatorBank.DefaultVelocity
-        )
+        /// <summary>Builds a resonator bank asset in code. A value out of range moves to the nearest limit, and an invalid one becomes the default.</summary>
+        public static DspResonatorBankAsset Create(in DspResonatorBankOptions options)
+        {
+            // The source owns the ranges, so its setters apply them.
+            DspResonatorBank source = new()
+            {
+                ModeCount = options.ModeCount,
+                BaseFrequencyHz = options.BaseFrequencyHz,
+                RatioSet = options.RatioSet,
+                DecaySeconds = options.DecaySeconds,
+                BrightnessTilt = options.BrightnessTilt,
+                DampingSpread = options.DampingSpread,
+                Excitation = options.Excitation,
+                ExcitationDurationSeconds = options.ExcitationDurationSeconds,
+                Velocity = options.Velocity,
+            };
+            return From(source);
+        }
+
+        /// <summary>Builds an asset with the settings of <paramref name="source"/>.</summary>
+        internal static DspResonatorBankAsset From(DspResonatorBank source)
         {
             DspResonatorBankAsset asset = CreateInstance<DspResonatorBankAsset>();
-            asset._modeCount = Mathf.Clamp(modeCount, DspResonatorBank.MinimumModeCount, DspResonatorBank.MaximumModeCount);
-            asset._baseFrequencyHz = AudioMath.ClampFinite(
-                baseFrequencyHz,
-                DspResonatorBank.MinimumBaseFrequencyHz,
-                DspResonatorBank.MaximumBaseFrequencyHz,
-                DspResonatorBank.DefaultBaseFrequencyHz
-            );
-            asset._ratioSet =
-                ratioSet == DspResonatorRatioSet.Harmonic
-                || ratioSet == DspResonatorRatioSet.Stretched
-                || ratioSet == DspResonatorRatioSet.Metal
-                || ratioSet == DspResonatorRatioSet.Wood
-                || ratioSet == DspResonatorRatioSet.Glass
-                    ? ratioSet
-                    : DspResonatorRatioSet.Metal;
-            asset._decaySeconds = AudioMath.ClampFinite(
-                decaySeconds,
-                DspResonatorBank.MinimumDecaySeconds,
-                DspResonatorBank.MaximumDecaySeconds,
-                DspResonatorBank.DefaultDecaySeconds
-            );
-            asset._brightnessTilt = AudioMath.ClampFinite(brightnessTilt, -1f, 1f, 0f);
-            asset._dampingSpread = AudioMath.ClampFinite(dampingSpread, 0f, 1f, DspResonatorBank.DefaultDampingSpread);
-            asset._excitation = excitation == DspResonatorExcitation.Click || excitation == DspResonatorExcitation.NoiseBurst ? excitation : DspResonatorExcitation.NoiseBurst;
-            asset._excitationDurationSeconds = AudioMath.ClampFinite(
-                excitationDurationSeconds,
-                DspResonatorBank.MinimumExcitationSeconds,
-                DspResonatorBank.MaximumExcitationSeconds,
-                DspResonatorBank.DefaultExcitationSeconds
-            );
-            asset._velocity = AudioMath.ClampFinite(velocity, 0f, 1f, DspResonatorBank.DefaultVelocity);
+            asset._modeCount = source.ModeCount;
+            asset._baseFrequencyHz = source.BaseFrequencyHz;
+            asset._ratioSet = source.RatioSet;
+            asset._decaySeconds = source.DecaySeconds;
+            asset._brightnessTilt = source.BrightnessTilt;
+            asset._dampingSpread = source.DampingSpread;
+            asset._excitation = source.Excitation;
+            asset._excitationDurationSeconds = source.ExcitationDurationSeconds;
+            asset._velocity = source.Velocity;
             return asset;
         }
 

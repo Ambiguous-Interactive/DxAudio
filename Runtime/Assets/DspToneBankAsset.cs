@@ -79,17 +79,14 @@ namespace WallstopStudios.DxAudio
         [Tooltip("How far the tones move apart on a stereo output. At 0 all are in the center. At 1 they take turns on the far left and right.")]
         private float _stereoWidth;
 
-        /// <summary>Builds a tone bank asset in code. It copies the tones and brings every other value into its range.</summary>
+        /// <summary>
+        /// Builds a tone bank asset in code. It copies the tones, also when <see cref="HasValidTones"/> refuses them. Any
+        /// other value out of range moves to the nearest limit, and an invalid one becomes the default.
+        /// </summary>
         public static DspToneBankAsset Create(in DspToneBankOptions options)
         {
-            DspToneBankAsset asset = CreateInstance<DspToneBankAsset>();
-            if (options.Tones != null)
-            {
-                asset._tones = (DspTone[])options.Tones.Clone();
-            }
-
-            // The bank owns the ranges, so its setters apply them.
-            DspToneBank bank = new()
+            // The source owns the ranges, so its setters apply them.
+            DspToneBank source = new()
             {
                 Waveform = options.Waveform,
                 BaseFrequencyHz = options.BaseFrequencyHz,
@@ -100,14 +97,28 @@ namespace WallstopStudios.DxAudio
                 DriftSeconds = options.DriftSeconds,
                 StereoWidth = options.StereoWidth,
             };
-            asset._waveform = bank.Waveform;
-            asset._baseFrequencyHz = bank.BaseFrequencyHz;
-            asset._pulseWidth = bank.PulseWidth;
-            asset._gain = bank.Gain;
-            asset._detuneCents = bank.DetuneCents;
-            asset._driftDepth = bank.DriftDepth;
-            asset._driftSeconds = bank.DriftSeconds;
-            asset._stereoWidth = bank.StereoWidth;
+            DspToneBankAsset asset = From(source);
+            if (options.Tones != null)
+            {
+                asset._tones = (DspTone[])options.Tones.Clone();
+            }
+
+            return asset;
+        }
+
+        /// <summary>Builds an asset with the settings of <paramref name="source"/>.</summary>
+        internal static DspToneBankAsset From(DspToneBank source)
+        {
+            DspToneBankAsset asset = CreateInstance<DspToneBankAsset>();
+            asset._tones = source.CopyTones();
+            asset._waveform = source.Waveform;
+            asset._baseFrequencyHz = source.BaseFrequencyHz;
+            asset._pulseWidth = source.PulseWidth;
+            asset._gain = source.Gain;
+            asset._detuneCents = source.DetuneCents;
+            asset._driftDepth = source.DriftDepth;
+            asset._driftSeconds = source.DriftSeconds;
+            asset._stereoWidth = source.StereoWidth;
             return asset;
         }
 
