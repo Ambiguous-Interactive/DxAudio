@@ -457,6 +457,48 @@ namespace WallstopStudios.DxAudio
             _rng.Reset(seed);
         }
 
+        internal float GetRatio(int mode)
+        {
+            if (_useCustomRatios)
+            {
+                if (mode < _customRatioCount)
+                {
+                    return _customRatios[mode];
+                }
+
+                return _customRatios[_customRatioCount - 1] * (1f + (0.25f * (mode - _customRatioCount + 1)));
+            }
+
+            switch (_ratioSet)
+            {
+                case DspResonatorRatioSet.Stretched:
+                {
+                    double k = mode + 1;
+                    return (float)(k * Math.Sqrt(1d + (StretchedInharmonicity * ((k * k) - 1d))));
+                }
+
+                case DspResonatorRatioSet.Metal:
+                {
+                    return MetalRatios[mode];
+                }
+
+                case DspResonatorRatioSet.Wood:
+                {
+                    return WoodRatios[mode];
+                }
+
+                case DspResonatorRatioSet.Glass:
+                {
+                    return GlassRatios[mode];
+                }
+
+                default:
+                {
+                    return mode + 1;
+                }
+            }
+        }
+
         private void HandleTriggerParameter(float value)
         {
             if (0f < value)
@@ -569,48 +611,6 @@ namespace WallstopStudios.DxAudio
                 _modeEnergyScale[mode] = 0d;
                 _modeX[mode] = 0d;
                 _modeY[mode] = 0d;
-            }
-        }
-
-        private float GetRatio(int mode)
-        {
-            if (_useCustomRatios)
-            {
-                if (mode < _customRatioCount)
-                {
-                    return _customRatios[mode];
-                }
-
-                return _customRatios[_customRatioCount - 1] * (1f + (0.25f * (mode - _customRatioCount + 1)));
-            }
-
-            switch (_ratioSet)
-            {
-                case DspResonatorRatioSet.Stretched:
-                {
-                    double k = mode + 1;
-                    return (float)(k * Math.Sqrt(1d + (StretchedInharmonicity * ((k * k) - 1d))));
-                }
-
-                case DspResonatorRatioSet.Metal:
-                {
-                    return MetalRatios[mode];
-                }
-
-                case DspResonatorRatioSet.Wood:
-                {
-                    return WoodRatios[mode];
-                }
-
-                case DspResonatorRatioSet.Glass:
-                {
-                    return GlassRatios[mode];
-                }
-
-                default:
-                {
-                    return mode + 1;
-                }
             }
         }
     }

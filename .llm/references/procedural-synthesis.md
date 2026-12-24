@@ -100,6 +100,10 @@ measures cheap enough to run live on the target platforms.
 specification. The schema is diffable, versionable, and readable outside Unity; a refused file can
 name the exact node and reason.
 
+**Rule:** declare each setting of a node once, with one `DspNodeBuilder` call in `DspNodeRegistry`. Export, import and
+the `choices` list come from that call. Import applies settings in the declared order, so put a setting that resets
+another one first. `DspNodePropertyTests` fails for a public setting with no JSON property (#544).
+
 **Reopen if:** Unity ships a serialized-data path that meets those needs without a second format to
 keep in sync.
 

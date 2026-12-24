@@ -20,8 +20,6 @@ namespace WallstopStudios.DxAudio
         /// <summary>Canonical type ID for a reusable module reference node.</summary>
         public const string ModuleTypeId = "module";
 
-        private const string UnsetEnumName = "Unknown";
-
         /// <summary>All registered node and effect descriptors in canonical order.</summary>
         public static IReadOnlyList<DspNodeDescriptor> All => AllReadOnly;
 
@@ -151,29 +149,17 @@ namespace WallstopStudios.DxAudio
         private static DspJsonValue DescribeChoices(DspNodeDescriptor descriptor)
         {
             DspJsonValue choices = DspJsonValue.Array();
-            object prototype = (object)descriptor.SourceFactory?.Invoke() ?? descriptor.EffectFactory?.Invoke();
-            if (prototype == null)
+            foreach (DspJsonProperty property in descriptor.Properties)
             {
-                return choices;
-            }
-
-            DspJsonValue properties = DspJsonValue.Object();
-            descriptor.ExportProperties(prototype, properties);
-            foreach (KeyValuePair<string, DspJsonValue> property in properties.ObjectEntries)
-            {
-                Type enumType = property.Value.EnumType;
-                if (enumType == null)
+                if (property.Choices.Count == 0)
                 {
                     continue;
                 }
 
                 DspJsonValue values = DspJsonValue.Array();
-                foreach (string name in Enum.GetNames(enumType))
+                foreach (string name in property.Choices)
                 {
-                    if (!string.Equals(name, UnsetEnumName, StringComparison.Ordinal))
-                    {
-                        values.Add(DspJsonValue.FromString(name));
-                    }
+                    values.Add(DspJsonValue.FromString(name));
                 }
 
                 DspJsonValue choice = DspJsonValue.Object();
@@ -260,397 +246,59 @@ namespace WallstopStudios.DxAudio
             return map;
         }
 
-        private static DspNodeDescriptor Structural(string typeId, string displayName)
-        {
-            return new DspNodeDescriptor(typeId, displayName, DspNodeCategory.Structural, DspPortKind.Audio, null, Array.Empty<DspParameterDescriptor>(), null, null, null, null);
-        }
-
-        private static DspNodeDescriptor SourceWithObjectImport<TSource>(
-            string typeId,
-            Func<TSource> factory,
-            Action<TSource, DspJsonValue> exportProperties,
-            Func<TSource, DspJsonValue, string, List<DspGraphJsonError>, bool> importProperties
-        )
+        private static DspNodeBuilder<TSource> Source<TSource>(string typeId, Func<TSource> factory)
             where TSource : DspSource
         {
-            TSource prototype = factory();
-            DspParameterDescriptor[] parameters = ExtractSourceParameters(prototype);
-            DspNodeCategory category = prototype.OutputKind == DspPortKind.Control ? DspNodeCategory.ControlSource : DspNodeCategory.AudioSource;
-            return new DspNodeDescriptor(
-                typeId,
-                prototype.DisplayName,
-                category,
-                prototype.OutputKind,
-                typeof(TSource),
-                parameters,
-                () => factory(),
-                null,
-                (instance, target) => exportProperties((TSource)instance, target),
-                (instance, properties, nodeName, errors) => importProperties((TSource)instance, properties, nodeName, errors)
-            );
+            return new DspNodeBuilder<TSource>(properties => new DspNodeDescriptor(typeId, factory, properties));
         }
 
-        private static bool ImportPickProperties(DspPick pick, DspJsonValue properties, string nodeName, List<DspGraphJsonError> errors)
-        {
-            if (properties == null || properties.IsNull)
-            {
-                return true;
-            }
-
-            if (!properties.IsObject)
-            {
-                errors.Add(new DspGraphJsonError(nodeName, "\"properties\" for type \"source.pick\" must be a JSON object."));
-                return false;
-            }
-
-            bool ok = true;
-            float[] weights = null;
-            float[] values = null;
-
-            foreach (KeyValuePair<string, DspJsonValue> entry in properties.ObjectEntries)
-            {
-                string key = entry.Key;
-                DspJsonValue val = entry.Value;
-                if (string.Equals(key, "temperature", StringComparison.Ordinal))
-                {
-                    if (!ReadFloat(val, key, nodeName, errors, x => pick.Temperature = x))
-                    {
-                        ok = false;
-                    }
-                }
-                else if (string.Equals(key, "weights", StringComparison.Ordinal))
-                {
-                    if (!ReadFloatArray(val, key, nodeName, errors, out weights))
-                    {
-                        ok = false;
-                    }
-                    else
-                    {
-                        int weightCount = weights.Length;
-                        if (weightCount == 0 || DspPick.MaximumChoices < weightCount)
-                        {
-                            errors.Add(new DspGraphJsonError(nodeName, $"Property \"weights\" must contain 1 to {DspPick.MaximumChoices} finite values."));
-                            ok = false;
-                        }
-                    }
-                }
-                else if (string.Equals(key, "values", StringComparison.Ordinal))
-                {
-                    if (!ReadFloatArray(val, key, nodeName, errors, out values))
-                    {
-                        ok = false;
-                    }
-                    else
-                    {
-                        int valueCount = values.Length;
-                        if (valueCount == 0 || DspPick.MaximumChoices < valueCount)
-                        {
-                            errors.Add(new DspGraphJsonError(nodeName, $"Property \"values\" must contain 1 to {DspPick.MaximumChoices} finite values."));
-                            ok = false;
-                        }
-                    }
-                }
-                else
-                {
-                    UnknownProperty("source.pick", key, nodeName, errors);
-                    ok = false;
-                }
-            }
-
-            if (!ok)
-            {
-                return false;
-            }
-
-            if (weights != null && values != null)
-            {
-                int weightCount = weights.Length;
-                int valueCount = values.Length;
-                if (weightCount != valueCount)
-                {
-                    errors.Add(new DspGraphJsonError(nodeName, $"Property \"weights\" length ({weightCount}) must match \"values\" length ({valueCount})."));
-                    return false;
-                }
-
-                if (!pick.TrySetChoices(weights, weightCount, values))
-                {
-                    errors.Add(new DspGraphJsonError(nodeName, $"Property \"weights\" and \"values\" must contain 1 to {DspPick.MaximumChoices} finite values."));
-                    return false;
-                }
-            }
-            else if (weights != null)
-            {
-                int weightCount = weights.Length;
-                if (!pick.TrySetChoices(weights, weightCount, null))
-                {
-                    errors.Add(new DspGraphJsonError(nodeName, $"Property \"weights\" must contain 1 to {DspPick.MaximumChoices} finite values."));
-                    return false;
-                }
-            }
-            else if (values != null)
-            {
-                int valueCount = values.Length;
-                float[] uniformWeights = new float[valueCount];
-                for (int index = 0; index < valueCount; ++index)
-                {
-                    uniformWeights[index] = 1f;
-                }
-
-                if (!pick.TrySetChoices(uniformWeights, valueCount, values))
-                {
-                    errors.Add(new DspGraphJsonError(nodeName, $"Property \"values\" must contain 1 to {DspPick.MaximumChoices} finite values."));
-                    return false;
-                }
-            }
-
-            return true;
-        }
-
-        private static DspNodeDescriptor Source<TSource>(
-            string typeId,
-            Func<TSource> factory,
-            Action<TSource, DspJsonValue> exportProperties,
-            Func<TSource, string, DspJsonValue, string, List<DspGraphJsonError>, bool> importProperty
-        )
-            where TSource : DspSource
-        {
-            TSource prototype = factory();
-            DspParameterDescriptor[] parameters = ExtractSourceParameters(prototype);
-            DspNodeCategory category = prototype.OutputKind == DspPortKind.Control ? DspNodeCategory.ControlSource : DspNodeCategory.AudioSource;
-            return new DspNodeDescriptor(
-                typeId,
-                prototype.DisplayName,
-                category,
-                prototype.OutputKind,
-                typeof(TSource),
-                parameters,
-                () => factory(),
-                null,
-                (instance, target) => exportProperties((TSource)instance, target),
-                (instance, properties, nodeName, errors) => ImportAllProperties((TSource)instance, typeId, properties, nodeName, errors, importProperty)
-            );
-        }
-
-        private static DspNodeDescriptor Effect<TEffect>(
-            string typeId,
-            Func<TEffect> factory,
-            Action<TEffect, DspJsonValue> exportProperties,
-            Func<TEffect, string, DspJsonValue, string, List<DspGraphJsonError>, bool> importProperty
-        )
+        private static DspNodeBuilder<TEffect> Effect<TEffect>(string typeId, Func<TEffect> factory)
             where TEffect : DspEffect
         {
-            TEffect prototype = factory();
-            DspParameterDescriptor[] parameters = ExtractEffectParameters(prototype);
-            return new DspNodeDescriptor(
-                typeId,
-                prototype.DisplayName,
-                DspNodeCategory.Effect,
-                DspPortKind.Audio,
-                typeof(TEffect),
-                parameters,
-                null,
-                () => factory(),
-                (instance, target) => exportProperties((TEffect)instance, target),
-                (instance, properties, nodeName, errors) => ImportAllProperties((TEffect)instance, typeId, properties, nodeName, errors, importProperty)
-            );
+            return new DspNodeBuilder<TEffect>(properties => new DspNodeDescriptor(typeId, factory, properties));
         }
 
-        private static DspParameterDescriptor[] ExtractSourceParameters(DspSource source)
+        /// <summary>Gives the choices of <paramref name="pick"/> their values. Without weights, every value is equally likely.</summary>
+        private static bool TrySetPickValues(DspPick pick, float[] values)
         {
-            int count = source.ParameterCount;
-            if (count <= 0)
-            {
-                return Array.Empty<DspParameterDescriptor>();
-            }
-
-            DspParameterDescriptor[] descriptors = new DspParameterDescriptor[count];
-            int written = 0;
+            bool isWeighted = 0 < pick.ChoiceCount;
+            int count = values.Length;
+            float[] weights = new float[count];
             for (int index = 0; index < count; ++index)
             {
-                if (source.TryGetParameterDescriptor(index, out DspParameterDescriptor descriptor))
-                {
-                    descriptors[written] = descriptor;
-                    ++written;
-                }
+                weights[index] = isWeighted ? pick.GetChoiceWeight(index) : 1f;
             }
 
-            if (written == count)
-            {
-                return descriptors;
-            }
-
-            DspParameterDescriptor[] trimmed = new DspParameterDescriptor[written];
-            Array.Copy(descriptors, trimmed, written);
-            return trimmed;
+            return (!isWeighted || pick.ChoiceCount == count) && pick.TrySetChoices(weights, count, values);
         }
 
-        private static DspParameterDescriptor[] ExtractEffectParameters(DspEffect effect)
+        private static DspJsonValue WriteTones(DspToneBank bank)
         {
-            int count = effect.ParameterCount;
-            if (count <= 0)
+            DspJsonValue tones = DspJsonValue.Array();
+            foreach (DspTone tone in bank.CopyTones())
             {
-                return Array.Empty<DspParameterDescriptor>();
+                DspJsonValue item = DspJsonValue.Object();
+                item.Set("ratio", DspJsonValue.FromFloat(tone.Ratio));
+                item.Set("amplitude", DspJsonValue.FromFloat(tone.Amplitude));
+                tones.Add(item);
             }
 
-            DspParameterDescriptor[] descriptors = new DspParameterDescriptor[count];
-            int written = 0;
+            return tones;
+        }
+
+        private static string ReadTones(DspToneBank bank, DspJsonValue value)
+        {
+            const string contents = "must be an array of objects with only a finite \"ratio\" and a finite \"amplitude\"";
+            if (!value.IsArray)
+            {
+                return contents;
+            }
+
+            int count = value.ArrayItems.Count;
+            DspTone[] tones = new DspTone[count];
             for (int index = 0; index < count; ++index)
             {
-                if (effect.TryGetParameterDescriptor(index, out DspParameterDescriptor descriptor))
-                {
-                    descriptors[written] = descriptor;
-                    ++written;
-                }
-            }
-
-            if (written == count)
-            {
-                return descriptors;
-            }
-
-            DspParameterDescriptor[] trimmed = new DspParameterDescriptor[written];
-            Array.Copy(descriptors, trimmed, written);
-            return trimmed;
-        }
-
-        private static bool ImportAllProperties<TInstance>(
-            TInstance instance,
-            string typeId,
-            DspJsonValue properties,
-            string nodeName,
-            List<DspGraphJsonError> errors,
-            Func<TInstance, string, DspJsonValue, string, List<DspGraphJsonError>, bool> importProperty
-        )
-        {
-            if (properties == null || properties.IsNull)
-            {
-                return true;
-            }
-
-            if (!properties.IsObject)
-            {
-                errors.Add(new DspGraphJsonError(nodeName, $"\"properties\" for type \"{typeId}\" must be a JSON object."));
-                return false;
-            }
-
-            bool ok = true;
-            foreach (KeyValuePair<string, DspJsonValue> entry in properties.ObjectEntries)
-            {
-                if (!importProperty(instance, entry.Key, entry.Value, nodeName, errors))
-                {
-                    ok = false;
-                }
-            }
-
-            return ok;
-        }
-
-        private static bool ReadFloat(DspJsonValue value, string key, string nodeName, List<DspGraphJsonError> errors, Action<float> apply)
-        {
-            if (!value.TryGetSingle(out float parsed))
-            {
-                errors.Add(new DspGraphJsonError(nodeName, $"Property \"{key}\" must be a finite number."));
-                return false;
-            }
-
-            apply(parsed);
-            return true;
-        }
-
-        private static bool ReadInt(DspJsonValue value, string key, string nodeName, List<DspGraphJsonError> errors, Action<int> apply)
-        {
-            if (!value.TryGetInt32(out int parsed))
-            {
-                errors.Add(new DspGraphJsonError(nodeName, $"Property \"{key}\" must be an integer."));
-                return false;
-            }
-
-            apply(parsed);
-            return true;
-        }
-
-        private static bool ReadBool(DspJsonValue value, string key, string nodeName, List<DspGraphJsonError> errors, Action<bool> apply)
-        {
-            if (!value.IsBool)
-            {
-                errors.Add(new DspGraphJsonError(nodeName, $"Property \"{key}\" must be a boolean."));
-                return false;
-            }
-
-            apply(value.BoolValue);
-            return true;
-        }
-
-        private static bool ReadEnum<TEnum>(DspJsonValue value, string key, string nodeName, List<DspGraphJsonError> errors, Action<TEnum> apply)
-            where TEnum : struct, Enum
-        {
-            if (!value.IsString || string.IsNullOrWhiteSpace(value.StringValue))
-            {
-                errors.Add(new DspGraphJsonError(nodeName, $"Property \"{key}\" must be a valid {typeof(TEnum).Name} name."));
-                return false;
-            }
-
-            char first = value.StringValue[0];
-            if (('0' <= first && first <= '9') || first == '-' || first == '+' || 0 <= value.StringValue.IndexOf(','))
-            {
-                errors.Add(new DspGraphJsonError(nodeName, $"Property \"{key}\" must be a single named {typeof(TEnum).Name} value, not \"{value.StringValue}\"."));
-                return false;
-            }
-
-            if (string.Equals(value.StringValue, UnsetEnumName, StringComparison.OrdinalIgnoreCase))
-            {
-                errors.Add(new DspGraphJsonError(nodeName, $"Property \"{key}\" cannot use unset value \"Unknown\"."));
-                return false;
-            }
-
-            if (!Enum.TryParse(value.StringValue, true, out TEnum parsed) || Convert.ToInt32(parsed, CultureInfo.InvariantCulture) == 0 || !Enum.IsDefined(typeof(TEnum), parsed))
-            {
-                errors.Add(new DspGraphJsonError(nodeName, $"Property \"{key}\" has unknown {typeof(TEnum).Name} value \"{value.StringValue}\"."));
-                return false;
-            }
-
-            apply(parsed);
-            return true;
-        }
-
-        private static bool ReadFloatArray(DspJsonValue value, string key, string nodeName, List<DspGraphJsonError> errors, out float[] result)
-        {
-            if (!value.IsArray)
-            {
-                errors.Add(new DspGraphJsonError(nodeName, $"Property \"{key}\" must be an array of finite numbers."));
-                result = null;
-                return false;
-            }
-
-            List<DspJsonValue> items = value.ArrayItems;
-            float[] parsed = new float[items.Count];
-            for (int index = 0; index < items.Count; ++index)
-            {
-                if (!items[index].TryGetSingle(out float element))
-                {
-                    errors.Add(new DspGraphJsonError(nodeName, $"Property \"{key}[{index}]\" must be a finite number."));
-                    result = null;
-                    return false;
-                }
-
-                parsed[index] = element;
-            }
-
-            result = parsed;
-            return true;
-        }
-
-        private static bool ReadTones(DspJsonValue value, string key, string nodeName, List<DspGraphJsonError> errors, DspToneBank bank)
-        {
-            if (!value.IsArray)
-            {
-                errors.Add(new DspGraphJsonError(nodeName, $"Property \"{key}\" must be an array of objects with a \"ratio\" and an \"amplitude\"."));
-                return false;
-            }
-
-            List<DspTone> tones = new(value.ArrayItems.Count);
-            foreach (DspJsonValue item in value.ArrayItems)
-            {
+                DspJsonValue item = value.ArrayItems[index];
                 if (
                     !item.IsObject
                     || item.ObjectEntries.Count != 2
@@ -660,813 +308,274 @@ namespace WallstopStudios.DxAudio
                     || !amplitude.TryGetSingle(out float amplitudeValue)
                 )
                 {
-                    errors.Add(new DspGraphJsonError(nodeName, $"Property \"{key}[{tones.Count}]\" must hold only a finite \"ratio\" and a finite \"amplitude\"."));
-                    return false;
+                    return $"{contents}, and \"tones[{index}]\" is not one";
                 }
 
-                tones.Add(new DspTone(ratioValue, amplitudeValue));
+                tones[index] = new DspTone(ratioValue, amplitudeValue);
             }
 
-            if (!bank.TrySetTones(tones.ToArray(), tones.Count))
-            {
-                errors.Add(
-                    new DspGraphJsonError(
-                        nodeName,
-                        $"Property \"{key}\" must contain 1 to {DspToneBank.MaximumTones} tones with a ratio above 0 and an amplitude of at least 0, and one amplitude above 0."
-                    )
-                );
-                return false;
-            }
-
-            return true;
-        }
-
-        private static bool UnknownProperty(string typeId, string key, string nodeName, List<DspGraphJsonError> errors)
-        {
-            errors.Add(new DspGraphJsonError(nodeName, $"Unknown property \"{key}\" for type \"{typeId}\"."));
-            return false;
-        }
-
-        private static DspJsonValue FloatArray(float[] values, int count)
-        {
-            DspJsonValue array = DspJsonValue.Array();
-            for (int index = 0; index < count; ++index)
-            {
-                array.Add(DspJsonValue.FromFloat(values[index]));
-            }
-
-            return array;
+            return bank.TrySetTones(tones, count)
+                ? null
+                : $"must contain 1 to {DspToneBank.MaximumTones} tones with a ratio above 0 and an amplitude of at least 0, and one amplitude above 0";
         }
 
         private static DspNodeDescriptor[] BuildDescriptors()
         {
             return new DspNodeDescriptor[]
             {
-                // Structural nodes
-                Structural(JunctionTypeId, "Junction"),
-                Structural(ChainTypeId, "Effect Chain"),
-                Structural(ModuleTypeId, "Module"),
+                new DspNodeDescriptor(JunctionTypeId, "Junction"),
+                new DspNodeDescriptor(ChainTypeId, "Effect Chain"),
+                new DspNodeDescriptor(ModuleTypeId, "Module"),
                 // Audio sources
-                Source(
-                    "source.ad-envelope",
-                    () => new DspAdEnvelope(),
-                    (s, obj) =>
-                    {
-                        obj.Set("attackSeconds", DspJsonValue.FromFloat(s.AttackSeconds));
-                        obj.Set("decaySeconds", DspJsonValue.FromFloat(s.DecaySeconds));
-                        obj.Set("curve", DspJsonValue.FromEnum(s.Curve));
-                    },
-                    (s, k, v, n, e) =>
-                        string.Equals(k, "attackSeconds", StringComparison.Ordinal) ? ReadFloat(v, k, n, e, x => s.AttackSeconds = x)
-                        : string.Equals(k, "decaySeconds", StringComparison.Ordinal) ? ReadFloat(v, k, n, e, x => s.DecaySeconds = x)
-                        : string.Equals(k, "curve", StringComparison.Ordinal) ? ReadEnum<DspEnvelopeCurve>(v, k, n, e, x => s.Curve = x)
-                        : UnknownProperty("source.ad-envelope", k, n, e)
-                ),
-                Source(
-                    "source.dust",
-                    () => new DspDust(),
-                    (s, obj) =>
-                    {
-                        obj.Set("densityHz", DspJsonValue.FromFloat(s.DensityHz));
-                        obj.Set("gain", DspJsonValue.FromFloat(s.Gain));
-                        obj.Set("bipolar", DspJsonValue.FromBool(s.Bipolar));
-                    },
-                    (s, k, v, n, e) =>
-                        string.Equals(k, "densityHz", StringComparison.Ordinal) ? ReadFloat(v, k, n, e, x => s.DensityHz = x)
-                        : string.Equals(k, "gain", StringComparison.Ordinal) ? ReadFloat(v, k, n, e, x => s.Gain = x)
-                        : string.Equals(k, "bipolar", StringComparison.Ordinal) ? ReadBool(v, k, n, e, x => s.Bipolar = x)
-                        : UnknownProperty("source.dust", k, n, e)
-                ),
-                Source(
-                    "source.fm-bell",
-                    () => new DspFmBell(),
-                    (s, obj) =>
-                    {
-                        obj.Set("baseFrequencyHz", DspJsonValue.FromFloat(s.BaseFrequencyHz));
-                        obj.Set("modulatorRatio", DspJsonValue.FromFloat(s.ModulatorRatio));
-                        obj.Set("modulationIndex", DspJsonValue.FromFloat(s.ModulationIndex));
-                        obj.Set("decaySeconds", DspJsonValue.FromFloat(s.DecaySeconds));
-                        obj.Set("indexDecaySeconds", DspJsonValue.FromFloat(s.IndexDecaySeconds));
-                        obj.Set("velocity", DspJsonValue.FromFloat(s.Velocity));
-                    },
-                    (s, k, v, n, e) =>
-                        string.Equals(k, "baseFrequencyHz", StringComparison.Ordinal) ? ReadFloat(v, k, n, e, x => s.BaseFrequencyHz = x)
-                        : string.Equals(k, "modulatorRatio", StringComparison.Ordinal) ? ReadFloat(v, k, n, e, x => s.ModulatorRatio = x)
-                        : string.Equals(k, "modulationIndex", StringComparison.Ordinal) ? ReadFloat(v, k, n, e, x => s.ModulationIndex = x)
-                        : string.Equals(k, "decaySeconds", StringComparison.Ordinal) ? ReadFloat(v, k, n, e, x => s.DecaySeconds = x)
-                        : string.Equals(k, "indexDecaySeconds", StringComparison.Ordinal) ? ReadFloat(v, k, n, e, x => s.IndexDecaySeconds = x)
-                        : string.Equals(k, "velocity", StringComparison.Ordinal) ? ReadFloat(v, k, n, e, x => s.Velocity = x)
-                        : UnknownProperty("source.fm-bell", k, n, e)
-                ),
-                Source(
-                    "source.hi-hat",
-                    () => new DspHiHat(),
-                    (s, obj) =>
-                    {
-                        obj.Set("decaySeconds", DspJsonValue.FromFloat(s.DecaySeconds));
-                        obj.Set("tone", DspJsonValue.FromFloat(s.Tone));
-                        obj.Set("accent", DspJsonValue.FromFloat(s.Accent));
-                    },
-                    (s, k, v, n, e) =>
-                        string.Equals(k, "decaySeconds", StringComparison.Ordinal) ? ReadFloat(v, k, n, e, x => s.DecaySeconds = x)
-                        : string.Equals(k, "tone", StringComparison.Ordinal) ? ReadFloat(v, k, n, e, x => s.Tone = x)
-                        : string.Equals(k, "accent", StringComparison.Ordinal) ? ReadFloat(v, k, n, e, x => s.Accent = x)
-                        : UnknownProperty("source.hi-hat", k, n, e)
-                ),
-                Source(
-                    "source.karplus-string",
-                    () => new DspKarplusString(),
-                    (s, obj) =>
-                    {
-                        obj.Set("frequencyHz", DspJsonValue.FromFloat(s.FrequencyHz));
-                        obj.Set("decaySeconds", DspJsonValue.FromFloat(s.DecaySeconds));
-                        obj.Set("brightness", DspJsonValue.FromFloat(s.Brightness));
-                        obj.Set("damping", DspJsonValue.FromFloat(s.Damping));
-                        obj.Set("excitationDurationSeconds", DspJsonValue.FromFloat(s.ExcitationDurationSeconds));
-                        obj.Set("velocity", DspJsonValue.FromFloat(s.Velocity));
-                        obj.Set("feedback", DspJsonValue.FromFloat(s.Feedback));
-                    },
-                    (s, k, v, n, e) =>
-                        string.Equals(k, "frequencyHz", StringComparison.Ordinal) ? ReadFloat(v, k, n, e, x => s.FrequencyHz = x)
-                        : string.Equals(k, "decaySeconds", StringComparison.Ordinal) ? ReadFloat(v, k, n, e, x => s.DecaySeconds = x)
-                        : string.Equals(k, "brightness", StringComparison.Ordinal) ? ReadFloat(v, k, n, e, x => s.Brightness = x)
-                        : string.Equals(k, "damping", StringComparison.Ordinal) ? ReadFloat(v, k, n, e, x => s.Damping = x)
-                        : string.Equals(k, "excitationDurationSeconds", StringComparison.Ordinal) ? ReadFloat(v, k, n, e, x => s.ExcitationDurationSeconds = x)
-                        : string.Equals(k, "velocity", StringComparison.Ordinal) ? ReadFloat(v, k, n, e, x => s.Velocity = x)
-                        : string.Equals(k, "feedback", StringComparison.Ordinal) ? ReadFloat(v, k, n, e, x => s.Feedback = x)
-                        : UnknownProperty("source.karplus-string", k, n, e)
-                ),
-                Source(
-                    "source.kick-drum",
-                    () => new DspKickDrum(),
-                    (s, obj) =>
-                    {
-                        obj.Set("frequencyHz", DspJsonValue.FromFloat(s.FrequencyHz));
-                        obj.Set("startFrequencyHz", DspJsonValue.FromFloat(s.StartFrequencyHz));
-                        obj.Set("pitchDecaySeconds", DspJsonValue.FromFloat(s.PitchDecaySeconds));
-                        obj.Set("decaySeconds", DspJsonValue.FromFloat(s.DecaySeconds));
-                        obj.Set("tone", DspJsonValue.FromFloat(s.Tone));
-                        obj.Set("click", DspJsonValue.FromFloat(s.Click));
-                        obj.Set("accent", DspJsonValue.FromFloat(s.Accent));
-                    },
-                    (s, k, v, n, e) =>
-                        string.Equals(k, "frequencyHz", StringComparison.Ordinal) ? ReadFloat(v, k, n, e, x => s.FrequencyHz = x)
-                        : string.Equals(k, "startFrequencyHz", StringComparison.Ordinal) ? ReadFloat(v, k, n, e, x => s.StartFrequencyHz = x)
-                        : string.Equals(k, "pitchDecaySeconds", StringComparison.Ordinal) ? ReadFloat(v, k, n, e, x => s.PitchDecaySeconds = x)
-                        : string.Equals(k, "decaySeconds", StringComparison.Ordinal) ? ReadFloat(v, k, n, e, x => s.DecaySeconds = x)
-                        : string.Equals(k, "tone", StringComparison.Ordinal) ? ReadFloat(v, k, n, e, x => s.Tone = x)
-                        : string.Equals(k, "click", StringComparison.Ordinal) ? ReadFloat(v, k, n, e, x => s.Click = x)
-                        : string.Equals(k, "accent", StringComparison.Ordinal) ? ReadFloat(v, k, n, e, x => s.Accent = x)
-                        : UnknownProperty("source.kick-drum", k, n, e)
-                ),
-                Source(
-                    "source.noise",
-                    () => new DspNoise(),
-                    (s, obj) =>
-                    {
-                        obj.Set("color", DspJsonValue.FromEnum(s.Color));
-                        obj.Set("gain", DspJsonValue.FromFloat(s.Gain));
-                    },
-                    (s, k, v, n, e) =>
-                        string.Equals(k, "color", StringComparison.Ordinal) ? ReadEnum<DspNoiseColor>(v, k, n, e, x => s.Color = x)
-                        : string.Equals(k, "gain", StringComparison.Ordinal) ? ReadFloat(v, k, n, e, x => s.Gain = x)
-                        : UnknownProperty("source.noise", k, n, e)
-                ),
-                Source(
-                    "source.particle",
-                    () => new DspParticle(),
-                    (s, obj) =>
-                    {
-                        obj.Set("densityHz", DspJsonValue.FromFloat(s.DensityHz));
-                        obj.Set("baseFrequencyHz", DspJsonValue.FromFloat(s.BaseFrequencyHz));
-                        obj.Set("spreadSemitones", DspJsonValue.FromFloat(s.SpreadSemitones));
-                        obj.Set("randomRateHz", DspJsonValue.FromFloat(s.RandomRateHz));
-                        obj.Set("resonance", DspJsonValue.FromFloat(s.Resonance));
-                        obj.Set("gain", DspJsonValue.FromFloat(s.Gain));
-                    },
-                    (s, k, v, n, e) =>
-                        string.Equals(k, "densityHz", StringComparison.Ordinal) ? ReadFloat(v, k, n, e, x => s.DensityHz = x)
-                        : string.Equals(k, "baseFrequencyHz", StringComparison.Ordinal) ? ReadFloat(v, k, n, e, x => s.BaseFrequencyHz = x)
-                        : string.Equals(k, "spreadSemitones", StringComparison.Ordinal) ? ReadFloat(v, k, n, e, x => s.SpreadSemitones = x)
-                        : string.Equals(k, "randomRateHz", StringComparison.Ordinal) ? ReadFloat(v, k, n, e, x => s.RandomRateHz = x)
-                        : string.Equals(k, "resonance", StringComparison.Ordinal) ? ReadFloat(v, k, n, e, x => s.Resonance = x)
-                        : string.Equals(k, "gain", StringComparison.Ordinal) ? ReadFloat(v, k, n, e, x => s.Gain = x)
-                        : UnknownProperty("source.particle", k, n, e)
-                ),
-                Source(
-                    "source.oscillator",
-                    () => new DspPolyBlepOscillator(),
-                    (s, obj) =>
-                    {
-                        obj.Set("waveform", DspJsonValue.FromEnum(s.Waveform));
-                        obj.Set("frequencyHz", DspJsonValue.FromFloat(s.FrequencyHz));
-                        obj.Set("pulseWidth", DspJsonValue.FromFloat(s.PulseWidth));
-                        obj.Set("gain", DspJsonValue.FromFloat(s.Gain));
-                    },
-                    (s, k, v, n, e) =>
-                        string.Equals(k, "waveform", StringComparison.Ordinal) ? ReadEnum<DspWaveform>(v, k, n, e, x => s.Waveform = x)
-                        : string.Equals(k, "frequencyHz", StringComparison.Ordinal) ? ReadFloat(v, k, n, e, x => s.FrequencyHz = x)
-                        : string.Equals(k, "pulseWidth", StringComparison.Ordinal) ? ReadFloat(v, k, n, e, x => s.PulseWidth = x)
-                        : string.Equals(k, "gain", StringComparison.Ordinal) ? ReadFloat(v, k, n, e, x => s.Gain = x)
-                        : UnknownProperty("source.oscillator", k, n, e)
-                ),
-                Source(
-                    "source.tone-bank",
-                    () => new DspToneBank(),
-                    (s, obj) =>
-                    {
-                        obj.Set("waveform", DspJsonValue.FromEnum(s.Waveform));
-                        obj.Set("baseFrequencyHz", DspJsonValue.FromFloat(s.BaseFrequencyHz));
-                        obj.Set("pulseWidth", DspJsonValue.FromFloat(s.PulseWidth));
-                        obj.Set("gain", DspJsonValue.FromFloat(s.Gain));
-                        DspJsonValue tones = DspJsonValue.Array();
-                        foreach (DspTone tone in s.CopyTones())
-                        {
-                            DspJsonValue item = DspJsonValue.Object();
-                            item.Set("ratio", DspJsonValue.FromFloat(tone.Ratio));
-                            item.Set("amplitude", DspJsonValue.FromFloat(tone.Amplitude));
-                            tones.Add(item);
-                        }
-
-                        obj.Set("tones", tones);
-                        obj.Set("detuneCents", DspJsonValue.FromFloat(s.DetuneCents));
-                        obj.Set("driftDepth", DspJsonValue.FromFloat(s.DriftDepth));
-                        obj.Set("driftSeconds", DspJsonValue.FromFloat(s.DriftSeconds));
-                        obj.Set("stereoWidth", DspJsonValue.FromFloat(s.StereoWidth));
-                    },
-                    (s, k, v, n, e) =>
-                        string.Equals(k, "waveform", StringComparison.Ordinal) ? ReadEnum<DspWaveform>(v, k, n, e, x => s.Waveform = x)
-                        : string.Equals(k, "baseFrequencyHz", StringComparison.Ordinal) ? ReadFloat(v, k, n, e, x => s.BaseFrequencyHz = x)
-                        : string.Equals(k, "pulseWidth", StringComparison.Ordinal) ? ReadFloat(v, k, n, e, x => s.PulseWidth = x)
-                        : string.Equals(k, "gain", StringComparison.Ordinal) ? ReadFloat(v, k, n, e, x => s.Gain = x)
-                        : string.Equals(k, "tones", StringComparison.Ordinal) ? ReadTones(v, k, n, e, s)
-                        : string.Equals(k, "detuneCents", StringComparison.Ordinal) ? ReadFloat(v, k, n, e, x => s.DetuneCents = x)
-                        : string.Equals(k, "driftDepth", StringComparison.Ordinal) ? ReadFloat(v, k, n, e, x => s.DriftDepth = x)
-                        : string.Equals(k, "driftSeconds", StringComparison.Ordinal) ? ReadFloat(v, k, n, e, x => s.DriftSeconds = x)
-                        : string.Equals(k, "stereoWidth", StringComparison.Ordinal) ? ReadFloat(v, k, n, e, x => s.StereoWidth = x)
-                        : UnknownProperty("source.tone-bank", k, n, e)
-                ),
-                Source(
-                    "source.resonator-bank",
-                    () => new DspResonatorBank(),
-                    (s, obj) =>
-                    {
-                        obj.Set("modeCount", DspJsonValue.FromInt(s.ModeCount));
-                        obj.Set("baseFrequencyHz", DspJsonValue.FromFloat(s.BaseFrequencyHz));
-                        obj.Set("ratioSet", DspJsonValue.FromEnum(s.RatioSet));
-                        if (s.UsesCustomRatios)
-                        {
-                            float[] ratios = new float[s.ModeCount];
-                            int copied = s.CopyModeRatios(ratios);
-                            obj.Set("customRatios", FloatArray(ratios, copied));
-                        }
-
-                        obj.Set("decaySeconds", DspJsonValue.FromFloat(s.DecaySeconds));
-                        obj.Set("brightnessTilt", DspJsonValue.FromFloat(s.BrightnessTilt));
-                        obj.Set("dampingSpread", DspJsonValue.FromFloat(s.DampingSpread));
-                        obj.Set("excitation", DspJsonValue.FromEnum(s.Excitation));
-                        obj.Set("excitationDurationSeconds", DspJsonValue.FromFloat(s.ExcitationDurationSeconds));
-                        obj.Set("velocity", DspJsonValue.FromFloat(s.Velocity));
-                    },
-                    (s, k, v, n, e) =>
-                    {
-                        if (string.Equals(k, "modeCount", StringComparison.Ordinal))
-                        {
-                            return ReadInt(v, k, n, e, x => s.ModeCount = x);
-                        }
-
-                        if (string.Equals(k, "baseFrequencyHz", StringComparison.Ordinal))
-                        {
-                            return ReadFloat(v, k, n, e, x => s.BaseFrequencyHz = x);
-                        }
-
-                        if (string.Equals(k, "ratioSet", StringComparison.Ordinal))
-                        {
-                            return ReadEnum<DspResonatorRatioSet>(v, k, n, e, x =>
-                            {
-                                if (!s.UsesCustomRatios)
-                                {
-                                    s.RatioSet = x;
-                                }
-                            });
-                        }
-
-                        if (string.Equals(k, "customRatios", StringComparison.Ordinal))
-                        {
-                            if (!ReadFloatArray(v, k, n, e, out float[] ratios))
-                            {
-                                return false;
-                            }
-
-                            if (!s.TrySetCustomRatios(ratios))
-                            {
-                                e.Add(new DspGraphJsonError(n, "Property \"customRatios\" must contain positive finite ratios."));
-                                return false;
-                            }
-
-                            return true;
-                        }
-
-                        if (string.Equals(k, "decaySeconds", StringComparison.Ordinal))
-                        {
-                            return ReadFloat(v, k, n, e, x => s.DecaySeconds = x);
-                        }
-
-                        if (string.Equals(k, "brightnessTilt", StringComparison.Ordinal))
-                        {
-                            return ReadFloat(v, k, n, e, x => s.BrightnessTilt = x);
-                        }
-
-                        if (string.Equals(k, "dampingSpread", StringComparison.Ordinal))
-                        {
-                            return ReadFloat(v, k, n, e, x => s.DampingSpread = x);
-                        }
-
-                        if (string.Equals(k, "excitation", StringComparison.Ordinal))
-                        {
-                            return ReadEnum<DspResonatorExcitation>(v, k, n, e, x => s.Excitation = x);
-                        }
-
-                        if (string.Equals(k, "excitationDurationSeconds", StringComparison.Ordinal))
-                        {
-                            return ReadFloat(v, k, n, e, x => s.ExcitationDurationSeconds = x);
-                        }
-
-                        if (string.Equals(k, "velocity", StringComparison.Ordinal))
-                        {
-                            return ReadFloat(v, k, n, e, x => s.Velocity = x);
-                        }
-
-                        return UnknownProperty("source.resonator-bank", k, n, e);
-                    }
-                ),
-                Source(
-                    "source.snare-drum",
-                    () => new DspSnareDrum(),
-                    (s, obj) =>
-                    {
-                        obj.Set("frequencyHz", DspJsonValue.FromFloat(s.FrequencyHz));
-                        obj.Set("decaySeconds", DspJsonValue.FromFloat(s.DecaySeconds));
-                        obj.Set("snappy", DspJsonValue.FromFloat(s.Snappy));
-                        obj.Set("tone", DspJsonValue.FromFloat(s.Tone));
-                        obj.Set("accent", DspJsonValue.FromFloat(s.Accent));
-                    },
-                    (s, k, v, n, e) =>
-                        string.Equals(k, "frequencyHz", StringComparison.Ordinal) ? ReadFloat(v, k, n, e, x => s.FrequencyHz = x)
-                        : string.Equals(k, "decaySeconds", StringComparison.Ordinal) ? ReadFloat(v, k, n, e, x => s.DecaySeconds = x)
-                        : string.Equals(k, "snappy", StringComparison.Ordinal) ? ReadFloat(v, k, n, e, x => s.Snappy = x)
-                        : string.Equals(k, "tone", StringComparison.Ordinal) ? ReadFloat(v, k, n, e, x => s.Tone = x)
-                        : string.Equals(k, "accent", StringComparison.Ordinal) ? ReadFloat(v, k, n, e, x => s.Accent = x)
-                        : UnknownProperty("source.snare-drum", k, n, e)
-                ),
-                Source(
-                    "source.thud",
-                    () => new DspThud(),
-                    (s, obj) =>
-                    {
-                        obj.Set("frequencyHz", DspJsonValue.FromFloat(s.FrequencyHz));
-                        obj.Set("startFrequencyHz", DspJsonValue.FromFloat(s.StartFrequencyHz));
-                        obj.Set("pitchDecaySeconds", DspJsonValue.FromFloat(s.PitchDecaySeconds));
-                        obj.Set("decaySeconds", DspJsonValue.FromFloat(s.DecaySeconds));
-                        obj.Set("clickAmount", DspJsonValue.FromFloat(s.ClickAmount));
-                        obj.Set("clickDurationSeconds", DspJsonValue.FromFloat(s.ClickDurationSeconds));
-                        obj.Set("velocity", DspJsonValue.FromFloat(s.Velocity));
-                    },
-                    (s, k, v, n, e) =>
-                        string.Equals(k, "frequencyHz", StringComparison.Ordinal) ? ReadFloat(v, k, n, e, x => s.FrequencyHz = x)
-                        : string.Equals(k, "startFrequencyHz", StringComparison.Ordinal) ? ReadFloat(v, k, n, e, x => s.StartFrequencyHz = x)
-                        : string.Equals(k, "pitchDecaySeconds", StringComparison.Ordinal) ? ReadFloat(v, k, n, e, x => s.PitchDecaySeconds = x)
-                        : string.Equals(k, "decaySeconds", StringComparison.Ordinal) ? ReadFloat(v, k, n, e, x => s.DecaySeconds = x)
-                        : string.Equals(k, "clickAmount", StringComparison.Ordinal) ? ReadFloat(v, k, n, e, x => s.ClickAmount = x)
-                        : string.Equals(k, "clickDurationSeconds", StringComparison.Ordinal) ? ReadFloat(v, k, n, e, x => s.ClickDurationSeconds = x)
-                        : string.Equals(k, "velocity", StringComparison.Ordinal) ? ReadFloat(v, k, n, e, x => s.Velocity = x)
-                        : UnknownProperty("source.thud", k, n, e)
-                ),
+                Source("source.ad-envelope", () => new DspAdEnvelope())
+                    .Float("attackSeconds", node => node.AttackSeconds, (node, value) => node.AttackSeconds = value)
+                    .Float("decaySeconds", node => node.DecaySeconds, (node, value) => node.DecaySeconds = value)
+                    .Choice("curve", node => node.Curve, (node, value) => node.Curve = value)
+                    .Build(),
+                Source("source.dust", () => new DspDust())
+                    .Float("densityHz", node => node.DensityHz, (node, value) => node.DensityHz = value)
+                    .Float("gain", node => node.Gain, (node, value) => node.Gain = value)
+                    .Bool("bipolar", node => node.Bipolar, (node, value) => node.Bipolar = value)
+                    .Build(),
+                Source("source.fm-bell", () => new DspFmBell())
+                    .Float("baseFrequencyHz", node => node.BaseFrequencyHz, (node, value) => node.BaseFrequencyHz = value)
+                    .Float("modulatorRatio", node => node.ModulatorRatio, (node, value) => node.ModulatorRatio = value)
+                    .Float("modulationIndex", node => node.ModulationIndex, (node, value) => node.ModulationIndex = value)
+                    .Float("decaySeconds", node => node.DecaySeconds, (node, value) => node.DecaySeconds = value)
+                    .Float("indexDecaySeconds", node => node.IndexDecaySeconds, (node, value) => node.IndexDecaySeconds = value)
+                    .Float("velocity", node => node.Velocity, (node, value) => node.Velocity = value)
+                    .Build(),
+                Source("source.hi-hat", () => new DspHiHat())
+                    .Float("decaySeconds", node => node.DecaySeconds, (node, value) => node.DecaySeconds = value)
+                    .Float("tone", node => node.Tone, (node, value) => node.Tone = value)
+                    .Float("accent", node => node.Accent, (node, value) => node.Accent = value)
+                    .Build(),
+                Source("source.karplus-string", () => new DspKarplusString())
+                    .Float("frequencyHz", node => node.FrequencyHz, (node, value) => node.FrequencyHz = value)
+                    .Float("decaySeconds", node => node.DecaySeconds, (node, value) => node.DecaySeconds = value)
+                    .Float("brightness", node => node.Brightness, (node, value) => node.Brightness = value)
+                    .Float("damping", node => node.Damping, (node, value) => node.Damping = value)
+                    .Float("excitationDurationSeconds", node => node.ExcitationDurationSeconds, (node, value) => node.ExcitationDurationSeconds = value)
+                    .Float("velocity", node => node.Velocity, (node, value) => node.Velocity = value)
+                    .Float("feedback", node => node.Feedback, (node, value) => node.Feedback = value)
+                    .Build(),
+                Source("source.kick-drum", () => new DspKickDrum())
+                    .Float("frequencyHz", node => node.FrequencyHz, (node, value) => node.FrequencyHz = value)
+                    .Float("startFrequencyHz", node => node.StartFrequencyHz, (node, value) => node.StartFrequencyHz = value)
+                    .Float("pitchDecaySeconds", node => node.PitchDecaySeconds, (node, value) => node.PitchDecaySeconds = value)
+                    .Float("decaySeconds", node => node.DecaySeconds, (node, value) => node.DecaySeconds = value)
+                    .Float("tone", node => node.Tone, (node, value) => node.Tone = value)
+                    .Float("click", node => node.Click, (node, value) => node.Click = value)
+                    .Float("accent", node => node.Accent, (node, value) => node.Accent = value)
+                    .Build(),
+                Source("source.noise", () => new DspNoise())
+                    .Choice("color", node => node.Color, (node, value) => node.Color = value)
+                    .Float("gain", node => node.Gain, (node, value) => node.Gain = value)
+                    .Build(),
+                Source("source.particle", () => new DspParticle())
+                    .Float("densityHz", node => node.DensityHz, (node, value) => node.DensityHz = value)
+                    .Float("baseFrequencyHz", node => node.BaseFrequencyHz, (node, value) => node.BaseFrequencyHz = value)
+                    .Float("spreadSemitones", node => node.SpreadSemitones, (node, value) => node.SpreadSemitones = value)
+                    .Float("randomRateHz", node => node.RandomRateHz, (node, value) => node.RandomRateHz = value)
+                    .Float("resonance", node => node.Resonance, (node, value) => node.Resonance = value)
+                    .Float("gain", node => node.Gain, (node, value) => node.Gain = value)
+                    .Build(),
+                Source("source.oscillator", () => new DspPolyBlepOscillator())
+                    .Choice("waveform", node => node.Waveform, (node, value) => node.Waveform = value)
+                    .Float("frequencyHz", node => node.FrequencyHz, (node, value) => node.FrequencyHz = value)
+                    .Float("pulseWidth", node => node.PulseWidth, (node, value) => node.PulseWidth = value)
+                    .Float("gain", node => node.Gain, (node, value) => node.Gain = value)
+                    .Build(),
+                Source("source.tone-bank", () => new DspToneBank())
+                    .Choice("waveform", node => node.Waveform, (node, value) => node.Waveform = value)
+                    .Float("baseFrequencyHz", node => node.BaseFrequencyHz, (node, value) => node.BaseFrequencyHz = value)
+                    .Float("pulseWidth", node => node.PulseWidth, (node, value) => node.PulseWidth = value)
+                    .Float("gain", node => node.Gain, (node, value) => node.Gain = value)
+                    .Property("tones", WriteTones, ReadTones)
+                    .Float("detuneCents", node => node.DetuneCents, (node, value) => node.DetuneCents = value)
+                    .Float("driftDepth", node => node.DriftDepth, (node, value) => node.DriftDepth = value)
+                    .Float("driftSeconds", node => node.DriftSeconds, (node, value) => node.DriftSeconds = value)
+                    .Float("stereoWidth", node => node.StereoWidth, (node, value) => node.StereoWidth = value)
+                    .Build(),
+                Source("source.resonator-bank", () => new DspResonatorBank())
+                    .Int("modeCount", node => node.ModeCount, (node, value) => node.ModeCount = value)
+                    .Float("baseFrequencyHz", node => node.BaseFrequencyHz, (node, value) => node.BaseFrequencyHz = value)
+                    // The ratio set turns custom ratios off, so it comes before them.
+                    .Choice("ratioSet", node => node.RatioSet, (node, value) => node.RatioSet = value)
+                    .FloatArray(
+                        "customRatios",
+                        node => node.UsesCustomRatios ? node.ModeCount : 0,
+                        (node, index) => node.GetRatio(index),
+                        (node, values) => node.TrySetCustomRatios(values),
+                        $"must contain 1 to {DspResonatorBank.MaximumModeCount} positive finite ratios"
+                    )
+                    .Float("decaySeconds", node => node.DecaySeconds, (node, value) => node.DecaySeconds = value)
+                    .Float("brightnessTilt", node => node.BrightnessTilt, (node, value) => node.BrightnessTilt = value)
+                    .Float("dampingSpread", node => node.DampingSpread, (node, value) => node.DampingSpread = value)
+                    .Choice("excitation", node => node.Excitation, (node, value) => node.Excitation = value)
+                    .Float("excitationDurationSeconds", node => node.ExcitationDurationSeconds, (node, value) => node.ExcitationDurationSeconds = value)
+                    .Float("velocity", node => node.Velocity, (node, value) => node.Velocity = value)
+                    .Build(),
+                Source("source.snare-drum", () => new DspSnareDrum())
+                    .Float("frequencyHz", node => node.FrequencyHz, (node, value) => node.FrequencyHz = value)
+                    .Float("decaySeconds", node => node.DecaySeconds, (node, value) => node.DecaySeconds = value)
+                    .Float("snappy", node => node.Snappy, (node, value) => node.Snappy = value)
+                    .Float("tone", node => node.Tone, (node, value) => node.Tone = value)
+                    .Float("accent", node => node.Accent, (node, value) => node.Accent = value)
+                    .Build(),
+                Source("source.thud", () => new DspThud())
+                    .Float("frequencyHz", node => node.FrequencyHz, (node, value) => node.FrequencyHz = value)
+                    .Float("startFrequencyHz", node => node.StartFrequencyHz, (node, value) => node.StartFrequencyHz = value)
+                    .Float("pitchDecaySeconds", node => node.PitchDecaySeconds, (node, value) => node.PitchDecaySeconds = value)
+                    .Float("decaySeconds", node => node.DecaySeconds, (node, value) => node.DecaySeconds = value)
+                    .Float("clickAmount", node => node.ClickAmount, (node, value) => node.ClickAmount = value)
+                    .Float("clickDurationSeconds", node => node.ClickDurationSeconds, (node, value) => node.ClickDurationSeconds = value)
+                    .Float("velocity", node => node.Velocity, (node, value) => node.Velocity = value)
+                    .Build(),
                 // Control sources
-                Source(
-                    "source.chance",
-                    () => new DspChance(),
-                    (s, obj) =>
-                    {
-                        obj.Set("mode", DspJsonValue.FromEnum(s.Mode));
-                        obj.Set("probability", DspJsonValue.FromFloat(s.Probability));
-                        obj.Set("pityStep", DspJsonValue.FromFloat(s.PityStep));
-                        obj.Set("pityMaxMisses", DspJsonValue.FromInt(s.PityMaxMisses));
-                        obj.Set("holdResult", DspJsonValue.FromBool(s.HoldResult));
-                    },
-                    (s, k, v, n, e) =>
-                        string.Equals(k, "mode", StringComparison.Ordinal) ? ReadEnum<DspChanceMode>(v, k, n, e, x => s.Mode = x)
-                        : string.Equals(k, "probability", StringComparison.Ordinal) ? ReadFloat(v, k, n, e, x => s.Probability = x)
-                        : string.Equals(k, "pityStep", StringComparison.Ordinal) ? ReadFloat(v, k, n, e, x => s.PityStep = x)
-                        : string.Equals(k, "pityMaxMisses", StringComparison.Ordinal) ? ReadInt(v, k, n, e, x => s.PityMaxMisses = x)
-                        : string.Equals(k, "holdResult", StringComparison.Ordinal) ? ReadBool(v, k, n, e, x => s.HoldResult = x)
-                        : UnknownProperty("source.chance", k, n, e)
-                ),
-                Source(
-                    "source.clock",
-                    () => new DspClock(),
-                    (s, obj) =>
-                    {
-                        obj.Set("bpm", DspJsonValue.FromFloat(s.Bpm));
-                        obj.Set("secondsPerPulse", DspJsonValue.FromFloat(s.SecondsPerPulse));
-                        obj.Set("division", DspJsonValue.FromInt(s.Division));
-                        obj.Set("pulseWidth", DspJsonValue.FromFloat(s.PulseWidth));
-                    },
-                    (s, k, v, n, e) =>
-                        string.Equals(k, "bpm", StringComparison.Ordinal) ? ReadFloat(v, k, n, e, x => s.Bpm = x)
-                        : string.Equals(k, "secondsPerPulse", StringComparison.Ordinal) ? ReadFloat(v, k, n, e, x => s.SecondsPerPulse = x)
-                        : string.Equals(k, "division", StringComparison.Ordinal) ? ReadInt(v, k, n, e, x => s.Division = x)
-                        : string.Equals(k, "pulseWidth", StringComparison.Ordinal) ? ReadFloat(v, k, n, e, x => s.PulseWidth = x)
-                        : UnknownProperty("source.clock", k, n, e)
-                ),
-                Source(
-                    "source.drift",
-                    () => new DspDrift(),
-                    (s, obj) =>
-                    {
-                        obj.Set("center", DspJsonValue.FromFloat(s.Center));
-                        obj.Set("speed", DspJsonValue.FromFloat(s.Speed));
-                        obj.Set("memorySeconds", DspJsonValue.FromFloat(s.MemorySeconds));
-                        obj.Set("octaves", DspJsonValue.FromInt(s.Octaves));
-                        obj.Set("lacunarity", DspJsonValue.FromInt(s.Lacunarity));
-                        obj.Set("persistence", DspJsonValue.FromFloat(s.Persistence));
-                        obj.Set("fractalAmount", DspJsonValue.FromFloat(s.FractalAmount));
-                        obj.Set("loopPeriodSeconds", DspJsonValue.FromFloat(s.LoopPeriodSeconds));
-                    },
-                    (s, k, v, n, e) =>
-                        string.Equals(k, "center", StringComparison.Ordinal) ? ReadFloat(v, k, n, e, x => s.Center = x)
-                        : string.Equals(k, "speed", StringComparison.Ordinal) ? ReadFloat(v, k, n, e, x => s.Speed = x)
-                        : string.Equals(k, "memorySeconds", StringComparison.Ordinal) ? ReadFloat(v, k, n, e, x => s.MemorySeconds = x)
-                        : string.Equals(k, "octaves", StringComparison.Ordinal) ? ReadInt(v, k, n, e, x => s.Octaves = x)
-                        : string.Equals(k, "lacunarity", StringComparison.Ordinal) ? ReadInt(v, k, n, e, x => s.Lacunarity = x)
-                        : string.Equals(k, "persistence", StringComparison.Ordinal) ? ReadFloat(v, k, n, e, x => s.Persistence = x)
-                        : string.Equals(k, "fractalAmount", StringComparison.Ordinal) ? ReadFloat(v, k, n, e, x => s.FractalAmount = x)
-                        : string.Equals(k, "loopPeriodSeconds", StringComparison.Ordinal) ? ReadFloat(v, k, n, e, x => s.LoopPeriodSeconds = x)
-                        : UnknownProperty("source.drift", k, n, e)
-                ),
-                Source(
-                    "source.lfo",
-                    () => new DspLfo(),
-                    (s, obj) =>
-                    {
-                        obj.Set("waveform", DspJsonValue.FromEnum(s.Waveform));
-                        obj.Set("frequencyHz", DspJsonValue.FromFloat(s.FrequencyHz));
-                        obj.Set("tempoSync", DspJsonValue.FromBool(s.TempoSync));
-                        obj.Set("tempoBpm", DspJsonValue.FromFloat(s.TempoBpm));
-                        obj.Set("beatsPerCycle", DspJsonValue.FromFloat(s.BeatsPerCycle));
-                        obj.Set("phaseOffset", DspJsonValue.FromFloat(s.PhaseOffset));
-                        obj.Set("depth", DspJsonValue.FromFloat(s.Depth));
-                        obj.Set("offset", DspJsonValue.FromFloat(s.Offset));
-                    },
-                    (s, k, v, n, e) =>
-                        string.Equals(k, "waveform", StringComparison.Ordinal) ? ReadEnum<DspLfoWaveform>(v, k, n, e, x => s.Waveform = x)
-                        : string.Equals(k, "frequencyHz", StringComparison.Ordinal) ? ReadFloat(v, k, n, e, x => s.FrequencyHz = x)
-                        : string.Equals(k, "tempoSync", StringComparison.Ordinal) ? ReadBool(v, k, n, e, x => s.TempoSync = x)
-                        : string.Equals(k, "tempoBpm", StringComparison.Ordinal) ? ReadFloat(v, k, n, e, x => s.TempoBpm = x)
-                        : string.Equals(k, "beatsPerCycle", StringComparison.Ordinal) ? ReadFloat(v, k, n, e, x => s.BeatsPerCycle = x)
-                        : string.Equals(k, "phaseOffset", StringComparison.Ordinal) ? ReadFloat(v, k, n, e, x => s.PhaseOffset = x)
-                        : string.Equals(k, "depth", StringComparison.Ordinal) ? ReadFloat(v, k, n, e, x => s.Depth = x)
-                        : string.Equals(k, "offset", StringComparison.Ordinal) ? ReadFloat(v, k, n, e, x => s.Offset = x)
-                        : UnknownProperty("source.lfo", k, n, e)
-                ),
-                SourceWithObjectImport(
-                    "source.pick",
-                    () => new DspPick(),
-                    (s, obj) =>
-                    {
-                        obj.Set("temperature", DspJsonValue.FromFloat(s.Temperature));
-                        if (0 < s.ChoiceCount)
-                        {
-                            DspJsonValue weights = DspJsonValue.Array();
-                            DspJsonValue values = DspJsonValue.Array();
-                            for (int i = 0; i < s.ChoiceCount; ++i)
-                            {
-                                weights.Add(DspJsonValue.FromFloat(s.GetChoiceWeight(i)));
-                                values.Add(DspJsonValue.FromFloat(s.GetChoiceValue(i)));
-                            }
-
-                            obj.Set("weights", weights);
-                            obj.Set("values", values);
-                        }
-                    },
-                    ImportPickProperties
-                ),
-                Source(
-                    "source.quantizer",
-                    () => new DspQuantizer(),
-                    (s, obj) =>
-                    {
-                        obj.Set("inputSemitones", DspJsonValue.FromFloat(s.InputSemitones));
-                        obj.Set("baseSemitones", DspJsonValue.FromFloat(s.BaseSemitones));
-                        DspJsonValue scale = DspJsonValue.Array();
-                        for (int i = 0; i < s.ScaleCount; ++i)
-                        {
-                            scale.Add(DspJsonValue.FromFloat(s.GetScaleNote(i)));
-                        }
-
-                        obj.Set("scale", scale);
-                    },
-                    (s, k, v, n, e) =>
-                    {
-                        if (string.Equals(k, "inputSemitones", StringComparison.Ordinal))
-                        {
-                            return ReadFloat(v, k, n, e, x => s.InputSemitones = x);
-                        }
-
-                        if (string.Equals(k, "baseSemitones", StringComparison.Ordinal))
-                        {
-                            return ReadFloat(v, k, n, e, x => s.BaseSemitones = x);
-                        }
-
-                        if (string.Equals(k, "scale", StringComparison.Ordinal))
-                        {
-                            if (!ReadFloatArray(v, k, n, e, out float[] notes))
-                            {
-                                return false;
-                            }
-
-                            if (!s.TrySetScale(notes, notes.Length))
-                            {
-                                e.Add(new DspGraphJsonError(n, $"Property \"scale\" must contain 1 to {DspQuantizer.MaximumScaleNotes} finite semitone values."));
-                                return false;
-                            }
-
-                            return true;
-                        }
-
-                        return UnknownProperty("source.quantizer", k, n, e);
-                    }
-                ),
-                Source(
-                    "source.sample-hold",
-                    () => new DspSampleHold(),
-                    (s, obj) =>
-                    {
-                        obj.Set("inputValue", DspJsonValue.FromFloat(s.InputValue));
-                        obj.Set("rateHz", DspJsonValue.FromFloat(s.RateHz));
-                        obj.Set("minimumValue", DspJsonValue.FromFloat(s.MinimumValue));
-                        obj.Set("maximumValue", DspJsonValue.FromFloat(s.MaximumValue));
-                        obj.Set("useRandomInput", DspJsonValue.FromBool(s.UseRandomInput));
-                        obj.Set("slewSeconds", DspJsonValue.FromFloat(s.SlewSeconds));
-                    },
-                    (s, k, v, n, e) =>
-                        string.Equals(k, "inputValue", StringComparison.Ordinal) ? ReadFloat(v, k, n, e, x => s.InputValue = x)
-                        : string.Equals(k, "rateHz", StringComparison.Ordinal) ? ReadFloat(v, k, n, e, x => s.RateHz = x)
-                        : string.Equals(k, "minimumValue", StringComparison.Ordinal) ? ReadFloat(v, k, n, e, x => s.MinimumValue = x)
-                        : string.Equals(k, "maximumValue", StringComparison.Ordinal) ? ReadFloat(v, k, n, e, x => s.MaximumValue = x)
-                        : string.Equals(k, "useRandomInput", StringComparison.Ordinal) ? ReadBool(v, k, n, e, x => s.UseRandomInput = x)
-                        : string.Equals(k, "slewSeconds", StringComparison.Ordinal) ? ReadFloat(v, k, n, e, x => s.SlewSeconds = x)
-                        : UnknownProperty("source.sample-hold", k, n, e)
-                ),
-                Source(
-                    "source.step-sequencer",
-                    () => new DspStepSequencer(),
-                    (s, obj) =>
-                    {
-                        obj.Set("minimumValue", DspJsonValue.FromFloat(s.MinimumValue));
-                        obj.Set("maximumValue", DspJsonValue.FromFloat(s.MaximumValue));
-                        obj.Set("outputMode", DspJsonValue.FromEnum(s.OutputMode));
-                        obj.Set("gatePulseFrames", DspJsonValue.FromInt(s.GatePulseFrames));
-                        DspJsonValue steps = DspJsonValue.Array();
-                        for (int i = 0; i < s.StepCount; ++i)
-                        {
-                            steps.Add(DspJsonValue.FromFloat(s.GetStep(i)));
-                        }
-
-                        obj.Set("steps", steps);
-                    },
-                    (s, k, v, n, e) =>
-                    {
-                        if (string.Equals(k, "minimumValue", StringComparison.Ordinal))
-                        {
-                            return ReadFloat(v, k, n, e, x => s.MinimumValue = x);
-                        }
-
-                        if (string.Equals(k, "maximumValue", StringComparison.Ordinal))
-                        {
-                            return ReadFloat(v, k, n, e, x => s.MaximumValue = x);
-                        }
-
-                        if (string.Equals(k, "outputMode", StringComparison.Ordinal))
-                        {
-                            return ReadEnum<DspStepSequencerOutputMode>(v, k, n, e, x => s.OutputMode = x);
-                        }
-
-                        if (string.Equals(k, "gatePulseFrames", StringComparison.Ordinal))
-                        {
-                            return ReadInt(v, k, n, e, x => s.GatePulseFrames = x);
-                        }
-
-                        if (string.Equals(k, "steps", StringComparison.Ordinal))
-                        {
-                            if (!ReadFloatArray(v, k, n, e, out float[] steps))
-                            {
-                                return false;
-                            }
-
-                            if (!s.TrySetSteps(steps, steps.Length))
-                            {
-                                e.Add(new DspGraphJsonError(n, $"Property \"steps\" must contain 1 to {DspStepSequencer.MaximumSteps} finite values."));
-                                return false;
-                            }
-
-                            return true;
-                        }
-
-                        return UnknownProperty("source.step-sequencer", k, n, e);
-                    }
-                ),
+                Source("source.chance", () => new DspChance())
+                    .Choice("mode", node => node.Mode, (node, value) => node.Mode = value)
+                    .Float("probability", node => node.Probability, (node, value) => node.Probability = value)
+                    .Float("pityStep", node => node.PityStep, (node, value) => node.PityStep = value)
+                    .Int("pityMaxMisses", node => node.PityMaxMisses, (node, value) => node.PityMaxMisses = value)
+                    .Bool("holdResult", node => node.HoldResult, (node, value) => node.HoldResult = value)
+                    .Build(),
+                Source("source.clock", () => new DspClock())
+                    .Float("bpm", node => node.Bpm, (node, value) => node.Bpm = value)
+                    .Float("secondsPerPulse", node => node.SecondsPerPulse, (node, value) => node.SecondsPerPulse = value)
+                    .Int("division", node => node.Division, (node, value) => node.Division = value)
+                    .Float("pulseWidth", node => node.PulseWidth, (node, value) => node.PulseWidth = value)
+                    .Build(),
+                Source("source.drift", () => new DspDrift())
+                    .Float("center", node => node.Center, (node, value) => node.Center = value)
+                    .Float("speed", node => node.Speed, (node, value) => node.Speed = value)
+                    .Float("memorySeconds", node => node.MemorySeconds, (node, value) => node.MemorySeconds = value)
+                    .Int("octaves", node => node.Octaves, (node, value) => node.Octaves = value)
+                    .Int("lacunarity", node => node.Lacunarity, (node, value) => node.Lacunarity = value)
+                    .Float("persistence", node => node.Persistence, (node, value) => node.Persistence = value)
+                    .Float("fractalAmount", node => node.FractalAmount, (node, value) => node.FractalAmount = value)
+                    .Float("loopPeriodSeconds", node => node.LoopPeriodSeconds, (node, value) => node.LoopPeriodSeconds = value)
+                    .Build(),
+                Source("source.lfo", () => new DspLfo())
+                    .Choice("waveform", node => node.Waveform, (node, value) => node.Waveform = value)
+                    .Float("frequencyHz", node => node.FrequencyHz, (node, value) => node.FrequencyHz = value)
+                    .Bool("tempoSync", node => node.TempoSync, (node, value) => node.TempoSync = value)
+                    .Float("tempoBpm", node => node.TempoBpm, (node, value) => node.TempoBpm = value)
+                    .Float("beatsPerCycle", node => node.BeatsPerCycle, (node, value) => node.BeatsPerCycle = value)
+                    .Float("phaseOffset", node => node.PhaseOffset, (node, value) => node.PhaseOffset = value)
+                    .Float("depth", node => node.Depth, (node, value) => node.Depth = value)
+                    .Float("offset", node => node.Offset, (node, value) => node.Offset = value)
+                    .Build(),
+                Source("source.pick", () => new DspPick())
+                    .Float("temperature", node => node.Temperature, (node, value) => node.Temperature = value)
+                    .FloatArray(
+                        "weights",
+                        node => node.ChoiceCount,
+                        (node, index) => node.GetChoiceWeight(index),
+                        (node, values) => node.TrySetChoices(values, values.Length),
+                        $"must contain 1 to {DspPick.MaximumChoices} finite values"
+                    )
+                    .FloatArray(
+                        "values",
+                        node => node.ChoiceCount,
+                        (node, index) => node.GetChoiceValue(index),
+                        TrySetPickValues,
+                        $"must contain 1 to {DspPick.MaximumChoices} finite values and must match \"weights\" in length if both are present"
+                    )
+                    .Build(),
+                Source("source.quantizer", () => new DspQuantizer())
+                    .Float("inputSemitones", node => node.InputSemitones, (node, value) => node.InputSemitones = value)
+                    .Float("baseSemitones", node => node.BaseSemitones, (node, value) => node.BaseSemitones = value)
+                    .FloatArray(
+                        "scale",
+                        node => node.ScaleCount,
+                        (node, index) => node.GetScaleNote(index),
+                        (node, values) => node.TrySetScale(values, values.Length),
+                        $"must contain 1 to {DspQuantizer.MaximumScaleNotes} finite semitone values"
+                    )
+                    .Build(),
+                Source("source.sample-hold", () => new DspSampleHold())
+                    .Float("inputValue", node => node.InputValue, (node, value) => node.InputValue = value)
+                    .Float("rateHz", node => node.RateHz, (node, value) => node.RateHz = value)
+                    .Float("minimumValue", node => node.MinimumValue, (node, value) => node.MinimumValue = value)
+                    .Float("maximumValue", node => node.MaximumValue, (node, value) => node.MaximumValue = value)
+                    .Bool("useRandomInput", node => node.UseRandomInput, (node, value) => node.UseRandomInput = value)
+                    .Float("slewSeconds", node => node.SlewSeconds, (node, value) => node.SlewSeconds = value)
+                    .Build(),
+                Source("source.step-sequencer", () => new DspStepSequencer())
+                    .Float("minimumValue", node => node.MinimumValue, (node, value) => node.MinimumValue = value)
+                    .Float("maximumValue", node => node.MaximumValue, (node, value) => node.MaximumValue = value)
+                    .Choice("outputMode", node => node.OutputMode, (node, value) => node.OutputMode = value)
+                    .Int("gatePulseFrames", node => node.GatePulseFrames, (node, value) => node.GatePulseFrames = value)
+                    .FloatArray(
+                        "steps",
+                        node => node.StepCount,
+                        (node, index) => node.GetStep(index),
+                        (node, values) => node.TrySetSteps(values, values.Length),
+                        $"must contain 1 to {DspStepSequencer.MaximumSteps} finite values"
+                    )
+                    .Build(),
                 // Effects
-                Effect(
-                    "effect.bit-crusher",
-                    () => new DspBitCrusher(),
-                    (fx, obj) =>
-                    {
-                        obj.Set("bits", DspJsonValue.FromInt(fx.Bits));
-                        obj.Set("rateReduction", DspJsonValue.FromInt(fx.RateReduction));
-                    },
-                    (fx, k, v, n, e) =>
-                        string.Equals(k, "bits", StringComparison.Ordinal) ? ReadInt(v, k, n, e, x => fx.Bits = x)
-                        : string.Equals(k, "rateReduction", StringComparison.Ordinal) ? ReadInt(v, k, n, e, x => fx.RateReduction = x)
-                        : UnknownProperty("effect.bit-crusher", k, n, e)
-                ),
-                Effect(
-                    "effect.chorus",
-                    () => new DspChorus(),
-                    (fx, obj) =>
-                    {
-                        obj.Set("rateHertz", DspJsonValue.FromFloat(fx.RateHertz));
-                        obj.Set("depthSeconds", DspJsonValue.FromFloat(fx.DepthSeconds));
-                        obj.Set("mix", DspJsonValue.FromFloat(fx.Mix));
-                    },
-                    (fx, k, v, n, e) =>
-                        string.Equals(k, "rateHertz", StringComparison.Ordinal) ? ReadFloat(v, k, n, e, x => fx.RateHertz = x)
-                        : string.Equals(k, "depthSeconds", StringComparison.Ordinal) ? ReadFloat(v, k, n, e, x => fx.DepthSeconds = x)
-                        : string.Equals(k, "mix", StringComparison.Ordinal) ? ReadFloat(v, k, n, e, x => fx.Mix = x)
-                        : UnknownProperty("effect.chorus", k, n, e)
-                ),
-                Effect(
-                    "effect.compressor",
-                    () => new DspCompressor(),
-                    (fx, obj) =>
-                    {
-                        obj.Set("thresholdDecibels", DspJsonValue.FromFloat(fx.ThresholdDecibels));
-                        obj.Set("ratio", DspJsonValue.FromFloat(fx.Ratio));
-                        obj.Set("attackSeconds", DspJsonValue.FromFloat(fx.AttackSeconds));
-                        obj.Set("releaseSeconds", DspJsonValue.FromFloat(fx.ReleaseSeconds));
-                        obj.Set("makeupDecibels", DspJsonValue.FromFloat(fx.MakeupDecibels));
-                    },
-                    (fx, k, v, n, e) =>
-                        string.Equals(k, "thresholdDecibels", StringComparison.Ordinal) ? ReadFloat(v, k, n, e, x => fx.ThresholdDecibels = x)
-                        : string.Equals(k, "ratio", StringComparison.Ordinal) ? ReadFloat(v, k, n, e, x => fx.Ratio = x)
-                        : string.Equals(k, "attackSeconds", StringComparison.Ordinal) ? ReadFloat(v, k, n, e, x => fx.AttackSeconds = x)
-                        : string.Equals(k, "releaseSeconds", StringComparison.Ordinal) ? ReadFloat(v, k, n, e, x => fx.ReleaseSeconds = x)
-                        : string.Equals(k, "makeupDecibels", StringComparison.Ordinal) ? ReadFloat(v, k, n, e, x => fx.MakeupDecibels = x)
-                        : UnknownProperty("effect.compressor", k, n, e)
-                ),
-                Effect(
-                    "effect.delay",
-                    () => new DspDelay(),
-                    (fx, obj) =>
-                    {
-                        obj.Set("delaySeconds", DspJsonValue.FromFloat(fx.DelaySeconds));
-                        obj.Set("feedback", DspJsonValue.FromFloat(fx.Feedback));
-                        obj.Set("echoLevel", DspJsonValue.FromFloat(fx.EchoLevel));
-                    },
-                    (fx, k, v, n, e) =>
-                        string.Equals(k, "delaySeconds", StringComparison.Ordinal) ? ReadFloat(v, k, n, e, x => fx.DelaySeconds = x)
-                        : string.Equals(k, "feedback", StringComparison.Ordinal) ? ReadFloat(v, k, n, e, x => fx.Feedback = x)
-                        : string.Equals(k, "echoLevel", StringComparison.Ordinal) ? ReadFloat(v, k, n, e, x => fx.EchoLevel = x)
-                        : UnknownProperty("effect.delay", k, n, e)
-                ),
-                Effect(
-                    "effect.distortion",
-                    () => new DspDistortion(),
-                    (fx, obj) =>
-                    {
-                        obj.Set("drive", DspJsonValue.FromFloat(fx.Drive));
-                        obj.Set("toneHz", DspJsonValue.FromFloat(fx.ToneHz));
-                    },
-                    (fx, k, v, n, e) =>
-                        string.Equals(k, "drive", StringComparison.Ordinal) ? ReadFloat(v, k, n, e, x => fx.Drive = x)
-                        : string.Equals(k, "toneHz", StringComparison.Ordinal) ? ReadFloat(v, k, n, e, x => fx.ToneHz = x)
-                        : UnknownProperty("effect.distortion", k, n, e)
-                ),
-                Effect(
-                    "effect.filter",
-                    () => new DspFilter(),
-                    (fx, obj) =>
-                    {
-                        obj.Set("mode", DspJsonValue.FromEnum(fx.Mode));
-                        obj.Set("frequencyHz", DspJsonValue.FromFloat(fx.FrequencyHz));
-                        obj.Set("quality", DspJsonValue.FromFloat(fx.Quality));
-                        obj.Set("peakDecibels", DspJsonValue.FromFloat(fx.PeakDecibels));
-                    },
-                    (fx, k, v, n, e) =>
-                        string.Equals(k, "mode", StringComparison.Ordinal) ? ReadEnum<DspFilterMode>(v, k, n, e, x => fx.Mode = x)
-                        : string.Equals(k, "frequencyHz", StringComparison.Ordinal) ? ReadFloat(v, k, n, e, x => fx.FrequencyHz = x)
-                        : string.Equals(k, "quality", StringComparison.Ordinal) ? ReadFloat(v, k, n, e, x => fx.Quality = x)
-                        : string.Equals(k, "peakDecibels", StringComparison.Ordinal) ? ReadFloat(v, k, n, e, x => fx.PeakDecibels = x)
-                        : UnknownProperty("effect.filter", k, n, e)
-                ),
-                Effect(
-                    "effect.limiter",
-                    () => new DspLimiter(),
-                    (fx, obj) =>
-                    {
-                        obj.Set("ceiling", DspJsonValue.FromFloat(fx.Ceiling));
-                        obj.Set("lookaheadSeconds", DspJsonValue.FromFloat(fx.LookaheadSeconds));
-                        obj.Set("releaseSeconds", DspJsonValue.FromFloat(fx.ReleaseSeconds));
-                        // Written only when on, so a sample-peak limiter still loads in a version that refuses unknown keys.
-                        if (fx.TruePeak)
-                        {
-                            obj.Set("truePeak", DspJsonValue.FromBool(true));
-                        }
-                    },
-                    (fx, k, v, n, e) =>
-                        string.Equals(k, "ceiling", StringComparison.Ordinal) ? ReadFloat(v, k, n, e, x => fx.Ceiling = x)
-                        : string.Equals(k, "lookaheadSeconds", StringComparison.Ordinal) ? ReadFloat(v, k, n, e, x => fx.LookaheadSeconds = x)
-                        : string.Equals(k, "releaseSeconds", StringComparison.Ordinal) ? ReadFloat(v, k, n, e, x => fx.ReleaseSeconds = x)
-                        : string.Equals(k, "truePeak", StringComparison.Ordinal) ? ReadBool(v, k, n, e, x => fx.TruePeak = x)
-                        : UnknownProperty("effect.limiter", k, n, e)
-                ),
-                Effect(
-                    "effect.noise-gate",
-                    () => new DspNoiseGate(),
-                    (fx, obj) =>
-                    {
-                        obj.Set("thresholdDecibels", DspJsonValue.FromFloat(fx.ThresholdDecibels));
-                        obj.Set("attackSeconds", DspJsonValue.FromFloat(fx.AttackSeconds));
-                        obj.Set("releaseSeconds", DspJsonValue.FromFloat(fx.ReleaseSeconds));
-                    },
-                    (fx, k, v, n, e) =>
-                        string.Equals(k, "thresholdDecibels", StringComparison.Ordinal) ? ReadFloat(v, k, n, e, x => fx.ThresholdDecibels = x)
-                        : string.Equals(k, "attackSeconds", StringComparison.Ordinal) ? ReadFloat(v, k, n, e, x => fx.AttackSeconds = x)
-                        : string.Equals(k, "releaseSeconds", StringComparison.Ordinal) ? ReadFloat(v, k, n, e, x => fx.ReleaseSeconds = x)
-                        : UnknownProperty("effect.noise-gate", k, n, e)
-                ),
-                Effect(
-                    "effect.phaser",
-                    () => new DspPhaser(),
-                    (fx, obj) =>
-                    {
-                        obj.Set("rateHertz", DspJsonValue.FromFloat(fx.RateHertz));
-                        obj.Set("depth", DspJsonValue.FromFloat(fx.Depth));
-                    },
-                    (fx, k, v, n, e) =>
-                        string.Equals(k, "rateHertz", StringComparison.Ordinal) ? ReadFloat(v, k, n, e, x => fx.RateHertz = x)
-                        : string.Equals(k, "depth", StringComparison.Ordinal) ? ReadFloat(v, k, n, e, x => fx.Depth = x)
-                        : UnknownProperty("effect.phaser", k, n, e)
-                ),
-                Effect(
-                    "effect.pitch-shifter",
-                    () => new DspPitchShifter(),
-                    (fx, obj) =>
-                    {
-                        obj.Set("semitones", DspJsonValue.FromFloat(fx.Semitones));
-                        obj.Set("windowSeconds", DspJsonValue.FromFloat(fx.WindowSeconds));
-                    },
-                    (fx, k, v, n, e) =>
-                        string.Equals(k, "semitones", StringComparison.Ordinal) ? ReadFloat(v, k, n, e, x => fx.Semitones = x)
-                        : string.Equals(k, "windowSeconds", StringComparison.Ordinal) ? ReadFloat(v, k, n, e, x => fx.WindowSeconds = x)
-                        : UnknownProperty("effect.pitch-shifter", k, n, e)
-                ),
-                Effect(
-                    "effect.reverb",
-                    () => new DspReverb(),
-                    (fx, obj) =>
-                    {
-                        obj.Set("decaySeconds", DspJsonValue.FromFloat(fx.DecaySeconds));
-                        obj.Set("wetLevel", DspJsonValue.FromFloat(fx.WetLevel));
-                    },
-                    (fx, k, v, n, e) =>
-                        string.Equals(k, "decaySeconds", StringComparison.Ordinal) ? ReadFloat(v, k, n, e, x => fx.DecaySeconds = x)
-                        : string.Equals(k, "wetLevel", StringComparison.Ordinal) ? ReadFloat(v, k, n, e, x => fx.WetLevel = x)
-                        : UnknownProperty("effect.reverb", k, n, e)
-                ),
-                Effect(
-                    "effect.stereo-width",
-                    () => new DspStereoWidth(),
-                    (fx, obj) =>
-                    {
-                        obj.Set("width", DspJsonValue.FromFloat(fx.Width));
-                    },
-                    (fx, k, v, n, e) =>
-                        string.Equals(k, "width", StringComparison.Ordinal) ? ReadFloat(v, k, n, e, x => fx.Width = x) : UnknownProperty("effect.stereo-width", k, n, e)
-                ),
-                Effect(
-                    "effect.tremolo",
-                    () => new DspTremolo(),
-                    (fx, obj) =>
-                    {
-                        obj.Set("rateHertz", DspJsonValue.FromFloat(fx.RateHertz));
-                        obj.Set("depth", DspJsonValue.FromFloat(fx.Depth));
-                    },
-                    (fx, k, v, n, e) =>
-                        string.Equals(k, "rateHertz", StringComparison.Ordinal) ? ReadFloat(v, k, n, e, x => fx.RateHertz = x)
-                        : string.Equals(k, "depth", StringComparison.Ordinal) ? ReadFloat(v, k, n, e, x => fx.Depth = x)
-                        : UnknownProperty("effect.tremolo", k, n, e)
-                ),
+                Effect("effect.bit-crusher", () => new DspBitCrusher())
+                    .Int("bits", node => node.Bits, (node, value) => node.Bits = value)
+                    .Int("rateReduction", node => node.RateReduction, (node, value) => node.RateReduction = value)
+                    .Build(),
+                Effect("effect.chorus", () => new DspChorus())
+                    .Float("rateHertz", node => node.RateHertz, (node, value) => node.RateHertz = value)
+                    .Float("depthSeconds", node => node.DepthSeconds, (node, value) => node.DepthSeconds = value)
+                    .Float("mix", node => node.Mix, (node, value) => node.Mix = value)
+                    .Build(),
+                Effect("effect.compressor", () => new DspCompressor())
+                    .Float("thresholdDecibels", node => node.ThresholdDecibels, (node, value) => node.ThresholdDecibels = value)
+                    .Float("ratio", node => node.Ratio, (node, value) => node.Ratio = value)
+                    .Float("attackSeconds", node => node.AttackSeconds, (node, value) => node.AttackSeconds = value)
+                    .Float("releaseSeconds", node => node.ReleaseSeconds, (node, value) => node.ReleaseSeconds = value)
+                    .Float("makeupDecibels", node => node.MakeupDecibels, (node, value) => node.MakeupDecibels = value)
+                    .Build(),
+                Effect("effect.delay", () => new DspDelay())
+                    .Float("delaySeconds", node => node.DelaySeconds, (node, value) => node.DelaySeconds = value)
+                    .Float("feedback", node => node.Feedback, (node, value) => node.Feedback = value)
+                    .Float("echoLevel", node => node.EchoLevel, (node, value) => node.EchoLevel = value)
+                    .Build(),
+                Effect("effect.distortion", () => new DspDistortion())
+                    .Float("drive", node => node.Drive, (node, value) => node.Drive = value)
+                    .Float("toneHz", node => node.ToneHz, (node, value) => node.ToneHz = value)
+                    .Build(),
+                Effect("effect.filter", () => new DspFilter())
+                    .Choice("mode", node => node.Mode, (node, value) => node.Mode = value)
+                    .Float("frequencyHz", node => node.FrequencyHz, (node, value) => node.FrequencyHz = value)
+                    .Float("quality", node => node.Quality, (node, value) => node.Quality = value)
+                    .Float("peakDecibels", node => node.PeakDecibels, (node, value) => node.PeakDecibels = value)
+                    .Build(),
+                Effect("effect.limiter", () => new DspLimiter())
+                    .Float("ceiling", node => node.Ceiling, (node, value) => node.Ceiling = value)
+                    .Float("lookaheadSeconds", node => node.LookaheadSeconds, (node, value) => node.LookaheadSeconds = value)
+                    .Float("releaseSeconds", node => node.ReleaseSeconds, (node, value) => node.ReleaseSeconds = value)
+                    // Left out while off, so a sample-peak limiter still loads in a version that refuses unknown keys.
+                    .Bool("truePeak", node => node.TruePeak, (node, value) => node.TruePeak = value, omitFalse: true)
+                    .Build(),
+                Effect("effect.noise-gate", () => new DspNoiseGate())
+                    .Float("thresholdDecibels", node => node.ThresholdDecibels, (node, value) => node.ThresholdDecibels = value)
+                    .Float("attackSeconds", node => node.AttackSeconds, (node, value) => node.AttackSeconds = value)
+                    .Float("releaseSeconds", node => node.ReleaseSeconds, (node, value) => node.ReleaseSeconds = value)
+                    .Build(),
+                Effect("effect.phaser", () => new DspPhaser())
+                    .Float("rateHertz", node => node.RateHertz, (node, value) => node.RateHertz = value)
+                    .Float("depth", node => node.Depth, (node, value) => node.Depth = value)
+                    .Build(),
+                Effect("effect.pitch-shifter", () => new DspPitchShifter())
+                    .Float("semitones", node => node.Semitones, (node, value) => node.Semitones = value)
+                    .Float("windowSeconds", node => node.WindowSeconds, (node, value) => node.WindowSeconds = value)
+                    .Build(),
+                Effect("effect.reverb", () => new DspReverb())
+                    .Float("decaySeconds", node => node.DecaySeconds, (node, value) => node.DecaySeconds = value)
+                    .Float("wetLevel", node => node.WetLevel, (node, value) => node.WetLevel = value)
+                    .Build(),
+                Effect("effect.stereo-width", () => new DspStereoWidth()).Float("width", node => node.Width, (node, value) => node.Width = value).Build(),
+                Effect("effect.tremolo", () => new DspTremolo())
+                    .Float("rateHertz", node => node.RateHertz, (node, value) => node.RateHertz = value)
+                    .Float("depth", node => node.Depth, (node, value) => node.Depth = value)
+                    .Build(),
             };
         }
     }
