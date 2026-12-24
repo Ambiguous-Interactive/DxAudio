@@ -66,7 +66,7 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             Assert.That(asset.CreateSource() == null, Is.True);
             Assert.That(asset.Problem, Is.EqualTo(problem));
 
-            // The knob, its override, the initial value and the edges all need the source, but only the source is wrong.
+            // The knob, its override, the initial value and the edge all need the source, so none of them can be checked.
             DspGraphAsset drums = made.Track(
                 DspGraphAsset.CreateSourceGraph(
                     new[] { DspGraphNode.ForSource("seq", asset), new DspGraphNode("out", null) },
@@ -97,7 +97,7 @@ namespace WallstopStudios.DxAudio.Tests.Editor
                     new[] { DspGraphNode.ForSource("seq", sequencer) },
                     null,
                     "seq",
-                    new[] { new DspExposedKnob("level", "seq2", "gain", 0.5f, 0f, 1f) }
+                    new[] { new DspExposedKnob("level", "seq2", "gain", 0.5f, 0f, 1f), new DspExposedKnob("tone", "seq/pad", "gain", 0.5f, 0f, 1f) }
                 )
             );
 
@@ -108,6 +108,7 @@ namespace WallstopStudios.DxAudio.Tests.Editor
                     {
                         "Source node \"seq\" failed to create a source instance. Step 2 of 2, \"x\", is not a finite number.",
                         "Exposed knob \"level\" targets node \"seq2\", which does not exist.",
+                        "Exposed knob \"tone\" targets node \"seq/pad\", which does not exist.",
                     }
                 )
             );

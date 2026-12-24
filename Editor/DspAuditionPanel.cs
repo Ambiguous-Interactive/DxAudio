@@ -158,7 +158,7 @@ namespace WallstopStudios.DxAudio.Editor
         private readonly Label _graphBypassStatus = new() { pickingMode = PickingMode.Ignore };
         private readonly Button _graphSoloStatus;
         private readonly Slider _volume = new("Monitor", 0f, 1f) { value = 0.25f };
-        private readonly Label _status = new();
+        private readonly Label _status = new() { enableRichText = false };
         private readonly ProgressBar _meter = new() { highValue = 1f, title = PeakCaption };
         private readonly Button _play;
         private readonly Button _stop;

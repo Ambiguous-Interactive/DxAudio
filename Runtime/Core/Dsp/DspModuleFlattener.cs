@@ -207,7 +207,7 @@ namespace WallstopStudios.DxAudio
                             continue;
                         }
 
-                        context.UncheckedPaths.Add(fullPath);
+                        context.BypassedModulePrefixes.Add(fullPath);
                         bindings[index] = new LocalNodeBinding(bypassIndex, bypassIndex, false, true, false);
                         continue;
                     }
@@ -259,7 +259,7 @@ namespace WallstopStudios.DxAudio
                     if (source == null)
                     {
                         context.Report(topNode, -1, DescribeMissingSource(fullPath, node.SourceProblem?.Invoke()));
-                        context.UncheckedPaths.Add(fullPath);
+                        context.FailedSources.Add(fullPath);
                         continue;
                     }
 
@@ -492,7 +492,7 @@ namespace WallstopStudios.DxAudio
             foreach ((string relativePath, string key, float value) in module.InitialParameters)
             {
                 string path = string.IsNullOrEmpty(pathPrefix) ? relativePath ?? string.Empty : $"{pathPrefix}/{relativePath}";
-                if (IsUnchecked(context.UncheckedPaths, path))
+                if (IsUnchecked(context, path))
                 {
                     continue;
                 }
@@ -541,7 +541,7 @@ namespace WallstopStudios.DxAudio
                 }
 
                 string targetPath = string.IsNullOrEmpty(pathPrefix) ? knob.NodePath : $"{pathPrefix}/{knob.NodePath}";
-                if (IsUnchecked(context.UncheckedPaths, targetPath))
+                if (IsUnchecked(context, targetPath))
                 {
                     continue;
                 }
@@ -629,7 +629,7 @@ namespace WallstopStudios.DxAudio
                 }
 
                 string targetPath = string.IsNullOrEmpty(instancePath) ? exposed.NodePath : $"{instancePath}/{exposed.NodePath}";
-                if (IsUnchecked(context.UncheckedPaths, targetPath))
+                if (IsUnchecked(context, targetPath))
                 {
                     continue;
                 }
@@ -651,9 +651,15 @@ namespace WallstopStudios.DxAudio
             }
         }
 
-        private static bool IsUnchecked(List<string> uncheckedPaths, string targetPath)
+        /// <summary>Whether the graph leaves out the node at <paramref name="targetPath"/> for a known reason, so its parameters are not a problem of their own.</summary>
+        private static bool IsUnchecked(FlattenContext context, string targetPath)
         {
-            foreach (string prefix in uncheckedPaths)
+            if (context.FailedSources.Contains(targetPath))
+            {
+                return true;
+            }
+
+            foreach (string prefix in context.BypassedModulePrefixes)
             {
                 if (
                     string.Equals(targetPath, prefix, StringComparison.Ordinal)
@@ -916,9 +922,8 @@ namespace WallstopStudios.DxAudio
             public readonly List<int> TopLevelOwners = new();
             public readonly Dictionary<string, int> PathToNode = new(StringComparer.Ordinal);
             public readonly HashSet<int> BypassedFlatNodes = new();
-
-            /// <summary>Bypassed modules and failed sources. The graph does not hold them, so no parameter under these paths is checked.</summary>
-            public readonly List<string> UncheckedPaths = new();
+            public readonly List<string> BypassedModulePrefixes = new();
+            public readonly HashSet<string> FailedSources = new(StringComparer.Ordinal);
             public readonly List<object> AncestorIdentities;
             public readonly List<string> AncestorNames;
             public readonly ulong RootInstanceIndex;
