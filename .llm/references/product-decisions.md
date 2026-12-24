@@ -193,8 +193,8 @@ the field with a `_has*` flag, and #548 changes them too.
 
 A converted DSP asset repeats no range. `Create` sets the options on a new source or effect, whose setters own the ranges, and
 the internal `From` reads the values back. The graph JSON import calls `From` as well. `DspOptionsTests` and
-`DspAssetCreateTests` find each `Dsp*Options` struct by name and hold it to this contract, so a new one needs no test of
-its own.
+`DspAssetCreateTests` find each `Dsp*Options` struct by name and hold it to this contract. A new struct needs an entry
+there only for a list, which a source or effect takes through a method.
 
 **Reason:** callers can chain options inline or derive variants from a shared template without mutating the template or
 allocating managed memory, while existing object-initializer syntax composes seamlessly.

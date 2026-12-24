@@ -54,7 +54,7 @@ namespace WallstopStudios.DxAudio
         [Tooltip("Output gain scale.")]
         private float _gain = DspParticle.DefaultGain;
 
-        /// <summary>Builds a particle asset in code, and brings every value into its range.</summary>
+        /// <summary>Builds a particle asset in code. A value out of range moves to the nearest limit, and an invalid one becomes the default.</summary>
         public static DspParticleAsset Create(in DspParticleOptions options)
         {
             // The source owns the ranges, so its setters apply them.

@@ -75,7 +75,8 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             int matches = 0;
             Action build = () =>
             {
-                TOptions options = new();
+                // Mono allocates for new() on a type parameter.
+                TOptions options = default;
                 foreach (Func<TOptions, TOptions> step in steps)
                 {
                     options = step(options);

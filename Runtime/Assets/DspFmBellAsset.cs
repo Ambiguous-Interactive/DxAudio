@@ -54,7 +54,7 @@ namespace WallstopStudios.DxAudio
         [Tooltip("Default strike velocity.")]
         private float _velocity = DspFmBell.DefaultVelocity;
 
-        /// <summary>Builds an FM bell asset in code, and brings every value into its range.</summary>
+        /// <summary>Builds an FM bell asset in code. A value out of range moves to the nearest limit, and an invalid one becomes the default.</summary>
         public static DspFmBellAsset Create(in DspFmBellOptions options)
         {
             // The source owns the ranges, so its setters apply them.

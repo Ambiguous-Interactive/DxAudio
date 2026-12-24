@@ -26,7 +26,7 @@ namespace WallstopStudios.DxAudio
             set => _baseFrequencyHz = value;
         }
 
-        /// <inheritdoc cref="DspResonatorBank.RatioSet"/>
+        /// <summary>Table of frequency ratios for the modes.</summary>
         public DspResonatorRatioSet RatioSet
         {
             readonly get => _ratioSet ?? DspResonatorRatioSet.Metal;

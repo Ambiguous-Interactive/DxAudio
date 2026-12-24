@@ -62,7 +62,7 @@ namespace WallstopStudios.DxAudio
         [Tooltip("Default strike velocity.")]
         private float _velocity = DspThud.DefaultVelocity;
 
-        /// <summary>Builds a thud asset in code, and brings every value into its range.</summary>
+        /// <summary>Builds a thud asset in code. A value out of range moves to the nearest limit, and an invalid one becomes the default.</summary>
         public static DspThudAsset Create(in DspThudOptions options)
         {
             // The source owns the ranges, so its setters apply them.

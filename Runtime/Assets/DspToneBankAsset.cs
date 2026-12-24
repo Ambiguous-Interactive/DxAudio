@@ -79,7 +79,7 @@ namespace WallstopStudios.DxAudio
         [Tooltip("How far the tones move apart on a stereo output. At 0 all are in the center. At 1 they take turns on the far left and right.")]
         private float _stereoWidth;
 
-        /// <summary>Builds a tone bank asset in code. It copies the tones and brings every other value into its range.</summary>
+        /// <summary>Builds a tone bank asset in code from a copy of the tones. A value out of range moves to the nearest limit, and an invalid one becomes the default.</summary>
         public static DspToneBankAsset Create(in DspToneBankOptions options)
         {
             // The source owns the ranges, so its setters apply them.
