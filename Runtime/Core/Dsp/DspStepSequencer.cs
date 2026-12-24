@@ -2,6 +2,7 @@ namespace WallstopStudios.DxAudio
 {
     using System;
     using System.Globalization;
+    using System.Text;
 
     /// <summary>
     /// Control-rate step sequencer holding up to 16 normalized step values (0..1), scaled to
@@ -14,6 +15,8 @@ namespace WallstopStudios.DxAudio
         public const float MaximumValueBound = 10_000f;
         public const int DefaultGatePulseFrames = 1;
         public const int MaximumGatePulseFrames = 48_000;
+
+        internal const string DefaultPattern = "1 0 0 0";
 
         public override string DisplayName => "Step Sequencer";
 
@@ -66,7 +69,7 @@ namespace WallstopStudios.DxAudio
         }
 
         private readonly float[] _steps = new float[MaximumSteps];
-        private int _stepCount = 4;
+        private int _stepCount;
         private float _minimumValue;
         private float _maximumValue = 1f;
         private DspStepSequencerOutputMode _outputMode = DspStepSequencerOutputMode.Gate;
@@ -80,11 +83,7 @@ namespace WallstopStudios.DxAudio
 
         public DspStepSequencer()
         {
-            _steps[0] = 1f;
-            _steps[1] = 0f;
-            _steps[2] = 0f;
-            _steps[3] = 0f;
-
+            TrySetPattern(DefaultPattern);
             RegisterParameter(
                 new DspParameterDescriptor("minimumValue", "Minimum", MinimumValueBound, MaximumValueBound, 0f, DspParameterUnit.None, DspPortKind.Control),
                 () => _minimumValue,
@@ -358,6 +357,23 @@ namespace WallstopStudios.DxAudio
         {
             _channels = channels;
             Reset();
+        }
+
+        /// <summary>Writes the steps as text that <see cref="TrySetPattern"/> reads back to the same values.</summary>
+        internal string FormatPattern()
+        {
+            StringBuilder pattern = new();
+            for (int i = 0; i < _stepCount; ++i)
+            {
+                if (0 < i)
+                {
+                    pattern.Append(' ');
+                }
+
+                pattern.Append(_steps[i].ToString("G9", CultureInfo.InvariantCulture));
+            }
+
+            return pattern.ToString();
         }
 
         private void AdvanceStep()

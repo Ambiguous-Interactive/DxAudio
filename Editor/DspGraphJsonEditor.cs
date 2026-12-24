@@ -2,7 +2,6 @@ namespace WallstopStudios.DxAudio.Editor
 {
     using System;
     using System.Collections.Generic;
-    using System.Globalization;
     using System.IO;
     using System.Text;
     using UnityEditor;
@@ -675,7 +674,7 @@ namespace WallstopStudios.DxAudio.Editor
 
             if (source is DspClock clock)
             {
-                return DspClockAsset.Create(clock.Bpm, clock.Division, clock.PulseWidth, clock.SecondsPerPulse);
+                return DspClockAsset.From(clock);
             }
 
             if (source is DspDust dust)
@@ -690,7 +689,7 @@ namespace WallstopStudios.DxAudio.Editor
 
             if (source is DspHiHat hat)
             {
-                return DspHiHatAsset.Create(hat.DecaySeconds, hat.Tone, hat.Accent);
+                return DspHiHatAsset.From(hat);
             }
 
             if (source is DspKarplusString ks)
@@ -700,7 +699,7 @@ namespace WallstopStudios.DxAudio.Editor
 
             if (source is DspKickDrum kick)
             {
-                return DspKickDrumAsset.Create(kick.FrequencyHz, kick.StartFrequencyHz, kick.PitchDecaySeconds, kick.DecaySeconds, kick.Tone, kick.Click, kick.Accent);
+                return DspKickDrumAsset.From(kick);
             }
 
             if (source is DspNoise noise)
@@ -730,23 +729,12 @@ namespace WallstopStudios.DxAudio.Editor
 
             if (source is DspSnareDrum snare)
             {
-                return DspSnareDrumAsset.Create(snare.FrequencyHz, snare.DecaySeconds, snare.Snappy, snare.Tone, snare.Accent);
+                return DspSnareDrumAsset.From(snare);
             }
 
             if (source is DspStepSequencer seq)
             {
-                StringBuilder pattern = new();
-                for (int i = 0; i < seq.StepCount; ++i)
-                {
-                    if (0 < i)
-                    {
-                        pattern.Append(' ');
-                    }
-
-                    pattern.Append(seq.GetStep(i).ToString("G9", CultureInfo.InvariantCulture));
-                }
-
-                return DspStepSequencerAsset.Create(pattern.ToString(), seq.OutputMode, seq.MinimumValue, seq.MaximumValue, seq.GatePulseFrames);
+                return DspStepSequencerAsset.From(seq);
             }
 
             if (source is DspThud thud)

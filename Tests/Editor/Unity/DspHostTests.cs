@@ -2350,7 +2350,7 @@ namespace WallstopStudios.DxAudio.Tests.Editor
                     new[]
                     {
                         new DspGraphNode("in", null),
-                        DspGraphNode.ForSource("clock", made.Track(DspClockAsset.Create())),
+                        DspGraphNode.ForSource("clock", made.Track(DspClockAsset.Create(DspClockOptions.Default))),
                         new DspGraphNode("branch", branch),
                         new DspGraphNode("out", null),
                     },

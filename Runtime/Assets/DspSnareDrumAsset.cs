@@ -41,20 +41,30 @@ namespace WallstopStudios.DxAudio
         [Tooltip("Default strike accent in [0, 1].")]
         private float _accent = DspSnareDrum.DefaultAccent;
 
-        public static DspSnareDrumAsset Create(
-            float frequencyHz = DspSnareDrum.DefaultFrequencyHz,
-            float decaySeconds = DspSnareDrum.DefaultDecaySeconds,
-            float snappy = DspSnareDrum.DefaultSnappy,
-            float tone = DspSnareDrum.DefaultTone,
-            float accent = DspSnareDrum.DefaultAccent
-        )
+        /// <summary>Builds a snare drum asset in code. A value out of range moves to the nearest limit, and an invalid one becomes the default.</summary>
+        public static DspSnareDrumAsset Create(in DspSnareDrumOptions options)
+        {
+            // The source owns the ranges, so its setters apply them.
+            DspSnareDrum source = new()
+            {
+                FrequencyHz = options.FrequencyHz,
+                DecaySeconds = options.DecaySeconds,
+                Snappy = options.Snappy,
+                Tone = options.Tone,
+                Accent = options.Accent,
+            };
+            return From(source);
+        }
+
+        /// <summary>Builds an asset with the settings of <paramref name="source"/>.</summary>
+        internal static DspSnareDrumAsset From(DspSnareDrum source)
         {
             DspSnareDrumAsset asset = CreateInstance<DspSnareDrumAsset>();
-            asset._frequencyHz = AudioMath.ClampFinite(frequencyHz, DspSnareDrum.MinimumFrequencyHz, DspSnareDrum.MaximumFrequencyHz, DspSnareDrum.DefaultFrequencyHz);
-            asset._decaySeconds = AudioMath.ClampFinite(decaySeconds, DspSnareDrum.MinimumDecaySeconds, DspSnareDrum.MaximumDecaySeconds, DspSnareDrum.DefaultDecaySeconds);
-            asset._snappy = AudioMath.ClampFinite(snappy, 0f, 1f, DspSnareDrum.DefaultSnappy);
-            asset._tone = AudioMath.ClampFinite(tone, 0f, 1f, DspSnareDrum.DefaultTone);
-            asset._accent = AudioMath.ClampFinite(accent, 0f, 1f, DspSnareDrum.DefaultAccent);
+            asset._frequencyHz = source.FrequencyHz;
+            asset._decaySeconds = source.DecaySeconds;
+            asset._snappy = source.Snappy;
+            asset._tone = source.Tone;
+            asset._accent = source.Accent;
             return asset;
         }
 

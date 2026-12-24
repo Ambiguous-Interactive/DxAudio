@@ -27,12 +27,26 @@ namespace WallstopStudios.DxAudio
         [Tooltip("Default strike accent in [0, 1].")]
         private float _accent = DspHiHat.DefaultAccent;
 
-        public static DspHiHatAsset Create(float decaySeconds = DspHiHat.DefaultDecaySeconds, float tone = DspHiHat.DefaultTone, float accent = DspHiHat.DefaultAccent)
+        /// <summary>Builds a hi-hat asset in code. A value out of range moves to the nearest limit, and an invalid one becomes the default.</summary>
+        public static DspHiHatAsset Create(in DspHiHatOptions options)
+        {
+            // The source owns the ranges, so its setters apply them.
+            DspHiHat source = new()
+            {
+                DecaySeconds = options.DecaySeconds,
+                Tone = options.Tone,
+                Accent = options.Accent,
+            };
+            return From(source);
+        }
+
+        /// <summary>Builds an asset with the settings of <paramref name="source"/>.</summary>
+        internal static DspHiHatAsset From(DspHiHat source)
         {
             DspHiHatAsset asset = CreateInstance<DspHiHatAsset>();
-            asset._decaySeconds = AudioMath.ClampFinite(decaySeconds, DspHiHat.MinimumDecaySeconds, DspHiHat.MaximumDecaySeconds, DspHiHat.DefaultDecaySeconds);
-            asset._tone = AudioMath.ClampFinite(tone, 0f, 1f, DspHiHat.DefaultTone);
-            asset._accent = AudioMath.ClampFinite(accent, 0f, 1f, DspHiHat.DefaultAccent);
+            asset._decaySeconds = source.DecaySeconds;
+            asset._tone = source.Tone;
+            asset._accent = source.Accent;
             return asset;
         }
 

@@ -1724,7 +1724,7 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             Assert.That(player.StopLoop(drivenHandle), Is.True);
 
             // An empty context matches untagged variants, and FromRecipe keeps its context tag.
-            DspKickDrumAsset kick = made.Track(DspKickDrumAsset.Create(60f));
+            DspKickDrumAsset kick = made.Track(DspKickDrumAsset.Create(new DspKickDrumOptions { FrequencyHz = 60f }));
             DspGraphAsset recipeGraph = made.Track(DspGraphAsset.CreateSourceGraph(new[] { DspGraphNode.ForSource("kick", kick) }, null, "kick"));
             SfxRenderRecipe recipe = new(recipeGraph, seed: 7UL, lengthSeconds: 0.05f, sampleRate: 16_000, channels: 1);
             SfxVariant untagged = new(woodA);

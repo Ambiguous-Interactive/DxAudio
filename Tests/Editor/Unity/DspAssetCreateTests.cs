@@ -14,6 +14,7 @@ namespace WallstopStudios.DxAudio.Tests.Editor
         private static readonly Dictionary<string, (object Value, Func<object, object> Read)> Lists = new(StringComparer.Ordinal)
         {
             { nameof(DspToneBankOptions.Tones), (new DspTone[] { new DspTone(2f, 0.5f) }, node => ((DspToneBank)node).CopyTones()) },
+            { nameof(DspStepSequencerOptions.Pattern), ("0.333333343 0 1", node => ((DspStepSequencer)node).FormatPattern()) },
         };
 
         private static object CreateNode(ScriptableObject asset)
@@ -108,7 +109,17 @@ namespace WallstopStudios.DxAudio.Tests.Editor
                     ++lists;
                     string label = $"{optionsType.Name}.{option.Name}";
                     Assert.That(Lists.TryGetValue(option.Name, out (object Value, Func<object, object> Read) list), Is.True, $"{label} needs an entry in {nameof(Lists)}.");
-                    Assert.That(list.Read(CreateNode(Create(made, optionsType, option, list.Value))), Is.EqualTo(list.Value), label);
+                    ScriptableObject asset = Create(made, optionsType, option, list.Value);
+                    object node = CreateNode(asset);
+                    Assert.That(list.Read(node), Is.EqualTo(list.Value), label);
+
+                    MethodInfo from = asset.GetType().GetMethod("From", BindingFlags.Static | BindingFlags.NonPublic);
+                    ScriptableObject copy = made.Track((ScriptableObject)from.Invoke(null, new object[] { node }));
+                    Assert.That(list.Read(CreateNode(copy)), Is.EqualTo(list.Value), $"{label} from a node");
+
+                    object unset = option.GetValue(Activator.CreateInstance(optionsType));
+                    object defaults = list.Read(CreateNode(Create(made, optionsType, option, unset)));
+                    Assert.That(defaults, Is.EqualTo(list.Read(DspOptionsTests.CreateNode(optionsType))), $"The default {label}");
                 }
             }
 

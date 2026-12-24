@@ -19,9 +19,9 @@ namespace WallstopStudios.DxAudio.Tests.Editor
                 DspGraphAsset.CreateSourceGraph(
                     new[]
                     {
-                        DspGraphNode.ForSource("Clock", made.Track(DspClockAsset.Create())),
-                        DspGraphNode.ForSource("Low", made.Track(DspKickDrumAsset.Create(40f))),
-                        DspGraphNode.ForSource("High", made.Track(DspKickDrumAsset.Create(125f))),
+                        DspGraphNode.ForSource("Clock", made.Track(DspClockAsset.Create(DspClockOptions.Default))),
+                        DspGraphNode.ForSource("Low", made.Track(DspKickDrumAsset.Create(new DspKickDrumOptions { FrequencyHz = 40f }))),
+                        DspGraphNode.ForSource("High", made.Track(DspKickDrumAsset.Create(new DspKickDrumOptions { FrequencyHz = 125f }))),
                         new DspGraphNode("Out", null),
                     },
                     new[]
@@ -344,8 +344,8 @@ namespace WallstopStudios.DxAudio.Tests.Editor
         public void WirePreviewChecksTheSelectedPortWithoutCommitting()
         {
             using MadeObjects made = new();
-            DspClockAsset clock = made.Track(DspClockAsset.Create());
-            DspKickDrumAsset kick = made.Track(DspKickDrumAsset.Create());
+            DspClockAsset clock = made.Track(DspClockAsset.Create(DspClockOptions.Default));
+            DspKickDrumAsset kick = made.Track(DspKickDrumAsset.Create(DspKickDrumOptions.Default));
             DspGraphAsset graph = made.Track(
                 DspGraphAsset.CreateSourceGraph(new[] { DspGraphNode.ForSource("clock", clock), DspGraphNode.ForSource("kick", kick), new DspGraphNode("out", null) }, null, "out")
             );

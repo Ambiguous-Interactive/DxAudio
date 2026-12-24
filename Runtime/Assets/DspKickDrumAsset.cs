@@ -55,34 +55,34 @@ namespace WallstopStudios.DxAudio
         [Tooltip("Default strike accent in [0, 1].")]
         private float _accent = DspKickDrum.DefaultAccent;
 
-        public static DspKickDrumAsset Create(
-            float frequencyHz = DspKickDrum.DefaultFrequencyHz,
-            float startFrequencyHz = DspKickDrum.DefaultStartFrequencyHz,
-            float pitchDecaySeconds = DspKickDrum.DefaultPitchDecaySeconds,
-            float decaySeconds = DspKickDrum.DefaultDecaySeconds,
-            float tone = DspKickDrum.DefaultTone,
-            float click = DspKickDrum.DefaultClick,
-            float accent = DspKickDrum.DefaultAccent
-        )
+        /// <summary>Builds a kick drum asset in code. A value out of range moves to the nearest limit, and an invalid one becomes the default.</summary>
+        public static DspKickDrumAsset Create(in DspKickDrumOptions options)
+        {
+            // The source owns the ranges, so its setters apply them.
+            DspKickDrum source = new()
+            {
+                FrequencyHz = options.FrequencyHz,
+                StartFrequencyHz = options.StartFrequencyHz,
+                PitchDecaySeconds = options.PitchDecaySeconds,
+                DecaySeconds = options.DecaySeconds,
+                Tone = options.Tone,
+                Click = options.Click,
+                Accent = options.Accent,
+            };
+            return From(source);
+        }
+
+        /// <summary>Builds an asset with the settings of <paramref name="source"/>.</summary>
+        internal static DspKickDrumAsset From(DspKickDrum source)
         {
             DspKickDrumAsset asset = CreateInstance<DspKickDrumAsset>();
-            asset._frequencyHz = AudioMath.ClampFinite(frequencyHz, DspKickDrum.MinimumFrequencyHz, DspKickDrum.MaximumFrequencyHz, DspKickDrum.DefaultFrequencyHz);
-            asset._startFrequencyHz = AudioMath.ClampFinite(
-                startFrequencyHz,
-                DspKickDrum.MinimumStartFrequencyHz,
-                DspKickDrum.MaximumStartFrequencyHz,
-                DspKickDrum.DefaultStartFrequencyHz
-            );
-            asset._pitchDecaySeconds = AudioMath.ClampFinite(
-                pitchDecaySeconds,
-                DspKickDrum.MinimumPitchDecaySeconds,
-                DspKickDrum.MaximumPitchDecaySeconds,
-                DspKickDrum.DefaultPitchDecaySeconds
-            );
-            asset._decaySeconds = AudioMath.ClampFinite(decaySeconds, DspKickDrum.MinimumDecaySeconds, DspKickDrum.MaximumDecaySeconds, DspKickDrum.DefaultDecaySeconds);
-            asset._tone = AudioMath.ClampFinite(tone, 0f, 1f, DspKickDrum.DefaultTone);
-            asset._click = AudioMath.ClampFinite(click, 0f, 1f, DspKickDrum.DefaultClick);
-            asset._accent = AudioMath.ClampFinite(accent, 0f, 1f, DspKickDrum.DefaultAccent);
+            asset._frequencyHz = source.FrequencyHz;
+            asset._startFrequencyHz = source.StartFrequencyHz;
+            asset._pitchDecaySeconds = source.PitchDecaySeconds;
+            asset._decaySeconds = source.DecaySeconds;
+            asset._tone = source.Tone;
+            asset._click = source.Click;
+            asset._accent = source.Accent;
             return asset;
         }
 
