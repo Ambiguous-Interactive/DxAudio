@@ -38,7 +38,7 @@ namespace WallstopStudios.DxAudio.Tests
 
         private static DspGraphAsset CreateSavedSynthGraph(string folder, out DspFilterAsset filterAsset)
         {
-            DspPolyBlepOscillatorAsset osc = DspPolyBlepOscillatorAsset.Create(DspWaveform.Saw, frequencyHz: 220f, pulseWidth: 0.5f, gain: 0.5f);
+            DspPolyBlepOscillatorAsset osc = DspPolyBlepOscillatorAsset.Create(new DspPolyBlepOscillatorOptions { FrequencyHz = 220f, Gain = 0.5f });
             AssetDatabase.CreateAsset(osc, $"{folder}/TestOsc.asset");
 
             filterAsset = DspFilterAsset.Create(DspFilterMode.LowPass, frequencyHz: 1_800f);

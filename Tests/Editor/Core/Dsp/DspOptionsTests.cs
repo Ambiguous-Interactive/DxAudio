@@ -57,6 +57,11 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             MethodInfo with = setting.DeclaringType.GetMethod("With" + setting.Name, new Type[] { setting.PropertyType });
             Assert.That(with != null, $"{setting.DeclaringType.Name}.With{setting.Name}({setting.PropertyType.Name}) is missing.");
             Assert.That(with.ReturnType, Is.EqualTo(setting.DeclaringType), with.Name);
+            if (setting.PropertyType == typeof(bool))
+            {
+                Assert.That(with.GetParameters()[0].DefaultValue, Is.EqualTo(true), $"{with.Name}() turns its option on.");
+            }
+
             return with;
         }
 

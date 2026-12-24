@@ -114,7 +114,9 @@ namespace WallstopStudios.DxAudio.Validation
                     }
                 )
             );
-            DspPolyBlepOscillatorAsset syntheticSource = _ownedObjects.Track(DspPolyBlepOscillatorAsset.Create(DspWaveform.Saw, frequencyHz: 330f, pulseWidth: 0.5f, gain: 0.5f));
+            DspPolyBlepOscillatorAsset syntheticSource = _ownedObjects.Track(
+                DspPolyBlepOscillatorAsset.Create(new DspPolyBlepOscillatorOptions { FrequencyHz = 330f, Gain = 0.5f })
+            );
             DspFilterAsset syntheticFilter = _ownedObjects.Track(DspFilterAsset.Create(DspFilterMode.LowPass, frequencyHz: 2_400f));
             DspChainAsset syntheticChain = _ownedObjects.Track(DspChainAsset.Create(new DspEffectAsset[] { syntheticFilter }));
             DspGraphAsset syntheticGraph = _ownedObjects.Track(

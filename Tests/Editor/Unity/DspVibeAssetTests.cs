@@ -8,7 +8,17 @@ namespace WallstopStudios.DxAudio.Tests.Editor
     {
         private static DspGraphAsset CreatePluckGraph(MadeObjects made)
         {
-            DspKarplusStringAsset pluck = made.Track(DspKarplusStringAsset.Create(frequencyHz: 220f, damping: 0.3f, decaySeconds: 0.4f, velocity: 0.7f));
+            DspKarplusStringAsset pluck = made.Track(
+                DspKarplusStringAsset.Create(
+                    new DspKarplusStringOptions
+                    {
+                        FrequencyHz = 220f,
+                        Damping = 0.3f,
+                        DecaySeconds = 0.4f,
+                        Velocity = 0.7f,
+                    }
+                )
+            );
             DspFilterAsset filter = made.Track(DspFilterAsset.Create(DspFilterMode.LowPass, 3200f, 0.8f));
             DspChainAsset toneChain = made.Track(DspChainAsset.Create(new DspEffectAsset[] { filter }));
 

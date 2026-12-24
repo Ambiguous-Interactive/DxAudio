@@ -46,7 +46,16 @@ namespace WallstopStudios.DxAudio.Tests
         [Test]
         public void ExportAndImportDspGraphAssetRendersBitIdenticalAudio()
         {
-            DspPolyBlepOscillatorAsset osc = Track(DspPolyBlepOscillatorAsset.Create(DspWaveform.Square, 220f, 0.5f, 0.7f));
+            DspPolyBlepOscillatorAsset osc = Track(
+                DspPolyBlepOscillatorAsset.Create(
+                    new DspPolyBlepOscillatorOptions
+                    {
+                        Waveform = DspWaveform.Square,
+                        FrequencyHz = 220f,
+                        Gain = 0.7f,
+                    }
+                )
+            );
             DspToneBankAsset pad = Track(
                 DspToneBankAsset.Create(
                     new DspToneBankOptions(new DspTone[] { new DspTone(1f, 0.8f), new DspTone(1.5f, 0.4f) })
@@ -96,7 +105,7 @@ namespace WallstopStudios.DxAudio.Tests
         [Test]
         public void ExportAndImportModuleAssetPreservesReferenceAndRendersIdentically()
         {
-            DspPolyBlepOscillatorAsset osc = Track(DspPolyBlepOscillatorAsset.Create(DspWaveform.Saw, 110f, 0.5f, 0.6f));
+            DspPolyBlepOscillatorAsset osc = Track(DspPolyBlepOscillatorAsset.Create(new DspPolyBlepOscillatorOptions { FrequencyHz = 110f, Gain = 0.6f }));
             DspGraphAsset moduleAsset = Track(
                 DspGraphAsset.CreateSourceGraph(
                     new DspGraphNode[] { DspGraphNode.ForSource("osc", osc) },
@@ -138,7 +147,7 @@ namespace WallstopStudios.DxAudio.Tests
         [Test]
         public void ImportIntoTargetRefusesInvalidJsonWithoutModifyingTarget()
         {
-            DspPolyBlepOscillatorAsset osc = Track(DspPolyBlepOscillatorAsset.Create(DspWaveform.Saw, 220f, 0.5f, 0.5f));
+            DspPolyBlepOscillatorAsset osc = Track(DspPolyBlepOscillatorAsset.Create(new DspPolyBlepOscillatorOptions { FrequencyHz = 220f, Gain = 0.5f }));
             DspGraphAsset target = Track(DspGraphAsset.CreateSourceGraph(new DspGraphNode[] { DspGraphNode.ForSource("osc", osc) }, Array.Empty<DspGraphEdge>(), "osc"));
 
             string badJson =

@@ -41,7 +41,7 @@ namespace WallstopStudios.DxAudio.Tests.Editor
 
         private static DspGraphAsset CreateNoiseGraph(MadeObjects made)
         {
-            DspNoiseAsset noise = made.Track(DspNoiseAsset.Create(DspNoiseColor.Pink, 0.5f));
+            DspNoiseAsset noise = made.Track(DspNoiseAsset.Create(new DspNoiseOptions { Color = DspNoiseColor.Pink, Gain = 0.5f }));
             return made.Track(
                 DspGraphAsset.CreateSourceGraph(new[] { DspGraphNode.ForSource("noise", noise), new DspGraphNode("out", null) }, new[] { new DspGraphEdge("noise", "out") }, "out")
             );
@@ -97,10 +97,29 @@ namespace WallstopStudios.DxAudio.Tests.Editor
         public void SourceAssetsBuildConfiguredSourcesAndDescribeTheirSettings()
         {
             using MadeObjects made = new();
-            DspAdEnvelopeAsset env = made.Track(DspAdEnvelopeAsset.Create(0.01f, 0.4f, DspEnvelopeCurve.Linear));
-            DspNoiseAsset noise = made.Track(DspNoiseAsset.Create(DspNoiseColor.Pink, 0.6f));
-            DspPolyBlepOscillatorAsset osc = made.Track(DspPolyBlepOscillatorAsset.Create(DspWaveform.Pulse, 330f, 0.25f, 0.7f));
-            DspPolyBlepOscillatorAsset sine = made.Track(DspPolyBlepOscillatorAsset.Create(DspWaveform.Sine, 330f));
+            DspAdEnvelopeAsset env = made.Track(
+                DspAdEnvelopeAsset.Create(
+                    new DspAdEnvelopeOptions
+                    {
+                        AttackSeconds = 0.01f,
+                        DecaySeconds = 0.4f,
+                        Curve = DspEnvelopeCurve.Linear,
+                    }
+                )
+            );
+            DspNoiseAsset noise = made.Track(DspNoiseAsset.Create(new DspNoiseOptions { Color = DspNoiseColor.Pink, Gain = 0.6f }));
+            DspPolyBlepOscillatorAsset osc = made.Track(
+                DspPolyBlepOscillatorAsset.Create(
+                    new DspPolyBlepOscillatorOptions
+                    {
+                        Waveform = DspWaveform.Pulse,
+                        FrequencyHz = 330f,
+                        PulseWidth = 0.25f,
+                        Gain = 0.7f,
+                    }
+                )
+            );
+            DspPolyBlepOscillatorAsset sine = made.Track(DspPolyBlepOscillatorAsset.Create(new DspPolyBlepOscillatorOptions { Waveform = DspWaveform.Sine, FrequencyHz = 330f }));
             DspResonatorBankAsset res = made.Track(
                 DspResonatorBankAsset.Create(
                     new DspResonatorBankOptions
@@ -162,7 +181,7 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             Assert.That(built.TryFindNode("hit", out int hitIndex), Is.True);
             Assert.That(built.TryGetSource(hitIndex, out _), Is.True);
 
-            DspNoiseAsset noise = made.Track(DspNoiseAsset.Create());
+            DspNoiseAsset noise = made.Track(DspNoiseAsset.Create(DspNoiseOptions.Default));
             DspChainAsset chain = made.Track(DspChainAsset.Create(new DspEffectAsset[] { made.Track(DspLimiterAsset.Create()) }));
             DspGraphAsset incomingToSource = made.Track(
                 DspGraphAsset.CreateSourceGraph(
@@ -757,7 +776,20 @@ namespace WallstopStudios.DxAudio.Tests.Editor
         public void R6SourceAssetsBuildConfiguredSourcesAndDescribeTheirSettings()
         {
             using MadeObjects made = new();
-            DspKarplusStringAsset pluck = made.Track(DspKarplusStringAsset.Create(330f, 1.4f, 0.8f, 0.3f, 0.005f, 0.9f, 0.95f));
+            DspKarplusStringAsset pluck = made.Track(
+                DspKarplusStringAsset.Create(
+                    new DspKarplusStringOptions
+                    {
+                        FrequencyHz = 330f,
+                        DecaySeconds = 1.4f,
+                        Brightness = 0.8f,
+                        Damping = 0.3f,
+                        ExcitationDurationSeconds = 0.005f,
+                        Velocity = 0.9f,
+                        Feedback = 0.95f,
+                    }
+                )
+            );
             DspFmBellAsset bell = made.Track(
                 DspFmBellAsset.Create(
                     new DspFmBellOptions
@@ -785,7 +817,16 @@ namespace WallstopStudios.DxAudio.Tests.Editor
                     }
                 )
             );
-            DspDustAsset dust = made.Track(DspDustAsset.Create(25f, 0.7f, bipolar: false));
+            DspDustAsset dust = made.Track(
+                DspDustAsset.Create(
+                    new DspDustOptions
+                    {
+                        DensityHz = 25f,
+                        Gain = 0.7f,
+                        Bipolar = false,
+                    }
+                )
+            );
             DspParticleAsset particle = made.Track(
                 DspParticleAsset.Create(
                     new DspParticleOptions
@@ -841,7 +882,7 @@ namespace WallstopStudios.DxAudio.Tests.Editor
         public void PerCueVariationRangesDeriveSeveralDistinctDeterministicVariants()
         {
             using MadeObjects made = new();
-            DspKarplusStringAsset pluck = made.Track(DspKarplusStringAsset.Create(frequencyHz: 220f, decaySeconds: 0.4f));
+            DspKarplusStringAsset pluck = made.Track(DspKarplusStringAsset.Create(new DspKarplusStringOptions { FrequencyHz = 220f, DecaySeconds = 0.4f }));
             DspGraphAsset graph = made.Track(DspGraphAsset.CreateSourceGraph(new[] { DspGraphNode.ForSource("pluck", pluck) }, null, "pluck"));
             SfxRenderRecipe baseRecipe = new(graph, seed: 707UL, lengthSeconds: 0.15f, sampleRate: 16_000, channels: 1);
 

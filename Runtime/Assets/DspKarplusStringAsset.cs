@@ -62,35 +62,34 @@ namespace WallstopStudios.DxAudio
         [Tooltip("Loop feedback scale. Zero drains the burst without sustaining.")]
         private float _feedback = DspKarplusString.DefaultFeedback;
 
-        /// <summary>Builds a Karplus-Strong string asset in code.</summary>
-        public static DspKarplusStringAsset Create(
-            float frequencyHz = DspKarplusString.DefaultFrequencyHz,
-            float decaySeconds = DspKarplusString.DefaultDecaySeconds,
-            float brightness = DspKarplusString.DefaultBrightness,
-            float damping = DspKarplusString.DefaultDamping,
-            float excitationDurationSeconds = DspKarplusString.DefaultExcitationSeconds,
-            float velocity = DspKarplusString.DefaultVelocity,
-            float feedback = DspKarplusString.DefaultFeedback
-        )
+        /// <summary>Builds a Karplus-Strong string asset in code. A value out of range moves to the nearest limit, and an invalid one becomes the default.</summary>
+        public static DspKarplusStringAsset Create(in DspKarplusStringOptions options)
+        {
+            // The source owns the ranges, so its setters apply them.
+            DspKarplusString source = new()
+            {
+                FrequencyHz = options.FrequencyHz,
+                DecaySeconds = options.DecaySeconds,
+                Brightness = options.Brightness,
+                Damping = options.Damping,
+                ExcitationDurationSeconds = options.ExcitationDurationSeconds,
+                Velocity = options.Velocity,
+                Feedback = options.Feedback,
+            };
+            return From(source);
+        }
+
+        /// <summary>Builds an asset with the settings of <paramref name="source"/>.</summary>
+        internal static DspKarplusStringAsset From(DspKarplusString source)
         {
             DspKarplusStringAsset asset = CreateInstance<DspKarplusStringAsset>();
-            asset._frequencyHz = AudioMath.ClampFinite(frequencyHz, DspKarplusString.MinimumFrequencyHz, DspKarplusString.MaximumFrequencyHz, DspKarplusString.DefaultFrequencyHz);
-            asset._decaySeconds = AudioMath.ClampFinite(
-                decaySeconds,
-                DspKarplusString.MinimumDecaySeconds,
-                DspKarplusString.MaximumDecaySeconds,
-                DspKarplusString.DefaultDecaySeconds
-            );
-            asset._brightness = AudioMath.ClampFinite(brightness, 0f, 1f, DspKarplusString.DefaultBrightness);
-            asset._damping = AudioMath.ClampFinite(damping, 0f, 1f, DspKarplusString.DefaultDamping);
-            asset._excitationDurationSeconds = AudioMath.ClampFinite(
-                excitationDurationSeconds,
-                DspKarplusString.MinimumExcitationSeconds,
-                DspKarplusString.MaximumExcitationSeconds,
-                DspKarplusString.DefaultExcitationSeconds
-            );
-            asset._velocity = AudioMath.ClampFinite(velocity, 0f, 1f, DspKarplusString.DefaultVelocity);
-            asset._feedback = AudioMath.ClampFinite(feedback, 0f, 1f, DspKarplusString.DefaultFeedback);
+            asset._frequencyHz = source.FrequencyHz;
+            asset._decaySeconds = source.DecaySeconds;
+            asset._brightness = source.Brightness;
+            asset._damping = source.Damping;
+            asset._excitationDurationSeconds = source.ExcitationDurationSeconds;
+            asset._velocity = source.Velocity;
+            asset._feedback = source.Feedback;
             return asset;
         }
 

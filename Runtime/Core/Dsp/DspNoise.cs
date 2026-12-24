@@ -11,6 +11,7 @@ namespace WallstopStudios.DxAudio
     public sealed class DspNoise : DspSource
     {
         public const float DefaultGain = 1f;
+        internal const DspNoiseColor DefaultColor = DspNoiseColor.White;
 
         // Per-channel state slots: 7 Kellet pinking stages + 2 DC-blocker state values (xPrev, yPrev).
         private const int StateStride = 9;
@@ -40,7 +41,7 @@ namespace WallstopStudios.DxAudio
             set => _gain = AudioMath.ClampFinite(value, 0f, 1f, DefaultGain);
         }
 
-        private DspNoiseColor _color = DspNoiseColor.White;
+        private DspNoiseColor _color = DefaultColor;
         private float _gain = DefaultGain;
         private SfxXoshiro256StarStar _rng;
         private double[] _state = Array.Empty<double>();

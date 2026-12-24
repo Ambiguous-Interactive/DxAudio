@@ -105,7 +105,9 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             object node = CreateNode(asset);
             foreach (PropertyInfo setting in SettingValues.SettingsOf(defaults.GetType()))
             {
-                Assert.That(setting.GetValue(node), Is.EqualTo(setting.GetValue(defaults)), setting.Name);
+                // The node corrects an unset or out-of-range field, which the Inspector would still show.
+                Assert.That(asset.GetType().GetProperty(setting.Name).GetValue(asset), Is.EqualTo(setting.GetValue(defaults)), $"The asset's {setting.Name}");
+                Assert.That(setting.GetValue(node), Is.EqualTo(setting.GetValue(defaults)), $"The node's {setting.Name}");
             }
 
             foreach (PropertyInfo option in SettingValues.SettingsOf(optionsType))

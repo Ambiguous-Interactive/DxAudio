@@ -181,7 +181,7 @@ of a type that no release had ([#545](https://github.com/Ambiguous-Interactive/D
 ## Fluent builders on options structs
 
 **Decision:** each asset type is created from one options struct, never from loose parameters
-([#548](https://github.com/Ambiguous-Interactive/DxAudio/issues/548)). `SfxCue`, `MusicTrack` and ten DSP sources do
+([#548](https://github.com/Ambiguous-Interactive/DxAudio/issues/548)). `SfxCue`, `MusicTrack` and every DSP source do
 this, and #548 converts the older assets. Every options struct exposes non-mutating, zero-allocation `readonly` fluent
 `With*` methods covering every option property alongside standard property setters and object initializers
 ([#471](https://github.com/Ambiguous-Interactive/DxAudio/issues/471)).
