@@ -22,6 +22,8 @@ namespace WallstopStudios.DxAudio
         /// </summary>
         public const ulong DefaultSeed = 0UL;
 
+        internal const string TriggerKey = "trigger";
+
         /// <summary>The name an inspector or diagnostic shows for this source.</summary>
         public abstract string DisplayName { get; }
 
@@ -47,7 +49,7 @@ namespace WallstopStudios.DxAudio
 
         protected DspSource()
         {
-            RegisterWriteOnlyParameter(new DspParameterDescriptor("trigger", "Trigger", 0f, 1f, 0f, DspParameterUnit.None, DspPortKind.Control, true), HandleDefaultTrigger);
+            RegisterWriteOnlyParameter(new DspParameterDescriptor(TriggerKey, "Trigger", 0f, 1f, 0f, DspParameterUnit.None, DspPortKind.Control, true), HandleDefaultTrigger);
         }
 
         /// <summary>Reserves whatever storage the source needs before it renders audio.</summary>

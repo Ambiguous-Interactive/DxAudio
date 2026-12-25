@@ -210,10 +210,6 @@ namespace WallstopStudios.DxAudio
             float[] pcm = new float[(int)totalSamplesLong];
             DspRenderer renderer = new();
             DspVibeQualityGate gate = vibe.QualityGate;
-            int nodeCount = graph.NodeCount;
-            bool[] explicitlyTriggered = new bool[nodeCount];
-            bool[] hasVelocityOverride = new bool[nodeCount];
-            float[] velocityOverrides = new float[nodeCount];
 
             List<DspVibeCandidate> accepted = new(vibe.CandidateCount);
             List<DspVibeCandidate> rejected = new();
@@ -262,60 +258,14 @@ namespace WallstopStudios.DxAudio
                     continue;
                 }
 
-                Array.Clear(explicitlyTriggered, 0, nodeCount);
-                Array.Clear(hasVelocityOverride, 0, nodeCount);
-                Array.Clear(velocityOverrides, 0, nodeCount);
-
                 bool scheduledAll = true;
                 int planCount = plans.Length;
-                for (int planIndex = 0; planIndex < planCount; ++planIndex)
+                for (int planIndex = 0; scheduledAll && planIndex < planCount; ++planIndex)
                 {
-                    KnobPlan plan = plans[planIndex];
-                    float knobValue = knobValues[planIndex].Value;
-                    if (!renderer.TryScheduleParameter(0L, plan.Exposed.Address, knobValue))
-                    {
-                        scheduledAll = false;
-                        break;
-                    }
-
-                    if (graph.TryFindNode(plan.Exposed.NodePath, out int nodeIndex) && graph.TryGetSource(nodeIndex, out _))
-                    {
-                        if (string.Equals(plan.Exposed.ParameterKey, "trigger", StringComparison.Ordinal))
-                        {
-                            explicitlyTriggered[nodeIndex] = true;
-                        }
-                        else if (string.Equals(plan.Exposed.ParameterKey, "velocity", StringComparison.Ordinal))
-                        {
-                            hasVelocityOverride[nodeIndex] = true;
-                            velocityOverrides[nodeIndex] = knobValue;
-                        }
-                    }
+                    scheduledAll = renderer.TryScheduleParameter(0L, plans[planIndex].Exposed.Address, knobValues[planIndex].Value);
                 }
 
-                if (scheduledAll)
-                {
-                    for (int nodeIndex = 0; nodeIndex < nodeCount; ++nodeIndex)
-                    {
-                        if (explicitlyTriggered[nodeIndex] || graph.HasIncomingModulation(nodeIndex, "trigger") || !graph.TryGetSource(nodeIndex, out DspSource source))
-                        {
-                            continue;
-                        }
-
-                        float triggerValue = hasVelocityOverride[nodeIndex]
-                            ? velocityOverrides[nodeIndex]
-                            : (source.TryGetParameter("velocity", out float velocity) ? velocity : 1f);
-                        if (0f < triggerValue)
-                        {
-                            if (!renderer.TryScheduleParameter(0L, new(graph.GetNodePath(nodeIndex), "trigger"), triggerValue))
-                            {
-                                scheduledAll = false;
-                                break;
-                            }
-                        }
-                    }
-                }
-
-                if (!scheduledAll || !TryRenderIntoBuffer(renderer, pcm, totalFrames, vibe.Channels))
+                if (!scheduledAll || !renderer.TryStartSources(0L, out _) || !TryRenderIntoBuffer(renderer, pcm, totalFrames, vibe.Channels))
                 {
                     rejected.Add(
                         new DspVibeCandidate(

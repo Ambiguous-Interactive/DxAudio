@@ -49,7 +49,7 @@ in the IL2CPP player (exceeding the 7% cap).
 | `Runtime/Core/StereoPeakTap.cs`                                                                   | Packed `_audition` ramp (`start`, `target`, `step`), packed `_pending` peaks                                                        | Editor-only Mix Monitor tap; 64-bit CAS packs two 32-bit `float`s, and the linear gain ramp clamps at target.                                   |
 
 All other `Runtime/Core` synthesis and loudness types (`DspAdEnvelope`, `DspChance`, `DspChorus` LFO, `DspClock._nextTickSample`,
-`DspDrift`, `DspDust`, `DspFmBell`, `DspHiHat`, `DspKarplusString`, `DspKickDrum`, `DspLfo`, `DspNoise`, `DspParticle` SVF,
+`DspDrift`, `DspDust`, `DspEnvelope`, `DspFmBell`, `DspHiHat`, `DspKarplusString`, `DspKickDrum`, `DspLfo`, `DspNoise`, `DspParticle` SVF,
 `DspPitchShifter` phase, `DspPolyBlepOscillator`, `DspResonatorBank`, `DspSnareDrum`, `DspThud`, `DspToneBank`, `DspTremolo` phase,
 `LoudnessGate`, `MasterLoudness`) already keep their recursive state in `double`.
 

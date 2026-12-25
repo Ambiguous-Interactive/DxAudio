@@ -16,10 +16,11 @@ namespace WallstopStudios.DxAudio.Tests.Editor
     [TestFixture]
     public sealed class AssetCreateTests
     {
-        /// <summary>The options that a node takes through a method, with a value and how to read it back from the node.</summary>
+        /// <summary>The options that are not a setting of their node, with a value and how to read it back from the node.</summary>
         private static readonly Dictionary<string, (object Value, Func<object, object> Read)> Lists = new(StringComparer.Ordinal)
         {
             { nameof(DspToneBankOptions.Tones), (new DspTone[] { new DspTone(2f, 0.5f) }, node => ((DspToneBank)node).CopyTones()) },
+            { nameof(DspEnvelopeOptions.Output), (DspPortKind.Control, node => ((DspEnvelope)node).OutputKind) },
             { nameof(DspStepSequencerOptions.Pattern), (new DspStepPattern(0.333333343f, 0f, 1f), node => ((DspStepSequencer)node).CopyPattern()) },
         };
 

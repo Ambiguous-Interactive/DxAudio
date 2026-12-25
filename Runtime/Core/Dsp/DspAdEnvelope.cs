@@ -19,16 +19,18 @@ namespace WallstopStudios.DxAudio
         public const float DefaultDecaySeconds = 0.25f;
         internal const DspEnvelopeCurve DefaultCurve = DspEnvelopeCurve.Exponential;
 
+        // Analog RC overshoot target so an exponential attack crosses 0.9 at AttackSeconds and reaches 1.0 cleanly.
+        internal const double ExponentialAttackTarget = 1.1d;
+        internal const double AttackThreshold = 0.9d;
+
         private const int StageIdle = 0;
         private const int StageAttack = 1;
         private const int StageDecay = 2;
 
-        // Analog RC overshoot target so an exponential attack crosses 0.9 at AttackSeconds and reaches 1.0 cleanly.
-        private const double ExponentialAttackTarget = 1.1d;
-        private const double AttackThreshold = 0.9d;
         private const double CompletionFloor = 1e-4d;
         private const double GateHighThreshold = 0.5d;
-        private static readonly double LogExponentialAttackTargetRatio = Math.Log(1d - (AttackThreshold / ExponentialAttackTarget));
+        internal static readonly double LogExponentialAttackTargetRatio = Math.Log(1d - (AttackThreshold / ExponentialAttackTarget));
+
         private static readonly double LogThousandth = Math.Log(0.001d);
 
         public override string DisplayName => "AD Envelope";

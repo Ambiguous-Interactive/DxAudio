@@ -30,6 +30,23 @@ namespace WallstopStudios.DxAudio.Tests
             ).SetName("RoundTripSourceAdEnvelope");
 
             yield return new TestCaseData(
+                "source.envelope",
+                (Func<DspSource>)(
+                    () =>
+                        new DspEnvelope
+                        {
+                            AttackSeconds = 0.004f,
+                            HoldSeconds = 0.002f,
+                            DecaySeconds = 0.006f,
+                            SustainLevel = 0.35f,
+                            ReleaseSeconds = 0.02f,
+                            Curve = DspEnvelopeCurve.Linear,
+                        }
+                ),
+                true
+            ).SetName("RoundTripSourceEnvelope");
+
+            yield return new TestCaseData(
                 "source.dust",
                 (Func<DspSource>)(
                     () =>
@@ -245,6 +262,23 @@ namespace WallstopStudios.DxAudio.Tests
                 ),
                 true
             ).SetName("RoundTripSourceChance");
+
+            yield return new TestCaseData(
+                "source.control-envelope",
+                (Func<DspSource>)(
+                    () =>
+                        new DspControlEnvelope
+                        {
+                            AttackSeconds = 0.004f,
+                            HoldSeconds = 0.002f,
+                            DecaySeconds = 0.006f,
+                            SustainLevel = 0.35f,
+                            ReleaseSeconds = 0.02f,
+                            Curve = DspEnvelopeCurve.Linear,
+                        }
+                ),
+                true
+            ).SetName("RoundTripSourceControlEnvelope");
 
             yield return new TestCaseData(
                 "source.clock",

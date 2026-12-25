@@ -143,6 +143,39 @@ the drift, so a take always swells the same way. For a slow beat, give two tones
 
 For one steady tone, use a **PolyBLEP Oscillator** with its **Waveform** set to **Sine**.
 
+## Shape a sound with a gate
+
+An **Envelope** rises when its gate opens, holds for as long as the gate stays open, and fades when it closes. Add one
+from the **Sources** menu to fade a sound, or to move a filter or a pitch. The stages are **Attack**, **Hold**,
+**Decay**, **Sustain** and **Release**. A new gate starts from the current level, so a repeated note does not click.
+
+1. Set the **Output** of the envelope to **Control**.
+2. Add a modulation edge from the envelope to the parameter that it moves, such as the `frequencyHz` of an oscillator.
+   The parameter becomes **Offset** plus the envelope times **Attenuator**. For a sweep from 400 to 600 Hz, set
+   **Offset** to 400 and **Attenuator** to 200.
+3. Add a modulation edge from a **Clock** or a **Step Sequencer** to the envelope's `gate`. The gate opens where the
+   signal rises to 0.5 and closes where it falls below, on the exact frame. The **Pulse Width** of the clock sets how
+   long it stays open. For a sequencer, raise **Gate Pulse Frames** from 1, for example to 4,800 for 0.1 seconds.
+
+With no wire and no recipe knob on its gate, the envelope plays once at the start of the clip and does not sustain. To
+hold a note on a live voice, schedule `gate` to 1, and to 0 when the player lets go:
+
+<!-- snippet: unity statements DspLiveVoice voice -->
+
+```csharp
+DspParameterAddress gate = new DspParameterAddress("envelope", "gate");
+bool opened = voice.TryScheduleParameter(voice.NextSchedulableFrame, gate, 1f);
+// Later, when the player lets go of the key:
+bool closed = voice.TryScheduleParameter(voice.NextSchedulableFrame, gate, 0f);
+```
+
+A scheduled change plays after the audio that is already queued, up to about 0.1 seconds later. `TrySetParameter`
+answers sooner, but it drops queued audio, so a sounding envelope can click. It also keeps only the last of two
+changes in one update, so a gate that you close and open again there does not start a new attack.
+
+An edge moves its parameter every 32 frames, which is 0.67 ms at 48,000 Hz. A 10 ms attack on a gain then makes about
+15 small steps. If you hear them, use a slower attack.
+
 ## Stack detuned saws
 
 The **Waveform** of a **Tone Bank** can also be **Saw**, **Square**, **Triangle** or **Pulse**. For a thick saw
@@ -445,8 +478,8 @@ already committed to a setter can finish. To replace the batch, write the new va
 `DspLiveVoice` prepares the graph again at the new rate. Playback restarts at frame zero with
 the same seed. A stopped voice stays stopped. The first sample uses the requested volume and pan,
 including mute. Compatible graphs keep their bound slots and the levels you set. The voice handles
-pending level changes before it fires queued triggers. A trigger that already fired stays spent.
-Schedule future events again for the new timeline.
+pending level changes before it fires queued triggers. A trigger that already fired stays spent, and an
+open gate closes. Open the gate and schedule future events again for the new timeline.
 
 If an applied level becomes unreadable or refuses its saved value, the voice stays silent.
 It retries on the next audio configuration change. You can also call `StartLive` after you
