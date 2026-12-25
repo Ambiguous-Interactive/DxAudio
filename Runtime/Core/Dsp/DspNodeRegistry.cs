@@ -404,7 +404,8 @@ namespace WallstopStudios.DxAudio
                         (node, index) => node.GetRatio(index),
                         (node, values) => node.TrySetCustomRatios(values),
                         DspResonatorBank.MaximumModeCount,
-                        "positive finite ratios"
+                        // The bank extends one ratio to 16, and the last of them is not finite for a ratio from about 7.16e37.
+                        "ratios above 0 and at most 7e37"
                     )
                     .Float("decaySeconds", node => node.DecaySeconds, (node, value) => node.DecaySeconds = value)
                     .Float("brightnessTilt", node => node.BrightnessTilt, (node, value) => node.BrightnessTilt = value)
