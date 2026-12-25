@@ -8,6 +8,8 @@ namespace WallstopStudios.DxAudio.Controls
     // The options are ref structs, which WUH023 asks for no equality.
     public ref struct AssetFactoriesControlOptions { }
 
+    public ref struct AssetFactoriesControlOptions<TValue> { }
+
     public ref struct AssetFactoriesControlHelpersOptions { }
 
     public sealed class AssetFactoriesControl : ScriptableObject
@@ -29,6 +31,11 @@ namespace WallstopStudios.DxAudio.Controls
         }
 
         public static AssetFactoriesControl Create(AssetFactoriesControlOptions options) // flagged: asset-factory
+        {
+            throw new InvalidOperationException();
+        }
+
+        public static AssetFactoriesControl Create(in AssetFactoriesControlOptions<int> options) // flagged: asset-factory
         {
             throw new InvalidOperationException();
         }

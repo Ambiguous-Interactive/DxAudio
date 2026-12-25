@@ -74,7 +74,7 @@ namespace WallstopStudios.DxAudio.Tooling
                 && SymbolEqualityComparer.Default.Equals(method.ReturnType, method.ContainingType)
                 && method.Parameters.Length == 1
                 && method.Parameters[0].RefKind == RefKind.In
-                && method.Parameters[0].Type is { TypeKind: TypeKind.Struct } options
+                && method.Parameters[0].Type is INamedTypeSymbol { TypeKind: TypeKind.Struct, Arity: 0 } options
                 && options.Name == OptionsName(method.ContainingType.Name)
                 && SymbolEqualityComparer.Default.Equals(options.ContainingSymbol, method.ContainingType.ContainingSymbol);
         }
