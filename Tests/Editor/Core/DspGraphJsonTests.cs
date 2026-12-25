@@ -668,7 +668,7 @@ namespace WallstopStudios.DxAudio.Tests
             int exportedNames = 0;
             foreach (DspNodeDescriptor descriptor in DspNodeRegistry.All)
             {
-                object prototype = (object)descriptor.SourceFactory?.Invoke() ?? descriptor.EffectFactory?.Invoke();
+                object prototype = descriptor.CreateNode();
                 if (prototype == null)
                 {
                     continue;

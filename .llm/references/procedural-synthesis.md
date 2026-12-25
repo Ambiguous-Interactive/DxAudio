@@ -101,8 +101,10 @@ specification. The schema is diffable, versionable, and readable outside Unity; 
 name the exact node and reason.
 
 **Rule:** declare each setting of a node once, with one `DspNodeBuilder` call in `DspNodeRegistry`. Export, import and
-the `choices` list come from that call. Import applies settings in the declared order, so put a setting that resets
-another one first. `DspNodePropertyTests` fails for a public setting with no JSON property (#544).
+the specification come from that call. Import applies settings in the declared order, so put a setting that resets
+another one first. `DspNodePropertyTests` fails for a public setting with no JSON property (#544). The specification asks
+a new node for the default and the range of a number, so never declare them. End a key in its unit, such as
+`decaySeconds`, because the specification reads the unit from the key (#546).
 
 **Reopen if:** Unity ships a serialized-data path that meets those needs without a second format to
 keep in sync.
