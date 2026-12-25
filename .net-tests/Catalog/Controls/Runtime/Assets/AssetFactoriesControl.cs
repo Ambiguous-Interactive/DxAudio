@@ -33,6 +33,11 @@ namespace WallstopStudios.DxAudio.Controls
             throw new InvalidOperationException();
         }
 
+        public static AssetFactoriesControl Create<TOwner>(in AssetFactoriesControlOptions options) // flagged: asset-factory
+        {
+            throw new InvalidOperationException();
+        }
+
         public static AssetFactoriesControl Create() // flagged: asset-factory
         {
             throw new InvalidOperationException();

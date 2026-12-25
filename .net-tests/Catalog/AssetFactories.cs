@@ -64,6 +64,7 @@ namespace WallstopStudios.DxAudio.Tooling
         private static bool TakesItsOptions(IMethodSymbol method)
         {
             return method.Name == "Create"
+                && method.Arity == 0
                 && SymbolEqualityComparer.Default.Equals(method.ReturnType, method.ContainingType)
                 && method.Parameters.Length == 1
                 && method.Parameters[0].RefKind == RefKind.In
