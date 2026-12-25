@@ -233,13 +233,13 @@ namespace WallstopStudios.DxAudio
 
             DspModuleEdgeDefinition[] edges =
             {
-                DspModuleEdgeDefinition.ForModulation("clock", "kickSeq", "trigger"),
-                DspModuleEdgeDefinition.ForModulation("clock", "snareSeq", "trigger"),
-                DspModuleEdgeDefinition.ForModulation("clock", "hatSeq", "trigger"),
-                DspModuleEdgeDefinition.ForModulation("kickSeq", "kick", "trigger"),
-                DspModuleEdgeDefinition.ForModulation("snareSeq", "snare", "trigger"),
-                DspModuleEdgeDefinition.ForModulation("hatSeq", "hatChance", "trigger"),
-                DspModuleEdgeDefinition.ForModulation("hatChance", "hat", "trigger"),
+                DspModuleEdgeDefinition.ForModulation("clock", new("kickSeq", "trigger")),
+                DspModuleEdgeDefinition.ForModulation("clock", new("snareSeq", "trigger")),
+                DspModuleEdgeDefinition.ForModulation("clock", new("hatSeq", "trigger")),
+                DspModuleEdgeDefinition.ForModulation("kickSeq", new("kick", "trigger")),
+                DspModuleEdgeDefinition.ForModulation("snareSeq", new("snare", "trigger")),
+                DspModuleEdgeDefinition.ForModulation("hatSeq", new("hatChance", "trigger")),
+                DspModuleEdgeDefinition.ForModulation("hatChance", new("hat", "trigger")),
                 DspModuleEdgeDefinition.ForAudio("kick", "mix"),
                 DspModuleEdgeDefinition.ForAudio("snare", "mix"),
                 DspModuleEdgeDefinition.ForAudio("hat", "mix"),

@@ -207,65 +207,6 @@ namespace WallstopStudios.DxAudio
             return (slot + 1 == requiredStage && access != LiveParameterKind.Level) || (slot + 1 < requiredStage && access == LiveParameterKind.Hit);
         }
 
-        private static bool TryParseChainKey(string parameterKey, int effectCount, out int effectIndex, out string resolvedKey)
-        {
-            int dot = parameterKey.IndexOf('.');
-            if (dot < 0)
-            {
-                effectIndex = -1;
-                resolvedKey = parameterKey;
-                return true;
-            }
-
-            if (dot == 0 || parameterKey.Length - 1 <= dot)
-            {
-                effectIndex = -1;
-                resolvedKey = string.Empty;
-                return false;
-            }
-
-            int parsed = 0;
-            for (int i = 0; i < dot; ++i)
-            {
-                char ch = parameterKey[i];
-                if (ch < '0' || '9' < ch)
-                {
-                    effectIndex = -1;
-                    resolvedKey = string.Empty;
-                    return false;
-                }
-
-                int digit = ch - '0';
-                if ((int.MaxValue - digit) / 10 < parsed)
-                {
-                    effectIndex = -1;
-                    resolvedKey = string.Empty;
-                    return false;
-                }
-
-                parsed = (parsed * 10) + digit;
-            }
-
-            if (effectCount <= parsed)
-            {
-                effectIndex = -1;
-                resolvedKey = string.Empty;
-                return false;
-            }
-
-            string suffix = parameterKey.Substring(dot + 1);
-            if (string.IsNullOrWhiteSpace(suffix))
-            {
-                effectIndex = -1;
-                resolvedKey = string.Empty;
-                return false;
-            }
-
-            effectIndex = parsed;
-            resolvedKey = suffix;
-            return true;
-        }
-
         /// <summary>Prepares the renderer for <paramref name="graph"/>, deriving deterministic per-node source seeds.</summary>
         /// <remarks>
         /// Uses <paramref name="graph"/>'s prepared input and output nodes when <see cref="DspGraph.IsPrepared"/> is
@@ -412,47 +353,30 @@ namespace WallstopStudios.DxAudio
         /// <summary>
         /// Schedules a parameter update at <see cref="GraphFrameCursor"/> (frame 0 before rendering starts, or the next
         /// internal block boundary once rendering is underway). For exact sample-accurate placement independent of
-        /// <see cref="BlockFrames"/>, use <see cref="TryScheduleParameter"/> or <see cref="TryScheduleEvent"/>.
+        /// <see cref="BlockFrames"/>, use <see cref="TryScheduleParameter"/>. Reports whether the update was accepted.
         /// </summary>
-        public void SetParameter(string nodePath, string parameterKey, float value)
+        public bool TrySetParameter(in DspParameterAddress address, float value)
         {
-            _ = TrySetParameter(nodePath, parameterKey, value);
-        }
-
-        /// <summary>Schedules a parameter update at <see cref="GraphFrameCursor"/> and reports whether it was accepted.</summary>
-        public bool TrySetParameter(string nodePath, string parameterKey, float value)
-        {
-            return TryScheduleParameter(_graphCursorFrame, nodePath, parameterKey, value);
-        }
-
-        /// <summary>Schedules <paramref name="parameterEvent"/> on the timeline at its exact sample frame.</summary>
-        public bool TryScheduleEvent(in DspParameterEvent parameterEvent)
-        {
-            return TryScheduleParameter(parameterEvent.Frame, parameterEvent.NodePath, parameterEvent.ParameterKey, parameterEvent.Value);
+            return TryScheduleParameter(_graphCursorFrame, address, value);
         }
 
         /// <summary>
-        /// Pre-captures the baseline state for <paramref name="nodePath"/> and <paramref name="parameterKey"/> so
-        /// subsequent live calls to <see cref="TryApplyParameterNow"/> allocate nothing.
+        /// Pre-captures the baseline state for <paramref name="address"/> so subsequent live calls to
+        /// <see cref="TryApplyParameterNow"/> allocate nothing.
         /// </summary>
-        public bool TryWarmParameter(string nodePath, string parameterKey)
+        public bool TryWarmParameter(in DspParameterAddress address)
         {
-            if (!IsPrepared || string.IsNullOrWhiteSpace(nodePath) || string.IsNullOrWhiteSpace(parameterKey))
-            {
-                return false;
-            }
-
-            return TryResolveAndCaptureTarget(nodePath, parameterKey, requireCacheEntry: true, out _, out _, out _, out _);
+            return IsPrepared && address.IsComplete && TryResolveAndCaptureTarget(address, requireCacheEntry: true, out _, out _, out _, out _);
         }
 
         /// <summary>
-        /// Immediately applies <paramref name="value"/> to <paramref name="nodePath"/> / <paramref name="parameterKey"/>
-        /// without appending to the scheduled event timeline, keeping long-running live voices bounded and
-        /// allocation-free once warmed via <see cref="TryWarmParameter"/>.
+        /// Immediately applies <paramref name="value"/> to <paramref name="address"/> without appending to the scheduled
+        /// event timeline, keeping long-running live voices bounded and allocation-free once warmed via
+        /// <see cref="TryWarmParameter"/>.
         /// </summary>
-        public bool TryApplyParameterNow(string nodePath, string parameterKey, float value)
+        public bool TryApplyParameterNow(in DspParameterAddress address, float value)
         {
-            if (!IsPrepared || !AudioMath.IsFinite(value) || string.IsNullOrWhiteSpace(nodePath) || string.IsNullOrWhiteSpace(parameterKey))
+            if (!IsPrepared || !AudioMath.IsFinite(value) || !address.IsComplete)
             {
                 return false;
             }
@@ -462,7 +386,7 @@ namespace WallstopStudios.DxAudio
                 return false;
             }
 
-            if (!TryResolveAndCaptureTarget(nodePath, parameterKey, requireCacheEntry: false, out int nodeIndex, out int effectIndex, out string resolvedKey, out int target))
+            if (!TryResolveAndCaptureTarget(address, requireCacheEntry: false, out int nodeIndex, out int effectIndex, out string resolvedKey, out int target))
             {
                 return false;
             }
@@ -475,12 +399,11 @@ namespace WallstopStudios.DxAudio
         /// <summary>Schedules a sample-accurate parameter update at <paramref name="frame"/>.</summary>
         /// <remarks>
         /// Out-of-order schedules are sorted by <paramref name="frame"/> while preserving insertion order for events on
-        /// the same frame. For chain nodes, <paramref name="parameterKey"/> may prefix a zero-based effect index as
-        /// <c>&lt;index&gt;.&lt;key&gt;</c>. An unindexed key updates each effect in the chain that supports it.
+        /// the same frame. For a chain node, an <paramref name="address"/> with no effect updates each effect that supports its key.
         /// A scheduled setter can target the following frame. During processing, the earliest target is the
         /// first frame after the current block. Requests before <see cref="NextSchedulableFrame"/> return <see langword="false"/>.
         /// </remarks>
-        public bool TryScheduleParameter(long frame, string nodePath, string parameterKey, float value)
+        public bool TryScheduleParameter(long frame, in DspParameterAddress address, float value)
         {
             if (
                 !IsPrepared
@@ -488,8 +411,7 @@ namespace WallstopStudios.DxAudio
                 || frame < NextSchedulableFrame
                 || MaximumScheduledEvents <= _eventCount + _pendingSchedules
                 || !AudioMath.IsFinite(value)
-                || string.IsNullOrWhiteSpace(nodePath)
-                || string.IsNullOrWhiteSpace(parameterKey)
+                || !address.IsComplete
             )
             {
                 return false;
@@ -503,7 +425,7 @@ namespace WallstopStudios.DxAudio
             ++_pendingSchedules;
             try
             {
-                if (!TryResolveAndCaptureTarget(nodePath, parameterKey, requireCacheEntry: false, out nodeIndex, out effectIndex, out resolvedKey, out target, schedule: true))
+                if (!TryResolveAndCaptureTarget(address, requireCacheEntry: false, out nodeIndex, out effectIndex, out resolvedKey, out target, schedule: true))
                 {
                     return false;
                 }
@@ -828,13 +750,12 @@ namespace WallstopStudios.DxAudio
 
         internal (int node, int effect, string key, LiveParameterKind kind, int index) ResolveLiveTarget(
             int slot,
-            string nodePath,
-            string parameterKey,
+            in DspParameterAddress address,
             bool checkAccess = true,
             bool inspectOnly = false
         )
         {
-            // A voice normally warms its targets in slot order. Always verify both keys below.
+            // A voice normally warms its targets in slot order. Always verify the address below.
             if (slot < _resolvedTargetCount)
             {
                 _lastTarget = slot;
@@ -845,19 +766,7 @@ namespace WallstopStudios.DxAudio
                 return (-1, -1, null, LiveParameterKind.Hit, -1);
             }
 
-            if (
-                !TryResolveAndCaptureTarget(
-                    nodePath,
-                    parameterKey,
-                    requireCacheEntry: false,
-                    out int node,
-                    out int effect,
-                    out string key,
-                    out int index,
-                    checkAccess,
-                    previewStart: 0
-                )
-            )
+            if (!TryResolveAndCaptureTarget(address, requireCacheEntry: false, out int node, out int effect, out string key, out int index, checkAccess, previewStart: 0))
             {
                 // A full baseline table can delay delivery. A device change still needs the key's role.
                 if (inspectOnly && 0 <= node)
@@ -898,7 +807,7 @@ namespace WallstopStudios.DxAudio
                 && (!_graph.TryGetChain(update.Node, out DspChain chain) || chain.StructureVersion == update.Version);
         }
 
-        internal bool TryRebind(ref Broadcast update, string path, Span<uint> refused)
+        internal bool TryRebind(ref Broadcast update, DspNodePath path, Span<uint> refused)
         {
             // Reject a different kind of node before inspecting its controls.
             if (!_graph.TryFindNode(path, out int node) || _graph.TryGetChain(node, out DspChain chain) != (update.RefusedRack != null))
@@ -941,16 +850,16 @@ namespace WallstopStudios.DxAudio
             return true;
         }
 
-        internal LiveParameterKind RemainingStages(in Broadcast update, string path, string key, bool restart)
+        internal LiveParameterKind RemainingStages(in Broadcast update, in DspParameterAddress address, bool restart)
         {
             // A previous drain may have released stages after the one that refused the write.
             int first = restart ? 0 : update.Next;
-            if (update.CheckReservations && !TryResolveAndCaptureTarget(path, key, requireCacheEntry: false, out _, out _, out _, out _, previewStart: first))
+            if (update.CheckReservations && !TryResolveAndCaptureTarget(address, requireCacheEntry: false, out _, out _, out _, out _, previewStart: first))
             {
                 return LiveParameterKind.Waiting;
             }
 
-            LiveParameterKind kind = Classify(update.Node, -1, key, first, requiredStage: update.RequiredStage).kind;
+            LiveParameterKind kind = Classify(update.Node, -1, address.Key, first, requiredStage: update.RequiredStage).kind;
             return kind == LiveParameterKind.Hidden ? LiveParameterKind.Waiting : kind;
         }
 
@@ -1205,14 +1114,11 @@ namespace WallstopStudios.DxAudio
             return step;
         }
 
-        private int FindTargetSlot(string path, string key)
+        private int FindTargetSlot(in DspParameterAddress address)
         {
             // No removals between preparations. At most half of the slots can be occupied.
-            DxAudioHashCode hash = new();
-            hash.Add(path);
-            hash.Add(key);
-            int slot = (hash.ToHashCode() & int.MaxValue) % _targetIndex.Length;
-            while (0 < _targetIndex[slot] && !_resolvedTargets[_targetIndex[slot] - 1].Matches(path, key))
+            int slot = (address.GetHashCode() & int.MaxValue) % _targetIndex.Length;
+            while (0 < _targetIndex[slot] && !_resolvedTargets[_targetIndex[slot] - 1].Address.Matches(address))
             {
                 slot = (slot + 1) % _targetIndex.Length;
             }
@@ -1220,14 +1126,14 @@ namespace WallstopStudios.DxAudio
             return slot;
         }
 
-        private int FindResolvedTarget(string path, string key)
+        private int FindResolvedTarget(in DspParameterAddress address)
         {
             if (_resolvedTargetCount == 0)
             {
                 return -1;
             }
 
-            if (_resolvedTargets[_lastTarget].Matches(path, key))
+            if (_resolvedTargets[_lastTarget].Address.Matches(address))
             {
                 return _lastTarget;
             }
@@ -1235,12 +1141,12 @@ namespace WallstopStudios.DxAudio
             if (0 < _targetIndex.Length)
             {
                 ref ResolvedParameterTarget previous = ref _resolvedTargets[_lastTarget];
-                if (_resolvedTargets[previous.Successor].Matches(path, key))
+                if (_resolvedTargets[previous.Successor].Address.Matches(address))
                 {
                     return previous.Successor;
                 }
 
-                int index = _targetIndex[FindTargetSlot(path, key)] - 1;
+                int index = _targetIndex[FindTargetSlot(address)] - 1;
                 if (0 <= index)
                 {
                     previous.Successor = checked((short)index);
@@ -1251,7 +1157,7 @@ namespace WallstopStudios.DxAudio
 
             for (int index = 0; index < _resolvedTargetCount; ++index)
             {
-                if (_resolvedTargets[index].Matches(path, key))
+                if (_resolvedTargets[index].Address.Matches(address))
                 {
                     return index;
                 }
@@ -1261,8 +1167,7 @@ namespace WallstopStudios.DxAudio
         }
 
         private bool TryResolveAndCaptureTarget(
-            string nodePath,
-            string parameterKey,
+            in DspParameterAddress address,
             bool requireCacheEntry,
             out int nodeIndex,
             out int effectIndex,
@@ -1273,7 +1178,7 @@ namespace WallstopStudios.DxAudio
             bool schedule = false
         )
         {
-            int existingCacheIndex = FindResolvedTarget(nodePath, parameterKey);
+            int existingCacheIndex = FindResolvedTarget(address);
             if (0 <= existingCacheIndex)
             {
                 ResolvedParameterTarget cached = _resolvedTargets[existingCacheIndex];
@@ -1297,7 +1202,7 @@ namespace WallstopStudios.DxAudio
             }
 
             bool fits = 0 <= existingCacheIndex || _resolvedTargetCount < MaximumParameterBaselines;
-            if (!_resolvingParameter && (!requireCacheEntry || fits) && _graph.TryFindNode(nodePath, out int node))
+            if (!_resolvingParameter && (!requireCacheEntry || fits) && _graph.TryFindNode(address.Node, out int node))
             {
                 using DspGraph.ControlScope controls = DspGraph.ControlScope.Enter(_graph);
                 DspChain chain = null;
@@ -1313,8 +1218,14 @@ namespace WallstopStudios.DxAudio
                 _resolvingParameter = true;
                 try
                 {
-                    int effect = -1;
-                    string key = parameterKey;
+                    int effect = fromSource ? -1 : address.EffectIndex ?? -1;
+                    // To read the key can make a string, so read it only for a new target that the chain has.
+                    bool named = fromSource || (chain != null && address.NamesEffectOf(chain));
+                    string key =
+                        !named ? null
+                        : 0 <= existingCacheIndex ? _resolvedTargets[existingCacheIndex].ResolvedKey
+                        : fromSource ? address.KeyText
+                        : address.Key;
                     bool supported = false;
                     int firstBaseline = start;
                     bool valid = false;
@@ -1324,23 +1235,12 @@ namespace WallstopStudios.DxAudio
                         supported = accepts;
                         valid = supported && TryCaptureBaseline(source, null, key, sample, node, declared: declared);
                     }
-                    else if (chain != null)
+                    else if (named)
                     {
-                        // A change in readability leaves the indexed key intact.
-                        bool reuse = 0 <= existingCacheIndex && _resolvedTargets[existingCacheIndex].ChainVersion == chain.StructureVersion;
-                        if (reuse)
+                        (valid, supported) = CaptureChainBaselines(node, chain, effect, key, Math.Max(0, previewStart));
+                        if (valid && TrackLiveParameters)
                         {
-                            effect = _resolvedTargets[existingCacheIndex].EffectIndex;
-                            key = _resolvedTargets[existingCacheIndex].ResolvedKey;
-                        }
-
-                        if (reuse || TryParseChainKey(parameterKey, chain.Count, out effect, out key))
-                        {
-                            (valid, supported) = CaptureChainBaselines(node, chain, effect, key, Math.Max(0, previewStart));
-                            if (valid && TrackLiveParameters)
-                            {
-                                chain.IndexControls(effect);
-                            }
+                            chain.IndexControls(effect);
                         }
                     }
 
@@ -1377,7 +1277,7 @@ namespace WallstopStudios.DxAudio
                         }
                         else
                         {
-                            slot = CacheResolvedTarget(existingCacheIndex, nodePath, parameterKey, node, effect, chain?.StructureVersion, key, requireCacheEntry, firstBaseline);
+                            slot = CacheResolvedTarget(existingCacheIndex, address, node, effect, chain?.StructureVersion, key, requireCacheEntry, firstBaseline);
                         }
 
                         // Checking readability can call an effect that changes the graph.
@@ -1463,8 +1363,7 @@ namespace WallstopStudios.DxAudio
 
         private int CacheResolvedTarget(
             int existingIndex,
-            string nodePath,
-            string rawKey,
+            in DspParameterAddress address,
             int nodeIndex,
             int effectIndex,
             int? chainVersion,
@@ -1475,9 +1374,8 @@ namespace WallstopStudios.DxAudio
         {
             ResolvedParameterTarget entry = new ResolvedParameterTarget
             {
-                NodePath = nodePath,
+                Address = address,
                 Source = _graph.TryGetSource(nodeIndex, out DspSource source) ? source : null,
-                RawKey = rawKey,
                 NodeIndex = nodeIndex,
                 EffectIndex = effectIndex,
                 ChainVersion = chainVersion,
@@ -1512,7 +1410,7 @@ namespace WallstopStudios.DxAudio
             _resolvedTargets[_resolvedTargetCount] = entry;
             if (0 < _targetIndex.Length)
             {
-                _targetIndex[FindTargetSlot(nodePath, rawKey)] = checked((short)(_resolvedTargetCount + 1));
+                _targetIndex[FindTargetSlot(address)] = checked((short)(_resolvedTargetCount + 1));
             }
 
             ++_resolvedTargetCount;
@@ -2103,7 +2001,7 @@ namespace WallstopStudios.DxAudio
                 for (int i = 0; i < _resolvedTargetCount; ++i)
                 {
                     ref ResolvedParameterTarget entry = ref _resolvedTargets[i];
-                    _targetIndex[FindTargetSlot(entry.NodePath, entry.RawKey)] = checked((short)(i + 1));
+                    _targetIndex[FindTargetSlot(entry.Address)] = checked((short)(i + 1));
                 }
             }
         }
@@ -2221,9 +2119,8 @@ namespace WallstopStudios.DxAudio
 
         private struct ResolvedParameterTarget
         {
-            public string NodePath;
+            public DspParameterAddress Address;
             public DspSource Source;
-            public string RawKey;
             public int NodeIndex;
             public int EffectIndex;
             public int? ChainVersion;
@@ -2235,11 +2132,6 @@ namespace WallstopStudios.DxAudio
             public int FirstHit;
             public LiveParameterKind Kind;
             public short Successor;
-
-            public bool Matches(string path, string key)
-            {
-                return string.Equals(RawKey, key, StringComparison.Ordinal) && string.Equals(NodePath, path, StringComparison.Ordinal);
-            }
         }
     }
 

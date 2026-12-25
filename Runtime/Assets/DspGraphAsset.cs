@@ -210,9 +210,10 @@ namespace WallstopStudios.DxAudio
         /// contains modules, use <see cref="TryCreateGraph(out DspGraph, out DspModuleFlattenResult)" /> to resolve
         /// flattened node indices by path.
         /// </remarks>
-        public int IndexOfNode(string name)
+        public int IndexOfNode(DspNodePath name)
         {
-            if (string.IsNullOrEmpty(name))
+            string text = name.Text;
+            if (string.IsNullOrEmpty(text))
             {
                 return -1;
             }
@@ -220,7 +221,7 @@ namespace WallstopStudios.DxAudio
             for (int index = 0; index < _nodes.Count; ++index)
             {
                 DspGraphNode node = _nodes[index];
-                if (node != null && string.Equals(node.Name, name, StringComparison.Ordinal))
+                if (node != null && string.Equals(node.Name, text, StringComparison.Ordinal))
                 {
                     return index;
                 }
@@ -379,7 +380,7 @@ namespace WallstopStudios.DxAudio
                 }
                 else if (edge.IsModulation)
                 {
-                    edges.Add(DspModuleEdgeDefinition.ForModulation(edge.From, edge.To, edge.ParameterKey, edge.Attenuator, edge.Offset, edge.TargetEffectIndex));
+                    edges.Add(DspModuleEdgeDefinition.ForModulation(edge.From, edge.Target, edge.Attenuator, edge.Offset));
                 }
                 else
                 {

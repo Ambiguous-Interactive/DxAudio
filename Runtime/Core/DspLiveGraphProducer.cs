@@ -110,21 +110,21 @@ namespace WallstopStudios.DxAudio
         }
 
         /// <summary>Pre-captures baseline state for a parameter so live updates allocate zero bytes.</summary>
-        public bool WarmParameter(string nodePath, string parameterKey)
+        public bool WarmParameter(in DspParameterAddress address)
         {
-            return _renderer.TryWarmParameter(nodePath, parameterKey);
+            return _renderer.TryWarmParameter(address);
         }
 
         /// <summary>Schedules a sample-accurate parameter event on the underlying renderer timeline.</summary>
-        public bool TryScheduleParameter(long frame, string nodePath, string parameterKey, float value)
+        public bool TryScheduleParameter(long frame, in DspParameterAddress address, float value)
         {
-            return _renderer.TryScheduleParameter(frame, nodePath, parameterKey, value);
+            return _renderer.TryScheduleParameter(frame, address, value);
         }
 
         /// <summary>Applies a single live parameter update immediately without allocating once warmed.</summary>
-        public bool TryApplyParameter(string nodePath, string parameterKey, float value)
+        public bool TryApplyParameter(in DspParameterAddress address, float value)
         {
-            return _renderer.TryApplyParameterNow(nodePath, parameterKey, value);
+            return _renderer.TryApplyParameterNow(address, value);
         }
 
         /// <summary>Applies queued level commands before trigger commands, regardless of binding order.</summary>

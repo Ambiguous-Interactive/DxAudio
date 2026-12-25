@@ -185,6 +185,37 @@ step to leave the first 0.125 seconds silent. A kick with its default trigger st
 - **During play.** For continuous parameter changes, use `DspLiveVoice` on native players. On Web, use the
   `WebLiveAudioSink` bridge to Web Audio. The native audio filter callback is unavailable there.
 
+## Name a node or a parameter
+
+A `DspParameterAddress` names one parameter: the node that holds it and the key. In a chain, add the position of an
+effect, from 0. An edge takes two nodes or their names.
+
+<!-- snippet: unity statements DspSourceAsset clockAsset, DspSourceAsset kickAsset, DspChainAsset toneAsset, DspLiveVoice voice -->
+
+```csharp
+DspGraphNode clock = DspGraphNode.ForSource("clock", clockAsset);
+DspGraphNode kick = DspGraphNode.ForSource("kick", kickAsset);
+DspGraphNode tone = new DspGraphNode("tone", toneAsset);
+DspGraphEdge[] edges =
+{
+    DspGraphEdge.ForModulation(clock, new DspParameterAddress(kick, "trigger")),
+    new DspGraphEdge(kick, tone),
+};
+
+// In the graph that plays, set the frequency of the first effect of "tone".
+bool queued = voice.TrySetParameter(new DspParameterAddress("tone", "frequencyHz", 0), 900f);
+```
+
+Without a position, the result depends on what uses the address:
+
+- `TrySetParameter`, `TryScheduleParameter` and the knobs of a recipe set each effect that takes the key.
+- A knob value on a module node, or an initial parameter of a graph, sets the first effect that takes the key.
+- An edge needs exactly one effect that takes the key. Add the position when there are more.
+
+Knobs and initial parameters save the position in front of the key, as in `0.frequencyHz`. A `DspParameterAddress`
+reads that text too, so `new DspParameterAddress("tone", "0.frequencyHz")` equals the address above. To change a node
+inside a module node, use its path, such as `drums/kick`. An edge joins nodes of one graph, so it takes no such path.
+
 ## Schedule a change from a callback
 
 Use `NextSchedulableFrame` on a renderer, live producer or voice. Check the
@@ -200,7 +231,7 @@ An event can shorten a block. Read the property inside the callback to get
 the actual boundary.
 
 On a live voice, schedule from the main thread between pumps. For example,
-`voice.TryScheduleParameter(voice.NextSchedulableFrame, "note", "gain", 0.5f)`
+`voice.TryScheduleParameter(voice.NextSchedulableFrame, new("note", "gain"), 0.5f)`
 changes the gain after the audio already rendered. Use scheduled changes
 for an uninterrupted timeline. An immediate `TrySetParameter` update can
 discard queued audio without rewinding oscillator phase or filter state.
@@ -211,14 +242,14 @@ Clear events between passes when you no longer need them.
 
 ## Queue a level and a hit together
 
-Bind each control once. Queue changes with `DspLiveVoice.TrySetParameter`. Each slot keeps its
-latest value. A pump applies readable levels before write-only triggers, even if you bound the
+Bind each control once with `DspLiveVoice.TryBindParameter`. Queue changes with `TrySetBoundParameter`
+and the slot, or with `TrySetParameter` and the address. Each slot keeps its latest value. A pump applies readable levels before write-only triggers, even if you bound the
 trigger first. The same rule applies to `DspLiveGraphProducer.DrainParameters`.
 
 With a producer, call `WarmParameter` for each key and check the result before streaming.
 For offline rendering, use `DspRenderer.TryWarmParameter`. In both cases a broadcast
 reserves one saved value per distinct effect in the rack. This includes
-effects that might start accepting the key later. An indexed key such as `0.gain` reserves
+effects that might start accepting the key later. An address with an effect, such as `0.gain`, reserves
 one value. Even a trigger can become readable on a custom stage. Warmup fails if the
 renderer cannot save those values within its limit of 1,024. It also caches up to 1,024
 paths and keys, including aliases for the same effect. If a queued level cannot fit,

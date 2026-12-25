@@ -15,9 +15,9 @@ namespace WallstopStudios.DxAudio
         /// <summary>Fixed scalar value applied to the knob on every generated candidate.</summary>
         public float Value;
 
-        public DspKnobLock(string nodePath, string knob, float value)
+        public DspKnobLock(DspNodePath nodePath, string knob, float value)
         {
-            NodePath = nodePath ?? string.Empty;
+            NodePath = nodePath.Text;
             Knob = knob ?? string.Empty;
             Value = value;
         }

@@ -357,7 +357,7 @@ namespace WallstopStudios.DxAudio.Editor
                 DspModuleEdgeDefinition edge = sourceEdges[index];
                 if (edge.Kind == DspPortKind.Control)
                 {
-                    edges.Add(DspGraphEdge.ForModulation(edge.From, edge.To, edge.ParameterKey, edge.Attenuator, edge.Offset, edge.TargetEffectIndex));
+                    edges.Add(DspGraphEdge.ForModulation(edge.From, edge.Target, edge.Attenuator, edge.Offset));
                 }
                 else
                 {
@@ -374,7 +374,7 @@ namespace WallstopStudios.DxAudio.Editor
                 for (int index = 0; index < definition.InitialParameters.Count; ++index)
                 {
                     (string nodePath, string parameterKey, float value) = definition.InitialParameters[index];
-                    initialParameters.Add(new SfxRenderKnob(nodePath, parameterKey, value));
+                    initialParameters.Add(new SfxRenderKnob(new(nodePath, parameterKey), value));
                 }
 
                 graph.SetInitialParameters(initialParameters);

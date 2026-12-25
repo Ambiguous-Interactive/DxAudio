@@ -284,7 +284,7 @@ namespace WallstopStudios.DxAudio
                 {
                     foreach (SfxRenderKnob knob in knobs)
                     {
-                        if (!built.TryScheduleParameter(0L, knob.NodePath, knob.ParameterKey, knob.Value))
+                        if (!built.TryScheduleParameter(0L, knob.Address, knob.Value))
                         {
                             renderer = null;
                             frameCount = 0;
@@ -300,7 +300,7 @@ namespace WallstopStudios.DxAudio
                             if (string.Equals(knob.ParameterKey, "trigger", StringComparison.Ordinal))
                             {
                                 explicitlyTriggered[nodeIndex] = true;
-                                if (0L < resolvedWarmupFrames && !built.TryScheduleParameter(resolvedWarmupFrames, knob.NodePath, knob.ParameterKey, knob.Value))
+                                if (0L < resolvedWarmupFrames && !built.TryScheduleParameter(resolvedWarmupFrames, knob.Address, knob.Value))
                                 {
                                     renderer = null;
                                     frameCount = 0;
@@ -330,10 +330,10 @@ namespace WallstopStudios.DxAudio
                     float triggerValue = hasVelocityOverride[nodeIndex] ? velocityOverrides[nodeIndex] : (source.TryGetParameter("velocity", out float velocity) ? velocity : 1f);
                     if (0f < triggerValue)
                     {
-                        string sourcePath = graph.GetNodePath(nodeIndex);
+                        DspParameterAddress trigger = new(graph.GetNodePath(nodeIndex), "trigger");
                         if (
-                            !built.TryScheduleParameter(0L, sourcePath, "trigger", triggerValue)
-                            || (0L < resolvedWarmupFrames && !built.TryScheduleParameter(resolvedWarmupFrames, sourcePath, "trigger", triggerValue))
+                            !built.TryScheduleParameter(0L, trigger, triggerValue)
+                            || (0L < resolvedWarmupFrames && !built.TryScheduleParameter(resolvedWarmupFrames, trigger, triggerValue))
                         )
                         {
                             renderer = null;
@@ -341,7 +341,7 @@ namespace WallstopStudios.DxAudio
                             warmupFrames = 0;
                             channels = 0;
                             sampleRate = 0;
-                            error = $"Render recipe could not schedule automatic frame-zero trigger for source '{sourcePath}'.";
+                            error = $"Render recipe could not schedule automatic frame-zero trigger for source '{trigger.Node}'.";
                             return false;
                         }
                     }

@@ -28,8 +28,8 @@ namespace WallstopStudios.DxAudio.Tests.Editor
                     {
                         new DspGraphEdge("Low", "Out"),
                         new DspGraphEdge("High", "Out"),
-                        DspGraphEdge.ForModulation("Clock", "High", "tone", 0.25f, 0.5f),
-                        DspGraphEdge.ForModulation("Clock", target, "trigger", 0.75f, 0.125f),
+                        DspGraphEdge.ForModulation("Clock", new("High", "tone"), 0.25f, 0.5f),
+                        DspGraphEdge.ForModulation("Clock", new(target, "trigger"), 0.75f, 0.125f),
                     },
                     "Out"
                 )
@@ -357,7 +357,7 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             Assert.That(edits.TryConnect(0, 2, out string error), Is.False);
             Assert.That(reason, Is.Not.Empty.And.EqualTo(error));
             Assert.That(edits.CanConnect(1, 2, out reason), Is.True, reason);
-            DspGraphEdge wire = DspGraphEdge.ForModulation("clock", "kick", "trigger");
+            DspGraphEdge wire = DspGraphEdge.ForModulation("clock", new("kick", "trigger"));
             Assert.That(edits.CanConnect(wire, out reason), Is.True, reason);
             Assert.That(graph.EdgeCount, Is.Zero);
             Assert.That(changes, Is.Zero);
@@ -393,7 +393,7 @@ namespace WallstopStudios.DxAudio.Tests.Editor
                     "out"
                 )
             );
-            DspGraphEdge wire = parameterKey == null ? new DspGraphEdge(from, to) : DspGraphEdge.ForModulation(from, to, parameterKey);
+            DspGraphEdge wire = parameterKey == null ? new DspGraphEdge(from, to) : DspGraphEdge.ForModulation(from, new(to, parameterKey));
 
             Assert.That(new DspGraphEdits(graph).CanConnect(wire, out string reason), Is.False);
             Assert.That(reason, Is.EqualTo($"Source node \"{path}\" failed to create a source instance. Step 3 of 4, \"O\", is not a finite number."));

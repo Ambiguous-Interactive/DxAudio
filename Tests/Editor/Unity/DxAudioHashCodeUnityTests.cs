@@ -37,8 +37,8 @@ namespace WallstopStudios.DxAudio.Tests.Editor
         public void RenderKnobsHashToTheSameValueInEveryRun()
         {
             // FNV-1a 32 over each string's length and UTF-16 code units, then each value's single-precision bits.
-            Assert.That(new SfxRenderKnob("osc", "frequency", 440f).GetHashCode(), Is.EqualTo(-1947213319));
-            Assert.That(new SfxRenderKnobRange("osc", "frequency", 220f, 880f).GetHashCode(), Is.EqualTo(876469945));
+            Assert.That(new SfxRenderKnob(new("osc", "frequency"), 440f).GetHashCode(), Is.EqualTo(-1947213319));
+            Assert.That(new SfxRenderKnobRange(new("osc", "frequency"), 220f, 880f).GetHashCode(), Is.EqualTo(876469945));
         }
 
         [Test]

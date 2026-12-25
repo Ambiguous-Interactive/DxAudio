@@ -326,13 +326,14 @@ namespace WallstopStudios.DxAudio
         }
 
         /// <summary>Finds a node by its explicit or default index path using ordinal comparison.</summary>
-        public bool TryFindNode(string path, out int node)
+        public bool TryFindNode(DspNodePath path, out int node)
         {
-            if (!string.IsNullOrWhiteSpace(path))
+            string text = path.Text;
+            if (!string.IsNullOrWhiteSpace(text))
             {
                 for (int index = 0; index < NodeCount; ++index)
                 {
-                    if (string.Equals(GetNodePath(index), path, StringComparison.Ordinal))
+                    if (string.Equals(GetNodePath(index), text, StringComparison.Ordinal))
                     {
                         node = index;
                         return true;
@@ -477,6 +478,7 @@ namespace WallstopStudios.DxAudio
                 return false;
             }
 
+            (parameterKey, targetEffectIndex) = TargetOf(to, parameterKey, targetEffectIndex);
             if (!TryResolveTargetParameter(to, targetEffectIndex, parameterKey, out DspParameterDescriptor descriptor) || descriptor.Kind != DspPortKind.Control)
             {
                 return false;
@@ -562,6 +564,7 @@ namespace WallstopStudios.DxAudio
 
             using CallScope scope = new(this);
             using ControlScope controls = ControlScope.Enter(this);
+            (parameterKey, targetEffectIndex) = TargetOf(node, parameterKey, targetEffectIndex);
             if (!TryResolveTargetParameter(node, targetEffectIndex, parameterKey, out DspParameterDescriptor descriptor))
             {
                 socket = new();
@@ -1618,6 +1621,14 @@ namespace WallstopStudios.DxAudio
 
             error = string.Empty;
             return true;
+        }
+
+        // A source has no effects, so it reads the effect and the key as one key.
+        private (string key, int targetEffectIndex) TargetOf(int node, string parameterKey, int targetEffectIndex)
+        {
+            return 0 <= targetEffectIndex && _sources[node] != null
+                ? (DspParameterAddress.OfEdge(null, parameterKey, targetEffectIndex).KeyText, -1)
+                : (parameterKey, targetEffectIndex);
         }
 
         private bool TryResolveTargetParameter(int node, int targetEffectIndex, string parameterKey, out DspParameterDescriptor descriptor)

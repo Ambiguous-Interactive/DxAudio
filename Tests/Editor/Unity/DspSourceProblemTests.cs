@@ -75,7 +75,7 @@ namespace WallstopStudios.DxAudio.Tests.Editor
                     new[] { new DspExposedKnob("level", "seq", "gain", 0.5f, 0f, 1f) }
                 )
             );
-            drums.SetInitialParameters(new List<SfxRenderKnob> { new("seq", "gain", 0.25f) });
+            drums.SetInitialParameters(new List<SfxRenderKnob> { new(new("seq", "gain"), 0.25f) });
             DspGraphAsset song = made.Track(
                 DspGraphAsset.CreateSourceGraph(new[] { DspGraphNode.ForModule("drums", drums, new[] { new DspKnobValue("level", 0.75f) }) }, null, "drums")
             );

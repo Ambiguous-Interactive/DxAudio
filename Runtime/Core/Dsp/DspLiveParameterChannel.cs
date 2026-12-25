@@ -7,9 +7,8 @@ namespace WallstopStudios.DxAudio
     /// Bounded, latest-wins parameter event channel for live synthesis voices.
     /// </summary>
     /// <remarks>
-    /// Pre-allocates a fixed number of slots at construction so runtime <see cref="TryWrite(int, float)"/>,
-    /// <see cref="TryWrite(string, string, float)"/>, and <see cref="TryReadNext"/> allocate zero bytes and never take
-    /// a lock. Once a slot is assigned to a <c>(nodePath, parameterKey)</c> pair (either via <see cref="TryBind"/> or
+    /// Pre-allocates a fixed number of slots at construction so runtime <see cref="TryWriteBound"/>, <see cref="TryWrite"/>, and <see cref="TryReadNext"/> allocate zero bytes and never take
+    /// a lock. Once a slot is assigned to a <see cref="DspParameterAddress"/> (either via <see cref="TryBind"/> or
     /// first write), its identity stays immutable so bound slot handles can never be hijacked and concurrent
     /// single-producer / single-consumer reads never observe a torn tuple. Multiple writes to the same parameter before
     /// draining overwrite the slot's target value in place. A concurrent write either replaces the value being read
@@ -72,8 +71,7 @@ namespace WallstopStudios.DxAudio
 
         internal bool Cancelled => Volatile.Read(ref _cancelled) != 0;
 
-        private readonly string[] _nodePaths;
-        private readonly string[] _parameterKeys;
+        private readonly DspParameterAddress[] _addresses;
         private readonly int[] _pending;
         private readonly int[] _targetHints;
         private readonly DspRenderer.Broadcast[] _partials;
@@ -102,8 +100,7 @@ namespace WallstopStudios.DxAudio
             }
 
             Capacity = clamped;
-            _nodePaths = new string[clamped];
-            _parameterKeys = new string[clamped];
+            _addresses = new DspParameterAddress[clamped];
             _pending = new int[clamped];
             _targetHints = new int[clamped];
             _partials = new DspRenderer.Broadcast[clamped];
@@ -117,12 +114,12 @@ namespace WallstopStudios.DxAudio
         }
 
         /// <summary>
-        /// Binds <paramref name="nodePath"/> and <paramref name="parameterKey"/> to a fixed, immutable slot index for
-        /// O(1), zero-string-compare updates via <see cref="TryWrite(int, float)"/>.
+        /// Binds <paramref name="address"/> to a fixed, immutable slot index for O(1), zero-string-compare updates via
+        /// <see cref="TryWriteBound"/>.
         /// </summary>
-        public bool TryBind(string nodePath, string parameterKey, out int slotIndex)
+        public bool TryBind(in DspParameterAddress address, out int slotIndex)
         {
-            if (string.IsNullOrWhiteSpace(nodePath) || string.IsNullOrWhiteSpace(parameterKey))
+            if (!address.IsComplete)
             {
                 slotIndex = -1;
                 return false;
@@ -131,7 +128,7 @@ namespace WallstopStudios.DxAudio
             int bound = _boundCount;
             for (int index = 0; index < bound; ++index)
             {
-                if (string.Equals(_nodePaths[index], nodePath, StringComparison.Ordinal) && string.Equals(_parameterKeys[index], parameterKey, StringComparison.Ordinal))
+                if (_addresses[index].Matches(address))
                 {
                     slotIndex = index;
                     return true;
@@ -144,8 +141,7 @@ namespace WallstopStudios.DxAudio
                 return false;
             }
 
-            _nodePaths[bound] = nodePath;
-            _parameterKeys[bound] = parameterKey;
+            _addresses[bound] = address;
             _pending[bound] = Empty;
             Volatile.Write(ref _boundCount, bound + 1);
             slotIndex = bound;
@@ -153,7 +149,7 @@ namespace WallstopStudios.DxAudio
         }
 
         /// <summary>Publishes <paramref name="value"/> to a pre-bound <paramref name="slotIndex"/> (latest-wins).</summary>
-        public bool TryWrite(int slotIndex, float value)
+        public bool TryWriteBound(int slotIndex, float value)
         {
             if (slotIndex < 0 || Volatile.Read(ref _boundCount) <= slotIndex || !AudioMath.IsFinite(value))
             {
@@ -165,13 +161,13 @@ namespace WallstopStudios.DxAudio
         }
 
         /// <summary>
-        /// Publishes <paramref name="value"/> for <paramref name="nodePath"/> and <paramref name="parameterKey"/>.
+        /// Publishes <paramref name="value"/> for <paramref name="address"/>.
         /// Coalesces in place when already bound; allocates a new immutable slot while under <see cref="Capacity"/>;
         /// drops and counts overflow keys once all slots are bound.
         /// </summary>
-        public bool TryWrite(string nodePath, string parameterKey, float value)
+        public bool TryWrite(in DspParameterAddress address, float value)
         {
-            if (string.IsNullOrWhiteSpace(nodePath) || string.IsNullOrWhiteSpace(parameterKey) || !AudioMath.IsFinite(value))
+            if (!address.IsComplete || !AudioMath.IsFinite(value))
             {
                 return false;
             }
@@ -179,7 +175,7 @@ namespace WallstopStudios.DxAudio
             int bound = _boundCount;
             for (int index = 0; index < bound; ++index)
             {
-                if (string.Equals(_nodePaths[index], nodePath, StringComparison.Ordinal) && string.Equals(_parameterKeys[index], parameterKey, StringComparison.Ordinal))
+                if (_addresses[index].Matches(address))
                 {
                     Publish(index, value);
                     return true;
@@ -188,8 +184,7 @@ namespace WallstopStudios.DxAudio
 
             if (bound < Capacity)
             {
-                _nodePaths[bound] = nodePath;
-                _parameterKeys[bound] = parameterKey;
+                _addresses[bound] = address;
                 _pending[bound] = BitConverter.SingleToInt32Bits(value);
                 Volatile.Write(ref _boundCount, bound + 1);
                 NoteWrite(bound);
@@ -201,13 +196,12 @@ namespace WallstopStudios.DxAudio
         }
 
         /// <summary>Consumes the next pending target. Returns false while draining or clearing, or when empty.</summary>
-        public bool TryReadNext(out string nodePath, out string parameterKey, out float value)
+        public bool TryReadNext(out DspParameterAddress address, out float value)
         {
             int bound = Volatile.Read(ref _boundCount);
             if (_drainThread != 0 || bound <= 0 || Volatile.Read(ref _clearing) != 0)
             {
-                nodePath = string.Empty;
-                parameterKey = string.Empty;
+                address = new();
                 value = 0f;
                 return false;
             }
@@ -230,31 +224,27 @@ namespace WallstopStudios.DxAudio
                 if (bits != Empty)
                 {
                     Volatile.Write(ref _readCursor, index + 1 < bound ? index + 1 : 0);
-                    nodePath = _nodePaths[index];
-                    parameterKey = _parameterKeys[index];
+                    address = _addresses[index];
                     value = BitConverter.Int32BitsToSingle(ReadUpdate(index, bits).Bits);
                     return true;
                 }
             }
 
-            nodePath = string.Empty;
-            parameterKey = string.Empty;
+            address = new();
             value = 0f;
             return false;
         }
 
-        /// <summary>Reads the immutable <c>(nodePath, parameterKey)</c> identity bound at <paramref name="slotIndex"/>.</summary>
-        public bool TryGetBoundSlot(int slotIndex, out string nodePath, out string parameterKey)
+        /// <summary>Reads the immutable address bound at <paramref name="slotIndex"/>.</summary>
+        public bool TryGetBoundSlot(int slotIndex, out DspParameterAddress address)
         {
             if (slotIndex < 0 || Volatile.Read(ref _boundCount) <= slotIndex)
             {
-                nodePath = string.Empty;
-                parameterKey = string.Empty;
+                address = new();
                 return false;
             }
 
-            nodePath = _nodePaths[slotIndex];
-            parameterKey = _parameterKeys[slotIndex];
+            address = _addresses[slotIndex];
             return true;
         }
 
@@ -493,7 +483,7 @@ namespace WallstopStudios.DxAudio
                             return applied;
                         }
 
-                        if (access != LiveParameterKind.Mixed || (_followUp && WaitingForChanges(_nodePaths[slot])))
+                        if (access != LiveParameterKind.Mixed || (_followUp && WaitingForChanges(_addresses[slot].Node)))
                         {
                             continue;
                         }
@@ -534,7 +524,7 @@ namespace WallstopStudios.DxAudio
                             bool newLevel = current == LiveParameterKind.Mixed && hits[later].bits == Partial && !_partials[other].WaitingForLevel;
                             bool changed =
                                 newLevel || current == LiveParameterKind.Level || (current is LiveParameterKind.Waiting or LiveParameterKind.Mixed && kind[other] != current);
-                            if (changed && !(_followUp && WaitingForChanges(_nodePaths[other])))
+                            if (changed && !(_followUp && WaitingForChanges(_addresses[other].Node)))
                             {
                                 NoteWrite(other);
                                 return applied;
@@ -566,7 +556,7 @@ namespace WallstopStudios.DxAudio
                         return applied;
                     }
 
-                    if (_followUp && WaitingForChanges(_nodePaths[slot], bits == Partial ? slot : -1))
+                    if (_followUp && WaitingForChanges(_addresses[slot].Node, bits == Partial ? slot : -1))
                     {
                         ++nextHit;
                         Restore(slot, bits);
@@ -629,7 +619,6 @@ namespace WallstopStudios.DxAudio
 
         private (int node, int effect, string key, LiveParameterKind kind, int index) Resolve(DspRenderer renderer, int slot, ref int pending, bool checkAccess = true)
         {
-            string key = _parameterKeys[slot];
             if (pending == Partial || _partials[slot].RequiredStage != 0)
             {
                 // A lookup may leave a value waiting. Keep the original destination until delivery.
@@ -637,7 +626,7 @@ namespace WallstopStudios.DxAudio
                 bool resume = renderer.CanResume(update);
                 if (!resume && update.RequiredStage != 0)
                 {
-                    if (!renderer.TryRebind(ref update, _nodePaths[slot], RefusedLevels(slot)))
+                    if (!renderer.TryRebind(ref update, _addresses[slot].Node, RefusedLevels(slot)))
                     {
                         return (-1, -1, null, LiveParameterKind.Waiting, -1);
                     }
@@ -657,8 +646,8 @@ namespace WallstopStudios.DxAudio
                     }
 
                     // A replacement starts at the first stage and still needs the refused level.
-                    LiveParameterKind kind = renderer.RemainingStages(update, _nodePaths[slot], key, pending != Partial);
-                    return (update.Node, -1, key, kind, -1);
+                    LiveParameterKind kind = renderer.RemainingStages(update, _addresses[slot], pending != Partial);
+                    return (update.Node, -1, _addresses[slot].Key, kind, -1);
                 }
 
                 // A new graph, reset or chain edit invalidates all the old stage numbers.
@@ -676,14 +665,9 @@ namespace WallstopStudios.DxAudio
 
         private (int node, int effect, string key, LiveParameterKind kind, int index) ResolveSlot(DspRenderer renderer, int slot, bool checkAccess)
         {
-            // Zero means no hint. The renderer verifies both strings even after a graph change.
+            // Zero means no hint. The renderer verifies the address even after a graph change.
             int hint = _targetHints[slot];
-            (int node, int effect, string key, LiveParameterKind kind, int index) result = renderer.ResolveLiveTarget(
-                hint == 0 ? slot : hint - 1,
-                _nodePaths[slot],
-                _parameterKeys[slot],
-                checkAccess
-            );
+            (int node, int effect, string key, LiveParameterKind kind, int index) result = renderer.ResolveLiveTarget(hint == 0 ? slot : hint - 1, _addresses[slot], checkAccess);
             _targetHints[slot] = result.index + 1;
             return result;
         }
@@ -726,7 +710,7 @@ namespace WallstopStudios.DxAudio
             }
         }
 
-        private bool WaitingForChanges(string path, int? continuing = null)
+        private bool WaitingForChanges(DspNodePath node, int? continuing = null)
         {
             // A repost can delay other hits. Only a refused level should delay other levels.
             int bound = BoundCount;
@@ -735,7 +719,7 @@ namespace WallstopStudios.DxAudio
                 if (
                     _feedback[index]
                     && (_partials[index].WaitingForLevel || (continuing.HasValue && index != continuing.Value && HasValue(Volatile.Read(ref _pending[index]))))
-                    && string.Equals(path, _nodePaths[index], StringComparison.Ordinal)
+                    && node.Equals(_addresses[index].Node)
                 )
                 {
                     return true;

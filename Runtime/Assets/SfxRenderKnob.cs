@@ -16,6 +16,9 @@ namespace WallstopStudios.DxAudio
         /// <summary>Finite scalar value applied at frame zero.</summary>
         public float Value => _value;
 
+        /// <summary>The parameter targeted by this knob.</summary>
+        internal DspParameterAddress Address => new(_nodePath, _parameterKey);
+
         [SerializeField]
         [Tooltip("Name of the source or chain node in the graph asset.")]
         private string _nodePath;
@@ -28,10 +31,10 @@ namespace WallstopStudios.DxAudio
         [Tooltip("Scalar value applied when rendering this take.")]
         private float _value;
 
-        public SfxRenderKnob(string nodePath, string parameterKey, float value)
+        public SfxRenderKnob(in DspParameterAddress address, float value)
         {
-            _nodePath = nodePath ?? string.Empty;
-            _parameterKey = parameterKey ?? string.Empty;
+            _nodePath = address.Node.Text;
+            _parameterKey = address.KeyText;
             _value = value;
         }
 

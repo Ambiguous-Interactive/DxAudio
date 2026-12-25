@@ -112,7 +112,12 @@ namespace WallstopStudios.DxAudio.Tests.Editor
                 DspGraphNode.ForSource("snare", snare),
                 new("out", null),
             };
-            DspGraphEdge[] edges = { DspGraphEdge.ForModulation("clock", "snareSeq", "trigger"), DspGraphEdge.ForModulation("snareSeq", "snare", "trigger"), new("snare", "out") };
+            DspGraphEdge[] edges =
+            {
+                DspGraphEdge.ForModulation("clock", new("snareSeq", "trigger")),
+                DspGraphEdge.ForModulation("snareSeq", new("snare", "trigger")),
+                new("snare", "out"),
+            };
 
             DspLoopLength loopLength = DspLoopLength.FromBars(1, 120f, 4, 4);
             DspGraphAsset graph = made.Track(DspGraphAsset.CreateSourceGraph(nodes, edges, "out", null, loopLength));
@@ -155,7 +160,7 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             DspGraphAsset childTwoBars = made.Track(
                 DspGraphAsset.CreateSourceGraph(
                     new[] { DspGraphNode.ForSource("clock", clock), DspGraphNode.ForSource("kick", kick), new DspGraphNode("out", null) },
-                    new[] { DspGraphEdge.ForModulation("clock", "kick", "trigger"), new DspGraphEdge("kick", "out") },
+                    new[] { DspGraphEdge.ForModulation("clock", new("kick", "trigger")), new DspGraphEdge("kick", "out") },
                     "out",
                     null,
                     DspLoopLength.FromBars(2, 120f, 4, 4)

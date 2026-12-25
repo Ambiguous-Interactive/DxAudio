@@ -36,8 +36,8 @@ namespace WallstopStudios.DxAudio
             string name,
             IReadOnlyList<DspModuleNodeDefinition> nodes,
             IReadOnlyList<DspModuleEdgeDefinition> edges,
-            string inputNode,
-            string outputNode,
+            DspNodePath inputNode,
+            DspNodePath outputNode,
             IReadOnlyList<DspExposedKnob> exposedKnobs = null,
             object identity = null,
             DspLoopLength loopLength = new DspLoopLength()
@@ -47,8 +47,8 @@ namespace WallstopStudios.DxAudio
             Identity = identity ?? this;
             Nodes = nodes ?? Array.Empty<DspModuleNodeDefinition>();
             Edges = edges ?? Array.Empty<DspModuleEdgeDefinition>();
-            InputNode = inputNode ?? string.Empty;
-            OutputNode = outputNode ?? string.Empty;
+            InputNode = inputNode.Text;
+            OutputNode = outputNode.Text;
             ExposedKnobs = exposedKnobs ?? Array.Empty<DspExposedKnob>();
             LoopLength = loopLength;
         }

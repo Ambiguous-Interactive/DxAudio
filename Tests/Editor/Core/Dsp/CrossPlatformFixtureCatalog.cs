@@ -674,7 +674,7 @@ namespace WallstopStudios.DxAudio.Tests
                 new DspModuleEdgeDefinition[]
                 {
                     DspModuleEdgeDefinition.ForAudio("voice", "master"),
-                    DspModuleEdgeDefinition.ForModulation("pick", "master", "frequencyHz", 200f, 800f, 0),
+                    DspModuleEdgeDefinition.ForModulation("pick", new("master", "frequencyHz", 0), 200f, 800f),
                 },
                 string.Empty,
                 "master",
@@ -922,8 +922,8 @@ namespace WallstopStudios.DxAudio.Tests
                 throw new InvalidOperationException($"{typeId}: {renderError}");
             }
 
-            renderer.TryScheduleEvent(new DspParameterEvent(0L, "src", "trigger", 1f));
-            renderer.TryScheduleEvent(new DspParameterEvent(StandardNodeFrames / 2, "src", "trigger", 1f));
+            renderer.TryScheduleParameter(0L, new("src", "trigger"), 1f);
+            renderer.TryScheduleParameter(StandardNodeFrames / 2, new("src", "trigger"), 1f);
             return RenderInNonAlignedCalls(renderer, StandardNodeFrames, NodeChannels, NodeCallFrames);
         }
 

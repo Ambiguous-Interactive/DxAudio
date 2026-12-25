@@ -81,6 +81,12 @@ namespace WallstopStudios.DxAudio
             _chain = chain;
         }
 
+        /// <summary>Names <paramref name="node"/>, for an edge or a <see cref="DspParameterAddress"/>.</summary>
+        public static implicit operator DspNodePath(DspGraphNode node)
+        {
+            return node?.Name;
+        }
+
         /// <summary>Builds a source-rooted node carrying <paramref name="source"/>.</summary>
         public static DspGraphNode ForSource(string name, DspSourceAsset source)
         {

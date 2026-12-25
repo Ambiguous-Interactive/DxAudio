@@ -67,6 +67,12 @@ namespace WallstopStudios.DxAudio
             KnobValues = knobValues ?? Array.Empty<DspKnobValue>();
         }
 
+        /// <summary>Names <paramref name="node"/>, for an edge or a <see cref="DspParameterAddress"/>.</summary>
+        public static implicit operator DspNodePath(DspModuleNodeDefinition node)
+        {
+            return node?.Name;
+        }
+
         /// <summary>Creates a pass-through junction node.</summary>
         public static DspModuleNodeDefinition ForJunction(string name)
         {

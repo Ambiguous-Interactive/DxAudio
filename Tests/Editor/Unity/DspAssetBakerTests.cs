@@ -79,7 +79,7 @@ namespace WallstopStudios.DxAudio.Tests
                         DspGraphNode.ForModule("mod", module, new[] { new DspKnobValue("Level", 0.25f), new DspKnobValue("Tone", -3f) }),
                         new DspGraphNode("out", null),
                     },
-                    new[] { new DspGraphEdge("in", "mod"), null, DspGraphEdge.ForModulation("in", "out", "1.cutoff", 0.5f, 0.125f, 1), new DspGraphEdge("mod", "out") },
+                    new[] { new DspGraphEdge("in", "mod"), null, DspGraphEdge.ForModulation("in", new("out", "1.cutoff", 1), 0.5f, 0.125f), new DspGraphEdge("mod", "out") },
                     "in",
                     "out",
                     new[] { new DspExposedKnob("Drive", "in", "0.drive", 0.2f, 0f, 1f), new DspExposedKnob("Mix", "out", "mix", 1f, 0f, 1f) },
@@ -92,7 +92,7 @@ namespace WallstopStudios.DxAudio.Tests
                     }
                 )
             );
-            graph.SetInitialParameters(new List<SfxRenderKnob> { new("in", "0.drive", 0.3f), new("mod/mix", "gain", 0.75f) });
+            graph.SetInitialParameters(new List<SfxRenderKnob> { new(new("in", "0.drive"), 0.3f), new(new("mod/mix", "gain"), 0.75f) });
             return graph;
         }
 
@@ -414,7 +414,7 @@ namespace WallstopStudios.DxAudio.Tests
         {
             using MadeObjects made = new();
             DspGraphAsset graph = CreateLeafFreeGraph(made, out DspChainAsset chain, out _);
-            SfxRenderRecipe recipe = new(graph, 42UL, 1.5f, new[] { new SfxRenderKnob("in", "0.drive", 0.6f), new SfxRenderKnob("out", "mix", 0.9f) }, -6f, 44_100, 2);
+            SfxRenderRecipe recipe = new(graph, 42UL, 1.5f, new[] { new SfxRenderKnob(new("in", "0.drive"), 0.6f), new SfxRenderKnob(new("out", "mix"), 0.9f) }, -6f, 44_100, 2);
 
             // A new value re-bakes every stored WAV: change one only with a HashFormatVersion bump.
             Assert.That(DspBakeHash.FormatHex(DspAssetBaker.ComputeGraphHash(graph)), Is.EqualTo("bc99ad39c1f7b511"));

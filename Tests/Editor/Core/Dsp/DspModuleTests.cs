@@ -445,7 +445,11 @@ namespace WallstopStudios.DxAudio.Tests
                             chain.Add(filter);
                             return chain;
                         }) },
-                    new[] { DspModuleEdgeDefinition.ForAudio("noise", "filter"), DspModuleEdgeDefinition.ForModulation("lfo", "filter", "frequencyHz", attenuator, 1_000f, 0) },
+                    new[]
+                    {
+                        DspModuleEdgeDefinition.ForAudio("noise", "filter"),
+                        DspModuleEdgeDefinition.ForModulation("lfo", new("filter", "frequencyHz", 0), attenuator, 1_000f),
+                    },
                     string.Empty,
                     "filter"
                 );
@@ -507,7 +511,7 @@ namespace WallstopStudios.DxAudio.Tests
             DspModuleDefinition root = new(
                 "Root",
                 new[] { DspModuleNodeDefinition.ForSource("lfo", () => new DspLfo()), DspModuleNodeDefinition.ForModule("v", voice) },
-                new[] { DspModuleEdgeDefinition.ForModulation("lfo", "v", "frequencyHz", 100f, 220f) },
+                new[] { DspModuleEdgeDefinition.ForModulation("lfo", new("v", "frequencyHz"), 100f, 220f) },
                 string.Empty,
                 "v"
             );

@@ -501,7 +501,7 @@ namespace WallstopStudios.DxAudio
                 {
                     context.Report(-1, -1, $"Initial parameter \"{key}\" targets missing node \"{path}\".");
                 }
-                else if (!context.BypassedFlatNodes.Contains(index) && (string.IsNullOrWhiteSpace(key) || !TryApplyParameter(context.Built, index, key, value)))
+                else if (!context.BypassedFlatNodes.Contains(index) && (string.IsNullOrWhiteSpace(key) || !TryApplyParameter(context.Built, index, new(path, key), value)))
                 {
                     context.Report(-1, -1, $"Could not set initial parameter \"{key}\" on \"{path}\" to {value}.");
                 }
@@ -557,7 +557,7 @@ namespace WallstopStudios.DxAudio
                     continue;
                 }
 
-                if (!HasTargetParameter(context.Built, targetNode, knob.ParameterKey))
+                if (!HasTargetParameter(context.Built, targetNode, knob.Address))
                 {
                     context.Report(-1, -1, $"Exposed knob \"{knob.Name}\" targets parameter \"{knob.ParameterKey}\" on \"{targetPath}\", which does not exist.");
                 }
@@ -644,7 +644,7 @@ namespace WallstopStudios.DxAudio
                     continue;
                 }
 
-                if (!TryApplyParameter(context.Built, targetNode, exposed.ParameterKey, knobValue.Value))
+                if (!TryApplyParameter(context.Built, targetNode, exposed.Address, knobValue.Value))
                 {
                     context.Report(topNode, -1, $"Module node \"{instancePath}\" could not apply knob \"{knobValue.Knob}\" to \"{targetPath}.{exposed.ParameterKey}\".");
                 }
@@ -674,41 +674,25 @@ namespace WallstopStudios.DxAudio
             return false;
         }
 
-        private static bool HasTargetParameter(DspGraph graph, int nodeIndex, string parameterKey)
+        private static bool HasTargetParameter(DspGraph graph, int nodeIndex, in DspParameterAddress address)
         {
             if (graph.TryGetSource(nodeIndex, out DspSource source))
             {
-                return source.TryGetParameterDescriptor(parameterKey, out _) || source.TryGetParameter(parameterKey, out _);
+                string key = address.KeyText;
+                return source.TryGetParameterDescriptor(key, out _) || source.TryGetParameter(key, out _);
             }
 
-            if (graph.TryGetChain(nodeIndex, out DspChain chain) && chain != null)
+            if (!graph.TryGetChain(nodeIndex, out DspChain chain))
             {
-                if (!TryParseChainKey(parameterKey, chain.Count, out int effectIndex, out string resolvedKey))
-                {
-                    return false;
-                }
-
-                // As in the chain's own parameter calls, a stage cannot edit the chain while one runs.
-                using DspChain.ParameterScope stages = new(chain);
-                if (0 <= effectIndex)
-                {
-                    DspEffect effect = chain[effectIndex];
-                    return effect.TryGetParameterDescriptor(resolvedKey, out _) || effect.TryGetParameter(resolvedKey, out _);
-                }
-
-                foreach (DspEffect effect in chain)
-                {
-                    if (effect.TryGetParameterDescriptor(resolvedKey, out _) || effect.TryGetParameter(resolvedKey, out _))
-                    {
-                        return true;
-                    }
-                }
+                return false;
             }
 
-            return false;
+            return address.EffectIndex is int effect
+                ? chain.TryGetParameterDescriptor(effect, address.Key, out _) || chain.TryGetParameter(effect, address.Key, out _)
+                : chain.TryGetParameterDescriptor(address.Key, out _) || chain.TryGetParameter(address.Key, out _);
         }
 
-        private static bool TryApplyParameter(DspGraph graph, int nodeIndex, string parameterKey, float value)
+        private static bool TryApplyParameter(DspGraph graph, int nodeIndex, in DspParameterAddress address, float value)
         {
             if (!AudioMath.IsFinite(value))
             {
@@ -717,92 +701,30 @@ namespace WallstopStudios.DxAudio
 
             if (graph.TryGetSource(nodeIndex, out DspSource source))
             {
-                return source.TrySetParameter(parameterKey, value);
+                return source.TrySetParameter(address.KeyText, value);
             }
 
-            if (graph.TryGetChain(nodeIndex, out DspChain chain) && chain != null)
+            if (!graph.TryGetChain(nodeIndex, out DspChain chain))
             {
-                if (!TryParseChainKey(parameterKey, chain.Count, out int effectIndex, out string resolvedKey))
-                {
-                    return false;
-                }
+                return false;
+            }
 
-                // As in the chain's own parameter calls, a stage cannot edit the chain while one runs.
-                using DspChain.ParameterScope stages = new(chain);
-                if (0 <= effectIndex)
-                {
-                    return chain[effectIndex].TrySetParameter(resolvedKey, value);
-                }
+            if (address.EffectIndex is int index)
+            {
+                return chain.TrySetParameter(index, address.Key, value);
+            }
 
-                foreach (DspEffect effect in chain)
+            // As in the chain's own parameter calls, a stage cannot edit the chain while one runs.
+            using DspChain.ParameterScope stages = new(chain);
+            foreach (DspEffect effect in chain)
+            {
+                if (effect.TrySetParameter(address.Key, value))
                 {
-                    if (effect.TrySetParameter(resolvedKey, value))
-                    {
-                        return true;
-                    }
+                    return true;
                 }
             }
 
             return false;
-        }
-
-        private static bool TryParseChainKey(string parameterKey, int effectCount, out int effectIndex, out string resolvedKey)
-        {
-            int dot = parameterKey.IndexOf('.');
-            if (dot < 0)
-            {
-                effectIndex = -1;
-                resolvedKey = parameterKey;
-                return true;
-            }
-
-            if (dot == 0 || parameterKey.Length - 1 <= dot)
-            {
-                effectIndex = -1;
-                resolvedKey = string.Empty;
-                return false;
-            }
-
-            int parsed = 0;
-            for (int i = 0; i < dot; ++i)
-            {
-                char ch = parameterKey[i];
-                if (ch < '0' || '9' < ch)
-                {
-                    effectIndex = -1;
-                    resolvedKey = string.Empty;
-                    return false;
-                }
-
-                int digit = ch - '0';
-                if ((int.MaxValue - digit) / 10 < parsed)
-                {
-                    effectIndex = -1;
-                    resolvedKey = string.Empty;
-                    return false;
-                }
-
-                parsed = (parsed * 10) + digit;
-            }
-
-            if (effectCount <= parsed)
-            {
-                effectIndex = -1;
-                resolvedKey = string.Empty;
-                return false;
-            }
-
-            string suffix = parameterKey.Substring(dot + 1);
-            if (string.IsNullOrWhiteSpace(suffix))
-            {
-                effectIndex = -1;
-                resolvedKey = string.Empty;
-                return false;
-            }
-
-            effectIndex = parsed;
-            resolvedKey = suffix;
-            return true;
         }
 
         private static int FindNodeIndex(IReadOnlyList<DspModuleNodeDefinition> nodes, string name)

@@ -226,7 +226,7 @@ namespace WallstopStudios.DxAudio
                     return false;
                 }
 
-                renderKnobs.Add(new SfxRenderKnob(exposed.NodePath, exposed.ParameterKey, knobValue.Value));
+                renderKnobs.Add(new SfxRenderKnob(exposed.Address, knobValue.Value));
             }
 
             int resolvedSampleRate = 0 < sampleRate ? sampleRate : (0 < candidate.SampleRate ? candidate.SampleRate : DspVibeDefinition.DefaultSampleRate);

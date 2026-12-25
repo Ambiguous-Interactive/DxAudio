@@ -349,10 +349,10 @@ namespace WallstopStudios.DxAudio.Tests
 
             DspRenderer renderer = new();
             Assert.That(renderer.TryPrepare(graph, SampleRate, BlockFrames, Channels, 42UL, TotalFrames), Is.True);
-            Assert.That(renderer.TryScheduleParameter(0L, "hit", "trigger", 0.9f), Is.True);
-            Assert.That(renderer.TryScheduleParameter(37L, "filter", "frequencyHz", 4_200f), Is.True);
-            Assert.That(renderer.TryScheduleParameter(513L, "osc", "frequencyHz", 440f), Is.True);
-            Assert.That(renderer.TryScheduleParameter(1_025L, "bed", "gain", 0.05f), Is.True);
+            Assert.That(renderer.TryScheduleParameter(0L, new("hit", "trigger"), 0.9f), Is.True);
+            Assert.That(renderer.TryScheduleParameter(37L, new("filter", "frequencyHz"), 4_200f), Is.True);
+            Assert.That(renderer.TryScheduleParameter(513L, new("osc", "frequencyHz"), 440f), Is.True);
+            Assert.That(renderer.TryScheduleParameter(1_025L, new("bed", "gain"), 0.05f), Is.True);
 
             float[] chunk = new float[113 * Channels];
             long renderedTotal = 0L;
@@ -390,7 +390,7 @@ namespace WallstopStudios.DxAudio.Tests
             Assert.That(inputGraph.TryAddNode(inputChain, "in", out int inNode), Is.True);
             DspRenderer inputRenderer = new();
             Assert.That(inputRenderer.TryPrepare(inputGraph, inNode, inNode, SampleRate, BlockFrames, Channels, 9UL, TotalFrames, out _), Is.True);
-            Assert.That(inputRenderer.TryScheduleParameter(200L, "in", "frequencyHz", 4_000f), Is.True);
+            Assert.That(inputRenderer.TryScheduleParameter(200L, new("in", "frequencyHz"), 4_000f), Is.True);
             float[] sourceChunk = new float[113 * Channels];
             long inputRenderedTotal = 0L;
             bool inputStalled = false;

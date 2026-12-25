@@ -55,7 +55,7 @@ namespace WallstopStudios.DxAudio
 
             DspModuleEdgeDefinition[] edges =
             {
-                DspModuleEdgeDefinition.ForModulation("drift", "voice", "frequencyHz", 0.5f),
+                DspModuleEdgeDefinition.ForModulation("drift", new("voice", "frequencyHz"), 0.5f),
                 DspModuleEdgeDefinition.ForAudio("voice", "sum"),
                 DspModuleEdgeDefinition.ForAudio("hiss", "sum"),
                 DspModuleEdgeDefinition.ForAudio("sum", "lofi"),
@@ -154,7 +154,7 @@ namespace WallstopStudios.DxAudio
                 DspModuleEdgeDefinition.ForAudio("pad", "sum"),
                 DspModuleEdgeDefinition.ForAudio("bed", "sum"),
                 DspModuleEdgeDefinition.ForAudio("sum", "space"),
-                DspModuleEdgeDefinition.ForModulation("drift", "space", "frequencyHz", 350f, 0f, 0),
+                DspModuleEdgeDefinition.ForModulation("drift", new("space", "frequencyHz", 0), 350f),
             };
 
             DspExposedKnob[] knobs =
@@ -248,7 +248,7 @@ namespace WallstopStudios.DxAudio
                 DspModuleEdgeDefinition.ForAudio("sub", "sum"),
                 DspModuleEdgeDefinition.ForAudio("metal", "sum"),
                 DspModuleEdgeDefinition.ForAudio("sum", "darkVerb"),
-                DspModuleEdgeDefinition.ForModulation("drift", "darkVerb", "frequencyHz", 160f, 0f, 0),
+                DspModuleEdgeDefinition.ForModulation("drift", new("darkVerb", "frequencyHz", 0), 160f),
             };
 
             DspExposedKnob[] knobs =

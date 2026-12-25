@@ -572,7 +572,7 @@ namespace WallstopStudios.DxAudio.Tests
             Assert.That(renderer.TryPrepare(graph, SampleRate, 256, Channels, TestSeed, RenderFrames), Is.True);
             if (!string.IsNullOrEmpty(triggerNodePath))
             {
-                Assert.That(renderer.TryScheduleEvent(new DspParameterEvent(0L, triggerNodePath, "trigger", 1f)), Is.True);
+                Assert.That(renderer.TryScheduleParameter(0L, new(triggerNodePath, "trigger"), 1f), Is.True);
             }
 
             float[] output = new float[RenderFrames * Channels];
@@ -818,7 +818,7 @@ namespace WallstopStudios.DxAudio.Tests
                 {
                     DspModuleEdgeDefinition.ForAudio("low", "bus"),
                     DspModuleEdgeDefinition.ForAudio("high", "bus"),
-                    DspModuleEdgeDefinition.ForModulation("lfo", "bus", "frequencyHz", 300f, 1_200f, 0),
+                    DspModuleEdgeDefinition.ForModulation("lfo", new("bus", "frequencyHz", 0), 300f, 1_200f),
                 },
                 string.Empty,
                 "bus",
@@ -847,6 +847,8 @@ namespace WallstopStudios.DxAudio.Tests
             Assert.That(imported.LoopLength, Is.EqualTo(parent.LoopLength));
             Assert.That(imported.ExposedKnobs.Count, Is.EqualTo(1));
             Assert.That(imported.ExposedKnobs[0], Is.EqualTo(parent.ExposedKnobs[0]));
+            DspModuleEdgeDefinition modulation = imported.Edges[2];
+            Assert.That((modulation.ParameterKey, modulation.TargetEffectIndex), Is.EqualTo(("frequencyHz", 0)));
 
             float[] expectedSamples = RenderModule(parent, null);
             float[] actualSamples = RenderModule(imported, null);

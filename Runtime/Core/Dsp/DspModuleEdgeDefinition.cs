@@ -24,27 +24,29 @@ namespace WallstopStudios.DxAudio
         /// <summary>Zero-based chain effect index for a modulation target, or -1 to resolve automatically.</summary>
         public int TargetEffectIndex { get; }
 
-        private DspModuleEdgeDefinition(string from, string to, DspPortKind kind, string parameterKey, float attenuator, float offset, int targetEffectIndex)
+        /// <summary>The parameter that a control modulation edge drives.</summary>
+        internal DspParameterAddress Target => DspParameterAddress.OfEdge(To, ParameterKey, TargetEffectIndex);
+
+        private DspModuleEdgeDefinition(DspNodePath from, in DspParameterAddress to, DspPortKind kind, float attenuator, float offset)
         {
-            From = from ?? string.Empty;
-            To = to ?? string.Empty;
+            From = from.Text;
+            To = to.Node.Text;
             Kind = kind;
-            ParameterKey = parameterKey ?? string.Empty;
+            (ParameterKey, TargetEffectIndex) = to.ToEdge();
             Attenuator = attenuator;
             Offset = offset;
-            TargetEffectIndex = targetEffectIndex;
         }
 
-        /// <summary>Creates an audio edge from <paramref name="from"/> to <paramref name="to"/>.</summary>
-        public static DspModuleEdgeDefinition ForAudio(string from, string to)
+        /// <summary>Creates an audio edge. Pass two nodes of the module, or their names.</summary>
+        public static DspModuleEdgeDefinition ForAudio(DspNodePath from, DspNodePath to)
         {
-            return new DspModuleEdgeDefinition(from, to, DspPortKind.Audio, string.Empty, 1f, 0f, -1);
+            return new DspModuleEdgeDefinition(from, new DspParameterAddress(to, null), DspPortKind.Audio, 1f, 0f);
         }
 
-        /// <summary>Creates a control modulation edge from <paramref name="from"/> to <paramref name="to"/> targeting <paramref name="parameterKey"/>.</summary>
-        public static DspModuleEdgeDefinition ForModulation(string from, string to, string parameterKey, float attenuator = 1f, float offset = 0f, int targetEffectIndex = -1)
+        /// <summary>Creates a control modulation edge, which drives the parameter <paramref name="to"/> from the control source <paramref name="from"/>.</summary>
+        public static DspModuleEdgeDefinition ForModulation(DspNodePath from, in DspParameterAddress to, float attenuator = 1f, float offset = 0f)
         {
-            return new DspModuleEdgeDefinition(from, to, DspPortKind.Control, parameterKey, attenuator, offset, targetEffectIndex);
+            return new DspModuleEdgeDefinition(from, to, DspPortKind.Control, attenuator, offset);
         }
     }
 }

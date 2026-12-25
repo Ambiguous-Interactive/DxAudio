@@ -92,11 +92,11 @@ namespace WallstopStudios.DxAudio.Tests.Editor
         public void LiveControlWritesAndReadsReuseTheBoundSlot()
         {
             DspLiveParameterChannel channel = new(1);
-            Assert.That(channel.TryBind("osc", "gain", out int slot), Is.True);
+            Assert.That(channel.TryBind(new("osc", "gain"), out int slot), Is.True);
             int delivered = 0;
             void UpdateLevel()
             {
-                if (channel.TryWrite("osc", "gain", 0.25f) && channel.TryWrite(slot, 0.5f) && channel.TryReadNext(out _, out _, out float level) && level == 0.5f)
+                if (channel.TryWrite(new("osc", "gain"), 0.25f) && channel.TryWriteBound(slot, 0.5f) && channel.TryReadNext(out _, out float level) && level == 0.5f)
                 {
                     ++delivered;
                 }
@@ -125,15 +125,15 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             DspLiveGraphProducer producer = new();
             Assert.That(producer.TryPrepare(graph, 48_000, 256, 2, 17UL), Is.True);
             DspLiveParameterChannel channel = new(2);
-            Assert.That(channel.TryBind("kick", "trigger", out int hit), Is.True);
-            Assert.That(channel.TryBind("kick", "accent", out int level), Is.True);
-            Assert.That(producer.WarmParameter("kick", "trigger"), Is.True);
-            Assert.That(producer.WarmParameter("kick", "accent"), Is.True);
+            Assert.That(channel.TryBind(new("kick", "trigger"), out int hit), Is.True);
+            Assert.That(channel.TryBind(new("kick", "accent"), out int level), Is.True);
+            Assert.That(producer.WarmParameter(new("kick", "trigger")), Is.True);
+            Assert.That(producer.WarmParameter(new("kick", "accent")), Is.True);
 
             int hits = 0;
             void Strike()
             {
-                if (channel.TryWrite(level, 0.5f) && channel.TryWrite(hit, 1f) && producer.DrainParameters(channel) == 2)
+                if (channel.TryWriteBound(level, 0.5f) && channel.TryWriteBound(hit, 1f) && producer.DrainParameters(channel) == 2)
                 {
                     ++hits;
                 }
@@ -160,7 +160,7 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             DspGraph graph = new();
             Assert.That(graph.TryAddSource(new DspPolyBlepOscillator(), "osc", out _), Is.True);
             Assert.That(voice.TryPrepare(graph, 192_000, 2, 17UL, long.MaxValue, out string error), Is.True, error);
-            Assert.That(voice.TryBindParameter("osc", "gain", out int level), Is.True);
+            Assert.That(voice.TryBindParameter(new("osc", "gain"), out int level), Is.True);
             Assert.That(voice.StartLive(), Is.True);
 
             const int Frames = 256;
@@ -169,7 +169,7 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             int updates = 0;
             void Render()
             {
-                if ((calls & 31) == 0 && voice.TrySetParameter(level, (calls & 32) == 0 ? 0.125f : 0.5f) && voice.TrySetVolume(0.75f) && voice.TrySetPan(0.25f))
+                if ((calls & 31) == 0 && voice.TrySetBoundParameter(level, (calls & 32) == 0 ? 0.125f : 0.5f) && voice.TrySetVolume(0.75f) && voice.TrySetPan(0.25f))
                 {
                     ++updates;
                 }
@@ -696,7 +696,7 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             made.DestroyNow(gone);
             SfxCueOptions cue = new SfxCueOptions(new[] { new SfxVariant(Clip(made)) }).WithKey("hit").WithFollowsTakeOf(Cue(made));
             MusicTrackOptions track = new MusicTrackOptions().WithClip(Clip(made)).WithContext("calm");
-            SfxRenderKnob knob = new("osc", "frequency", 440f);
+            SfxRenderKnob knob = new(new("osc", "frequency"), 440f);
             int[] hashes = new int[5];
             Action hash = () =>
             {
@@ -1221,10 +1221,10 @@ namespace WallstopStudios.DxAudio.Tests.Editor
 
             DspRenderer renderer = new();
             Assert.That(renderer.TryPrepare(graph, Rate, BlockFrames, Channels, 42UL, TotalFrames), Is.True);
-            Assert.That(renderer.TryScheduleParameter(0L, "hit", "trigger", 0.9f), Is.True);
-            Assert.That(renderer.TryScheduleParameter(37L, "filter", "frequencyHz", 4_200f), Is.True);
-            Assert.That(renderer.TryScheduleParameter(513L, "osc", "frequencyHz", 440f), Is.True);
-            Assert.That(renderer.TryScheduleParameter(1_025L, "bed", "gain", 0.05f), Is.True);
+            Assert.That(renderer.TryScheduleParameter(0L, new("hit", "trigger"), 0.9f), Is.True);
+            Assert.That(renderer.TryScheduleParameter(37L, new("filter", "frequencyHz"), 4_200f), Is.True);
+            Assert.That(renderer.TryScheduleParameter(513L, new("osc", "frequencyHz"), 440f), Is.True);
+            Assert.That(renderer.TryScheduleParameter(1_025L, new("bed", "gain"), 0.05f), Is.True);
 
             float[] chunk = new float[113 * Channels];
             bool stalled = false;
@@ -1259,7 +1259,7 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             Assert.That(inputGraph.TryAddNode(inputChain, "in", out int inNode), Is.True);
             DspRenderer inputRenderer = new();
             Assert.That(inputRenderer.TryPrepare(inputGraph, inNode, inNode, Rate, BlockFrames, Channels, 9UL, TotalFrames, out _), Is.True);
-            Assert.That(inputRenderer.TryScheduleParameter(200L, "in", "frequencyHz", 4_000f), Is.True);
+            Assert.That(inputRenderer.TryScheduleParameter(200L, new("in", "frequencyHz"), 4_000f), Is.True);
             float[] sourceChunk = new float[113 * Channels];
             bool inputStalled = false;
 
@@ -1311,7 +1311,7 @@ namespace WallstopStudios.DxAudio.Tests.Editor
                 graph,
                 seed: 101UL,
                 lengthSeconds: 0.1f,
-                knobs: new[] { new SfxRenderKnob("hit", "baseFrequencyHz", 240f) },
+                knobs: new[] { new SfxRenderKnob(new("hit", "baseFrequencyHz"), 240f) },
                 sampleRate: 16_000,
                 channels: 1
             );
@@ -1319,7 +1319,7 @@ namespace WallstopStudios.DxAudio.Tests.Editor
                 graph,
                 seed: 202UL,
                 lengthSeconds: 0.1f,
-                knobs: new[] { new SfxRenderKnob("hit", "baseFrequencyHz", 320f) },
+                knobs: new[] { new SfxRenderKnob(new("hit", "baseFrequencyHz"), 320f) },
                 sampleRate: 16_000,
                 channels: 1
             );
@@ -1412,7 +1412,10 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             SfxCue invalidCue = made.Track(
                 SfxCue.Create(
                     new SfxCueOptions(
-                        new[] { SfxVariant.FromRecipe(new SfxRenderRecipe(graph, seed: 404UL, lengthSeconds: 0.1f, knobs: new[] { new SfxRenderKnob("hit", "missingKnob", 1f) })) }
+                        new[]
+                        {
+                            SfxVariant.FromRecipe(new SfxRenderRecipe(graph, seed: 404UL, lengthSeconds: 0.1f, knobs: new[] { new SfxRenderKnob(new("hit", "missingKnob"), 1f) })),
+                        }
                     )
                     {
                         MinimumIntervalSeconds = 0f,
@@ -1500,7 +1503,7 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             DspKarplusStringAsset pluckAsset = made.Track(DspKarplusStringAsset.Create(new DspKarplusStringOptions { FrequencyHz = 260f, DecaySeconds = 0.3f }));
             DspGraphAsset graph = made.Track(DspGraphAsset.CreateSourceGraph(new[] { DspGraphNode.ForSource("pluck", pluckAsset) }, null, "pluck"));
             SfxRenderRecipe baseRecipe = new(graph, seed: 505UL, lengthSeconds: 0.1f, sampleRate: 16_000, channels: 1);
-            SfxVariant[] variants = SfxVariant.FromRecipeVariations(baseRecipe, 4, new[] { new SfxRenderKnobRange("pluck", "frequencyHz", 200f, 340f) });
+            SfxVariant[] variants = SfxVariant.FromRecipeVariations(baseRecipe, 4, new[] { new SfxRenderKnobRange(new("pluck", "frequencyHz"), 200f, 340f) });
             SfxCue cue = made.Track(SfxCue.Create(new SfxCueOptions(variants) { Key = "multi-pluck", MinimumIntervalSeconds = 0f }));
             SfxPlayer player = SfxPlayer(made, SfxLibrary.Create(new[] { cue }, voiceCount: 1));
             AudioSource voice = player.GetComponentInChildren<AudioSource>();
@@ -2083,9 +2086,9 @@ namespace WallstopStudios.DxAudio.Tests.Editor
                     && host.TrySetPlayChainParameter(0, "quality", quality)
                     && host.TrySetBusParameter("frequencyHz", frequency)
                     && host.TrySetBusParameter(0, "quality", quality)
-                    && host.TrySetGraphParameter("branch", "frequencyHz", frequency)
-                    && host.TrySetGraphParameter("branch", 0, "quality", quality)
-                    && host.TrySetGraphParameter("osc", "gain", gain)
+                    && host.TrySetGraphParameter(new("branch", "frequencyHz"), frequency)
+                    && host.TrySetGraphParameter(new("branch", "quality", 0), quality)
+                    && host.TrySetGraphParameter(new("osc", "gain"), gain)
                     && mixBus.TrySetParameter("frequencyHz", frequency)
                     && mixBus.TrySetParameter(0, "quality", quality);
 
@@ -2156,8 +2159,8 @@ namespace WallstopStudios.DxAudio.Tests.Editor
                     && target.TrySetChainParameter("quality", 0.9f)
                     && target.TrySetPlayChainParameter("frequencyHz", 700f)
                     && target.TrySetBusParameter("frequencyHz", 700f)
-                    && target.TrySetGraphParameter("branch", "frequencyHz", 700f)
-                    && target.TrySetGraphParameter("osc", "gain", 0.3f)
+                    && target.TrySetGraphParameter(new("branch", "frequencyHz"), 700f)
+                    && target.TrySetGraphParameter(new("osc", "gain"), 0.3f)
                 )
                 {
                     ++freshUpdated;
