@@ -330,7 +330,7 @@ namespace WallstopStudios.DxAudio.Editor
                         effectAssets.Add(effectAsset);
                     }
 
-                    DspChainAsset chainAsset = DspChainAsset.Create(new DspChainOptions { Effects = effectAssets });
+                    DspChainAsset chainAsset = DspChainAsset.Create(new(effectAssets));
                     chainAsset.name = node.Name;
                     createdSubAssets.Add(chainAsset);
                     nodes.Add(new DspGraphNode(node.Name, chainAsset));

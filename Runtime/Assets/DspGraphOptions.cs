@@ -25,7 +25,7 @@ namespace WallstopStudios.DxAudio
         /// <summary>The node that the signal leaves. Every graph needs one.</summary>
         public DspNodePath OutputNode { readonly get; set; }
 
-        /// <summary>The parameters that a parent graph, a cue or a vibe can set when it uses this graph. Null is none.</summary>
+        /// <summary>The parameters that a parent graph or a vibe can set by name, within a range. Null is none.</summary>
         public IEnumerable<DspExposedKnob> ExposedKnobs { readonly get; set; }
 
         /// <summary>The length of the loop that the graph plays. The default is <see cref="DspLoopLength.None"/>.</summary>

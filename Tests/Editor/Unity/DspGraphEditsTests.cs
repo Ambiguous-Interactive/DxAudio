@@ -212,6 +212,60 @@ namespace WallstopStudios.DxAudio.Tests.Editor
         }
 
         [Test]
+        public void EncapsulationAndUnpackingKeepTheKnobsAndTheLoop()
+        {
+            using MadeObjects made = new();
+            DspPolyBlepOscillatorAsset low = made.Track(DspPolyBlepOscillatorAsset.Create(DspPolyBlepOscillatorOptions.Default));
+            DspPolyBlepOscillatorAsset high = made.Track(DspPolyBlepOscillatorAsset.Create(DspPolyBlepOscillatorOptions.Default));
+            DspExposedKnob lowPitch = new("Low pitch", new("low", "frequencyHz"), 110f, 55f, 220f);
+            DspExposedKnob highPitch = new("High pitch", new("high", "frequencyHz"), 880f, 440f, 1_760f);
+            DspLoopLength loop = DspLoopLength.FromBars(1, 120f);
+            DspGraphAsset graph = made.Track(
+                DspGraphAsset.Create(
+                    new DspGraphOptions
+                    {
+                        Nodes = new[] { DspGraphNode.ForSource("low", low), DspGraphNode.ForSource("high", high), new DspGraphNode("out", null) },
+                        Edges = new[] { new DspGraphEdge("low", "out"), new DspGraphEdge("high", "out") },
+                        OutputNode = "out",
+                        ExposedKnobs = new[] { lowPitch, highPitch },
+                        LoopLength = loop,
+                    }
+                )
+            );
+            string graphPath = AssetDatabase.GenerateUniqueAssetPath("Assets/DxAudioLoopedGraph.asset");
+            string modulePath = AssetDatabase.GenerateUniqueAssetPath("Assets/DxAudioLoopedModule.asset");
+            try
+            {
+                AssetDatabase.CreateAsset(graph, graphPath);
+                AssetDatabase.AddObjectToAsset(low, graph);
+                AssetDatabase.AddObjectToAsset(high, graph);
+                DspGraphEdits edits = new(graph);
+                Assert.That(edits.TryEncapsulate(new[] { 0 }, modulePath, Vector2.one, out int index, out string error), Is.True, error);
+
+                DspGraphAsset module = graph.Nodes[index].Module;
+                string lowPath = graph.Nodes[index].Name + "/low";
+                DspExposedKnob[] moved = { new("Low pitch", new(lowPath, "frequencyHz"), 110f, 55f, 220f), highPitch };
+                Assert.That(module.ExposedKnobs, Is.EqualTo(new[] { lowPitch }));
+                Assert.That(module.LoopLength, Is.EqualTo(loop));
+                Assert.That(graph.ExposedKnobs, Is.EqualTo(moved));
+                Assert.That(graph.LoopLength, Is.EqualTo(loop));
+
+                Assert.That(edits.TryUnpack(index, Vector2.zero, out string reason), Is.True, reason);
+                Assert.That(graph.IndexOfNode(lowPath), Is.EqualTo(index));
+                Assert.That(graph.ExposedKnobs, Is.EqualTo(moved));
+                Assert.That(graph.LoopLength, Is.EqualTo(loop));
+            }
+            finally
+            {
+                AssetDatabase.DeleteAsset(graphPath);
+                if (AssetDatabase.LoadMainAssetAtPath(modulePath) != null)
+                {
+                    AssetDatabase.DeleteAsset(modulePath);
+                }
+            }
+        }
+
+        [Test]
         public void EncapsulationNamesAnEdgeWhenTheSelectionHasTwoInputs()
         {
             using MadeObjects made = new();

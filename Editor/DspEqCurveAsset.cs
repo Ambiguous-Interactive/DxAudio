@@ -197,7 +197,7 @@ namespace WallstopStudios.DxAudio.Editor
                     effects.Add(stage);
                 }
 
-                chain = DspChainAsset.Create(new DspChainOptions { Effects = effects });
+                chain = DspChainAsset.Create(new(effects));
                 chain.SetDrawnEq(new DspChainAsset.DrawnEqSettings(target, sampleRate, bandLimit, generated), effects);
                 AssetDatabase.CreateAsset(chain, path);
                 if (!AssetDatabase.Contains(chain))

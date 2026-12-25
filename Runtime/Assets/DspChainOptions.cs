@@ -19,6 +19,12 @@ namespace WallstopStudios.DxAudio
             Effects = effects;
         }
 
+        /// <summary>Creates options with a list of <paramref name="effects"/>, in the order the signal meets them.</summary>
+        public DspChainOptions(IEnumerable<DspEffectAsset> effects)
+        {
+            Effects = effects;
+        }
+
         public readonly DspChainOptions WithEffects(IEnumerable<DspEffectAsset> effects)
         {
             DspChainOptions copy = this;

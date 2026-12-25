@@ -103,7 +103,6 @@ namespace WallstopStudios.DxAudio.Tests.Editor
                 if (setting.PropertyType == typeof(DspNodePath))
                 {
                     expected = expected.ToString();
-                    actual ??= string.Empty;
                 }
                 else if (expected == null && SettingValues.ItemOf(setting.PropertyType) != null)
                 {
@@ -138,7 +137,29 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             }
 
             ScriptableObject menu = made.Track(ScriptableObject.CreateInstance(AssetType(optionsType)));
+            foreach (PropertyInfo node in settings.FindAll(setting => setting.PropertyType == typeof(DspNodePath)))
+            {
+                // Unity saves the null of a new asset as empty text.
+                Assert.That(string.IsNullOrEmpty((string)menu.GetType().GetProperty(node.Name).GetValue(menu)), Is.True, node.Name);
+                settings.Remove(node);
+            }
+
             AssertHolds(menu, Activator.CreateInstance(optionsType), settings, "from the create menu");
+        }
+
+        [Test]
+        public void AChainTakesItsEffectsOneByOneOrAsAList()
+        {
+            using MadeObjects made = new();
+            DspEffectAsset filter = made.Track(DspFilterAsset.Create(DspFilterOptions.Default));
+            DspEffectAsset delay = made.Track(DspDelayAsset.Create(DspDelayOptions.Default));
+            DspEffectAsset[] effects = { filter, delay };
+
+            Assert.That(made.Track(DspChainAsset.Create(new(filter, delay))).Effects, Is.EqualTo(effects));
+            Assert.That(made.Track(DspChainAsset.Create(new(effects))).Effects, Is.EqualTo(effects));
+            Assert.That(made.Track(DspChainAsset.Create(new(new List<DspEffectAsset>(effects)))).Effects, Is.EqualTo(effects));
+            Assert.That(made.Track(DspChainAsset.Create(new(null))).Effects, Is.Empty);
+            Assert.That(made.Track(DspChainAsset.Create(new())).Effects, Is.Empty);
         }
 
         [TestCase(typeof(DspChainOptions), 1)]

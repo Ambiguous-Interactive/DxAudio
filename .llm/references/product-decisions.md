@@ -199,8 +199,8 @@ includes the limits in the Inspector and a JSON round trip. A new struct needs a
 there only for a list or a pattern, which a source or effect takes through a method. Name a struct that builds something
 else, such as `DspDrumPatternOptions`, in `DspOptionsTests.OtherOptionsTypes`.
 
-A chain, a graph and a vibe keep each setting as it is, because `FindProblems` reports one that cannot play. Their lists are
-`IEnumerable<T>`, which the asset copies and the options compare by reference. A graph has one factory: with no
+A chain, a graph and a vibe keep each setting as it is. `FindProblems` of a graph or a vibe reports one that cannot play, and
+a chain skips an empty slot. Their lists are `IEnumerable<T>`, which the asset copies and the options compare by reference. A graph has one factory: with no
 `InputNode` it takes no signal, so its sources make the sound.
 
 **Reason:** callers can chain options inline or derive variants from a shared template without mutating the template or
