@@ -5,11 +5,15 @@ namespace WallstopStudios.DxAudio
 
     /// <summary>
     /// Declares a node type for <see cref="DspNodeRegistry"/> with one call for each setting. Export writes the settings
-    /// in this order, import applies them in this order, and the specification lists their choices from it.
+    /// in this order, import applies them in this order, and the specification lists them from it. End the key of a
+    /// setting in its unit, such as <c>decaySeconds</c>. The specification reads the unit from the key, and
+    /// <see cref="DspNodeDescriptor"/> lists the units that it knows.
     /// </summary>
     internal sealed class DspNodeBuilder<TNode>
         where TNode : class
     {
+        internal delegate bool ItemReader<TItem>(DspJsonValue value, out TItem item);
+
         private readonly Func<DspJsonProperty[], DspNodeDescriptor> _describe;
         private readonly List<DspJsonProperty> _properties = new();
 
@@ -29,9 +33,26 @@ namespace WallstopStudios.DxAudio
             return null;
         }
 
+        private static DspJsonValue Schema(string type, params (string Key, DspJsonValue Value)[] details)
+        {
+            DspJsonValue schema = DspJsonValue.Object();
+            schema.Set("type", DspJsonValue.FromString(type));
+            foreach ((string key, DspJsonValue value) in details)
+            {
+                schema.Set(key, value);
+            }
+
+            return schema;
+        }
+
         internal DspNodeBuilder<TNode> Float(string key, Func<TNode, float> get, Action<TNode, float> set)
         {
-            return Property(key, node => DspJsonValue.FromFloat(get(node)), (node, value) => ReadFloat(node, value, set));
+            return Property(
+                key,
+                Schema("number", ("min", DspJsonValue.FromFloat(float.MinValue)), ("max", DspJsonValue.FromFloat(float.MaxValue))),
+                node => DspJsonValue.FromFloat(get(node)),
+                (node, value) => ReadFloat(node, value, set)
+            );
         }
 
         /// <summary>
@@ -40,13 +61,21 @@ namespace WallstopStudios.DxAudio
         /// </summary>
         internal DspNodeBuilder<TNode> OldFloat(string key, Action<TNode, float> set)
         {
-            return Property(key, null, (node, value) => ReadFloat(node, value, set));
+            return Property(key, Schema("number", ("deprecated", DspJsonValue.FromBool(true))), null, (node, value) => ReadFloat(node, value, set));
         }
 
-        internal DspNodeBuilder<TNode> Int(string key, Func<TNode, int> get, Action<TNode, int> set)
+        /// <param name="description">For the specification, a rule that the range does not show, such as a number in the range that the node changes.</param>
+        internal DspNodeBuilder<TNode> Int(string key, Func<TNode, int> get, Action<TNode, int> set, string description = null)
         {
+            DspJsonValue schema = Schema("integer", ("min", DspJsonValue.FromInt(int.MinValue)), ("max", DspJsonValue.FromInt(int.MaxValue)));
+            if (description != null)
+            {
+                schema.Set("description", DspJsonValue.FromString(description));
+            }
+
             return Property(
                 key,
+                schema,
                 node => DspJsonValue.FromInt(get(node)),
                 (node, value) =>
                 {
@@ -65,6 +94,7 @@ namespace WallstopStudios.DxAudio
         {
             return Property(
                 key,
+                Schema("boolean"),
                 node => DspJsonValue.FromBool(get(node)),
                 (node, value) =>
                 {
@@ -83,8 +113,15 @@ namespace WallstopStudios.DxAudio
         internal DspNodeBuilder<TNode> Choice<TEnum>(string key, Func<TNode, TEnum> get, Action<TNode, TEnum> set)
             where TEnum : struct, Enum
         {
+            DspJsonValue names = DspJsonValue.Array();
+            foreach (string name in DspJsonChoices<TEnum>.Names)
+            {
+                names.Add(DspJsonValue.FromString(name));
+            }
+
             return Property(
                 key,
+                Schema("string", ("values", names)),
                 node => DspJsonValue.FromString(DspJsonChoices<TEnum>.NameOf(get(node))),
                 (node, value) =>
                 {
@@ -96,67 +133,108 @@ namespace WallstopStudios.DxAudio
 
                     set(node, choice);
                     return null;
-                },
-                DspJsonChoices<TEnum>.Names
-            );
-        }
-
-        /// <summary>Declares a list of numbers. An empty list is left out of the document.</summary>
-        /// <param name="requirement">What a list that <paramref name="trySet"/> refuses must be.</param>
-        internal DspNodeBuilder<TNode> FloatArray(string key, Func<TNode, int> count, Func<TNode, int, float> get, Func<TNode, float[], bool> trySet, string requirement)
-        {
-            return Property(
-                key,
-                node =>
-                {
-                    int length = count(node);
-                    if (length == 0)
-                    {
-                        return null;
-                    }
-
-                    DspJsonValue array = DspJsonValue.Array();
-                    for (int index = 0; index < length; ++index)
-                    {
-                        array.Add(DspJsonValue.FromFloat(get(node, index)));
-                    }
-
-                    return array;
-                },
-                (node, value) =>
-                {
-                    const string contents = "must be an array of finite numbers";
-                    if (!value.IsArray)
-                    {
-                        return contents;
-                    }
-
-                    int length = value.ArrayItems.Count;
-                    float[] numbers = new float[length];
-                    for (int index = 0; index < length; ++index)
-                    {
-                        if (!value.ArrayItems[index].TryGetSingle(out numbers[index]))
-                        {
-                            return $"{contents}, and \"{key}[{index}]\" is not one";
-                        }
-                    }
-
-                    return trySet(node, numbers) ? null : requirement;
                 }
             );
         }
 
-        /// <summary>Declares a setting that no other method fits. See <see cref="DspJsonProperty"/> for the two functions.</summary>
-        internal DspNodeBuilder<TNode> Property(string key, Func<TNode, DspJsonValue> write, Func<TNode, DspJsonValue, string> read, IReadOnlyList<string> choices = null)
+        /// <summary>Declares a list of numbers. See <see cref="List{TItem}"/> for <paramref name="maximumCount"/> and <paramref name="description"/>.</summary>
+        internal DspNodeBuilder<TNode> FloatArray(
+            string key,
+            Func<TNode, int> count,
+            Func<TNode, int, float> get,
+            Func<TNode, float[], bool> trySet,
+            int maximumCount,
+            string description
+        )
         {
-            Func<object, DspJsonValue> writeNode = write == null ? null : node => write((TNode)node);
-            _properties.Add(new DspJsonProperty(key, choices ?? Array.Empty<string>(), writeNode, (node, value) => read((TNode)node, value)));
-            return this;
+            return List(
+                key,
+                "number",
+                "finite numbers",
+                node =>
+                {
+                    float[] numbers = new float[count(node)];
+                    for (int index = 0; index < numbers.Length; ++index)
+                    {
+                        numbers[index] = get(node, index);
+                    }
+
+                    return numbers;
+                },
+                DspJsonValue.FromFloat,
+                (DspJsonValue value, out float number) => value.TryGetSingle(out number),
+                trySet,
+                maximumCount,
+                description
+            );
+        }
+
+        /// <summary>Declares a list. An empty list is left out of the document, and a document that holds one is refused.</summary>
+        /// <param name="itemType">The JSON type of an item.</param>
+        /// <param name="items">What <paramref name="read"/> takes, to refuse an array with another item.</param>
+        /// <param name="description">What <paramref name="trySet"/> takes, for the specification and to refuse a list: "must contain 1 to <paramref name="maximumCount"/> ...".</param>
+        internal DspNodeBuilder<TNode> List<TItem>(
+            string key,
+            string itemType,
+            string items,
+            Func<TNode, TItem[]> get,
+            Func<TItem, DspJsonValue> write,
+            ItemReader<TItem> read,
+            Func<TNode, TItem[], bool> trySet,
+            int maximumCount,
+            string description
+        )
+        {
+            return Property(
+                key,
+                Schema(
+                    "array",
+                    ("items", DspJsonValue.FromString(itemType)),
+                    ("minItems", DspJsonValue.FromInt(1)),
+                    ("maxItems", DspJsonValue.FromInt(maximumCount)),
+                    ("description", DspJsonValue.FromString(description))
+                ),
+                node =>
+                {
+                    DspJsonValue array = DspJsonValue.Array();
+                    foreach (TItem item in get(node))
+                    {
+                        array.Add(write(item));
+                    }
+
+                    return array.ArrayItems.Count == 0 ? null : array;
+                },
+                (node, value) =>
+                {
+                    if (!value.IsArray)
+                    {
+                        return $"must be an array of {items}";
+                    }
+
+                    TItem[] list = new TItem[value.ArrayItems.Count];
+                    for (int index = 0; index < list.Length; ++index)
+                    {
+                        if (!read(value.ArrayItems[index], out list[index]))
+                        {
+                            return $"must be an array of {items}, and \"{key}[{index}]\" is not one";
+                        }
+                    }
+
+                    return trySet(node, list) ? null : $"must contain 1 to {maximumCount} {description}";
+                }
+            );
         }
 
         internal DspNodeDescriptor Build()
         {
             return _describe(_properties.ToArray());
+        }
+
+        private DspNodeBuilder<TNode> Property(string key, DspJsonValue schema, Func<TNode, DspJsonValue> write, Func<TNode, DspJsonValue, string> read)
+        {
+            Func<object, DspJsonValue> writeNode = write == null ? null : node => write((TNode)node);
+            _properties.Add(new DspJsonProperty(key, schema, writeNode, (node, value) => read((TNode)node, value)));
+            return this;
         }
     }
 }

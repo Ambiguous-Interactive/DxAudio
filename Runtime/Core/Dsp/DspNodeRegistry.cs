@@ -76,6 +76,14 @@ namespace WallstopStudios.DxAudio
         }
 
         /// <summary>Generates the machine-readable JSON specification of the <c>dxaudio-graph</c> schema from this registry.</summary>
+        /// <remarks>
+        /// Each node lists its <c>properties</c>, the settings that a document holds, and its <c>parameters</c>, the sockets
+        /// that an edge or a live change names. A setting has a type, a default, and a range and a unit where there is one.
+        /// An import moves a number outside its range to the nearest end, and refuses a value of another type. A
+        /// <c>description</c> is a rule that the rest of the entry does not show, and a <c>deprecated</c> setting is one that
+        /// only an older document has. The specification does not describe the document around the nodes, or what a chain or a
+        /// module holds.
+        /// </remarks>
         public static string GenerateSpecificationJson()
         {
             DspJsonValue root = DspJsonValue.Object();
@@ -110,6 +118,7 @@ namespace WallstopStudios.DxAudio
 
                 entry.Set("parameters", parametersArray);
                 entry.Set("choices", DescribeChoices(descriptor));
+                entry.Set("properties", descriptor.DescribeProperties());
                 nodesArray.Add(entry);
             }
 
@@ -151,21 +160,13 @@ namespace WallstopStudios.DxAudio
             DspJsonValue choices = DspJsonValue.Array();
             foreach (DspJsonProperty property in descriptor.Properties)
             {
-                if (property.Choices.Count == 0)
+                if (property.Schema.TryGetProperty("values", out DspJsonValue values))
                 {
-                    continue;
+                    DspJsonValue choice = DspJsonValue.Object();
+                    choice.Set("key", DspJsonValue.FromString(property.Key));
+                    choice.Set("values", values);
+                    choices.Add(choice);
                 }
-
-                DspJsonValue values = DspJsonValue.Array();
-                foreach (string name in property.Choices)
-                {
-                    values.Add(DspJsonValue.FromString(name));
-                }
-
-                DspJsonValue choice = DspJsonValue.Object();
-                choice.Set("key", DspJsonValue.FromString(property.Key));
-                choice.Set("values", values);
-                choices.Add(choice);
             }
 
             return choices;
@@ -272,51 +273,31 @@ namespace WallstopStudios.DxAudio
             return (!isWeighted || pick.ChoiceCount == count) && pick.TrySetChoices(weights, count, values);
         }
 
-        private static DspJsonValue WriteTones(DspToneBank bank)
+        private static DspJsonValue WriteTone(DspTone tone)
         {
-            DspJsonValue tones = DspJsonValue.Array();
-            foreach (DspTone tone in bank.CopyTones())
-            {
-                DspJsonValue item = DspJsonValue.Object();
-                item.Set("ratio", DspJsonValue.FromFloat(tone.Ratio));
-                item.Set("amplitude", DspJsonValue.FromFloat(tone.Amplitude));
-                tones.Add(item);
-            }
-
-            return tones;
+            DspJsonValue value = DspJsonValue.Object();
+            value.Set("ratio", DspJsonValue.FromFloat(tone.Ratio));
+            value.Set("amplitude", DspJsonValue.FromFloat(tone.Amplitude));
+            return value;
         }
 
-        private static string ReadTones(DspToneBank bank, DspJsonValue value)
+        private static bool TryReadTone(DspJsonValue value, out DspTone tone)
         {
-            const string contents = "must be an array of objects with only a finite \"ratio\" and a finite \"amplitude\"";
-            if (!value.IsArray)
+            if (
+                !value.IsObject
+                || value.ObjectEntries.Count != 2
+                || !value.TryGetProperty("ratio", out DspJsonValue ratio)
+                || !ratio.TryGetSingle(out float ratioValue)
+                || !value.TryGetProperty("amplitude", out DspJsonValue amplitude)
+                || !amplitude.TryGetSingle(out float amplitudeValue)
+            )
             {
-                return contents;
+                tone = new DspTone();
+                return false;
             }
 
-            int count = value.ArrayItems.Count;
-            DspTone[] tones = new DspTone[count];
-            for (int index = 0; index < count; ++index)
-            {
-                DspJsonValue item = value.ArrayItems[index];
-                if (
-                    !item.IsObject
-                    || item.ObjectEntries.Count != 2
-                    || !item.TryGetProperty("ratio", out DspJsonValue ratio)
-                    || !ratio.TryGetSingle(out float ratioValue)
-                    || !item.TryGetProperty("amplitude", out DspJsonValue amplitude)
-                    || !amplitude.TryGetSingle(out float amplitudeValue)
-                )
-                {
-                    return $"{contents}, and \"tones[{index}]\" is not one";
-                }
-
-                tones[index] = new DspTone(ratioValue, amplitudeValue);
-            }
-
-            return bank.TrySetTones(tones, count)
-                ? null
-                : $"must contain 1 to {DspToneBank.MaximumTones} tones with a ratio above 0 and an amplitude of at least 0, and one amplitude above 0";
+            tone = new DspTone(ratioValue, amplitudeValue);
+            return true;
         }
 
         private static DspNodeDescriptor[] BuildDescriptors()
@@ -391,14 +372,29 @@ namespace WallstopStudios.DxAudio
                     .Float("baseFrequencyHz", node => node.BaseFrequencyHz, (node, value) => node.BaseFrequencyHz = value)
                     .Float("pulseWidth", node => node.PulseWidth, (node, value) => node.PulseWidth = value)
                     .Float("gain", node => node.Gain, (node, value) => node.Gain = value)
-                    .Property("tones", WriteTones, ReadTones)
+                    .List(
+                        "tones",
+                        "object",
+                        "objects with only a finite \"ratio\" and a finite \"amplitude\"",
+                        node => node.CopyTones(),
+                        WriteTone,
+                        TryReadTone,
+                        (node, tones) => node.TrySetTones(tones, tones.Length),
+                        DspToneBank.MaximumTones,
+                        "tones with only a \"ratio\" above 0 and an \"amplitude\" of at least 0, and one amplitude above 0"
+                    )
                     .Float("detuneCents", node => node.DetuneCents, (node, value) => node.DetuneCents = value)
                     .Float("driftDepth", node => node.DriftDepth, (node, value) => node.DriftDepth = value)
                     .Float("driftSeconds", node => node.DriftSeconds, (node, value) => node.DriftSeconds = value)
                     .Float("stereoWidth", node => node.StereoWidth, (node, value) => node.StereoWidth = value)
                     .Build(),
                 Source("source.resonator-bank", () => new DspResonatorBank())
-                    .Int("modeCount", node => node.ModeCount, (node, value) => node.ModeCount = value)
+                    .Int(
+                        "modeCount",
+                        node => node.ModeCount,
+                        (node, value) => node.ModeCount = value,
+                        "the number of ratios that play, from \"customRatios\" or else from \"ratioSet\"; a shorter list gets more ratios"
+                    )
                     .Float("baseFrequencyHz", node => node.BaseFrequencyHz, (node, value) => node.BaseFrequencyHz = value)
                     // The ratio set turns custom ratios off, so it comes before them.
                     .Choice("ratioSet", node => node.RatioSet, (node, value) => node.RatioSet = value)
@@ -407,7 +403,8 @@ namespace WallstopStudios.DxAudio
                         node => node.UsesCustomRatios ? node.ModeCount : 0,
                         (node, index) => node.GetRatio(index),
                         (node, values) => node.TrySetCustomRatios(values),
-                        $"must contain 1 to {DspResonatorBank.MaximumModeCount} positive finite ratios"
+                        DspResonatorBank.MaximumModeCount,
+                        $"ratios above 0 that stay finite when the bank extends the list to {DspResonatorBank.MaximumModeCount}"
                     )
                     .Float("decaySeconds", node => node.DecaySeconds, (node, value) => node.DecaySeconds = value)
                     .Float("brightnessTilt", node => node.BrightnessTilt, (node, value) => node.BrightnessTilt = value)
@@ -443,7 +440,7 @@ namespace WallstopStudios.DxAudio
                 Source("source.clock", () => new DspClock())
                     .Float("bpm", node => node.Bpm, (node, value) => node.Bpm = value)
                     .Float("secondsPerPulse", node => node.SecondsPerPulse, (node, value) => node.SecondsPerPulse = value)
-                    .Int("division", node => node.Division, (node, value) => node.Division = value)
+                    .Int("division", node => node.Division, (node, value) => node.Division = value, "a power of two; another number becomes the nearest one")
                     .Float("pulseWidth", node => node.PulseWidth, (node, value) => node.PulseWidth = value)
                     .Build(),
                 Source("source.drift", () => new DspDrift())
@@ -473,14 +470,16 @@ namespace WallstopStudios.DxAudio
                         node => node.ChoiceCount,
                         (node, index) => node.GetChoiceWeight(index),
                         (node, values) => node.TrySetChoices(values, values.Length),
-                        $"must contain 1 to {DspPick.MaximumChoices} finite values"
+                        DspPick.MaximumChoices,
+                        "finite values"
                     )
                     .FloatArray(
                         "values",
                         node => node.ChoiceCount,
                         (node, index) => node.GetChoiceValue(index),
                         TrySetPickValues,
-                        $"must contain 1 to {DspPick.MaximumChoices} finite values and must match \"weights\" in length if both are present"
+                        DspPick.MaximumChoices,
+                        "finite values and must match \"weights\" in length if both are present"
                     )
                     .Build(),
                 Source("source.quantizer", () => new DspQuantizer())
@@ -491,7 +490,8 @@ namespace WallstopStudios.DxAudio
                         node => node.ScaleCount,
                         (node, index) => node.GetScaleNote(index),
                         (node, values) => node.TrySetScale(values, values.Length),
-                        $"must contain 1 to {DspQuantizer.MaximumScaleNotes} finite semitone values"
+                        DspQuantizer.MaximumScaleNotes,
+                        "finite semitone values"
                     )
                     .Build(),
                 Source("source.sample-hold", () => new DspSampleHold())
@@ -512,7 +512,8 @@ namespace WallstopStudios.DxAudio
                         node => node.StepCount,
                         (node, index) => node.GetStep(index),
                         (node, values) => node.TrySetSteps(values, values.Length),
-                        $"must contain 1 to {DspStepSequencer.MaximumSteps} finite values"
+                        DspStepSequencer.MaximumSteps,
+                        "finite values from 0 to 1"
                     )
                     .Build(),
                 // Effects

@@ -470,7 +470,7 @@ namespace WallstopStudios.DxAudio.Tests
                 ("UnknownKey", "[{\"ratio\": 1, \"amplitude\": 1, \"phase\": 0}]", "\"tones[0]\""),
                 ("TextRatio", "[{\"ratio\": 1, \"amplitude\": 1}, {\"ratio\": \"high\", \"amplitude\": 1}]", "\"tones[1]\""),
                 ("NoTones", "[]", "1 to 64 tones"),
-                ("ZeroRatio", "[{\"ratio\": 0, \"amplitude\": 1}]", "ratio above 0"),
+                ("ZeroRatio", "[{\"ratio\": 0, \"amplitude\": 1}]", "\"ratio\" above 0"),
             };
             foreach ((string name, string tones, string reason) in refusedTones)
             {
@@ -668,7 +668,7 @@ namespace WallstopStudios.DxAudio.Tests
             int exportedNames = 0;
             foreach (DspNodeDescriptor descriptor in DspNodeRegistry.All)
             {
-                object prototype = (object)descriptor.SourceFactory?.Invoke() ?? descriptor.EffectFactory?.Invoke();
+                object prototype = descriptor.CreateNode();
                 if (prototype == null)
                 {
                     continue;

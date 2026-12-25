@@ -69,8 +69,19 @@ namespace WallstopStudios.DxAudio.Tests
                 ("TwoNames", "effect.filter", "{\"mode\": \"Peak, Bell\"}", filterModes + ", not \"Peak, Bell\"."),
                 ("ANumberForAList", "source.quantizer", "{\"scale\": 1}", $"Property \"scale\" {numbers}."),
                 ("TextInAList", "source.quantizer", "{\"scale\": [0, \"a\"]}", $"Property \"scale\" {numbers}, and \"scale[1]\" is not one."),
-                ("AnEmptyList", "source.step-sequencer", "{\"steps\": []}", "Property \"steps\" must contain 1 to 16 finite values."),
-                ("ARatioOfZero", "source.resonator-bank", "{\"customRatios\": [1, 0]}", "Property \"customRatios\" must contain 1 to 16 positive finite ratios."),
+                ("AnEmptyList", "source.step-sequencer", "{\"steps\": []}", "Property \"steps\" must contain 1 to 16 finite values from 0 to 1."),
+                (
+                    "ARatioOfZero",
+                    "source.resonator-bank",
+                    "{\"customRatios\": [1, 0]}",
+                    "Property \"customRatios\" must contain 1 to 16 ratios above 0 that stay finite when the bank extends the list to 16."
+                ),
+                (
+                    "ARatioTooLargeToExtend",
+                    "source.resonator-bank",
+                    "{\"customRatios\": [1e38]}",
+                    "Property \"customRatios\" must contain 1 to 16 ratios above 0 that stay finite when the bank extends the list to 16."
+                ),
                 (
                     "MoreValuesThanWeights",
                     "source.pick",
@@ -90,11 +101,6 @@ namespace WallstopStudios.DxAudio.Tests
             return descriptor;
         }
 
-        private static object Create(DspNodeDescriptor descriptor)
-        {
-            return descriptor.IsSource ? descriptor.SourceFactory() : (object)descriptor.EffectFactory();
-        }
-
         private static DspJsonValue Export(DspNodeDescriptor descriptor, object node)
         {
             DspJsonValue properties = DspJsonValue.Object();
@@ -104,7 +110,7 @@ namespace WallstopStudios.DxAudio.Tests
 
         private static object Import(DspNodeDescriptor descriptor, DspJsonValue properties)
         {
-            object node = Create(descriptor);
+            object node = descriptor.CreateNode();
             List<DspGraphJsonError> errors = new();
             Assert.That(descriptor.ImportProperties(node, properties, "node", errors), Is.True);
             Assert.That(errors, Is.Empty);
@@ -171,13 +177,13 @@ namespace WallstopStudios.DxAudio.Tests
         public void ChangingASettingChangesOnlyItsOwnJsonPropertyAndSurvivesARoundTrip(string typeId)
         {
             DspNodeDescriptor descriptor = Find(typeId);
-            DspJsonValue defaults = Export(descriptor, Create(descriptor));
+            DspJsonValue defaults = Export(descriptor, descriptor.CreateNode());
             foreach (PropertyInfo setting in SettingValues.SettingsOf(descriptor.RuntimeType))
             {
                 int changes = 0;
                 foreach (object value in SettingValues.For(setting.PropertyType))
                 {
-                    object node = Create(descriptor);
+                    object node = descriptor.CreateNode();
                     object initial = setting.GetValue(node);
                     setting.SetValue(node, value);
                     object changed = setting.GetValue(node);
@@ -214,7 +220,7 @@ namespace WallstopStudios.DxAudio.Tests
                 foreach ((DspJsonValue properties, Func<object, bool> apply) in ListSettingsOf(descriptor))
                 {
                     ++lists;
-                    object node = Create(descriptor);
+                    object node = descriptor.CreateNode();
                     Assert.That(apply(node), Is.True, typeId);
                     DspJsonValue exported = Export(descriptor, node);
                     foreach (KeyValuePair<string, DspJsonValue> property in properties.ObjectEntries)
@@ -232,7 +238,7 @@ namespace WallstopStudios.DxAudio.Tests
         public void ADocumentGivesTheSameNodeWhateverTheOrderOfItsProperties(string typeId)
         {
             DspNodeDescriptor descriptor = Find(typeId);
-            object node = Create(descriptor);
+            object node = descriptor.CreateNode();
             foreach (PropertyInfo setting in SettingValues.SettingsOf(descriptor.RuntimeType))
             {
                 foreach (object value in SettingValues.For(setting.PropertyType))
@@ -254,7 +260,7 @@ namespace WallstopStudios.DxAudio.Tests
             }
 
             string expected = exported.ToFormattedJson();
-            Assert.That(expected, Is.Not.EqualTo(Export(descriptor, Create(descriptor)).ToFormattedJson()));
+            Assert.That(expected, Is.Not.EqualTo(Export(descriptor, descriptor.CreateNode()).ToFormattedJson()));
             Assert.That(Export(descriptor, Import(descriptor, exported)).ToFormattedJson(), Is.EqualTo(expected));
             Assert.That(Export(descriptor, Import(descriptor, reversed)).ToFormattedJson(), Is.EqualTo(expected));
         }
@@ -268,8 +274,14 @@ namespace WallstopStudios.DxAudio.Tests
                 DspNodeDescriptor descriptor = Find(typeId);
                 foreach (DspJsonProperty property in descriptor.Properties)
                 {
-                    foreach (string choice in property.Choices)
+                    if (!property.Schema.TryGetProperty("values", out DspJsonValue names))
                     {
+                        continue;
+                    }
+
+                    foreach (DspJsonValue name in names.ArrayItems)
+                    {
+                        string choice = name.StringValue;
                         ++choices;
                         DspJsonValue document = DspJsonValue.Object();
                         document.Set(property.Key, DspJsonValue.FromString($" {choice.ToUpperInvariant()} "));
@@ -289,7 +301,7 @@ namespace WallstopStudios.DxAudio.Tests
             Assert.That(DspJsonValue.TryParse(properties, out DspJsonValue document, out _), Is.True);
             List<DspGraphJsonError> errors = new();
 
-            Assert.That(descriptor.ImportProperties(Create(descriptor), document, "node", errors), Is.False);
+            Assert.That(descriptor.ImportProperties(descriptor.CreateNode(), document, "node", errors), Is.False);
             Assert.That(errors, Is.EqualTo(new DspGraphJsonError[] { new DspGraphJsonError("node", expectedReason) }));
         }
 
@@ -340,7 +352,7 @@ namespace WallstopStudios.DxAudio.Tests
             Assert.That(DspJsonValue.TryParse("{\"loud\": 1, \"gain\": \"1\", \"densityHz\": 5, \"bipolar\": 1}", out DspJsonValue document, out _), Is.True);
             List<DspGraphJsonError> errors = new();
 
-            Assert.That(descriptor.ImportProperties(Create(descriptor), document, "node", errors), Is.False);
+            Assert.That(descriptor.ImportProperties(descriptor.CreateNode(), document, "node", errors), Is.False);
             Assert.That(errors.Count, Is.EqualTo(3));
         }
 
@@ -351,7 +363,7 @@ namespace WallstopStudios.DxAudio.Tests
             DspJsonValue exported = Export(descriptor, new DspFilter { Mode = (DspFilterMode)99 });
             List<DspGraphJsonError> errors = new();
 
-            Assert.That(descriptor.ImportProperties(Create(descriptor), exported, "node", errors), Is.False);
+            Assert.That(descriptor.ImportProperties(descriptor.CreateNode(), exported, "node", errors), Is.False);
             Assert.That(errors[0].Reason, Does.EndWith("not \"99\"."));
         }
     }

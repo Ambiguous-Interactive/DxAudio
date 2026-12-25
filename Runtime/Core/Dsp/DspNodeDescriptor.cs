@@ -11,6 +11,18 @@ namespace WallstopStudios.DxAudio
     {
         private delegate bool ParameterReader(int index, out DspParameterDescriptor descriptor);
 
+        /// <summary>The unit that the end of a key names, in any letter case. A key that is not here gets the unit of the parameter with the same key.</summary>
+        private static readonly (string KeyEnd, string Unit)[] Units =
+        {
+            ("Hz", "Hz"),
+            ("Hertz", "Hz"),
+            ("Seconds", "s"),
+            ("Decibels", "dB"),
+            ("Semitones", "st"),
+            ("Bpm", "BPM"),
+            ("Frames", "frames"),
+        };
+
         /// <summary>Canonical lowercase schema identifier (for example <c>source.oscillator</c>, <c>effect.filter</c>, <c>junction</c>).</summary>
         public string TypeId { get; }
 
@@ -93,6 +105,31 @@ namespace WallstopStudios.DxAudio
             return parameters.ToArray();
         }
 
+        /// <summary>Makes a source or effect of this type with its defaults, or null for a structural node.</summary>
+        internal object CreateNode()
+        {
+            return IsSource ? SourceFactory() : (object)EffectFactory?.Invoke();
+        }
+
+        /// <summary>Lists the settings for the specification, in the order export writes them.</summary>
+        internal DspJsonValue DescribeProperties()
+        {
+            DspJsonValue entries = DspJsonValue.Array();
+            foreach (DspJsonProperty property in _properties)
+            {
+                DspJsonValue entry = property.Describe(CreateNode());
+                string unit = UnitOf(property.Key);
+                if (unit.Length != 0)
+                {
+                    entry.Set("unit", DspJsonValue.FromString(unit));
+                }
+
+                entries.Add(entry);
+            }
+
+            return entries;
+        }
+
         /// <summary>Writes the settings of <paramref name="node"/>, a source or effect of this type, to <paramref name="target"/>.</summary>
         internal void ExportProperties(object node, DspJsonValue target)
         {
@@ -142,6 +179,28 @@ namespace WallstopStudios.DxAudio
             }
 
             return ok;
+        }
+
+        /// <summary>Returns the unit that <paramref name="key"/> ends in, or else that of the parameter with this key. Empty when there is none.</summary>
+        private string UnitOf(string key)
+        {
+            foreach ((string keyEnd, string unit) in Units)
+            {
+                if (key.EndsWith(keyEnd, StringComparison.OrdinalIgnoreCase))
+                {
+                    return unit;
+                }
+            }
+
+            foreach (DspParameterDescriptor parameter in Parameters)
+            {
+                if (string.Equals(parameter.Key, key, StringComparison.Ordinal))
+                {
+                    return parameter.UnitLabel;
+                }
+            }
+
+            return string.Empty;
         }
     }
 }
