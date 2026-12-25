@@ -21,6 +21,7 @@ namespace WallstopStudios.DxAudio.Tests.Editor
         {
             { nameof(DspToneBankOptions.Tones), (new DspTone[] { new DspTone(2f, 0.5f) }, node => ((DspToneBank)node).CopyTones()) },
             { nameof(DspEnvelopeOptions.Output), (DspPortKind.Control, node => ((DspEnvelope)node).OutputKind) },
+            { nameof(DspParticleOptions.Scale), (DspScale.MinorPentatonic, node => ((DspParticle)node).Scale) },
             { nameof(DspStepSequencerOptions.Pattern), (new DspStepPattern(0.333333343f, 0f, 1f), node => ((DspStepSequencer)node).CopyPattern()) },
         };
 

@@ -18,6 +18,7 @@ All notable changes to this package are documented here. The format follows [Kee
 - List the accepted names of each enum property under `choices` in the graph JSON specification ([#533](https://github.com/Ambiguous-Interactive/DxAudio/issues/533)).
 - List every setting of a source or an effect under `properties` in the graph JSON specification, with its type, default, range and unit ([#546](https://github.com/Ambiguous-Interactive/DxAudio/issues/546)).
 - Add `DspEnvelope`, which holds its level while a gate stays open and fades when it closes, and `DspControlEnvelope`, which moves a parameter the same way, with a `DspEnvelopeAsset` for both ([#534](https://github.com/Ambiguous-Interactive/DxAudio/issues/534)).
+- Add `DspScale`, a named musical scale or your own notes, and a `Scale` for `DspParticle` and its asset, so that random pitches stay in key ([#537](https://github.com/Ambiguous-Interactive/DxAudio/issues/537)).
 - Mark a gate parameter with `DspParameterDescriptor.IsGate`, so that a wire closes it where the signal falls, not only opens it where the signal rises ([#534](https://github.com/Ambiguous-Interactive/DxAudio/issues/534)).
 
 ### Changed
@@ -26,6 +27,8 @@ All notable changes to this package are documented here. The format follows [Kee
 - **Breaking:** Write the ceiling of a limiter to graph JSON as `ceilingDecibels`, which 0.8.0 refuses; an old `ceiling` still loads, but one under -48 dB becomes -48 dB, where the import into Unity refused it ([#548](https://github.com/Ambiguous-Interactive/DxAudio/issues/548)).
 - Save the volume and cutoffs that a `MusicDuck` made in code plays, such as a volume of 1 for a `volumeScale` of 5 ([#548](https://github.com/Ambiguous-Interactive/DxAudio/issues/548)).
 - **Breaking:** Limit `DspCompressor.ThresholdDecibels` to -60 to 0 dB, the range of `DspCompressorAsset`; a lower threshold becomes -60 dB, also from a graph JSON document ([#548](https://github.com/Ambiguous-Interactive/DxAudio/issues/548)).
+- Bake each graph that holds a `DspParticleAsset` again once, because the asset has a new `Scale` field; the sound stays the same ([#537](https://github.com/Ambiguous-Interactive/DxAudio/issues/537)).
+- Move a `DspQuantizer` pitch that is halfway between two notes to the lower one, also across an octave ([#537](https://github.com/Ambiguous-Interactive/DxAudio/issues/537)).
 - List the accepted names when a graph JSON import refuses an enum name ([#544](https://github.com/Ambiguous-Interactive/DxAudio/issues/544)).
 
 ### Removed
@@ -39,6 +42,7 @@ All notable changes to this package are documented here. The format follows [Kee
 - **Breaking:** Remove the loose parameters of `MusicDuck`, `MusicLibrary` and `SfxLibrary` `Create`; pass an options struct instead, as in `SfxLibrary.Create(new(blip, hum) { VoiceCount = 8 })`, and give a duck its holders, as in `MusicDuck.Create(new(MusicDuckHolders.One))` ([#548](https://github.com/Ambiguous-Interactive/DxAudio/issues/548)).
 - **Breaking:** Remove `DspGraphAsset.CreateSourceGraph`; pass a `DspGraphOptions` with no `InputNode` to `DspGraphAsset.Create` instead ([#548](https://github.com/Ambiguous-Interactive/DxAudio/issues/548)).
 - **Breaking:** Remove `DspLimiter.Ceiling`, a linear gain; set `DspLimiter.CeilingDecibels`, from -48 to 0 dB, instead ([#548](https://github.com/Ambiguous-Interactive/DxAudio/issues/548)).
+- **Breaking:** Remove `QuantizeSemitones`, `ScaleCount`, `MaximumScaleNotes` and the array form of `TrySetScale` from `DspQuantizer`; pass a `DspScale`, as in `quantizer.TrySetScale(new(0f, 3f, 7f))`, and call `DspScale.Quantize` ([#537](https://github.com/Ambiguous-Interactive/DxAudio/issues/537)).
 - **Breaking:** Remove `DspLoopRenderer.CreateDrumPatternModule`; pass a `DspDrumPatternOptions` to `TryCreateDrumPatternModule`, which refuses a pattern that does not repeat evenly in `Bars` instead of making the loop longer ([#558](https://github.com/Ambiguous-Interactive/DxAudio/issues/558)).
 - **Breaking:** Remove the separate node, key and effect arguments of the live voice, renderer, `TrySetGraphParameter`, `ForModulation`, `SfxRenderKnob` and `DspExposedKnob`; pass one address, as in `voice.TrySetParameter(new("kick", "gain"), 0.5f)` ([#558](https://github.com/Ambiguous-Interactive/DxAudio/issues/558)).
 - **Breaking:** Return one `DspParameterAddress`, not two strings, from `DspLiveParameterChannel.TryReadNext` and `TryGetBoundSlot` ([#558](https://github.com/Ambiguous-Interactive/DxAudio/issues/558)).

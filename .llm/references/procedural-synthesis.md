@@ -166,7 +166,7 @@ graph budgets live in `Runtime/Core/Dsp/` and `Runtime/Assets/` (step R8, issue 
 vibes (`DspVibeDefinition`, `DspVibeGenerator`, `DspFactoryVibes`, and `DspVibeAsset`) with acoustic quality gates,
 2D feature gridding, farthest-point diversity selection, and variant capture live in `Runtime/Core/Dsp/` and
 `Runtime/Assets/` (step R10, issue #222), and the sample-accurate clock, 16-step sequencer, pitch quantizer, drum
-sources (`DspClock`, `DspStepSequencer`, `DspQuantizer`, `DspKickDrum`, `DspSnareDrum`, `DspHiHat`), declared loop
+sources (`DspClock`, `DspStepSequencer`, `DspQuantizer` with the `DspScale` that `DspParticle` shares, `DspKickDrum`, `DspSnareDrum`, `DspHiHat`), declared loop
 lengths (`DspLoopLength`), and tail-wrapped loop renderer (`DspLoopRenderer`) live in `Runtime/Core/Dsp/` and
 `Runtime/Assets/` (step R11, issue #225), live native synthesis voices (`NativeLiveAudioRingSink`,
 `DspLiveParameterChannel`, `DspLiveGraphProducer`, and `DspLiveVoice`) live in `Runtime/Core/`, `Runtime/Core/Dsp/`,

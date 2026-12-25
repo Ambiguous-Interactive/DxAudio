@@ -1,11 +1,15 @@
 namespace WallstopStudios.DxAudio
 {
+    using System;
     using UnityEngine;
 
     /// <summary>A resonant particle source asset driven by Poisson impulses and pitch hops.</summary>
     [CreateAssetMenu(fileName = "DspParticle", menuName = "Wallstop Studios/DxAudio/DSP/Sources/Particle")]
     public sealed class DspParticleAsset : DspSourceAsset
     {
+        /// <summary>What is wrong with the <see cref="Scale"/>, or empty when it can play.</summary>
+        public override string Problem => Scale.Problem;
+
         /// <summary>Mean Poisson impulse rate in events per second.</summary>
         public float DensityHz => _densityHz;
 
@@ -14,6 +18,9 @@ namespace WallstopStudios.DxAudio
 
         /// <summary>Maximum pitch hop distance on either side of <see cref="BaseFrequencyHz"/>, in semitones.</summary>
         public float SpreadSemitones => _spreadSemitones;
+
+        /// <summary>The notes that the centre frequency hops to, which each read makes from the numbers in the asset. With no notes, it hops to any pitch.</summary>
+        public DspScale Scale => new(_scale);
 
         /// <summary>Rate at which the bandpass centre frequency hops, in hertz.</summary>
         public float RandomRateHz => _randomRateHz;
@@ -39,6 +46,10 @@ namespace WallstopStudios.DxAudio
         [Tooltip("Maximum random pitch spread in semitones.")]
         private float _spreadSemitones = DspParticle.DefaultSpreadSemitones;
 
+        [SerializeField]
+        [Tooltip("Notes to hop to, in semitones above the base frequency, such as 0, 2, 4, 7 and 9. They repeat in every octave. Leave the list empty to hop to any pitch.")]
+        private float[] _scale = Array.Empty<float>();
+
         [Range(DspParticle.MinimumRandomRateHz, DspParticle.MaximumRandomRateHz)]
         [SerializeField]
         [Tooltip("Rate at which the bandpass centre frequency jumps, in hertz.")]
@@ -54,7 +65,10 @@ namespace WallstopStudios.DxAudio
         [Tooltip("Output gain scale.")]
         private float _gain = DspParticle.DefaultGain;
 
-        /// <summary>Builds a particle asset in code. A value out of range moves to the nearest limit, and an invalid one becomes the default.</summary>
+        /// <summary>
+        /// Builds a particle asset in code. A value out of range moves to the nearest limit, and an invalid one becomes the default.
+        /// The asset saves the scale also when it is not valid, and <see cref="Problem"/> says why.
+        /// </summary>
         public static DspParticleAsset Create(in DspParticleOptions options)
         {
             // The source owns the ranges, so its setters apply them.
@@ -67,7 +81,9 @@ namespace WallstopStudios.DxAudio
                 Resonance = options.Resonance,
                 Gain = options.Gain,
             };
-            return From(source);
+            DspParticleAsset asset = From(source);
+            asset._scale = options.Scale.CopyNotes();
+            return asset;
         }
 
         /// <summary>Builds an asset with the settings of <paramref name="source"/>.</summary>
@@ -77,6 +93,7 @@ namespace WallstopStudios.DxAudio
             asset._densityHz = source.DensityHz;
             asset._baseFrequencyHz = source.BaseFrequencyHz;
             asset._spreadSemitones = source.SpreadSemitones;
+            asset._scale = source.Scale.CopyNotes();
             asset._randomRateHz = source.RandomRateHz;
             asset._resonance = source.Resonance;
             asset._gain = source.Gain;
@@ -85,12 +102,17 @@ namespace WallstopStudios.DxAudio
 
         public override string Describe()
         {
-            return $"particle {_baseFrequencyHz:0.#} Hz ±{_spreadSemitones:0.#} st, {_densityHz:0.#} Hz, Q {_resonance:0.#}";
+            DspScale scale = Scale;
+            string notes =
+                !scale.IsValid ? " on an invalid scale"
+                : scale.NoteCount == 0 ? string.Empty
+                : $" on {scale}";
+            return $"particle {_baseFrequencyHz:0.#} Hz ±{_spreadSemitones:0.#} st{notes}, {_densityHz:0.#} Hz, Q {_resonance:0.#}";
         }
 
         public override DspSource CreateSource()
         {
-            return new DspParticle
+            DspParticle particle = new()
             {
                 DensityHz = _densityHz,
                 BaseFrequencyHz = _baseFrequencyHz,
@@ -99,6 +121,7 @@ namespace WallstopStudios.DxAudio
                 Resonance = _resonance,
                 Gain = _gain,
             };
+            return particle.TrySetScale(Scale) ? particle : null;
         }
     }
 }

@@ -194,6 +194,27 @@ pulses can stay a few decibels quieter.
 For a stack on each note of a chord, repeat the whole chord: 1, 1.25, 1.5, then 1, 1.25, 1.5 again, and so on. If
 you list all the copies of one note first, the low notes end up flat and the high ones sharp.
 
+## Keep random pitches in key
+
+A **Particle** makes short pings at random times, and moves them to a new random pitch **Random Rate Hz** times a
+second. Without a scale, most pings fall between the notes of your music. To keep them in key, add one from the
+**Sources** menu and fill in its **Scale**: the notes in semitones above **Base Frequency Hz**, such as 0, 2, 4, 7 and 9
+for a major pentatonic scale. The notes repeat in every octave. Each hop picks one that is within **Spread Semitones**
+of the base, and all of them are equally likely. The recipe seed fixes the order of the notes.
+
+In code, use a named scale or write your own notes:
+
+<!-- snippet: unity statements -->
+
+```csharp
+DspParticleAsset chirps = DspParticleAsset.Create(
+    new DspParticleOptions { BaseFrequencyHz = 587.33f, Scale = DspScale.MajorPentatonic }
+);
+DspParticleAsset chord = DspParticleAsset.Create(DspParticleOptions.Default.WithScale(new DspScale(0f, 4f, 7f)));
+```
+
+If a note is not a finite number, or there are more than 24, the graph's problem names the node and the reason.
+
 ## Find variations with a vibe
 
 A **Vibe** describes a family of sounds. Expose the kick's `frequency` and `decay` parameters as named knobs

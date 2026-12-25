@@ -33,6 +33,9 @@ namespace WallstopStudios.DxAudio
             set => _spreadSemitones = value;
         }
 
+        /// <inheritdoc cref="DspParticle.Scale"/>
+        public DspScale Scale { readonly get; set; }
+
         /// <inheritdoc cref="DspParticle.RandomRateHz"/>
         public float RandomRateHz
         {
@@ -82,6 +85,13 @@ namespace WallstopStudios.DxAudio
             return copy;
         }
 
+        public readonly DspParticleOptions WithScale(DspScale scale)
+        {
+            DspParticleOptions copy = this;
+            copy.Scale = scale;
+            return copy;
+        }
+
         public readonly DspParticleOptions WithRandomRateHz(float randomRateHz)
         {
             DspParticleOptions copy = this;
@@ -108,6 +118,7 @@ namespace WallstopStudios.DxAudio
             return DensityHz.Equals(other.DensityHz)
                 && BaseFrequencyHz.Equals(other.BaseFrequencyHz)
                 && SpreadSemitones.Equals(other.SpreadSemitones)
+                && Scale.Equals(other.Scale)
                 && RandomRateHz.Equals(other.RandomRateHz)
                 && Resonance.Equals(other.Resonance)
                 && Gain.Equals(other.Gain);
@@ -124,6 +135,7 @@ namespace WallstopStudios.DxAudio
             hash.Add(DensityHz);
             hash.Add(BaseFrequencyHz);
             hash.Add(SpreadSemitones);
+            hash.Add(Scale.GetHashCode());
             hash.Add(RandomRateHz);
             hash.Add(Resonance);
             hash.Add(Gain);

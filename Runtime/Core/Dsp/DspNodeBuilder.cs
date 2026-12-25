@@ -169,6 +169,19 @@ namespace WallstopStudios.DxAudio
             );
         }
 
+        /// <summary>Declares the notes of a scale. A scale with no notes is left out, as any empty list is.</summary>
+        internal DspNodeBuilder<TNode> Scale(Func<TNode, DspScale> get, Func<TNode, DspScale, bool> trySet)
+        {
+            return FloatArray(
+                "scale",
+                node => get(node).NoteCount,
+                (node, index) => get(node).GetNote(index),
+                (node, notes) => trySet(node, new DspScale(notes)),
+                DspScale.MaximumNotes,
+                "finite numbers of semitones above the root, which repeat in every octave"
+            );
+        }
+
         /// <summary>Declares a list. An empty list is left out of the document, and a document that holds one is refused.</summary>
         /// <param name="itemType">The JSON type of an item.</param>
         /// <param name="items">What <paramref name="read"/> takes, to refuse an array with another item.</param>
@@ -220,7 +233,7 @@ namespace WallstopStudios.DxAudio
                         }
                     }
 
-                    return trySet(node, list) ? null : $"must contain 1 to {maximumCount} {description}";
+                    return 0 < list.Length && trySet(node, list) ? null : $"must contain 1 to {maximumCount} {description}";
                 }
             );
         }

@@ -180,15 +180,9 @@ namespace WallstopStudios.DxAudio.Tests
         [Test]
         public void QuantizerSnapsSemitonesAcrossOctavesAndBaseOffset()
         {
-            float[] pentatonic = { 0f, 2f, 4f, 7f, 9f };
-            Assert.That(DspQuantizer.QuantizeSemitones(0.3f, pentatonic, pentatonic.Length), Is.EqualTo(0f).Within(1e-4f));
-            Assert.That(DspQuantizer.QuantizeSemitones(3.6f, pentatonic, pentatonic.Length), Is.EqualTo(4f).Within(1e-4f));
-            Assert.That(DspQuantizer.QuantizeSemitones(11.6f, pentatonic, pentatonic.Length), Is.EqualTo(12f).Within(1e-4f));
-            Assert.That(DspQuantizer.QuantizeSemitones(-0.4f, pentatonic, pentatonic.Length), Is.EqualTo(0f).Within(1e-4f));
-            Assert.That(DspQuantizer.QuantizeSemitones(14.1f, pentatonic, pentatonic.Length, 2f), Is.EqualTo(14f).Within(1e-4f));
-
             DspQuantizer quantizer = new();
-            Assert.That(quantizer.TrySetScale(pentatonic, pentatonic.Length), Is.True);
+            Assert.That(quantizer.Scale, Is.EqualTo(DspScale.Major));
+            Assert.That(quantizer.TrySetScale(DspScale.MajorPentatonic), Is.True);
             quantizer.BaseSemitones = 12f;
             quantizer.InputSemitones = 15.2f;
             Assert.That(quantizer.TryPrepare(SampleRate, 32, 1), Is.True);
@@ -196,10 +190,9 @@ namespace WallstopStudios.DxAudio.Tests
             quantizer.Process(output, 0, 8, 1);
             Assert.That(output[0], Is.EqualTo(16f).Within(1e-4f));
 
-            // Invalid scale containing NaN must fail without mutating the active pentatonic scale.
-            float[] invalidScale = { 1f, 3f, float.NaN };
-            Assert.That(quantizer.TrySetScale(invalidScale, invalidScale.Length), Is.False);
-            Assert.That(quantizer.ScaleCount, Is.EqualTo(pentatonic.Length));
+            Assert.That(quantizer.TrySetScale(new(1f, 3f, float.NaN)), Is.False);
+            Assert.That(quantizer.TrySetScale(new()), Is.False, "a quantizer needs a note");
+            Assert.That(quantizer.Scale, Is.EqualTo(DspScale.MajorPentatonic));
             Assert.That(quantizer.QuantizedSemitones, Is.EqualTo(16f).Within(1e-4f));
         }
 

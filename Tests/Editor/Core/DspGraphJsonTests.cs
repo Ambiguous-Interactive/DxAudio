@@ -147,6 +147,19 @@ namespace WallstopStudios.DxAudio.Tests
             ).SetName("RoundTripSourceParticle");
 
             yield return new TestCaseData(
+                "source.particle",
+                (Func<DspSource>)(
+                    () =>
+                    {
+                        DspParticle particle = new() { DensityHz = 150f, BaseFrequencyHz = 600f };
+                        particle.TrySetScale(new(0f, 1.955f, 3.8631f, 7.01955f));
+                        return particle;
+                    }
+                ),
+                false
+            ).SetName("RoundTripSourceParticleOnAScale");
+
+            yield return new TestCaseData(
                 "source.oscillator",
                 (Func<DspSource>)(
                     () =>
@@ -351,7 +364,7 @@ namespace WallstopStudios.DxAudio.Tests
                     () =>
                     {
                         DspQuantizer q = new() { InputSemitones = 5.4f, BaseSemitones = 2f };
-                        q.TrySetScale(new float[] { 0f, 3f, 5f, 7f, 10f }, 5);
+                        q.TrySetScale(DspScale.MinorPentatonic);
                         return q;
                     }
                 ),

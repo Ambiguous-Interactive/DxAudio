@@ -6,7 +6,8 @@ namespace WallstopStudios.DxAudio
     /// <remarks>
     /// Feeds Poisson impulses at <see cref="DensityHz"/> through a topology-preserving-transform (TPT) two-pole state
     /// variable bandpass filter whose centre frequency hops uniformly within <c>±SpreadSemitones</c> around
-    /// <see cref="BaseFrequencyHz"/> at rate <see cref="RandomRateHz"/>.
+    /// <see cref="BaseFrequencyHz"/> at rate <see cref="RandomRateHz"/>. With a <see cref="Scale"/>, it hops only to the
+    /// notes of that scale in the same range, each as likely as the others.
     /// </remarks>
     public sealed class DspParticle : DspSource
     {
@@ -31,6 +32,7 @@ namespace WallstopStudios.DxAudio
 
         private const double MinimumUniform = 1e-12d;
         private const double MinimumFilterHz = 20d;
+        private const double MaximumFilterRatio = 0.45d;
 
         public override string DisplayName => "Particle";
 
@@ -115,6 +117,9 @@ namespace WallstopStudios.DxAudio
             set => _gain = AudioMath.ClampFinite(value, MinimumGain, MaximumGain, DefaultGain);
         }
 
+        /// <summary>The notes that the centre frequency hops to, in semitones above <see cref="BaseFrequencyHz"/>. With no notes, the default, it hops to any pitch.</summary>
+        public DspScale Scale => _scale;
+
         /// <summary>Most recently chosen bandpass centre frequency in hertz.</summary>
         public float CurrentFrequencyHz => _currentFrequencyHz;
 
@@ -126,6 +131,7 @@ namespace WallstopStudios.DxAudio
         private float _gain = DefaultGain;
         private float _currentFrequencyHz = DefaultBaseFrequencyHz;
         private double _currentOffsetSemitones;
+        private DspScale _scale;
 
         private SfxXoshiro256StarStar _rng;
         private int _sampleRate;
@@ -197,6 +203,22 @@ namespace WallstopStudios.DxAudio
                 () => _gain,
                 value => Gain = value
             );
+        }
+
+        /// <summary>Sets the <see cref="Scale"/> from the next hop on, without allocating. A scale that is not valid changes nothing.</summary>
+        /// <remarks>
+        /// A hop leaves out a note that the filter cannot play at the sample rate. When no note is within <see cref="SpreadSemitones"/>,
+        /// it takes the note nearest to <see cref="BaseFrequencyHz"/>.
+        /// </remarks>
+        public bool TrySetScale(DspScale scale)
+        {
+            if (!scale.IsValid)
+            {
+                return false;
+            }
+
+            _scale = scale;
+            return true;
         }
 
         public override void Reset()
@@ -304,14 +326,31 @@ namespace WallstopStudios.DxAudio
 
         private void HopFrequency()
         {
-            _currentOffsetSemitones = ((_rng.NextDouble() * 2d) - 1d) * _spreadSemitones;
+            double draw = _rng.NextDouble();
+            if (_scale.NoteCount == 0)
+            {
+                _currentOffsetSemitones = ((draw * 2d) - 1d) * _spreadSemitones;
+            }
+            else
+            {
+                // A note that the filter cannot play would move to its limit, off the scale.
+                double lowest = Math.Max(-_spreadSemitones, SemitonesAboveBase(MinimumFilterHz));
+                double highest = Math.Min(_spreadSemitones, SemitonesAboveBase(_sampleRate * MaximumFilterRatio));
+                _currentOffsetSemitones = _scale.Pick(lowest, highest, draw);
+            }
+
             ApplyCurrentFrequency();
+        }
+
+        private double SemitonesAboveBase(double frequencyHz)
+        {
+            return 12d * Math.Log(frequencyHz / _baseFrequencyHz, 2d);
         }
 
         private void ApplyCurrentFrequency()
         {
             double candidate = _baseFrequencyHz * Math.Pow(2d, _currentOffsetSemitones / 12d);
-            double nyquistCap = 0 < _sampleRate ? _sampleRate * 0.45d : MaximumBaseFrequencyHz;
+            double nyquistCap = 0 < _sampleRate ? _sampleRate * MaximumFilterRatio : MaximumBaseFrequencyHz;
             if (candidate < MinimumFilterHz)
             {
                 candidate = MinimumFilterHz;
@@ -332,7 +371,7 @@ namespace WallstopStudios.DxAudio
                 return;
             }
 
-            double nyquistCap = _sampleRate * 0.45d;
+            double nyquistCap = _sampleRate * MaximumFilterRatio;
             double clamped = frequencyHz < MinimumFilterHz ? MinimumFilterHz : (nyquistCap < frequencyHz ? nyquistCap : frequencyHz);
             double g = Math.Tan((Math.PI * clamped) / _sampleRate);
             double k = 1d / _resonance;

@@ -14,6 +14,7 @@ namespace WallstopStudios.DxAudio.Tests.Editor
         private static readonly object[] Texts = { null, string.Empty, "wood" };
         private static readonly object[] Variations = { new SfxVariation(), new SfxVariation(true, -50f, 50f, -3f, 0f) };
         private static readonly object[] Patterns = { new DspStepPattern(), (DspStepPattern)"1 nope", new DspStepPattern(0.5f, 1f) };
+        private static readonly object[] Scales = { new DspScale(), new DspScale(0f, float.NaN), DspScale.MajorPentatonic };
         private static readonly object[] Paths = { new DspNodePath(), (DspNodePath)"tone", (DspNodePath)"kick/body" };
         private static readonly object[] Loops = { DspLoopLength.None, DspLoopLength.FromSeconds(2f), DspLoopLength.FromBars(4, 90f) };
         private static readonly object[] Gates = { new DspVibeQualityGate(), new DspVibeQualityGate(-40f, -3f, 0.02f, 0.9f, 6f, false) };
@@ -80,6 +81,7 @@ namespace WallstopStudios.DxAudio.Tests.Editor
                     : settingType == typeof(double) ? WideNumbers
                     : settingType == typeof(SfxVariation) ? Variations
                     : settingType == typeof(DspStepPattern) ? Patterns
+                    : settingType == typeof(DspScale) ? Scales
                     : settingType == typeof(DspNodePath) ? Paths
                     : settingType == typeof(DspLoopLength) ? Loops
                     : settingType == typeof(DspVibeQualityGate) ? Gates

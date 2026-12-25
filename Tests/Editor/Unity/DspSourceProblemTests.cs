@@ -29,6 +29,8 @@ namespace WallstopStudios.DxAudio.Tests.Editor
                 .SetName("SourceProblem.NegativeRatio");
             yield return ToneBank("At least one tone needs an amplitude above 0.", new DspTone(1f, 0f)).SetName("SourceProblem.SilentTones");
             yield return ToneBank("A tone bank has 1 to 64 tones, not 0.").SetName("SourceProblem.NoTones");
+            yield return Particle("Note 2 of 3, NaN, is not a finite number.", 0f, float.NaN, 7f).SetName("SourceProblem.NoteThatIsNoNumber");
+            yield return Particle("A scale has up to 24 notes, not 25.", new float[25]).SetName("SourceProblem.TooManyNotes");
             yield return Custom("Choose a wavetable.").SetName("SourceProblem.CustomReason");
             yield return Custom(string.Empty).SetName("SourceProblem.CustomWithNoReason");
             yield return Custom(null).SetName("SourceProblem.CustomWithNullReason");
@@ -45,6 +47,14 @@ namespace WallstopStudios.DxAudio.Tests.Editor
         private static TestCaseData ToneBank(string problem, params DspTone[] tones)
         {
             return new TestCaseData((Func<MadeObjects, DspSourceAsset>)(made => made.Track(DspToneBankAsset.Create(new DspToneBankOptions(tones)))), problem);
+        }
+
+        private static TestCaseData Particle(string problem, params float[] notes)
+        {
+            return new TestCaseData(
+                (Func<MadeObjects, DspSourceAsset>)(made => made.Track(DspParticleAsset.Create(new DspParticleOptions { Scale = new DspScale(notes) }))),
+                problem
+            );
         }
 
         private static TestCaseData Custom(string problem)
