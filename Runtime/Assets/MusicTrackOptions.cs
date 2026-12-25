@@ -15,83 +15,43 @@ namespace WallstopStudios.DxAudio
         /// <summary>Options with every default, the same as <c>new MusicTrackOptions()</c>.</summary>
         public static MusicTrackOptions Default => new();
 
-        public AudioClip Clip
-        {
-            readonly get => _clip;
-            set => _clip = value;
-        }
+        public AudioClip Clip { readonly get; set; }
 
-        public string Context
-        {
-            readonly get => _context;
-            set => _context = value;
-        }
+        public string Context { readonly get; set; }
 
         public bool Loop
         {
-            readonly get => _hasLoop ? _loop : true;
-            set
-            {
-                _loop = value;
-                _hasLoop = true;
-            }
+            readonly get => _loop ?? true;
+            set => _loop = value;
         }
 
         public float VolumeScale
         {
-            readonly get => _hasVolumeScale ? _volumeScale : 1f;
-            set
-            {
-                _volumeScale = value;
-                _hasVolumeScale = true;
-            }
+            readonly get => _volumeScale ?? 1f;
+            set => _volumeScale = value;
         }
 
-        public float StartTimeSeconds
-        {
-            readonly get => _startTimeSeconds;
-            set => _startTimeSeconds = value;
-        }
+        public float StartTimeSeconds { readonly get; set; }
 
         public MusicClipLoadType ClipLoadType
         {
-            readonly get => _hasClipLoadType ? _clipLoadType : MusicClipLoadType.Auto;
-            set
-            {
-                _clipLoadType = value;
-                _hasClipLoadType = true;
-            }
+            readonly get => _clipLoadType ?? MusicClipLoadType.Auto;
+            set => _clipLoadType = value;
         }
 
-        public DspChainAsset Chain
-        {
-            readonly get => _chain;
-            set => _chain = value;
-        }
+        public DspChainAsset Chain { readonly get; set; }
 
-        public DspGraphAsset Graph
-        {
-            readonly get => _graph;
-            set => _graph = value;
-        }
+        public DspGraphAsset Graph { readonly get; set; }
 
-        private AudioClip _clip;
-        private string _context;
-        private float _volumeScale;
-        private float _startTimeSeconds;
-        private MusicClipLoadType _clipLoadType;
-        private DspChainAsset _chain;
-        private DspGraphAsset _graph;
-        private bool _loop;
-        private bool _hasLoop;
-        private bool _hasVolumeScale;
-        private bool _hasClipLoadType;
+        private float? _volumeScale;
+        private MusicClipLoadType? _clipLoadType;
+        private bool? _loop;
 
         /// <summary>Creates track options pre-populated with <paramref name="clip"/> and default settings.</summary>
         public MusicTrackOptions(AudioClip clip)
         {
             this = new();
-            _clip = clip;
+            Clip = clip;
         }
 
         public readonly MusicTrackOptions WithClip(AudioClip clip)

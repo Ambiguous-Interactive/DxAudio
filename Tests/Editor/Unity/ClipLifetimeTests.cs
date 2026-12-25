@@ -57,7 +57,7 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             using MadeObjects made = new();
             AudioClip clip = Clip(made);
             SfxCue cue = Cue(made, clip, loop: false);
-            SfxPlayer player = SfxPlayer(made, SfxLibrary.Create(new[] { cue }, voiceCount: 2));
+            SfxPlayer player = SfxPlayer(made, SfxLibrary.Create(new(cue) { VoiceCount = 2 }));
             List<SfxDropReason> drops = new();
             player.CueDropped += (_, reason) => drops.Add(reason);
 
@@ -76,7 +76,7 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             AudioClip clip = Clip(made);
             SfxCue hum = Cue(made, clip, loop: true);
             SfxCue other = Cue(made, Clip(made), loop: true);
-            SfxPlayer player = SfxPlayer(made, SfxLibrary.Create(new[] { hum }, voiceCount: 2, loopingVoiceLimit: 1));
+            SfxPlayer player = SfxPlayer(made, SfxLibrary.Create(new(hum) { VoiceCount = 2, LoopingVoiceLimit = 1 }));
 
             Assert.That(player.TryPlayLooping(hum, out SfxLoopHandle held), Is.True);
             Assert.That(player.HeldVoiceCount, Is.EqualTo(1));
@@ -102,7 +102,7 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             AudioClip released = Clip(made);
             SfxCue hit = Cue(made, released, loop: false);
             SfxCue next = Cue(made, Clip(made), loop: false);
-            SfxPlayer player = SfxPlayer(made, SfxLibrary.Create(new[] { hit, next }, voiceCount: 1));
+            SfxPlayer player = SfxPlayer(made, SfxLibrary.Create(new(hit, next) { VoiceCount = 1 }));
 
             Assert.That(player.Play(hit), Is.True, "the pool has one voice, and the cue takes it");
 
@@ -118,7 +118,7 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             AudioClip released = Clip(made);
             MusicTrack town = made.Track(MusicTrack.Create(new MusicTrackOptions(released) { Context = "town" }));
             MusicTrack cave = made.Track(MusicTrack.Create(new MusicTrackOptions(Clip(made)) { Context = "cave" }));
-            MusicPlayer player = MusicPlayer(made, MusicLibrary.Create(new[] { town, cave }, fadeInSeconds: 0f, fadeOutSeconds: 0f));
+            MusicPlayer player = MusicPlayer(made, MusicLibrary.Create(new(town, cave) { FadeInSeconds = 0f, FadeOutSeconds = 0f }));
 
             Assert.That(player.PlayContext("town"), Is.True);
             Assert.That(player.IsPlaying, Is.True);
@@ -143,7 +143,7 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             MusicTrack town = made.Track(MusicTrack.Create(new MusicTrackOptions(released) { Context = "town" }));
             MusicTrack intro = made.Track(MusicTrack.Create(new MusicTrackOptions(Clip(made)) { Context = "intro" }));
             MusicTrack cave = made.Track(MusicTrack.Create(new MusicTrackOptions(Clip(made)) { Context = "cave" }));
-            MusicPlayer player = MusicPlayer(made, MusicLibrary.Create(new[] { town, intro, cave }, fadeInSeconds: 0f, fadeOutSeconds: 1f));
+            MusicPlayer player = MusicPlayer(made, MusicLibrary.Create(new(town, intro, cave) { FadeInSeconds = 0f, FadeOutSeconds = 1f }));
             Assert.That(player.PlayContext("town"), Is.True);
             int stops = 0;
             player.Stopped += () =>
@@ -170,7 +170,7 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             using MadeObjects made = new();
             AudioClip released = Clip(made);
             MusicTrack town = made.Track(MusicTrack.Create(new MusicTrackOptions(released) { Context = "town" }));
-            MusicPlayer player = MusicPlayer(made, MusicLibrary.Create(new[] { town }, fadeInSeconds: 0f, fadeOutSeconds: 0f));
+            MusicPlayer player = MusicPlayer(made, MusicLibrary.Create(new(town) { FadeInSeconds = 0f, FadeOutSeconds = 0f }));
 
             Assert.That(player.PlayContext("town"), Is.True);
             Assert.That(player.IsPlaying, Is.True);
@@ -219,7 +219,7 @@ namespace WallstopStudios.DxAudio.Tests.Editor
         {
             using MadeObjects made = new();
             SfxCue hum = Cue(made, Clip(made), loop: true);
-            SfxPlayer player = SfxPlayer(made, SfxLibrary.Create(new[] { hum }, voiceCount: 1));
+            SfxPlayer player = SfxPlayer(made, SfxLibrary.Create(new(hum) { VoiceCount = 1 }));
             Assert.That(player.TryPlayLooping(hum, out SfxLoopHandle held), Is.True);
             AudioSource voice = player.GetMonitorSource(held.voice);
             voice.Stop();
@@ -245,7 +245,7 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             try
             {
                 SfxCue cue = Cue(made, clip, loop: true);
-                SfxPlayer player = SfxPlayer(made, SfxLibrary.Create(new[] { cue }, voiceCount: 1));
+                SfxPlayer player = SfxPlayer(made, SfxLibrary.Create(new(cue) { VoiceCount = 1 }));
                 Assert.That(player.TryPlayLooping(cue, out SfxLoopHandle held), Is.True);
                 player.Paused = true;
                 Assert.That(clip.UnloadAudioData(), Is.True);
@@ -271,7 +271,7 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             {
                 SfxCue hum = Cue(made, unloaded, loop: true);
                 SfxCue other = Cue(made, Clip(made), loop: true);
-                SfxPlayer player = SfxPlayer(made, SfxLibrary.Create(new[] { hum }, voiceCount: 2, loopingVoiceLimit: 1));
+                SfxPlayer player = SfxPlayer(made, SfxLibrary.Create(new(hum) { VoiceCount = 2, LoopingVoiceLimit = 1 }));
 
                 Assert.That(player.TryPlayLooping(hum, out SfxLoopHandle held), Is.True);
                 Assert.That(player.HeldVoiceCount, Is.EqualTo(1));
@@ -325,7 +325,7 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             {
                 MusicTrack town = made.Track(MusicTrack.Create(new MusicTrackOptions(unloaded) { Context = "town" }));
                 MusicTrack cave = made.Track(MusicTrack.Create(new MusicTrackOptions(Clip(made)) { Context = "cave" }));
-                MusicPlayer player = MusicPlayer(made, MusicLibrary.Create(new[] { town, cave }, fadeInSeconds: 0f, fadeOutSeconds: 0f));
+                MusicPlayer player = MusicPlayer(made, MusicLibrary.Create(new(town, cave) { FadeInSeconds = 0f, FadeOutSeconds = 0f }));
 
                 Assert.That(player.PlayContext("town"), Is.True);
                 Assert.That(player.IsPlaying, Is.True);

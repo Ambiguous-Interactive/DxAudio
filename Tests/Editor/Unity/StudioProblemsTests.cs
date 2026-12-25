@@ -46,7 +46,7 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             AudioClip clip = made.Track(AudioClip.Create("Step", 8000, 1, 8000, false));
             SfxCue good = made.Track(SfxCue.Create(new SfxCueOptions(new[] { new SfxVariant(clip) }) { Key = "Footstep" }));
             SfxCue empty = made.Track(SfxCue.Create(new SfxCueOptions { Key = "Slam" }));
-            SfxLibrary library = made.Track(SfxLibrary.Create(new[] { good, empty }));
+            SfxLibrary library = made.Track(SfxLibrary.Create(new(good, empty)));
             StudioSelection selection = new() { Target = good, Library = library };
             DxAudioStudio studio = new(selection);
             Object[] assets = { library, good, empty };
@@ -86,9 +86,9 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             using MadeObjects made = new();
             AudioClip clip = made.Track(AudioClip.Create("Door", 8000, 1, 8000, false));
             SfxCue empty = made.Track(SfxCue.Create(new SfxCueOptions { Key = "Slam" }));
-            SfxLibrary inside = made.Track(SfxLibrary.Create(new[] { empty }));
+            SfxLibrary inside = made.Track(SfxLibrary.Create(new(empty)));
             inside.name = "Inside";
-            SfxLibrary outside = made.Track(SfxLibrary.Create(new[] { empty }));
+            SfxLibrary outside = made.Track(SfxLibrary.Create(new(empty)));
             outside.name = "Outside";
             DxAudioStudio studio = new(new StudioSelection());
             studio.Load(new Object[] { inside, outside, empty });
@@ -110,7 +110,7 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             AudioClip clip = made.Track(AudioClip.Create("Click", 8000, 1, 8000, false));
             SfxCue first = made.Track(SfxCue.Create(new SfxCueOptions(new[] { new SfxVariant(clip) }) { Key = "Click" }));
             SfxCue second = made.Track(SfxCue.Create(new SfxCueOptions(new[] { new SfxVariant(clip) }) { Key = "Click" }));
-            SfxLibrary library = made.Track(SfxLibrary.Create(new[] { first, second }));
+            SfxLibrary library = made.Track(SfxLibrary.Create(new(first, second)));
             DxAudioStudio studio = new(new StudioSelection());
             studio.Load(new Object[] { library, first, second });
             Assert.That(studio.Q(className: "dxa-warn") != null, Is.True);

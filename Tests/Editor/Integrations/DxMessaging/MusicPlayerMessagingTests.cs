@@ -116,8 +116,26 @@ namespace WallstopStudios.DxAudio.Tests.Editor
         {
             MusicPlayer player = Player();
             MusicPlayerMessagingCore relay = Relay(player);
-            MusicDuck menu = Made(MusicDuck.Create(MusicDuckHolders.One, 0.5f, applySeconds: 0f, releaseSeconds: 0f));
-            MusicDuck dialogue = Made(MusicDuck.Create(MusicDuckHolders.Many, 0.25f, applySeconds: 0f, releaseSeconds: 0f));
+            MusicDuck menu = Made(
+                MusicDuck.Create(
+                    new(MusicDuckHolders.One)
+                    {
+                        VolumeScale = 0.5f,
+                        ApplySeconds = 0f,
+                        ReleaseSeconds = 0f,
+                    }
+                )
+            );
+            MusicDuck dialogue = Made(
+                MusicDuck.Create(
+                    new(MusicDuckHolders.Many)
+                    {
+                        VolumeScale = 0.25f,
+                        ApplySeconds = 0f,
+                        ReleaseSeconds = 0f,
+                    }
+                )
+            );
             MusicDuckLease menuLease = player.Duck(menu);
             player.Tick(1f);
             Assert.That(player.Attenuation, Is.EqualTo(menu.Attenuation));
@@ -150,7 +168,16 @@ namespace WallstopStudios.DxAudio.Tests.Editor
         {
             MusicPlayer player = Player();
             MusicPlayerMessagingCore relay = Relay(player);
-            MusicDuck dialogue = Made(MusicDuck.Create(MusicDuckHolders.Many, 0.25f, applySeconds: 0f, releaseSeconds: 0f));
+            MusicDuck dialogue = Made(
+                MusicDuck.Create(
+                    new(MusicDuckHolders.Many)
+                    {
+                        VolumeScale = 0.25f,
+                        ApplySeconds = 0f,
+                        ReleaseSeconds = 0f,
+                    }
+                )
+            );
             GameObject speaker = Made(new GameObject("speaker"));
             List<MusicDuckStartedMessage> started = CaptureDucks(relay);
 
@@ -177,7 +204,16 @@ namespace WallstopStudios.DxAudio.Tests.Editor
         {
             MusicPlayer player = Player();
             MusicPlayerMessagingCore relay = Relay(player);
-            MusicDuck menu = Made(MusicDuck.Create(MusicDuckHolders.One, 0.5f, applySeconds: 0f, releaseSeconds: 0f));
+            MusicDuck menu = Made(
+                MusicDuck.Create(
+                    new(MusicDuckHolders.One)
+                    {
+                        VolumeScale = 0.5f,
+                        ApplySeconds = 0f,
+                        ReleaseSeconds = 0f,
+                    }
+                )
+            );
             List<MusicDuckStartedMessage> started = CaptureDucks(relay);
 
             MusicDuckRequest request = new(menu);
@@ -199,7 +235,16 @@ namespace WallstopStudios.DxAudio.Tests.Editor
         {
             MusicPlayer player = Player();
             MusicPlayerMessagingCore relay = Relay(player);
-            MusicDuck dialogue = Made(MusicDuck.Create(MusicDuckHolders.Many, 0.25f, applySeconds: 0f, releaseSeconds: 0f));
+            MusicDuck dialogue = Made(
+                MusicDuck.Create(
+                    new(MusicDuckHolders.Many)
+                    {
+                        VolumeScale = 0.25f,
+                        ApplySeconds = 0f,
+                        ReleaseSeconds = 0f,
+                    }
+                )
+            );
             MusicDuckRequest request = new(dialogue);
             request.EmitGameObjectTargeted(player.gameObject, _bus);
             player.Tick(1f);
@@ -219,8 +264,26 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             MusicPlayer second = Player();
             MusicPlayerMessagingCore firstRelay = Relay(first);
             MusicPlayerMessagingCore secondRelay = Relay(second);
-            MusicDuck firstDuck = Made(MusicDuck.Create(MusicDuckHolders.Many, 0.5f, applySeconds: 0f, releaseSeconds: 0f));
-            MusicDuck secondDuck = Made(MusicDuck.Create(MusicDuckHolders.Many, 0.25f, applySeconds: 0f, releaseSeconds: 0f));
+            MusicDuck firstDuck = Made(
+                MusicDuck.Create(
+                    new(MusicDuckHolders.Many)
+                    {
+                        VolumeScale = 0.5f,
+                        ApplySeconds = 0f,
+                        ReleaseSeconds = 0f,
+                    }
+                )
+            );
+            MusicDuck secondDuck = Made(
+                MusicDuck.Create(
+                    new(MusicDuckHolders.Many)
+                    {
+                        VolumeScale = 0.25f,
+                        ApplySeconds = 0f,
+                        ReleaseSeconds = 0f,
+                    }
+                )
+            );
             List<MusicDuckStartedMessage> firstStarted = CaptureDucks(firstRelay);
             List<MusicDuckStartedMessage> secondStarted = CaptureDucks(secondRelay);
             MusicDuckRequest firstRequest = new(firstDuck);
@@ -248,7 +311,7 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             MusicPlayer music = Player(town);
             MusicPlayerMessagingCore musicRelay = Relay(music);
             SfxCue hum = Cue(loop: true);
-            SfxPlayer sfx = Player(SfxLibrary.Create(new[] { hum }, voiceCount: 2, loopingVoiceLimit: 1));
+            SfxPlayer sfx = Player(SfxLibrary.Create(new(hum) { VoiceCount = 2, LoopingVoiceLimit = 1 }));
             _ = SfxRelay(sfx);
 
             MusicPlayContextRequest play = new("town");
@@ -374,7 +437,7 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             MusicPlayer player = Made(new GameObject("music")).AddComponent<MusicPlayer>();
             if (track != null)
             {
-                player.Library = Made(MusicLibrary.Create(new[] { track }, fadeInSeconds: 0f, fadeOutSeconds: 0f));
+                player.Library = Made(MusicLibrary.Create(new(track) { FadeInSeconds = 0f, FadeOutSeconds = 0f }));
             }
 
             return player;

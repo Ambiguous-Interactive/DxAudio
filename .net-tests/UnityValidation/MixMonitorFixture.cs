@@ -181,8 +181,8 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             MusicTrack second = made.Track(MusicTrack.Create(new MusicTrackOptions(clips[6]) { Context = "Chase" }));
             first.name = "Cave";
             second.name = "Chase";
-            MusicDuck dialogue = made.Track(MusicDuck.Create(MusicDuckHolders.Many, 0.5f));
-            MusicDuck pause = made.Track(MusicDuck.Create(MusicDuckHolders.One, 0.35f));
+            MusicDuck dialogue = made.Track(MusicDuck.Create(new(MusicDuckHolders.Many) { VolumeScale = 0.5f }));
+            MusicDuck pause = made.Track(MusicDuck.Create(new(MusicDuckHolders.One) { VolumeScale = 0.35f }));
             dialogue.name = "Dialogue";
             pause.name = "Pause";
             IMusicDuckReason[] reasons = { dialogue, pause };

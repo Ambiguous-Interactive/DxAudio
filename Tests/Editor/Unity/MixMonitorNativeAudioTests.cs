@@ -21,8 +21,27 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             made.Track(new GameObject("Meter listener")).AddComponent<AudioListener>();
             MusicPlayer music = made.Track(new GameObject("Meter music")).AddComponent<MusicPlayer>();
             MusicTrack track = made.Track(MusicTrack.Create(new MusicTrackOptions(CreateStereoTone(made))));
-            MusicDuck gain = made.Track(MusicDuck.Create(MusicDuckHolders.Many, 0.5f, applySeconds: 0f, releaseSeconds: 0f));
-            MusicDuck filter = made.Track(MusicDuck.Create(MusicDuckHolders.Many, 1f, lowPassCutoffHz: 1000f, applySeconds: 0f, releaseSeconds: 0f));
+            MusicDuck gain = made.Track(
+                MusicDuck.Create(
+                    new(MusicDuckHolders.Many)
+                    {
+                        VolumeScale = 0.5f,
+                        ApplySeconds = 0f,
+                        ReleaseSeconds = 0f,
+                    }
+                )
+            );
+            MusicDuck filter = made.Track(
+                MusicDuck.Create(
+                    new(MusicDuckHolders.Many)
+                    {
+                        VolumeScale = 1f,
+                        LowPassCutoffHz = 1000f,
+                        ApplySeconds = 0f,
+                        ReleaseSeconds = 0f,
+                    }
+                )
+            );
             DxAudioMixMonitorWindow window = made.Track(ScriptableObject.CreateInstance<DxAudioMixMonitorWindow>());
             window.SelectPlayers(null, music);
             window.ToggleCapture();
@@ -81,7 +100,7 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             Assert.That(clip.SetData(pcm, 0), Is.True);
 
             SfxCue cue = made.Track(SfxCue.Create(new SfxCueOptions(new[] { new SfxVariant(clip) }) { Loop = true }));
-            sfx.Library = made.Track(SfxLibrary.Create(new[] { cue }, voiceCount: 1, loopingVoiceLimit: 1));
+            sfx.Library = made.Track(SfxLibrary.Create(new(cue) { VoiceCount = 1, LoopingVoiceLimit = 1 }));
             DxAudioMixMonitorWindow window = made.Track(ScriptableObject.CreateInstance<DxAudioMixMonitorWindow>());
             window.SelectPlayers(sfx, null);
             AudioLayout layout = new();
@@ -192,7 +211,7 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             }
             Assert.That(clip.SetData(pcm, 0), Is.True);
             SfxCue cue = made.Track(SfxCue.Create(new SfxCueOptions(new[] { new SfxVariant(clip) })));
-            SfxLibrary bank = made.Track(SfxLibrary.Create(new[] { cue }));
+            SfxLibrary bank = made.Track(SfxLibrary.Create(new(cue)));
             DxAudioStudio studio = new();
             AudioLayout layout = new();
             layout.Refresh();
@@ -239,7 +258,7 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             Assert.That(clip.SetData(pcm, 0), Is.True);
             SfxCue cue = made.Track(SfxCue.Create(new SfxCueOptions(new[] { new SfxVariant(clip) }) { MinimumIntervalSeconds = 0f }));
             SfxPlayer sfx = made.Track(new GameObject("Timed SFX")).AddComponent<SfxPlayer>();
-            sfx.Library = made.Track(SfxLibrary.Create(new[] { cue }, voiceCount: 2));
+            sfx.Library = made.Track(SfxLibrary.Create(new(cue) { VoiceCount = 2 }));
             AudioLayout layout = new();
             layout.Refresh();
             const float Wait = 0.5f;
@@ -368,7 +387,7 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             SfxPlayer sfx = made.Track(new GameObject("Transport SFX")).AddComponent<SfxPlayer>();
             AudioClip clip = made.Track(AudioClip.Create("Loop \"fixture\"", 1024, 1, 48000, stream: false));
             SfxCue cue = made.Track(SfxCue.Create(new SfxCueOptions(new[] { new SfxVariant(clip) }) { Loop = true }));
-            sfx.Library = made.Track(SfxLibrary.Create(new[] { cue }, voiceCount: 1, loopingVoiceLimit: 1));
+            sfx.Library = made.Track(SfxLibrary.Create(new(cue) { VoiceCount = 1, LoopingVoiceLimit = 1 }));
             DxAudioMixMonitorWindow window = made.Track(ScriptableObject.CreateInstance<DxAudioMixMonitorWindow>());
             window.SelectPlayers(sfx, null);
             double start = window.Timeline.Time(0);
@@ -459,7 +478,7 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             {
                 tracks[deck] = made.Track(MusicTrack.Create(new MusicTrackOptions(clip)));
             }
-            music.Library = made.Track(MusicLibrary.Create(tracks, fadeOutSeconds: 2f));
+            music.Library = made.Track(MusicLibrary.Create(new(tracks) { FadeOutSeconds = 2f }));
             DxAudioMixMonitorWindow window = made.Track(ScriptableObject.CreateInstance<DxAudioMixMonitorWindow>());
             for (int deck = 0; deck < 3; ++deck)
             {

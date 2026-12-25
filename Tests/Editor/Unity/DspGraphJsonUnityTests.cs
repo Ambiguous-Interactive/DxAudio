@@ -212,7 +212,7 @@ namespace WallstopStudios.DxAudio.Tests
         [TestCaseSource(typeof(DspOptionsTests), nameof(DspOptionsTests.NodeOptionsTypes))]
         public void AnExportAndImportKeepEverySettingOfASourceOrAnEffect(Type optionsType)
         {
-            ScriptableObject original = Track(DspAssetCreateTests.Create(DspOptionsTests.ChangedOptions(optionsType)));
+            ScriptableObject original = Track(AssetCreateTests.Create(DspOptionsTests.ChangedOptions(optionsType)));
             DspSourceAsset source = original as DspSourceAsset;
             DspGraphAsset graph = Track(
                 source != null

@@ -56,7 +56,7 @@ namespace WallstopStudios.DxAudio.Tests.Editor
         {
             using MadeObjects made = new();
             SfxCue cue = made.Track(SfxCue.Create(new SfxCueOptions(new[] { Variant(made) }) { MinimumIntervalSeconds = 0f }));
-            SfxLibrary bank = made.Track(SfxLibrary.Create(new[] { cue }, voiceCount: 1));
+            SfxLibrary bank = made.Track(SfxLibrary.Create(new(cue) { VoiceCount = 1 }));
             SfxPlayer player = made.Track(new GameObject("library owner")).AddComponent<SfxPlayer>();
             Assert.That(player.ObservesPoolChanges, Is.False);
             for (int pass = 0; pass < 2; ++pass)
@@ -78,7 +78,7 @@ namespace WallstopStudios.DxAudio.Tests.Editor
         {
             using MadeObjects made = new();
             SfxPlayer player = made.Track(new GameObject("abandoned pool")).AddComponent<SfxPlayer>();
-            SfxLibrary bank = made.Track(SfxLibrary.Create(null, voiceCount: 1));
+            SfxLibrary bank = made.Track(SfxLibrary.Create(new() { VoiceCount = 1 }));
             player.RandomFactory = seed =>
             {
                 if (throws)
@@ -111,7 +111,7 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             using MadeObjects made = new();
             SfxCue step = made.Track(SfxCue.Create(new SfxCueOptions(new[] { Variant(made) }) { Key = "step" }));
             SfxCue silent = made.Track(SfxCue.Create(new SfxCueOptions(new[] { new SfxVariant() }) { Key = "silent" }));
-            SfxLibrary library = made.Track(SfxLibrary.Create(new[] { step, silent, null }));
+            SfxLibrary library = made.Track(SfxLibrary.Create(new(step, silent, null)));
 
             Assert.That(library.TryGetCue("step", out SfxCue found), Is.True);
             Assert.That(found, Is.SameAs(step));
@@ -126,7 +126,7 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             using MadeObjects made = new();
             SfxCue first = made.Track(SfxCue.Create(new SfxCueOptions(new[] { Variant(made) }) { Key = "step" }));
             SfxCue second = made.Track(SfxCue.Create(new SfxCueOptions(new[] { Variant(made) }) { Key = "step" }));
-            SfxLibrary library = made.Track(SfxLibrary.Create(new[] { first, second }));
+            SfxLibrary library = made.Track(SfxLibrary.Create(new(first, second)));
 
             LogAssert.Expect(LogType.Warning, new Regex("share the key 'step'"));
             Assert.That(library.TryGetCue("step", out SfxCue found), Is.True);
@@ -139,7 +139,7 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             using MadeObjects made = new();
             MusicTrack town = made.Track(MusicTrack.Create(new MusicTrackOptions(Clip(made)) { Context = "town" }));
             MusicTrack nowhere = made.Track(MusicTrack.Create(new MusicTrackOptions(Clip(made))));
-            MusicLibrary library = made.Track(MusicLibrary.Create(new[] { town, nowhere }));
+            MusicLibrary library = made.Track(MusicLibrary.Create(new(town, nowhere)));
 
             LogAssert.Expect(LogType.Warning, new Regex("names no context"));
             Assert.That(library.TryGetTrack("town", out MusicTrack found), Is.True);
@@ -195,7 +195,7 @@ namespace WallstopStudios.DxAudio.Tests.Editor
                 )
             );
             SfxPlayer player = made.Track(new GameObject("variation player")).AddComponent<SfxPlayer>();
-            player.Library = made.Track(SfxLibrary.Create(new[] { cue }, voiceCount: 1, drawSeed: Seed));
+            player.Library = made.Track(SfxLibrary.Create(new(cue) { VoiceCount = 1, DrawSeed = Seed }));
             AudioSource voice = player.GetComponentInChildren<AudioSource>();
             SfxPlaybackResolver preview = new();
             preview.Reset(Seed);
@@ -281,7 +281,7 @@ namespace WallstopStudios.DxAudio.Tests.Editor
                 )
             );
             SfxCue next = made.Track(SfxCue.Create(new SfxCueOptions(new[] { Variant(made), Variant(made) }) { PitchJitter = 0.125f }));
-            SfxLibrary library = made.Track(SfxLibrary.Create(new[] { leader, follower, next }, voiceCount: 1, drawSeed: Seed));
+            SfxLibrary library = made.Track(SfxLibrary.Create(new(leader, follower, next) { VoiceCount = 1, DrawSeed = Seed }));
             SfxPlayer original = made.Track(new GameObject("original")).AddComponent<SfxPlayer>();
             SfxPlayer paired = made.Track(new GameObject("paired")).AddComponent<SfxPlayer>();
             paired.ConsumeTakeDrawOnFollow = true;
@@ -412,7 +412,7 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             );
             SfxCue dry = made.Track(SfxCue.Create(new SfxCueOptions(new[] { new SfxVariant(clip) }) { MinimumIntervalSeconds = 0f }));
             SfxPlayer player = made.Track(new GameObject("cue player")).AddComponent<SfxPlayer>();
-            player.Library = made.Track(SfxLibrary.Create(new[] { low, dry }, voiceCount: 1));
+            player.Library = made.Track(SfxLibrary.Create(new(low, dry) { VoiceCount = 1 }));
             AudioSource voice = player.GetComponentInChildren<AudioSource>();
             AudioFilterHost host = voice.GetComponent<AudioFilterHost>();
             host.enabled = false;
@@ -463,7 +463,7 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             FixedRandom takeAndPitch = new(0.75);
             FixedRandom level = new(0.0);
             player.RandomFactory = seed => seed == Seed ? takeAndPitch : level;
-            player.Library = made.Track(SfxLibrary.Create(new[] { cue }, voiceCount: 1, drawSeed: Seed));
+            player.Library = made.Track(SfxLibrary.Create(new(cue) { VoiceCount = 1, DrawSeed = Seed }));
 
             Assert.That(player.Play(cue), Is.True);
             AudioSource voice = player.GetComponentInChildren<AudioSource>();

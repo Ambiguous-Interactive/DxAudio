@@ -150,7 +150,7 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             SfxCue repeated = made.Track(SfxCue.Create(new SfxCueOptions(new[] { Variant(made) }) { Key = "step" }));
             SfxCue silent = made.Track(SfxCue.Create(new SfxCueOptions(new[] { new SfxVariant() }) { Key = "silent" }));
             SfxCue anonymous = made.Track(SfxCue.Create(new SfxCueOptions(new[] { Variant(made) }) { Key = "  " }));
-            SfxLibrary library = made.Track(SfxLibrary.Create(new[] { step, repeated, silent, anonymous, null }));
+            SfxLibrary library = made.Track(SfxLibrary.Create(new(step, repeated, silent, anonymous, null)));
 
             List<string> findings = DxAudioValidation.Validate(library);
             string messages = Joined(findings);
@@ -169,7 +169,7 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             using MadeObjects made = new();
             SfxCue silent = made.Track(SfxCue.Create(new SfxCueOptions(new[] { new SfxVariant() }) { Key = "step" }));
             SfxCue step = made.Track(SfxCue.Create(new SfxCueOptions(new[] { Variant(made) }) { Key = "step" }));
-            SfxLibrary library = made.Track(SfxLibrary.Create(new[] { silent, step }));
+            SfxLibrary library = made.Track(SfxLibrary.Create(new(silent, step)));
 
             List<string> findings = DxAudioValidation.Validate(library);
 
@@ -182,7 +182,7 @@ namespace WallstopStudios.DxAudio.Tests.Editor
         {
             using MadeObjects made = new();
             SfxCue step = made.Track(SfxCue.Create(new SfxCueOptions(new[] { Variant(made) }) { Key = "step" }));
-            SfxLibrary library = made.Track(SfxLibrary.Create(new[] { step }));
+            SfxLibrary library = made.Track(SfxLibrary.Create(new(step)));
 
             Assert.That(DxAudioValidation.Validate(library), Is.Empty);
         }
@@ -195,7 +195,7 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             MusicTrack alsoTown = made.Track(MusicTrack.Create(new MusicTrackOptions(Clip(made)) { Context = "town" }));
             MusicTrack nowhere = made.Track(MusicTrack.Create(new MusicTrackOptions(Clip(made))));
             MusicTrack silent = made.Track(MusicTrack.Create(new MusicTrackOptions(null) { Context = "cave" }));
-            MusicLibrary library = made.Track(MusicLibrary.Create(new[] { town, alsoTown, nowhere, silent, null }));
+            MusicLibrary library = made.Track(MusicLibrary.Create(new(town, alsoTown, nowhere, silent, null)));
 
             List<string> findings = DxAudioValidation.Validate(library);
             string messages = Joined(findings);
@@ -214,7 +214,7 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             using MadeObjects made = new();
             MusicTrack silent = made.Track(MusicTrack.Create(new MusicTrackOptions(null) { Context = "town" }));
             MusicTrack town = made.Track(MusicTrack.Create(new MusicTrackOptions(Clip(made)) { Context = "town" }));
-            MusicLibrary library = made.Track(MusicLibrary.Create(new[] { silent, town }));
+            MusicLibrary library = made.Track(MusicLibrary.Create(new(silent, town)));
 
             List<string> findings = DxAudioValidation.Validate(library);
 
@@ -227,7 +227,7 @@ namespace WallstopStudios.DxAudio.Tests.Editor
         {
             using MadeObjects made = new();
             MusicTrack town = made.Track(MusicTrack.Create(new MusicTrackOptions(Clip(made)) { Context = "town" }));
-            MusicLibrary library = made.Track(MusicLibrary.Create(new[] { town }));
+            MusicLibrary library = made.Track(MusicLibrary.Create(new(town)));
 
             Assert.That(DxAudioValidation.Validate(library), Is.Empty);
         }
@@ -237,7 +237,7 @@ namespace WallstopStudios.DxAudio.Tests.Editor
         {
             using MadeObjects made = new();
             MusicTrack boss = made.Track(MusicTrack.Create(new MusicTrackOptions(Clip(made, 40f)) { Context = "boss" }));
-            MusicLibrary library = made.Track(MusicLibrary.Create(new[] { boss }));
+            MusicLibrary library = made.Track(MusicLibrary.Create(new(boss)));
 
             List<string> findings = DxAudioValidation.Validate(library);
             string messages = Joined(findings);
@@ -303,8 +303,17 @@ namespace WallstopStudios.DxAudio.Tests.Editor
         public void StoredMusicDurationsLeaveFiniteValuesAlone()
         {
             using MadeObjects made = new();
-            MusicLibrary library = made.Track(MusicLibrary.Create(null, 1f, 2f));
-            MusicDuck duck = made.Track(MusicDuck.Create(MusicDuckHolders.One, 0.5f, applySeconds: 3f, releaseSeconds: 4f));
+            MusicLibrary library = made.Track(MusicLibrary.Create(new() { FadeInSeconds = 1f, FadeOutSeconds = 2f }));
+            MusicDuck duck = made.Track(
+                MusicDuck.Create(
+                    new(MusicDuckHolders.One)
+                    {
+                        VolumeScale = 0.5f,
+                        ApplySeconds = 3f,
+                        ReleaseSeconds = 4f,
+                    }
+                )
+            );
             using SerializedObject storedLibrary = new(library);
             storedLibrary.FindProperty("_fadeOutSeconds").floatValue = float.NaN;
             _ = storedLibrary.ApplyModifiedPropertiesWithoutUndo();
@@ -324,8 +333,8 @@ namespace WallstopStudios.DxAudio.Tests.Editor
         public void AnEaseStoredBeforeTheSentinelKeepsItsCurve()
         {
             using MadeObjects made = new();
-            MusicLibrary library = made.Track(MusicLibrary.Create(null));
-            MusicDuck duck = made.Track(MusicDuck.Create(MusicDuckHolders.One, 0.5f));
+            MusicLibrary library = made.Track(MusicLibrary.Create(new()));
+            MusicDuck duck = made.Track(MusicDuck.Create(new(MusicDuckHolders.One) { VolumeScale = 0.5f }));
 
             // A 0.3.0 asset stored InOutSine as 6 and carried no version field.
             SerializedObject storedLibrary = new(library);
@@ -384,10 +393,19 @@ namespace WallstopStudios.DxAudio.Tests.Editor
         public void ADuckPreviewComposesTheMostRestrictiveOfEveryHeldDuck()
         {
             using MadeObjects made = new();
-            MusicDuck first = made.Track(MusicDuck.Create(MusicDuckHolders.One, 0.5f));
-            MusicDuck permissive = made.Track(MusicDuck.Create(MusicDuckHolders.One, 1f));
-            MusicDuck filtered = made.Track(MusicDuck.Create(MusicDuckHolders.Many, volumeScale: 0.8f, lowPassCutoffHz: 4_000f, highPassCutoffHz: 300f));
-            MusicDuck quietest = made.Track(MusicDuck.Create(MusicDuckHolders.One, 0.4f));
+            MusicDuck first = made.Track(MusicDuck.Create(new(MusicDuckHolders.One) { VolumeScale = 0.5f }));
+            MusicDuck permissive = made.Track(MusicDuck.Create(new(MusicDuckHolders.One) { VolumeScale = 1f }));
+            MusicDuck filtered = made.Track(
+                MusicDuck.Create(
+                    new(MusicDuckHolders.Many)
+                    {
+                        VolumeScale = 0.8f,
+                        LowPassCutoffHz = 4_000f,
+                        HighPassCutoffHz = 300f,
+                    }
+                )
+            );
+            MusicDuck quietest = made.Track(MusicDuck.Create(new(MusicDuckHolders.One) { VolumeScale = 0.4f }));
 
             MusicAttenuation composed = MusicDuckEditor.Compose(first, new[] { permissive, filtered, quietest, null, first });
 
@@ -444,8 +462,8 @@ namespace WallstopStudios.DxAudio.Tests.Editor
         public void ADuckInspectorShowsWhatItsPreviewSetComposesTo()
         {
             using MadeObjects made = new();
-            MusicDuck first = made.Track(MusicDuck.Create(MusicDuckHolders.One, 0.5f));
-            MusicDuck quietest = made.Track(MusicDuck.Create(MusicDuckHolders.One, 0.4f));
+            MusicDuck first = made.Track(MusicDuck.Create(new(MusicDuckHolders.One) { VolumeScale = 0.5f }));
+            MusicDuck quietest = made.Track(MusicDuck.Create(new(MusicDuckHolders.One) { VolumeScale = 0.4f }));
             List<MusicDuck> preview = new() { first, quietest };
 
             VisualElement view = MusicDuckEditor.BuildComposedPreview(first, preview);
@@ -615,7 +633,7 @@ namespace WallstopStudios.DxAudio.Tests.Editor
         {
             using MadeObjects made = new();
             SfxCue silent = made.Track(SfxCue.Create(new SfxCueOptions(new[] { new SfxVariant() }) { Key = "step" }));
-            SfxLibrary library = made.Track(SfxLibrary.Create(new[] { silent, null }));
+            SfxLibrary library = made.Track(SfxLibrary.Create(new(silent, null)));
             List<Object> libraries = new() { library };
             List<List<Finding>> findings = new() { DxAudioValidation.Find(library) };
 
@@ -670,7 +688,7 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             bool personal = DxAudioProblemSettings.IsPersonalSilence(Rule.NoPlayableTake);
             SfxCue broken = made.Track(SfxCue.Create(new SfxCueOptions(new[] { new SfxVariant() }) { Key = "broken" }));
             SfxCue other = made.Track(SfxCue.Create(new SfxCueOptions(new[] { new SfxVariant() }) { Key = "other" }));
-            SfxLibrary library = made.Track(SfxLibrary.Create(null));
+            SfxLibrary library = made.Track(SfxLibrary.Create(new()));
             string path = AssetDatabase.GenerateUniqueAssetPath("Assets/DxAudioProblemFixture.asset");
             string guid = string.Empty;
             long brokenId = 0;
@@ -784,7 +802,7 @@ namespace WallstopStudios.DxAudio.Tests.Editor
                 )
             );
             SfxCue cue = made.Track(SfxCue.Create(new SfxCueOptions(new[] { Variant(made) }) { Graph = graph, Key = "Gate" }));
-            SfxLibrary library = made.Track(SfxLibrary.Create(new[] { cue, cue, null }));
+            SfxLibrary library = made.Track(SfxLibrary.Create(new(cue, cue, null)));
             List<Finding> native = FindAsset(library, BuildTarget.StandaloneWindows64);
             AssertRules(native, Rule.MissingChainEffect, Rule.MissingChainEffect, Rule.DuplicateKey, Rule.EmptyLibrarySlot);
             Assert.That(native[0].Asset == chain, Is.True);
@@ -847,7 +865,7 @@ namespace WallstopStudios.DxAudio.Tests.Editor
                     }
                 )
             );
-            SfxLibrary library = made.Track(SfxLibrary.Create(new[] { cue }));
+            SfxLibrary library = made.Track(SfxLibrary.Create(new(cue)));
             AssertRules(DxAudioValidation.Find(library), Rule.InvalidVariation, Rule.MissingChainEffect);
 
             DspGraphAsset graph = made.Track(

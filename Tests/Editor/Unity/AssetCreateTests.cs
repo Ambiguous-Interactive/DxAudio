@@ -7,19 +7,32 @@ namespace WallstopStudios.DxAudio.Tests.Editor
     using System.Reflection;
     using NUnit.Framework;
     using UnityEngine;
+    using Object = UnityEngine.Object;
 
     /// <summary>
-    /// Checks the asset that each DSP options struct builds. <see cref="DspOptionsTests"/> finds the structs of sources and effects, so only a list or a pattern
-    /// needs an entry here. A chain, a graph and a vibe keep each setting as it is.
+    /// Checks the asset that each options struct builds. <see cref="DspOptionsTests"/> finds the structs of sources and effects, so only a list or a pattern
+    /// needs an entry here. A chain, a graph and a vibe keep each setting as it is, and a duck and a library limit theirs as the Inspector does.
     /// </summary>
     [TestFixture]
-    public sealed class DspAssetCreateTests
+    public sealed class AssetCreateTests
     {
         /// <summary>The options that a node takes through a method, with a value and how to read it back from the node.</summary>
         private static readonly Dictionary<string, (object Value, Func<object, object> Read)> Lists = new(StringComparer.Ordinal)
         {
             { nameof(DspToneBankOptions.Tones), (new DspTone[] { new DspTone(2f, 0.5f) }, node => ((DspToneBank)node).CopyTones()) },
             { nameof(DspStepSequencerOptions.Pattern), (new DspStepPattern(0.333333343f, 0f, 1f), node => ((DspStepSequencer)node).CopyPattern()) },
+        };
+
+        /// <summary>What a duck or a library saves for a number that is not finite: a volume and cutoffs that change nothing, and a fade that takes no time.</summary>
+        private static readonly Dictionary<string, float> NotFinite = new(StringComparer.Ordinal)
+        {
+            { nameof(MusicDuckOptions.VolumeScale), 1f },
+            { nameof(MusicDuckOptions.LowPassCutoffHz), 22_000f },
+            { nameof(MusicDuckOptions.HighPassCutoffHz), 10f },
+            { nameof(MusicDuckOptions.ApplySeconds), 0f },
+            { nameof(MusicDuckOptions.ReleaseSeconds), 0f },
+            { nameof(MusicLibraryOptions.FadeInSeconds), 0f },
+            { nameof(MusicLibraryOptions.FadeOutSeconds), 0f },
         };
 
         /// <summary>Builds an asset through its only public factory. It fails when the asset has another one.</summary>
@@ -43,6 +56,26 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             return (ScriptableObject)factories[0].Invoke(null, new object[] { options });
         }
 
+        /// <summary>Checks that <paramref name="value"/> changes only <paramref name="setting"/>, and that equality and the hash see it.</summary>
+        internal static void AssertSetAndCompared(PropertyInfo setting, object value)
+        {
+            Type optionsType = setting.DeclaringType;
+            object defaults = Activator.CreateInstance(optionsType);
+            object initialized = Activator.CreateInstance(optionsType);
+            setting.SetValue(initialized, value);
+            object changed = optionsType.GetMethod("With" + setting.Name).Invoke(defaults, new object[] { value });
+            foreach (PropertyInfo other in SettingValues.SettingsOf(optionsType))
+            {
+                object expected = other == setting ? value : other.GetValue(defaults);
+                Assert.That(other.GetValue(changed), Is.EqualTo(expected), $"{optionsType.Name}.{other.Name} after {setting.Name}");
+            }
+
+            Assert.That(changed, Is.EqualTo(initialized), setting.Name);
+            Assert.That(changed.GetHashCode(), Is.EqualTo(initialized.GetHashCode()), setting.Name);
+            Assert.That(changed.Equals(defaults), Is.False, setting.Name);
+            Assert.That(changed.GetHashCode(), Is.Not.EqualTo(defaults.GetHashCode()), setting.Name);
+        }
+
         private static object CreateNode(ScriptableObject asset)
         {
             return asset is DspSourceAsset source ? source.CreateSource() : (object)((DspEffectAsset)asset).CreateEffect();
@@ -51,12 +84,19 @@ namespace WallstopStudios.DxAudio.Tests.Editor
         private static Type AssetType(Type optionsType)
         {
             string name = optionsType.FullName;
-            return optionsType.Assembly.GetType(name.Substring(0, name.Length - "Options".Length) + "Asset", true);
+            string asset = name.Substring(0, name.Length - OptionsTests.Suffix.Length);
+            return optionsType.Assembly.GetType(asset + "Asset") ?? optionsType.Assembly.GetType(asset, true);
+        }
+
+        /// <summary>Options with every default. A duck must also say its holders.</summary>
+        private static object Blank(Type optionsType)
+        {
+            return optionsType == typeof(MusicDuckOptions) ? new MusicDuckOptions(MusicDuckHolders.One) : Activator.CreateInstance(optionsType);
         }
 
         private static ScriptableObject Create(MadeObjects made, Type optionsType, PropertyInfo option, object value)
         {
-            object options = Activator.CreateInstance(optionsType);
+            object options = Blank(optionsType);
             option.SetValue(options, value);
             return made.Track(Create(options));
         }
@@ -113,6 +153,215 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             }
         }
 
+        /// <summary>The value that a duck or a library saves for <paramref name="value"/>, from the limits in the Inspector.</summary>
+        private static object SavedByADuckOrALibrary(FieldInfo field, PropertyInfo setting, object value)
+        {
+            UnityEngine.RangeAttribute range = field.GetCustomAttribute<UnityEngine.RangeAttribute>();
+            MinAttribute minimum = field.GetCustomAttribute<MinAttribute>();
+            switch (value)
+            {
+                case null when SettingValues.ItemOf(setting.PropertyType) != null:
+                    return Array.Empty<object>();
+                case int whole when minimum != null:
+                    return Math.Max(whole, (int)minimum.min);
+                case float number when float.IsNaN(number) || float.IsInfinity(number):
+                    Assert.That(NotFinite.TryGetValue(setting.Name, out float saved), Is.True, $"{setting.Name} needs an entry in {nameof(NotFinite)}.");
+                    return saved;
+                case float number:
+                    return range != null ? Mathf.Clamp(number, range.min, range.max) : Mathf.Max(number, minimum.min);
+                default:
+                    return value;
+            }
+        }
+
+        /// <summary>A Unity object for a setting of <paramref name="type"/>, or null when it takes something else or a mixer group, which needs an asset file.</summary>
+        private static Object MakeObject(MadeObjects made, Type type)
+        {
+            if (typeof(ScriptableObject).IsAssignableFrom(type))
+            {
+                return made.Track(ScriptableObject.CreateInstance(type));
+            }
+
+            if (type == typeof(AudioClip))
+            {
+                return made.Track(AudioClip.Create("clip", 1, 1, 8_000, stream: false));
+            }
+
+            return type == typeof(Transform) ? made.Track(new GameObject("target")).transform : null;
+        }
+
+        [Test]
+        public void EachUnityObjectIsSetComparedAndHashedOnItsOwn()
+        {
+            using MadeObjects made = new();
+            int objects = 0;
+            foreach (Type optionsType in OptionsTests.OptionsTypes())
+            {
+                foreach (PropertyInfo setting in SettingValues.SettingsOf(optionsType))
+                {
+                    Object value = MakeObject(made, setting.PropertyType);
+                    if (value != null)
+                    {
+                        ++objects;
+                        AssertSetAndCompared(setting, value);
+                    }
+                }
+            }
+
+            // Three for a cue, three for a track, three for a play and the template of a vibe.
+            Assert.That(objects, Is.EqualTo(10));
+        }
+
+        [Test]
+        public void EachPartOfAPositionIsComparedAndHashed()
+        {
+            PropertyInfo position = typeof(SfxPlayOptions).GetProperty(nameof(SfxPlayOptions.Position));
+            SfxPlayOptions origin = SfxPlayOptions.Default.WithPosition(new Vector3(0f, 0f, 0f));
+            foreach (Vector3 place in new[] { new Vector3(1f, 0f, 0f), new Vector3(0f, 1f, 0f), new Vector3(0f, 0f, 1f) })
+            {
+                AssertSetAndCompared(position, place);
+                SfxPlayOptions placed = SfxPlayOptions.Default.WithPosition(place);
+                Assert.That(placed.Equals(origin), Is.False, place.ToString());
+                Assert.That(placed.GetHashCode(), Is.Not.EqualTo(origin.GetHashCode()), place.ToString());
+            }
+        }
+
+        [Test]
+        public void OptionsThatNobodySetsKeepTheirDocumentedDefaults()
+        {
+            MusicDuckOptions duck = new();
+            Assert.That((int)duck.Holders, Is.Zero, "a duck must say its holders");
+            Assert.That(duck.VolumeScale, Is.EqualTo(0.5f));
+            Assert.That(duck.LowPassCutoffHz, Is.EqualTo(22_000f));
+            Assert.That(duck.HighPassCutoffHz, Is.EqualTo(10f));
+            Assert.That(duck.ApplySeconds, Is.EqualTo(0.4f));
+            Assert.That(duck.ApplyEase, Is.EqualTo(MusicEase.OutQuad));
+            Assert.That(duck.ReleaseSeconds, Is.EqualTo(0.8f));
+            Assert.That(duck.ReleaseEase, Is.EqualTo(MusicEase.InOutSine));
+
+            MusicLibraryOptions music = new();
+            Assert.That(music.FadeInSeconds, Is.EqualTo(1.5f));
+            Assert.That(music.FadeInEase, Is.EqualTo(MusicEase.OutSine));
+            Assert.That(music.FadeOutSeconds, Is.EqualTo(1.2f));
+            Assert.That(music.FadeOutEase, Is.EqualTo(MusicEase.InOutSine));
+
+            SfxLibraryOptions sounds = new();
+            Assert.That(sounds.VoiceCount, Is.EqualTo(16));
+            Assert.That(sounds.LoopingVoiceLimit, Is.EqualTo(6));
+            Assert.That(sounds.DrawSeed, Is.Zero);
+
+            SfxCueOptions cue = new();
+            Assert.That(cue.Priority, Is.EqualTo(SfxPriority.Medium));
+            Assert.That(cue.MinimumIntervalSeconds, Is.EqualTo(SfxCue.DefaultMinimumIntervalSeconds));
+            Assert.That(cue.Volume, Is.EqualTo(1f));
+            Assert.That(cue.FalloffStartUnits, Is.EqualTo(SfxCue.DefaultFalloffStartUnits));
+            Assert.That(cue.FalloffEndUnits, Is.EqualTo(SfxCue.DefaultFalloffEndUnits));
+
+            MusicTrackOptions track = new();
+            Assert.That(track.Loop, Is.True);
+            Assert.That(track.VolumeScale, Is.EqualTo(1f));
+            Assert.That(track.ClipLoadType, Is.EqualTo(MusicClipLoadType.Auto));
+
+            SfxPlayOptions play = new();
+            Assert.That(play.VolumeScale, Is.EqualTo(1f));
+            Assert.That(play.PitchScale, Is.EqualTo(1f));
+            Assert.That(play.FadeInEase, Is.EqualTo(MusicEase.Linear));
+            Assert.That(play.ChainMode, Is.EqualTo(SfxDspOverrideMode.UseCue));
+            Assert.That(play.GraphMode, Is.EqualTo(SfxDspOverrideMode.UseCue));
+        }
+
+        [Test]
+        public void ACueAndATrackTakeTheirSoundInTheConstructor()
+        {
+            using MadeObjects made = new();
+            SfxVariant[] takes = { new() };
+            Assert.That(new SfxCueOptions(takes).Variants, Is.SameAs(takes));
+
+            AudioClip clip = made.Track(AudioClip.Create("clip", 1, 1, 8_000, stream: false));
+            Assert.That(new MusicTrackOptions(clip).Clip == clip, Is.True);
+        }
+
+        [TestCase(typeof(MusicDuckOptions))]
+        [TestCase(typeof(MusicLibraryOptions))]
+        [TestCase(typeof(SfxLibraryOptions))]
+        public void ADuckAndALibrarySaveEachOptionWithinItsRange(Type optionsType)
+        {
+            using MadeObjects made = new();
+            Type assetType = AssetType(optionsType);
+            object defaults = Blank(optionsType);
+            ScriptableObject menu = made.Track(ScriptableObject.CreateInstance(assetType));
+            List<PropertyInfo> settings = SettingValues.SettingsOf(optionsType);
+            foreach (PropertyInfo setting in settings)
+            {
+                foreach (object value in SettingValues.For(setting.PropertyType))
+                {
+                    ScriptableObject asset = Create(made, optionsType, setting, value);
+                    foreach (PropertyInfo other in settings)
+                    {
+                        FieldInfo field = FieldOf(assetType, other.Name);
+                        object expected = SavedByADuckOrALibrary(field, other, other == setting ? value : other.GetValue(defaults));
+                        Assert.That(field.GetValue(asset), Is.EqualTo(expected), $"{other.Name} after {setting.Name} = {value ?? "null"}");
+                    }
+                }
+
+                object unset = SavedByADuckOrALibrary(FieldOf(assetType, setting.Name), setting, setting.GetValue(defaults));
+                Assert.That(FieldOf(assetType, setting.Name).GetValue(menu), Is.EqualTo(unset), $"{setting.Name} from the create menu");
+            }
+        }
+
+        [TestCase(0)]
+        [TestCase(-1)]
+        [TestCase(3)]
+        public void ADuckMustSayItsHolders(int holders)
+        {
+            Assert.Throws<ArgumentException>(() => MusicDuck.Create(new((MusicDuckHolders)holders) { VolumeScale = 0.3f }));
+        }
+
+        [Test]
+        public void ADuckSavesTheAttenuationThatPlays()
+        {
+            using MadeObjects made = new();
+            MusicDuck duck = made.Track(
+                MusicDuck.Create(
+                    new(MusicDuckHolders.Many)
+                    {
+                        VolumeScale = 0.3f,
+                        LowPassCutoffHz = 400f,
+                        HighPassCutoffHz = 2_000f,
+                    }
+                )
+            );
+
+            Assert.That(duck.Holders, Is.EqualTo(MusicDuckHolders.Many));
+            Assert.That(duck.Attenuation.volumeScale, Is.EqualTo(0.3f));
+            Assert.That(duck.Attenuation.lowPassCutoffHz, Is.EqualTo(400f));
+            Assert.That(FieldOf(typeof(MusicDuck), nameof(MusicDuckOptions.HighPassCutoffHz)).GetValue(duck), Is.EqualTo(400f), "crossed filters would cut everything");
+        }
+
+        [Test]
+        public void ALibraryTakesItsSoundsOneByOneOrAsAList()
+        {
+            using MadeObjects made = new();
+            SfxCue blip = made.Track(SfxCue.Create(SfxCueOptions.Default));
+            SfxCue hum = made.Track(SfxCue.Create(SfxCueOptions.Default));
+            SfxCue[] cues = { blip, hum };
+            Assert.That(made.Track(SfxLibrary.Create(new(blip, hum))).Cues, Is.EqualTo(cues));
+            Assert.That(made.Track(SfxLibrary.Create(new(cues))).Cues, Is.EqualTo(cues));
+            Assert.That(made.Track(SfxLibrary.Create(new(new List<SfxCue>(cues)))).Cues, Is.EqualTo(cues));
+            Assert.That(made.Track(SfxLibrary.Create(new(null))).Cues, Is.Empty);
+            Assert.That(made.Track(SfxLibrary.Create(new((SfxCue)null))).Cues, Is.EqualTo(new SfxCue[] { null }), "an empty slot");
+            Assert.That(new SfxLibraryOptions(blip).VoiceCount, Is.EqualTo(SfxLibraryOptions.Default.VoiceCount));
+
+            MusicTrack town = made.Track(MusicTrack.Create(MusicTrackOptions.Default));
+            MusicTrack cave = made.Track(MusicTrack.Create(MusicTrackOptions.Default));
+            MusicTrack[] tracks = { town, cave };
+            Assert.That(made.Track(MusicLibrary.Create(new(town, cave))).Tracks, Is.EqualTo(tracks));
+            Assert.That(made.Track(MusicLibrary.Create(new(tracks))).Tracks, Is.EqualTo(tracks));
+            Assert.That(made.Track(MusicLibrary.Create(new(new List<MusicTrack>(tracks)))).Tracks, Is.EqualTo(tracks));
+            Assert.That(made.Track(MusicLibrary.Create(new(null))).Tracks, Is.Empty);
+            Assert.That(new MusicLibraryOptions(town).FadeInSeconds, Is.EqualTo(MusicLibraryOptions.Default.FadeInSeconds));
+        }
+
         [TestCase(typeof(DspChainOptions))]
         [TestCase(typeof(DspGraphOptions))]
         [TestCase(typeof(DspVibeOptions))]
@@ -165,7 +414,9 @@ namespace WallstopStudios.DxAudio.Tests.Editor
         [TestCase(typeof(DspChainOptions), 1)]
         [TestCase(typeof(DspGraphOptions), 3)]
         [TestCase(typeof(DspVibeOptions), 2)]
-        public void AChainAGraphAndAVibeCopyTheListsOfTheirOptions(Type optionsType, int lists)
+        [TestCase(typeof(MusicLibraryOptions), 1)]
+        [TestCase(typeof(SfxLibraryOptions), 1)]
+        public void AnAssetCopiesTheListsOfItsOptions(Type optionsType, int lists)
         {
             using MadeObjects made = new();
             foreach (PropertyInfo setting in SettingValues.SettingsOf(optionsType))

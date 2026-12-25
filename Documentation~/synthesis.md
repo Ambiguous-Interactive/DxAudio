@@ -41,7 +41,7 @@ public sealed class FirstKick : MonoBehaviour
         );
         SfxRenderRecipe recipe = new SfxRenderRecipe(_graph, seed: 81UL, lengthSeconds: 0.5f);
         _cue = SfxCue.Create(new SfxCueOptions(new[] { SfxVariant.FromRecipe(recipe) }) { Key = "kick" });
-        _library = SfxLibrary.Create(new[] { _cue }, voiceCount: 1, loopingVoiceLimit: 0);
+        _library = SfxLibrary.Create(new(_cue) { VoiceCount = 1, LoopingVoiceLimit = 0 });
         SfxPlayer player = GetComponent<SfxPlayer>();
         player.Library = _library;
         if (!player.Play("kick"))

@@ -1439,9 +1439,15 @@ namespace WallstopStudios.DxAudio
             EndAnimation(ref active);
             float fadeSeconds = MusicRamp.ClampDuration(options.FadeInSeconds);
             active.fading = 0f < fadeSeconds;
-            active.fade = new MusicRamp(0f, 1f, fadeSeconds, options.FadeInEase);
-            active.level = active.fading ? 0f : 1f;
-            active.startFrame = active.fading ? Time.frameCount : 0;
+            active.level = 1f;
+            active.startFrame = 0;
+            if (active.fading)
+            {
+                active.fade = new MusicRamp(0f, 1f, fadeSeconds, options.FadeInEase);
+                active.level = 0f;
+                active.startFrame = Time.frameCount;
+            }
+
             // A draw or effect callback may have destroyed the target since it placed the voice.
             active.follow = follow != null ? follow : null;
             if (active.fading || active.follow != null)

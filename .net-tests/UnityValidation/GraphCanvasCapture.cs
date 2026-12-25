@@ -470,7 +470,7 @@ namespace WallstopStudios.DxAudio.Validation
             AssetDatabase.CreateAsset(steps, "Assets/Footstep_wood.asset");
             AssetDatabase.CreateAsset(open, "Assets/Door_open.asset");
             AssetDatabase.CreateAsset(slam, "Assets/Door_slam.asset");
-            SfxLibrary library = SfxLibrary.Create(new[] { open, slam, steps });
+            SfxLibrary library = SfxLibrary.Create(new(open, slam, steps));
             AssetDatabase.CreateAsset(library, "Assets/Gameplay.asset");
             AssetDatabase.SaveAssets();
 

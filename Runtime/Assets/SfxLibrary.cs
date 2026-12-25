@@ -34,7 +34,7 @@ namespace WallstopStudios.DxAudio
         [Min(1)]
         [SerializeField]
         [Tooltip("Voices one-shots and loops share. A one-shot arriving with every voice busy is dropped, not queued.")]
-        private int _voiceCount = 16;
+        private int _voiceCount = SfxLibraryOptions.Default.VoiceCount;
 
         [Min(0)]
         [SerializeField]
@@ -42,7 +42,7 @@ namespace WallstopStudios.DxAudio
             "How many of the voices looping cues may hold at once. The rest are always left for one-shots, so a "
                 + "background bed cannot starve the beats the player is meant to hear."
         )]
-        private int _loopingVoiceLimit = 6;
+        private int _loopingVoiceLimit = SfxLibraryOptions.Default.LoopingVoiceLimit;
 
         [SerializeField]
         [Tooltip("Seeds the variant and pitch draws. A fixed value makes a recorded take repeat exactly; 0 seeds from the clock.")]
@@ -55,14 +55,14 @@ namespace WallstopStudios.DxAudio
         private bool _indexBuilt;
 
         /// <summary>Builds a library in code, for tests and for games that author audio at runtime.</summary>
-        public static SfxLibrary Create(IEnumerable<SfxCue> cues, int voiceCount = 16, int loopingVoiceLimit = 6, AudioMixerGroup mixerGroup = null, int drawSeed = 0)
+        public static SfxLibrary Create(in SfxLibraryOptions options)
         {
             SfxLibrary library = CreateInstance<SfxLibrary>();
-            library._cues = cues == null ? new List<SfxCue>() : new List<SfxCue>(cues);
-            library._voiceCount = Mathf.Max(1, voiceCount);
-            library._loopingVoiceLimit = Mathf.Max(0, loopingVoiceLimit);
-            library._mixerGroup = mixerGroup;
-            library._drawSeed = drawSeed;
+            library._cues = options.Cues == null ? new List<SfxCue>() : new List<SfxCue>(options.Cues);
+            library._voiceCount = Mathf.Max(1, options.VoiceCount);
+            library._loopingVoiceLimit = Mathf.Max(0, options.LoopingVoiceLimit);
+            library._drawSeed = options.DrawSeed;
+            library._mixerGroup = options.MixerGroup;
             return library;
         }
 

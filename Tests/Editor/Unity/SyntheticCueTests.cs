@@ -517,7 +517,7 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             );
             SfxCue otherCue = made.Track(SfxCue.Create(new SfxCueOptions(new[] { SfxVariant.FromRecipe(recipeB) }) { Key = "other", MinimumIntervalSeconds = 0f }));
             SfxPlayer player = made.Track(new GameObject("loop protection player")).AddComponent<SfxPlayer>();
-            player.Library = made.Track(SfxLibrary.Create(new[] { loopCue }, voiceCount: 2, loopingVoiceLimit: 1));
+            player.Library = made.Track(SfxLibrary.Create(new(loopCue) { VoiceCount = 2, LoopingVoiceLimit = 1 }));
             player.WarmClipCacheBudgetBytes = oneClipBytes;
 
             Playhead mark = Playhead.Mark();
@@ -572,7 +572,7 @@ namespace WallstopStudios.DxAudio.Tests.Editor
                     }
                 )
             );
-            SfxLibrary library = made.Track(SfxLibrary.Create(new[] { cue }, voiceCount: 2, drawSeed: 19));
+            SfxLibrary library = made.Track(SfxLibrary.Create(new(cue) { VoiceCount = 2, DrawSeed = 19 }));
             SfxPlayer player = made.Track(new GameObject("synthetic player")).AddComponent<SfxPlayer>();
             player.Library = library;
 
@@ -634,11 +634,11 @@ namespace WallstopStudios.DxAudio.Tests.Editor
                 SfxCue.Create(new SfxCueOptions(new[] { SfxVariant.FromRecipe(new SfxRenderRecipe(synthGraph, seed: 5UL, lengthSeconds: 0.2f)) }) { Key = "synth" })
             );
             syntheticCue.name = "WarmImpact";
-            SfxLibrary library = made.Track(SfxLibrary.Create(new[] { chainedCue, syntheticCue }, voiceCount: 2));
+            SfxLibrary library = made.Track(SfxLibrary.Create(new(chainedCue, syntheticCue) { VoiceCount = 2 }));
 
             MusicTrack chainedTrack = made.Track(MusicTrack.Create(new MusicTrackOptions(Clip(made)) { Context = "boss", Chain = chain }));
             chainedTrack.name = "BossTheme";
-            MusicLibrary musicLibrary = made.Track(MusicLibrary.Create(new[] { chainedTrack }));
+            MusicLibrary musicLibrary = made.Track(MusicLibrary.Create(new(chainedTrack)));
 
             // Desktop target reports zero Web capability warnings.
             Assert.That(DxAudioValidation.Validate(library, BuildTarget.StandaloneWindows64), Is.Empty);
@@ -979,7 +979,7 @@ namespace WallstopStudios.DxAudio.Tests.Editor
                     }
                 )
             );
-            SfxLibrary library = made.Track(SfxLibrary.Create(new[] { cue }, voiceCount: 4));
+            SfxLibrary library = made.Track(SfxLibrary.Create(new(cue) { VoiceCount = 4 }));
             SfxPlayer player = made.Track(new GameObject("PluckPlayer")).AddComponent<SfxPlayer>();
             player.Library = library;
             Assert.That(player.Warm(cue), Is.True);

@@ -39,18 +39,18 @@ namespace WallstopStudios.DxAudio
         [Min(0f)]
         [SerializeField]
         [Tooltip("Fade applied when a track starts.")]
-        private float _fadeInSeconds = 1.5f;
+        private float _fadeInSeconds = MusicLibraryOptions.Default.FadeInSeconds;
 
         [SerializeField]
-        private MusicEase _fadeInEase = MusicEase.OutSine;
+        private MusicEase _fadeInEase = MusicLibraryOptions.Default.FadeInEase;
 
         [Min(0f)]
         [SerializeField]
         [Tooltip("Fade applied when a track is replaced or stopped.")]
-        private float _fadeOutSeconds = 1.2f;
+        private float _fadeOutSeconds = MusicLibraryOptions.Default.FadeOutSeconds;
 
         [SerializeField]
-        private MusicEase _fadeOutEase = MusicEase.InOutSine;
+        private MusicEase _fadeOutEase = MusicLibraryOptions.Default.FadeOutEase;
 
         // Zero means the asset was written before the Unknown sentinel, when Linear was zero.
         [SerializeField]
@@ -61,13 +61,15 @@ namespace WallstopStudios.DxAudio
         private bool _indexBuilt;
 
         /// <summary>Builds a library in code, for tests and for games that author audio at runtime.</summary>
-        public static MusicLibrary Create(IEnumerable<MusicTrack> tracks, float fadeInSeconds = 1.5f, float fadeOutSeconds = 1.2f, AudioMixerGroup mixerGroup = null)
+        public static MusicLibrary Create(in MusicLibraryOptions options)
         {
             MusicLibrary library = CreateInstance<MusicLibrary>();
-            library._tracks = tracks == null ? new List<MusicTrack>() : new List<MusicTrack>(tracks);
-            library._fadeInSeconds = MusicRamp.ClampDuration(fadeInSeconds);
-            library._fadeOutSeconds = MusicRamp.ClampDuration(fadeOutSeconds);
-            library._mixerGroup = mixerGroup;
+            library._tracks = options.Tracks == null ? new List<MusicTrack>() : new List<MusicTrack>(options.Tracks);
+            library._fadeInSeconds = MusicRamp.ClampDuration(options.FadeInSeconds);
+            library._fadeInEase = options.FadeInEase;
+            library._fadeOutSeconds = MusicRamp.ClampDuration(options.FadeOutSeconds);
+            library._fadeOutEase = options.FadeOutEase;
+            library._mixerGroup = options.MixerGroup;
             return library;
         }
 

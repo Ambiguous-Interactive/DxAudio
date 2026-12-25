@@ -62,7 +62,7 @@ namespace WallstopStudios.DxAudio.Tests.Editor
 
         private static void AssertPooledPlayDoesNotAllocate(MadeObjects made, SfxCue cue)
         {
-            SfxPlayer player = SfxPlayer(made, SfxLibrary.Create(new[] { cue }, voiceCount: 1));
+            SfxPlayer player = SfxPlayer(made, SfxLibrary.Create(new(cue) { VoiceCount = 1 }));
             AudioSource voice = player.GetComponentInChildren<AudioSource>();
             Assert.That(voice != null, Is.True, "The cue must use a pooled source.");
             int started = 0;
@@ -205,7 +205,7 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             MusicTrack chorus = made.Track(MusicTrack.Create(new MusicTrackOptions(Clip(made))));
             DspChainAsset filter = made.Track(DspChainAsset.Create(new(made.Track(DspDistortionAsset.Create(DspDistortionOptions.Default)))));
             MusicPlayer player = made.Track(new GameObject("music")).AddComponent<MusicPlayer>();
-            player.Library = made.Track(MusicLibrary.Create(new[] { town, bridge, chorus }, fadeInSeconds: 0f, fadeOutSeconds: 0.2f));
+            player.Library = made.Track(MusicLibrary.Create(new(town, bridge, chorus) { FadeInSeconds = 0f, FadeOutSeconds = 0.2f }));
             MusicOverrideLease current = new();
             player.TrackChanged += track =>
             {
@@ -270,7 +270,7 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             {
                 tracks[index] = made.Track(MusicTrack.Create(new MusicTrackOptions(Clip(made))));
             }
-            player.Library = made.Track(MusicLibrary.Create(tracks, fadeOutSeconds: 1f));
+            player.Library = made.Track(MusicLibrary.Create(new(tracks) { FadeOutSeconds = 1f }));
             Assert.That(player.TryUseExternalMix(), Is.True);
             foreach (MusicTrack track in tracks)
             {
@@ -301,7 +301,7 @@ namespace WallstopStudios.DxAudio.Tests.Editor
         {
             using MadeObjects made = new();
             SfxCue cue = made.Track(SfxCue.Create(new SfxCueOptions(new[] { new SfxVariant(Clip(made)) }) { Loop = true, SpatialBlend = 1f }));
-            SfxPlayer player = SfxPlayer(made, SfxLibrary.Create(new[] { cue }, voiceCount: 1, loopingVoiceLimit: 1));
+            SfxPlayer player = SfxPlayer(made, SfxLibrary.Create(new(cue) { VoiceCount = 1, LoopingVoiceLimit = 1 }));
             Assert.That(player.TryPlayLooping(cue, Vector3.zero, out SfxLoopHandle previous), Is.True);
             Assert.That(player.StopLoop(previous), Is.True);
             bool started = signal ? player.TryPlayDrivenLoop(cue, Vector3.zero, out SfxLoopHandle loop) : player.TryPlayLooping(cue, Vector3.zero, out loop);
@@ -412,7 +412,7 @@ namespace WallstopStudios.DxAudio.Tests.Editor
                     )
                 )
                 : Cue(made);
-            SfxPlayer player = SfxPlayer(made, SfxLibrary.Create(new[] { cue }, voiceCount: 4));
+            SfxPlayer player = SfxPlayer(made, SfxLibrary.Create(new(cue) { VoiceCount = 4 }));
             Action play = () => player.Play(cue);
             for (int index = 0; index < WarmupCalls; ++index)
             {
@@ -426,9 +426,9 @@ namespace WallstopStudios.DxAudio.Tests.Editor
         public void SweepingDestroyedDuckHoldersReusesStorageAndKeepsLiveHolds()
         {
             using MadeObjects made = new();
-            MusicDuck speech = made.Track(MusicDuck.Create(MusicDuckHolders.Many, 0.5f));
-            MusicDuck pause = made.Track(MusicDuck.Create(MusicDuckHolders.Many, 0.25f));
-            MusicDuck echo = made.Track(MusicDuck.Create(MusicDuckHolders.Many, 0.1f));
+            MusicDuck speech = made.Track(MusicDuck.Create(new(MusicDuckHolders.Many) { VolumeScale = 0.5f }));
+            MusicDuck pause = made.Track(MusicDuck.Create(new(MusicDuckHolders.Many) { VolumeScale = 0.25f }));
+            MusicDuck echo = made.Track(MusicDuck.Create(new(MusicDuckHolders.Many) { VolumeScale = 0.1f }));
             GameObject live = made.Track(new GameObject("listener"));
 
             void Exercise(bool measure)
@@ -495,7 +495,7 @@ namespace WallstopStudios.DxAudio.Tests.Editor
                     }
                 )
             );
-            SfxPlayer player = SfxPlayer(made, SfxLibrary.Create(new[] { cue }, voiceCount: 1, loopingVoiceLimit: 0));
+            SfxPlayer player = SfxPlayer(made, SfxLibrary.Create(new(cue) { VoiceCount = 1, LoopingVoiceLimit = 0 }));
             SfxPlayOptions urgent = SfxPlayOptions.Default.WithPriorityOverride(SfxPriority.High);
             int starts = 0;
             int steals = 0;
@@ -561,7 +561,7 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             SfxCue follower = made.Track(
                 SfxCue.Create(new SfxCueOptions(new[] { new SfxVariant(Clip(made)), new SfxVariant(Clip(made)) }) { FollowsTakeOf = leader, MinimumIntervalSeconds = 0f })
             );
-            SfxPlayer player = SfxPlayer(made, SfxLibrary.Create(new[] { leader, follower }, voiceCount: 1, drawSeed: Seed));
+            SfxPlayer player = SfxPlayer(made, SfxLibrary.Create(new(leader, follower) { VoiceCount = 1, DrawSeed = Seed }));
             CountingRandom takeAndPitch = new();
             player.RandomFactory = seed => seed == Seed ? takeAndPitch : new CountingRandom();
             player.ConsumeTakeDrawOnFollow = true;
@@ -597,7 +597,7 @@ namespace WallstopStudios.DxAudio.Tests.Editor
         {
             using MadeObjects made = new();
             SfxCue cue = Cue(made, key: "hit");
-            SfxPlayer player = SfxPlayer(made, SfxLibrary.Create(new[] { cue }, voiceCount: 4));
+            SfxPlayer player = SfxPlayer(made, SfxLibrary.Create(new(cue) { VoiceCount = 4 }));
             Action play = () => player.Play("hit");
             for (int index = 0; index < WarmupCalls; ++index)
             {
@@ -633,7 +633,7 @@ namespace WallstopStudios.DxAudio.Tests.Editor
                 )
             );
             SfxCue strike = made.Track(SfxCue.Create(new SfxCueOptions(new[] { new SfxVariant(Clip(made)) }) { Key = "strike", Loop = true }));
-            SfxPlayer player = SfxPlayer(made, SfxLibrary.Create(new[] { footstep, hum, strike }, voiceCount: 1, loopingVoiceLimit: 1));
+            SfxPlayer player = SfxPlayer(made, SfxLibrary.Create(new(footstep, hum, strike) { VoiceCount = 1, LoopingVoiceLimit = 1 }));
             AudioSource voice = player.GetComponentInChildren<AudioSource>();
             SfxPlayOptions template = SfxPlayOptions.Default.WithContext("wood").WithPriorityOverride(SfxPriority.High);
             Vector3 where = new(2f, 0f, 1f);
@@ -740,7 +740,7 @@ namespace WallstopStudios.DxAudio.Tests.Editor
                     }
                 )
             );
-            SfxPlayer player = SfxPlayer(made, SfxLibrary.Create(new[] { near, hum }, voiceCount: 2, loopingVoiceLimit: 1));
+            SfxPlayer player = SfxPlayer(made, SfxLibrary.Create(new(near, hum) { VoiceCount = 2, LoopingVoiceLimit = 1 }));
             player.Listener = made.Track(new GameObject("ears")).AddComponent<AudioListener>();
             AudioSource[] voices = player.GetComponentsInChildren<AudioSource>();
             Transform target = made.Track(new GameObject("target")).transform;
@@ -850,7 +850,7 @@ namespace WallstopStudios.DxAudio.Tests.Editor
                     }
                 )
             );
-            SfxPlayer player = SfxPlayer(made, SfxLibrary.Create(new[] { cue, hum }, voiceCount: 2, loopingVoiceLimit: 1));
+            SfxPlayer player = SfxPlayer(made, SfxLibrary.Create(new(cue, hum) { VoiceCount = 2, LoopingVoiceLimit = 1 }));
             Assert.That(player.Warm(insert), Is.True);
             Assert.That(player.Warm(radio), Is.True);
             AudioSource[] voices = player.GetComponentsInChildren<AudioSource>();
@@ -1359,7 +1359,7 @@ namespace WallstopStudios.DxAudio.Tests.Editor
                     }
                 )
             );
-            SfxPlayer player = SfxPlayer(made, SfxLibrary.Create(new[] { cue }, voiceCount: 1, drawSeed: 42));
+            SfxPlayer player = SfxPlayer(made, SfxLibrary.Create(new(cue) { VoiceCount = 1, DrawSeed = 42 }));
             Assert.That(player.WarmClipCacheCount, Is.EqualTo(2), "BuildVoices must pre-render both synthetic takes before Play");
 
             AudioSource voice = player.GetComponentInChildren<AudioSource>();
@@ -1524,7 +1524,7 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             SfxRenderRecipe baseRecipe = new(graph, seed: 505UL, lengthSeconds: 0.1f, sampleRate: 16_000, channels: 1);
             SfxVariant[] variants = SfxVariant.FromRecipeVariations(baseRecipe, 4, new[] { new SfxRenderKnobRange(new("pluck", "frequencyHz"), 200f, 340f) });
             SfxCue cue = made.Track(SfxCue.Create(new SfxCueOptions(variants) { Key = "multi-pluck", MinimumIntervalSeconds = 0f }));
-            SfxPlayer player = SfxPlayer(made, SfxLibrary.Create(new[] { cue }, voiceCount: 1));
+            SfxPlayer player = SfxPlayer(made, SfxLibrary.Create(new(cue) { VoiceCount = 1 }));
             AudioSource voice = player.GetComponentInChildren<AudioSource>();
             Assert.That(voice != null, Is.True);
 
@@ -1568,7 +1568,7 @@ namespace WallstopStudios.DxAudio.Tests.Editor
                     }
                 )
             );
-            SfxPlayer player = SfxPlayer(made, SfxLibrary.Create(new[] { footstep }, voiceCount: 2));
+            SfxPlayer player = SfxPlayer(made, SfxLibrary.Create(new(footstep) { VoiceCount = 2 }));
             AudioSource[] voices = player.GetComponentsInChildren<AudioSource>();
             SfxPlayOptions wood = new() { Context = "wood/walk" };
             SfxPlayOptions tile = new() { Context = "tile/walk" };
@@ -1630,7 +1630,7 @@ namespace WallstopStudios.DxAudio.Tests.Editor
                     HeardCentred = true,
                 };
                 SfxCue centred = made.Track(SfxCue.Create(in centredOptions));
-                SfxPlayer player = SfxPlayer(made, SfxLibrary.Create(new[] { flat, centred }, voiceCount: 16));
+                SfxPlayer player = SfxPlayer(made, SfxLibrary.Create(new(flat, centred) { VoiceCount = 16 }));
                 AudioSource[] voices = player.GetComponentsInChildren<AudioSource>();
                 Assert.That(voices.Length, Is.EqualTo(16));
 
@@ -1821,7 +1821,7 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             int legacyInstances = Voices * CueCount * channelCount;
 
             // Measure pooled SfxPlayer warm-up (16 voices sharing DspVoicePool across 20 cues = 40 slots).
-            SfxLibrary library = made.Track(SfxLibrary.Create(cues, voiceCount: Voices));
+            SfxLibrary library = made.Track(SfxLibrary.Create(new(cues) { VoiceCount = Voices }));
             SfxPlayer pooledPlayer = made.Track(new GameObject("pooled-dsp-sfx")).AddComponent<SfxPlayer>();
             long pooledAllocSamples = AllocationCounter.Count(() => pooledPlayer.Library = library, 1);
             int pooledSlots = pooledPlayer.DspPool.PreparedChainSlotCount;
@@ -1874,7 +1874,7 @@ namespace WallstopStudios.DxAudio.Tests.Editor
                 )
             );
 
-            SfxPlayer playPlayer = SfxPlayer(made, SfxLibrary.Create(new[] { cues[0] }, voiceCount: 4, loopingVoiceLimit: 2));
+            SfxPlayer playPlayer = SfxPlayer(made, SfxLibrary.Create(new(cues[0]) { VoiceCount = 4, LoopingVoiceLimit = 2 }));
             Assert.That(playPlayer.Warm(dynamicChain), Is.True);
             Assert.That(playPlayer.Warm(dynamicGraph), Is.True);
             Assert.That(playPlayer.DspPool.GetPreparedSlotCount(dynamicChain), Is.EqualTo(4));

@@ -92,7 +92,7 @@ namespace WallstopStudios.DxAudio.Samples
                     Volume = 0.25f,
                 }
             );
-            _sfxLibrary = SfxLibrary.Create(new SfxCue[] { _blipCue, _humCue }, voiceCount: 8, loopingVoiceLimit: 2);
+            _sfxLibrary = SfxLibrary.Create(new(_blipCue, _humCue) { VoiceCount = 8, LoopingVoiceLimit = 2 });
             _sfx.Library = _sfxLibrary;
 
             _musicTrack = MusicTrack.Create(
@@ -103,11 +103,11 @@ namespace WallstopStudios.DxAudio.Samples
                     VolumeScale = 0.4f,
                 }
             );
-            _musicLibrary = MusicLibrary.Create(new MusicTrack[] { _musicTrack }, fadeInSeconds: 1.5f, fadeOutSeconds: 0.8f);
+            _musicLibrary = MusicLibrary.Create(new(_musicTrack) { FadeInSeconds = 1.5f, FadeOutSeconds = 0.8f });
             _music.Library = _musicLibrary;
 
             // Ducks lower the music while held. One holder is enough for a single dialogue or menu.
-            _duck = MusicDuck.Create(MusicDuckHolders.One, volumeScale: 0.3f, lowPassCutoffHz: 1200f);
+            _duck = MusicDuck.Create(new(MusicDuckHolders.One) { VolumeScale = 0.3f, LowPassCutoffHz = 1200f });
 
             _music.PlayContext("demo");
             _message = "The cue plays, the loop holds a voice, and music fades in.";

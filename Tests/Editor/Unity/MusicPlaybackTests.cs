@@ -34,7 +34,7 @@ namespace WallstopStudios.DxAudio.Tests.Editor
         private static MusicPlayer Player(MadeObjects made, MusicTrack track, float fade = 1.2f)
         {
             MusicPlayer player = made.Track(new GameObject("music")).AddComponent<MusicPlayer>();
-            player.Library = made.Track(MusicLibrary.Create(new[] { track }, fadeInSeconds: 0f, fadeOutSeconds: fade));
+            player.Library = made.Track(MusicLibrary.Create(new(track) { FadeInSeconds = 0f, FadeOutSeconds = fade }));
             return player;
         }
 

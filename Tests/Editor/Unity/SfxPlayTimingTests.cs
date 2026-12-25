@@ -69,7 +69,7 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             using MadeObjects made = new();
             AudioClip clip = made.Track(AudioClip.Create("tap", 80_000, 1, 8_000, stream: false));
             SfxCue cue = Cue(made, new SfxCueOptions(new[] { new SfxVariant(clip) }) { MinimumIntervalSeconds = LongWaitSeconds });
-            SfxPlayer player = SfxPlayer(made, SfxLibrary.Create(new[] { cue }, voiceCount: 2));
+            SfxPlayer player = SfxPlayer(made, SfxLibrary.Create(new(cue) { VoiceCount = 2 }));
             AudioSource[] voices = player.GetComponentsInChildren<AudioSource>();
             voices[0].enabled = false;
             voices[1].gameObject.SetActive(false);
@@ -88,8 +88,8 @@ namespace WallstopStudios.DxAudio.Tests.Editor
         {
             using MadeObjects made = new();
             SfxCue cue = Cue(made, OneShot(made).WithKey("tap").WithSpatialBlend(1f));
-            SfxPlayer player = SfxPlayer(made, SfxLibrary.Create(new[] { cue }, voiceCount: 1, loopingVoiceLimit: 0));
-            SfxPlayer other = SfxPlayer(made, SfxLibrary.Create(new[] { cue }, voiceCount: 1));
+            SfxPlayer player = SfxPlayer(made, SfxLibrary.Create(new(cue) { VoiceCount = 1, LoopingVoiceLimit = 0 }));
+            SfxPlayer other = SfxPlayer(made, SfxLibrary.Create(new(cue) { VoiceCount = 1 }));
             Assert.That(player.TryPlay("tap", out SfxVoiceHandle first), Is.True);
             Assert.That(player.IsPlaying(first), Is.True);
             Assert.That(player.HeldVoiceCount, Is.Zero);
@@ -123,7 +123,7 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             player.StopAll();
             AssertVoiceRefused(player, next);
             Assert.That(player.TryPlay(cue, out SfxVoiceHandle beforeRebuild), Is.True);
-            player.Library = made.Track(SfxLibrary.Create(new[] { cue }, voiceCount: 1));
+            player.Library = made.Track(SfxLibrary.Create(new(cue) { VoiceCount = 1 }));
             Assert.That(player.TryPlay(cue, out SfxVoiceHandle rebuilt), Is.True);
             AssertVoiceRefused(player, beforeRebuild);
             Assert.That(player.IsPlaying(rebuilt), Is.True);
@@ -138,7 +138,7 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             SfxCue near = Cue(made, OneShot(made).WithSpatialBlend(1f).WithFalloffStartUnits(1f).WithFalloffEndUnits(3f));
             SfxCue far = Cue(made, OneShot(made).WithSpatialBlend(0.75f).WithFalloffStartUnits(10f).WithFalloffEndUnits(20f));
             SfxCue flat = Cue(made, OneShot(made));
-            SfxPlayer player = SfxPlayer(made, SfxLibrary.Create(new[] { near, far, flat }, voiceCount: 1));
+            SfxPlayer player = SfxPlayer(made, SfxLibrary.Create(new(near, far, flat) { VoiceCount = 1 }));
             AudioSource voice = OnlyVoice(player);
             Transform target = Target(made, Vector3.up);
             Assert.That(player.Play(near, Vector3.forward), Is.True);
@@ -174,7 +174,7 @@ namespace WallstopStudios.DxAudio.Tests.Editor
         {
             using MadeObjects made = new();
             SfxCue cue = Cue(made, OneShot(made).WithSpatialBlend(1f).WithIgnoresListenerPause(ignoresListener));
-            SfxPlayer player = SfxPlayer(made, SfxLibrary.Create(new[] { cue }, voiceCount: 1));
+            SfxPlayer player = SfxPlayer(made, SfxLibrary.Create(new(cue) { VoiceCount = 1 }));
             bool saved = AudioListener.pause;
             try
             {
@@ -219,7 +219,7 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             AudioClip chosen = made.Track(AudioClip.Create("selected", 80_000, 1, 8_000, stream: false));
             SfxVariant[] takes = { new(made.Track(AudioClip.Create("other", 80_000, 1, 8_000, stream: false))), new(chosen, 0.25f, -6f) };
             SfxCue cue = Cue(made, new SfxCueOptions(takes) { Key = "strike", MinimumIntervalSeconds = LongWaitSeconds });
-            SfxPlayer player = SfxPlayer(made, SfxLibrary.Create(new[] { cue }, voiceCount: 1));
+            SfxPlayer player = SfxPlayer(made, SfxLibrary.Create(new(cue) { VoiceCount = 1 }));
             SfxPlayOptions options = SfxPlayOptions.Default.WithVariantIndex(1).WithPitchScale(2f).WithVolumeScale(0.5f).WithFadeInSeconds(1f);
             Assert.That(player.TryPlay("strike", options, out SfxVoiceHandle handle), Is.True);
             AudioSource voice = OnlyVoice(player);
@@ -263,8 +263,8 @@ namespace WallstopStudios.DxAudio.Tests.Editor
                 variants[index] = new SfxVariant(made.Track(AudioClip.Create("take", 80_000, 1, 8_000, stream: false)));
             }
             SfxCue cue = Cue(made, new SfxCueOptions(variants) { MinimumIntervalSeconds = 0f, PitchJitter = 0.25f });
-            SfxPlayer reference = SfxPlayer(made, SfxLibrary.Create(new[] { cue }, voiceCount: 1, drawSeed: 314));
-            SfxPlayer seeking = SfxPlayer(made, SfxLibrary.Create(new[] { cue }, voiceCount: 1, drawSeed: 314));
+            SfxPlayer reference = SfxPlayer(made, SfxLibrary.Create(new(cue) { VoiceCount = 1, DrawSeed = 314 }));
+            SfxPlayer seeking = SfxPlayer(made, SfxLibrary.Create(new(cue) { VoiceCount = 1, DrawSeed = 314 }));
             AudioSource control = OnlyVoice(reference);
             AudioSource voice = OnlyVoice(seeking);
             for (int draw = 0; draw < 8; ++draw)
@@ -287,7 +287,7 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             using MadeObjects made = new();
             AudioClip clip = made.Track(AudioClip.Create("repeat", 80_000, 1, 8_000, stream: false));
             SfxCue cue = Cue(made, new SfxCueOptions(new[] { new SfxVariant(clip, 0.25f) }) { Loop = true, SpatialBlend = 1f });
-            SfxPlayer player = SfxPlayer(made, SfxLibrary.Create(new[] { cue }, voiceCount: 1, loopingVoiceLimit: 1));
+            SfxPlayer player = SfxPlayer(made, SfxLibrary.Create(new(cue) { VoiceCount = 1, LoopingVoiceLimit = 1 }));
             AudioSource voice = OnlyVoice(player);
             Assert.That(player.TryPlay(cue, out SfxVoiceHandle wrong), Is.False);
             Assert.That(wrong, Is.EqualTo(SfxVoiceHandle.Invalid));
@@ -338,7 +338,7 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             using MadeObjects made = new();
             AudioClip clip = made.Track(AudioClip.Create("pass", 80_000, 1, 8_000, stream: false));
             SfxCue cue = Cue(made, new SfxCueOptions(new[] { new SfxVariant(clip) }) { Loop = true });
-            SfxPlayer player = SfxPlayer(made, SfxLibrary.Create(new[] { cue }, voiceCount: 1, loopingVoiceLimit: 1));
+            SfxPlayer player = SfxPlayer(made, SfxLibrary.Create(new(cue) { VoiceCount = 1, LoopingVoiceLimit = 1 }));
             Assert.That(player.TryPlayDrivenLoop(cue, SfxPlayOptions.Default, out SfxLoopHandle loop), Is.True);
             Assert.That(player.TrySeekFromStart(loop.ToVoiceHandle(), 20f), Is.True);
             AudioSource voice = OnlyVoice(player);
@@ -369,7 +369,7 @@ namespace WallstopStudios.DxAudio.Tests.Editor
         {
             using MadeObjects made = new();
             SfxCue cue = Cue(made, OneShot(made).WithSpatialBlend(1f));
-            SfxPlayer player = SfxPlayer(made, SfxLibrary.Create(new[] { cue }, voiceCount: 1));
+            SfxPlayer player = SfxPlayer(made, SfxLibrary.Create(new(cue) { VoiceCount = 1 }));
             Assert.That(player.TryPlay(cue, out SfxVoiceHandle current), Is.True);
             AudioSource voice = OnlyVoice(player);
             if (replace)
@@ -406,7 +406,7 @@ namespace WallstopStudios.DxAudio.Tests.Editor
         {
             using MadeObjects made = new();
             SfxCue placed = Cue(made, OneShot(made).WithSpatialBlend(1f));
-            SfxPlayer player = SfxPlayer(made, SfxLibrary.Create(new[] { placed }, voiceCount: 1));
+            SfxPlayer player = SfxPlayer(made, SfxLibrary.Create(new(placed) { VoiceCount = 1 }));
             AudioSource voice = OnlyVoice(player);
             Transform target = Target(made, new Vector3(1f, 2f, 3f));
 
@@ -431,7 +431,7 @@ namespace WallstopStudios.DxAudio.Tests.Editor
         {
             using MadeObjects made = new();
             SfxCue centred = Cue(made, OneShot(made).WithSpatialBlend(1f).WithHeardCentred());
-            SfxPlayer player = SfxPlayer(made, SfxLibrary.Create(new[] { centred }, voiceCount: 1));
+            SfxPlayer player = SfxPlayer(made, SfxLibrary.Create(new(centred) { VoiceCount = 1 }));
             player.Listener = made.Track(new GameObject("ears")).AddComponent<AudioListener>();
             AudioSource voice = OnlyVoice(player);
             Transform target = Target(made, new Vector3(3f, 0f, 4f));
@@ -449,7 +449,7 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             using MadeObjects made = new();
             SfxCue flat = Cue(made, OneShot(made));
             SfxCue placed = Cue(made, OneShot(made).WithSpatialBlend(1f));
-            SfxPlayer player = SfxPlayer(made, SfxLibrary.Create(new[] { flat, placed }, voiceCount: 1));
+            SfxPlayer player = SfxPlayer(made, SfxLibrary.Create(new(flat, placed) { VoiceCount = 1 }));
             AudioSource voice = OnlyVoice(player);
             Transform target = Target(made, new Vector3(1f, 2f, 3f));
             Vector3 where = new(-4f, 0f, 2f);
@@ -471,7 +471,7 @@ namespace WallstopStudios.DxAudio.Tests.Editor
         {
             using MadeObjects made = new();
             SfxCue hum = Cue(made, OneShot(made).WithLoop());
-            SfxPlayer player = SfxPlayer(made, SfxLibrary.Create(new[] { hum }, voiceCount: 1, loopingVoiceLimit: 1));
+            SfxPlayer player = SfxPlayer(made, SfxLibrary.Create(new(hum) { VoiceCount = 1, LoopingVoiceLimit = 1 }));
             Assert.That(player.TryPlayLooping(hum, out SfxLoopHandle loop), Is.True);
             try
             {
@@ -490,7 +490,7 @@ namespace WallstopStudios.DxAudio.Tests.Editor
         {
             using MadeObjects made = new();
             SfxCue hum = Cue(made, OneShot(made).WithSpatialBlend(0.75f).WithLoop());
-            SfxPlayer player = SfxPlayer(made, SfxLibrary.Create(new[] { hum }, voiceCount: 1, loopingVoiceLimit: 1));
+            SfxPlayer player = SfxPlayer(made, SfxLibrary.Create(new(hum) { VoiceCount = 1, LoopingVoiceLimit = 1 }));
             AudioSource voice = OnlyVoice(player);
             Transform target = Target(made, Vector3.right);
             SfxPlayOptions options = new() { FollowTarget = target, FadeInSeconds = 1f };
@@ -527,7 +527,7 @@ namespace WallstopStudios.DxAudio.Tests.Editor
         {
             using MadeObjects made = new();
             SfxCue hum = Cue(made, OneShot(made).WithSpatialBlend(1f).WithLoop());
-            SfxPlayer player = SfxPlayer(made, SfxLibrary.Create(new[] { hum }, voiceCount: 1, loopingVoiceLimit: 1));
+            SfxPlayer player = SfxPlayer(made, SfxLibrary.Create(new(hum) { VoiceCount = 1, LoopingVoiceLimit = 1 }));
             AudioSource voice = OnlyVoice(player);
             Transform target = Target(made, Vector3.forward);
             SfxPlayOptions options = new() { FollowTarget = target };
@@ -557,7 +557,7 @@ namespace WallstopStudios.DxAudio.Tests.Editor
         {
             using MadeObjects made = new();
             SfxCue hum = Cue(made, OneShot(made).WithSpatialBlend(1f).WithLoop());
-            SfxPlayer player = SfxPlayer(made, SfxLibrary.Create(new[] { hum }, voiceCount: 1, loopingVoiceLimit: 1));
+            SfxPlayer player = SfxPlayer(made, SfxLibrary.Create(new(hum) { VoiceCount = 1, LoopingVoiceLimit = 1 }));
             AudioSource voice = OnlyVoice(player);
             Transform target = Target(made, new Vector3(1f, 0f, 0f));
             Vector3 placedAt = new(7f, 8f, 9f);
@@ -591,7 +591,7 @@ namespace WallstopStudios.DxAudio.Tests.Editor
         {
             using MadeObjects made = new();
             SfxCue cue = Cue(made, OneShot(made));
-            SfxPlayer player = SfxPlayer(made, SfxLibrary.Create(new[] { cue }, voiceCount: 1));
+            SfxPlayer player = SfxPlayer(made, SfxLibrary.Create(new(cue) { VoiceCount = 1 }));
             AudioSource voice = OnlyVoice(player);
 
             Assert.That(player.Play(cue, SfxPlayOptions.Default.WithFadeInSeconds(1f).WithFadeInEase(ease)), Is.True);
@@ -609,7 +609,7 @@ namespace WallstopStudios.DxAudio.Tests.Editor
         {
             using MadeObjects made = new();
             SfxCue cue = Cue(made, OneShot(made));
-            SfxPlayer player = SfxPlayer(made, SfxLibrary.Create(new[] { cue }, voiceCount: 1));
+            SfxPlayer player = SfxPlayer(made, SfxLibrary.Create(new(cue) { VoiceCount = 1 }));
             AudioSource voice = OnlyVoice(player);
 
             Assert.That(player.Play(cue, new SfxPlayOptions { FadeInSeconds = 1f }), Is.True);
@@ -626,7 +626,7 @@ namespace WallstopStudios.DxAudio.Tests.Editor
         {
             using MadeObjects made = new();
             SfxCue hum = Cue(made, OneShot(made).WithLoop());
-            SfxPlayer player = SfxPlayer(made, SfxLibrary.Create(new[] { hum }, voiceCount: 1, loopingVoiceLimit: 1));
+            SfxPlayer player = SfxPlayer(made, SfxLibrary.Create(new(hum) { VoiceCount = 1, LoopingVoiceLimit = 1 }));
             AudioSource voice = OnlyVoice(player);
 
             Assert.That(player.TryPlayLooping(hum, new SfxPlayOptions { FadeInSeconds = 1f }, out SfxLoopHandle handle), Is.True);
@@ -658,7 +658,7 @@ namespace WallstopStudios.DxAudio.Tests.Editor
         {
             using MadeObjects made = new();
             SfxCue cue = Cue(made, OneShot(made));
-            SfxPlayer player = SfxPlayer(made, SfxLibrary.Create(new[] { cue }, voiceCount: 1));
+            SfxPlayer player = SfxPlayer(made, SfxLibrary.Create(new(cue) { VoiceCount = 1 }));
             AudioSource voice = OnlyVoice(player);
 
             Assert.That(player.Play(cue, new SfxPlayOptions { FadeInSeconds = 1f }), Is.True);
@@ -680,7 +680,7 @@ namespace WallstopStudios.DxAudio.Tests.Editor
         {
             using MadeObjects made = new();
             SfxCue cue = Cue(made, OneShot(made));
-            SfxPlayer player = SfxPlayer(made, SfxLibrary.Create(new[] { cue }, voiceCount: 1));
+            SfxPlayer player = SfxPlayer(made, SfxLibrary.Create(new(cue) { VoiceCount = 1 }));
 
             Assert.That(player.Play(cue, new SfxPlayOptions { FadeInSeconds = seconds }), Is.True);
             AssertLevel(OnlyVoice(player), CueVolume, "no fade plays at the play's level");
@@ -695,7 +695,7 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             using MadeObjects made = new();
             SfxCue cue = Cue(made, OneShot(made));
             SfxCue quiet = Cue(made, OneShot(made).WithPriority(SfxPriority.Low));
-            SfxPlayer player = SfxPlayer(made, SfxLibrary.Create(new[] { cue, quiet }, voiceCount: 1));
+            SfxPlayer player = SfxPlayer(made, SfxLibrary.Create(new(cue, quiet) { VoiceCount = 1 }));
             AudioSource voice = OnlyVoice(player);
             double startDspTime = scheduled ? AudioSettings.dspTime + LongWaitSeconds : 0d;
 
@@ -728,7 +728,7 @@ namespace WallstopStudios.DxAudio.Tests.Editor
         {
             using MadeObjects made = new();
             SfxCue cue = Cue(made, OneShot(made));
-            SfxPlayer player = SfxPlayer(made, SfxLibrary.Create(new[] { cue }, voiceCount: 1));
+            SfxPlayer player = SfxPlayer(made, SfxLibrary.Create(new(cue) { VoiceCount = 1 }));
             AudioSource voice = OnlyVoice(player);
 
             Assert.That(
@@ -752,7 +752,7 @@ namespace WallstopStudios.DxAudio.Tests.Editor
         {
             using MadeObjects made = new();
             SfxCue cue = Cue(made, OneShot(made));
-            SfxPlayer player = SfxPlayer(made, SfxLibrary.Create(new[] { cue }, voiceCount: 1));
+            SfxPlayer player = SfxPlayer(made, SfxLibrary.Create(new(cue) { VoiceCount = 1 }));
             AudioSource voice = OnlyVoice(player);
 
             Assert.That(
@@ -777,7 +777,7 @@ namespace WallstopStudios.DxAudio.Tests.Editor
         {
             using MadeObjects made = new();
             SfxCue cue = Cue(made, OneShot(made));
-            SfxPlayer player = SfxPlayer(made, SfxLibrary.Create(new[] { cue }, voiceCount: 1));
+            SfxPlayer player = SfxPlayer(made, SfxLibrary.Create(new(cue) { VoiceCount = 1 }));
             AudioSource voice = OnlyVoice(player);
             int frame = Time.frameCount;
             double now = AudioSettings.dspTime;
@@ -795,7 +795,7 @@ namespace WallstopStudios.DxAudio.Tests.Editor
         {
             using MadeObjects made = new();
             SfxCue cue = Cue(made, OneShot(made));
-            SfxPlayer player = SfxPlayer(made, SfxLibrary.Create(new[] { cue }, voiceCount: 1));
+            SfxPlayer player = SfxPlayer(made, SfxLibrary.Create(new(cue) { VoiceCount = 1 }));
             AudioSource voice = OnlyVoice(player);
             int frame = Time.frameCount;
             double start = AudioSettings.dspTime + LongWaitSeconds;
@@ -825,7 +825,7 @@ namespace WallstopStudios.DxAudio.Tests.Editor
         {
             using MadeObjects made = new();
             SfxCue cue = Cue(made, OneShot(made));
-            SfxPlayer player = SfxPlayer(made, SfxLibrary.Create(new[] { cue }, voiceCount: 1));
+            SfxPlayer player = SfxPlayer(made, SfxLibrary.Create(new(cue) { VoiceCount = 1 }));
             AudioSource voice = OnlyVoice(player);
             int frame = Time.frameCount;
             double before = AudioSettings.dspTime;
@@ -843,7 +843,7 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             using MadeObjects made = new();
             SfxCue low = Cue(made, OneShot(made).WithSpatialBlend(1f).WithPriority(SfxPriority.Low));
             SfxCue high = Cue(made, OneShot(made).WithSpatialBlend(1f).WithPriority(SfxPriority.High));
-            SfxPlayer player = SfxPlayer(made, SfxLibrary.Create(new[] { low, high }, voiceCount: 1));
+            SfxPlayer player = SfxPlayer(made, SfxLibrary.Create(new(low, high) { VoiceCount = 1 }));
             AudioSource voice = OnlyVoice(player);
             Transform target = Target(made, new Vector3(1f, 0f, 0f));
             SfxPlayOptions animated = new() { FollowTarget = target, FadeInSeconds = 1f };
@@ -879,7 +879,7 @@ namespace WallstopStudios.DxAudio.Tests.Editor
         {
             using MadeObjects made = new();
             SfxCue cue = Cue(made, OneShot(made));
-            SfxPlayer player = SfxPlayer(made, SfxLibrary.Create(new[] { cue }, voiceCount: 1));
+            SfxPlayer player = SfxPlayer(made, SfxLibrary.Create(new(cue) { VoiceCount = 1 }));
             List<SfxDropReason> drops = new();
             player.CueDropped += (_, reason) => drops.Add(reason);
 
@@ -893,7 +893,7 @@ namespace WallstopStudios.DxAudio.Tests.Editor
         {
             using MadeObjects made = new();
             SfxCue strike = Cue(made, OneShot(made).WithLoop());
-            SfxPlayer player = SfxPlayer(made, SfxLibrary.Create(new[] { strike }, voiceCount: 1, loopingVoiceLimit: 1));
+            SfxPlayer player = SfxPlayer(made, SfxLibrary.Create(new(strike) { VoiceCount = 1, LoopingVoiceLimit = 1 }));
             AudioSource voice = OnlyVoice(player);
 
             Assert.That(player.TryPlayDrivenLoop(strike, new SfxPlayOptions { DelaySeconds = LongWaitSeconds, FadeInSeconds = 1f }, out SfxLoopHandle handle), Is.True);
@@ -921,7 +921,7 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             using MadeObjects made = new();
             SfxCue placed = Cue(made, OneShot(made).WithSpatialBlend(1f));
             SfxCue hum = Cue(made, OneShot(made).WithSpatialBlend(1f).WithLoop());
-            SfxPlayer player = SfxPlayer(made, SfxLibrary.Create(new[] { placed, hum }, voiceCount: 2, loopingVoiceLimit: 1));
+            SfxPlayer player = SfxPlayer(made, SfxLibrary.Create(new(placed, hum) { VoiceCount = 2, LoopingVoiceLimit = 1 }));
             Vector3 where = new(1f, 2f, 3f);
             SfxPlayOptions[] still =
             {
@@ -961,7 +961,7 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             player.StopAll();
             Assert.That(player.AnimatedVoiceCount, Is.Zero, "stopping every voice ends every tick");
             Assert.That(player.Play(placed, new SfxPlayOptions { FollowTarget = target }), Is.True);
-            player.Library = made.Track(SfxLibrary.Create(new[] { placed }, voiceCount: 1));
+            player.Library = made.Track(SfxLibrary.Create(new(placed) { VoiceCount = 1 }));
             Assert.That(player.AnimatedVoiceCount, Is.Zero, "a new pool starts with nothing to tick");
         }
     }

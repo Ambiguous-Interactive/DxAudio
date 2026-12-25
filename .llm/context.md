@@ -155,8 +155,8 @@ or `Feature`. Bodies stay under 300 lines; bulk material moves to `.llm/referenc
     `AudioMath.ClampFinite` with in-range bounds, a finite in-range constant, or a local NaN-rejecting range guard on
     the same local, parameter, or immutable `readonly` field. `.net-tests/Catalog/FloatToIntCasts.cs` enforces this
     across all of `Runtime/` in the fast check, the gate, and CI.
-20. Create each new asset type from one options struct, never from loose parameters (#548). Every options struct, such as `SfxCueOptions`, pairs
-    property setters with zero-allocation `readonly` fluent `With*` methods; see [product decisions](./references/product-decisions.md#fluent-builders-on-options-structs).
+20. Give each asset type one public factory, `Create(in FooOptions)`, which `.net-tests/Catalog/AssetFactories.cs` enforces in `Runtime/` (#548). Pair each option's setter
+    with a zero-allocation `readonly` `With*` method; see [product decisions](./references/product-decisions.md#fluent-builders-on-options-structs).
 21. Implement `IEquatable<T>` with matching `Equals(object)` and `GetHashCode()` on each public, compared or hashed struct except a `ref struct` (C# 9).
     Build every hash with `DxAudioHashCode`. Add all compared fields, then return `ToHashCode()`. Pair `ReferenceEquals` with `AddReference`. Cast enums to their underlying
     type and add a non-primitive struct's own hash. The builder handles signed zeros, NaNs and destroyed Unity objects without a random seed. WUH023 checks public structs.

@@ -77,7 +77,7 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             first.name = "Hit";
             SfxCue second = made.Track(SfxCue.Create(new SfxCueOptions { Key = "footstep" }));
             second.name = "Iron Boot";
-            SfxLibrary library = made.Track(SfxLibrary.Create(new[] { first, null, second }));
+            SfxLibrary library = made.Track(SfxLibrary.Create(new(first, null, second)));
 
             List<DxAudioAssetDetails.Member> members = new();
             DxAudioAssetDetails.CollectMembers(library, " iron ", members);
@@ -95,7 +95,7 @@ namespace WallstopStudios.DxAudio.Tests.Editor
         {
             using MadeObjects made = new();
             MusicTrack track = made.Track(MusicTrack.Create(new MusicTrackOptions(null) { Context = "Battle" }));
-            MusicLibrary library = made.Track(MusicLibrary.Create(new[] { track }));
+            MusicLibrary library = made.Track(MusicLibrary.Create(new(track)));
             List<DxAudioAssetDetails.Member> members = new();
 
             DxAudioAssetDetails.CollectMembers(library, "battle", members);
@@ -537,7 +537,7 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             SfxCue other = made.Track(SfxCue.Create(new SfxCueOptions(new[] { new SfxVariant(extra) })));
             SfxCue cue = made.Track(SfxCue.Create(new SfxCueOptions(new[] { new SfxVariant(clip, 0.03f, -2f) }) { Key = "before", FollowsTakeOf = other }));
             cue.name = "Kept";
-            SfxLibrary[] libraries = { made.Track(SfxLibrary.Create(new[] { cue })), made.Track(SfxLibrary.Create(new[] { cue })) };
+            SfxLibrary[] libraries = { made.Track(SfxLibrary.Create(new(cue))), made.Track(SfxLibrary.Create(new(cue))) };
             foreach (SfxLibrary library in libraries)
             {
                 Assert.That(library.TryGetCue("before", out SfxCue original) && original == cue, Is.True);
