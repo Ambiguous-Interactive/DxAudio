@@ -167,9 +167,17 @@ namespace WallstopStudios.DxAudio.Tests.Editor
         {
             using MadeObjects made = new();
             Transform target = made.Track(new GameObject("target")).transform;
-            DspChainAsset chain = made.Track(DspChainAsset.Create(new[] { made.Track(DspLimiterAsset.Create(DspLimiterOptions.Default)) }));
+            DspChainAsset chain = made.Track(DspChainAsset.Create(new(made.Track(DspLimiterAsset.Create(DspLimiterOptions.Default)))));
             DspGraphAsset graph = made.Track(
-                DspGraphAsset.Create(new[] { new DspGraphNode("in", null), new DspGraphNode("out", null) }, new[] { new DspGraphEdge("in", "out") }, "in", "out")
+                DspGraphAsset.Create(
+                    new DspGraphOptions
+                    {
+                        Nodes = new[] { new DspGraphNode("in", null), new DspGraphNode("out", null) },
+                        Edges = new[] { new DspGraphEdge("in", "out") },
+                        InputNode = "in",
+                        OutputNode = "out",
+                    }
+                )
             );
             Vector3 where = new(1f, 2f, 3f);
             SfxPlayOptions template = SfxPlayOptions.Default.WithVolumeScale(0.5f).WithContext("template");

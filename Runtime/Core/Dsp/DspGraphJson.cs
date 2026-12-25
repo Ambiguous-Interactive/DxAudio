@@ -796,7 +796,7 @@ namespace WallstopStudios.DxAudio
                     continue;
                 }
 
-                DspExposedKnob knob = new(name, nodePath, parameterKey, defaultValue, minimumValue, maximumValue);
+                DspExposedKnob knob = new(name, new(nodePath, parameterKey), defaultValue, minimumValue, maximumValue);
                 if (!knob.HasValidBounds)
                 {
                     errors.Add(new DspGraphJsonError(nodePath, $"Exposed knob \"{name}\" has invalid bounds [{minimumValue}, {maximumValue}] with default {defaultValue}."));

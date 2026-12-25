@@ -17,8 +17,8 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             DspCompressorAsset compressor = made.Track(ScriptableObject.CreateInstance<DspCompressorAsset>());
             limiter.name = "Ceiling";
             compressor.name = "Leveling";
-            sfx.BusChain = made.Track(DspChainAsset.Create(new DspEffectAsset[] { compressor, null, limiter, compressor }));
-            music.BusChain = made.Track(DspChainAsset.Create(new DspEffectAsset[] { limiter }));
+            sfx.BusChain = made.Track(DspChainAsset.Create(new(compressor, null, limiter, compressor)));
+            music.BusChain = made.Track(DspChainAsset.Create(new(limiter)));
             window.SelectPlayers(sfx, music);
 
             GUIContent sfxLabel = window.PlayerInsertLabel(forSfx: true);
@@ -41,9 +41,9 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             Assert.That(window.PlayerInsertLabel(forSfx: true).text, Is.EqualTo("None"));
             Assert.That(window.PlayerInsertLabel(forSfx: false).text, Is.EqualTo("None"));
 
-            music.BusChain = made.Track(DspChainAsset.Create(System.Array.Empty<DspEffectAsset>()));
+            music.BusChain = made.Track(DspChainAsset.Create(new()));
             Assert.That(window.PlayerInsertLabel(forSfx: false).text, Is.EqualTo("None"));
-            music.BusChain = made.Track(DspChainAsset.Create(new DspEffectAsset[] { limiter }));
+            music.BusChain = made.Track(DspChainAsset.Create(new(limiter)));
             Assert.That(window.PlayerInsertLabel(forSfx: false).text, Is.EqualTo("Ceiling"));
             made.DestroyNow(limiter);
             Assert.That(window.PlayerInsertLabel(forSfx: false).text, Is.EqualTo("None"));

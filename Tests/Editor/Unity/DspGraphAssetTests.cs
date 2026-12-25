@@ -24,13 +24,16 @@ namespace WallstopStudios.DxAudio.Tests.Editor
         public void AGraphAssetBuildsANodePerAuthoredNodeAndAFreshChainForEach()
         {
             using MadeObjects made = new();
-            DspChainAsset shared = made.Track(DspChainAsset.Create(new DspEffectAsset[] { made.Track(DspDistortionAsset.Create(DspDistortionOptions.Default)) }));
+            DspChainAsset shared = made.Track(DspChainAsset.Create(new(made.Track(DspDistortionAsset.Create(DspDistortionOptions.Default)))));
             DspGraphAsset asset = made.Track(
                 DspGraphAsset.Create(
-                    new[] { new DspGraphNode("in", null), new DspGraphNode("left", shared), new DspGraphNode("right", shared), new DspGraphNode("out", null) },
-                    new[] { new DspGraphEdge("in", "left"), new DspGraphEdge("in", "right"), new DspGraphEdge("left", "out"), new DspGraphEdge("right", "out") },
-                    "in",
-                    "out"
+                    new DspGraphOptions
+                    {
+                        Nodes = new[] { new DspGraphNode("in", null), new DspGraphNode("left", shared), new DspGraphNode("right", shared), new DspGraphNode("out", null) },
+                        Edges = new[] { new DspGraphEdge("in", "left"), new DspGraphEdge("in", "right"), new DspGraphEdge("left", "out"), new DspGraphEdge("right", "out") },
+                        InputNode = "in",
+                        OutputNode = "out",
+                    }
                 )
             );
 
@@ -51,14 +54,17 @@ namespace WallstopStudios.DxAudio.Tests.Editor
         {
             const int Frames = 32;
             using MadeObjects made = new();
-            DspChainAsset chain = made.Track(DspChainAsset.Create(new[] { made.Track(DspBitCrusherAsset.Create(new DspBitCrusherOptions { Bits = 1 })) }));
+            DspChainAsset chain = made.Track(DspChainAsset.Create(new(made.Track(DspBitCrusherAsset.Create(new DspBitCrusherOptions { Bits = 1 })))));
             DspGraphNode left = new("left", chain);
             DspGraphAsset asset = made.Track(
                 DspGraphAsset.Create(
-                    new[] { new DspGraphNode("in", null), left, new DspGraphNode("right", chain), new DspGraphNode("out", null) },
-                    new[] { new DspGraphEdge("in", "left"), new DspGraphEdge("in", "right"), new DspGraphEdge("left", "out"), new DspGraphEdge("right", "out") },
-                    "in",
-                    "out"
+                    new DspGraphOptions
+                    {
+                        Nodes = new[] { new DspGraphNode("in", null), left, new DspGraphNode("right", chain), new DspGraphNode("out", null) },
+                        Edges = new[] { new DspGraphEdge("in", "left"), new DspGraphEdge("in", "right"), new DspGraphEdge("left", "out"), new DspGraphEdge("right", "out") },
+                        InputNode = "in",
+                        OutputNode = "out",
+                    }
                 )
             );
             string serialized = EditorJsonUtility.ToJson(asset);
@@ -132,8 +138,17 @@ namespace WallstopStudios.DxAudio.Tests.Editor
         public void BypassFollowsTheNamedNodeUntilItIsDeleted()
         {
             using MadeObjects made = new();
-            DspChainAsset chain = made.Track(DspChainAsset.Create(Array.Empty<DspEffectAsset>()));
-            DspGraphAsset asset = made.Track(DspGraphAsset.Create(new[] { new DspGraphNode("first", chain), new DspGraphNode("branch", chain) }, null, "first", "branch"));
+            DspChainAsset chain = made.Track(DspChainAsset.Create(new()));
+            DspGraphAsset asset = made.Track(
+                DspGraphAsset.Create(
+                    new DspGraphOptions
+                    {
+                        Nodes = new[] { new DspGraphNode("first", chain), new DspGraphNode("branch", chain) },
+                        InputNode = "first",
+                        OutputNode = "branch",
+                    }
+                )
+            );
             DspAuditionPanel panel = new(null, null);
             panel.SetTarget(asset);
             DspGraphEdits edits = new(asset);
@@ -164,15 +179,18 @@ namespace WallstopStudios.DxAudio.Tests.Editor
         {
             const int Frames = 32;
             using MadeObjects made = new();
-            DspChainAsset chain = made.Track(DspChainAsset.Create(new[] { made.Track(DspBitCrusherAsset.Create(new DspBitCrusherOptions { Bits = 1 })) }));
+            DspChainAsset chain = made.Track(DspChainAsset.Create(new(made.Track(DspBitCrusherAsset.Create(new DspBitCrusherOptions { Bits = 1 })))));
             DspGraphNode left = new("left", chain);
             DspGraphNode right = new("right", null);
             DspGraphAsset asset = made.Track(
                 DspGraphAsset.Create(
-                    new[] { new DspGraphNode("in", null), left, right, new DspGraphNode("out", null) },
-                    new[] { new DspGraphEdge("in", "left"), new DspGraphEdge("in", "right"), new DspGraphEdge("left", "out"), new DspGraphEdge("right", "out") },
-                    "in",
-                    "out"
+                    new DspGraphOptions
+                    {
+                        Nodes = new[] { new DspGraphNode("in", null), left, right, new DspGraphNode("out", null) },
+                        Edges = new[] { new DspGraphEdge("in", "left"), new DspGraphEdge("in", "right"), new DspGraphEdge("left", "out"), new DspGraphEdge("right", "out") },
+                        InputNode = "in",
+                        OutputNode = "out",
+                    }
                 )
             );
             string serialized = EditorJsonUtility.ToJson(asset);
@@ -257,7 +275,15 @@ namespace WallstopStudios.DxAudio.Tests.Editor
         {
             using MadeObjects made = new();
             DspGraphAsset asset = made.Track(
-                DspGraphAsset.Create(new[] { new DspGraphNode("in", null), new DspGraphNode("out", null) }, new[] { new DspGraphEdge("in", "sidechain") }, "in", "out")
+                DspGraphAsset.Create(
+                    new DspGraphOptions
+                    {
+                        Nodes = new[] { new DspGraphNode("in", null), new DspGraphNode("out", null) },
+                        Edges = new[] { new DspGraphEdge("in", "sidechain") },
+                        InputNode = "in",
+                        OutputNode = "out",
+                    }
+                )
             );
 
             Assert.That(asset.TryCreateGraph(out DspGraph graph), Is.False);
@@ -270,7 +296,15 @@ namespace WallstopStudios.DxAudio.Tests.Editor
         {
             using MadeObjects made = new();
             DspGraphAsset asset = made.Track(
-                DspGraphAsset.Create(new[] { new DspGraphNode("in", null), new DspGraphNode("in", null) }, new[] { new DspGraphEdge("in", "in") }, "in", "in")
+                DspGraphAsset.Create(
+                    new DspGraphOptions
+                    {
+                        Nodes = new[] { new DspGraphNode("in", null), new DspGraphNode("in", null) },
+                        Edges = new[] { new DspGraphEdge("in", "in") },
+                        InputNode = "in",
+                        OutputNode = "in",
+                    }
+                )
             );
 
             Assert.That(asset.TryCreateGraph(out DspGraph graph), Is.False);
@@ -284,10 +318,13 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             using MadeObjects made = new();
             DspGraphAsset asset = made.Track(
                 DspGraphAsset.Create(
-                    new[] { new DspGraphNode("in", null), new DspGraphNode("out", null), new DspGraphNode("orphan", null) },
-                    new[] { new DspGraphEdge("in", "out") },
-                    "in",
-                    "out"
+                    new DspGraphOptions
+                    {
+                        Nodes = new[] { new DspGraphNode("in", null), new DspGraphNode("out", null), new DspGraphNode("orphan", null) },
+                        Edges = new[] { new DspGraphEdge("in", "out") },
+                        InputNode = "in",
+                        OutputNode = "out",
+                    }
                 )
             );
 
@@ -306,7 +343,16 @@ namespace WallstopStudios.DxAudio.Tests.Editor
                 nodes[index] = new DspGraphNode($"n{index}", null);
             }
 
-            DspGraphAsset asset = made.Track(DspGraphAsset.Create(nodes, new DspGraphEdge[0], "n0", $"n{DspGraph.MaximumNodes}"));
+            DspGraphAsset asset = made.Track(
+                DspGraphAsset.Create(
+                    new DspGraphOptions
+                    {
+                        Nodes = nodes,
+                        InputNode = "n0",
+                        OutputNode = $"n{DspGraph.MaximumNodes}",
+                    }
+                )
+            );
 
             Assert.That(string.Join(" ", asset.FindProblems()), Does.Contain("at most"));
             Assert.That(asset.TryCreateGraph(out DspGraph graph), Is.False, "a graph over the node limit cannot build");
@@ -334,13 +380,23 @@ namespace WallstopStudios.DxAudio.Tests.Editor
                 }
 
                 string name = $"branch{branch}";
-                nodes[branch + 1] = new DspGraphNode(name, made.Track(DspChainAsset.Create(effects)));
+                nodes[branch + 1] = new DspGraphNode(name, made.Track(DspChainAsset.Create(new(effects))));
                 edges[branch * 2] = new DspGraphEdge("in", name);
                 edges[(branch * 2) + 1] = new DspGraphEdge(name, "out");
             }
 
             nodes[stages.Length + 1] = new DspGraphNode("out", null);
-            DspGraphAsset asset = made.Track(DspGraphAsset.Create(nodes, edges, "in", "out"));
+            DspGraphAsset asset = made.Track(
+                DspGraphAsset.Create(
+                    new DspGraphOptions
+                    {
+                        Nodes = nodes,
+                        Edges = edges,
+                        InputNode = "in",
+                        OutputNode = "out",
+                    }
+                )
+            );
 
             Assert.That(string.Join(" ", asset.FindProblems()), Does.Contain("2 MiB"), "a graph no device layout this size can run is not ready");
         }
@@ -350,7 +406,15 @@ namespace WallstopStudios.DxAudio.Tests.Editor
         {
             using MadeObjects made = new();
             DspGraphAsset asset = made.Track(
-                DspGraphAsset.Create(new[] { new DspGraphNode("in", null), new DspGraphNode("out", null) }, new[] { new DspGraphEdge("in", "out") }, "in", "out")
+                DspGraphAsset.Create(
+                    new DspGraphOptions
+                    {
+                        Nodes = new[] { new DspGraphNode("in", null), new DspGraphNode("out", null) },
+                        Edges = new[] { new DspGraphEdge("in", "out") },
+                        InputNode = "in",
+                        OutputNode = "out",
+                    }
+                )
             );
 
             Assert.That(asset.FindProblems(), Is.Empty);
@@ -367,10 +431,13 @@ namespace WallstopStudios.DxAudio.Tests.Editor
                 string branchPath = folder + "/Branch.asset";
                 AssetDatabase.CreateAsset(branch, branchPath);
                 DspGraphAsset authored = DspGraphAsset.Create(
-                    new[] { new DspGraphNode("in", null), new DspGraphNode("out", branch) },
-                    new[] { new DspGraphEdge("in", "out") },
-                    "in",
-                    "out"
+                    new DspGraphOptions
+                    {
+                        Nodes = new[] { new DspGraphNode("in", null), new DspGraphNode("out", branch) },
+                        Edges = new[] { new DspGraphEdge("in", "out") },
+                        InputNode = "in",
+                        OutputNode = "out",
+                    }
                 );
                 string path = folder + "/Authored.asset";
                 AssetDatabase.CreateAsset(authored, path);
@@ -402,13 +469,29 @@ namespace WallstopStudios.DxAudio.Tests.Editor
         {
             using MadeObjects made = new();
             AudioClip clip = Clip(made);
-            DspChainAsset firstChain = made.Track(DspChainAsset.Create(new DspEffectAsset[] { made.Track(DspDistortionAsset.Create(new DspDistortionOptions { Drive = 4f })) }));
-            DspChainAsset secondChain = made.Track(DspChainAsset.Create(new DspEffectAsset[] { made.Track(DspDistortionAsset.Create(new DspDistortionOptions { Drive = 12f })) }));
+            DspChainAsset firstChain = made.Track(DspChainAsset.Create(new(made.Track(DspDistortionAsset.Create(new DspDistortionOptions { Drive = 4f })))));
+            DspChainAsset secondChain = made.Track(DspChainAsset.Create(new(made.Track(DspDistortionAsset.Create(new DspDistortionOptions { Drive = 12f })))));
             DspGraphAsset firstGraph = made.Track(
-                DspGraphAsset.Create(new[] { new DspGraphNode("in", null), new DspGraphNode("out", null) }, new[] { new DspGraphEdge("in", "out") }, "in", "out")
+                DspGraphAsset.Create(
+                    new DspGraphOptions
+                    {
+                        Nodes = new[] { new DspGraphNode("in", null), new DspGraphNode("out", null) },
+                        Edges = new[] { new DspGraphEdge("in", "out") },
+                        InputNode = "in",
+                        OutputNode = "out",
+                    }
+                )
             );
             DspGraphAsset secondGraph = made.Track(
-                DspGraphAsset.Create(new[] { new DspGraphNode("in", null), new DspGraphNode("out", null) }, new[] { new DspGraphEdge("in", "out") }, "in", "out")
+                DspGraphAsset.Create(
+                    new DspGraphOptions
+                    {
+                        Nodes = new[] { new DspGraphNode("in", null), new DspGraphNode("out", null) },
+                        Edges = new[] { new DspGraphEdge("in", "out") },
+                        InputNode = "in",
+                        OutputNode = "out",
+                    }
+                )
             );
             MusicTrack bare = made.Track(MusicTrack.Create(new MusicTrackOptions(clip) { Context = "town" }));
             MusicTrack sameGraph = made.Track(MusicTrack.Create(new MusicTrackOptions(clip) { Graph = firstGraph, Context = "shop" }));
@@ -428,16 +511,27 @@ namespace WallstopStudios.DxAudio.Tests.Editor
         public void AnAuditionShowsTheModuleReturnAndItsOwnWires(bool solo)
         {
             using MadeObjects made = new();
-            DspChainAsset chain = made.Track(DspChainAsset.Create(new[] { made.Track(DspBitCrusherAsset.Create(new DspBitCrusherOptions { Bits = 1 })) }));
+            DspChainAsset chain = made.Track(DspChainAsset.Create(new(made.Track(DspBitCrusherAsset.Create(new DspBitCrusherOptions { Bits = 1 })))));
             DspGraphAsset module = made.Track(
-                DspGraphAsset.Create(new[] { new DspGraphNode("send", null), new DspGraphNode("crush", chain) }, new[] { new DspGraphEdge("send", "crush") }, "send", "crush")
+                DspGraphAsset.Create(
+                    new DspGraphOptions
+                    {
+                        Nodes = new[] { new DspGraphNode("send", null), new DspGraphNode("crush", chain) },
+                        Edges = new[] { new DspGraphEdge("send", "crush") },
+                        InputNode = "send",
+                        OutputNode = "crush",
+                    }
+                )
             );
             DspGraphAsset asset = made.Track(
                 DspGraphAsset.Create(
-                    new[] { new DspGraphNode("in", null), DspGraphNode.ForModule("rack", module), new DspGraphNode("dry", null), new DspGraphNode("out", null) },
-                    new[] { new DspGraphEdge("rack", "out"), new DspGraphEdge("in", "rack"), new DspGraphEdge("dry", "out"), new DspGraphEdge("in", "dry") },
-                    "in",
-                    "out"
+                    new DspGraphOptions
+                    {
+                        Nodes = new[] { new DspGraphNode("in", null), DspGraphNode.ForModule("rack", module), new DspGraphNode("dry", null), new DspGraphNode("out", null) },
+                        Edges = new[] { new DspGraphEdge("rack", "out"), new DspGraphEdge("in", "rack"), new DspGraphEdge("dry", "out"), new DspGraphEdge("in", "dry") },
+                        InputNode = "in",
+                        OutputNode = "out",
+                    }
                 )
             );
             string saved = EditorJsonUtility.ToJson(asset);
@@ -487,31 +581,40 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             using MadeObjects made = new();
             DspPolyBlepOscillatorAsset osc = made.Track(DspPolyBlepOscillatorAsset.Create(new DspPolyBlepOscillatorOptions { FrequencyHz = 220f }));
             DspFilterAsset filter = made.Track(DspFilterAsset.Create(new DspFilterOptions { FrequencyHz = 1_400f }));
-            DspChainAsset filterChain = made.Track(DspChainAsset.Create(new DspEffectAsset[] { filter }));
+            DspChainAsset filterChain = made.Track(DspChainAsset.Create(new(filter)));
 
             DspGraphAsset voiceModule = made.Track(
-                DspGraphAsset.CreateSourceGraph(
-                    new[] { DspGraphNode.ForSource("osc", osc), new DspGraphNode("filter", filterChain) },
-                    new[] { new DspGraphEdge("osc", "filter") },
-                    "filter",
-                    new[] { new DspExposedKnob("pitch", "osc", "frequencyHz", 220f, 40f, 4_000f) }
+                DspGraphAsset.Create(
+                    new DspGraphOptions
+                    {
+                        Nodes = new[] { DspGraphNode.ForSource("osc", osc), new DspGraphNode("filter", filterChain) },
+                        Edges = new[] { new DspGraphEdge("osc", "filter") },
+                        OutputNode = "filter",
+                        ExposedKnobs = new[] { new DspExposedKnob("pitch", new("osc", "frequencyHz"), 220f, 40f, 4_000f) },
+                    }
                 )
             );
             voiceModule.name = "VoiceModule";
 
             DspGraphAsset rootWithModule = made.Track(
-                DspGraphAsset.CreateSourceGraph(
-                    new[] { DspGraphNode.ForModule("lead", voiceModule), new DspGraphNode("out", null) },
-                    new[] { new DspGraphEdge("lead", "out") },
-                    "out"
+                DspGraphAsset.Create(
+                    new DspGraphOptions
+                    {
+                        Nodes = new[] { DspGraphNode.ForModule("lead", voiceModule), new DspGraphNode("out", null) },
+                        Edges = new[] { new DspGraphEdge("lead", "out") },
+                        OutputNode = "out",
+                    }
                 )
             );
 
             DspGraphAsset pasted = made.Track(
-                DspGraphAsset.CreateSourceGraph(
-                    new[] { DspGraphNode.ForSource("lead/osc", osc), new DspGraphNode("lead/filter", filterChain), new DspGraphNode("out", null) },
-                    new[] { new DspGraphEdge("lead/osc", "lead/filter"), new DspGraphEdge("lead/filter", "out") },
-                    "out"
+                DspGraphAsset.Create(
+                    new DspGraphOptions
+                    {
+                        Nodes = new[] { DspGraphNode.ForSource("lead/osc", osc), new DspGraphNode("lead/filter", filterChain), new DspGraphNode("out", null) },
+                        Edges = new[] { new DspGraphEdge("lead/osc", "lead/filter"), new DspGraphEdge("lead/filter", "out") },
+                        OutputNode = "out",
+                    }
                 )
             );
 
@@ -532,19 +635,29 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             using MadeObjects made = new();
             DspPolyBlepOscillatorAsset osc = made.Track(DspPolyBlepOscillatorAsset.Create(new DspPolyBlepOscillatorOptions { FrequencyHz = 220f }));
             DspGraphAsset voice = made.Track(
-                DspGraphAsset.CreateSourceGraph(
-                    new[] { DspGraphNode.ForSource("osc", osc) },
-                    Array.Empty<DspGraphEdge>(),
-                    "osc",
-                    new[] { new DspExposedKnob("pitch", "osc", "frequencyHz", 220f, 40f, 4_000f) }
+                DspGraphAsset.Create(
+                    new DspGraphOptions
+                    {
+                        Nodes = new[] { DspGraphNode.ForSource("osc", osc) },
+                        OutputNode = "osc",
+                        ExposedKnobs = new[] { new DspExposedKnob("pitch", new("osc", "frequencyHz"), 220f, 40f, 4_000f) },
+                    }
                 )
             );
 
             DspGraphAsset root = made.Track(
-                DspGraphAsset.CreateSourceGraph(
-                    new[] { DspGraphNode.ForModule("a", voice, new[] { new DspKnobValue("pitch", 440f) }), DspGraphNode.ForModule("b", voice), new DspGraphNode("mix", null) },
-                    new[] { new DspGraphEdge("a", "mix"), new DspGraphEdge("b", "mix") },
-                    "mix"
+                DspGraphAsset.Create(
+                    new DspGraphOptions
+                    {
+                        Nodes = new[]
+                        {
+                            DspGraphNode.ForModule("a", voice, new[] { new DspKnobValue("pitch", 440f) }),
+                            DspGraphNode.ForModule("b", voice),
+                            new DspGraphNode("mix", null),
+                        },
+                        Edges = new[] { new DspGraphEdge("a", "mix"), new DspGraphEdge("b", "mix") },
+                        OutputNode = "mix",
+                    }
                 )
             );
 
@@ -565,7 +678,15 @@ namespace WallstopStudios.DxAudio.Tests.Editor
         {
             using MadeObjects made = new();
             DspGraphAsset self = made.Track(
-                DspGraphAsset.Create(new[] { new DspGraphNode("in", null), new DspGraphNode("sub", null) }, new[] { new DspGraphEdge("in", "sub") }, "in", "sub")
+                DspGraphAsset.Create(
+                    new DspGraphOptions
+                    {
+                        Nodes = new[] { new DspGraphNode("in", null), new DspGraphNode("sub", null) },
+                        Edges = new[] { new DspGraphEdge("in", "sub") },
+                        InputNode = "in",
+                        OutputNode = "sub",
+                    }
+                )
             );
             self.name = "SelfCycleGraph";
 
@@ -587,8 +708,8 @@ namespace WallstopStudios.DxAudio.Tests.Editor
         {
             using MadeObjects made = new();
             DspPolyBlepOscillatorAsset osc = made.Track(DspPolyBlepOscillatorAsset.Create(new DspPolyBlepOscillatorOptions { FrequencyHz = 220f }));
-            DspGraphAsset voice = made.Track(DspGraphAsset.CreateSourceGraph(new[] { DspGraphNode.ForSource("osc", osc) }, Array.Empty<DspGraphEdge>(), "osc"));
-            DspGraphAsset root = made.Track(DspGraphAsset.CreateSourceGraph(new[] { DspGraphNode.ForModule("lead", voice) }, Array.Empty<DspGraphEdge>(), "lead"));
+            DspGraphAsset voice = made.Track(DspGraphAsset.Create(new DspGraphOptions { Nodes = new[] { DspGraphNode.ForSource("osc", osc) }, OutputNode = "osc" }));
+            DspGraphAsset root = made.Track(DspGraphAsset.Create(new DspGraphOptions { Nodes = new[] { DspGraphNode.ForModule("lead", voice) }, OutputNode = "lead" }));
 
             int before = DspWarmClipCache.ComputeGraphContentVersion(root);
             EditorUtility.SetDirty(osc);

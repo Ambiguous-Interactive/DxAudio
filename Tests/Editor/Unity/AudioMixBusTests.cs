@@ -18,7 +18,7 @@ namespace WallstopStudios.DxAudio.Tests.Editor
     {
         private static DspChainAsset Chain(MadeObjects made, params DspEffectAsset[] effects)
         {
-            return made.Track(DspChainAsset.Create(effects));
+            return made.Track(DspChainAsset.Create(new(effects)));
         }
 
         private static AudioFilterHost Host(MadeObjects made, DspChainAsset chain)

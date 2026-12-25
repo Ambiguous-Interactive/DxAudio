@@ -15,6 +15,15 @@ namespace WallstopStudios.DxAudio.Tests.Editor
         /// <summary>A <c>With*</c> method without a bound struct, so that a call does not box it.</summary>
         private delegate TOptions With<TOptions, TValue>(ref TOptions options, TValue value);
 
+        /// <summary>The structs that build something else than one source or effect, as text because plain .NET has no chain, graph or vibe asset.</summary>
+        private static readonly HashSet<string> OtherOptionsTypes = new(StringComparer.Ordinal)
+        {
+            nameof(DspDrumPatternOptions),
+            "DspChainOptions",
+            "DspGraphOptions",
+            "DspVibeOptions",
+        };
+
         internal static IEnumerable<Type> OptionsTypes()
         {
             foreach (Type type in typeof(DspToneBankOptions).Assembly.GetTypes())
@@ -27,12 +36,12 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             }
         }
 
-        /// <summary>The structs that build the asset of one source or effect. The others are named here, so a misspelled name fails a test.</summary>
+        /// <summary>The structs that build the asset of one source or effect. The others are named above, so a misspelled name fails a test.</summary>
         internal static IEnumerable<Type> NodeOptionsTypes()
         {
             foreach (Type type in OptionsTypes())
             {
-                if (type != typeof(DspDrumPatternOptions))
+                if (!OtherOptionsTypes.Contains(type.Name))
                 {
                     yield return type;
                 }

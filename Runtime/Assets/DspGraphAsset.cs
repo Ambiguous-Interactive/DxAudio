@@ -126,65 +126,16 @@ namespace WallstopStudios.DxAudio
         private DspLoopLength _loopLength;
 
         /// <summary>Builds a graph asset in code, for tests and for games that author audio at runtime.</summary>
-        public static DspGraphAsset Create(IEnumerable<DspGraphNode> nodes, IEnumerable<DspGraphEdge> edges, string inputNode, string outputNode)
-        {
-            return Create(nodes, edges, inputNode, outputNode, null, DspLoopLength.None);
-        }
-
-        /// <summary>Builds a graph asset in code with exposed module knobs.</summary>
-        public static DspGraphAsset Create(
-            IEnumerable<DspGraphNode> nodes,
-            IEnumerable<DspGraphEdge> edges,
-            string inputNode,
-            string outputNode,
-            IEnumerable<DspExposedKnob> exposedKnobs
-        )
-        {
-            return Create(nodes, edges, inputNode, outputNode, exposedKnobs, DspLoopLength.None);
-        }
-
-        /// <summary>Builds a graph asset in code with exposed module knobs and an optional loop length.</summary>
-        public static DspGraphAsset Create(
-            IEnumerable<DspGraphNode> nodes,
-            IEnumerable<DspGraphEdge> edges,
-            string inputNode,
-            string outputNode,
-            IEnumerable<DspExposedKnob> exposedKnobs,
-            DspLoopLength loopLength
-        )
+        public static DspGraphAsset Create(in DspGraphOptions options)
         {
             DspGraphAsset asset = CreateInstance<DspGraphAsset>();
-            asset._nodes = nodes == null ? new List<DspGraphNode>() : new List<DspGraphNode>(nodes);
-            asset._edges = edges == null ? new List<DspGraphEdge>() : new List<DspGraphEdge>(edges);
-            asset._inputNode = inputNode ?? string.Empty;
-            asset._outputNode = outputNode ?? string.Empty;
-            asset._exposedKnobs = exposedKnobs == null ? new List<DspExposedKnob>() : new List<DspExposedKnob>(exposedKnobs);
-            asset._loopLength = loopLength;
+            asset._nodes = options.Nodes == null ? new List<DspGraphNode>() : new List<DspGraphNode>(options.Nodes);
+            asset._edges = options.Edges == null ? new List<DspGraphEdge>() : new List<DspGraphEdge>(options.Edges);
+            asset._inputNode = options.InputNode.Text;
+            asset._outputNode = options.OutputNode.Text;
+            asset._exposedKnobs = options.ExposedKnobs == null ? new List<DspExposedKnob>() : new List<DspExposedKnob>(options.ExposedKnobs);
+            asset._loopLength = options.LoopLength;
             return asset;
-        }
-
-        /// <summary>Builds a source-rooted synthesis graph asset with no external audio input.</summary>
-        public static DspGraphAsset CreateSourceGraph(IEnumerable<DspGraphNode> nodes, IEnumerable<DspGraphEdge> edges, string outputNode)
-        {
-            return Create(nodes, edges, string.Empty, outputNode, null, DspLoopLength.None);
-        }
-
-        /// <summary>Builds a source-rooted synthesis graph asset with exposed module knobs.</summary>
-        public static DspGraphAsset CreateSourceGraph(IEnumerable<DspGraphNode> nodes, IEnumerable<DspGraphEdge> edges, string outputNode, IEnumerable<DspExposedKnob> exposedKnobs)
-        {
-            return Create(nodes, edges, string.Empty, outputNode, exposedKnobs, DspLoopLength.None);
-        }
-
-        /// <summary>Builds a source-rooted synthesis graph asset with exposed module knobs and a declared loop length.</summary>
-        public static DspGraphAsset CreateSourceGraph(
-            IEnumerable<DspGraphNode> nodes,
-            IEnumerable<DspGraphEdge> edges,
-            string outputNode,
-            IEnumerable<DspExposedKnob> exposedKnobs,
-            DspLoopLength loopLength
-        )
-        {
-            return Create(nodes, edges, string.Empty, outputNode, exposedKnobs, loopLength);
         }
 
         /// <summary>Adds a finding when the graph cannot be prepared at a reference output layout.</summary>

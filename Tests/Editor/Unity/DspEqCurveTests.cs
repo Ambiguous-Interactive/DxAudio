@@ -499,7 +499,7 @@ namespace WallstopStudios.DxAudio.Tests.Editor
                 DspChainAsset chain = DspEqCurveAsset.SaveChain(chainPath, original, InitialRate, 1, originalFit);
                 DspFilterAsset first = (DspFilterAsset)chain.Effects[0];
                 long firstId = GetFileId(first);
-                DspChainAsset other = DspChainAsset.Create(new[] { first });
+                DspChainAsset other = DspChainAsset.Create(new(first));
                 AssetDatabase.CreateAsset(other, otherPath);
                 AssetDatabase.AddObjectToAsset(manual, other);
                 using (SerializedObject serialized = new(chain))
@@ -585,7 +585,7 @@ namespace WallstopStudios.DxAudio.Tests.Editor
         {
             using MadeObjects made = new();
             DspFilterAsset stage = made.Track(DspFilterAsset.Create(DspFilterOptions.Default));
-            DspChainAsset chain = made.Track(DspChainAsset.Create(new[] { stage }));
+            DspChainAsset chain = made.Track(DspChainAsset.Create(new(stage)));
             DspEqCurveAuthoring inspector = new(chain);
             Assert.That(DspEqCurveAsset.ReadSettings(chain) == null, Is.True);
             Assert.That(inspector.Q<PopupField<int>>("dx-audio-eq-band-limit").value, Is.Zero);

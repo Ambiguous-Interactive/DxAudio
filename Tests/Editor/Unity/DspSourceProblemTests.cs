@@ -68,16 +68,21 @@ namespace WallstopStudios.DxAudio.Tests.Editor
 
             // The knob, its override, the initial value and the edge all need the source, so none of them can be checked.
             DspGraphAsset drums = made.Track(
-                DspGraphAsset.CreateSourceGraph(
-                    new[] { DspGraphNode.ForSource("seq", asset), new DspGraphNode("out", null) },
-                    new[] { new DspGraphEdge("seq", "out") },
-                    "out",
-                    new[] { new DspExposedKnob("level", "seq", "gain", 0.5f, 0f, 1f) }
+                DspGraphAsset.Create(
+                    new DspGraphOptions
+                    {
+                        Nodes = new[] { DspGraphNode.ForSource("seq", asset), new DspGraphNode("out", null) },
+                        Edges = new[] { new DspGraphEdge("seq", "out") },
+                        OutputNode = "out",
+                        ExposedKnobs = new[] { new DspExposedKnob("level", new("seq", "gain"), 0.5f, 0f, 1f) },
+                    }
                 )
             );
             drums.SetInitialParameters(new List<SfxRenderKnob> { new(new("seq", "gain"), 0.25f) });
             DspGraphAsset song = made.Track(
-                DspGraphAsset.CreateSourceGraph(new[] { DspGraphNode.ForModule("drums", drums, new[] { new DspKnobValue("level", 0.75f) }) }, null, "drums")
+                DspGraphAsset.Create(
+                    new DspGraphOptions { Nodes = new[] { DspGraphNode.ForModule("drums", drums, new[] { new DspKnobValue("level", 0.75f) }) }, OutputNode = "drums" }
+                )
             );
             string reason = string.IsNullOrEmpty(problem) ? string.Empty : " " + problem;
             Assert.That(drums.FindProblems(), Is.EqualTo(new[] { $"Source node \"seq\" failed to create a source instance.{reason}" }));
@@ -93,11 +98,13 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             using MadeObjects made = new();
             DspStepSequencerAsset sequencer = made.Track(DspStepSequencerAsset.Create(new DspStepSequencerOptions { Pattern = "1 x" }));
             DspGraphAsset graph = made.Track(
-                DspGraphAsset.CreateSourceGraph(
-                    new[] { DspGraphNode.ForSource("seq", sequencer) },
-                    null,
-                    "seq",
-                    new[] { new DspExposedKnob("level", "seq2", "gain", 0.5f, 0f, 1f), new DspExposedKnob("tone", "seq/pad", "gain", 0.5f, 0f, 1f) }
+                DspGraphAsset.Create(
+                    new DspGraphOptions
+                    {
+                        Nodes = new[] { DspGraphNode.ForSource("seq", sequencer) },
+                        OutputNode = "seq",
+                        ExposedKnobs = new[] { new DspExposedKnob("level", new("seq2", "gain"), 0.5f, 0f, 1f), new DspExposedKnob("tone", new("seq/pad", "gain"), 0.5f, 0f, 1f) },
+                    }
                 )
             );
 
@@ -120,13 +127,15 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             using MadeObjects made = new();
             DspStepSequencerAsset plays = made.Track(DspStepSequencerAsset.Create(new DspStepSequencerOptions { Pattern = "1" }));
             DspStepSequencerAsset fails = made.Track(DspStepSequencerAsset.Create(new DspStepSequencerOptions { Pattern = "1 x" }));
-            DspGraphAsset drums = made.Track(DspGraphAsset.CreateSourceGraph(new[] { DspGraphNode.ForSource("seq", plays) }, null, "seq"));
+            DspGraphAsset drums = made.Track(DspGraphAsset.Create(new DspGraphOptions { Nodes = new[] { DspGraphNode.ForSource("seq", plays) }, OutputNode = "seq" }));
             DspGraphAsset graph = made.Track(
-                DspGraphAsset.CreateSourceGraph(
-                    new[] { DspGraphNode.ForModule("drums", drums), DspGraphNode.ForSource("drums/seq", fails) },
-                    null,
-                    "drums",
-                    new[] { new DspExposedKnob("level", "drums/seq", "loudness", 0.5f, 0f, 1f) }
+                DspGraphAsset.Create(
+                    new DspGraphOptions
+                    {
+                        Nodes = new[] { DspGraphNode.ForModule("drums", drums), DspGraphNode.ForSource("drums/seq", fails) },
+                        OutputNode = "drums",
+                        ExposedKnobs = new[] { new DspExposedKnob("level", new("drums/seq", "loudness"), 0.5f, 0f, 1f) },
+                    }
                 )
             );
 
@@ -148,7 +157,8 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             using MadeObjects made = new();
             SilentAsset asset = made.Track(ScriptableObject.CreateInstance<SilentAsset>());
             asset.Reason = "Choose a wavetable.";
-            DspModuleDefinition definition = made.Track(DspGraphAsset.CreateSourceGraph(new[] { DspGraphNode.ForSource("seq", asset) }, null, "seq")).ToModuleDefinition();
+            DspModuleDefinition definition = made.Track(DspGraphAsset.Create(new DspGraphOptions { Nodes = new[] { DspGraphNode.ForSource("seq", asset) }, OutputNode = "seq" }))
+                .ToModuleDefinition();
             made.DestroyNow(asset);
 
             Assert.That(DspModuleFlattener.FindProblems(definition), Is.EqualTo(new[] { "Source node \"seq\" failed to create a source instance." }));

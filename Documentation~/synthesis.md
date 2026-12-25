@@ -31,10 +31,13 @@ public sealed class FirstKick : MonoBehaviour
     private void Start()
     {
         _kick = DspKickDrumAsset.Create(new DspKickDrumOptions { FrequencyHz = 50f });
-        _graph = DspGraphAsset.CreateSourceGraph(
-            new[] { DspGraphNode.ForSource("kick", _kick), new DspGraphNode("out", null) },
-            new[] { new DspGraphEdge("kick", "out") },
-            "out"
+        _graph = DspGraphAsset.Create(
+            new DspGraphOptions
+            {
+                Nodes = new[] { DspGraphNode.ForSource("kick", _kick), new DspGraphNode("out", null) },
+                Edges = new[] { new DspGraphEdge("kick", "out") },
+                OutputNode = "out",
+            }
         );
         SfxRenderRecipe recipe = new SfxRenderRecipe(_graph, seed: 81UL, lengthSeconds: 0.5f);
         _cue = SfxCue.Create(new SfxCueOptions(new[] { SfxVariant.FromRecipe(recipe) }) { Key = "kick" });
@@ -170,6 +173,38 @@ Check the returned error on failure. On success, check `result.Selected.Count` b
 The quality gate can reject a batch. Pass an accepted candidate to `TryCaptureVariant` to keep its settings
 in a recipe. Put the returned variant in the takes that you give `SfxCueOptions`, and pass the options to
 `SfxCue.Create`.
+
+You can also make the graph and its vibe in code:
+
+<!-- snippet: unity statements DspKickDrumAsset kickAsset -->
+
+```csharp
+DspGraphNode kick = DspGraphNode.ForSource("kick", kickAsset);
+DspGraphAsset graph = DspGraphAsset.Create(
+    new DspGraphOptions
+    {
+        Nodes = new[] { kick },
+        OutputNode = kick,
+        ExposedKnobs = new[]
+        {
+            new DspExposedKnob("Pitch", new DspParameterAddress(kick, "frequency"), defaultValue: 50f, minimumValue: 40f, maximumValue: 120f),
+            new DspExposedKnob("Tail", new DspParameterAddress(kick, "decay"), defaultValue: 0.3f, minimumValue: 0.1f, maximumValue: 1f),
+        },
+    }
+);
+DspVibeAsset vibe = DspVibeAsset.Create(
+    new DspVibeOptions
+    {
+        Template = graph,
+        Ranges = new[] { new DspKnobRange(kick, "Pitch", 45f, 95f) },
+        Locks = new[] { new DspKnobLock(kick, "Tail", 0.3f) },
+    }
+);
+if (!vibe.TryGenerate(DspVibeAmount.Roll, seed: 81UL, selectCount: 4, out DspVibeBatchResult result, out string error))
+{
+    Debug.LogError(error);
+}
+```
 
 When the sequencer drives the kick, the generator measures the pattern you wrote. Try a zero on the first
 step to leave the first 0.125 seconds silent. A kick with its default trigger still plays at the start.

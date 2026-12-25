@@ -1,13 +1,17 @@
 namespace WallstopStudios.DxAudio.Tests.Editor
 {
     using System;
+    using System.Collections;
     using System.Collections.Generic;
     using System.Globalization;
     using System.Reflection;
     using NUnit.Framework;
     using UnityEngine;
 
-    /// <summary>Checks the asset that each DSP options struct builds. <see cref="DspOptionsTests"/> finds the structs, so only a list or a pattern needs an entry here.</summary>
+    /// <summary>
+    /// Checks the asset that each DSP options struct builds. <see cref="DspOptionsTests"/> finds the structs of sources and effects, so only a list or a pattern
+    /// needs an entry here. A chain, a graph and a vibe keep each setting as it is.
+    /// </summary>
     [TestFixture]
     public sealed class DspAssetCreateTests
     {
@@ -46,7 +50,8 @@ namespace WallstopStudios.DxAudio.Tests.Editor
 
         private static Type AssetType(Type optionsType)
         {
-            return optionsType.Assembly.GetType(DspOptionsTests.CreateNode(optionsType).GetType().FullName + "Asset");
+            string name = optionsType.FullName;
+            return optionsType.Assembly.GetType(name.Substring(0, name.Length - "Options".Length) + "Asset", true);
         }
 
         private static ScriptableObject Create(MadeObjects made, Type optionsType, PropertyInfo option, object value)
@@ -84,6 +89,102 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             }
 
             return values;
+        }
+
+        /// <summary>Checks that <paramref name="asset"/> holds each of <paramref name="settings"/> as <paramref name="options"/> do, with an empty list for null.</summary>
+        private static void AssertHolds(ScriptableObject asset, object options, List<PropertyInfo> settings, string label)
+        {
+            foreach (PropertyInfo setting in settings)
+            {
+                PropertyInfo stored = asset.GetType().GetProperty(setting.Name);
+                Assert.That(stored != null, $"{asset.GetType().Name}.{setting.Name} is missing.");
+                object expected = setting.GetValue(options);
+                object actual = stored.GetValue(asset);
+                if (setting.PropertyType == typeof(DspNodePath))
+                {
+                    expected = expected.ToString();
+                }
+                else if (expected == null && SettingValues.ItemOf(setting.PropertyType) != null)
+                {
+                    expected = Array.Empty<object>();
+                }
+
+                Assert.That(actual, Is.EqualTo(expected), $"{setting.Name} {label}");
+            }
+        }
+
+        [TestCase(typeof(DspChainOptions))]
+        [TestCase(typeof(DspGraphOptions))]
+        [TestCase(typeof(DspVibeOptions))]
+        public void AChainAGraphAndAVibeKeepEachOptionAsItIs(Type optionsType)
+        {
+            using MadeObjects made = new();
+            List<PropertyInfo> settings = SettingValues.SettingsOf(optionsType);
+            foreach (PropertyInfo setting in settings)
+            {
+                List<object> values = new(SettingValues.For(setting.PropertyType));
+                if (typeof(ScriptableObject).IsAssignableFrom(setting.PropertyType))
+                {
+                    values.Add(made.Track(ScriptableObject.CreateInstance(setting.PropertyType)));
+                }
+
+                foreach (object value in values)
+                {
+                    object options = Activator.CreateInstance(optionsType);
+                    setting.SetValue(options, value);
+                    AssertHolds(made.Track(Create(options)), options, settings, $"after {setting.Name} = {value ?? "null"}");
+                }
+            }
+
+            ScriptableObject menu = made.Track(ScriptableObject.CreateInstance(AssetType(optionsType)));
+            foreach (PropertyInfo node in settings.FindAll(setting => setting.PropertyType == typeof(DspNodePath)))
+            {
+                // Unity saves the null of a new asset as empty text.
+                Assert.That(string.IsNullOrEmpty((string)menu.GetType().GetProperty(node.Name).GetValue(menu)), Is.True, node.Name);
+                settings.Remove(node);
+            }
+
+            AssertHolds(menu, Activator.CreateInstance(optionsType), settings, "from the create menu");
+        }
+
+        [Test]
+        public void AChainTakesItsEffectsOneByOneOrAsAList()
+        {
+            using MadeObjects made = new();
+            DspEffectAsset filter = made.Track(DspFilterAsset.Create(DspFilterOptions.Default));
+            DspEffectAsset delay = made.Track(DspDelayAsset.Create(DspDelayOptions.Default));
+            DspEffectAsset[] effects = { filter, delay };
+
+            Assert.That(made.Track(DspChainAsset.Create(new(filter, delay))).Effects, Is.EqualTo(effects));
+            Assert.That(made.Track(DspChainAsset.Create(new(effects))).Effects, Is.EqualTo(effects));
+            Assert.That(made.Track(DspChainAsset.Create(new(new List<DspEffectAsset>(effects)))).Effects, Is.EqualTo(effects));
+            Assert.That(made.Track(DspChainAsset.Create(new(null))).Effects, Is.Empty);
+            Assert.That(made.Track(DspChainAsset.Create(new())).Effects, Is.Empty);
+        }
+
+        [TestCase(typeof(DspChainOptions), 1)]
+        [TestCase(typeof(DspGraphOptions), 3)]
+        [TestCase(typeof(DspVibeOptions), 2)]
+        public void AChainAGraphAndAVibeCopyTheListsOfTheirOptions(Type optionsType, int lists)
+        {
+            using MadeObjects made = new();
+            foreach (PropertyInfo setting in SettingValues.SettingsOf(optionsType))
+            {
+                Type itemType = SettingValues.ItemOf(setting.PropertyType);
+                if (itemType == null)
+                {
+                    continue;
+                }
+
+                --lists;
+                IList list = (IList)Activator.CreateInstance(typeof(List<>).MakeGenericType(itemType));
+                list.Add(itemType.IsValueType ? Activator.CreateInstance(itemType) : null);
+                ScriptableObject asset = Create(made, optionsType, setting, list);
+                list.Clear();
+                Assert.That(asset.GetType().GetProperty(setting.Name).GetValue(asset), Has.Count.EqualTo(1), setting.Name);
+            }
+
+            Assert.That(lists, Is.Zero);
         }
 
         [TestCaseSource(typeof(DspOptionsTests), nameof(DspOptionsTests.NodeOptionsTypes))]

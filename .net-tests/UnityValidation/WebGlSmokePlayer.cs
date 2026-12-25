@@ -81,15 +81,18 @@ namespace WallstopStudios.DxAudio.Validation
             AudioClip shapedClip = _ownedObjects.Track(MakeTone("SmokeToneShaped", 440f, 0.25f, 0.8f));
             DspBitCrusherAsset chainCrusher = _ownedObjects.Track(DspBitCrusherAsset.Create(new DspBitCrusherOptions { Bits = 1 }));
             DspDistortionAsset chainDistortion = _ownedObjects.Track(DspDistortionAsset.Create(new DspDistortionOptions { Drive = 20f }));
-            DspChainAsset chain = _ownedObjects.Track(DspChainAsset.Create(new DspEffectAsset[] { chainCrusher, chainDistortion }));
+            DspChainAsset chain = _ownedObjects.Track(DspChainAsset.Create(new(chainCrusher, chainDistortion)));
             DspBitCrusherAsset branchCrusher = _ownedObjects.Track(DspBitCrusherAsset.Create(new DspBitCrusherOptions { Bits = 1 }));
-            DspChainAsset branchChain = _ownedObjects.Track(DspChainAsset.Create(new DspEffectAsset[] { branchCrusher }));
+            DspChainAsset branchChain = _ownedObjects.Track(DspChainAsset.Create(new(branchCrusher)));
             DspGraphAsset graph = _ownedObjects.Track(
                 DspGraphAsset.Create(
-                    new[] { new DspGraphNode("in", null), new DspGraphNode("branch", branchChain), new DspGraphNode("out", null) },
-                    new[] { new DspGraphEdge("in", "branch"), new DspGraphEdge("branch", "out") },
-                    "in",
-                    "out"
+                    new DspGraphOptions
+                    {
+                        Nodes = new[] { new DspGraphNode("in", null), new DspGraphNode("branch", branchChain), new DspGraphNode("out", null) },
+                        Edges = new[] { new DspGraphEdge("in", "branch"), new DspGraphEdge("branch", "out") },
+                        InputNode = "in",
+                        OutputNode = "out",
+                    }
                 )
             );
             _dryCue = _ownedObjects.Track(
@@ -118,12 +121,15 @@ namespace WallstopStudios.DxAudio.Validation
                 DspPolyBlepOscillatorAsset.Create(new DspPolyBlepOscillatorOptions { FrequencyHz = 330f, Gain = 0.5f })
             );
             DspFilterAsset syntheticFilter = _ownedObjects.Track(DspFilterAsset.Create(new DspFilterOptions { FrequencyHz = 2_400f }));
-            DspChainAsset syntheticChain = _ownedObjects.Track(DspChainAsset.Create(new DspEffectAsset[] { syntheticFilter }));
+            DspChainAsset syntheticChain = _ownedObjects.Track(DspChainAsset.Create(new(syntheticFilter)));
             DspGraphAsset syntheticGraph = _ownedObjects.Track(
-                DspGraphAsset.CreateSourceGraph(
-                    new[] { DspGraphNode.ForSource("osc", syntheticSource), new DspGraphNode("out", syntheticChain) },
-                    new[] { new DspGraphEdge("osc", "out") },
-                    "out"
+                DspGraphAsset.Create(
+                    new DspGraphOptions
+                    {
+                        Nodes = new[] { DspGraphNode.ForSource("osc", syntheticSource), new DspGraphNode("out", syntheticChain) },
+                        Edges = new[] { new DspGraphEdge("osc", "out") },
+                        OutputNode = "out",
+                    }
                 )
             );
             SfxRenderRecipe syntheticRecipe = new(syntheticGraph, seed: 7UL, lengthSeconds: 0.6f, sampleRate: SampleRate, channels: 1);

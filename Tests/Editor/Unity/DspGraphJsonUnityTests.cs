@@ -91,15 +91,18 @@ namespace WallstopStudios.DxAudio.Tests
                     }
                 )
             );
-            DspChainAsset chain = Track(DspChainAsset.Create(new DspEffectAsset[] { filter, delay }));
+            DspChainAsset chain = Track(DspChainAsset.Create(new(filter, delay)));
 
             DspGraphAsset original = Track(
-                DspGraphAsset.CreateSourceGraph(
-                    new DspGraphNode[] { DspGraphNode.ForSource("osc", osc), DspGraphNode.ForSource("pad", pad), new DspGraphNode("fx", chain) },
-                    new DspGraphEdge[] { new DspGraphEdge("osc", "fx"), new DspGraphEdge("pad", "fx") },
-                    "fx",
-                    new DspExposedKnob[] { new DspExposedKnob("cutoff", "fx", "0.frequencyHz", 1_100f, 80f, 12_000f) },
-                    DspLoopLength.FromBars(1, 120f)
+                DspGraphAsset.Create(
+                    new DspGraphOptions
+                    {
+                        Nodes = new DspGraphNode[] { DspGraphNode.ForSource("osc", osc), DspGraphNode.ForSource("pad", pad), new DspGraphNode("fx", chain) },
+                        Edges = new DspGraphEdge[] { new DspGraphEdge("osc", "fx"), new DspGraphEdge("pad", "fx") },
+                        OutputNode = "fx",
+                        ExposedKnobs = new DspExposedKnob[] { new DspExposedKnob("cutoff", new("fx", "0.frequencyHz"), 1_100f, 80f, 12_000f) },
+                        LoopLength = DspLoopLength.FromBars(1, 120f),
+                    }
                 )
             );
             original.name = "UnityRoundTripGraph";
@@ -123,24 +126,66 @@ namespace WallstopStudios.DxAudio.Tests
         }
 
         [Test]
+        public void ExportAndImportKeepTheEndsOfAGraphThatTakesASignal()
+        {
+            DspGraphNode enter = new("enter", null);
+            DspGraphNode leave = new("leave", null);
+            DspGraphAsset original = Track(
+                DspGraphAsset.Create(
+                    new DspGraphOptions
+                    {
+                        Nodes = new[] { enter, leave },
+                        Edges = new[] { new DspGraphEdge(enter, leave) },
+                        InputNode = enter,
+                        OutputNode = leave,
+                    }
+                )
+            );
+
+            Assert.That(
+                DspGraphJsonEditor.TryExport(original, out string json, out IReadOnlyList<DspGraphJsonError> exportErrors),
+                Is.True,
+                DspGraphJsonEditor.FormatErrors(exportErrors)
+            );
+            Assert.That(
+                DspGraphJsonEditor.TryImport(json, out DspGraphAsset imported, out IReadOnlyList<DspGraphJsonError> errors),
+                Is.True,
+                DspGraphJsonEditor.FormatErrors(errors)
+            );
+            TrackGraphAndSubAssets(imported);
+            Assert.That(imported.InputNode, Is.EqualTo("enter"));
+            Assert.That(imported.OutputNode, Is.EqualTo("leave"));
+            Assert.That(imported.FindProblems(), Is.Empty);
+        }
+
+        [Test]
         public void ExportAndImportModuleAssetPreservesReferenceAndRendersIdentically()
         {
             DspPolyBlepOscillatorAsset osc = Track(DspPolyBlepOscillatorAsset.Create(new DspPolyBlepOscillatorOptions { FrequencyHz = 110f, Gain = 0.6f }));
             DspGraphAsset moduleAsset = Track(
-                DspGraphAsset.CreateSourceGraph(
-                    new DspGraphNode[] { DspGraphNode.ForSource("osc", osc) },
-                    Array.Empty<DspGraphEdge>(),
-                    "osc",
-                    new DspExposedKnob[] { new DspExposedKnob("freq", "osc", "frequencyHz", 110f, 40f, 880f) }
+                DspGraphAsset.Create(
+                    new DspGraphOptions
+                    {
+                        Nodes = new DspGraphNode[] { DspGraphNode.ForSource("osc", osc) },
+                        OutputNode = "osc",
+                        ExposedKnobs = new DspExposedKnob[] { new DspExposedKnob("freq", new("osc", "frequencyHz"), 110f, 40f, 880f) },
+                    }
                 )
             );
             moduleAsset.name = "BassVoiceModule";
 
             DspGraphAsset parent = Track(
-                DspGraphAsset.CreateSourceGraph(
-                    new DspGraphNode[] { DspGraphNode.ForModule("sub", moduleAsset, new DspKnobValue[] { new DspKnobValue("freq", 164.8f) }), new DspGraphNode("out", null) },
-                    new DspGraphEdge[] { new DspGraphEdge("sub", "out") },
-                    "out"
+                DspGraphAsset.Create(
+                    new DspGraphOptions
+                    {
+                        Nodes = new DspGraphNode[]
+                        {
+                            DspGraphNode.ForModule("sub", moduleAsset, new DspKnobValue[] { new DspKnobValue("freq", 164.8f) }),
+                            new DspGraphNode("out", null),
+                        },
+                        Edges = new DspGraphEdge[] { new DspGraphEdge("sub", "out") },
+                        OutputNode = "out",
+                    }
                 )
             );
             parent.name = "ParentWithModule";
@@ -171,8 +216,15 @@ namespace WallstopStudios.DxAudio.Tests
             DspSourceAsset source = original as DspSourceAsset;
             DspGraphAsset graph = Track(
                 source != null
-                    ? DspGraphAsset.CreateSourceGraph(new[] { DspGraphNode.ForSource("node", source) }, null, "node")
-                    : DspGraphAsset.Create(new[] { new DspGraphNode("node", Track(DspChainAsset.Create(new[] { (DspEffectAsset)original }))) }, null, "node", "node")
+                    ? DspGraphAsset.Create(new DspGraphOptions { Nodes = new[] { DspGraphNode.ForSource("node", source) }, OutputNode = "node" })
+                    : DspGraphAsset.Create(
+                        new DspGraphOptions
+                        {
+                            Nodes = new[] { new DspGraphNode("node", Track(DspChainAsset.Create(new((DspEffectAsset)original)))) },
+                            InputNode = "node",
+                            OutputNode = "node",
+                        }
+                    )
             );
 
             Assert.That(DspGraphJsonEditor.TryExport(graph, out string json, out IReadOnlyList<DspGraphJsonError> errors), Is.True, DspGraphJsonEditor.FormatErrors(errors));
@@ -192,7 +244,7 @@ namespace WallstopStudios.DxAudio.Tests
         public void ImportIntoTargetRefusesInvalidJsonWithoutModifyingTarget()
         {
             DspPolyBlepOscillatorAsset osc = Track(DspPolyBlepOscillatorAsset.Create(new DspPolyBlepOscillatorOptions { FrequencyHz = 220f, Gain = 0.5f }));
-            DspGraphAsset target = Track(DspGraphAsset.CreateSourceGraph(new DspGraphNode[] { DspGraphNode.ForSource("osc", osc) }, Array.Empty<DspGraphEdge>(), "osc"));
+            DspGraphAsset target = Track(DspGraphAsset.Create(new DspGraphOptions { Nodes = new DspGraphNode[] { DspGraphNode.ForSource("osc", osc) }, OutputNode = "osc" }));
 
             string badJson =
                 "{\"format\": \"dxaudio-graph\", \"version\": 1, \"outputNode\": \"mystery\", \"nodes\": [{\"name\": \"mystery\", \"type\": \"source.unknown-synth\"}], \"edges\": []}";

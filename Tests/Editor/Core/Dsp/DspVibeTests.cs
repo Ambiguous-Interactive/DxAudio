@@ -31,10 +31,10 @@ namespace WallstopStudios.DxAudio.Tests
 
             DspExposedKnob[] knobs =
             {
-                new("pitch", "pluck", "frequencyHz", 220f, 80f, 880f),
-                new("damping", "pluck", "damping", 0.25f, 0.05f, 0.85f),
-                new("cutoff", "tone", "frequencyHz", 3200f, 400f, 12000f),
-                new("velocity", "pluck", "velocity", 0.7f, 0.2f, 0.9f),
+                new("pitch", new("pluck", "frequencyHz"), 220f, 80f, 880f),
+                new("damping", new("pluck", "damping"), 0.25f, 0.05f, 0.85f),
+                new("cutoff", new("tone", "frequencyHz"), 3200f, 400f, 12000f),
+                new("velocity", new("pluck", "velocity"), 0.7f, 0.2f, 0.9f),
             };
 
             return new DspModuleDefinition("SimplePluck", nodes, edges, string.Empty, "tone", knobs);
@@ -136,7 +136,7 @@ namespace WallstopStudios.DxAudio.Tests
         public void AnUnwiredDrumStartsUnlessTheVibeMutesItsTrigger(bool muted)
         {
             DspModuleNodeDefinition drum = DspModuleNodeDefinition.ForSource("kick", () => new DspKickDrum());
-            DspExposedKnob[] knobs = { new("strike", "kick", "trigger", 1f, 0f, 1f), new("decay", "kick", "decay", 0.2f, 0.1f, 0.3f) };
+            DspExposedKnob[] knobs = { new("strike", new("kick", "trigger"), 1f, 0f, 1f), new("decay", new("kick", "decay"), 0.2f, 0.1f, 0.3f) };
             DspModuleDefinition graph = new("One hit", new[] { drum }, Array.Empty<DspModuleEdgeDefinition>(), string.Empty, "kick", knobs);
             DspKnobLock[] locks = muted ? new[] { new DspKnobLock("kick", "strike", 0f) } : Array.Empty<DspKnobLock>();
             DspVibeDefinition vibe = new("Kick", graph, new[] { new DspKnobRange("kick", "decay", 0.1f, 0.2f) }, locks, candidateCount: 1);
@@ -282,7 +282,7 @@ namespace WallstopStudios.DxAudio.Tests
                     return osc;
                 }) };
 
-            DspExposedKnob[] knobs = { new("gain", "osc", "gain", 0f, 0f, 1f) };
+            DspExposedKnob[] knobs = { new("gain", new("osc", "gain"), 0f, 0f, 1f) };
             DspModuleDefinition silentTemplate = new("SilentTemplate", nodes, Array.Empty<DspModuleEdgeDefinition>(), string.Empty, "osc", knobs);
             DspVibeDefinition vibe = new(
                 "AlwaysSilent",
@@ -453,7 +453,7 @@ namespace WallstopStudios.DxAudio.Tests
             Assert.That(DspVibeGenerator.TryValidate(duplicateRange, out string dupError), Is.False);
             Assert.That(dupError, Does.Contain("duplicate"));
 
-            DspExposedKnob[] aliasedKnobs = { new("pitchA", "pluck", "frequencyHz", 220f, 80f, 880f), new("pitchB", "pluck", "frequencyHz", 220f, 80f, 880f) };
+            DspExposedKnob[] aliasedKnobs = { new("pitchA", new("pluck", "frequencyHz"), 220f, 80f, 880f), new("pitchB", new("pluck", "frequencyHz"), 220f, 80f, 880f) };
             DspModuleDefinition aliasedTemplate = new("Aliased", template.Nodes, template.Edges, template.InputNode, template.OutputNode, aliasedKnobs);
             DspVibeDefinition aliasedVibe = new(
                 "AliasedVibe",

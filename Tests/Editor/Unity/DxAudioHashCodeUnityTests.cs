@@ -96,10 +96,28 @@ namespace WallstopStudios.DxAudio.Tests.Editor
         public void CueAuditionDetectsEditsToTheChainAndANestedGraph()
         {
             using MadeObjects made = new();
-            DspChainAsset chain = made.Track(DspChainAsset.Create(null));
-            DspChainAsset nested = made.Track(DspChainAsset.Create(null));
-            DspGraphAsset module = made.Track(DspGraphAsset.Create(new[] { new DspGraphNode("fx", nested) }, null, "fx", "fx"));
-            DspGraphAsset graph = made.Track(DspGraphAsset.Create(new[] { DspGraphNode.ForModule("rack", module) }, null, "rack", "rack"));
+            DspChainAsset chain = made.Track(DspChainAsset.Create(new()));
+            DspChainAsset nested = made.Track(DspChainAsset.Create(new()));
+            DspGraphAsset module = made.Track(
+                DspGraphAsset.Create(
+                    new DspGraphOptions
+                    {
+                        Nodes = new[] { new DspGraphNode("fx", nested) },
+                        InputNode = "fx",
+                        OutputNode = "fx",
+                    }
+                )
+            );
+            DspGraphAsset graph = made.Track(
+                DspGraphAsset.Create(
+                    new DspGraphOptions
+                    {
+                        Nodes = new[] { DspGraphNode.ForModule("rack", module) },
+                        InputNode = "rack",
+                        OutputNode = "rack",
+                    }
+                )
+            );
             SfxCue cue = made.Track(SfxCue.Create(new SfxCueOptions { Chain = chain, Graph = graph }));
             DspAuditionPanel panel = new(null, null);
             panel.SetTarget(cue);

@@ -299,7 +299,15 @@ namespace WallstopStudios.DxAudio.Validation
                 edges[index * 2 + 1] = new DspGraphEdge(name, "Output");
             }
 
-            DspGraphAsset graph = DspGraphAsset.Create(nodes, edges, "Input", "Output");
+            DspGraphAsset graph = DspGraphAsset.Create(
+                new DspGraphOptions
+                {
+                    Nodes = nodes,
+                    Edges = edges,
+                    InputNode = "Input",
+                    OutputNode = "Output",
+                }
+            );
             AssetDatabase.CreateAsset(graph, "Assets/Shared Ports.asset");
             // The first four cards enclose the output of Input. Keys covers Bass.
             SetPositions(graph, new Vector2[] { new(0f, 90f), new(100f, 32f), new(222f, 90f), new(100f, 148f), new(222f, 90f), new(222f, 260f), new(540f, 90f) });
@@ -994,14 +1002,16 @@ namespace WallstopStudios.DxAudio.Validation
             const int Edges = 32;
             DspFilterAsset filter = DspFilterAsset.Create(new DspFilterOptions { FrequencyHz = 1400f });
             filter.name = "Low Pass";
-            DspChainAsset chain = DspChainAsset.Create(new[] { filter });
+            DspChainAsset chain = DspChainAsset.Create(new(filter));
             chain.name = "Repaint Filter";
             DspGraphAsset filterModule = DspGraphAsset.Create(
-                new[] { new DspGraphNode("Filter", chain) },
-                null,
-                "Filter",
-                "Filter",
-                new[] { new DspExposedKnob("Cutoff", "Filter", "0.frequencyHz", 1400f, 100f, 8000f) }
+                new DspGraphOptions
+                {
+                    Nodes = new[] { new DspGraphNode("Filter", chain) },
+                    InputNode = "Filter",
+                    OutputNode = "Filter",
+                    ExposedKnobs = new[] { new DspExposedKnob("Cutoff", new("Filter", "0.frequencyHz"), 1400f, 100f, 8000f) },
+                }
             );
             filterModule.name = "Filter Module";
             DspGraphNode[] nodes = new DspGraphNode[Nodes];
@@ -1027,7 +1037,15 @@ namespace WallstopStudios.DxAudio.Validation
                 }
             }
 
-            DspGraphAsset graph = DspGraphAsset.Create(nodes, edges, nodes[0].Name, nodes[Nodes - 1].Name);
+            DspGraphAsset graph = DspGraphAsset.Create(
+                new DspGraphOptions
+                {
+                    Nodes = nodes,
+                    Edges = edges,
+                    InputNode = nodes[0].Name,
+                    OutputNode = nodes[Nodes - 1].Name,
+                }
+            );
             graph.name = "Module Repaint Fixture";
             AssetDatabase.CreateAsset(graph, "Assets/Module Repaint Fixture.asset");
             AssetDatabase.AddObjectToAsset(filterModule, graph);

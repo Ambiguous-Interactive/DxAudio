@@ -19,7 +19,7 @@ namespace WallstopStudios.DxAudio.Tests.Editor
                 static () => new DspBakeLogEntry("Assets/Sfx/zap.json", "Assets/Sfx/zap.wav", "0123abcd", 48_000, 48_000, 2, DspBakeAction.Baked).GetHashCode(),
                 -1241562837
             );
-            yield return Pin(nameof(DspExposedKnob), static () => new DspExposedKnob("Brightness", "osc/filter", "cutoff", 1_000f, 200f, 8_000f).GetHashCode(), 971263729);
+            yield return Pin(nameof(DspExposedKnob), static () => new DspExposedKnob("Brightness", new("osc/filter", "cutoff"), 1_000f, 200f, 8_000f).GetHashCode(), 971263729);
             yield return Pin(
                 nameof(DspBakeHash),
                 static () =>
@@ -60,7 +60,7 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             yield return Pair(
                 "A knob with null names and one with empty names",
                 new DspExposedKnob { DefaultValue = 1f, MaximumValue = 2f },
-                new DspExposedKnob(string.Empty, string.Empty, string.Empty, 1f, 0f, 2f)
+                new DspExposedKnob(string.Empty, new(string.Empty, string.Empty), 1f, 0f, 2f)
             );
             yield return Pair("A lock with null names and one with empty names", new DspKnobLock { Value = 1f }, new DspKnobLock(string.Empty, string.Empty, 1f));
             yield return Pair(

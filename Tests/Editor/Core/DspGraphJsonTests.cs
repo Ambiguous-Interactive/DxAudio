@@ -782,7 +782,7 @@ namespace WallstopStudios.DxAudio.Tests
                 new DspModuleEdgeDefinition[] { DspModuleEdgeDefinition.ForAudio("osc", "tone") },
                 string.Empty,
                 "tone",
-                new DspExposedKnob[] { new DspExposedKnob("pitch", "osc", "frequencyHz", 110f, 40f, 880f) },
+                new DspExposedKnob[] { new DspExposedKnob("pitch", new("osc", "frequencyHz"), 110f, 40f, 880f) },
                 identity: moduleGuid
             );
 
@@ -822,7 +822,7 @@ namespace WallstopStudios.DxAudio.Tests
                 },
                 string.Empty,
                 "bus",
-                new DspExposedKnob[] { new DspExposedKnob("cutoff", "bus", "0.frequencyHz", 1_400f, 100f, 10_000f) },
+                new DspExposedKnob[] { new DspExposedKnob("cutoff", new("bus", "0.frequencyHz"), 1_400f, 100f, 10_000f) },
                 loopLength: DspLoopLength.FromBars(2, 120f)
             );
             parent.InitialParameters = new (string, string, float)[] { ("bus", "0.quality", 1.15f) };

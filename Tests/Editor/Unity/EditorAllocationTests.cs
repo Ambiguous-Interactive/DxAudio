@@ -251,7 +251,7 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             using MadeObjects made = new();
             GameObject owner = made.Track(new GameObject("DSP timing probe"));
             owner.SetActive(false);
-            DspChainAsset chain = made.Track(DspChainAsset.Create(new[] { made.Track(DspDistortionAsset.Create(DspDistortionOptions.Default)) }));
+            DspChainAsset chain = made.Track(DspChainAsset.Create(new(made.Track(DspDistortionAsset.Create(DspDistortionOptions.Default)))));
             Action<float[], int> process;
             if (master)
             {
@@ -324,7 +324,7 @@ namespace WallstopStudios.DxAudio.Tests.Editor
         {
             using MadeObjects made = new();
             DspNoiseAsset noise = made.Track(DspNoiseAsset.Create(DspNoiseOptions.Default));
-            DspGraphAsset graph = made.Track(DspGraphAsset.CreateSourceGraph(new[] { DspGraphNode.ForSource("noise", noise) }, null, "noise"));
+            DspGraphAsset graph = made.Track(DspGraphAsset.Create(new DspGraphOptions { Nodes = new[] { DspGraphNode.ForSource("noise", noise) }, OutputNode = "noise" }));
             SfxRenderRecipe recipe = new(graph, knobs: new[] { new SfxRenderKnob(new("noise", "gain"), 0.25f) });
             SfxCue cue = made.Track(SfxCue.Create(new SfxCueOptions(new[] { SfxVariant.FromRecipe(recipe) })));
             DspAuditionPanel panel = new(null, null);
@@ -355,8 +355,17 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             Finding finding = new(Rule.ClipLoadType, clip, "Load type");
             SharedSilence silence = new(Rule.ClipLoadType, "asset", 3L, "Muted");
             DspEqCurveFit.Band band = new(440f, 1.5f, -6f);
-            DspChainAsset chain = made.Track(DspChainAsset.Create(new[] { made.Track(DspDistortionAsset.Create(DspDistortionOptions.Default)) }));
-            DspGraphAsset graph = made.Track(DspGraphAsset.Create(new[] { new DspGraphNode("fx", chain) }, null, "fx", "fx"));
+            DspChainAsset chain = made.Track(DspChainAsset.Create(new(made.Track(DspDistortionAsset.Create(DspDistortionOptions.Default)))));
+            DspGraphAsset graph = made.Track(
+                DspGraphAsset.Create(
+                    new DspGraphOptions
+                    {
+                        Nodes = new[] { new DspGraphNode("fx", chain) },
+                        InputNode = "fx",
+                        OutputNode = "fx",
+                    }
+                )
+            );
             DspAuditionPanel panel = new(null, null);
             panel.SetTarget(graph);
             int[] hashes = new int[5];
