@@ -1694,7 +1694,7 @@ def run_controls():
 class AnalyzerDownloadTests(unittest.TestCase):
     """The pinned analyzers come from two CDNs, and a short outage of one must not fail a job."""
 
-    def download(self, *answers):
+    def download(self, *answers, sources=("https://example.invalid/analyzer.dll",)):
         """Return the payload, or the error that ends the download, with the number of requests and the pauses."""
         replies = [answer if isinstance(answer, Exception) else contextlib.nullcontext(answer) for answer in answers]
         with (
@@ -1703,7 +1703,7 @@ class AnalyzerDownloadTests(unittest.TestCase):
             contextlib.redirect_stderr(io.StringIO()),
         ):
             try:
-                result = prepare_analyzers.download("https://example.invalid/analyzer.dll")
+                result = prepare_analyzers.download(*sources)
             except (OSError, http.client.HTTPException) as error:
                 result = error
         return result, requests.call_count, [call.args[0] for call in sleep.call_args_list]
@@ -1728,6 +1728,21 @@ class AnalyzerDownloadTests(unittest.TestCase):
             with self.subTest(code=code):
                 missing = self.status(code)
                 self.assertEqual(self.download(missing), (missing, 1, []))
+
+    def test_an_outage_of_one_source_uses_the_other_at_once(self):
+        two = ("https://example.invalid/analyzer.dll", "https://example.test/analyzer.dll")
+        payload = io.BytesIO(b"analyzer")
+        self.assertEqual(self.download(self.status(503), payload, sources=two), (b"analyzer", 2, []))
+
+        # The second source can refuse a busy address, and that must not end the wait for the first.
+        payload = io.BytesIO(b"analyzer")
+        self.assertEqual(self.download(self.status(503), self.status(403), payload, sources=two), (b"analyzer", 3, [5.0]))
+
+        missing = self.status(404)
+        self.assertEqual(self.download(self.status(404), missing, sources=two), (missing, 2, []))
+
+    def test_the_analyzer_has_two_hosts(self):
+        self.assertEqual(len({url.split("/")[2] for url in prepare_analyzers.WUH_SOURCES}), 2)
 
 
 class ControlWorkerTests(unittest.TestCase):
