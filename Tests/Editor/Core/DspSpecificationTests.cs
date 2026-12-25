@@ -379,19 +379,16 @@ namespace WallstopStudios.DxAudio.Tests
             }
         }
 
-        [Test]
-        public void EveryListOfTheLargestRatioThatTheSpecificationNamesIsAccepted()
+        [TestCase("[1e38, 1]", true)]
+        [TestCase("[1, 1e38]", false)]
+        [TestCase("[1e38]", false)]
+        public void ALargeRatioLoadsOnlyWhenTheBankCanExtendTheList(string ratios, bool expected)
         {
-            DspJsonValue ratios = DspJsonValue.Array();
-            for (int count = 1; count <= DspResonatorBank.MaximumModeCount; ++count)
-            {
-                ratios.Add(DspJsonValue.FromFloat(7e37f));
-                Assert.That(TryRoundTrip("source.resonator-bank", Only("customRatios", ratios), out _, out string reason), Is.True, reason);
-            }
+            Assert.That(TryRoundTrip("source.resonator-bank", Only("customRatios", Parse(ratios)), out _, out _), Is.EqualTo(expected));
         }
 
         [TestCase("source.clock", "division", "power of two")]
-        [TestCase("source.resonator-bank", "customRatios", "at most 7e37")]
+        [TestCase("source.resonator-bank", "customRatios", "extends the list to 16")]
         [TestCase("source.resonator-bank", "modeCount", "\"customRatios\"")]
         [TestCase("source.resonator-bank", "modeCount", "\"ratioSet\"")]
         [TestCase("source.step-sequencer", "steps", "from 0 to 1")]

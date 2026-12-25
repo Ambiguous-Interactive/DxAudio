@@ -70,12 +70,17 @@ namespace WallstopStudios.DxAudio.Tests
                 ("ANumberForAList", "source.quantizer", "{\"scale\": 1}", $"Property \"scale\" {numbers}."),
                 ("TextInAList", "source.quantizer", "{\"scale\": [0, \"a\"]}", $"Property \"scale\" {numbers}, and \"scale[1]\" is not one."),
                 ("AnEmptyList", "source.step-sequencer", "{\"steps\": []}", "Property \"steps\" must contain 1 to 16 finite values from 0 to 1."),
-                ("ARatioOfZero", "source.resonator-bank", "{\"customRatios\": [1, 0]}", "Property \"customRatios\" must contain 1 to 16 ratios above 0 and at most 7e37."),
+                (
+                    "ARatioOfZero",
+                    "source.resonator-bank",
+                    "{\"customRatios\": [1, 0]}",
+                    "Property \"customRatios\" must contain 1 to 16 ratios above 0 that stay finite when the bank extends the list to 16."
+                ),
                 (
                     "ARatioTooLargeToExtend",
                     "source.resonator-bank",
                     "{\"customRatios\": [1e38]}",
-                    "Property \"customRatios\" must contain 1 to 16 ratios above 0 and at most 7e37."
+                    "Property \"customRatios\" must contain 1 to 16 ratios above 0 that stay finite when the bank extends the list to 16."
                 ),
                 (
                     "MoreValuesThanWeights",
