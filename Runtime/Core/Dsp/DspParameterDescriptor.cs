@@ -5,7 +5,7 @@ namespace WallstopStudios.DxAudio
     /// <summary>
     /// Self-describing metadata for one parameter on a <see cref="DspSource"/> or <see cref="DspEffect"/>: key,
     /// human-readable name, clamped range, default value, strongly typed unit (with custom extension point), port
-    /// kind, and write-only flag.
+    /// kind, and whether it is write-only or a gate.
     /// </summary>
     public readonly struct DspParameterDescriptor : IEquatable<DspParameterDescriptor>
     {
@@ -39,6 +39,13 @@ namespace WallstopStudios.DxAudio
         /// <summary>Whether this parameter accepts writes only (for example an edge trigger) and cannot be read back.</summary>
         public bool IsWriteOnly { get; }
 
+        /// <summary>Whether this write-only parameter is a gate, which stays open until a value below 0.5 closes it.</summary>
+        /// <remarks>
+        /// A wire writes to a gate when it rises to 0.5 and when it falls below. It writes to another write-only parameter only
+        /// when it rises. A custom node closes its gates in <c>Reset</c>, because each pass starts with them closed.
+        /// </remarks>
+        public bool IsGate { get; }
+
         public DspParameterDescriptor(
             string key,
             string displayName,
@@ -48,7 +55,8 @@ namespace WallstopStudios.DxAudio
             DspParameterUnit unit = DspParameterUnit.None,
             DspPortKind kind = DspPortKind.Control,
             bool isWriteOnly = false,
-            string customUnit = ""
+            string customUnit = "",
+            bool isGate = false
         )
         {
             Key = key ?? string.Empty;
@@ -68,7 +76,8 @@ namespace WallstopStudios.DxAudio
             Unit = NormalizeUnit(unit);
             CustomUnit = Unit == DspParameterUnit.Custom ? (customUnit ?? string.Empty) : string.Empty;
             Kind = kind == DspPortKind.Audio ? DspPortKind.Audio : DspPortKind.Control;
-            IsWriteOnly = isWriteOnly;
+            IsWriteOnly = isWriteOnly || isGate;
+            IsGate = isGate;
         }
 
         private static DspParameterUnit NormalizeUnit(DspParameterUnit unit)
@@ -131,7 +140,8 @@ namespace WallstopStudios.DxAudio
                 && Unit == other.Unit
                 && string.Equals(CustomUnit, other.CustomUnit, StringComparison.Ordinal)
                 && Kind == other.Kind
-                && IsWriteOnly == other.IsWriteOnly;
+                && IsWriteOnly == other.IsWriteOnly
+                && IsGate == other.IsGate;
         }
 
         public override bool Equals(object obj)
@@ -151,6 +161,7 @@ namespace WallstopStudios.DxAudio
             hash.Add(CustomUnit);
             hash.Add((int)Kind);
             hash.Add(IsWriteOnly);
+            hash.Add(IsGate);
             return hash.ToHashCode();
         }
     }

@@ -81,8 +81,8 @@ namespace WallstopStudios.DxAudio
         /// that an edge or a live change names. A setting has a type, a default, and a range and a unit where there is one.
         /// An import moves a number outside its range to the nearest end, and refuses a value of another type. A
         /// <c>description</c> is a rule that the rest of the entry does not show, and a <c>deprecated</c> setting is one that
-        /// only an older document has. The specification does not describe the document around the nodes, or what a chain or a
-        /// module holds.
+        /// only an older document has. A parameter with a <c>gate</c> also hears the fall of a wire. The specification does not
+        /// describe the document around the nodes, or what a chain or a module holds.
         /// </remarks>
         public static string GenerateSpecificationJson()
         {
@@ -113,6 +113,11 @@ namespace WallstopStudios.DxAudio
                     paramObj.Set("unit", DspJsonValue.FromString(param.UnitLabel));
                     paramObj.Set("kind", DspJsonValue.FromString(FormatPortKind(param.Kind)));
                     paramObj.Set("writeOnly", DspJsonValue.FromBool(param.IsWriteOnly));
+                    if (param.IsGate)
+                    {
+                        paramObj.Set("gate", DspJsonValue.FromBool(true));
+                    }
+
                     parametersArray.Add(paramObj);
                 }
 
@@ -259,6 +264,18 @@ namespace WallstopStudios.DxAudio
             return new DspNodeBuilder<TEffect>(properties => new DspNodeDescriptor(typeId, factory, properties));
         }
 
+        private static DspNodeDescriptor Envelope(string typeId, Func<DspEnvelope> factory)
+        {
+            return Source(typeId, factory)
+                .Float("attackSeconds", node => node.AttackSeconds, (node, value) => node.AttackSeconds = value)
+                .Float("holdSeconds", node => node.HoldSeconds, (node, value) => node.HoldSeconds = value)
+                .Float("decaySeconds", node => node.DecaySeconds, (node, value) => node.DecaySeconds = value)
+                .Float("sustainLevel", node => node.SustainLevel, (node, value) => node.SustainLevel = value)
+                .Float("releaseSeconds", node => node.ReleaseSeconds, (node, value) => node.ReleaseSeconds = value)
+                .Choice("curve", node => node.Curve, (node, value) => node.Curve = value)
+                .Build();
+        }
+
         /// <summary>Gives the choices of <paramref name="pick"/> their values. Without weights, every value is equally likely.</summary>
         private static bool TrySetPickValues(DspPick pick, float[] values)
         {
@@ -313,6 +330,7 @@ namespace WallstopStudios.DxAudio
                     .Float("decaySeconds", node => node.DecaySeconds, (node, value) => node.DecaySeconds = value)
                     .Choice("curve", node => node.Curve, (node, value) => node.Curve = value)
                     .Build(),
+                Envelope("source.envelope", () => new DspEnvelope()),
                 Source("source.dust", () => new DspDust())
                     .Float("densityHz", node => node.DensityHz, (node, value) => node.DensityHz = value)
                     .Float("gain", node => node.Gain, (node, value) => node.Gain = value)
@@ -437,6 +455,7 @@ namespace WallstopStudios.DxAudio
                     .Int("pityMaxMisses", node => node.PityMaxMisses, (node, value) => node.PityMaxMisses = value)
                     .Bool("holdResult", node => node.HoldResult, (node, value) => node.HoldResult = value)
                     .Build(),
+                Envelope("source.control-envelope", () => new DspControlEnvelope()),
                 Source("source.clock", () => new DspClock())
                     .Float("bpm", node => node.Bpm, (node, value) => node.Bpm = value)
                     .Float("secondsPerPulse", node => node.SecondsPerPulse, (node, value) => node.SecondsPerPulse = value)

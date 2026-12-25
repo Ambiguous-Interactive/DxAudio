@@ -2,7 +2,7 @@ namespace WallstopStudios.DxAudio
 {
     using System;
 
-    /// <summary>The curve shape a <see cref="DspAdEnvelope"/> follows during attack and decay.</summary>
+    /// <summary>The curve shape that the stages of a <see cref="DspEnvelope"/> or a <see cref="DspAdEnvelope"/> follow.</summary>
     public enum DspEnvelopeCurve
     {
         [Obsolete("An envelope must declare its curve; Unknown is the value an unset field holds.", true)]

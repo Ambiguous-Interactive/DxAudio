@@ -219,7 +219,7 @@ namespace WallstopStudios.DxAudio.Tests.Editor
         [TestCase(-48_000, 256, 2)]
         public void TryPrepareRefusesNonPositiveLayoutsForAllSources(int sampleRate, int maxBlockSize, int channels)
         {
-            DspSource[] sources = { new DspAdEnvelope(), new DspNoise(), new DspPolyBlepOscillator(), new DspResonatorBank() };
+            DspSource[] sources = { new DspAdEnvelope(), new DspEnvelope(), new DspNoise(), new DspPolyBlepOscillator(), new DspResonatorBank() };
             foreach (DspSource source in sources)
             {
                 Assert.That(source.TryPrepare(sampleRate, maxBlockSize, channels), Is.False, source.DisplayName);

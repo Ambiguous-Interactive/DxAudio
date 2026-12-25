@@ -50,6 +50,8 @@ namespace WallstopStudios.DxAudio.Tests
             DspSource[] sources =
             {
                 new DspAdEnvelope(),
+                new DspEnvelope(),
+                new DspControlEnvelope(),
                 new DspNoise(),
                 new DspPolyBlepOscillator(),
                 new DspToneBank(),

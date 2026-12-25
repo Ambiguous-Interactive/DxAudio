@@ -150,7 +150,7 @@ Each synthesis step keeps these design contract points, and each has a test:
 The random foundation for invariant 2 is [product decisions](./product-decisions.md#composable-synthesis-four-sinks-clip-first)
 and the `SfxRandom*` types in `Runtime/Core`. Acoustic measurement lives in `AudioMeasure` under
 `Runtime/Core/Dsp/` (step R2, issue #208), the `DspSource` contract plus impact sources
-(`DspAdEnvelope`, `DspNoise`, `DspPolyBlepOscillator`, `DspResonatorBank`) and source-rooted `DspGraph`
+(`DspAdEnvelope`, `DspEnvelope`, `DspNoise`, `DspPolyBlepOscillator`, `DspResonatorBank`) and source-rooted `DspGraph`
 live alongside it (step R3, issue #210), the deterministic offline renderer (`DspRenderer` and
 `DspParameterAddress`, which names a parameter) sits in `Runtime/Core/Dsp/` (step R4, issue #212), the warm-up clip sink, synthetic cue recipe (`SfxRenderRecipe`,
 `DspClipSink`, `DspWarmClipCache`, `DspSourceAsset`), and Web capability report (`DxAudioAudioCapabilities`) live

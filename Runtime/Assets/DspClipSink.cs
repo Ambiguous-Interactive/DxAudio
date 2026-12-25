@@ -1,7 +1,6 @@
 namespace WallstopStudios.DxAudio
 {
     using System;
-    using System.Buffers;
     using System.Collections.Generic;
     using UnityEngine;
 
@@ -260,109 +259,33 @@ namespace WallstopStudios.DxAudio
                 return false;
             }
 
-            const int stackNodeThreshold = 64;
-            int nodeCount = graph.NodeCount;
-            bool[] rentedTriggered = null;
-            bool[] rentedHasVelocity = null;
-            float[] rentedVelocities = null;
-
-            try
+            List<SfxRenderKnob> knobs = recipe.KnobsList;
+            if (knobs != null)
             {
-                Span<bool> explicitlyTriggered =
-                    nodeCount <= stackNodeThreshold ? stackalloc bool[nodeCount] : (rentedTriggered = ArrayPool<bool>.Shared.Rent(nodeCount)).AsSpan(0, nodeCount);
-                Span<bool> hasVelocityOverride =
-                    nodeCount <= stackNodeThreshold ? stackalloc bool[nodeCount] : (rentedHasVelocity = ArrayPool<bool>.Shared.Rent(nodeCount)).AsSpan(0, nodeCount);
-                Span<float> velocityOverrides =
-                    nodeCount <= stackNodeThreshold ? stackalloc float[nodeCount] : (rentedVelocities = ArrayPool<float>.Shared.Rent(nodeCount)).AsSpan(0, nodeCount);
-
-                explicitlyTriggered.Clear();
-                hasVelocityOverride.Clear();
-                velocityOverrides.Clear();
-
-                List<SfxRenderKnob> knobs = recipe.KnobsList;
-                if (knobs != null)
+                foreach (SfxRenderKnob knob in knobs)
                 {
-                    foreach (SfxRenderKnob knob in knobs)
+                    if (!built.TryScheduleParameter(0L, knob.Address, knob.Value))
                     {
-                        if (!built.TryScheduleParameter(0L, knob.Address, knob.Value))
-                        {
-                            renderer = null;
-                            frameCount = 0;
-                            warmupFrames = 0;
-                            channels = 0;
-                            sampleRate = 0;
-                            error = $"Render recipe knob '{knob.NodePath}.{knob.ParameterKey}' is invalid or unsupported by the graph.";
-                            return false;
-                        }
-
-                        if (graph.TryFindNode(knob.NodePath, out int nodeIndex) && graph.TryGetSource(nodeIndex, out _))
-                        {
-                            if (string.Equals(knob.ParameterKey, "trigger", StringComparison.Ordinal))
-                            {
-                                explicitlyTriggered[nodeIndex] = true;
-                                if (0L < resolvedWarmupFrames && !built.TryScheduleParameter(resolvedWarmupFrames, knob.Address, knob.Value))
-                                {
-                                    renderer = null;
-                                    frameCount = 0;
-                                    warmupFrames = 0L;
-                                    channels = 0;
-                                    sampleRate = 0;
-                                    error = $"Render recipe could not schedule loop-start trigger for '{knob.NodePath}'.";
-                                    return false;
-                                }
-                            }
-                            else if (string.Equals(knob.ParameterKey, "velocity", StringComparison.Ordinal))
-                            {
-                                hasVelocityOverride[nodeIndex] = true;
-                                velocityOverrides[nodeIndex] = knob.Value;
-                            }
-                        }
-                    }
-                }
-
-                for (int nodeIndex = 0; nodeIndex < nodeCount; ++nodeIndex)
-                {
-                    if (explicitlyTriggered[nodeIndex] || graph.HasIncomingModulation(nodeIndex, "trigger") || !graph.TryGetSource(nodeIndex, out DspSource source))
-                    {
-                        continue;
-                    }
-
-                    float triggerValue = hasVelocityOverride[nodeIndex] ? velocityOverrides[nodeIndex] : (source.TryGetParameter("velocity", out float velocity) ? velocity : 1f);
-                    if (0f < triggerValue)
-                    {
-                        DspParameterAddress trigger = new(graph.GetNodePath(nodeIndex), "trigger");
-                        if (
-                            !built.TryScheduleParameter(0L, trigger, triggerValue)
-                            || (0L < resolvedWarmupFrames && !built.TryScheduleParameter(resolvedWarmupFrames, trigger, triggerValue))
-                        )
-                        {
-                            renderer = null;
-                            frameCount = 0;
-                            warmupFrames = 0;
-                            channels = 0;
-                            sampleRate = 0;
-                            error = $"Render recipe could not schedule automatic frame-zero trigger for source '{trigger.Node}'.";
-                            return false;
-                        }
+                        renderer = null;
+                        frameCount = 0;
+                        warmupFrames = 0;
+                        channels = 0;
+                        sampleRate = 0;
+                        error = $"Render recipe knob '{knob.NodePath}.{knob.ParameterKey}' is invalid or unsupported by the graph.";
+                        return false;
                     }
                 }
             }
-            finally
+
+            if (!built.TryStartSources(resolvedWarmupFrames, out string refusedSource))
             {
-                if (rentedTriggered != null)
-                {
-                    ArrayPool<bool>.Shared.Return(rentedTriggered);
-                }
-
-                if (rentedHasVelocity != null)
-                {
-                    ArrayPool<bool>.Shared.Return(rentedHasVelocity);
-                }
-
-                if (rentedVelocities != null)
-                {
-                    ArrayPool<float>.Shared.Return(rentedVelocities);
-                }
+                renderer = null;
+                frameCount = 0;
+                warmupFrames = 0;
+                channels = 0;
+                sampleRate = 0;
+                error = $"Render recipe could not trigger the source '{refusedSource}'.";
+                return false;
             }
 
             renderer = built;

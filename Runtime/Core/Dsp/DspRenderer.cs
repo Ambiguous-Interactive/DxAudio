@@ -656,6 +656,75 @@ namespace WallstopStudios.DxAudio
             return DspGraph.ControlScope.Enter(_graph);
         }
 
+        /// <summary>
+        /// Triggers each source that nothing else starts, at frame 0 and again at <paramref name="loopStart"/>, for a clip with
+        /// no player. Call it when the timeline holds only the knobs of the render, at frame 0.
+        /// </summary>
+        /// <remarks>
+        /// A wire or a knob on its trigger or on a gate starts a source instead, and a knob on the trigger also repeats at the
+        /// loop. A trigger is as strong as the velocity of the source, and at 0 the source stays silent.
+        /// </remarks>
+        /// <param name="loopStart">The frame where the loop starts after its warm-up, or 0 for a render that does not loop.</param>
+        /// <param name="refused">The path of the source that takes no trigger, or null.</param>
+        internal bool TryStartSources(long loopStart, out string refused)
+        {
+            int knobCount = _eventCount;
+            int nodeCount = _graph.NodeCount;
+            for (int node = 0; node < nodeCount; ++node)
+            {
+                if (!_graph.TryGetSource(node, out DspSource source))
+                {
+                    continue;
+                }
+
+                string path = _graph.GetNodePath(node);
+                DspParameterAddress trigger = new(path, DspSource.TriggerKey);
+                bool isStarted = _graph.HasStartWire(node);
+                float? velocity = null;
+                bool isScheduled = true;
+                for (int index = 0; index < knobCount; ++index)
+                {
+                    ScheduledEvent knob = _events[index];
+                    if (knob.NodeIndex != node)
+                    {
+                        continue;
+                    }
+
+                    if (string.Equals(knob.ParameterKey, DspSource.TriggerKey, StringComparison.Ordinal))
+                    {
+                        isStarted = true;
+                        isScheduled = isScheduled && (loopStart <= 0L || TryScheduleParameter(loopStart, trigger, knob.Value));
+                    }
+                    else if (string.Equals(knob.ParameterKey, "velocity", StringComparison.Ordinal))
+                    {
+                        velocity = knob.Value;
+                    }
+                    else if (source.TryGetParameterDescriptor(knob.ParameterKey, out DspParameterDescriptor descriptor) && descriptor.IsGate)
+                    {
+                        isStarted = true;
+                    }
+                }
+
+                if (!isStarted)
+                {
+                    float strength = velocity ?? (source.TryGetParameter("velocity", out float own) ? own : 1f);
+                    if (0f < strength)
+                    {
+                        isScheduled = TryScheduleParameter(0L, trigger, strength) && (loopStart <= 0L || TryScheduleParameter(loopStart, trigger, strength));
+                    }
+                }
+
+                if (!isScheduled)
+                {
+                    refused = path;
+                    return false;
+                }
+            }
+
+            refused = null;
+            return true;
+        }
+
         internal string PrepareError(DspGraph graph)
         {
             if (IsBusy || graph?.IsBusy == true)

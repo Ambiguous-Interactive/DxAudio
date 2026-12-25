@@ -379,6 +379,26 @@ namespace WallstopStudios.DxAudio.Tests
             }
         }
 
+        [Test]
+        public void OnlyAGateSaysThatItHearsTheFallOfAWire()
+        {
+            List<string> gates = new();
+            foreach (DspJsonValue node in Get(Parse(DspNodeRegistry.GenerateSpecificationJson()), "nodes").ArrayItems)
+            {
+                string typeId = Text(node, "type");
+                foreach (DspJsonValue parameter in Get(node, "parameters").ArrayItems)
+                {
+                    if (parameter.TryGetProperty("gate", out DspJsonValue gate))
+                    {
+                        Assert.That(gate.BoolValue, Is.True, typeId);
+                        gates.Add($"{typeId}.{Text(parameter, "key")}");
+                    }
+                }
+            }
+
+            Assert.That(gates, Is.EquivalentTo(new[] { "source.envelope.gate", "source.control-envelope.gate" }));
+        }
+
         [TestCase("[1e38, 1]", true)]
         [TestCase("[1, 1e38]", false)]
         [TestCase("[1e38]", false)]

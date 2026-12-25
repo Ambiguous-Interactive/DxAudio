@@ -1158,6 +1158,19 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             Assert.That(sourceGraph.TryAddNode(outputChain, out int outNode), Is.True);
             Assert.That(sourceGraph.TryAddEdge(resNode, outNode), Is.True);
             Assert.That(sourceGraph.TryAddEdge(noiseNode, outNode), Is.True);
+
+            // Every block has a gate edge, and each stage of the envelope plays.
+            DspControlEnvelope sweep = new()
+            {
+                AttackSeconds = 0.001f,
+                HoldSeconds = 0.001f,
+                DecaySeconds = 0.001f,
+                ReleaseSeconds = 0.001f,
+            };
+            Assert.That(sourceGraph.TryAddSource(new DspClock { SecondsPerPulse = 0.01f }, out int clockNode), Is.True);
+            Assert.That(sourceGraph.TryAddSource(sweep, out int sweepNode), Is.True);
+            Assert.That(sourceGraph.TryAddModulationEdge(clockNode, sweepNode, "gate"), Is.True);
+            Assert.That(sourceGraph.TryAddModulationEdge(sweepNode, outNode, "frequencyHz", 2_000f, 1_000f), Is.True);
             Assert.That(sourceGraph.TryPrepare(Rate, Frames, Channels, outNode), Is.True);
 
             float[] block = new float[Frames * Channels];

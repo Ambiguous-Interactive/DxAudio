@@ -96,6 +96,7 @@ namespace WallstopStudios.DxAudio
         private readonly float[] _edgeAttenuator = new float[MaximumEdges];
         private readonly float[] _edgeOffset = new float[MaximumEdges];
         private readonly bool[] _edgeTargetWriteOnly = new bool[MaximumEdges];
+        private readonly bool[] _edgeTargetGate = new bool[MaximumEdges]; // Set for each control edge when the graph prepares.
         private readonly bool[] _edgeLastTriggerHigh = new bool[MaximumEdges];
         private readonly float[] _edgeBaselineValue = new float[MaximumEdges];
         private readonly float[] _edgeLastAppliedValue = new float[MaximumEdges];
@@ -447,6 +448,11 @@ namespace WallstopStudios.DxAudio
         /// Connects a control-rate source node <paramref name="from"/> to a parameter socket on <paramref name="to"/>,
         /// overriding that parameter's knob as <c>offset + (signal * attenuator)</c>.
         /// </summary>
+        /// <remarks>
+        /// A level follows the wire every 32 frames, which is 0.67 ms at 48 kHz. A write-only parameter, such as a trigger,
+        /// hears the exact frame where the wire rises to 0.5, and a gate also the frame where it falls below. Between those
+        /// frames, a knob or a scheduled change still reaches it.
+        /// </remarks>
         /// <returns>
         /// <see langword="false"/> when indices are out of range, <paramref name="from"/> does not output
         /// <see cref="DspPortKind.Control"/>, the target parameter does not exist or is not control-kind, the socket
@@ -934,6 +940,20 @@ namespace WallstopStudios.DxAudio
             {
                 Reset(null);
             }
+        }
+
+        /// <summary>Whether a wire starts the source at <paramref name="node"/> of a prepared graph, through its trigger or a gate.</summary>
+        internal bool HasStartWire(int node)
+        {
+            for (int edge = 0; edge < EdgeCount; ++edge)
+            {
+                if (_edgeKind[edge] == DspPortKind.Control && _edgeTo[edge] == node && _edgeTargetGate[edge])
+                {
+                    return true;
+                }
+            }
+
+            return HasIncomingModulation(node, DspSource.TriggerKey);
         }
 
         internal void Reset(ulong[] sourceSeeds)
@@ -1611,6 +1631,7 @@ namespace WallstopStudios.DxAudio
                     }
 
                     _edgeTargetWriteOnly[edge] = descriptor.IsWriteOnly;
+                    _edgeTargetGate[edge] = descriptor.IsGate;
                 }
                 else
                 {
@@ -1743,12 +1764,12 @@ namespace WallstopStudios.DxAudio
                     for (int f = frame; f < subEnd; ++f)
                     {
                         int sampleIndex = f * channels;
-                        if (!HasTriggerChange(node, sampleIndex, out bool rising))
+                        if (!HasTriggerChange(node, sampleIndex, out bool isHeard))
                         {
                             continue;
                         }
 
-                        if (rising)
+                        if (isHeard)
                         {
                             if (segmentStart < f)
                             {
@@ -1800,10 +1821,10 @@ namespace WallstopStudios.DxAudio
             }
         }
 
-        // On a rise, finish the preceding samples before committing any changes on this frame.
-        private bool HasTriggerChange(int node, int sampleIndex, out bool rising)
+        // The node hears a rise, and the fall of a gate. Finish the samples before it, then commit every change on its frame.
+        private bool HasTriggerChange(int node, int sampleIndex, out bool isHeard)
         {
-            bool falling = false;
+            bool hasChange = false;
             for (int edge = _firstTrigger[node]; 0 <= edge; edge = _nextControl[edge])
             {
                 if (!TryReadModulation(edge, sampleIndex, out float value))
@@ -1814,18 +1835,18 @@ namespace WallstopStudios.DxAudio
                 bool high = 0.5f <= value;
                 if (high != _edgeLastTriggerHigh[edge])
                 {
-                    if (high)
+                    if (high || _edgeTargetGate[edge])
                     {
-                        rising = true;
+                        isHeard = true;
                         return true;
                     }
 
-                    falling = true;
+                    hasChange = true;
                 }
             }
 
-            rising = false;
-            return falling;
+            isHeard = false;
+            return hasChange;
         }
 
         private void ApplyTriggerChanges(int node, int sampleIndex)
@@ -1838,9 +1859,9 @@ namespace WallstopStudios.DxAudio
                 }
 
                 bool high = 0.5f <= value;
-                bool rising = high && !_edgeLastTriggerHigh[edge];
+                bool isHeard = high != _edgeLastTriggerHigh[edge] && (high || _edgeTargetGate[edge]);
                 _edgeLastTriggerHigh[edge] = high;
-                if (rising)
+                if (isHeard)
                 {
                     ApplyModulatedParameterValue(node, edge, value);
                 }

@@ -123,6 +123,7 @@ namespace WallstopStudios.DxAudio.Editor
 
             Type runtimeType = descriptor.RuntimeType;
             return runtimeType == typeof(DspAdEnvelope)
+                || typeof(DspEnvelope).IsAssignableFrom(runtimeType)
                 || runtimeType == typeof(DspClock)
                 || runtimeType == typeof(DspDust)
                 || runtimeType == typeof(DspFmBell)
@@ -669,6 +670,11 @@ namespace WallstopStudios.DxAudio.Editor
             if (source is DspAdEnvelope env)
             {
                 return DspAdEnvelopeAsset.From(env);
+            }
+
+            if (source is DspEnvelope envelope)
+            {
+                return DspEnvelopeAsset.From(envelope);
             }
 
             if (source is DspClock clock)

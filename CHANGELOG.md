@@ -17,6 +17,8 @@ All notable changes to this package are documented here. The format follows [Kee
 - Set the fade curves of a `MusicDuck` and a `MusicLibrary` from code, through `ApplyEase`, `ReleaseEase`, `FadeInEase` and `FadeOutEase` of their options structs ([#548](https://github.com/Ambiguous-Interactive/DxAudio/issues/548)).
 - List the accepted names of each enum property under `choices` in the graph JSON specification ([#533](https://github.com/Ambiguous-Interactive/DxAudio/issues/533)).
 - List every setting of a source or an effect under `properties` in the graph JSON specification, with its type, default, range and unit ([#546](https://github.com/Ambiguous-Interactive/DxAudio/issues/546)).
+- Add `DspEnvelope`, which holds its level while a gate stays open and fades when it closes, and `DspControlEnvelope`, which moves a parameter the same way, with a `DspEnvelopeAsset` for both ([#534](https://github.com/Ambiguous-Interactive/DxAudio/issues/534)).
+- Mark a gate parameter with `DspParameterDescriptor.IsGate`, so that a wire closes it where the signal falls, not only opens it where the signal rises ([#534](https://github.com/Ambiguous-Interactive/DxAudio/issues/534)).
 
 ### Changed
 

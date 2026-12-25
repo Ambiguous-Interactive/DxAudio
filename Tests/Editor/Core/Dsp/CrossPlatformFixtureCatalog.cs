@@ -924,6 +924,13 @@ namespace WallstopStudios.DxAudio.Tests
 
             renderer.TryScheduleParameter(0L, new("src", "trigger"), 1f);
             renderer.TryScheduleParameter(StandardNodeFrames / 2, new("src", "trigger"), 1f);
+            if (source.TryGetParameterDescriptor("gate", out DspParameterDescriptor gate) && gate.IsGate)
+            {
+                // Open from the hold of the second trigger to the end of a sustain, so that the last frames release.
+                renderer.TryScheduleParameter(StandardNodeFrames * 3 / 5, new("src", "gate"), 1f);
+                renderer.TryScheduleParameter(StandardNodeFrames * 9 / 10, new("src", "gate"), 0f);
+            }
+
             return RenderInNonAlignedCalls(renderer, StandardNodeFrames, NodeChannels, NodeCallFrames);
         }
 
@@ -1077,6 +1084,25 @@ namespace WallstopStudios.DxAudio.Tests
             {
                 case "source.ad-envelope":
                     return new DspAdEnvelope { AttackSeconds = 0.002f, DecaySeconds = 0.008f };
+                case "source.envelope":
+                    return new DspEnvelope
+                    {
+                        AttackSeconds = 0.001f,
+                        HoldSeconds = 0.0005f,
+                        DecaySeconds = 0.001f,
+                        SustainLevel = 0.5f,
+                        ReleaseSeconds = 0.002f,
+                    };
+                case "source.control-envelope":
+                    return new DspControlEnvelope
+                    {
+                        AttackSeconds = 0.001f,
+                        HoldSeconds = 0.0005f,
+                        DecaySeconds = 0.001f,
+                        SustainLevel = 0.5f,
+                        ReleaseSeconds = 0.002f,
+                        Curve = DspEnvelopeCurve.Linear,
+                    };
                 case "source.dust":
                     return new DspDust { DensityHz = 1_200f, Gain = 0.7f };
                 case "source.hi-hat":
