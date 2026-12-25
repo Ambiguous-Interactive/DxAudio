@@ -146,6 +146,35 @@ namespace WallstopStudios.DxAudio.Tests
             return properties;
         }
 
+        /// <summary>Every whole number of a small range. For another range, evenly spaced numbers and common small ones, because a range can end at the largest float.</summary>
+        private static List<double> NumbersIn(double lowest, double highest, bool isWhole)
+        {
+            Assert.That(lowest, Is.LessThan(highest));
+            const int steps = 17;
+            int count = isWhole && highest - lowest <= 100d ? (int)(highest - lowest) : steps;
+            List<double> numbers = new();
+            for (int index = 0; index <= count; ++index)
+            {
+                double part = (double)index / count;
+                double number = (lowest * (1d - part)) + (highest * part);
+                numbers.Add(isWhole ? Math.Round(number) : number);
+            }
+
+            foreach (double size in new double[] { 0.0007d, 0.03d, 0.7d, 3d, 41d, 997d })
+            {
+                foreach (double number in new double[] { size, -size })
+                {
+                    bool isPossible = !isWhole || number.Equals(Math.Round(number));
+                    if (isPossible && lowest <= number && number <= highest)
+                    {
+                        numbers.Add(number);
+                    }
+                }
+            }
+
+            return numbers;
+        }
+
         private static object Keep(DspNodeDescriptor descriptor, PropertyInfo setting, object value)
         {
             object node = descriptor.CreateNode();
@@ -258,9 +287,8 @@ namespace WallstopStudios.DxAudio.Tests
         }
 
         [TestCaseSource(nameof(NodeTypeIds))]
-        public void ADocumentKeepsEachNumberInItsRangeOrItsEntrySaysWhyNot(string typeId)
+        public void ADocumentKeepsEachNumberInItsRange(string typeId)
         {
-            const int steps = 17;
             foreach (DspJsonValue entry in EntriesOf(typeId))
             {
                 if (!entry.TryGetProperty("min", out DspJsonValue minimum))
@@ -269,28 +297,17 @@ namespace WallstopStudios.DxAudio.Tests
                 }
 
                 string key = Text(entry, "key");
-                double lowest = minimum.NumberValue;
-                double highest = Get(entry, "max").NumberValue;
-                Assert.That(lowest, Is.LessThan(highest), key);
-
-                // Try every whole number of a small range, and evenly spaced points of another one.
                 bool isWhole = string.Equals(Text(entry, "type"), "integer", StringComparison.Ordinal);
-                int count = isWhole && highest - lowest <= 100d ? (int)(highest - lowest) : steps;
-                List<string> changed = new();
-                for (int index = 0; index <= count; ++index)
+                foreach (double number in NumbersIn(minimum.NumberValue, Get(entry, "max").NumberValue, isWhole))
                 {
-                    double part = (double)index / count;
-                    double number = (lowest * (1d - part)) + (highest * part);
-                    DspJsonValue value = isWhole ? DspJsonValue.FromInt((int)Math.Round(number)) : DspJsonValue.FromFloat((float)number);
+                    DspJsonValue value = isWhole ? DspJsonValue.FromInt((int)number) : DspJsonValue.FromFloat((float)number);
                     Assert.That(value.TryGetSingle(out float expected), Is.True, key);
-                    float kept = Number(RoundTrip(typeId, Only(key, value)), key);
-                    if (!kept.Equals(expected))
-                    {
-                        changed.Add($"{expected} to {kept}");
-                    }
-                }
 
-                Assert.That(changed.Count == 0 || Text(entry, "description") != null, Is.True, $"{key} changes {string.Join(", ", changed)}, and its entry has no description.");
+                    // A clock keeps only a power of two, and the description of this entry says so.
+                    bool isDivision = string.Equals(typeId, "source.clock", StringComparison.Ordinal) && string.Equals(key, "division", StringComparison.Ordinal);
+                    expected = isDivision ? DspClock.SnapDivision((int)number) : expected;
+                    Assert.That(Number(RoundTrip(typeId, Only(key, value)), key), Is.EqualTo(expected), $"{key} of {number}");
+                }
             }
         }
 
@@ -299,6 +316,7 @@ namespace WallstopStudios.DxAudio.Tests
         {
             DspJsonValue entry = EntryOf(typeId, key);
             Assert.That(Text(entry, "type"), Is.EqualTo("array"));
+            Assert.That(entry.TryGetProperty("unit", out _), Is.False);
             bool isNumber = string.Equals(Text(entry, "items"), "number", StringComparison.Ordinal);
             Assert.That(isNumber || string.Equals(Text(entry, "items"), "object", StringComparison.Ordinal), Is.True);
             DspJsonValue item = isNumber ? DspJsonValue.FromFloat(0.5f) : Get(entry, "default").ArrayItems[0];
@@ -363,6 +381,7 @@ namespace WallstopStudios.DxAudio.Tests
 
         [TestCase("source.clock", "division", "power of two")]
         [TestCase("source.resonator-bank", "modeCount", "\"customRatios\"")]
+        [TestCase("source.resonator-bank", "modeCount", "\"ratioSet\"")]
         [TestCase("source.step-sequencer", "steps", "from 0 to 1")]
         [TestCase("source.tone-bank", "tones", "\"ratio\"")]
         [TestCase("source.tone-bank", "tones", "\"amplitude\"")]

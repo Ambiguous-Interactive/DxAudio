@@ -81,7 +81,8 @@ namespace WallstopStudios.DxAudio
         /// that an edge or a live change names. A setting has a type, a default, and a range and a unit where there is one.
         /// An import moves a number outside its range to the nearest end, and refuses a value of another type. A
         /// <c>description</c> is a rule that the rest of the entry does not show, and a <c>deprecated</c> setting is one that
-        /// only an older document has. The specification does not describe the document around the nodes.
+        /// only an older document has. The specification does not describe the document around the nodes, or what a chain or a
+        /// module holds.
         /// </remarks>
         public static string GenerateSpecificationJson()
         {
@@ -388,7 +389,12 @@ namespace WallstopStudios.DxAudio
                     .Float("stereoWidth", node => node.StereoWidth, (node, value) => node.StereoWidth = value)
                     .Build(),
                 Source("source.resonator-bank", () => new DspResonatorBank())
-                    .Int("modeCount", node => node.ModeCount, (node, value) => node.ModeCount = value, "the number of \"customRatios\" that play; a shorter list gets more ratios")
+                    .Int(
+                        "modeCount",
+                        node => node.ModeCount,
+                        (node, value) => node.ModeCount = value,
+                        "the number of ratios that play, from \"customRatios\" or else from \"ratioSet\"; a shorter list gets more ratios"
+                    )
                     .Float("baseFrequencyHz", node => node.BaseFrequencyHz, (node, value) => node.BaseFrequencyHz = value)
                     // The ratio set turns custom ratios off, so it comes before them.
                     .Choice("ratioSet", node => node.RatioSet, (node, value) => node.RatioSet = value)
