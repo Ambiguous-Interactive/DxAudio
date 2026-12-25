@@ -478,13 +478,7 @@ namespace WallstopStudios.DxAudio
                 return false;
             }
 
-            if (0 <= targetEffectIndex && _sources[to] != null)
-            {
-                // A source has no effects, so it reads the whole address as its key.
-                parameterKey = new DspParameterAddress(null, parameterKey, targetEffectIndex).KeyText;
-                targetEffectIndex = -1;
-            }
-
+            (parameterKey, targetEffectIndex) = TargetOf(to, parameterKey, targetEffectIndex);
             if (!TryResolveTargetParameter(to, targetEffectIndex, parameterKey, out DspParameterDescriptor descriptor) || descriptor.Kind != DspPortKind.Control)
             {
                 return false;
@@ -570,6 +564,7 @@ namespace WallstopStudios.DxAudio
 
             using CallScope scope = new(this);
             using ControlScope controls = ControlScope.Enter(this);
+            (parameterKey, targetEffectIndex) = TargetOf(node, parameterKey, targetEffectIndex);
             if (!TryResolveTargetParameter(node, targetEffectIndex, parameterKey, out DspParameterDescriptor descriptor))
             {
                 socket = new();
@@ -1626,6 +1621,14 @@ namespace WallstopStudios.DxAudio
 
             error = string.Empty;
             return true;
+        }
+
+        // A source has no effects, so it reads the effect and the key as one key.
+        private (string key, int targetEffectIndex) TargetOf(int node, string parameterKey, int targetEffectIndex)
+        {
+            return 0 <= targetEffectIndex && _sources[node] != null
+                ? (DspParameterAddress.OfEdge(null, parameterKey, targetEffectIndex).KeyText, -1)
+                : (parameterKey, targetEffectIndex);
         }
 
         private bool TryResolveTargetParameter(int node, int targetEffectIndex, string parameterKey, out DspParameterDescriptor descriptor)

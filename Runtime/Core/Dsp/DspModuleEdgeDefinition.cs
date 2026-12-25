@@ -32,10 +32,9 @@ namespace WallstopStudios.DxAudio
             From = from.Text;
             To = to.Node.Text;
             Kind = kind;
-            ParameterKey = to.Key;
+            (ParameterKey, TargetEffectIndex) = to.ToEdge();
             Attenuator = attenuator;
             Offset = offset;
-            TargetEffectIndex = to.EffectIndex ?? -1;
         }
 
         /// <summary>Creates an audio edge. Pass two nodes of the module, or their names.</summary>

@@ -82,13 +82,14 @@ namespace WallstopStudios.DxAudio
         /// <summary>Creates a control modulation edge, which drives the parameter <paramref name="to"/> from the control source <paramref name="from"/>.</summary>
         public static DspGraphEdge ForModulation(DspNodePath from, in DspParameterAddress to, float attenuator = 1f, float offset = 0f)
         {
+            (string key, int targetEffectIndex) = to.ToEdge();
             return new DspGraphEdge(from, to.Node)
             {
                 _isModulation = true,
-                _parameterKey = to.Key,
+                _parameterKey = key,
                 _attenuator = attenuator,
                 _offset = offset,
-                _targetEffectIndex = to.EffectIndex ?? -1,
+                _targetEffectIndex = targetEffectIndex,
             };
         }
 

@@ -6,7 +6,7 @@ namespace WallstopStudios.DxAudio
     /// <summary>Names one parameter of a graph: the node that holds it, its key and, in a chain, the effect.</summary>
     /// <remarks>
     /// <c>new("kick", "decay")</c> names a parameter of a source. In a chain, <c>new("tone", "gain", 1)</c> names the second effect, and
-    /// <c>new("tone", "gain")</c> leaves the effect open: a change sets each effect that takes the key, and an edge needs exactly one that does. The text <c>1.gain</c>, which saved graphs hold, gives the same address as that last one.
+    /// <c>new("tone", "gain")</c> leaves the effect open: a change sets each effect that takes the key, and an edge needs exactly one that does. The text <c>1.gain</c>, which saved graphs hold, gives the same address as <c>new("tone", "gain", 1)</c>.
     /// To make or compare addresses allocates nothing.
     /// </remarks>
     public readonly struct DspParameterAddress : IEquatable<DspParameterAddress>
@@ -26,6 +26,9 @@ namespace WallstopStudios.DxAudio
 
         /// <summary>The key as saved graphs hold it, with the effect in front. A source reads this text as its whole key.</summary>
         internal string KeyText => _hasEffect && _keyStart == 0 ? _effect.ToString(CultureInfo.InvariantCulture) + "." + _text : _text ?? string.Empty;
+
+        // Whether the number in front of the key, if there is one, has no extra zero, so that the key and the effect give the same text again.
+        private bool HasPlainNumber => _keyStart <= 2 || _text[0] != '0';
 
         // The text as given, so that an address from text such as "1.gain" makes no string. The key starts after the effect.
         private readonly string _text;
@@ -117,6 +120,7 @@ namespace WallstopStudios.DxAudio
         }
 
         /// <summary><see cref="Equals(DspParameterAddress)"/> without the copy, for a search on a live path.</summary>
+        /// <remarks>Two addresses are equal when their text is. So <c>01.gain</c> is another address than <c>1.gain</c>, as a source can hold both keys.</remarks>
         internal bool Matches(in DspParameterAddress other)
         {
             if (_effect != other._effect || _hasEffect != other._hasEffect)
@@ -127,8 +131,15 @@ namespace WallstopStudios.DxAudio
             bool sameKey =
                 _keyStart == other._keyStart
                     ? string.Equals(_text ?? string.Empty, other._text ?? string.Empty, StringComparison.Ordinal)
-                    : MemoryExtensions.SequenceEqual(_text.AsSpan(_keyStart), other._text.AsSpan(other._keyStart));
+                    : HasPlainNumber && other.HasPlainNumber && MemoryExtensions.SequenceEqual(_text.AsSpan(_keyStart), other._text.AsSpan(other._keyStart));
             return sameKey && string.Equals(Node.Text, other.Node.Text, StringComparison.Ordinal);
+        }
+
+        /// <summary>Gives the key and the effect that an edge holds. <see cref="OfEdge"/> reads them back.</summary>
+        /// <remarks>Text such as <c>01.gain</c> stays the whole key, because a source can hold it beside <c>1.gain</c>.</remarks>
+        internal (string key, int targetEffectIndex) ToEdge()
+        {
+            return _hasEffect && HasPlainNumber ? (Key, _effect) : (_text ?? string.Empty, -1);
         }
 
         /// <summary>Whether <paramref name="chain"/> has the effect that the address names. An address that names no effect fits every chain.</summary>

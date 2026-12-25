@@ -68,7 +68,8 @@ namespace WallstopStudios.DxAudio.Tests.Editor
         [TestCase("1.gain", "gain", 1)]
         [TestCase("0.level", "level", 0)]
         [TestCase("12.a.b", "a.b", 12)]
-        [TestCase("01.gain", "gain", 1)]
+        [TestCase("0.0.gain", "0.gain", 0)]
+        [TestCase("10.gain", "gain", 10)]
         [TestCase("2147483647.gain", "gain", int.MaxValue)]
         public void TextWithAnEffectInFrontGivesTheSameAddressAsTheEffect(string text, string key, int effect)
         {
@@ -82,6 +83,71 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             Assert.That(read.KeyText, Is.EqualTo(text), "A saved knob keeps its text.");
             Assert.That(stated.KeyText, Is.EqualTo(effect + "." + key));
             Assert.That(stated.ToString(), Is.EqualTo("tone." + effect + "." + key));
+        }
+
+        [TestCase("01.gain", "1.gain", 1)]
+        [TestCase("00.gain", "0.gain", 0)]
+        [TestCase("000.gain", "00.gain", 0)]
+        [TestCase("012.gain", "12.gain", 12)]
+        public void ExtraZerosNameTheSameEffectButAnotherKeyOfASource(string text, string other, int effect)
+        {
+            DspParameterAddress address = new("tone", text);
+            DspParameterAddress stated = new("tone", "gain", effect);
+
+            Assert.That(address.Key, Is.EqualTo("gain"));
+            Assert.That(address.EffectIndex, Is.EqualTo(effect));
+            Assert.That(address.KeyText, Is.EqualTo(text));
+            Assert.That(address, Is.EqualTo(new DspParameterAddress("tone", text)));
+            Assert.That(address.Equals(new DspParameterAddress("tone", other)), Is.False);
+            Assert.That(new DspParameterAddress("tone", other).Equals(address), Is.False);
+            Assert.That(address.Equals(stated), Is.False);
+            Assert.That(stated.Equals(address), Is.False);
+
+            DspParameterAddress edge = DspModuleEdgeDefinition.ForModulation("lfo", address).Target;
+            Assert.That(edge.KeyText, Is.EqualTo(text), "An edge keeps the zeros.");
+        }
+
+        [Test]
+        public void ASourceKeepsNumberedKeysApart()
+        {
+            DspGraph graph = new();
+            NumberedKeySource numbered = new();
+            Assert.That(graph.TryAddSource(numbered, "src", out _), Is.True);
+            DspRenderer renderer = new();
+            Assert.That(renderer.TryPrepare(graph, SampleRate, 64, 1, 1UL, 64), Is.True);
+            renderer.TrackLiveParameters = true;
+            DspLiveParameterChannel channel = new(4);
+
+            Assert.That(channel.TryWrite(new("src", "0.level"), 0.5f), Is.True);
+            Assert.That(channel.TryWrite(new("src", "00.level"), 0.25f), Is.True);
+            while (channel.TryReadNext(out DspParameterAddress address, out float value))
+            {
+                Assert.That(renderer.TryApplyParameterNow(address, value), Is.True);
+            }
+
+            Assert.That(numbered.TryGetParameter("0.level", out float level), Is.True);
+            Assert.That(numbered.TryGetParameter("00.level", out float second), Is.True);
+            Assert.That((level, second), Is.EqualTo((0.5f, 0.25f)));
+        }
+
+        [TestCase("0.level", -1, true)]
+        [TestCase("level", 0, true)]
+        [TestCase("00.level", -1, true)]
+        [TestCase("level", -1, false)]
+        [TestCase("0.level", 0, false)]
+        public void ASocketOfASourceReadsTheSameKeyAsItsEdge(string key, int effect, bool found)
+        {
+            DspGraph graph = new();
+            Assert.That(graph.TryAddSource(new DspLfo(), "lfo", out int lfo), Is.True);
+            Assert.That(graph.TryAddSource(new NumberedKeySource(), "src", out int source), Is.True);
+
+            Assert.That(graph.TryGetModulationSocket(source, key, out _, effect), Is.EqualTo(found));
+            Assert.That(graph.TryAddModulationEdge(lfo, source, key, 0.5f, 0.25f, effect), Is.EqualTo(found));
+            Assert.That(graph.TryGetModulationSocket(source, key, out DspModulationSocket socket, effect), Is.EqualTo(found));
+            if (found)
+            {
+                Assert.That((socket.SourceNode, socket.Attenuator, socket.Offset), Is.EqualTo((lfo, 0.5f, 0.25f)));
+            }
         }
 
         [TestCase("gain")]
@@ -286,6 +352,8 @@ namespace WallstopStudios.DxAudio.Tests.Editor
         }
 
         [TestCase("0.level", null, true)]
+        [TestCase("00.level", null, true)]
+        [TestCase("000.level", null, false)]
         [TestCase("level", 0, true)]
         [TestCase("level", null, false)]
         [TestCase("0.level", 0, false)]
@@ -427,21 +495,23 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             AllocationCounter.AssertNoAllocations(WriteToAMissingEffect, 10_000, "a live write to an effect that the chain does not have");
         }
 
-        /// <summary>A custom source whose one key looks like an effect of a chain. It writes its level.</summary>
+        /// <summary>A custom source whose keys look like effects of a chain. It writes the sum of its levels.</summary>
         private sealed class NumberedKeySource : DspSource
         {
             public override string DisplayName => "Numbered key";
 
             private float _level = 1f;
+            private float _second;
 
             public NumberedKeySource()
             {
                 RegisterParameter("0.level", () => _level, value => _level = value);
+                RegisterParameter("00.level", () => _second, value => _second = value);
             }
 
             public override void Process(float[] buffer, int offset, int count, int channels)
             {
-                Array.Fill(buffer, _level, offset, count);
+                Array.Fill(buffer, _level + _second, offset, count);
             }
 
             protected override void PrepareCore(int sampleRate, int maxBlockSize, int channels) { }
