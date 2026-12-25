@@ -662,7 +662,8 @@ namespace WallstopStudios.DxAudio
         /// </summary>
         /// <remarks>
         /// A wire or a knob on its trigger or on a gate starts a source instead, and a knob on the trigger also repeats at the
-        /// loop. A trigger is as strong as the velocity of the source, and at 0 the source stays silent.
+        /// loop. A knob of the render replaces the knob of a module on the same parameter. A trigger is as strong as the
+        /// velocity of the source, and at 0 the source stays silent.
         /// </remarks>
         /// <param name="loopStart">The frame where the loop starts after its warm-up, or 0 for a render that does not loop.</param>
         /// <param name="refused">The path of the source that takes no trigger, or null.</param>
@@ -679,9 +680,10 @@ namespace WallstopStudios.DxAudio
 
                 string path = _graph.GetNodePath(node);
                 DspParameterAddress trigger = new(path, DspSource.TriggerKey);
-                bool isStarted = _graph.HasStartWire(node);
+                bool isStarted = _graph.IsStarted(node);
                 float? velocity = null;
                 bool isScheduled = true;
+                bool isTriggered = false;
                 for (int index = 0; index < knobCount; ++index)
                 {
                     ScheduledEvent knob = _events[index];
@@ -693,6 +695,7 @@ namespace WallstopStudios.DxAudio
                     if (string.Equals(knob.ParameterKey, DspSource.TriggerKey, StringComparison.Ordinal))
                     {
                         isStarted = true;
+                        isTriggered = true;
                         isScheduled = isScheduled && (loopStart <= 0L || TryScheduleParameter(loopStart, trigger, knob.Value));
                     }
                     else if (string.Equals(knob.ParameterKey, "velocity", StringComparison.Ordinal))
@@ -703,6 +706,11 @@ namespace WallstopStudios.DxAudio
                     {
                         isStarted = true;
                     }
+                }
+
+                if (!isTriggered && 0L < loopStart)
+                {
+                    isScheduled = TryRepeatTrigger(node, loopStart);
                 }
 
                 if (!isStarted)
@@ -723,6 +731,12 @@ namespace WallstopStudios.DxAudio
 
             refused = null;
             return true;
+        }
+
+        /// <summary>Schedules the trigger that a knob of a module gives the source at <paramref name="node"/>, if any, again at <paramref name="frame"/>, where a loop starts.</summary>
+        internal bool TryRepeatTrigger(int node, long frame)
+        {
+            return !_graph.TryGetStartTrigger(node, out float strength) || TryScheduleParameter(frame, new(_graph.GetNodePath(node), DspSource.TriggerKey), strength);
         }
 
         internal string PrepareError(DspGraph graph)
@@ -864,6 +878,7 @@ namespace WallstopStudios.DxAudio
                 return false;
             }
 
+            _graph.ReplaceStart(nodeIndex, effectIndex, resolvedKey);
             ++AppliedEventCount;
             return true;
         }
@@ -974,6 +989,11 @@ namespace WallstopStudios.DxAudio
             bool applied = transfer
                 ? TryTransfer(node, chain, key, value, channel, phase, ref retry, ref update)
                 : TryBroadcast(chain, key, value, channel, phase, ref retry, ref update);
+            if (applied)
+            {
+                _graph.ReplaceStart(node, effect, key);
+            }
+
             if (!applied || update.Counted)
             {
                 return false;

@@ -79,6 +79,74 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             Assert.That(Render(loop), Is.EqualTo(once));
         }
 
+        [TestCase("gate", 1f, null, 0.5f)]
+        [TestCase("gate", 0f, null, 0f)]
+        [TestCase("trigger", 0f, null, 0f)]
+        [TestCase("gate", 1f, 0f, 0f)]
+        [TestCase("gate", 0f, 1f, 0.5f)]
+        public void AKnobOfAModuleHoldsOrMutesAClipUnlessTheRecipeSaysOtherwise(string key, float knob, float? recipe, float expected)
+        {
+            using MadeObjects made = new();
+            DspEnvelopeAsset envelope = made.Track(DspEnvelopeAsset.Create(Flat));
+            DspGraphAsset voice = made.Track(
+                DspGraphAsset.Create(
+                    new()
+                    {
+                        Nodes = new[] { DspGraphNode.ForSource("envelope", envelope) },
+                        OutputNode = "envelope",
+                        ExposedKnobs = new[] { new DspExposedKnob("start", new("envelope", key), 0f, 0f, 1f) },
+                    }
+                )
+            );
+            DspGraphAsset graph = made.Track(
+                DspGraphAsset.Create(new() { Nodes = new[] { DspGraphNode.ForModule("voice", voice, new[] { new DspKnobValue("start", knob) }) }, OutputNode = "voice" })
+            );
+            SfxRenderKnob[] knobs = recipe.HasValue ? new[] { new SfxRenderKnob(new("voice/envelope", key), recipe.Value) } : Array.Empty<SfxRenderKnob>();
+            Assert.That(Render(graph, knobs), Is.All.EqualTo(expected));
+        }
+
+        [Test]
+        public void AGateThatTheGameClosesInACueGraphStaysClosedWhenTheChannelCountChanges()
+        {
+            using MadeObjects made = new();
+            DspEnvelopeAsset envelope = made.Track(DspEnvelopeAsset.Create(Flat.WithReleaseSeconds(0f)));
+            DspGraphAsset pad = made.Track(
+                DspGraphAsset.Create(
+                    new()
+                    {
+                        Nodes = new[] { DspGraphNode.ForSource("envelope", envelope) },
+                        OutputNode = "envelope",
+                        ExposedKnobs = new[] { new DspExposedKnob("hold", new("envelope", "gate"), 0f, 0f, 1f) },
+                    }
+                )
+            );
+            DspGraphAsset graph = made.Track(
+                DspGraphAsset.Create(
+                    new()
+                    {
+                        Nodes = new[] { new DspGraphNode("in", null), DspGraphNode.ForModule("pad", pad, new[] { new DspKnobValue("hold", 1f) }), new DspGraphNode("out", null) },
+                        Edges = new[] { new DspGraphEdge("in", "out"), new DspGraphEdge("pad", "out") },
+                        InputNode = "in",
+                        OutputNode = "out",
+                    }
+                )
+            );
+            DspGraphSlot slot = new(graph);
+            slot.Prepare(SampleRate, 64, 2);
+            for (int play = 0; play < 2; ++play)
+            {
+                slot.Reset();
+                float[] mono = new float[64];
+                slot.For(1).Process(mono, 0, 64, 1);
+                Assert.That(mono, Is.All.EqualTo(0.5f), $"play {play}");
+
+                Assert.That(slot.TrySetParameter(new("pad/envelope", "gate"), 0f), Is.True);
+                float[] stereo = new float[128];
+                slot.For(2).Process(stereo, 0, 128, 2);
+                Assert.That(stereo, Is.All.Zero, $"play {play}");
+            }
+        }
+
         [Test]
         public void AClipNamesAKnobThatItsGraphDoesNotHave()
         {

@@ -157,7 +157,7 @@ from the **Sources** menu to fade a sound, or to move a filter or a pitch. The s
    signal rises to 0.5 and closes where it falls below, on the exact frame. The **Pulse Width** of the clock sets how
    long it stays open. For a sequencer, raise **Gate Pulse Frames** from 1, for example to 4,800 for 0.1 seconds.
 
-With no wire and no recipe knob on its gate, the envelope plays once at the start of the clip and does not sustain. To
+With no wire and no knob on its gate, the envelope plays once at the start of the clip and does not sustain. To
 hold a note on a live voice, schedule `gate` to 1, and to 0 when the player lets go:
 
 <!-- snippet: unity statements DspLiveVoice voice -->
@@ -175,6 +175,41 @@ changes in one update, so a gate that you close and open again there does not st
 
 An edge moves its parameter every 32 frames, which is 0.67 ms at 48,000 Hz. A 10 ms attack on a gain then makes about
 15 small steps. If you hear them, use a slower attack.
+
+## Start, hold or mute a source with a knob
+
+A graph can be a node of another graph, as a module. To start a source differently in each place, expose its `trigger`
+or `gate` as a knob, and set that knob on the module node:
+
+- 0 mutes a source that waits for a trigger, such as an envelope or a drum. An oscillator or a noise source does not
+  wait, so it still plays.
+- 1 on a `gate` opens it at the start and holds it.
+- A value above 0 on a `trigger` plays the source once at the start, and at the start of each pass of a loop. For a
+  drum, a bell, a string, a thud or a resonator, the value is the strength of the hit. It replaces the **Velocity**
+  of a source that has one.
+
+<!-- snippet: unity statements DspSourceAsset envelopeAsset -->
+
+```csharp
+DspGraphNode envelope = DspGraphNode.ForSource("envelope", envelopeAsset);
+DspGraphAsset pad = DspGraphAsset.Create(
+    new DspGraphOptions
+    {
+        Nodes = new[] { envelope },
+        OutputNode = envelope,
+        ExposedKnobs = new[]
+        {
+            new DspExposedKnob("Hold", new DspParameterAddress(envelope, "gate"), defaultValue: 0f, minimumValue: 0f, maximumValue: 1f),
+        },
+    }
+);
+DspGraphNode held = DspGraphNode.ForModule("held", pad, new[] { new DspKnobValue("Hold", 1f) });
+DspGraphNode muted = DspGraphNode.ForModule("muted", pad, new[] { new DspKnobValue("Hold", 0f) });
+```
+
+The source starts each time that the graph starts: in a clip, on a live voice, and at each play of a cue that has the
+graph as its effect. If a recipe or a vibe sets the same parameter, its value replaces the one on the module node. So
+does a change that you make to a live voice before its first block.
 
 ## Stack detuned saws
 
@@ -501,7 +536,8 @@ already committed to a setter can finish. To replace the batch, write the new va
 the same seed. A stopped voice stays stopped. The first sample uses the requested volume and pan,
 including mute. Compatible graphs keep their bound slots and the levels you set. The voice handles
 pending level changes before it fires queued triggers. A trigger that already fired stays spent, and an
-open gate closes. Open the gate and schedule future events again for the new timeline.
+open gate closes. Open the gate and schedule future events again for the new timeline. A trigger or a gate that a module
+knob sets starts again with the graph.
 
 If an applied level becomes unreadable or refuses its saved value, the voice stays silent.
 It retries on the next audio configuration change. You can also call `StartLive` after you
