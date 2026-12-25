@@ -10,6 +10,18 @@ namespace WallstopStudios.DxAudio.Tests
     [TestFixture]
     public sealed class DspSpecificationTests
     {
+        /// <summary>The units that the name of a setting ends in.</summary>
+        private static readonly Dictionary<string, string> KeyUnits = new(StringComparer.Ordinal)
+        {
+            { "Hz", "Hz" },
+            { "Hertz", "Hz" },
+            { "Seconds", "s" },
+            { "Decibels", "dB" },
+            { "Semitones", "st" },
+            { "Bpm", "BPM" },
+            { "Frames", "frames" },
+        };
+
         private static IEnumerable<string> NodeTypeIds()
         {
             foreach (DspNodeDescriptor descriptor in DspNodeRegistry.All)
@@ -246,8 +258,9 @@ namespace WallstopStudios.DxAudio.Tests
         }
 
         [TestCaseSource(nameof(NodeTypeIds))]
-        public void ADocumentKeepsANumberFromEachPartOfItsRange(string typeId)
+        public void ADocumentKeepsEachNumberInItsRangeOrItsEntrySaysWhyNot(string typeId)
         {
+            const int steps = 17;
             foreach (DspJsonValue entry in EntriesOf(typeId))
             {
                 if (!entry.TryGetProperty("min", out DspJsonValue minimum))
@@ -256,16 +269,28 @@ namespace WallstopStudios.DxAudio.Tests
                 }
 
                 string key = Text(entry, "key");
-                DspJsonValue maximum = Get(entry, "max");
-                double center = (minimum.NumberValue * 0.5d) + (maximum.NumberValue * 0.5d);
+                double lowest = minimum.NumberValue;
+                double highest = Get(entry, "max").NumberValue;
+                Assert.That(lowest, Is.LessThan(highest), key);
+
+                // Try every whole number of a small range, and evenly spaced points of another one.
                 bool isWhole = string.Equals(Text(entry, "type"), "integer", StringComparison.Ordinal);
-                DspJsonValue middle = isWhole ? DspJsonValue.FromInt((int)center) : DspJsonValue.FromFloat((float)center);
-                Assert.That(Number(entry, "min"), Is.LessThan(Number(entry, "max")), key);
-                foreach (DspJsonValue value in new DspJsonValue[] { minimum, middle, maximum })
+                int count = isWhole && highest - lowest <= 100d ? (int)(highest - lowest) : steps;
+                List<string> changed = new();
+                for (int index = 0; index <= count; ++index)
                 {
+                    double part = (double)index / count;
+                    double number = (lowest * (1d - part)) + (highest * part);
+                    DspJsonValue value = isWhole ? DspJsonValue.FromInt((int)Math.Round(number)) : DspJsonValue.FromFloat((float)number);
                     Assert.That(value.TryGetSingle(out float expected), Is.True, key);
-                    Assert.That(Number(RoundTrip(typeId, Only(key, value)), key), Is.EqualTo(expected), key);
+                    float kept = Number(RoundTrip(typeId, Only(key, value)), key);
+                    if (!kept.Equals(expected))
+                    {
+                        changed.Add($"{expected} to {kept}");
+                    }
                 }
+
+                Assert.That(changed.Count == 0 || Text(entry, "description") != null, Is.True, $"{key} changes {string.Join(", ", changed)}, and its entry has no description.");
             }
         }
 
@@ -298,43 +323,53 @@ namespace WallstopStudios.DxAudio.Tests
                 }
                 else
                 {
-                    Assert.That(reason, Is.EqualTo($"Property \"{key}\" must contain {minimum} to {maximum} {Text(entry, "contents")}."));
+                    Assert.That(reason, Is.EqualTo($"Property \"{key}\" must contain {minimum} to {maximum} {Text(entry, "description")}."));
                 }
             }
         }
 
-        [Test]
-        public void ASettingHasTheUnitOfTheParameterThatItMoves()
+        [TestCaseSource(nameof(NodeTypeIds))]
+        public void ANumberHasTheUnitOfTheParameterThatItMovesOrElseOfItsKey(string typeId)
         {
-            int units = 0;
-            foreach (string typeId in NodeTypeIds())
+            DspNodeDescriptor descriptor = Find(typeId);
+            foreach (PropertyInfo setting in SettingValues.SettingsOf(descriptor.RuntimeType))
             {
-                DspNodeDescriptor descriptor = Find(typeId);
-                foreach (PropertyInfo setting in SettingValues.SettingsOf(descriptor.RuntimeType))
+                bool isWhole = setting.PropertyType == typeof(int);
+                if (!isWhole && setting.PropertyType != typeof(float))
                 {
-                    if (setting.PropertyType != typeof(float))
-                    {
-                        continue;
-                    }
-
-                    object lowest = descriptor.CreateNode();
-                    object highest = descriptor.CreateNode();
-                    setting.SetValue(lowest, float.MinValue);
-                    setting.SetValue(highest, float.MaxValue);
-                    foreach (DspParameterDescriptor parameter in descriptor.Parameters)
-                    {
-                        bool isMoved = TryGetParameter(lowest, parameter.Key, out float low) && TryGetParameter(highest, parameter.Key, out float high) && !low.Equals(high);
-                        if (isMoved && parameter.UnitLabel.Length != 0)
-                        {
-                            ++units;
-                            string key = char.ToLowerInvariant(setting.Name[0]) + setting.Name.Substring(1);
-                            Assert.That(Text(EntryOf(typeId, key), "unit"), Is.EqualTo(parameter.UnitLabel), $"{typeId} {key}");
-                        }
-                    }
+                    continue;
                 }
-            }
 
-            Assert.That(units, Is.GreaterThan(0));
+                object lowest = descriptor.CreateNode();
+                object highest = descriptor.CreateNode();
+                setting.SetValue(lowest, isWhole ? int.MinValue : (object)float.MinValue);
+                setting.SetValue(highest, isWhole ? int.MaxValue : (object)float.MaxValue);
+                string expected = null;
+                foreach (KeyValuePair<string, string> unit in KeyUnits)
+                {
+                    expected = setting.Name.EndsWith(unit.Key, StringComparison.Ordinal) ? unit.Value : expected;
+                }
+
+                foreach (DspParameterDescriptor parameter in descriptor.Parameters)
+                {
+                    bool isMoved = TryGetParameter(lowest, parameter.Key, out float low) && TryGetParameter(highest, parameter.Key, out float high) && !low.Equals(high);
+                    expected = isMoved && parameter.UnitLabel.Length != 0 ? parameter.UnitLabel : expected;
+                }
+
+                string key = char.ToLowerInvariant(setting.Name[0]) + setting.Name.Substring(1);
+                Assert.That(Text(EntryOf(typeId, key), "unit"), Is.EqualTo(expected), key);
+            }
+        }
+
+        [TestCase("source.clock", "division", "power of two")]
+        [TestCase("source.resonator-bank", "modeCount", "\"customRatios\"")]
+        [TestCase("source.step-sequencer", "steps", "from 0 to 1")]
+        [TestCase("source.tone-bank", "tones", "\"ratio\"")]
+        [TestCase("source.tone-bank", "tones", "\"amplitude\"")]
+        [TestCase("source.pick", "values", "\"weights\"")]
+        public void AnEntryDescribesTheRuleThatItsRangeDoesNotShow(string typeId, string key, string expected)
+        {
+            Assert.That(Text(EntryOf(typeId, key), "description"), Does.Contain(expected));
         }
 
         [TestCase("effect.chorus", "rateHertz", "Hz")]

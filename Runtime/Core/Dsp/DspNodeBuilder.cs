@@ -6,7 +6,8 @@ namespace WallstopStudios.DxAudio
     /// <summary>
     /// Declares a node type for <see cref="DspNodeRegistry"/> with one call for each setting. Export writes the settings
     /// in this order, import applies them in this order, and the specification lists them from it. End the key of a
-    /// setting in its unit, such as <c>decaySeconds</c>, because the specification reads the unit from the key.
+    /// setting in its unit, such as <c>decaySeconds</c>. The specification reads the unit from the key, and
+    /// <see cref="DspNodeDescriptor"/> lists the units that it knows.
     /// </summary>
     internal sealed class DspNodeBuilder<TNode>
         where TNode : class
@@ -63,11 +64,18 @@ namespace WallstopStudios.DxAudio
             return Property(key, Schema("number", ("deprecated", DspJsonValue.FromBool(true))), null, (node, value) => ReadFloat(node, value, set));
         }
 
-        internal DspNodeBuilder<TNode> Int(string key, Func<TNode, int> get, Action<TNode, int> set)
+        /// <param name="description">For the specification, a rule that the range does not show, such as a number in the range that the node changes.</param>
+        internal DspNodeBuilder<TNode> Int(string key, Func<TNode, int> get, Action<TNode, int> set, string description = null)
         {
+            DspJsonValue schema = Schema("integer", ("min", DspJsonValue.FromInt(int.MinValue)), ("max", DspJsonValue.FromInt(int.MaxValue)));
+            if (description != null)
+            {
+                schema.Set("description", DspJsonValue.FromString(description));
+            }
+
             return Property(
                 key,
-                Schema("integer", ("min", DspJsonValue.FromInt(int.MinValue)), ("max", DspJsonValue.FromInt(int.MaxValue))),
+                schema,
                 node => DspJsonValue.FromInt(get(node)),
                 (node, value) =>
                 {
@@ -129,14 +137,14 @@ namespace WallstopStudios.DxAudio
             );
         }
 
-        /// <summary>Declares a list of numbers. See <see cref="List{TItem}"/> for <paramref name="maximumCount"/> and <paramref name="contents"/>.</summary>
+        /// <summary>Declares a list of numbers. See <see cref="List{TItem}"/> for <paramref name="maximumCount"/> and <paramref name="description"/>.</summary>
         internal DspNodeBuilder<TNode> FloatArray(
             string key,
             Func<TNode, int> count,
             Func<TNode, int, float> get,
             Func<TNode, float[], bool> trySet,
             int maximumCount,
-            string contents
+            string description
         )
         {
             return List(
@@ -157,14 +165,14 @@ namespace WallstopStudios.DxAudio
                 (DspJsonValue value, out float number) => value.TryGetSingle(out number),
                 trySet,
                 maximumCount,
-                contents
+                description
             );
         }
 
         /// <summary>Declares a list. An empty list is left out of the document, and a document that holds one is refused.</summary>
         /// <param name="itemType">The JSON type of an item.</param>
         /// <param name="items">What <paramref name="read"/> takes, to refuse an array with another item.</param>
-        /// <param name="contents">What <paramref name="trySet"/> takes, for the specification and to refuse a list: "must contain 1 to <paramref name="maximumCount"/> ...".</param>
+        /// <param name="description">What <paramref name="trySet"/> takes, for the specification and to refuse a list: "must contain 1 to <paramref name="maximumCount"/> ...".</param>
         internal DspNodeBuilder<TNode> List<TItem>(
             string key,
             string itemType,
@@ -174,7 +182,7 @@ namespace WallstopStudios.DxAudio
             ItemReader<TItem> read,
             Func<TNode, TItem[], bool> trySet,
             int maximumCount,
-            string contents
+            string description
         )
         {
             return Property(
@@ -184,7 +192,7 @@ namespace WallstopStudios.DxAudio
                     ("items", DspJsonValue.FromString(itemType)),
                     ("minItems", DspJsonValue.FromInt(1)),
                     ("maxItems", DspJsonValue.FromInt(maximumCount)),
-                    ("contents", DspJsonValue.FromString(contents))
+                    ("description", DspJsonValue.FromString(description))
                 ),
                 node =>
                 {
@@ -212,7 +220,7 @@ namespace WallstopStudios.DxAudio
                         }
                     }
 
-                    return trySet(node, list) ? null : $"must contain 1 to {maximumCount} {contents}";
+                    return trySet(node, list) ? null : $"must contain 1 to {maximumCount} {description}";
                 }
             );
         }

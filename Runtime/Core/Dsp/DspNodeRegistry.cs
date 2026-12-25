@@ -79,8 +79,9 @@ namespace WallstopStudios.DxAudio
         /// <remarks>
         /// Each node lists its <c>properties</c>, the settings that a document holds, and its <c>parameters</c>, the sockets
         /// that an edge or a live change names. A setting has a type, a default, and a range and a unit where there is one.
-        /// An import moves a number into its range, and refuses a value of another type. A <c>deprecated</c> setting is one
-        /// that only an older document has.
+        /// An import moves a number outside its range to the nearest end, and refuses a value of another type. A
+        /// <c>description</c> is a rule that the rest of the entry does not show, and a <c>deprecated</c> setting is one that
+        /// only an older document has. The specification does not describe the document around the nodes.
         /// </remarks>
         public static string GenerateSpecificationJson()
         {
@@ -379,7 +380,7 @@ namespace WallstopStudios.DxAudio
                         TryReadTone,
                         (node, tones) => node.TrySetTones(tones, tones.Length),
                         DspToneBank.MaximumTones,
-                        "tones with a ratio above 0 and an amplitude of at least 0, and one amplitude above 0"
+                        "tones with only a \"ratio\" above 0 and an \"amplitude\" of at least 0, and one amplitude above 0"
                     )
                     .Float("detuneCents", node => node.DetuneCents, (node, value) => node.DetuneCents = value)
                     .Float("driftDepth", node => node.DriftDepth, (node, value) => node.DriftDepth = value)
@@ -387,7 +388,7 @@ namespace WallstopStudios.DxAudio
                     .Float("stereoWidth", node => node.StereoWidth, (node, value) => node.StereoWidth = value)
                     .Build(),
                 Source("source.resonator-bank", () => new DspResonatorBank())
-                    .Int("modeCount", node => node.ModeCount, (node, value) => node.ModeCount = value)
+                    .Int("modeCount", node => node.ModeCount, (node, value) => node.ModeCount = value, "the number of \"customRatios\" that play; a shorter list gets more ratios")
                     .Float("baseFrequencyHz", node => node.BaseFrequencyHz, (node, value) => node.BaseFrequencyHz = value)
                     // The ratio set turns custom ratios off, so it comes before them.
                     .Choice("ratioSet", node => node.RatioSet, (node, value) => node.RatioSet = value)
@@ -433,7 +434,7 @@ namespace WallstopStudios.DxAudio
                 Source("source.clock", () => new DspClock())
                     .Float("bpm", node => node.Bpm, (node, value) => node.Bpm = value)
                     .Float("secondsPerPulse", node => node.SecondsPerPulse, (node, value) => node.SecondsPerPulse = value)
-                    .Int("division", node => node.Division, (node, value) => node.Division = value)
+                    .Int("division", node => node.Division, (node, value) => node.Division = value, "a power of two; another number becomes the nearest one")
                     .Float("pulseWidth", node => node.PulseWidth, (node, value) => node.PulseWidth = value)
                     .Build(),
                 Source("source.drift", () => new DspDrift())
