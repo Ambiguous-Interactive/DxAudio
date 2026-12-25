@@ -427,7 +427,8 @@ namespace WallstopStudios.DxAudio
 
         /// <summary>Sets the parameter at <paramref name="address" /> in the running <see cref="Graph" />.</summary>
         /// <remarks>
-        /// In a chain, an address with no effect sets every effect that accepts the key. Works as
+        /// In a chain, an address with no effect sets every effect that accepts the key. An address from text such as
+        /// <c>1.gain</c> makes a string in each call; one from an index does not. Works as
         /// <see cref="TrySetChainParameter(string, float)" /> does otherwise.
         /// </remarks>
         public bool TrySetGraphParameter(in DspParameterAddress address, float value)

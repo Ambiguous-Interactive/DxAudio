@@ -5,8 +5,8 @@ namespace WallstopStudios.DxAudio
 
     /// <summary>Names one parameter of a graph: the node that holds it, its key and, in a chain, the effect.</summary>
     /// <remarks>
-    /// <c>new("kick", "decay")</c> names a parameter of a source. In a chain, <c>new("tone", "gain")</c> names each effect that takes the key, and
-    /// <c>new("tone", "gain", 1)</c> only the second effect. The text <c>1.gain</c>, which saved graphs hold, gives the same address as that last one.
+    /// <c>new("kick", "decay")</c> names a parameter of a source. In a chain, <c>new("tone", "gain", 1)</c> names the second effect, and
+    /// <c>new("tone", "gain")</c> leaves the effect open: a change sets each effect that takes the key, and an edge needs exactly one that does. The text <c>1.gain</c>, which saved graphs hold, gives the same address as that last one.
     /// To make or compare addresses allocates nothing.
     /// </remarks>
     public readonly struct DspParameterAddress : IEquatable<DspParameterAddress>
@@ -18,7 +18,7 @@ namespace WallstopStudios.DxAudio
         /// <remarks>When the address came from text such as <c>1.gain</c>, each read makes a string.</remarks>
         public string Key => _keyStart == 0 ? _text ?? string.Empty : _text.Substring(_keyStart);
 
-        /// <summary>The position of the effect in its chain, from 0. Null for a source, or for each effect of a chain that takes the key.</summary>
+        /// <summary>The position of the effect in its chain, from 0. Null for a source, or when the address does not name one effect.</summary>
         public int? EffectIndex => _hasEffect ? _effect : null;
 
         /// <summary>Whether the address names both a node and a key.</summary>
@@ -131,7 +131,7 @@ namespace WallstopStudios.DxAudio
             return sameKey && string.Equals(Node.Text, other.Node.Text, StringComparison.Ordinal);
         }
 
-        /// <summary>Whether <paramref name="chain"/> has the effect that the address names. An address with no effect names each one.</summary>
+        /// <summary>Whether <paramref name="chain"/> has the effect that the address names. An address that names no effect fits every chain.</summary>
         internal bool NamesEffectOf(DspChain chain)
         {
             return !_hasEffect || (0 <= _effect && _effect < chain.Count);

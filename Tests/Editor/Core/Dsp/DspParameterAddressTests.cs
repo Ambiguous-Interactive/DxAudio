@@ -285,6 +285,28 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             Assert.That(output[63], Is.EqualTo(0.75f));
         }
 
+        [TestCase("0.level", null, true)]
+        [TestCase("level", 0, true)]
+        [TestCase("level", null, false)]
+        [TestCase("0.level", 0, false)]
+        public void AnEdgeDrivesASourceByItsWholeKey(string key, int? effect, bool found)
+        {
+            DspModuleDefinition definition = new(
+                "Edge",
+                new[] { DspModuleNodeDefinition.ForSource("lfo", () => new DspLfo { FrequencyHz = 40f }), DspModuleNodeDefinition.ForSource("src", () => new NumberedKeySource()) },
+                new[] { DspModuleEdgeDefinition.ForModulation("lfo", new("src", key, effect), 0.5f) },
+                string.Empty,
+                "src"
+            );
+
+            Assert.That(DspModuleFlattener.TryFlatten(definition, out _, out _), Is.EqualTo(found));
+            if (found)
+            {
+                float[] output = Render(definition);
+                Assert.That(Array.Exists(output, sample => sample != output[0]), Is.True, "The LFO moves the level.");
+            }
+        }
+
         [TestCase("0.level", "src")]
         [TestCase("gain", "fx")]
         [TestCase("0.gain", "fx")]
@@ -370,6 +392,39 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             AllocationCounter.AssertNoAllocations(SetBoth, 10_000, "a live write to one effect of a chain");
             Assert.That(applied, Is.GreaterThan(10_000));
             Assert.That(channel.BoundCount, Is.EqualTo(1), "Both forms share one slot.");
+        }
+
+        [Test]
+        public void ARefusedLiveWriteAllocatesNothing()
+        {
+            DspRenderer renderer = PrepareTwoGains(out _);
+            DspLiveGraphProducer producer = new();
+            DspGraph graph = new();
+            Assert.That(graph.TryAddSource(new NumberedKeySource(), "src", out int source), Is.True);
+            DspChain one = new();
+            one.Add(new GainEffect());
+            Assert.That(graph.TryAddNode(one, "fx", out int fx), Is.True);
+            Assert.That(graph.TryAddEdge(source, fx), Is.True);
+            Assert.That(producer.TryPrepare(graph, SampleRate, 64, 1, 1UL), Is.True);
+            DspLiveParameterChannel channel = new(2);
+            int refused = 0;
+            void WriteToAMissingEffect()
+            {
+                DspParameterAddress missing = new("fx", "5.gain");
+                if (!renderer.TryWarmParameter(missing) && !renderer.TryApplyParameterNow(missing, 0.5f) && !renderer.TryScheduleParameter(0L, missing, 0.5f))
+                {
+                    ++refused;
+                }
+
+                // A bound slot outlives the graph that had its effect.
+                _ = channel.TryWrite(missing, 0.5f);
+                _ = producer.DrainParameters(channel);
+            }
+
+            WriteToAMissingEffect();
+            Assert.That(refused, Is.EqualTo(1));
+
+            AllocationCounter.AssertNoAllocations(WriteToAMissingEffect, 10_000, "a live write to an effect that the chain does not have");
         }
 
         /// <summary>A custom source whose one key looks like an effect of a chain. It writes its level.</summary>

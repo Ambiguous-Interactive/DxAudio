@@ -478,6 +478,13 @@ namespace WallstopStudios.DxAudio
                 return false;
             }
 
+            if (0 <= targetEffectIndex && _sources[to] != null)
+            {
+                // A source has no effects, so it reads the whole address as its key.
+                parameterKey = new DspParameterAddress(null, parameterKey, targetEffectIndex).KeyText;
+                targetEffectIndex = -1;
+            }
+
             if (!TryResolveTargetParameter(to, targetEffectIndex, parameterKey, out DspParameterDescriptor descriptor) || descriptor.Kind != DspPortKind.Control)
             {
                 return false;

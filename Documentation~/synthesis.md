@@ -188,8 +188,7 @@ step to leave the first 0.125 seconds silent. A kick with its default trigger st
 ## Name a node or a parameter
 
 A `DspParameterAddress` names one parameter: the node that holds it and the key. In a chain, add the position of an
-effect, from 0. Without a position, the address names each effect that takes the key. An edge takes two nodes or
-their names.
+effect, from 0. An edge takes two nodes or their names.
 
 <!-- snippet: unity statements DspSourceAsset clockAsset, DspSourceAsset kickAsset, DspChainAsset toneAsset, DspLiveVoice voice -->
 
@@ -207,9 +206,15 @@ DspGraphEdge[] edges =
 bool queued = voice.TrySetParameter(new DspParameterAddress("tone", "frequencyHz", 0), 900f);
 ```
 
-A saved graph and a graph JSON document write the same parameter as text, `0.frequencyHz`. A
-`DspParameterAddress` reads that text too, so `new DspParameterAddress("tone", "0.frequencyHz")` equals the address
-above. For a node inside a module node, use its path, such as `drums/kick`.
+Without a position, the result depends on what uses the address:
+
+- `TrySetParameter`, `TryScheduleParameter` and the knobs of a recipe set each effect that takes the key.
+- A knob value on a module node, or an initial parameter of a graph, sets the first effect that takes the key.
+- An edge needs exactly one effect that takes the key. Add the position when there are more.
+
+Knobs and initial parameters save the position in front of the key, as in `0.frequencyHz`. A `DspParameterAddress`
+reads that text too, so `new DspParameterAddress("tone", "0.frequencyHz")` equals the address above. To change a node
+inside a module node, use its path, such as `drums/kick`. An edge joins nodes of one graph, so it takes no such path.
 
 ## Schedule a change from a callback
 

@@ -1219,9 +1219,11 @@ namespace WallstopStudios.DxAudio
                 try
                 {
                     int effect = fromSource ? -1 : address.EffectIndex ?? -1;
-                    // A change in readability leaves the key of a known target intact.
+                    // To read the key can make a string, so read it only for a new target that the chain has.
+                    bool named = fromSource || (chain != null && address.NamesEffectOf(chain));
                     string key =
-                        0 <= existingCacheIndex ? _resolvedTargets[existingCacheIndex].ResolvedKey
+                        !named ? null
+                        : 0 <= existingCacheIndex ? _resolvedTargets[existingCacheIndex].ResolvedKey
                         : fromSource ? address.KeyText
                         : address.Key;
                     bool supported = false;
@@ -1233,7 +1235,7 @@ namespace WallstopStudios.DxAudio
                         supported = accepts;
                         valid = supported && TryCaptureBaseline(source, null, key, sample, node, declared: declared);
                     }
-                    else if (chain != null && address.NamesEffectOf(chain))
+                    else if (named)
                     {
                         (valid, supported) = CaptureChainBaselines(node, chain, effect, key, Math.Max(0, previewStart));
                         if (valid && TrackLiveParameters)
