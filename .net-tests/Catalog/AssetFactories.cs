@@ -8,7 +8,7 @@ namespace WallstopStudios.DxAudio.Tooling
     /// <summary>Refuses a static method or operator in <c>Runtime/</c> that users can reach and that gives an asset, except the factory that takes its options struct (#548).</summary>
     /// <remarks>
     /// It gives an asset when a <c>ScriptableObject</c> type is in its result, or in an <c>out</c> or <c>ref</c> parameter: alone, or in an array, a tuple
-    /// or a generic type such as a list or a task. The one form that passes is <c>Create(in FooOptions)</c> on <c>Foo</c> or <c>FooAsset</c>. The check cannot
+    /// or a generic type such as a list or a task. The one form that passes is <c>Create(in FooOptions)</c> on <c>Foo</c> or <c>FooAsset</c>, in one namespace. The check cannot
     /// tell a lookup from a factory, so it refuses a static lookup too: make that an instance member, as on a library. It does not read properties and fields.
     /// </remarks>
     internal static class AssetFactories
@@ -21,7 +21,9 @@ namespace WallstopStudios.DxAudio.Tooling
             foreach (BaseMethodDeclarationSyntax syntax in tree.GetRoot().DescendantNodes().OfType<BaseMethodDeclarationSyntax>())
             {
                 IMethodSymbol method = (IMethodSymbol)model.GetDeclaredSymbol(syntax);
-                ITypeSymbol made = Results(method).Select(result => AssetIn(result, asset)).FirstOrDefault(found => found != null);
+                ITypeSymbol made = Results(method)
+                    .Select(result => AssetIn(result, asset, new HashSet<ITypeSymbol>(SymbolEqualityComparer.Default)))
+                    .FirstOrDefault(found => found != null);
                 if (made == null || !method.IsStatic || !SourceChecks.Reachable(method) || TakesItsOptions(method))
                 {
                     continue;
@@ -39,26 +41,30 @@ namespace WallstopStudios.DxAudio.Tooling
             return method.Parameters.Where(parameter => parameter.RefKind is RefKind.Out or RefKind.Ref).Select(parameter => parameter.Type).Append(method.ReturnType);
         }
 
-        /// <summary>The asset type that <paramref name="type"/> is or holds, or null.</summary>
-        private static ITypeSymbol AssetIn(ITypeSymbol type, INamedTypeSymbol asset)
+        /// <summary>The asset type that <paramref name="type"/> is or holds, or null. A constraint can name its own type parameter, so <paramref name="seen"/> ends the walk.</summary>
+        private static ITypeSymbol AssetIn(ITypeSymbol type, INamedTypeSymbol asset, ISet<ITypeSymbol> seen)
         {
-            return IsAsset(type, asset) ? type
-                : type is IArrayTypeSymbol array ? AssetIn(array.ElementType, asset)
-                : type is INamedTypeSymbol named ? named.TypeArguments.Select(argument => AssetIn(argument, asset)).FirstOrDefault(found => found != null)
-                : null;
-        }
+            if (!seen.Add(type))
+            {
+                return null;
+            }
 
-        private static bool IsAsset(ITypeSymbol type, INamedTypeSymbol asset)
-        {
             for (ITypeSymbol current = type; current != null; current = current.BaseType)
             {
                 if (SymbolEqualityComparer.Default.Equals(current, asset))
                 {
-                    return true;
+                    return type;
                 }
             }
 
-            return type is ITypeParameterSymbol parameter && parameter.ConstraintTypes.Any(constraint => IsAsset(constraint, asset));
+            IEnumerable<ITypeSymbol> parts = type switch
+            {
+                IArrayTypeSymbol array => new[] { array.ElementType },
+                ITypeParameterSymbol parameter => parameter.ConstraintTypes,
+                INamedTypeSymbol named => named.TypeArguments,
+                _ => Enumerable.Empty<ITypeSymbol>(),
+            };
+            return parts.Select(part => AssetIn(part, asset, seen)).FirstOrDefault(found => found != null);
         }
 
         private static bool TakesItsOptions(IMethodSymbol method)
@@ -69,7 +75,8 @@ namespace WallstopStudios.DxAudio.Tooling
                 && method.Parameters.Length == 1
                 && method.Parameters[0].RefKind == RefKind.In
                 && method.Parameters[0].Type is { TypeKind: TypeKind.Struct } options
-                && options.Name == OptionsName(method.ContainingType.Name);
+                && options.Name == OptionsName(method.ContainingType.Name)
+                && SymbolEqualityComparer.Default.Equals(options.ContainingSymbol, method.ContainingType.ContainingSymbol);
         }
 
         private static string OptionsName(string asset)

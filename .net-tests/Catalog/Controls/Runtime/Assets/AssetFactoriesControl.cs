@@ -33,6 +33,11 @@ namespace WallstopStudios.DxAudio.Controls
             throw new InvalidOperationException();
         }
 
+        public static AssetFactoriesControl Create(in Elsewhere.AssetFactoriesControlOptions options) // flagged: asset-factory
+        {
+            throw new InvalidOperationException();
+        }
+
         public static AssetFactoriesControl Create<TOwner>(in AssetFactoriesControlOptions options) // flagged: asset-factory
         {
             throw new InvalidOperationException();
@@ -126,6 +131,18 @@ namespace WallstopStudios.DxAudio.Controls
         {
             throw new InvalidOperationException();
         }
+
+        public static TList MakeList<TList>(float volume) // flagged: asset-factory
+            where TList : List<AssetFactoriesControl>
+        {
+            throw new InvalidOperationException();
+        }
+
+        public static TValue Largest<TValue>(TValue first, TValue second)
+            where TValue : IComparable<TValue>
+        {
+            throw new InvalidOperationException();
+        }
     }
 
     internal static class HiddenFactoriesControl
@@ -135,4 +152,9 @@ namespace WallstopStudios.DxAudio.Controls
             throw new InvalidOperationException();
         }
     }
+}
+
+namespace WallstopStudios.DxAudio.Controls.Elsewhere
+{
+    public ref struct AssetFactoriesControlOptions { }
 }
