@@ -34,7 +34,10 @@ namespace WallstopStudios.DxAudio.Tests
                 nameof(DspPick.TrySetChoices),
                 ("{\"weights\": [1, 2, 0.5], \"values\": [9, 8, 7]}", node => ((DspPick)node).TrySetChoices(new float[] { 1f, 2f, 0.5f }, 3, new float[] { 9f, 8f, 7f }))
             },
-            { nameof(DspQuantizer.TrySetScale), ("{\"scale\": [0, 2, 4]}", node => ((DspQuantizer)node).TrySetScale(new float[] { 0f, 2f, 4f }, 3)) },
+            {
+                nameof(DspQuantizer.TrySetScale),
+                ("{\"scale\": [0, 2, 4]}", node => node is DspParticle particle ? particle.TrySetScale(new(0f, 2f, 4f)) : ((DspQuantizer)node).TrySetScale(new(0f, 2f, 4f)))
+            },
             { nameof(DspStepSequencer.TrySetPattern), ("{\"steps\": [1, 0, 0.5]}", node => ((DspStepSequencer)node).TrySetPattern("1 0 0.5")) },
             { nameof(DspStepSequencer.TrySetSteps), ("{\"steps\": [0, 0.5, 1]}", node => ((DspStepSequencer)node).TrySetSteps(new float[] { 0f, 0.5f, 1f }, 3)) },
         };
@@ -54,6 +57,8 @@ namespace WallstopStudios.DxAudio.Tests
         {
             const string filterModes = "Property \"mode\" must be a named DspFilterMode value (LowPass, HighPass, BandPass, Notch, Peak, Bell)";
             const string numbers = "must be an array of finite numbers";
+            const string scale = "Property \"scale\" must contain 1 to 24 finite numbers of semitones above";
+            const string octaves = "which repeat in every octave";
             (string Name, string TypeId, string Properties, string Reason)[] cases =
             {
                 ("PropertiesThatAreNotAnObject", "source.dust", "3", "\"properties\" for type \"source.dust\" must be a JSON object."),
@@ -69,6 +74,14 @@ namespace WallstopStudios.DxAudio.Tests
                 ("TwoNames", "effect.filter", "{\"mode\": \"Peak, Bell\"}", filterModes + ", not \"Peak, Bell\"."),
                 ("ANumberForAList", "source.quantizer", "{\"scale\": 1}", $"Property \"scale\" {numbers}."),
                 ("TextInAList", "source.quantizer", "{\"scale\": [0, \"a\"]}", $"Property \"scale\" {numbers}, and \"scale[1]\" is not one."),
+                ("AnEmptyScale", "source.particle", "{\"scale\": []}", $"{scale} \"baseFrequencyHz\", {octaves}; leave it out for any pitch."),
+                ("AnEmptyScaleOfAQuantizer", "source.quantizer", "{\"scale\": []}", $"{scale} \"baseSemitones\", {octaves}."),
+                (
+                    "ANoteTooMany",
+                    "source.particle",
+                    "{\"scale\": [0,0,0,0,0, 0,0,0,0,0, 0,0,0,0,0, 0,0,0,0,0, 0,0,0,0,0]}",
+                    $"{scale} \"baseFrequencyHz\", {octaves}; leave it out for any pitch."
+                ),
                 ("AnEmptyList", "source.step-sequencer", "{\"steps\": []}", "Property \"steps\" must contain 1 to 16 finite values from 0 to 1."),
                 (
                     "ARatioOfZero",
@@ -231,7 +244,8 @@ namespace WallstopStudios.DxAudio.Tests
                 }
             }
 
-            Assert.That(lists, Is.EqualTo(ListSettings.Count));
+            // The particle and the quantizer both take a scale.
+            Assert.That(lists, Is.EqualTo(ListSettings.Count + 1));
         }
 
         [TestCaseSource(nameof(NodeTypeIds))]

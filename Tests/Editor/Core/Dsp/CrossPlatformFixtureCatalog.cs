@@ -1159,7 +1159,7 @@ namespace WallstopStudios.DxAudio.Tests
                     return pick;
                 case "source.quantizer":
                     DspQuantizer quantizer = new() { InputSemitones = 5.4f, BaseSemitones = 2f };
-                    quantizer.TrySetScale(new float[] { 0f, 3f, 5f, 7f, 10f }, 5);
+                    quantizer.TrySetScale(DspScale.MinorPentatonic);
                     return quantizer;
                 case "source.sample-hold":
                     return new DspSampleHold

@@ -1517,6 +1517,7 @@ namespace WallstopStudios.DxAudio.Tests.Editor
 
             void RunSources()
             {
+                particle.TrySetScale(DspScale.Minor);
                 foreach (DspSource source in sources)
                 {
                     source.Process(block, 0, block.Length, channels);

@@ -147,10 +147,8 @@ namespace WallstopStudios.DxAudio
             string description
         )
         {
-            return List(
+            return FloatArray(
                 key,
-                "number",
-                "finite numbers",
                 node =>
                 {
                     float[] numbers = new float[count(node)];
@@ -161,11 +159,23 @@ namespace WallstopStudios.DxAudio
 
                     return numbers;
                 },
-                DspJsonValue.FromFloat,
-                (DspJsonValue value, out float number) => value.TryGetSingle(out number),
                 trySet,
                 maximumCount,
                 description
+            );
+        }
+
+        /// <summary>Declares the notes of a scale. A scale with no notes is left out, as any empty list is.</summary>
+        /// <param name="root">The key of the setting that holds the root of the scale, for the specification.</param>
+        /// <param name="whenLeftOut">What the node does without a scale, for the specification, when that is not the default scale.</param>
+        internal DspNodeBuilder<TNode> Scale(Func<TNode, DspScale> get, Func<TNode, DspScale, bool> trySet, string root, string whenLeftOut = "")
+        {
+            return FloatArray(
+                "scale",
+                node => get(node).CopyNotes(),
+                (node, notes) => trySet(node, new DspScale(notes)),
+                DspScale.MaximumNotes,
+                $"finite numbers of semitones above \"{root}\", which repeat in every octave{whenLeftOut}"
             );
         }
 
@@ -220,7 +230,7 @@ namespace WallstopStudios.DxAudio
                         }
                     }
 
-                    return trySet(node, list) ? null : $"must contain 1 to {maximumCount} {description}";
+                    return 0 < list.Length && trySet(node, list) ? null : $"must contain 1 to {maximumCount} {description}";
                 }
             );
         }
@@ -228,6 +238,21 @@ namespace WallstopStudios.DxAudio
         internal DspNodeDescriptor Build()
         {
             return _describe(_properties.ToArray());
+        }
+
+        private DspNodeBuilder<TNode> FloatArray(string key, Func<TNode, float[]> get, Func<TNode, float[], bool> trySet, int maximumCount, string description)
+        {
+            return List(
+                key,
+                "number",
+                "finite numbers",
+                get,
+                DspJsonValue.FromFloat,
+                (DspJsonValue value, out float number) => value.TryGetSingle(out number),
+                trySet,
+                maximumCount,
+                description
+            );
         }
 
         private DspNodeBuilder<TNode> Property(string key, DspJsonValue schema, Func<TNode, DspJsonValue> write, Func<TNode, DspJsonValue, string> read)

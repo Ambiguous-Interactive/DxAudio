@@ -539,6 +539,7 @@ namespace WallstopStudios.DxAudio.Tests
                     thud.TrySetParameter("clickAmount", 0.2f);
                     dust.TrySetParameter("densityHz", 80f);
                     particle.TrySetParameter("baseFrequencyHz", 1_000f);
+                    particle.TrySetScale(DspScale.Minor);
                 }
 
                 foreach (DspSource source in sources)
