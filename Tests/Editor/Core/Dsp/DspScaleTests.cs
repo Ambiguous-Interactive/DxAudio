@@ -202,6 +202,22 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             DspScale low = new(1f);
             Assert.That(low.Quantize(11f), Is.EqualTo(13f));
             Assert.That(new DspScale().Quantize(3.4f), Is.EqualTo(3.4f));
+
+            // A float keeps neither 17.9 nor -11.9 exactly, so a tie needs more precision than that.
+            const float written = 5.9f;
+            Assert.That(new DspScale(written).Quantize(written - 6f), Is.EqualTo(written - 12f), "a tie with the octave above");
+            const float lowest = 0.1f;
+            Assert.That(new DspScale(lowest).Quantize(lowest - 6f), Is.EqualTo(lowest - 12f), "a tie with the octave below");
+        }
+
+        [Test]
+        public void QuantizeKeepsTheNotesOfARootFarAway()
+        {
+            // 2^60 is 4 semitones above a multiple of 12.
+            const float far = 1_152_921_504_606_846_976f;
+            Assert.That(new DspScale(0f).Quantize(0f, far), Is.EqualTo(4f));
+            Assert.That(new DspScale(0f).Quantize(0f, -far), Is.EqualTo(-4f));
+            Assert.That(new DspScale(0f).Quantize(far, far), Is.EqualTo(far));
         }
 
         [TestCase(1UL)]
@@ -263,6 +279,17 @@ namespace WallstopStudios.DxAudio.Tests.Editor
         {
             float[] hops = Hop(Particle(new DspScale(notes), baseFrequencyHz, spread, 13UL, sampleRate), 20, sampleRate);
             CountHops(hops, baseFrequencyHz, expected);
+        }
+
+        [Test]
+        public void AParticleStaysOnItsBaseWhenItsFilterCanPlayNoNote()
+        {
+            // At 64 frames a second the filter reaches from 20 to 28.8 Hz, and the notes next to it are at 15.9 and 31.7 Hz.
+            DspParticle particle = Particle(new DspScale(8f), DspParticle.MinimumBaseFrequencyHz, 12f, 3UL, 64);
+            float[] output = new float[64];
+            particle.Process(output, 0, output.Length, 1);
+            Assert.That(particle.CurrentFrequencyHz, Is.EqualTo(28.8f).Within(1e-3f));
+            Assert.That(output, Has.All.Matches<float>(AudioMath.IsFinite));
         }
 
         [Test]

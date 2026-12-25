@@ -14,8 +14,9 @@ namespace WallstopStudios.DxAudio
         /// <summary>The most notes that a scale can have.</summary>
         public const int MaximumNotes = 24;
 
-        private const float OctaveSemitones = 12f;
-        private const float SameNoteSemitones = 0.001f;
+        // These are doubles, because a float loses a part of most notes an octave away, and how much depends on the runtime.
+        private const double OctaveSemitones = 12d;
+        private const double SameNoteSemitones = 0.001d;
 
         /// <summary>All 12 semitones.</summary>
         public static DspScale Chromatic { get; } = new(0f, 1f, 2f, 3f, 4f, 5f, 6f, 7f, 8f, 9f, 10f, 11f);
@@ -79,7 +80,7 @@ namespace WallstopStudios.DxAudio
             float[] notes = new float[written];
             for (int i = 0; i < written; ++i)
             {
-                double wrapped = semitones[i] % (double)OctaveSemitones;
+                double wrapped = semitones[i] % OctaveSemitones;
                 wrapped = wrapped < 0d ? wrapped + OctaveSemitones : wrapped;
 
                 // A note just under the octave is the root of the next one, and a negative zero is a zero.
@@ -90,7 +91,7 @@ namespace WallstopStudios.DxAudio
             int count = 0;
             foreach (float note in notes)
             {
-                if (count == 0 || SameNoteSemitones <= note - notes[count - 1])
+                if (count == 0 || SameNoteSemitones <= note - (double)notes[count - 1])
                 {
                     notes[count++] = note;
                 }
@@ -119,7 +120,9 @@ namespace WallstopStudios.DxAudio
                 return AudioMath.IsFinite(semitones) ? semitones : 0f;
             }
 
-            double aboveRoot = (double)semitones - rootSemitones;
+            // The root in the first octave has the same notes, and a root far away would leave no digits for the pitch.
+            double root = rootSemitones % OctaveSemitones;
+            double aboveRoot = semitones - root;
             double octave = Math.Floor(aboveRoot / OctaveSemitones) * OctaveSemitones;
             double target = aboveRoot - octave;
 
@@ -134,7 +137,7 @@ namespace WallstopStudios.DxAudio
                 }
             }
 
-            return (float)(rootSemitones + octave + nearest);
+            return (float)(root + octave + nearest);
         }
 
         public bool Equals(DspScale other)
@@ -200,6 +203,7 @@ namespace WallstopStudios.DxAudio
             int count = FindNote(from, to, -1, out float note);
             if (count == 0)
             {
+                // Limits less than an octave apart, at a sample rate under 90 Hz, can hold no note. The root then stands in for one.
                 FindNote(lowest, highest, -1, out note);
                 return note;
             }

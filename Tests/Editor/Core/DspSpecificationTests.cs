@@ -268,6 +268,32 @@ namespace WallstopStudios.DxAudio.Tests
             Assert.That(Number(entry, "default"), Is.EqualTo(2f));
         }
 
+        [Test]
+        public void AScaleThatChangesDuringAnExportIsWrittenWhole()
+        {
+            // Another thread can set the scale of a node. This one changes each time that it is read.
+            DspScale[] scales = { new(0f, 4f, 7f), new(2f, 5f, 9f) };
+            DspJsonProperty[] declared = null;
+            new DspNodeBuilder<int[]>(properties =>
+            {
+                declared = properties;
+                return null;
+            }).Scale(reads => scales[reads[0]++ % 2], (_, _) => true, "root").Build();
+
+            int[] node = { 0 };
+            foreach (DspScale expected in scales)
+            {
+                List<float> notes = new();
+                foreach (DspJsonValue note in declared[0].Write(node).ArrayItems)
+                {
+                    Assert.That(note.TryGetSingle(out float number), Is.True);
+                    notes.Add(number);
+                }
+
+                Assert.That(notes, Is.EqualTo(expected.CopyNotes()));
+            }
+        }
+
         [TestCaseSource(nameof(NodeTypeIds))]
         public void ADocumentOfTheDefaultsImportsAsANewNode(string typeId)
         {

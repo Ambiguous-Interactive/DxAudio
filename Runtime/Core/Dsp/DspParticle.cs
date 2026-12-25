@@ -66,7 +66,7 @@ namespace WallstopStudios.DxAudio
             }
         }
 
-        /// <summary>Maximum pitch hop distance on either side of <see cref="BaseFrequencyHz"/>, in semitones.</summary>
+        /// <summary>Maximum pitch hop distance on either side of <see cref="BaseFrequencyHz"/>, in semitones. A hop goes further only when the <see cref="Scale"/> has no note there.</summary>
         public float SpreadSemitones
         {
             get => _spreadSemitones;

@@ -16,7 +16,7 @@ namespace WallstopStudios.DxAudio
         /// <summary>Centre frequency around which the bandpass filter hops, in hertz.</summary>
         public float BaseFrequencyHz => _baseFrequencyHz;
 
-        /// <summary>Maximum pitch hop distance on either side of <see cref="BaseFrequencyHz"/>, in semitones.</summary>
+        /// <summary>Maximum pitch hop distance on either side of <see cref="BaseFrequencyHz"/>, in semitones. A hop goes further only when the <see cref="Scale"/> has no note there.</summary>
         public float SpreadSemitones => _spreadSemitones;
 
         /// <summary>The notes that the centre frequency hops to, which each read makes from the numbers in the asset. With no notes, it hops to any pitch.</summary>
@@ -43,7 +43,7 @@ namespace WallstopStudios.DxAudio
 
         [Range(DspParticle.MinimumSpreadSemitones, DspParticle.MaximumSpreadSemitones)]
         [SerializeField]
-        [Tooltip("Maximum random pitch spread in semitones.")]
+        [Tooltip("Maximum random pitch spread in semitones. If the scale has no note there, the hop takes the nearest one.")]
         private float _spreadSemitones = DspParticle.DefaultSpreadSemitones;
 
         [SerializeField]
