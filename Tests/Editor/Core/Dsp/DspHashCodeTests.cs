@@ -48,7 +48,8 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             );
             yield return Pin(nameof(DspModulationSocket), static () => new DspModulationSocket(Descriptor(), 0.5f, 3, 0.25f, 0.1f).GetHashCode(), 285141815);
             yield return Pin(nameof(DspParameterDescriptor), static () => Descriptor().GetHashCode(), -1701061314);
-            yield return Pin(nameof(DspParameterEvent), static () => new DspParameterEvent(1_024L, "osc", "frequency", 660f).GetHashCode(), -1260803887);
+            yield return Pin(nameof(DspNodePath), static () => ((DspNodePath)"kick/body").GetHashCode(), 377789297);
+            yield return Pin(nameof(DspParameterAddress), static () => new DspParameterAddress("osc", "frequency", 1).GetHashCode(), 1086488781);
             yield return Pin(nameof(DspVibeFeatures), static () => new DspVibeFeatures(Level(), 1_500f, true, 0.2f, true, 0.8f, true, 0.005f, true).GetHashCode(), 1654599930);
             yield return Pin(nameof(DspVibeQualityGate), static () => new DspVibeQualityGate(-40f, -6f, 0.05f, 0.99f, 6f).GetHashCode(), -1934683948);
         }
@@ -138,7 +139,7 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             };
             hashAll();
 
-            Assert.That(hashes.Count, Is.EqualTo(15), "one hash for each converted public value");
+            Assert.That(hashes.Count, Is.EqualTo(16), "one hash for each converted public value");
             AllocationCounter.AssertNoAllocations(hashAll, 10_000, "a hash of each DSP value");
         }
     }

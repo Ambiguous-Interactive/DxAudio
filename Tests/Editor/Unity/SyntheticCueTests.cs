@@ -212,7 +212,7 @@ namespace WallstopStudios.DxAudio.Tests.Editor
         {
             using MadeObjects made = new();
             DspGraphAsset graph = CreateImpactGraph(made);
-            SfxRenderKnob[] knobs = { new("hit", "baseFrequencyHz", 410f), new("out", "0.frequencyHz", 5_000f) };
+            SfxRenderKnob[] knobs = { new(new("hit", "baseFrequencyHz"), 410f), new(new("out", "frequencyHz", 0), 5_000f) };
             SfxRenderRecipe first = new(graph, seed: 123UL, lengthSeconds: 0.1f, knobs: knobs, attenuationDecibels: 0f, sampleRate: 16_000, channels: 1);
             SfxRenderRecipe second = new(graph, seed: 123UL, lengthSeconds: 0.1f, knobs: knobs, attenuationDecibels: 0f, sampleRate: 16_000, channels: 1);
             SfxRenderRecipe attenuated = new(graph, seed: 123UL, lengthSeconds: 0.1f, knobs: knobs, attenuationDecibels: -6f, sampleRate: 16_000, channels: 1);
@@ -587,7 +587,7 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             Assert.That(string.Join(" | ", missingMessages), Does.Contain("no graph asset assigned"));
 
             DspGraphAsset graph = CreateImpactGraph(made);
-            SfxRenderRecipe badKnob = new(graph, seed: 1UL, lengthSeconds: 0.2f, knobs: new[] { new SfxRenderKnob("hit", "nonExistentKnob", 1f) });
+            SfxRenderRecipe badKnob = new(graph, seed: 1UL, lengthSeconds: 0.2f, knobs: new[] { new SfxRenderKnob(new("hit", "nonExistentKnob"), 1f) });
             SfxCue badKnobCue = made.Track(SfxCue.Create(new SfxCueOptions(new[] { SfxVariant.FromRecipe(badKnob) }) { Key = "bad-knob" }));
             List<Finding> knobFindings = DxAudioValidation.Find(badKnobCue, targetIsWebGl: false);
 
@@ -886,7 +886,7 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             DspGraphAsset graph = made.Track(DspGraphAsset.CreateSourceGraph(new[] { DspGraphNode.ForSource("pluck", pluck) }, null, "pluck"));
             SfxRenderRecipe baseRecipe = new(graph, seed: 707UL, lengthSeconds: 0.15f, sampleRate: 16_000, channels: 1);
 
-            SfxRenderKnobRange[] ranges = { new("pluck", "frequencyHz", 190f, 330f), new("pluck", "damping", 0.1f, 0.6f) };
+            SfxRenderKnobRange[] ranges = { new(new("pluck", "frequencyHz"), 190f, 330f), new(new("pluck", "damping"), 0.1f, 0.6f) };
             SfxRenderKnobRange[] reversedRanges = { ranges[1], ranges[0] };
 
             SfxVariant[] variants = SfxVariant.FromRecipeVariations(baseRecipe, 4, ranges);

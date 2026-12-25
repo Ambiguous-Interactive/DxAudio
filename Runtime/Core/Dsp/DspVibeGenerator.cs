@@ -272,7 +272,7 @@ namespace WallstopStudios.DxAudio
                 {
                     KnobPlan plan = plans[planIndex];
                     float knobValue = knobValues[planIndex].Value;
-                    if (!renderer.TryScheduleParameter(0L, plan.Exposed.NodePath, plan.Exposed.ParameterKey, knobValue))
+                    if (!renderer.TryScheduleParameter(0L, plan.Exposed.Address, knobValue))
                     {
                         scheduledAll = false;
                         break;
@@ -306,8 +306,7 @@ namespace WallstopStudios.DxAudio
                             : (source.TryGetParameter("velocity", out float velocity) ? velocity : 1f);
                         if (0f < triggerValue)
                         {
-                            string sourcePath = graph.GetNodePath(nodeIndex);
-                            if (!renderer.TryScheduleParameter(0L, sourcePath, "trigger", triggerValue))
+                            if (!renderer.TryScheduleParameter(0L, new(graph.GetNodePath(nodeIndex), "trigger"), triggerValue))
                             {
                                 scheduledAll = false;
                                 break;
@@ -927,14 +926,13 @@ namespace WallstopStudios.DxAudio
             }
 
             KnobPlan[] built = new KnobPlan[orderedNames.Count];
-            HashSet<string> seenTargets = new(StringComparer.Ordinal);
+            HashSet<DspParameterAddress> seenTargets = new();
             int writeIndex = 0;
             foreach (string name in orderedNames)
             {
                 if (planByName.TryGetValue(name, out KnobPlan builtPlan))
                 {
-                    string targetKey = $"{builtPlan.Exposed.NodePath}\0{builtPlan.Exposed.ParameterKey}";
-                    if (!seenTargets.Add(targetKey))
+                    if (!seenTargets.Add(builtPlan.Exposed.Address))
                     {
                         plans = null;
                         error = $"Vibe plans multiple exposed knobs targeting \"{builtPlan.Exposed.NodePath}.{builtPlan.Exposed.ParameterKey}\".";

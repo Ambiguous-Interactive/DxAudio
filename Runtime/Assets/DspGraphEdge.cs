@@ -33,6 +33,9 @@ namespace WallstopStudios.DxAudio
         /// <summary>Zero-based chain effect index for a modulation target, or -1 to resolve automatically.</summary>
         public int TargetEffectIndex => _targetEffectIndex;
 
+        /// <summary>The parameter that a control modulation edge drives.</summary>
+        internal DspParameterAddress Target => DspParameterAddress.OfEdge(To, ParameterKey, TargetEffectIndex);
+
         [SerializeField]
         [Tooltip("The node the signal leaves. Its name must match a node in this graph.")]
         private string _from;
@@ -68,25 +71,24 @@ namespace WallstopStudios.DxAudio
             _parameterKey = string.Empty;
         }
 
-        public DspGraphEdge(string from, string to)
+        /// <summary>Creates an audio edge. Pass two nodes of the graph, or their names.</summary>
+        public DspGraphEdge(DspNodePath from, DspNodePath to)
         {
-            _from = from ?? string.Empty;
-            _to = to ?? string.Empty;
+            _from = from.Text;
+            _to = to.Text;
             _parameterKey = string.Empty;
         }
 
-        /// <summary>Creates a control modulation edge targeting <paramref name="parameterKey"/> on <paramref name="to"/>.</summary>
-        public static DspGraphEdge ForModulation(string from, string to, string parameterKey, float attenuator = 1f, float offset = 0f, int targetEffectIndex = -1)
+        /// <summary>Creates a control modulation edge, which drives the parameter <paramref name="to"/> from the control source <paramref name="from"/>.</summary>
+        public static DspGraphEdge ForModulation(DspNodePath from, in DspParameterAddress to, float attenuator = 1f, float offset = 0f)
         {
-            return new DspGraphEdge
+            return new DspGraphEdge(from, to.Node)
             {
-                _from = from ?? string.Empty,
-                _to = to ?? string.Empty,
                 _isModulation = true,
-                _parameterKey = parameterKey ?? string.Empty,
+                _parameterKey = to.Key,
                 _attenuator = attenuator,
                 _offset = offset,
-                _targetEffectIndex = targetEffectIndex,
+                _targetEffectIndex = to.EffectIndex ?? -1,
             };
         }
 

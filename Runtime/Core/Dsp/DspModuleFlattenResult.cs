@@ -57,9 +57,9 @@ namespace WallstopStudios.DxAudio
         }
 
         /// <summary>Resolves a flattened node path (for example <c>drums/kick/osc</c>) to its node index in the flattened <see cref="DspGraph"/>.</summary>
-        public bool TryResolvePath(string path, out int nodeIndex)
+        public bool TryResolvePath(DspNodePath path, out int nodeIndex)
         {
-            if (!string.IsNullOrWhiteSpace(path) && _pathToNode != null && _pathToNode.TryGetValue(path, out int found))
+            if (_pathToNode != null && _pathToNode.TryGetValue(path.Text, out int found))
             {
                 nodeIndex = found;
                 return true;

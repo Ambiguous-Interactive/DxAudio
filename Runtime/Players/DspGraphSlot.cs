@@ -126,47 +126,43 @@ namespace WallstopStudios.DxAudio
             return _graphs[channels - 1];
         }
 
-        /// <summary>Sets <paramref name="parameterKey" /> on the node at <paramref name="nodePath" />, in every prepared block shape.</summary>
+        /// <summary>Sets the parameter at <paramref name="address" /> in every prepared block shape.</summary>
         /// <remarks>
-        /// A source node takes the key itself; a chain node sets it on every effect that accepts it. Main thread only. The
-        /// slot puts the authored value back when it is next assigned.
+        /// In a chain, an address with no effect sets every effect that accepts the key. Main thread only. The slot puts the
+        /// authored value back when it is next assigned.
         /// </remarks>
-        public bool TrySetParameter(string nodePath, string parameterKey, float value)
+        public bool TrySetParameter(in DspParameterAddress address, float value)
         {
-            if (!TryFindNode(nodePath, parameterKey, value, out int node))
+            if (_graphs.Length == 0 || !_graphs[0].IsPrepared || !address.IsComplete || !AudioMath.IsFinite(value) || !_graphs[0].TryFindNode(address.Node, out int node))
             {
                 return false;
             }
 
+            // Every shape is built from one asset, so a node keeps its index and path in each of them.
             DspGraph template = _graphs[0];
             if (template.TryGetSource(node, out _))
             {
-                return SetEveryShape(node, -1, parameterKey, value);
+                return SetEveryShape(node, -1, address.KeyText, value);
             }
 
-            bool updated = false;
-            int effects = template.TryGetChain(node, out DspChain chain) ? chain.Count : 0;
-            for (int effect = 0; effect < effects; ++effect)
+            if (!template.TryGetChain(node, out DspChain chain) || !address.NamesEffectOf(chain))
             {
-                if (SetEveryShape(node, effect, parameterKey, value))
+                return false;
+            }
+
+            string key = address.Key;
+            bool updated = false;
+            int first = address.EffectIndex ?? 0;
+            int end = address.EffectIndex.HasValue ? first + 1 : chain.Count;
+            for (int effect = first; effect < end; ++effect)
+            {
+                if (SetEveryShape(node, effect, key, value))
                 {
                     updated = true;
                 }
             }
 
             return updated;
-        }
-
-        /// <summary>Sets <paramref name="parameterKey" /> on one effect of the chain node at <paramref name="nodePath" />, in every prepared block shape.</summary>
-        /// <remarks>Main thread only. The slot puts the authored value back when it is next assigned.</remarks>
-        public bool TrySetParameter(string nodePath, int effectIndex, string parameterKey, float value)
-        {
-            if (!TryFindNode(nodePath, parameterKey, value, out int node) || effectIndex < 0 || !_graphs[0].TryGetChain(node, out DspChain chain) || chain.Count <= effectIndex)
-            {
-                return false;
-            }
-
-            return SetEveryShape(node, effectIndex, parameterKey, value);
         }
 
         /// <summary>Clears every block shape this asset prepared, so a reused voice starts silent at any width.</summary>
@@ -247,18 +243,6 @@ namespace WallstopStudios.DxAudio
             }
 
             return updated;
-        }
-
-        // Every shape is built from one asset, so a node keeps its index and path in each of them.
-        private bool TryFindNode(string nodePath, string parameterKey, float value, out int node)
-        {
-            if (_graphs.Length == 0 || !_graphs[0].IsPrepared || string.IsNullOrWhiteSpace(parameterKey) || !AudioMath.IsFinite(value))
-            {
-                node = -1;
-                return false;
-            }
-
-            return _graphs[0].TryFindNode(nodePath, out node);
         }
     }
 }

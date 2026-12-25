@@ -80,9 +80,15 @@ namespace WallstopStudios.DxAudio
                 return;
             }
 
+            AddFrom(value, 0);
+        }
+
+        /// <summary>Adds the text of <paramref name="value"/> from <paramref name="start"/>, as <see cref="Add(string)"/> adds a string that holds only that part.</summary>
+        public void AddFrom(string value, int start)
+        {
             int length = value.Length;
-            uint state = AddUInt32(State, unchecked((uint)length));
-            for (int index = 0; index < length; ++index)
+            uint state = AddUInt32(State, unchecked((uint)(length - start)));
+            for (int index = start; index < length; ++index)
             {
                 uint unit = value[index];
                 state = AddByte(AddByte(state, unit & 0xFFU), unit >> 8);

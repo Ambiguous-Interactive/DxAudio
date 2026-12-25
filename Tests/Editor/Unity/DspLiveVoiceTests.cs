@@ -93,7 +93,7 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             DspLiveVoice voice = go.AddComponent<DspLiveVoice>();
 
             Assert.That(voice.TryPrepare(graphAsset, 99UL, long.MaxValue, out string error), Is.True, error);
-            Assert.That(voice.TryBindParameter("osc", "gain", out int gainSlot), Is.True);
+            Assert.That(voice.TryBindParameter(new("osc", "gain"), out int gainSlot), Is.True);
             Assert.That(voice.StartLive(), Is.True);
 
             int sampleRate = voice.SampleRate;
@@ -105,7 +105,7 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             Assert.That(AudioMeasure.MeasureLevel(block, channels).Peak, Is.LessThan(0.1f));
 
             // Push a gain jump and measure latency in frames.
-            Assert.That(voice.TrySetParameter(gainSlot, 0.9f), Is.True);
+            Assert.That(voice.TrySetBoundParameter(gainSlot, 0.9f), Is.True);
             _ = voice.Pump();
 
             int twoFramesSamples = (int)Math.Floor((2.0d / 60.0d) * sampleRate);
@@ -136,7 +136,7 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             {
                 if ((step & 7) == 0)
                 {
-                    _ = voice.TrySetParameter(gainSlot, 0.4f + ((step & 15) * 0.03f));
+                    _ = voice.TrySetBoundParameter(gainSlot, 0.4f + ((step & 15) * 0.03f));
                 }
 
                 _ = voice.Pump();
@@ -168,9 +168,9 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             DspGraph graph = new();
             Assert.That(graph.TryAddSource(source, "osc", out _), Is.True);
             Assert.That(voice.TryPrepare(graph, 48_000, 2, 7UL, 1L, out string error), Is.True, error);
-            Assert.That(voice.TryBindParameter("osc", "trigger", out int hit), Is.True);
+            Assert.That(voice.TryBindParameter(new("osc", "trigger"), out int hit), Is.True);
             Assert.That(voice.TrySetVolume(0.5f), Is.True);
-            Assert.That(voice.TrySetParameter("osc", "gain", 0.25f), Is.True);
+            Assert.That(voice.TrySetParameter(new("osc", "gain"), 0.25f), Is.True);
             Assert.That(voice.StartLive(), Is.True);
             for (int repeat = 0; repeat < 8; ++repeat)
             {
@@ -182,8 +182,8 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             }
 
             voice.StopLive();
-            Assert.That(voice.TrySetParameter("osc", "gain", 0.75f), Is.True);
-            Assert.That(voice.TrySetParameter(hit, 1f), Is.True);
+            Assert.That(voice.TrySetParameter(new("osc", "gain"), 0.75f), Is.True);
+            Assert.That(voice.TrySetBoundParameter(hit, 1f), Is.True);
             Assert.That(voice.StartLive(), Is.True);
             float[] block = new float[2];
             voice.ProcessBuffer(block, 2);
@@ -246,8 +246,8 @@ namespace WallstopStudios.DxAudio.Tests.Editor
                 Assert.That(voice.TryPrepare(asset, 1UL), Is.True);
             }
 
-            Assert.That(voice.TryBindParameter("osc", "gain", out int slot), Is.True);
-            Assert.That(voice.TrySetParameter(slot, 0.75f), Is.True);
+            Assert.That(voice.TryBindParameter(new("osc", "gain"), out int slot), Is.True);
+            Assert.That(voice.TrySetBoundParameter(slot, 0.75f), Is.True);
             Assert.That(voice.TrySetPan(pending ? -pan : pan), Is.True);
             Assert.That(voice.TrySetVolume(pending ? 1f - volume : volume), Is.True);
             Assert.That(voice.StartLive(), Is.True);
@@ -256,16 +256,16 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             {
                 Assert.That(voice.TrySetPan(pan), Is.True);
                 Assert.That(voice.TrySetVolume(volume), Is.True);
-                Assert.That(voice.TrySetParameter(slot, 0f), Is.True);
-                Assert.That(voice.TrySetParameter(slot, 0.5f), Is.True);
+                Assert.That(voice.TrySetBoundParameter(slot, 0f), Is.True);
+                Assert.That(voice.TrySetBoundParameter(slot, 0.5f), Is.True);
             }
 
             voice.OnAudioConfigurationChanged(deviceChanged: true);
             Assert.That(voice.IsPlaying, Is.True);
-            Assert.That(voice.TryBindParameter("osc", "gain", out int stillBound), Is.True);
+            Assert.That(voice.TryBindParameter(new("osc", "gain"), out int stillBound), Is.True);
             Assert.That(stillBound, Is.EqualTo(slot));
             Assert.That(reference.TryPrepare(asset, 1UL), Is.True);
-            Assert.That(reference.TrySetParameter("osc", "gain", pending ? 0.5f : 0.75f), Is.True);
+            Assert.That(reference.TrySetParameter(new("osc", "gain"), pending ? 0.5f : 0.75f), Is.True);
             Assert.That(reference.TrySetPan(pan), Is.True);
             Assert.That(reference.TrySetVolume(volume), Is.True);
             Assert.That(reference.StartLive(), Is.True);
@@ -296,11 +296,11 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             Assert.That(graph.TryAddSource(new DspLfo(), "lfo", out int lfo), Is.True);
             Assert.That(graph.TryAddModulationEdge(lfo, osc, "gain", 0f, 0.5f), Is.True);
             Assert.That(voice.TryPrepare(graph, 48_000, 2, 1UL, long.MaxValue, out string error), Is.True, error);
-            Assert.That(voice.TrySetParameter("osc", "gain", 0f), Is.True);
+            Assert.That(voice.TrySetParameter(new("osc", "gain"), 0f), Is.True);
             Assert.That(voice.StartLive(), Is.True);
             if (pending)
             {
-                Assert.That(voice.TrySetParameter("osc", "gain", 0.25f), Is.True);
+                Assert.That(voice.TrySetParameter(new("osc", "gain"), 0.25f), Is.True);
             }
 
             voice.OnAudioConfigurationChanged(deviceChanged: true);
@@ -322,8 +322,8 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             DspGraph graph = new();
             Assert.That(graph.TryAddSource(source, "osc", out int output), Is.True);
             Assert.That(voice.TryPrepare(graph, 48_000, 2, 1UL, long.MaxValue, out string error), Is.True, error);
-            Assert.That(voice.TryBindParameter("osc", "gain", out int slot), Is.True);
-            Assert.That(voice.TrySetParameter(slot, 0.25f), Is.True);
+            Assert.That(voice.TryBindParameter(new("osc", "gain"), out int slot), Is.True);
+            Assert.That(voice.TrySetBoundParameter(slot, 0.25f), Is.True);
             Assert.That(voice.StartLive(), Is.True);
 
             int reads = 0;
@@ -364,8 +364,8 @@ namespace WallstopStudios.DxAudio.Tests.Editor
                 Assert.That(voice.StartLive(), Is.True);
             }
 
-            Assert.That(voice.TrySetParameter("osc", "gain", 0f), Is.True);
-            Assert.That(voice.TrySetParameter("osc", "hit", 1f), Is.True);
+            Assert.That(voice.TrySetParameter(new("osc", "gain"), 0f), Is.True);
+            Assert.That(voice.TrySetParameter(new("osc", "hit"), 1f), Is.True);
             source.DuringGain = () =>
             {
                 source.DuringGain = null;
@@ -399,11 +399,11 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             DspGraph graph = new();
             Assert.That(graph.TryAddSource(source, "osc", out _), Is.True);
             Assert.That(voice.TryPrepare(graph, 48_000, 2, 1UL, long.MaxValue, out string error), Is.True, error);
-            Assert.That(voice.TrySetParameter("osc", "gain", 0f), Is.True);
+            Assert.That(voice.TrySetParameter(new("osc", "gain"), 0f), Is.True);
             Assert.That(voice.StartLive(), Is.True);
             source.RefuseReset = true;
             voice.StopLive();
-            Assert.That(voice.TrySetParameter("osc", "hit", 1f), Is.True);
+            Assert.That(voice.TrySetParameter(new("osc", "hit"), 1f), Is.True);
             Assert.That(voice.StartLive(), Is.False);
             source.RefuseReset = false;
             voice.OnAudioConfigurationChanged(deviceChanged: true);
@@ -430,8 +430,8 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             layout.Refresh();
             int original = layout.SampleRate == 32_000 ? 44_100 : 32_000;
             Assert.That(voice.TryPrepare(graph, original, 2, 1UL, long.MaxValue, out string error), Is.True, error);
-            Assert.That(voice.TryBindParameter("osc", "gain", out int slot), Is.True);
-            Assert.That(voice.TrySetParameter(slot, 0.25f), Is.True);
+            Assert.That(voice.TryBindParameter(new("osc", "gain"), out int slot), Is.True);
+            Assert.That(voice.TrySetBoundParameter(slot, 0.25f), Is.True);
             Assert.That(voice.TrySetVolume(0.5f), Is.True);
             Assert.That(voice.StartLive(), Is.True);
 
@@ -462,7 +462,7 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             voice.Update();
             Assert.That(voice.SampleRate, Is.EqualTo(layout.SampleRate));
             Assert.That(voice.IsPlaying, Is.False);
-            Assert.That(voice.TrySetParameter(slot, 0.75f), Is.True);
+            Assert.That(voice.TrySetBoundParameter(slot, 0.75f), Is.True);
             Assert.That(voice.StartLive(), Is.True);
             float[] block = new float[8];
             voice.ProcessBuffer(block, voice.Channels);
@@ -492,8 +492,8 @@ namespace WallstopStudios.DxAudio.Tests.Editor
                 first.DuringGain = null;
                 voice.OnAudioConfigurationChanged(deviceChanged: true);
             };
-            Assert.That(voice.TrySetParameter("osc", "gain", 0f), Is.True);
-            Assert.That(voice.TrySetParameter("osc", "hit", 1f), Is.True);
+            Assert.That(voice.TrySetParameter(new("osc", "gain"), 0f), Is.True);
+            Assert.That(voice.TrySetParameter(new("osc", "hit"), 1f), Is.True);
             if (starting)
             {
                 Assert.That(voice.StartLive(), Is.True);
@@ -538,7 +538,7 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             if (setter)
             {
                 source.DuringGain = Notify;
-                Assert.That(voice.TrySetParameter("osc", "gain", 0.5f), Is.True);
+                Assert.That(voice.TrySetParameter(new("osc", "gain"), 0.5f), Is.True);
                 voice.Pump();
             }
             else
@@ -581,8 +581,8 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             Assert.That(graph.TryAddSource(source, "osc", out _), Is.True);
             Assert.That(voice.TryPrepare(graph, 48_000, 2, 1UL, long.MaxValue, out string error), Is.True, error);
             Assert.That(voice.StartLive(), Is.True);
-            Assert.That(voice.TrySetParameter("osc", "gain", 0f), Is.True);
-            Assert.That(voice.TrySetParameter("osc", "hit", 1f), Is.True);
+            Assert.That(voice.TrySetParameter(new("osc", "gain"), 0f), Is.True);
+            Assert.That(voice.TrySetParameter(new("osc", "hit"), 1f), Is.True);
             source.DuringGain = () =>
             {
                 source.DuringGain = null;
@@ -596,7 +596,7 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             float[] block = new float[8];
             voice.ProcessBuffer(block, 2);
             Assert.That(block, Is.All.Zero);
-            Assert.That(voice.TrySetParameter("osc", "gain", 0.5f), Is.True);
+            Assert.That(voice.TrySetParameter(new("osc", "gain"), 0.5f), Is.True);
             voice.Pump();
             Assert.That(voice.IsPlaying, Is.True);
             Assert.That(source.Hits, Is.EqualTo(1));
@@ -617,13 +617,13 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             layout.Refresh();
             int original = layout.SampleRate == 32_000 ? 44_100 : 32_000;
             Assert.That(voice.TryPrepare(graph, original, 2, 1UL, long.MaxValue, out string error), Is.True, error);
-            Assert.That(voice.TryBindParameter("osc", "gain", out _), Is.True);
-            Assert.That(voice.TryBindParameter("osc", "hit", out int hit), Is.True);
+            Assert.That(voice.TryBindParameter(new("osc", "gain"), out _), Is.True);
+            Assert.That(voice.TryBindParameter(new("osc", "hit"), out int hit), Is.True);
             Assert.That(voice.StartLive(), Is.True);
             bool? posted = null;
             source.DuringRead = () =>
             {
-                posted = voice.TrySetParameter(hit, 1f);
+                posted = voice.TrySetBoundParameter(hit, 1f);
                 if (edit && voice.SampleRate == layout.SampleRate)
                 {
                     Assert.That(graph.TrySetNodePath(osc, "moved"), Is.True);
@@ -688,12 +688,12 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             }
             else if (string.Equals(operation, "schedule", StringComparison.Ordinal))
             {
-                Assert.That(voice.TryScheduleParameter(0L, "osc", "gain", 0.25f), Is.True);
+                Assert.That(voice.TryScheduleParameter(0L, new("osc", "gain"), 0.25f), Is.True);
                 expected = 0.125f;
             }
             else if (string.Equals(operation, "bind", StringComparison.Ordinal))
             {
-                Assert.That(voice.TryBindParameter("osc", "gain", out _), Is.True);
+                Assert.That(voice.TryBindParameter(new("osc", "gain"), out _), Is.True);
             }
             else if (string.Equals(operation, "pump", StringComparison.Ordinal))
             {
@@ -723,7 +723,7 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             asset.OnCreate = source => first = source;
             DspGraphAsset graph = made.Track(DspGraphAsset.CreateSourceGraph(new[] { DspGraphNode.ForSource("osc", asset) }, null, "osc"));
             Assert.That(voice.TryPrepare(graph, 1UL), Is.True);
-            Assert.That(voice.TrySetParameter("osc", "gain", 0.5f), Is.True);
+            Assert.That(voice.TrySetParameter(new("osc", "gain"), 0.5f), Is.True);
             Assert.That(voice.StartLive(), Is.True);
             int calls = 0;
             first.DuringGain = () =>
@@ -792,17 +792,17 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             DspGraph graph = new();
             Assert.That(graph.TryAddSource(new CallbackSource(), "osc", out _), Is.True);
             Assert.That(voice.TryPrepare(graph, 48_000, 2, 1UL, long.MaxValue, out string error), Is.True, error);
-            Assert.That(voice.TryBindParameter("osc", "gain", out int slot), Is.True);
-            Assert.That(voice.TrySetParameter(slot, 0.25f), Is.True);
+            Assert.That(voice.TryBindParameter(new("osc", "gain"), out int slot), Is.True);
+            Assert.That(voice.TrySetBoundParameter(slot, 0.25f), Is.True);
             DspPolyBlepOscillatorAsset osc = made.Track(DspPolyBlepOscillatorAsset.Create(new DspPolyBlepOscillatorOptions { FrequencyHz = 220f, Gain = 0.125f }));
             DspGraphAsset asset = made.Track(DspGraphAsset.CreateSourceGraph(new[] { DspGraphNode.ForSource("osc", osc) }, null, "osc"));
             Assert.That(voice.TryPrepare(asset, 2UL, -1L), Is.False);
             voice.OnAudioConfigurationChanged(deviceChanged: true);
             Assert.That(voice.IsPrepared, Is.True);
             Assert.That(voice.GraphAsset == null, Is.True);
-            Assert.That(voice.TrySetParameter(slot, 0.5f), Is.True);
+            Assert.That(voice.TrySetBoundParameter(slot, 0.5f), Is.True);
             Assert.That(voice.TryPrepare(asset, 2UL), Is.True);
-            Assert.That(voice.TrySetParameter(slot, 0.75f), Is.False);
+            Assert.That(voice.TrySetBoundParameter(slot, 0.75f), Is.False);
         }
 
         [TestCase(false)]
@@ -820,13 +820,13 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             Assert.That(voice.TryPrepare(graph, original, 2, 1UL, long.MaxValue, out string error), Is.True, error);
             if (duringLookup)
             {
-                Assert.That(voice.TryBindParameter("osc", "gain", out _), Is.True);
+                Assert.That(voice.TryBindParameter(new("osc", "gain"), out _), Is.True);
                 Assert.That(voice.StartLive(), Is.True);
                 source.DuringRead = () =>
                 {
                     source.DuringRead = null;
                     bool posted = false;
-                    Thread worker = new(() => posted = voice.TrySetParameter("osc", "accent", 1f));
+                    Thread worker = new(() => posted = voice.TrySetParameter(new("osc", "accent"), 1f));
                     worker.Start();
                     Assert.That(worker.Join(TimeSpan.FromSeconds(5)), Is.True);
                     Assert.That(posted, Is.True);
@@ -834,7 +834,7 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             }
             else
             {
-                Assert.That(voice.TrySetParameter("osc", "accent", 1f), Is.True);
+                Assert.That(voice.TrySetParameter(new("osc", "accent"), 1f), Is.True);
             }
 
             source.DuringSetup = source.AddAccent;
@@ -842,7 +842,7 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             Assert.That(source.DuringRead == null, Is.True);
             Assert.That(voice.StartLive(), Is.True);
             Assert.That(source.Hits, Is.Zero);
-            Assert.That(voice.TrySetParameter("osc", "accent", 1f), Is.True);
+            Assert.That(voice.TrySetParameter(new("osc", "accent"), 1f), Is.True);
             _ = voice.Pump();
             Assert.That(source.Hits, Is.EqualTo(1));
             voice.StopLive();
@@ -871,12 +871,12 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             source.DuringSetup = null;
             Assert.That(voice.StartLive(), Is.True);
             Assert.That(voice.SampleRate, Is.EqualTo(layout.SampleRate));
-            Assert.That(voice.TryBindParameter("osc", "hit", out int slot), Is.True);
-            Assert.That(voice.TrySetParameter(slot, 1f), Is.True);
+            Assert.That(voice.TryBindParameter(new("osc", "hit"), out int slot), Is.True);
+            Assert.That(voice.TrySetBoundParameter(slot, 1f), Is.True);
             Assert.That(voice.StartLive(), Is.True);
             voice.OnAudioConfigurationChanged(deviceChanged: true);
             Assert.That(source.Hits, Is.EqualTo(1));
-            Assert.That(voice.TrySetParameter(slot, 1f), Is.True);
+            Assert.That(voice.TrySetBoundParameter(slot, 1f), Is.True);
             voice.OnAudioConfigurationChanged(deviceChanged: true);
             Assert.That(source.Hits, Is.EqualTo(2));
             voice.StopLive();
@@ -901,13 +901,13 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             layout.Refresh();
             int original = layout.SampleRate == 32_000 ? 44_100 : 32_000;
             Assert.That(voice.TryPrepare(graph, original, 2, 1UL, long.MaxValue, out string error), Is.True, error);
-            Assert.That(voice.TryBindParameter("osc", "hit", out int hit), Is.True);
-            Assert.That(voice.TryBindParameter("osc", "gain", out int gain), Is.True);
+            Assert.That(voice.TryBindParameter(new("osc", "hit"), out int hit), Is.True);
+            Assert.That(voice.TryBindParameter(new("osc", "gain"), out int gain), Is.True);
             bool playing = scenario != Reload.NotPlaying;
             bool recover = scenario is Reload.Refuse or Reload.BeforeCapture or Reload.BeforeRestore;
             if (recover)
             {
-                Assert.That(voice.TrySetParameter(gain, 0f), Is.True);
+                Assert.That(voice.TrySetBoundParameter(gain, 0f), Is.True);
             }
 
             if (playing)
@@ -915,7 +915,7 @@ namespace WallstopStudios.DxAudio.Tests.Editor
                 Assert.That(voice.StartLive(), Is.True);
             }
 
-            Assert.That(voice.TrySetParameter(hit, 1f), Is.True);
+            Assert.That(voice.TrySetBoundParameter(hit, 1f), Is.True);
             if (recover)
             {
                 source.RefuseMute = scenario == Reload.Refuse;
@@ -935,7 +935,7 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             }
             else
             {
-                Assert.That(voice.TrySetParameter(gain, 0f), Is.True);
+                Assert.That(voice.TrySetBoundParameter(gain, 0f), Is.True);
                 if (scenario == Reload.Throw)
                 {
                     source.RejectMute = true;
@@ -973,12 +973,12 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             DspGraph graph = new();
             Assert.That(graph.TryAddSource(source, "osc", out _), Is.True);
             Assert.That(voice.TryPrepare(graph, 48_000, 2, 7UL, long.MaxValue, out string error), Is.True, error);
-            Assert.That(voice.TryBindParameter("osc", "trigger", out int hit), Is.True);
-            Assert.That(voice.TrySetParameter("osc", "gain", 0.25f), Is.True);
+            Assert.That(voice.TryBindParameter(new("osc", "trigger"), out int hit), Is.True);
+            Assert.That(voice.TrySetParameter(new("osc", "gain"), 0.25f), Is.True);
             Assert.That(voice.StartLive(), Is.True);
             source.DuringGain = () =>
             {
-                Assert.That(voice.TrySetParameter(hit, 1f), Is.True);
+                Assert.That(voice.TrySetBoundParameter(hit, 1f), Is.True);
                 if (fail)
                 {
                     throw new InvalidOperationException("Gain restore failed.");
@@ -998,7 +998,7 @@ namespace WallstopStudios.DxAudio.Tests.Editor
                     source.DuringGain = restore;
                     voice.StopLive();
                 };
-                Assert.That(voice.TrySetParameter("osc", "gain", 0.5f), Is.True);
+                Assert.That(voice.TrySetParameter(new("osc", "gain"), 0.5f), Is.True);
                 voice.Pump();
             }
 
@@ -1014,7 +1014,7 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             source.DuringGain = null;
             Assert.That(voice.StartLive(), Is.True);
             Assert.That(source.Hits, Is.Zero);
-            Assert.That(voice.TrySetParameter(hit, 1f), Is.True);
+            Assert.That(voice.TrySetBoundParameter(hit, 1f), Is.True);
             voice.Pump();
             Assert.That(source.Hits, Is.EqualTo(1));
             voice.StopLive();
@@ -1038,7 +1038,7 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             DspGraph graph = new();
             Assert.That(graph.TryAddSource(source, "osc", out _), Is.True);
             Assert.That(voice.TryPrepare(graph, 48_000, 2, 1UL, long.MaxValue, out string error), Is.True, error);
-            Assert.That(voice.TrySetParameter("osc", "gain", 0.25f), Is.True);
+            Assert.That(voice.TrySetParameter(new("osc", "gain"), 0.25f), Is.True);
             Assert.That(voice.StartLive(), Is.False);
             Assert.That(voice.IsPlaying, Is.False);
             Assert.That(voice.BufferedSeconds, Is.EqualTo(0d));
@@ -1065,7 +1065,7 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             DspGraph graph = new();
             Assert.That(graph.TryAddSource(source, "osc", out int node), Is.True);
             Assert.That(voice.TryPrepare(graph, 48_000, 1, 1UL, 32L, out _), Is.True);
-            Assert.That(voice.TrySetParameter("osc", "gain", 0.25f), Is.True);
+            Assert.That(voice.TrySetParameter(new("osc", "gain"), 0.25f), Is.True);
             Assert.That(voice.StartLive(), Is.True);
             source.DuringRead = () =>
             {
@@ -1084,14 +1084,14 @@ namespace WallstopStudios.DxAudio.Tests.Editor
                 {
                     voice.OnAudioConfigurationChanged(deviceChanged: true);
                 }
-                Assert.That(voice.TrySetParameter("osc", "trigger", 1f), Is.False);
+                Assert.That(voice.TrySetParameter(new("osc", "trigger"), 1f), Is.False);
             };
 
             float expected = 0.5f;
             switch (operation)
             {
                 case "schedule":
-                    Assert.That(voice.TryScheduleParameter(0, "osc", "gain", expected), Is.True);
+                    Assert.That(voice.TryScheduleParameter(0, new("osc", "gain"), expected), Is.True);
                     break;
                 case "invalid":
                     Assert.That(voice.TryPrepare(graph, 0, 3, 1UL, 32L, out string refusal), Is.False);
@@ -1099,7 +1099,7 @@ namespace WallstopStudios.DxAudio.Tests.Editor
                     expected = 1f;
                     break;
                 case "post":
-                    Assert.That(voice.TrySetParameter("osc", "gain", expected), Is.True);
+                    Assert.That(voice.TrySetParameter(new("osc", "gain"), expected), Is.True);
                     break;
                 default:
                     if (!string.Equals(operation, "prepare", StringComparison.Ordinal))
@@ -1142,8 +1142,8 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             layout.Refresh();
             int originalRate = layout.SampleRate == 48_000 ? 44_100 : 48_000;
             Assert.That(voice.TryPrepare(graph, originalRate, 2, 7UL, frames, out string error), Is.True, error);
-            Assert.That(voice.TryBindParameter("osc", "trigger", out int hit), Is.True);
-            Assert.That(voice.TrySetParameter("osc", "gain", 0.25f), Is.True);
+            Assert.That(voice.TryBindParameter(new("osc", "trigger"), out int hit), Is.True);
+            Assert.That(voice.TrySetParameter(new("osc", "gain"), 0.25f), Is.True);
             Assert.That(voice.StartLive(), Is.True);
             if (throws)
             {
@@ -1156,7 +1156,7 @@ namespace WallstopStudios.DxAudio.Tests.Editor
                 voice.Update();
                 source.DuringGain = () =>
                 {
-                    Assert.That(voice.TrySetParameter(hit, 1f), Is.False);
+                    Assert.That(voice.TrySetBoundParameter(hit, 1f), Is.False);
                     throw new InvalidOperationException("Still restoring.");
                 };
                 Assert.Throws<InvalidOperationException>(() => voice.TryPrepare(graph, originalRate, 2, 7UL, frames, out _));
@@ -1166,7 +1166,7 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             {
                 source.RefuseReset = true;
                 voice.StopLive();
-                Assert.That(voice.TrySetParameter(hit, 1f), Is.True);
+                Assert.That(voice.TrySetBoundParameter(hit, 1f), Is.True);
                 Assert.That(voice.TryPrepare((DspGraphAsset)null, 1UL, frames, out string reason), Is.False);
                 Assert.That(reason, Does.Contain("reset").IgnoreCase);
                 Assert.That(voice.TryPrepare(graph, originalRate, 2, 7UL, frames, out _), Is.False);
@@ -1182,13 +1182,13 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             Assert.That(voice.BufferedSeconds, Is.Zero);
             if (throws)
             {
-                Assert.That(voice.TrySetParameter(hit, 1f), Is.True);
+                Assert.That(voice.TrySetBoundParameter(hit, 1f), Is.True);
             }
 
-            source.DuringGain = () => Assert.That(voice.TrySetParameter("osc", "trigger", 0f), Is.False);
+            source.DuringGain = () => Assert.That(voice.TrySetParameter(new("osc", "trigger"), 0f), Is.False);
             if (!throws)
             {
-                Assert.That(voice.TryScheduleParameter(0, "osc", "trigger", 1f), Is.True);
+                Assert.That(voice.TryScheduleParameter(0, new("osc", "trigger"), 1f), Is.True);
             }
 
             Assert.That(voice.StartLive(), Is.True);
@@ -1217,7 +1217,7 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             Assert.That(graph.TryAddSource(source, "osc", out _), Is.True);
             Assert.That(next.TryAddSource(new DspPolyBlepOscillator(), "next", out _), Is.True);
             Assert.That(voice.TryPrepare(graph, originalRate, 2, 7UL, long.MaxValue, out string error), Is.True, error);
-            Assert.That(voice.TryBindParameter("osc", "gain", out _), Is.True);
+            Assert.That(voice.TryBindParameter(new("osc", "gain"), out _), Is.True);
             int attempts = 0;
             source.DuringGain = () =>
             {
@@ -1235,7 +1235,7 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             }
             else
             {
-                Assert.That(voice.TryScheduleParameter(0, "osc", "gain", 0.5f), Is.True);
+                Assert.That(voice.TryScheduleParameter(0, new("osc", "gain"), 0.5f), Is.True);
                 Assert.Throws<InvalidOperationException>(() => voice.Pump());
             }
 
@@ -1264,8 +1264,8 @@ namespace WallstopStudios.DxAudio.Tests.Editor
 
             long frame = voice.NextSchedulableFrame;
             Assert.That(frame, Is.Positive);
-            Assert.That(voice.TryScheduleParameter(frame - 1, "note", "trigger", 1f), Is.False);
-            Assert.That(voice.TryScheduleParameter(frame, "note", "trigger", 1f), Is.True);
+            Assert.That(voice.TryScheduleParameter(frame - 1, new("note", "trigger"), 1f), Is.False);
+            Assert.That(voice.TryScheduleParameter(frame, new("note", "trigger"), 1f), Is.True);
             voice.StopLive();
             Assert.That(voice.NextSchedulableFrame, Is.Zero);
         }
@@ -1315,8 +1315,8 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             DspGraph graph = new();
             Assert.That(graph.TryAddSource(source, "note", out _), Is.True);
             Assert.That(voice.TryPrepare(graph, 48_000, 1, 7UL, 2048, out string error), Is.True, error);
-            Assert.That(voice.TryScheduleParameter(0, "note", "gain", 0.25f), Is.True);
-            Assert.That(voice.TryScheduleParameter(delay, "note", "trigger", 1f), Is.True);
+            Assert.That(voice.TryScheduleParameter(0, new("note", "gain"), 0.25f), Is.True);
+            Assert.That(voice.TryScheduleParameter(delay, new("note", "trigger"), 1f), Is.True);
             source.DuringGain = () =>
             {
                 source.DuringGain = null;
@@ -1370,8 +1370,8 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             int originalRate = device.SampleRate == 48_000 ? 44_100 : 48_000;
             Assert.That(graph.TryAddSource(source, "osc", out _), Is.True);
             Assert.That(voice.TryPrepare(graph, originalRate, 1, 7UL, long.MaxValue, out string error), Is.True, error);
-            Assert.That(voice.TryBindParameter("osc", "gain", out _), Is.True);
-            Assert.That(voice.TryScheduleParameter(0, "osc", "gain", 0.5f), Is.True);
+            Assert.That(voice.TryBindParameter(new("osc", "gain"), out _), Is.True);
+            Assert.That(voice.TryScheduleParameter(0, new("osc", "gain"), 0.5f), Is.True);
             Assert.That(0 < voice.Pump(), Is.True);
             source.RefuseReset = true;
             voice.StopLive();
@@ -1413,7 +1413,7 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             DspGraph original = new();
             Assert.That(original.TryAddSource(first, "osc", out _), Is.True);
             Assert.That(voice.TryPrepare(original, 48_000, 2, 7UL, long.MaxValue, out string error), Is.True, error);
-            Assert.That(voice.TryBindParameter("osc", "gain", out int slot), Is.True);
+            Assert.That(voice.TryBindParameter(new("osc", "gain"), out int slot), Is.True);
 
             DspGraph oversized = new();
             Assert.That(oversized.TryAddSource(new CallbackSource(), "next", out _), Is.True);
@@ -1422,7 +1422,7 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             Assert.That(refusal, Does.Contain("buffer"));
             Assert.That(voice.IsPrepared, Is.True);
             Assert.That(voice.SampleRate, Is.EqualTo(48_000));
-            Assert.That(voice.TrySetParameter(slot, 0.375f), Is.True);
+            Assert.That(voice.TrySetBoundParameter(slot, 0.375f), Is.True);
             Assert.That(voice.StartLive(), Is.True);
             float[] block = new float[8];
             voice.ProcessBuffer(block, 2);
@@ -1448,7 +1448,7 @@ namespace WallstopStudios.DxAudio.Tests.Editor
                 source.DuringRead = null;
                 voice.OnAudioConfigurationChanged(true);
             };
-            Assert.That(voice.TryScheduleParameter(0, "osc", "gain", 0.25f), Is.False);
+            Assert.That(voice.TryScheduleParameter(0, new("osc", "gain"), 0.25f), Is.False);
             voice.StopLive();
         }
 
@@ -1474,14 +1474,14 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             };
             DspGraphAsset graphAsset = made.Track(DspGraphAsset.CreateSourceGraph(new[] { DspGraphNode.ForSource("osc", sourceAsset) }, Array.Empty<DspGraphEdge>(), "osc"));
             Assert.That(voice.TryPrepare(graphAsset, 7UL, long.MaxValue, out string error), Is.True, error);
-            Assert.That(voice.TryBindParameter("osc", "gain", out int slot), Is.True);
-            Assert.That(voice.TrySetParameter(slot, 0f), Is.True);
+            Assert.That(voice.TryBindParameter(new("osc", "gain"), out int slot), Is.True);
+            Assert.That(voice.TrySetBoundParameter(slot, 0f), Is.True);
             Assert.That(voice.StartLive(), Is.True);
 
             asTrigger = true;
             voice.OnAudioConfigurationChanged(true);
-            Assert.That(voice.TrySetParameter(slot, 1f), Is.True);
-            Assert.That(voice.TrySetParameter("osc", "hit", 1f), Is.True);
+            Assert.That(voice.TrySetBoundParameter(slot, 1f), Is.True);
+            Assert.That(voice.TrySetParameter(new("osc", "hit"), 1f), Is.True);
             _ = voice.Pump();
             Assert.That(current.Hits, Is.EqualTo(2));
             voice.StopLive();
@@ -1518,7 +1518,7 @@ namespace WallstopStudios.DxAudio.Tests.Editor
                 }
             };
 
-            Assert.That(voice.TrySetParameter("rack", "gain", 0.25f), Is.True);
+            Assert.That(voice.TrySetParameter(new("rack", "gain"), 0.25f), Is.True);
             _ = voice.Pump();
             Assert.That(notified, Is.True);
             Assert.That(trigger.Hits, Is.EqualTo(1));
@@ -1541,7 +1541,7 @@ namespace WallstopStudios.DxAudio.Tests.Editor
                 if (rebuild)
                 {
                     created.AddAccent();
-                    System.Threading.Thread worker = new(() => _ = voice.TrySetParameter("osc", "accent", 1f));
+                    System.Threading.Thread worker = new(() => _ = voice.TrySetParameter(new("osc", "accent"), 1f));
                     worker.Start();
                     worker.Join();
                 }

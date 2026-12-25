@@ -356,7 +356,7 @@ namespace WallstopStudios.DxAudio.Editor
             List<SfxRenderKnob> parameters = new();
             foreach (SfxRenderKnob knob in module.InitialParameters)
             {
-                parameters.Add(new SfxRenderKnob(RenamePath(knob.NodePath), knob.ParameterKey, knob.Value));
+                parameters.Add(new SfxRenderKnob(new(RenamePath(knob.NodePath), knob.ParameterKey), knob.Value));
             }
 
             foreach (DspKnobValue saved in instance.KnobValues)
@@ -366,7 +366,7 @@ namespace WallstopStudios.DxAudio.Editor
                 {
                     if (string.Equals(knob.Name, saved.Knob, StringComparison.Ordinal) && knob.Contains(saved.Value))
                     {
-                        parameters.Add(new SfxRenderKnob(RenamePath(knob.NodePath), knob.ParameterKey, saved.Value));
+                        parameters.Add(new SfxRenderKnob(new(RenamePath(knob.NodePath), knob.ParameterKey), saved.Value));
                         found = true;
                         break;
                     }
@@ -381,7 +381,7 @@ namespace WallstopStudios.DxAudio.Editor
 
             foreach (SfxRenderKnob knob in _asset.InitialParameters)
             {
-                parameters.Add(new SfxRenderKnob(RewriteInstancePath(knob.NodePath), knob.ParameterKey, knob.Value));
+                parameters.Add(new SfxRenderKnob(new(RewriteInstancePath(knob.NodePath), knob.ParameterKey), knob.Value));
             }
 
             DspGraphAsset candidate = DspGraphAsset.Create(

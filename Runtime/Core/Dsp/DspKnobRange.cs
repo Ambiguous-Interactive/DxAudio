@@ -24,9 +24,9 @@ namespace WallstopStudios.DxAudio
         /// <summary>Sampling distribution shape inside [<see cref="MinimumValue"/>, <see cref="MaximumValue"/>].</summary>
         public DspKnobRangeShape Shape;
 
-        public DspKnobRange(string nodePath, string knob, float minimumValue, float maximumValue, DspKnobRangeShape shape = DspKnobRangeShape.Uniform)
+        public DspKnobRange(DspNodePath nodePath, string knob, float minimumValue, float maximumValue, DspKnobRangeShape shape = DspKnobRangeShape.Uniform)
         {
-            NodePath = nodePath ?? string.Empty;
+            NodePath = nodePath.Text;
             Knob = knob ?? string.Empty;
             MinimumValue = minimumValue;
             MaximumValue = maximumValue;

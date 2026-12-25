@@ -6,7 +6,7 @@ namespace WallstopStudios.DxAudio.Tests.Editor
 
     /// <summary>
     /// Determinism, block-size independence, sample-accurate parameter event, seed derivation, and contract tests for
-    /// <see cref="DspRenderer"/> and <see cref="DspParameterEvent"/>. Runs on plain .NET and Unity EditMode.
+    /// <see cref="DspRenderer"/>. Runs on plain .NET and Unity EditMode.
     /// </summary>
     public sealed class DspRendererTests
     {
@@ -87,12 +87,12 @@ namespace WallstopStudios.DxAudio.Tests.Editor
         private static void ScheduleImpactTimeline(DspRenderer renderer)
         {
             // Intentionally scheduled out of chronological order to verify deterministic sorting.
-            Assert.That(renderer.TryScheduleParameter(513L, "tone/osc", "frequencyHz", 440f), Is.True);
-            Assert.That(renderer.TryScheduleParameter(0L, "hit", "trigger", 0.9f), Is.True);
-            Assert.That(renderer.TryScheduleParameter(37L, "filter", "frequencyHz", 4_800f), Is.True);
-            Assert.That(renderer.TryScheduleParameter(199L, "bed/noise", "gain", 0.08f), Is.True);
-            Assert.That(renderer.TryScheduleParameter(1_025L, "hit", "trigger", 0.6f), Is.True);
-            Assert.That(renderer.TryScheduleParameter(1_025L, "filter", "frequencyHz", 900f), Is.True);
+            Assert.That(renderer.TryScheduleParameter(513L, new("tone/osc", "frequencyHz"), 440f), Is.True);
+            Assert.That(renderer.TryScheduleParameter(0L, new("hit", "trigger"), 0.9f), Is.True);
+            Assert.That(renderer.TryScheduleParameter(37L, new("filter", "frequencyHz"), 4_800f), Is.True);
+            Assert.That(renderer.TryScheduleParameter(199L, new("bed/noise", "gain"), 0.08f), Is.True);
+            Assert.That(renderer.TryScheduleParameter(1_025L, new("hit", "trigger"), 0.6f), Is.True);
+            Assert.That(renderer.TryScheduleParameter(1_025L, new("filter", "frequencyHz"), 900f), Is.True);
         }
 
         private static byte[] ToExactBytes(float[] samples)
@@ -218,7 +218,7 @@ namespace WallstopStudios.DxAudio.Tests.Editor
 
                 DspRenderer renderer = new();
                 Assert.That(renderer.TryPrepare(graph, inNode, outNode, SampleRate, blockFrames, Channels, Seed, TotalFrames, out string error), Is.True, error);
-                Assert.That(renderer.TryScheduleParameter(311L, "in", "frequencyHz", 5_000f), Is.True);
+                Assert.That(renderer.TryScheduleParameter(311L, new("in", "frequencyHz"), 5_000f), Is.True);
 
                 float[] output = new float[TotalFrames * Channels];
                 int written = 0;
@@ -258,10 +258,10 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             Assert.That(renderer.TryPrepare(graph, SampleRate, 64, Channels, 7UL, TotalFrames), Is.True);
 
             // Same-frame events: insertion order wins (0.5 then 0.8 -> 0.8 at frame 37).
-            Assert.That(renderer.TryScheduleEvent(new DspParameterEvent(37L, "src", "level", 0.5f)), Is.True);
-            Assert.That(renderer.TryScheduleEvent(new DspParameterEvent(37L, "src", "level", 0.8f)), Is.True);
+            Assert.That(renderer.TryScheduleParameter(37L, new("src", "level"), 0.5f), Is.True);
+            Assert.That(renderer.TryScheduleParameter(37L, new("src", "level"), 0.8f), Is.True);
             // Indexed chain effect targeting: only effect index 1 changes at frame 100.
-            Assert.That(renderer.TryScheduleParameter(100L, "fx", "1.gain", 0.5f), Is.True);
+            Assert.That(renderer.TryScheduleParameter(100L, new("fx", "1.gain"), 0.5f), Is.True);
 
             float[] output = RenderAllInChunks(renderer, TotalFrames, Channels, 23);
 
@@ -290,11 +290,11 @@ namespace WallstopStudios.DxAudio.Tests.Editor
 
             DspRenderer renderer = new();
             Assert.That(renderer.TryPrepare(graph, SampleRate, 64, 1, 1UL, TotalFrames), Is.True);
-            renderer.SetParameter("src", "level", 0.5f);
+            renderer.TrySetParameter(new("src", "level"), 0.5f);
 
             float[] output = new float[TotalFrames];
             Assert.That(renderer.Render(64, output, 0), Is.EqualTo(64));
-            renderer.SetParameter("src", "level", 0.9f);
+            renderer.TrySetParameter(new("src", "level"), 0.9f);
             Assert.That(renderer.Render(64, output, 64), Is.EqualTo(64));
 
             for (int i = 0; i < 64; ++i)
@@ -419,19 +419,19 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             Assert.That(renderer.TryPrepare(validGraph, SampleRate, int.MaxValue, 2, 1UL, 1024, out _), Is.False);
 
             // Scheduling while unprepared fails cleanly.
-            Assert.That(renderer.TryScheduleParameter(0L, "src", "level", 0.5f), Is.False);
+            Assert.That(renderer.TryScheduleParameter(0L, new("src", "level"), 0.5f), Is.False);
             Assert.That(renderer.Render(64, new float[128], 0), Is.Zero);
 
             // Prepare cleanly, then test invalid schedule and render calls.
             Assert.That(renderer.TryPrepare(validGraph, SampleRate, 64, 2, 1UL, 256, out string okError), Is.True, okError);
-            Assert.That(renderer.TryScheduleParameter(-1L, "src", "level", 0.5f), Is.False);
-            Assert.That(renderer.TryScheduleParameter(0L, "missing", "level", 0.5f), Is.False);
-            Assert.That(renderer.TryScheduleParameter(0L, "   ", "level", 0.5f), Is.False);
-            Assert.That(renderer.TryScheduleParameter(0L, "src", string.Empty, 0.5f), Is.False);
-            Assert.That(renderer.TryScheduleParameter(0L, "src", "   ", 0.5f), Is.False);
-            Assert.That(renderer.TryScheduleParameter(0L, "src", "bogus", 0.5f), Is.False);
-            Assert.That(renderer.TryScheduleParameter(0L, "src", "level", float.NaN), Is.False);
-            Assert.That(renderer.TryScheduleParameter(0L, "src", "level", float.PositiveInfinity), Is.False);
+            Assert.That(renderer.TryScheduleParameter(-1L, new("src", "level"), 0.5f), Is.False);
+            Assert.That(renderer.TryScheduleParameter(0L, new("missing", "level"), 0.5f), Is.False);
+            Assert.That(renderer.TryScheduleParameter(0L, new("   ", "level"), 0.5f), Is.False);
+            Assert.That(renderer.TryScheduleParameter(0L, new("src", string.Empty), 0.5f), Is.False);
+            Assert.That(renderer.TryScheduleParameter(0L, new("src", "   "), 0.5f), Is.False);
+            Assert.That(renderer.TryScheduleParameter(0L, new("src", "bogus"), 0.5f), Is.False);
+            Assert.That(renderer.TryScheduleParameter(0L, new("src", "level"), float.NaN), Is.False);
+            Assert.That(renderer.TryScheduleParameter(0L, new("src", "level"), float.PositiveInfinity), Is.False);
 
             Assert.That(renderer.Render(64, null, 0), Is.Zero);
             Assert.That(renderer.Render(0, new float[128], 0), Is.Zero);
@@ -442,10 +442,10 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             // Advance past frame 64, then reject scheduling in the past.
             float[] dest = new float[128];
             Assert.That(renderer.Render(64, dest, 0), Is.EqualTo(64));
-            Assert.That(renderer.TryScheduleParameter(10L, "src", "level", 0.9f), Is.False);
+            Assert.That(renderer.TryScheduleParameter(10L, new("src", "level"), 0.9f), Is.False);
 
             // ClearEvents clears pending timeline cleanly.
-            Assert.That(renderer.TryScheduleParameter(128L, "src", "level", 0.9f), Is.True);
+            Assert.That(renderer.TryScheduleParameter(128L, new("src", "level"), 0.9f), Is.True);
             Assert.That(renderer.ScheduledEventCount, Is.EqualTo(1));
             renderer.ClearEvents();
             Assert.That(renderer.ScheduledEventCount, Is.Zero);
@@ -474,20 +474,8 @@ namespace WallstopStudios.DxAudio.Tests.Editor
         }
 
         [Test]
-        public void ParameterEventValueEqualityAndInvalidChainIndexSyntaxAreHandledCleanly()
+        public void InvalidChainIndexSyntaxAndLateEventsAreHandledCleanly()
         {
-            DspParameterEvent a = new(10L, "osc", "frequencyHz", 440f);
-            DspParameterEvent b = new(10L, "osc", "frequencyHz", 440f);
-            DspParameterEvent c = new(11L, "osc", "frequencyHz", 440f);
-            DspParameterEvent nulls = new(0L, null, null, 0f);
-
-            Assert.That(a.Equals(b), Is.True);
-            Assert.That(a.Equals(c), Is.False);
-            Assert.That(a.Equals((object)b), Is.True);
-            Assert.That(a.GetHashCode(), Is.EqualTo(b.GetHashCode()));
-            Assert.That(nulls.NodePath, Is.EqualTo(string.Empty));
-            Assert.That(nulls.ParameterKey, Is.EqualTo(string.Empty));
-
             DspGraph graph = new();
             Assert.That(graph.TryAddSource(new ConstantSource(), "src", out int srcNode), Is.True);
             DspChain chain = new();
@@ -501,11 +489,11 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             string[] badKeys = { ".gain", "0.", "abc.gain", "1.gain", "999999999999.gain" };
             foreach (string badKey in badKeys)
             {
-                Assert.That(renderer.TryScheduleParameter(0L, "fx", badKey, 0.5f), Is.False, $"expected invalid key '{badKey}' to be refused");
+                Assert.That(renderer.TryScheduleParameter(0L, new("fx", badKey), 0.5f), Is.False, $"expected invalid key '{badKey}' to be refused");
             }
 
             // Events at or beyond TotalFrames are accepted on the timeline and do not fire before render completes.
-            Assert.That(renderer.TryScheduleParameter(128L, "src", "level", 0.9f), Is.True);
+            Assert.That(renderer.TryScheduleParameter(128L, new("src", "level"), 0.9f), Is.True);
             float[] output = RenderAllInChunks(renderer, 128, 1, 64);
             Assert.That(renderer.AppliedEventCount, Is.Zero);
             Assert.That(output[127], Is.EqualTo(0.25f).Within(1e-6f));
@@ -656,10 +644,10 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             Assert.That(renderer.TryPrepare(graph, SampleRate, 64, 1, 7UL, TotalFrames), Is.True);
 
             // Schedule unindexed key before rendering, render past frame 10, then schedule indexed key for the same effect.
-            Assert.That(renderer.TryScheduleParameter(10L, "fx", "frequencyHz", 4_000f), Is.True);
+            Assert.That(renderer.TryScheduleParameter(10L, new("fx", "frequencyHz"), 4_000f), Is.True);
             float[] firstPass = new float[TotalFrames];
             Assert.That(renderer.Render(64, firstPass, 0), Is.EqualTo(64));
-            Assert.That(renderer.TryScheduleParameter(100L, "fx", "1.frequencyHz", 2_000f), Is.True);
+            Assert.That(renderer.TryScheduleParameter(100L, new("fx", "1.frequencyHz"), 2_000f), Is.True);
             Assert.That(renderer.Render(TotalFrames - 64, firstPass, 64), Is.EqualTo(TotalFrames - 64));
 
             renderer.Reset();
@@ -685,10 +673,10 @@ namespace WallstopStudios.DxAudio.Tests.Editor
 
             DspRenderer renderer = new();
             Assert.That(renderer.TryPrepare(graph, SampleRate, 32, 1, 1UL, TotalFrames), Is.True);
-            Assert.That(renderer.TryScheduleParameter(0L, "fx", "bogus", 0.5f), Is.False);
-            Assert.That(renderer.TryScheduleParameter(0L, "fx", "0.bogus", 0.5f), Is.False);
-            Assert.That(renderer.TryScheduleParameter(0L, "fx", "0.   ", 0.5f), Is.False);
-            Assert.That(renderer.TryScheduleParameter(16L, "fx", "gain", 0.5f), Is.True);
+            Assert.That(renderer.TryScheduleParameter(0L, new("fx", "bogus"), 0.5f), Is.False);
+            Assert.That(renderer.TryScheduleParameter(0L, new("fx", "0.bogus"), 0.5f), Is.False);
+            Assert.That(renderer.TryScheduleParameter(0L, new("fx", "0.   "), 0.5f), Is.False);
+            Assert.That(renderer.TryScheduleParameter(16L, new("fx", "gain"), 0.5f), Is.True);
 
             float[] firstPass = RenderAllInChunks(renderer, TotalFrames, 1, 32);
             Assert.That(firstGain.Gain, Is.EqualTo(0.5f).Within(1e-6f));
@@ -719,11 +707,11 @@ namespace WallstopStudios.DxAudio.Tests.Editor
 
             DspRenderer renderer = new();
             Assert.That(renderer.TryPrepare(graph, SampleRate, 32, 1, 1UL, TotalFrames), Is.True);
-            Assert.That(renderer.TryScheduleParameter(10L, "fx", "0.gain", 0.5f), Is.True);
+            Assert.That(renderer.TryScheduleParameter(10L, new("fx", "0.gain"), 0.5f), Is.True);
 
             float[] firstPass = new float[TotalFrames];
             Assert.That(renderer.Render(32, firstPass, 0), Is.EqualTo(32));
-            Assert.That(renderer.TryScheduleParameter(50L, "fx", "1.gain", 0.25f), Is.True);
+            Assert.That(renderer.TryScheduleParameter(50L, new("fx", "1.gain"), 0.25f), Is.True);
             Assert.That(renderer.Render(32, firstPass, 32), Is.EqualTo(32));
 
             renderer.Reset();
@@ -756,7 +744,7 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             Assert.That(renderer.IsPrepared, Is.False);
             Assert.That(renderer.Render(32, output, 32), Is.Zero);
             Assert.That(renderer.RenderedFrames, Is.EqualTo(32));
-            Assert.That(renderer.TryScheduleParameter(64L, "src", "level", 0.9f), Is.False);
+            Assert.That(renderer.TryScheduleParameter(64L, new("src", "level"), 0.9f), Is.False);
 
             // Renaming a node path or instance index after prepare must also invalidate the renderer so stale seeds are never reused.
             DspGraph renameGraph = new();
@@ -767,7 +755,7 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             Assert.That(renameGraph.TrySetNodePath(noiseNode, "b", 1UL), Is.True);
             Assert.That(renameRenderer.IsPrepared, Is.False);
             Assert.That(renameRenderer.Render(64, output, 0), Is.Zero);
-            Assert.That(renameRenderer.TryScheduleParameter(0L, "b", "gain", 0.5f), Is.False);
+            Assert.That(renameRenderer.TryScheduleParameter(0L, new("b", "gain"), 0.5f), Is.False);
         }
 
         [Test]
@@ -810,16 +798,16 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             for (int index = 0; index < DspRenderer.MaximumParameterBaselines; ++index)
             {
                 string key = $"k{index}";
-                Assert.That(renderer.TryScheduleParameter(0L, "dyn", key, 1f), Is.True);
+                Assert.That(renderer.TryScheduleParameter(0L, new("dyn", key), 1f), Is.True);
                 renderer.ClearEvents();
             }
 
             // A new distinct readable key past the cap must be rejected before inserting the event.
-            Assert.That(renderer.TryScheduleParameter(0L, "dyn", "overflowKey", 1f), Is.False);
+            Assert.That(renderer.TryScheduleParameter(0L, new("dyn", "overflowKey"), 1f), Is.False);
             Assert.That(renderer.ScheduledEventCount, Is.Zero);
 
             // Reusing an already-tracked key still succeeds at the cap.
-            Assert.That(renderer.TryScheduleParameter(0L, "dyn", "k0", 2f), Is.True);
+            Assert.That(renderer.TryScheduleParameter(0L, new("dyn", "k0"), 2f), Is.True);
             Assert.That(renderer.ScheduledEventCount, Is.EqualTo(1));
         }
 
@@ -834,7 +822,7 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             Assert.That(graph.TryAddSource(tone, "tone", out int node), Is.True);
             DspRenderer renderer = new();
             Assert.That(renderer.TryPrepare(graph, SampleRate, 16, 1, 3UL, 16L), Is.True);
-            Assert.That(renderer.TryScheduleParameter(3, "tone", "level", 0.25f), Is.True);
+            Assert.That(renderer.TryScheduleParameter(3, new("tone", "level"), 0.25f), Is.True);
             int first = setter ? 1 : 3;
             int calls = 0;
             void Schedule()
@@ -844,16 +832,16 @@ namespace WallstopStudios.DxAudio.Tests.Editor
                 tone.OnLevel = null;
                 Assert.That(graph.TrySetNodePath(node, "other"), Is.False);
                 Assert.That(renderer.NextSchedulableFrame, Is.EqualTo(first));
-                Assert.That(renderer.TryScheduleParameter(first - 1, "tone", "level", 0f), Is.False);
-                Assert.That(renderer.TrySetParameter("tone", "level", 0f), Is.False);
-                Assert.That(renderer.TryScheduleParameter(first, "tone", "level", 0.625f), Is.True);
-                Assert.That(renderer.TryScheduleParameter(first, "tone", "level", 0.75f), Is.True);
+                Assert.That(renderer.TryScheduleParameter(first - 1, new("tone", "level"), 0f), Is.False);
+                Assert.That(renderer.TrySetParameter(new("tone", "level"), 0f), Is.False);
+                Assert.That(renderer.TryScheduleParameter(first, new("tone", "level"), 0.625f), Is.True);
+                Assert.That(renderer.TryScheduleParameter(first, new("tone", "level"), 0.75f), Is.True);
             }
 
             if (setter)
             {
                 tone.OnLevel = Schedule;
-                Assert.That(renderer.TryScheduleParameter(0L, "tone", "level", 1f), Is.True);
+                Assert.That(renderer.TryScheduleParameter(0L, new("tone", "level"), 1f), Is.True);
             }
             else
             {
@@ -891,8 +879,8 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             producer.Render(samples, 1, 1, 0);
             Assert.That(producer.RenderedFrames, Is.EqualTo(1));
             Assert.That(producer.NextSchedulableFrame, Is.EqualTo(16));
-            Assert.That(producer.TryScheduleParameter(producer.RenderedFrames, "tone", "level", 0.5f), Is.False);
-            Assert.That(producer.TryScheduleParameter(producer.NextSchedulableFrame, "tone", "level", 0.5f), Is.True);
+            Assert.That(producer.TryScheduleParameter(producer.RenderedFrames, new("tone", "level"), 0.5f), Is.False);
+            Assert.That(producer.TryScheduleParameter(producer.NextSchedulableFrame, new("tone", "level"), 0.5f), Is.True);
             producer.Render(samples, 16, 1, 1);
             Assert.That(samples[14], Is.EqualTo(1f));
             Assert.That(samples[15], Is.EqualTo(0.5f));
@@ -909,7 +897,7 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             DspRenderer renderer = new();
             Assert.That(renderer.TryPrepare(graph, SampleRate, 32, 1, 3UL, 32L), Is.True);
             int count = 0;
-            while (count < DspRenderer.MaximumScheduledEvents - 1 && renderer.TryScheduleParameter(0L, "tone", "level", 0f))
+            while (count < DspRenderer.MaximumScheduledEvents - 1 && renderer.TryScheduleParameter(0L, new("tone", "level"), 0f))
             {
                 ++count;
             }
@@ -918,9 +906,9 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             tone.OnLookup = () =>
             {
                 tone.OnLookup = null;
-                Assert.That(renderer.TryScheduleParameter(1L, "tone", "level", 1f), Is.False);
+                Assert.That(renderer.TryScheduleParameter(1L, new("tone", "level"), 1f), Is.False);
             };
-            Assert.That(renderer.TryScheduleParameter(0L, "tone", "extra", 0.5f), Is.True);
+            Assert.That(renderer.TryScheduleParameter(0L, new("tone", "extra"), 0.5f), Is.True);
             Assert.That(renderer.ScheduledEventCount, Is.EqualTo(DspRenderer.MaximumScheduledEvents));
             float[] samples = new float[2];
             Assert.That(renderer.Render(2, samples, 0), Is.EqualTo(2));
@@ -936,7 +924,7 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             Assert.That(graph.TryAddSource(tone, "tone", out _), Is.True);
             DspRenderer renderer = new();
             Assert.That(renderer.TryPrepare(graph, SampleRate, 32, 1, 3UL, 32L), Is.True);
-            Assert.That(renderer.TryScheduleParameter(0L, "tone", "level", 1f), Is.True);
+            Assert.That(renderer.TryScheduleParameter(0L, new("tone", "level"), 1f), Is.True);
             if (setter)
             {
                 tone.OnLevel = () => throw new InvalidOperationException();
@@ -952,7 +940,7 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             Assert.That(renderer.NextSchedulableFrame, Is.Zero);
             tone.OnRender = null;
             tone.OnLevel = null;
-            Assert.That(renderer.TryScheduleParameter(0L, "tone", "level", 0.5f), Is.True);
+            Assert.That(renderer.TryScheduleParameter(0L, new("tone", "level"), 0.5f), Is.True);
             Assert.That(renderer.Render(32, samples, 0), Is.EqualTo(32));
             Assert.That(samples, Is.All.EqualTo(0.5f));
         }

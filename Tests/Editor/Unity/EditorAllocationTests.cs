@@ -325,7 +325,7 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             using MadeObjects made = new();
             DspNoiseAsset noise = made.Track(DspNoiseAsset.Create(DspNoiseOptions.Default));
             DspGraphAsset graph = made.Track(DspGraphAsset.CreateSourceGraph(new[] { DspGraphNode.ForSource("noise", noise) }, null, "noise"));
-            SfxRenderRecipe recipe = new(graph, knobs: new[] { new SfxRenderKnob("noise", "gain", 0.25f) });
+            SfxRenderRecipe recipe = new(graph, knobs: new[] { new SfxRenderKnob(new("noise", "gain"), 0.25f) });
             SfxCue cue = made.Track(SfxCue.Create(new SfxCueOptions(new[] { SfxVariant.FromRecipe(recipe) })));
             DspAuditionPanel panel = new(null, null);
             panel.SetTarget(cue);
@@ -341,7 +341,7 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             AllocationCounter.AssertNoAllocations(compare, MeasuredCalls, "Comparing a recipe with its audition baseline");
             Assert.That(matches, Is.True, "The comparison must still match after measuring.");
 
-            recipe.KnobsList[0] = new SfxRenderKnob("noise", "gain", 0.5f);
+            recipe.KnobsList[0] = new SfxRenderKnob(new("noise", "gain"), 0.5f);
 
             Assert.That(panel.CanPlayComparison, Is.False);
         }

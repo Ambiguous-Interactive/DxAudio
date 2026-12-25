@@ -27,6 +27,9 @@ namespace WallstopStudios.DxAudio
             && AudioMath.IsFinite(_maximumValue)
             && _minimumValue <= _maximumValue;
 
+        /// <summary>The parameter targeted by this range.</summary>
+        internal DspParameterAddress Address => new(_nodePath, _parameterKey);
+
         [SerializeField]
         [Tooltip("Name of the source or chain node in the graph asset.")]
         private string _nodePath;
@@ -43,10 +46,10 @@ namespace WallstopStudios.DxAudio
         [Tooltip("Upper bound of the parameter variation range.")]
         private float _maximumValue;
 
-        public SfxRenderKnobRange(string nodePath, string parameterKey, float minimumValue, float maximumValue)
+        public SfxRenderKnobRange(in DspParameterAddress address, float minimumValue, float maximumValue)
         {
-            _nodePath = nodePath ?? string.Empty;
-            _parameterKey = parameterKey ?? string.Empty;
+            _nodePath = address.Node.Text;
+            _parameterKey = address.KeyText;
             _minimumValue = minimumValue;
             _maximumValue = maximumValue;
         }

@@ -425,23 +425,15 @@ namespace WallstopStudios.DxAudio
             return bus != null && bus.TrySetParameter(effectIndex, parameterKey, value);
         }
 
-        /// <summary>Sets <paramref name="parameterKey" /> on the node at <paramref name="nodePath" /> of the running <see cref="Graph" />.</summary>
+        /// <summary>Sets the parameter at <paramref name="address" /> in the running <see cref="Graph" />.</summary>
         /// <remarks>
-        /// A source node takes the key itself, and a chain node sets it on every effect that accepts it. Works as
+        /// In a chain, an address with no effect sets every effect that accepts the key. Works as
         /// <see cref="TrySetChainParameter(string, float)" /> does otherwise.
         /// </remarks>
-        public bool TrySetGraphParameter(string nodePath, string parameterKey, float value)
+        public bool TrySetGraphParameter(in DspParameterAddress address, float value)
         {
             DspGraphSlot graph = Volatile.Read(ref _runningGraph);
-            return graph != null && graph.TrySetParameter(nodePath, parameterKey, value);
-        }
-
-        /// <summary>Sets <paramref name="parameterKey" /> on the effect at <paramref name="effectIndex" /> of the chain node at <paramref name="nodePath" />.</summary>
-        /// <remarks>Works as <see cref="TrySetGraphParameter(string, string, float)" /> does, on one effect of a chain node.</remarks>
-        public bool TrySetGraphParameter(string nodePath, int effectIndex, string parameterKey, float value)
-        {
-            DspGraphSlot graph = Volatile.Read(ref _runningGraph);
-            return graph != null && graph.TrySetParameter(nodePath, effectIndex, parameterKey, value);
+            return graph != null && graph.TrySetParameter(address, value);
         }
 
         /// <summary>Runs <paramref name="buffer" /> through the chains in order, in place.</summary>

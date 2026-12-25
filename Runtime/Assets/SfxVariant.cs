@@ -130,11 +130,11 @@ namespace WallstopStudios.DxAudio
 
             // Precompute range hashes and deduplicated knob layout once across all variants in O(B + R).
             int variationRangeCount = variationRanges != null ? variationRanges.Count : 0;
-            Dictionary<KnobKey, int> rangeSlotByKey = null;
+            Dictionary<DspParameterAddress, int> rangeSlotByKey = null;
             List<RangePlan> rangePlans = null;
             if (0 < variationRangeCount)
             {
-                rangeSlotByKey = new Dictionary<KnobKey, int>(variationRangeCount);
+                rangeSlotByKey = new Dictionary<DspParameterAddress, int>(variationRangeCount);
                 rangePlans = new List<RangePlan>(variationRangeCount);
                 foreach (SfxRenderKnobRange range in variationRanges.AsDxAudioEnumerable())
                 {
@@ -143,7 +143,7 @@ namespace WallstopStudios.DxAudio
                         continue;
                     }
 
-                    KnobKey key = new(range.NodePath, range.ParameterKey);
+                    DspParameterAddress key = range.Address;
                     if (rangeSlotByKey.TryGetValue(key, out int existingIndex))
                     {
                         RangePlan existing = rangePlans[existingIndex];
@@ -164,7 +164,7 @@ namespace WallstopStudios.DxAudio
                 staticKnobs = new List<SfxRenderKnob>(baseKnobCount);
                 foreach (SfxRenderKnob knob in baseKnobs)
                 {
-                    if (rangeSlotByKey != null && rangeSlotByKey.ContainsKey(new KnobKey(knob.NodePath, knob.ParameterKey)))
+                    if (rangeSlotByKey != null && rangeSlotByKey.ContainsKey(knob.Address))
                     {
                         continue;
                     }
@@ -191,7 +191,7 @@ namespace WallstopStudios.DxAudio
                     ulong rangeSeed = SfxRandomSeeds.Derive(variantSeed, plan.NodeHash, plan.ParamHash);
                     SfxXoshiro256StarStar rng = new(rangeSeed);
                     float sampled = plan.Range.Sample((float)rng.NextDouble());
-                    knobs.Add(new SfxRenderKnob(plan.Range.NodePath, plan.Range.ParameterKey, sampled));
+                    knobs.Add(new SfxRenderKnob(plan.Range.Address, sampled));
                 }
 
                 SfxRenderRecipe derived = SfxRenderRecipe.CreateWithOwnedKnobs(
@@ -217,36 +217,6 @@ namespace WallstopStudios.DxAudio
         internal bool MatchesContext(string context)
         {
             return string.Equals(_context ?? string.Empty, context ?? string.Empty, StringComparison.Ordinal);
-        }
-
-        private readonly struct KnobKey : IEquatable<KnobKey>
-        {
-            public readonly string NodePath;
-            public readonly string ParameterKey;
-
-            public KnobKey(string nodePath, string parameterKey)
-            {
-                NodePath = nodePath ?? string.Empty;
-                ParameterKey = parameterKey ?? string.Empty;
-            }
-
-            public bool Equals(KnobKey other)
-            {
-                return string.Equals(NodePath, other.NodePath, StringComparison.Ordinal) && string.Equals(ParameterKey, other.ParameterKey, StringComparison.Ordinal);
-            }
-
-            public override bool Equals(object obj)
-            {
-                return obj is KnobKey other && Equals(other);
-            }
-
-            public override int GetHashCode()
-            {
-                DxAudioHashCode hash = new();
-                hash.Add(NodePath);
-                hash.Add(ParameterKey);
-                return hash.ToHashCode();
-            }
         }
 
         private readonly struct RangePlan

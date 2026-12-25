@@ -308,6 +308,8 @@ a change to the cue's chain or to the bus that every voice shares.
 
 To change one setting while a host plays, call `TrySetChainParameter`, `TrySetPlayChainParameter`, `TrySetBusParameter`,
 or `TrySetGraphParameter` on the `AudioFilterHost`. `AudioMixBus.TrySetParameter` does the same for the mix bus.
+`TrySetGraphParameter` takes a [`DspParameterAddress`](synthesis.md#name-a-node-or-a-parameter), such as
+`new("branch", "frequencyHz", 1)` for the second effect of the node `branch`.
 
 - The value goes into every block shape the host prepared, so a mono block and a stereo block sound the same.
 - A change lasts until the stage is assigned again. A player assigns the chain and the graph and clears the play chain

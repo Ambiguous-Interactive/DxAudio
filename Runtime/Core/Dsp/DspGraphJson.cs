@@ -746,7 +746,7 @@ namespace WallstopStudios.DxAudio
                     float attenuator = ReadOptionalFloat(edgeObj, "attenuator", to, 1f, errors);
                     float offset = ReadOptionalFloat(edgeObj, "offset", to, 0f, errors);
                     int targetEffectIndex = ReadOptionalInt(edgeObj, "targetEffectIndex", to, -1, errors);
-                    edges.Add(DspModuleEdgeDefinition.ForModulation(from, to, keyVal.StringValue, attenuator, offset, targetEffectIndex));
+                    edges.Add(DspModuleEdgeDefinition.ForModulation(from, DspParameterAddress.OfEdge(to, keyVal.StringValue, targetEffectIndex), attenuator, offset));
                     continue;
                 }
 

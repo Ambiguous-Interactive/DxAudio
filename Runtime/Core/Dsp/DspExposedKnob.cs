@@ -14,6 +14,9 @@ namespace WallstopStudios.DxAudio
             && MinimumValue <= DefaultValue
             && DefaultValue <= MaximumValue;
 
+        /// <summary>The parameter that this knob sets.</summary>
+        internal DspParameterAddress Address => new(NodePath, ParameterKey);
+
         /// <summary>Unique knob name used by parent module nodes and vibes.</summary>
         public string Name;
 

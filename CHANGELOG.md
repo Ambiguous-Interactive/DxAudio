@@ -13,6 +13,7 @@ All notable changes to this package are documented here. The format follows [Kee
 - Add `DspStepPattern`, which reads step patterns from text, numbers or `Hits`, compares them by their steps and names a step that is not valid ([#558](https://github.com/Ambiguous-Interactive/DxAudio/issues/558)).
 - Add `DspSourceAsset.Problem`, so graph checks, cue bakes, the Studio and JSON exports say why a source asset creates no source, such as the step that is not a number ([#560](https://github.com/Ambiguous-Interactive/DxAudio/issues/560)).
 - Read the settings of a chorus, delay, noise gate, phaser, reverb, stereo width or tremolo asset from code, through a property such as `DspReverbAsset.WetLevel` ([#548](https://github.com/Ambiguous-Interactive/DxAudio/issues/548)).
+- Add `DspParameterAddress`, one value for the node, the key and the chain effect of a graph parameter, and make a graph edge from two nodes or from their names ([#558](https://github.com/Ambiguous-Interactive/DxAudio/issues/558)).
 - List the accepted names of each enum property under `choices` in the graph JSON specification ([#533](https://github.com/Ambiguous-Interactive/DxAudio/issues/533)).
 
 ### Changed
@@ -31,6 +32,9 @@ All notable changes to this package are documented here. The format follows [Kee
 - **Breaking:** Remove the loose parameters of `DspBitCrusherAsset`, `DspCompressorAsset`, `DspDistortionAsset`, `DspFilterAsset`, `DspLimiterAsset` and `DspNoiseGateAsset` `Create`; pass an options struct instead, as in `DspLimiterAsset.Create(new DspLimiterOptions { CeilingDecibels = -3f })` ([#548](https://github.com/Ambiguous-Interactive/DxAudio/issues/548)).
 - **Breaking:** Remove `DspLimiter.Ceiling`, a linear gain; set `DspLimiter.CeilingDecibels`, from -48 to 0 dB, instead ([#548](https://github.com/Ambiguous-Interactive/DxAudio/issues/548)).
 - **Breaking:** Remove `DspLoopRenderer.CreateDrumPatternModule`; pass a `DspDrumPatternOptions` to `TryCreateDrumPatternModule`, which refuses a pattern that does not repeat evenly in `Bars` instead of making the loop longer ([#558](https://github.com/Ambiguous-Interactive/DxAudio/issues/558)).
+- **Breaking:** Remove the separate node, key and effect arguments of each call that takes a graph parameter, such as `TrySetParameter`, `ForModulation` and `new SfxRenderKnob`; pass one address instead, as in `voice.TrySetParameter(new("kick", "gain"), 0.5f)` ([#558](https://github.com/Ambiguous-Interactive/DxAudio/issues/558)).
+- **Breaking:** Remove the slot overloads of `DspLiveVoice.TrySetParameter` and `DspLiveParameterChannel.TryWrite`; call `TrySetBoundParameter` and `TryWriteBound` instead ([#558](https://github.com/Ambiguous-Interactive/DxAudio/issues/558)).
+- **Breaking:** Remove `DspRenderer.SetParameter`, `DspRenderer.TryScheduleEvent` and `DspParameterEvent`; call `TrySetParameter` or `TryScheduleParameter` instead ([#558](https://github.com/Ambiguous-Interactive/DxAudio/issues/558)).
 - **Breaking:** Remove `DspStepSequencer.TryValidatePattern` and `DspStepSequencerAsset.HasValidPattern`; read `IsValid` of a `DspStepPattern`, the new type of the asset's `Pattern`, where blank text is no longer the default pattern ([#558](https://github.com/Ambiguous-Interactive/DxAudio/issues/558)).
 
 ### Fixed

@@ -2,7 +2,6 @@ namespace WallstopStudios.DxAudio
 {
     using System;
     using System.Collections.Generic;
-    using System.Globalization;
     using System.Runtime.CompilerServices;
     using System.Threading;
     using UnityEngine;
@@ -195,10 +194,9 @@ namespace WallstopStudios.DxAudio
         }
 
         /// <summary>
-        /// Binds <paramref name="nodePath"/> and <paramref name="parameterKey"/> to a fixed slot and warms its baseline
-        /// so subsequent calls to <see cref="TrySetParameter(int, float)"/> allocate zero bytes.
+        /// Binds <paramref name="address"/> to a fixed slot and warms its baseline so subsequent calls to <see cref="TrySetBoundParameter"/> allocate zero bytes.
         /// </summary>
-        public bool TryBindParameter(string nodePath, string parameterKey, out int parameterSlot)
+        public bool TryBindParameter(in DspParameterAddress address, out int parameterSlot)
         {
             if (!TryResume() || _channel == null)
             {
@@ -211,7 +209,7 @@ namespace WallstopStudios.DxAudio
             _busy = true;
             try
             {
-                bool warmed = _producer.WarmParameter(nodePath, parameterKey);
+                bool warmed = _producer.WarmParameter(address);
                 completed = true;
                 if (!warmed)
                 {
@@ -219,7 +217,7 @@ namespace WallstopStudios.DxAudio
                     return false;
                 }
 
-                return _channel.TryBind(nodePath, parameterKey, out parameterSlot);
+                return _channel.TryBind(address, out parameterSlot);
             }
             finally
             {
@@ -227,22 +225,22 @@ namespace WallstopStudios.DxAudio
             }
         }
 
-        /// <summary>Enqueues a latest-wins parameter target by node path and parameter key.</summary>
-        public bool TrySetParameter(string nodePath, string parameterKey, float value)
+        /// <summary>Enqueues a latest-wins target for the parameter at <paramref name="address"/>.</summary>
+        public bool TrySetParameter(in DspParameterAddress address, float value)
         {
             DspLiveParameterChannel channel = PostingChannel;
-            return channel != null && channel.TryWrite(nodePath, parameterKey, value) && ReferenceEquals(Volatile.Read(ref _channel), channel);
+            return channel != null && channel.TryWrite(address, value) && ReferenceEquals(Volatile.Read(ref _channel), channel);
         }
 
         /// <summary>Enqueues a latest-wins parameter target into a pre-bound slot with O(1) cost and zero allocations.</summary>
-        public bool TrySetParameter(int parameterSlot, float value)
+        public bool TrySetBoundParameter(int parameterSlot, float value)
         {
             DspLiveParameterChannel channel = PostingChannel;
-            return channel != null && channel.TryWrite(parameterSlot, value) && ReferenceEquals(Volatile.Read(ref _channel), channel);
+            return channel != null && channel.TryWriteBound(parameterSlot, value) && ReferenceEquals(Volatile.Read(ref _channel), channel);
         }
 
         /// <summary>Schedules a sample-accurate parameter event on the underlying renderer timeline.</summary>
-        public bool TryScheduleParameter(long frame, string nodePath, string parameterKey, float value)
+        public bool TryScheduleParameter(long frame, in DspParameterAddress address, float value)
         {
             if (!TryResume())
             {
@@ -255,7 +253,7 @@ namespace WallstopStudios.DxAudio
             _busy = true;
             try
             {
-                scheduled = _producer.TryScheduleParameter(frame, nodePath, parameterKey, value) && !_producer.Renderer.StopPending;
+                scheduled = _producer.TryScheduleParameter(frame, address, value) && !_producer.Renderer.StopPending;
                 completed = true;
             }
             finally
@@ -669,7 +667,6 @@ namespace WallstopStudios.DxAudio
                 }
 
                 // Never turn an old level into a trigger on an edited graph.
-                string target = key;
                 bool readable;
                 bool hidden;
                 if (effect < 0 && _preparedGraph.TryGetSource(node, out DspSource source))
@@ -683,14 +680,13 @@ namespace WallstopStudios.DxAudio
                     hidden =
                         !readable
                         && (chain.TryGetParameterDescriptor(effect, key, out DspParameterDescriptor descriptor) ? !descriptor.IsWriteOnly : chain.SupportsParameter(effect, key));
-                    target = effect.ToString(CultureInfo.InvariantCulture) + "." + key;
                 }
                 else
                 {
                     continue;
                 }
 
-                if (hidden || (readable && !_producer.TryApplyParameter(path, target, value)))
+                if (hidden || (readable && !_producer.TryApplyParameter(new(path, key, effect < 0 ? null : effect), value)))
                 {
                     return false;
                 }
@@ -912,17 +908,17 @@ namespace WallstopStudios.DxAudio
             _boundLevels ??= new(_channel.BoundCount);
             for (int slot = _boundLevels.Count; slot < _channel.BoundCount; ++slot)
             {
-                _boundLevels.Add(_channel.TryGetBoundSlot(slot, out string path, out string key) ? InspectLevel(slot, path, key) : null);
+                _boundLevels.Add(_channel.TryGetBoundSlot(slot, out DspParameterAddress address) ? InspectLevel(slot, address) : null);
             }
         }
 
-        private bool? InspectLevel(int slot, string path, string key)
+        private bool? InspectLevel(int slot, in DspParameterAddress address)
         {
             DspRenderer renderer = _producer.Renderer;
             using DspGraph.ControlScope controls = renderer.EnterControls();
             try
             {
-                (_, _, string resolved, LiveParameterKind kind, _) = renderer.ResolveLiveTarget(slot, path, key, inspectOnly: true);
+                (_, _, string resolved, LiveParameterKind kind, _) = renderer.ResolveLiveTarget(slot, address, inspectOnly: true);
                 return resolved == null ? null : kind is not (LiveParameterKind.Hit or LiveParameterKind.Mixed);
             }
             finally
@@ -1041,13 +1037,13 @@ namespace WallstopStudios.DxAudio
                 int boundCount = _channel.BoundCount;
                 for (int slot = 0; slot < boundCount; ++slot)
                 {
-                    if (_channel.TryGetBoundSlot(slot, out string boundPath, out string boundKey))
+                    if (_channel.TryGetBoundSlot(slot, out DspParameterAddress address))
                     {
-                        _ = _producer.WarmParameter(boundPath, boundKey);
+                        _ = _producer.WarmParameter(address);
                         // An asset edit can change a level to a write-only trigger or vice versa.
                         if (_boundLevels != null)
                         {
-                            bool? level = InspectLevel(slot, boundPath, boundKey);
+                            bool? level = InspectLevel(slot, address);
                             if (!level.HasValue || _boundLevels.Count <= slot || _boundLevels[slot] != level)
                             {
                                 _channel.DiscardPending(slot);

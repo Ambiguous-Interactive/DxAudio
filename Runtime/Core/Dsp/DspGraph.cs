@@ -326,13 +326,14 @@ namespace WallstopStudios.DxAudio
         }
 
         /// <summary>Finds a node by its explicit or default index path using ordinal comparison.</summary>
-        public bool TryFindNode(string path, out int node)
+        public bool TryFindNode(DspNodePath path, out int node)
         {
-            if (!string.IsNullOrWhiteSpace(path))
+            string text = path.Text;
+            if (!string.IsNullOrWhiteSpace(text))
             {
                 for (int index = 0; index < NodeCount; ++index)
                 {
-                    if (string.Equals(GetNodePath(index), path, StringComparison.Ordinal))
+                    if (string.Equals(GetNodePath(index), text, StringComparison.Ordinal))
                     {
                         node = index;
                         return true;

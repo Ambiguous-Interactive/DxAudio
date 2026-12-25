@@ -2304,7 +2304,7 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             Assert.That(host.TrySetChainParameter("frequencyHz", 500f), Is.False, "no chain runs yet");
             Assert.That(host.TrySetPlayChainParameter("frequencyHz", 500f), Is.False);
             Assert.That(host.TrySetBusParameter("frequencyHz", 500f), Is.False);
-            Assert.That(host.TrySetGraphParameter("branch", "frequencyHz", 500f), Is.False);
+            Assert.That(host.TrySetGraphParameter(new("branch", "frequencyHz"), 500f), Is.False);
 
             host.Chain = Chain(
                 made,
@@ -2321,9 +2321,11 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             Assert.That(host.TrySetPlayChainParameter(0, "quality", 2.5f), Is.True);
             Assert.That(host.TrySetBusParameter("frequencyHz", 600f), Is.True);
             Assert.That(host.TrySetBusParameter(0, "quality", 1.75f), Is.True);
-            Assert.That(host.TrySetGraphParameter("branch", "frequencyHz", 1_100f), Is.True);
-            Assert.That(host.TrySetGraphParameter("branch", 1, "frequencyHz", 2_200f), Is.True);
-            Assert.That(host.TrySetGraphParameter("osc", "gain", 0.65f), Is.True);
+            Assert.That(host.TrySetGraphParameter(new("branch", "frequencyHz"), 1_100f), Is.True);
+            Assert.That(host.TrySetGraphParameter(new("branch", "frequencyHz", 1), 2_200f), Is.True);
+            Assert.That(host.TrySetGraphParameter(new("branch", "quality"), 0.9f), Is.True);
+            Assert.That(host.TrySetGraphParameter(new("branch", "0.quality"), 1.4f), Is.True, "text can name the effect");
+            Assert.That(host.TrySetGraphParameter(new("osc", "gain"), 0.65f), Is.True);
 
             foreach (int channels in Shapes(host))
             {
@@ -2337,6 +2339,8 @@ namespace WallstopStudios.DxAudio.Tests.Editor
                 Assert.That(ChainValue(host.LiveBusChain, 0, "quality"), Is.EqualTo(1.75f).Within(1e-3f), "bus quality" + shape);
                 Assert.That(GraphChainValue(host.LiveGraph, "branch", 0, "frequencyHz"), Is.EqualTo(1_100f).Within(1e-3f), "graph effect 0" + shape);
                 Assert.That(GraphChainValue(host.LiveGraph, "branch", 1, "frequencyHz"), Is.EqualTo(2_200f).Within(1e-3f), "graph effect 1" + shape);
+                Assert.That(GraphChainValue(host.LiveGraph, "branch", 0, "quality"), Is.EqualTo(1.4f).Within(1e-3f), "graph quality 0" + shape);
+                Assert.That(GraphChainValue(host.LiveGraph, "branch", 1, "quality"), Is.EqualTo(0.9f).Within(1e-3f), "graph quality 1" + shape);
                 Assert.That(GraphSourceValue(host.LiveGraph, "osc", "gain"), Is.EqualTo(0.65f).Within(1e-3f), "graph source" + shape);
             }
 
@@ -2349,11 +2353,12 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             Assert.That(host.TrySetChainParameter(2, "frequencyHz", 500f), Is.False);
             Assert.That(host.TrySetPlayChainParameter(1, "frequencyHz", 500f), Is.False);
             Assert.That(host.TrySetBusParameter("frequencyHz", float.NegativeInfinity), Is.False);
-            Assert.That(host.TrySetGraphParameter("missing", "frequencyHz", 500f), Is.False);
-            Assert.That(host.TrySetGraphParameter(null, "frequencyHz", 500f), Is.False);
-            Assert.That(host.TrySetGraphParameter("branch", 9, "frequencyHz", 500f), Is.False);
-            Assert.That(host.TrySetGraphParameter("osc", 0, "gain", 0.5f), Is.False, "a source node has no effect index");
-            Assert.That(host.TrySetGraphParameter("branch", "frequencyHz", float.NaN), Is.False);
+            Assert.That(host.TrySetGraphParameter(new("missing", "frequencyHz"), 500f), Is.False);
+            Assert.That(host.TrySetGraphParameter(new(null, "frequencyHz"), 500f), Is.False);
+            Assert.That(host.TrySetGraphParameter(new("branch", "frequencyHz", 2), 500f), Is.False);
+            Assert.That(host.TrySetGraphParameter(new("branch", "frequencyHz", -1), 500f), Is.False, "-1 is not each effect");
+            Assert.That(host.TrySetGraphParameter(new("osc", "gain", 0), 0.5f), Is.False, "a source node has no effect index");
+            Assert.That(host.TrySetGraphParameter(new("branch", "frequencyHz"), float.NaN), Is.False);
             Assert.That(ChainValue(host.LiveChain, 0, "frequencyHz"), Is.EqualTo(900f).Within(1e-3f), "a refused call leaves the value");
         }
 
@@ -2379,8 +2384,8 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             Assert.That(host.TrySetChainParameter(1, "customGain", 0.2f), Is.True, "an effect with its own parameter methods takes part");
             Assert.That(host.TrySetPlayChainParameter("frequencyHz", 420f), Is.True);
             Assert.That(host.TrySetBusParameter("frequencyHz", 610f), Is.True);
-            Assert.That(host.TrySetGraphParameter("branch", "frequencyHz", 380f), Is.True);
-            Assert.That(host.TrySetGraphParameter("osc", "gain", 0.6f), Is.True);
+            Assert.That(host.TrySetGraphParameter(new("branch", "frequencyHz"), 380f), Is.True);
+            Assert.That(host.TrySetGraphParameter(new("osc", "gain"), 0.6f), Is.True);
 
             host.RestartEffects();
             AssertStages(host, new StageValues(650f, 0.2f, 420f, 610f, 380f, 0.6f), "a restart keeps the play's changes");
@@ -2422,7 +2427,7 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             host.Graph = graph;
 
             Assert.That(host.TrySetChainParameter(0, "frequencyHz", 700f), Is.True);
-            Assert.That(host.TrySetGraphParameter("branch", 0, "frequencyHz", 800f), Is.True);
+            Assert.That(host.TrySetGraphParameter(new("branch", "frequencyHz", 0), 800f), Is.True);
             DspChain liveChain = host.LiveChain;
             Assert.That(liveChain.Remove(liveChain[0]), Is.True);
             Assert.That(host.LiveGraph.TryFindNode("branch", out int branch), Is.True);
@@ -2451,7 +2456,7 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             graphSlot.Prepare(48_000, 256, 2);
 
             Assert.That(chainSlot.TrySetParameter(0, "customGain", 0.5f), Is.True, "the chain change lands");
-            Assert.That(graphSlot.TrySetParameter("branch", 0, "customGain", 0.5f), Is.True, "the graph change lands");
+            Assert.That(graphSlot.TrySetParameter(new("branch", "customGain", 0), 0.5f), Is.True, "the graph change lands");
 
             Assert.That(chainSlot.ChangedParameterCount, Is.EqualTo(remembered), "the chain slot");
             Assert.That(graphSlot.ChangedParameterCount, Is.EqualTo(remembered), "the graph slot");
@@ -2471,7 +2476,7 @@ namespace WallstopStudios.DxAudio.Tests.Editor
                         new DspGraphNode("branch", branch),
                         new DspGraphNode("out", null),
                     },
-                    new[] { new DspGraphEdge("in", "branch"), DspGraphEdge.ForModulation("clock", "branch", "frequencyHz", 1f, 3_000f), new DspGraphEdge("branch", "out") },
+                    new[] { new DspGraphEdge("in", "branch"), DspGraphEdge.ForModulation("clock", new("branch", "frequencyHz"), 1f, 3_000f), new DspGraphEdge("branch", "out") },
                     "in",
                     "out"
                 )
@@ -2482,7 +2487,7 @@ namespace WallstopStudios.DxAudio.Tests.Editor
 
             host.ProcessBuffer(new float[64], 1);
             Assert.That(GraphChainValue(host.LiveGraph, "branch", 0, "frequencyHz"), Is.GreaterThanOrEqualTo(3_000f), "the wire drives the cutoff of the shape that ran");
-            Assert.That(host.TrySetGraphParameter("branch", "frequencyHz", 800f), Is.True);
+            Assert.That(host.TrySetGraphParameter(new("branch", "frequencyHz"), 800f), Is.True);
 
             host.Graph = graph;
             Assert.That(GraphChainValue(host.LiveGraph, "branch", 0, "frequencyHz"), Is.EqualTo(1_000f).Within(1e-3f), "a new play starts from the knob under the wire");
@@ -2511,7 +2516,7 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             Assert.That(player.TryPlayDrivenLoop(cue, out SfxLoopHandle first), Is.True);
             host.PlayChain = muffle;
             Assert.That(host.TrySetChainParameter("frequencyHz", 333f), Is.True);
-            Assert.That(host.TrySetGraphParameter("branch", 0, "frequencyHz", 444f), Is.True);
+            Assert.That(host.TrySetGraphParameter(new("branch", "frequencyHz", 0), 444f), Is.True);
             Assert.That(player.RestartLoop(first), Is.True);
             Assert.That(host.PlayChain == muffle, Is.True, "a restart keeps the play's own chain");
             foreach (int channels in Shapes(host))

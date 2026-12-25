@@ -199,7 +199,7 @@ if (!edits.TryInsert(edge, name, chain, new Vector2(120f, 0f), out string error)
 }
 ```
 
-For modulation, pass `DspGraphEdge.ForModulation(source, target, key)` to `TryConnect`.
+For modulation, pass `DspGraphEdge.ForModulation(source, new(target, key))` to `TryConnect`.
 Use `TrySetModuleKnob(index, name, null, out error)` to clear an override. To change the order of
 effects inside a chain, use `new DspChainEdits(chain)` and call `TryMove`. Check each result before the
 next edit. Resolve node names again after structural changes.
