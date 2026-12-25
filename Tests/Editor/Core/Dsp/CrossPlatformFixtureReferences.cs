@@ -833,7 +833,7 @@ xNr62jDQlX3CnSeLhfU/hoa+ET3NdYb35K+5a9WYAA==
             new TierOneReference("tier1.vibe.dark", 0xD94978B4E4807747UL, 24),
             new TierOneReference("tier1.graph-json.drum-pattern", 0x9E0125809F204551UL, 4813),
             new TierOneReference("tier1.graph-json.composite", 0x1CC5249FD76E168DUL, 1871),
-            new TierOneReference("tier1.graph-json.schema", 0x5BB51CA030F66C48UL, 70820),
+            new TierOneReference("tier1.graph-json.schema", 0x116F92552097CC68UL, 70848),
             new TierOneReference("tier1.bake-hashes", 0xB19A3402673DA0CEUL, 3),
             new TierOneReference("tier1.wav.edge-pcm16", 0x20C761C15CABB16DUL, 76),
             new TierOneReference("tier1.wav.edge-pcm24", 0x93733FC4EE5DEA8FUL, 92),

@@ -231,6 +231,7 @@ namespace WallstopStudios.DxAudio.Tests.Editor
                 ("notes below the base", DspScale.MajorPentatonic, 5f, new[] { -5f, -3f, 0f, 2f, 4f }),
                 ("no spread", DspScale.Major, 0f, new[] { 0f }),
                 ("no note in the spread", new DspScale(5f, 6f), 2f, new[] { 5f }),
+                ("no note in the spread, two as near", new DspScale(6f), 2f, new[] { -6f }),
                 ("no note in the spread, the nearest one below", new DspScale(8f), 2f, new[] { -4f }),
             };
             foreach ((string name, DspScale scale, float spread, float[] allowed) in cases)

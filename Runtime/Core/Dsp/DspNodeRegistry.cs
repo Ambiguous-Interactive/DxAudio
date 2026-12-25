@@ -375,7 +375,7 @@ namespace WallstopStudios.DxAudio
                     .Float("densityHz", node => node.DensityHz, (node, value) => node.DensityHz = value)
                     .Float("baseFrequencyHz", node => node.BaseFrequencyHz, (node, value) => node.BaseFrequencyHz = value)
                     .Float("spreadSemitones", node => node.SpreadSemitones, (node, value) => node.SpreadSemitones = value)
-                    .Scale(node => node.Scale, (node, scale) => node.TrySetScale(scale), "baseFrequencyHz")
+                    .Scale(node => node.Scale, (node, scale) => node.TrySetScale(scale), "baseFrequencyHz", "; leave it out for any pitch")
                     .Float("randomRateHz", node => node.RandomRateHz, (node, value) => node.RandomRateHz = value)
                     .Float("resonance", node => node.Resonance, (node, value) => node.Resonance = value)
                     .Float("gain", node => node.Gain, (node, value) => node.Gain = value)

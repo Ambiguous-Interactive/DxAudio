@@ -58,7 +58,7 @@ namespace WallstopStudios.DxAudio.Tests
             const string filterModes = "Property \"mode\" must be a named DspFilterMode value (LowPass, HighPass, BandPass, Notch, Peak, Bell)";
             const string numbers = "must be an array of finite numbers";
             const string scale = "Property \"scale\" must contain 1 to 24 finite numbers of semitones above";
-            const string octaves = "which repeat in every octave.";
+            const string octaves = "which repeat in every octave";
             (string Name, string TypeId, string Properties, string Reason)[] cases =
             {
                 ("PropertiesThatAreNotAnObject", "source.dust", "3", "\"properties\" for type \"source.dust\" must be a JSON object."),
@@ -74,9 +74,14 @@ namespace WallstopStudios.DxAudio.Tests
                 ("TwoNames", "effect.filter", "{\"mode\": \"Peak, Bell\"}", filterModes + ", not \"Peak, Bell\"."),
                 ("ANumberForAList", "source.quantizer", "{\"scale\": 1}", $"Property \"scale\" {numbers}."),
                 ("TextInAList", "source.quantizer", "{\"scale\": [0, \"a\"]}", $"Property \"scale\" {numbers}, and \"scale[1]\" is not one."),
-                ("AnEmptyScale", "source.particle", "{\"scale\": []}", $"{scale} \"baseFrequencyHz\", {octaves}"),
-                ("AnEmptyScaleOfAQuantizer", "source.quantizer", "{\"scale\": []}", $"{scale} \"baseSemitones\", {octaves}"),
-                ("ANoteTooMany", "source.particle", "{\"scale\": [0,0,0,0,0, 0,0,0,0,0, 0,0,0,0,0, 0,0,0,0,0, 0,0,0,0,0]}", $"{scale} \"baseFrequencyHz\", {octaves}"),
+                ("AnEmptyScale", "source.particle", "{\"scale\": []}", $"{scale} \"baseFrequencyHz\", {octaves}; leave it out for any pitch."),
+                ("AnEmptyScaleOfAQuantizer", "source.quantizer", "{\"scale\": []}", $"{scale} \"baseSemitones\", {octaves}."),
+                (
+                    "ANoteTooMany",
+                    "source.particle",
+                    "{\"scale\": [0,0,0,0,0, 0,0,0,0,0, 0,0,0,0,0, 0,0,0,0,0, 0,0,0,0,0]}",
+                    $"{scale} \"baseFrequencyHz\", {octaves}; leave it out for any pitch."
+                ),
                 ("AnEmptyList", "source.step-sequencer", "{\"steps\": []}", "Property \"steps\" must contain 1 to 16 finite values from 0 to 1."),
                 (
                     "ARatioOfZero",
