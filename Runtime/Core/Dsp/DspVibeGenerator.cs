@@ -22,9 +22,9 @@ namespace WallstopStudios.DxAudio
         /// <summary>Validates <paramref name="vibe"/>, including template flattening and source presence, without rendering any audio.</summary>
         public static bool TryValidate(DspVibeDefinition vibe, out string error)
         {
-            if (!TryBuildKnobPlans(vibe, null, out _, out string planError))
+            if (!TryValidateSettings(vibe, out string settingsError))
             {
-                error = planError;
+                error = settingsError;
                 return false;
             }
 
@@ -382,6 +382,12 @@ namespace WallstopStudios.DxAudio
             result = new DspVibeBatchResult(seed, amount, selected, griddedAccepted, rejected);
             error = string.Empty;
             return true;
+        }
+
+        /// <summary>Checks everything that <paramref name="vibe"/> itself holds. The problems of its template are not in <paramref name="error"/>.</summary>
+        internal static bool TryValidateSettings(DspVibeDefinition vibe, out string error)
+        {
+            return TryBuildKnobPlans(vibe, null, out _, out error);
         }
 
         private static ulong DeriveCandidateAudioSeed(ulong rootSeed, DspVibeAmount amount, int candidateIndex)

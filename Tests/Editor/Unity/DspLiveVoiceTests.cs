@@ -23,7 +23,16 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             DspPolyBlepOscillatorAsset oscAsset = made.Track(DspPolyBlepOscillatorAsset.Create(new DspPolyBlepOscillatorOptions { FrequencyHz = 220f, Gain = 0.4f }));
             DspGraphNode[] nodes = { DspGraphNode.ForSource("osc", oscAsset), new("out", null) };
             DspGraphEdge[] edges = { new("osc", "out") };
-            DspGraphAsset graphAsset = made.Track(DspGraphAsset.CreateSourceGraph(nodes, edges, "out"));
+            DspGraphAsset graphAsset = made.Track(
+                DspGraphAsset.Create(
+                    new DspGraphOptions
+                    {
+                        Nodes = nodes,
+                        Edges = edges,
+                        OutputNode = "out",
+                    }
+                )
+            );
 
             GameObject go = made.Track(new GameObject("LiveVoiceParityTest"));
             DspLiveVoice voice = go.AddComponent<DspLiveVoice>();
@@ -87,7 +96,16 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             DspPolyBlepOscillatorAsset oscAsset = made.Track(DspPolyBlepOscillatorAsset.Create(new DspPolyBlepOscillatorOptions { FrequencyHz = 220f, Gain = 0.05f }));
             DspGraphNode[] nodes = { DspGraphNode.ForSource("osc", oscAsset), new("out", null) };
             DspGraphEdge[] edges = { new("osc", "out") };
-            DspGraphAsset graphAsset = made.Track(DspGraphAsset.CreateSourceGraph(nodes, edges, "out"));
+            DspGraphAsset graphAsset = made.Track(
+                DspGraphAsset.Create(
+                    new DspGraphOptions
+                    {
+                        Nodes = nodes,
+                        Edges = edges,
+                        OutputNode = "out",
+                    }
+                )
+            );
 
             GameObject go = made.Track(new GameObject("LiveVoiceControlTest"));
             DspLiveVoice voice = go.AddComponent<DspLiveVoice>();
@@ -235,7 +253,7 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             DspLiveVoice voice = CreateVoice(made);
             DspLiveVoice reference = CreateVoice(made);
             DspPolyBlepOscillatorAsset osc = made.Track(DspPolyBlepOscillatorAsset.Create(new DspPolyBlepOscillatorOptions { FrequencyHz = 220f, Gain = 0.125f }));
-            DspGraphAsset asset = made.Track(DspGraphAsset.CreateSourceGraph(new[] { DspGraphNode.ForSource("osc", osc) }, null, "osc"));
+            DspGraphAsset asset = made.Track(DspGraphAsset.Create(new DspGraphOptions { Nodes = new[] { DspGraphNode.ForSource("osc", osc) }, OutputNode = "osc" }));
             if (direct)
             {
                 Assert.That(asset.TryCreateGraph(out DspGraph graph), Is.True);
@@ -452,7 +470,7 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             }
             else
             {
-                DspGraphAsset invalid = made.Track(DspGraphAsset.CreateSourceGraph(null, null, "missing"));
+                DspGraphAsset invalid = made.Track(DspGraphAsset.Create(new DspGraphOptions { OutputNode = "missing" }));
                 Assert.That(voice.TryPrepare(invalid, 2UL, 1L, out error), Is.False);
                 Assert.That(voice.GraphAsset == null, Is.True);
             }
@@ -479,7 +497,7 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             CallbackAsset asset = made.Track(ScriptableObject.CreateInstance<CallbackAsset>());
             CallbackSource current = null;
             asset.OnCreate = source => current = source;
-            DspGraphAsset graph = made.Track(DspGraphAsset.CreateSourceGraph(new[] { DspGraphNode.ForSource("osc", asset) }, null, "osc"));
+            DspGraphAsset graph = made.Track(DspGraphAsset.Create(new DspGraphOptions { Nodes = new[] { DspGraphNode.ForSource("osc", asset) }, OutputNode = "osc" }));
             Assert.That(voice.TryPrepare(graph, 1UL), Is.True);
             if (!starting)
             {
@@ -721,7 +739,7 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             CallbackAsset asset = made.Track(ScriptableObject.CreateInstance<CallbackAsset>());
             CallbackSource first = null;
             asset.OnCreate = source => first = source;
-            DspGraphAsset graph = made.Track(DspGraphAsset.CreateSourceGraph(new[] { DspGraphNode.ForSource("osc", asset) }, null, "osc"));
+            DspGraphAsset graph = made.Track(DspGraphAsset.Create(new DspGraphOptions { Nodes = new[] { DspGraphNode.ForSource("osc", asset) }, OutputNode = "osc" }));
             Assert.That(voice.TryPrepare(graph, 1UL), Is.True);
             Assert.That(voice.TrySetParameter(new("osc", "gain"), 0.5f), Is.True);
             Assert.That(voice.StartLive(), Is.True);
@@ -754,7 +772,7 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             DspLiveVoice voice = CreateVoice(made);
             voice.OnDisable();
             CallbackAsset asset = made.Track(ScriptableObject.CreateInstance<CallbackAsset>());
-            DspGraphAsset graph = made.Track(DspGraphAsset.CreateSourceGraph(new[] { DspGraphNode.ForSource("osc", asset) }, null, "osc"));
+            DspGraphAsset graph = made.Track(DspGraphAsset.Create(new DspGraphOptions { Nodes = new[] { DspGraphNode.ForSource("osc", asset) }, OutputNode = "osc" }));
             using SerializedObject edit = new(voice);
             edit.FindProperty("_graph").objectReferenceValue = graph;
             edit.FindProperty("_playOnEnable").boolValue = true;
@@ -795,7 +813,7 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             Assert.That(voice.TryBindParameter(new("osc", "gain"), out int slot), Is.True);
             Assert.That(voice.TrySetBoundParameter(slot, 0.25f), Is.True);
             DspPolyBlepOscillatorAsset osc = made.Track(DspPolyBlepOscillatorAsset.Create(new DspPolyBlepOscillatorOptions { FrequencyHz = 220f, Gain = 0.125f }));
-            DspGraphAsset asset = made.Track(DspGraphAsset.CreateSourceGraph(new[] { DspGraphNode.ForSource("osc", osc) }, null, "osc"));
+            DspGraphAsset asset = made.Track(DspGraphAsset.Create(new DspGraphOptions { Nodes = new[] { DspGraphNode.ForSource("osc", osc) }, OutputNode = "osc" }));
             Assert.That(voice.TryPrepare(asset, 2UL, -1L), Is.False);
             voice.OnAudioConfigurationChanged(deviceChanged: true);
             Assert.That(voice.IsPrepared, Is.True);
@@ -1278,7 +1296,16 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             DspPolyBlepOscillatorAsset oscAsset = made.Track(DspPolyBlepOscillatorAsset.Create(new DspPolyBlepOscillatorOptions { FrequencyHz = 220f, Gain = 0.4f }));
             DspGraphNode[] nodes = { DspGraphNode.ForSource("osc", oscAsset), new("out", null) };
             DspGraphEdge[] edges = { new("osc", "out") };
-            DspGraphAsset graphAsset = made.Track(DspGraphAsset.CreateSourceGraph(nodes, edges, "out"));
+            DspGraphAsset graphAsset = made.Track(
+                DspGraphAsset.Create(
+                    new DspGraphOptions
+                    {
+                        Nodes = nodes,
+                        Edges = edges,
+                        OutputNode = "out",
+                    }
+                )
+            );
 
             GameObject go = made.Track(new GameObject("LiveVoiceLifecycleTest"));
             DspLiveVoice voice = go.AddComponent<DspLiveVoice>();
@@ -1472,7 +1499,7 @@ namespace WallstopStudios.DxAudio.Tests.Editor
                     created.RefuseMute = true;
                 }
             };
-            DspGraphAsset graphAsset = made.Track(DspGraphAsset.CreateSourceGraph(new[] { DspGraphNode.ForSource("osc", sourceAsset) }, Array.Empty<DspGraphEdge>(), "osc"));
+            DspGraphAsset graphAsset = made.Track(DspGraphAsset.Create(new DspGraphOptions { Nodes = new[] { DspGraphNode.ForSource("osc", sourceAsset) }, OutputNode = "osc" }));
             Assert.That(voice.TryPrepare(graphAsset, 7UL, long.MaxValue, out string error), Is.True, error);
             Assert.That(voice.TryBindParameter(new("osc", "gain"), out int slot), Is.True);
             Assert.That(voice.TrySetBoundParameter(slot, 0f), Is.True);
@@ -1546,7 +1573,7 @@ namespace WallstopStudios.DxAudio.Tests.Editor
                     worker.Join();
                 }
             };
-            DspGraphAsset graphAsset = made.Track(DspGraphAsset.CreateSourceGraph(new[] { DspGraphNode.ForSource("osc", sourceAsset) }, Array.Empty<DspGraphEdge>(), "osc"));
+            DspGraphAsset graphAsset = made.Track(DspGraphAsset.Create(new DspGraphOptions { Nodes = new[] { DspGraphNode.ForSource("osc", sourceAsset) }, OutputNode = "osc" }));
             Assert.That(voice.TryPrepare(graphAsset, 7UL, long.MaxValue, out string error), Is.True, error);
 
             rebuild = true;

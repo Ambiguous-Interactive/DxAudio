@@ -204,7 +204,17 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             using MadeObjects made = new();
             DspGraphNode[] nodes = { Node("A", -20f), Node("B", -20f), Node("C", -20f, 76f), Node("D", 242f, 76f) };
             DspGraphEdge[] edges = { new("A", "B"), new("A", "C"), new("B", "D"), new("C", "D") };
-            DspGraphAsset asset = made.Track(DspGraphAsset.Create(nodes, edges, "A", "D"));
+            DspGraphAsset asset = made.Track(
+                DspGraphAsset.Create(
+                    new DspGraphOptions
+                    {
+                        Nodes = nodes,
+                        Edges = edges,
+                        InputNode = "A",
+                        OutputNode = "D",
+                    }
+                )
+            );
             DspGraphEdits edits = new(asset);
             DspGraphCanvas canvas = new(asset, edits, new DspAuditionPanel(null, null), _ => { }, null, error => Assert.Fail(error), null);
             edits.Changed += canvas.Refresh;
@@ -435,7 +445,17 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             // The input's output port sits in the hole between the first four cards.
             DspGraphNode[] nodes = { Node("In", 0f, 90f), Node("Top", 100f, 32f), Node("Right", 222f, 90f), Node("Bottom", 100f, 148f), Node("Out", 540f, 90f) };
             DspGraphEdge[] edges = { new("In", "Out") };
-            DspGraphAsset asset = made.Track(DspGraphAsset.Create(nodes, edges, "In", "Out"));
+            DspGraphAsset asset = made.Track(
+                DspGraphAsset.Create(
+                    new DspGraphOptions
+                    {
+                        Nodes = nodes,
+                        Edges = edges,
+                        InputNode = "In",
+                        OutputNode = "Out",
+                    }
+                )
+            );
             string original = EditorJsonUtility.ToJson(asset);
             int dirty = EditorUtility.GetDirtyCount(asset);
             DspGraphEdits edits = new(asset);
@@ -476,7 +496,17 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             using MadeObjects made = new();
             DspGraphNode[] nodes = { Node("In", 0f), Node("Left", 200f), Node("Right", 200f), Node("Out", 500f) };
             DspGraphEdge[] edges = { new("In", "Left"), new("In", "Right"), new("Left", "Out"), new("Right", "Out") };
-            DspGraphAsset asset = made.Track(DspGraphAsset.Create(nodes, edges, "In", "Out"));
+            DspGraphAsset asset = made.Track(
+                DspGraphAsset.Create(
+                    new DspGraphOptions
+                    {
+                        Nodes = nodes,
+                        Edges = edges,
+                        InputNode = "In",
+                        OutputNode = "Out",
+                    }
+                )
+            );
             string original = EditorJsonUtility.ToJson(asset);
             DspGraphEdits edits = new(asset);
             DspGraphCanvas canvas = new(asset, edits, new DspAuditionPanel(null, null), _ => { }, null, error => Assert.Fail(error), null);
@@ -512,7 +542,17 @@ namespace WallstopStudios.DxAudio.Tests.Editor
                 edges[index * 2 + 1] = new DspGraphEdge(branch, "Out");
             }
 
-            DspGraphAsset asset = made.Track(DspGraphAsset.Create(nodes, edges, "In", "Out"));
+            DspGraphAsset asset = made.Track(
+                DspGraphAsset.Create(
+                    new DspGraphOptions
+                    {
+                        Nodes = nodes,
+                        Edges = edges,
+                        InputNode = "In",
+                        OutputNode = "Out",
+                    }
+                )
+            );
             int selected = -1;
             DspGraphCanvas canvas = new(asset, new DspGraphEdits(asset), new DspAuditionPanel(null, null), _ => { }, index => selected = index, null, null);
             for (int step = 0; step <= 5; ++step)
@@ -570,7 +610,17 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             using MadeObjects made = new();
             DspGraphNode[] nodes = { Node("A", 0f), Node("B", 0f, 104f), Node("C", 262f), Node("D", 262f, 104f) };
             DspGraphEdge[] edges = { new("A", "D"), new("B", "C") };
-            DspGraphAsset asset = made.Track(DspGraphAsset.Create(nodes, edges, "A", "D"));
+            DspGraphAsset asset = made.Track(
+                DspGraphAsset.Create(
+                    new DspGraphOptions
+                    {
+                        Nodes = nodes,
+                        Edges = edges,
+                        InputNode = "A",
+                        OutputNode = "D",
+                    }
+                )
+            );
             DspGraphCanvas canvas = new(asset, new DspGraphEdits(asset), new DspAuditionPanel(null, null), null, _ => { }, null, null);
             Vector2 crossing = new(216f, 34f + (68f + DspGraphCanvas.VerticalSpacing) * 0.5f);
 
@@ -585,7 +635,17 @@ namespace WallstopStudios.DxAudio.Tests.Editor
         public void TheCanvasMovesTheMeterWithTheWireAndKeepsSavedNodePositions()
         {
             using MadeObjects made = new();
-            DspGraphAsset asset = made.Track(DspGraphAsset.Create(new[] { Node("A", 0f), Node("B", 262f), Node("C", 524f) }, new[] { new DspGraphEdge("A", "C") }, "A", "C"));
+            DspGraphAsset asset = made.Track(
+                DspGraphAsset.Create(
+                    new DspGraphOptions
+                    {
+                        Nodes = new[] { Node("A", 0f), Node("B", 262f), Node("C", 524f) },
+                        Edges = new[] { new DspGraphEdge("A", "C") },
+                        InputNode = "A",
+                        OutputNode = "C",
+                    }
+                )
+            );
             DspGraphEdits edits = new(asset);
             DspGraphCanvas canvas = new(asset, edits, new DspAuditionPanel(null, null), null, null, null, null);
             Label meter = canvas.Q<Label>("DxAudioGraphEdgeMeter");

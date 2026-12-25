@@ -120,7 +120,17 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             };
 
             DspLoopLength loopLength = DspLoopLength.FromBars(1, 120f, 4, 4);
-            DspGraphAsset graph = made.Track(DspGraphAsset.CreateSourceGraph(nodes, edges, "out", null, loopLength));
+            DspGraphAsset graph = made.Track(
+                DspGraphAsset.Create(
+                    new DspGraphOptions
+                    {
+                        Nodes = nodes,
+                        Edges = edges,
+                        OutputNode = "out",
+                        LoopLength = loopLength,
+                    }
+                )
+            );
 
             IReadOnlyList<string> problems = graph.FindProblems();
             Assert.That(problems.Count, Is.EqualTo(0));
@@ -158,42 +168,51 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             DspKickDrumAsset kick = made.Track(DspKickDrumAsset.Create(DspKickDrumOptions.Default));
 
             DspGraphAsset childTwoBars = made.Track(
-                DspGraphAsset.CreateSourceGraph(
-                    new[] { DspGraphNode.ForSource("clock", clock), DspGraphNode.ForSource("kick", kick), new DspGraphNode("out", null) },
-                    new[] { DspGraphEdge.ForModulation("clock", new("kick", "trigger")), new DspGraphEdge("kick", "out") },
-                    "out",
-                    null,
-                    DspLoopLength.FromBars(2, 120f, 4, 4)
+                DspGraphAsset.Create(
+                    new DspGraphOptions
+                    {
+                        Nodes = new[] { DspGraphNode.ForSource("clock", clock), DspGraphNode.ForSource("kick", kick), new DspGraphNode("out", null) },
+                        Edges = new[] { DspGraphEdge.ForModulation("clock", new("kick", "trigger")), new DspGraphEdge("kick", "out") },
+                        OutputNode = "out",
+                        LoopLength = DspLoopLength.FromBars(2, 120f, 4, 4),
+                    }
                 )
             );
 
             DspGraphAsset validParent = made.Track(
-                DspGraphAsset.CreateSourceGraph(
-                    new[] { DspGraphNode.ForModule("drums", childTwoBars), new DspGraphNode("out", null) },
-                    new[] { new DspGraphEdge("drums", "out") },
-                    "out",
-                    null,
-                    DspLoopLength.FromBars(4, 120f, 4, 4)
+                DspGraphAsset.Create(
+                    new DspGraphOptions
+                    {
+                        Nodes = new[] { DspGraphNode.ForModule("drums", childTwoBars), new DspGraphNode("out", null) },
+                        Edges = new[] { new DspGraphEdge("drums", "out") },
+                        OutputNode = "out",
+                        LoopLength = DspLoopLength.FromBars(4, 120f, 4, 4),
+                    }
                 )
             );
             Assert.That(validParent.FindProblems().Count, Is.EqualTo(0));
 
             DspGraphAsset mismatchParent = made.Track(
-                DspGraphAsset.CreateSourceGraph(
-                    new[] { DspGraphNode.ForModule("drums", childTwoBars), new DspGraphNode("out", null) },
-                    new[] { new DspGraphEdge("drums", "out") },
-                    "out",
-                    null,
-                    DspLoopLength.FromBars(3, 120f, 4, 4)
+                DspGraphAsset.Create(
+                    new DspGraphOptions
+                    {
+                        Nodes = new[] { DspGraphNode.ForModule("drums", childTwoBars), new DspGraphNode("out", null) },
+                        Edges = new[] { new DspGraphEdge("drums", "out") },
+                        OutputNode = "out",
+                        LoopLength = DspLoopLength.FromBars(3, 120f, 4, 4),
+                    }
                 )
             );
             Assert.That(0 < mismatchParent.FindProblems().Count, Is.True);
 
             DspGraphAsset unloopedParent = made.Track(
-                DspGraphAsset.CreateSourceGraph(
-                    new[] { DspGraphNode.ForModule("drums", childTwoBars), new DspGraphNode("out", null) },
-                    new[] { new DspGraphEdge("drums", "out") },
-                    "out"
+                DspGraphAsset.Create(
+                    new DspGraphOptions
+                    {
+                        Nodes = new[] { DspGraphNode.ForModule("drums", childTwoBars), new DspGraphNode("out", null) },
+                        Edges = new[] { new DspGraphEdge("drums", "out") },
+                        OutputNode = "out",
+                    }
                 )
             );
             Assert.That(0 < unloopedParent.FindProblems().Count, Is.True);

@@ -238,7 +238,7 @@ namespace WallstopStudios.DxAudio.Tests.Editor
                     }
                 )
             );
-            player.BusChain = made.Track(DspChainAsset.Create(new[] { delay }));
+            player.BusChain = made.Track(DspChainAsset.Create(new(delay)));
             // Drive the first host with a test signal. It must be disabled before the source starts.
             DspChainAsset setup = MusicPlaybackTests.Chain(made, 1f, () => player.GetMonitorSource(0).GetComponent<AudioFilterHost>().enabled = false);
             player.Play(Track(made, chain: setup));

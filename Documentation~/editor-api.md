@@ -159,7 +159,7 @@ if (effect == null || !AssetDatabase.Contains(effect))
 }
 
 string path = AssetDatabase.GenerateUniqueAssetPath("Assets/Voice.asset");
-var chain = DspChainAsset.Create(new[] { effect });
+var chain = DspChainAsset.Create(new(effect));
 try
 {
     AssetDatabase.CreateAsset(chain, path);

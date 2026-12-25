@@ -108,7 +108,7 @@ namespace WallstopStudios.DxAudio.Tests.Editor
                 DspChainAsset chain = null;
                 if (0 < stages.Length)
                 {
-                    chain = made.Track(DspChainAsset.Create(stages));
+                    chain = made.Track(DspChainAsset.Create(new(stages)));
                     chain.name = name;
                 }
 
@@ -152,7 +152,17 @@ namespace WallstopStudios.DxAudio.Tests.Editor
                 new("Air", "Glue"),
                 new("Glue", "Output"),
             };
-            DspGraphAsset graph = made.Track(DspGraphAsset.Create(nodes, edges, "Input", "Output"));
+            DspGraphAsset graph = made.Track(
+                DspGraphAsset.Create(
+                    new DspGraphOptions
+                    {
+                        Nodes = nodes,
+                        Edges = edges,
+                        InputNode = "Input",
+                        OutputNode = "Output",
+                    }
+                )
+            );
             graph.name = "impact_layered";
             return graph;
         }

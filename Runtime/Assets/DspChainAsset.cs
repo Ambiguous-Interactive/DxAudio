@@ -20,11 +20,11 @@ namespace WallstopStudios.DxAudio
         [Tooltip("Effects in the order the signal meets them, first at the top. Empty slots are skipped, not silenced.")]
         private List<DspEffectAsset> _effects = new();
 
-        /// <summary>Builds a chain asset in code, for tests and for games that author audio at runtime.</summary>
-        public static DspChainAsset Create(IEnumerable<DspEffectAsset> effects)
+        /// <summary>Builds a chain asset in code, for tests and for games that author audio at runtime, as in <c>DspChainAsset.Create(new(filter, delay))</c>.</summary>
+        public static DspChainAsset Create(in DspChainOptions options)
         {
             DspChainAsset asset = CreateInstance<DspChainAsset>();
-            asset._effects = effects == null ? new List<DspEffectAsset>() : new List<DspEffectAsset>(effects);
+            asset._effects = options.Effects == null ? new List<DspEffectAsset>() : new List<DspEffectAsset>(options.Effects);
             return asset;
         }
 

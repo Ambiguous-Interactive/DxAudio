@@ -831,7 +831,7 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             using MadeObjects made = new();
             AudioClip clip = Clip(made);
             DspNoiseAsset noise = made.Track(DspNoiseAsset.Create(DspNoiseOptions.Default));
-            DspGraphAsset graph = made.Track(DspGraphAsset.CreateSourceGraph(new[] { DspGraphNode.ForSource("noise", noise) }, null, "noise"));
+            DspGraphAsset graph = made.Track(DspGraphAsset.Create(new DspGraphOptions { Nodes = new[] { DspGraphNode.ForSource("noise", noise) }, OutputNode = "noise" }));
             SfxRenderRecipe first = new(graph, seed: 1UL, lengthSeconds: 0.1f);
             SfxRenderRecipe other = new(graph, seed: 2UL, lengthSeconds: 0.1f);
             SfxVariant take = synthetic ? SfxVariant.FromRecipe(first) : new SfxVariant(clip);
@@ -1327,8 +1327,8 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             SfxLibrary bank = made.Track(SfxLibrary.Create(new[] { cue }, voiceCount: 3));
             SfxPlayer player = made.Track(new GameObject("Bus replacement")).AddComponent<SfxPlayer>();
             ReleaseRecording effect = made.Track(ScriptableObject.CreateInstance<ReleaseRecording>());
-            DspChainAsset requested = made.Track(DspChainAsset.Create(new[] { effect }));
-            DspChainAsset next = remove ? null : made.Track(DspChainAsset.Create(new[] { made.Track(DspLimiterAsset.Create(DspLimiterOptions.Default)) }));
+            DspChainAsset requested = made.Track(DspChainAsset.Create(new(effect)));
+            DspChainAsset next = remove ? null : made.Track(DspChainAsset.Create(new(made.Track(DspLimiterAsset.Create(DspLimiterOptions.Default)))));
             effect.release = () =>
             {
                 Assert.That(player.TryPlayDrivenLoop(cue, out _), Is.False);
@@ -1367,11 +1367,11 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             using MadeObjects made = new();
             SfxCue cue = Cue(made, loop: true);
             SfxPlayer player = SfxPlayer(made, SfxLibrary.Create(new[] { cue }, voiceCount: 3, loopingVoiceLimit: 3));
-            DspChainAsset original = made.Track(DspChainAsset.Create(new[] { made.Track(DspLimiterAsset.Create(DspLimiterOptions.Default)) }));
+            DspChainAsset original = made.Track(DspChainAsset.Create(new(made.Track(DspLimiterAsset.Create(DspLimiterOptions.Default)))));
             player.BusChain = original;
             Assert.That(player.TryPlayLooping(cue, out SfxLoopHandle held), Is.True);
             ReleaseRecording effect = made.Track(ScriptableObject.CreateInstance<ReleaseRecording>());
-            DspChainAsset rejected = made.Track(DspChainAsset.Create(new[] { effect }));
+            DspChainAsset rejected = made.Track(DspChainAsset.Create(new(effect)));
             effect.release = () =>
             {
                 if (replace)
@@ -1410,7 +1410,7 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             AudioClip clip = Clip(made);
             ReleaseRecording effect = made.Track(ScriptableObject.CreateInstance<ReleaseRecording>());
             effect.release = () => made.DestroyNow(clip);
-            DspChainAsset chain = made.Track(DspChainAsset.Create(new[] { effect }));
+            DspChainAsset chain = made.Track(DspChainAsset.Create(new(effect)));
             SfxCue cold = made.Track(
                 SfxCue.Create(
                     new SfxCueOptions(new[] { new SfxVariant(clip) })
@@ -1725,7 +1725,7 @@ namespace WallstopStudios.DxAudio.Tests.Editor
 
             // An empty context matches untagged variants, and FromRecipe keeps its context tag.
             DspKickDrumAsset kick = made.Track(DspKickDrumAsset.Create(new DspKickDrumOptions { FrequencyHz = 60f }));
-            DspGraphAsset recipeGraph = made.Track(DspGraphAsset.CreateSourceGraph(new[] { DspGraphNode.ForSource("kick", kick) }, null, "kick"));
+            DspGraphAsset recipeGraph = made.Track(DspGraphAsset.Create(new DspGraphOptions { Nodes = new[] { DspGraphNode.ForSource("kick", kick) }, OutputNode = "kick" }));
             SfxRenderRecipe recipe = new(recipeGraph, seed: 7UL, lengthSeconds: 0.05f, sampleRate: 16_000, channels: 1);
             SfxVariant untagged = new(woodA);
             SfxVariant syntheticContext = SfxVariant.FromRecipe(recipe, 0f, 0f, "metal");

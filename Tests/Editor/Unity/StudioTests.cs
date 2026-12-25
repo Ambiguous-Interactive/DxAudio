@@ -140,7 +140,7 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             using MadeObjects made = new();
             AudioClip clip = made.Track(AudioClip.Create("New take", 2400, 1, 48000, false));
             DspNoiseAsset noise = made.Track(DspNoiseAsset.Create(DspNoiseOptions.Default));
-            DspGraphAsset graph = made.Track(DspGraphAsset.CreateSourceGraph(new[] { DspGraphNode.ForSource("noise", noise) }, null, "noise"));
+            DspGraphAsset graph = made.Track(DspGraphAsset.Create(new DspGraphOptions { Nodes = new[] { DspGraphNode.ForSource("noise", noise) }, OutputNode = "noise" }));
             SfxVariant synthetic = SfxVariant.FromRecipe(new SfxRenderRecipe(graph, seed: 41UL, lengthSeconds: 0.3f));
             SfxCue cue = made.Track(SfxCue.Create(new SfxCueOptions(new[] { synthetic })));
             using SerializedObject asset = new(cue);
@@ -247,7 +247,7 @@ namespace WallstopStudios.DxAudio.Tests.Editor
         {
             using MadeObjects made = new();
             DspNoiseAsset noise = made.Track(DspNoiseAsset.Create(DspNoiseOptions.Default));
-            DspGraphAsset graph = made.Track(DspGraphAsset.CreateSourceGraph(new[] { DspGraphNode.ForSource("noise", noise) }, null, "noise"));
+            DspGraphAsset graph = made.Track(DspGraphAsset.Create(new DspGraphOptions { Nodes = new[] { DspGraphNode.ForSource("noise", noise) }, OutputNode = "noise" }));
             SfxVariant take = SfxVariant.FromRecipe(new SfxRenderRecipe(graph, seed: 4UL, lengthSeconds: 0.2f));
             StudioTakes takes = new(made.Track(SfxCue.Create(new SfxCueOptions(new[] { take }))));
             Assert.That(takes.Q<Label>("peak-0").text, Is.EqualTo("Click to render"));

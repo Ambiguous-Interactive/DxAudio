@@ -642,7 +642,7 @@ namespace WallstopStudios.DxAudio.Tests
                     bank.TrySetCustomRatios(new float[] { 1f, 1.52f, 2.29f, 3.14f });
                     return bank;
                 }) };
-            DspExposedKnob[] childKnobs = { new DspExposedKnob("pitch", "bell", "baseFrequencyHz", 280f, 80f, 880f) };
+            DspExposedKnob[] childKnobs = { new DspExposedKnob("pitch", new("bell", "baseFrequencyHz"), 280f, 80f, 880f) };
             DspModuleDefinition child = new("ChildVoice", childNodes, Array.Empty<DspModuleEdgeDefinition>(), string.Empty, "bell", childKnobs, identity: childGuid);
 
             DspModuleDefinition parent = new(
@@ -678,7 +678,7 @@ namespace WallstopStudios.DxAudio.Tests
                 },
                 string.Empty,
                 "master",
-                new DspExposedKnob[] { new DspExposedKnob("cutoff", "master", "0.frequencyHz", 1_600f, 100f, 8_000f) },
+                new DspExposedKnob[] { new DspExposedKnob("cutoff", new("master", "0.frequencyHz"), 1_600f, 100f, 8_000f) },
                 loopLength: DspLoopLength.FromBars(2, 120f)
             );
             parent.InitialParameters = new (string, string, float)[] { ("master", "0.quality", 1.25f) };

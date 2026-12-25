@@ -44,13 +44,16 @@ namespace WallstopStudios.DxAudio.Tests
             filterAsset = DspFilterAsset.Create(new DspFilterOptions { FrequencyHz = 1_800f });
             AssetDatabase.CreateAsset(filterAsset, $"{folder}/TestFilter.asset");
 
-            DspChainAsset chain = DspChainAsset.Create(new DspEffectAsset[] { filterAsset });
+            DspChainAsset chain = DspChainAsset.Create(new(filterAsset));
             AssetDatabase.CreateAsset(chain, $"{folder}/TestChain.asset");
 
-            DspGraphAsset graph = DspGraphAsset.CreateSourceGraph(
-                new[] { DspGraphNode.ForSource("osc", osc), new DspGraphNode("out", chain) },
-                new[] { new DspGraphEdge("osc", "out") },
-                "out"
+            DspGraphAsset graph = DspGraphAsset.Create(
+                new DspGraphOptions
+                {
+                    Nodes = new[] { DspGraphNode.ForSource("osc", osc), new DspGraphNode("out", chain) },
+                    Edges = new[] { new DspGraphEdge("osc", "out") },
+                    OutputNode = "out",
+                }
             );
             AssetDatabase.CreateAsset(graph, $"{folder}/TestSynthGraph.asset");
             AssetDatabase.SaveAssets();
@@ -62,33 +65,45 @@ namespace WallstopStudios.DxAudio.Tests
         {
             module = made.Track(
                 DspGraphAsset.Create(
-                    new[] { new DspGraphNode("in", null), new DspGraphNode("mix", null) },
-                    new[] { new DspGraphEdge("in", "mix") },
-                    "in",
-                    "mix",
-                    new[] { new DspExposedKnob("Level", "mix", "gain", 0.5f, 0f, 1f) }
+                    new DspGraphOptions
+                    {
+                        Nodes = new[] { new DspGraphNode("in", null), new DspGraphNode("mix", null) },
+                        Edges = new[] { new DspGraphEdge("in", "mix") },
+                        InputNode = "in",
+                        OutputNode = "mix",
+                        ExposedKnobs = new[] { new DspExposedKnob("Level", new("mix", "gain"), 0.5f, 0f, 1f) },
+                    }
                 )
             );
-            chain = made.Track(DspChainAsset.Create(new DspEffectAsset[] { null, null, null }));
+            chain = made.Track(DspChainAsset.Create(new(null, null, null)));
             DspGraphAsset graph = made.Track(
                 DspGraphAsset.Create(
-                    new[]
+                    new DspGraphOptions
                     {
-                        new DspGraphNode("in", chain),
-                        null,
-                        DspGraphNode.ForModule("mod", module, new[] { new DspKnobValue("Level", 0.25f), new DspKnobValue("Tone", -3f) }),
-                        new DspGraphNode("out", null),
-                    },
-                    new[] { new DspGraphEdge("in", "mod"), null, DspGraphEdge.ForModulation("in", new("out", "1.cutoff", 1), 0.5f, 0.125f), new DspGraphEdge("mod", "out") },
-                    "in",
-                    "out",
-                    new[] { new DspExposedKnob("Drive", "in", "0.drive", 0.2f, 0f, 1f), new DspExposedKnob("Mix", "out", "mix", 1f, 0f, 1f) },
-                    new DspLoopLength
-                    {
-                        Bars = 2,
-                        BeatsPerBar = 3,
-                        StepsPerBeat = 4,
-                        Bpm = 96f,
+                        Nodes = new[]
+                        {
+                            new DspGraphNode("in", chain),
+                            null,
+                            DspGraphNode.ForModule("mod", module, new[] { new DspKnobValue("Level", 0.25f), new DspKnobValue("Tone", -3f) }),
+                            new DspGraphNode("out", null),
+                        },
+                        Edges = new[]
+                        {
+                            new DspGraphEdge("in", "mod"),
+                            null,
+                            DspGraphEdge.ForModulation("in", new("out", "1.cutoff", 1), 0.5f, 0.125f),
+                            new DspGraphEdge("mod", "out"),
+                        },
+                        InputNode = "in",
+                        OutputNode = "out",
+                        ExposedKnobs = new[] { new DspExposedKnob("Drive", new("in", "0.drive"), 0.2f, 0f, 1f), new DspExposedKnob("Mix", new("out", "mix"), 1f, 0f, 1f) },
+                        LoopLength = new DspLoopLength
+                        {
+                            Bars = 2,
+                            BeatsPerBar = 3,
+                            StepsPerBeat = 4,
+                            Bpm = 96f,
+                        },
                     }
                 )
             );
@@ -222,7 +237,7 @@ namespace WallstopStudios.DxAudio.Tests
             {
                 DspToneBankAsset pad = DspToneBankAsset.Create(new DspToneBankOptions(new DspTone[] { new DspTone(1f, 1f), new DspTone(0f, 0.5f) }));
                 AssetDatabase.CreateAsset(pad, $"{folder}/Pad.asset");
-                DspGraphAsset graph = DspGraphAsset.CreateSourceGraph(new[] { DspGraphNode.ForSource("pad", pad) }, null, "pad");
+                DspGraphAsset graph = DspGraphAsset.Create(new DspGraphOptions { Nodes = new[] { DspGraphNode.ForSource("pad", pad) }, OutputNode = "pad" });
                 AssetDatabase.CreateAsset(graph, $"{folder}/PadGraph.asset");
                 SfxRenderRecipe recipe = new(graph, seed: 11UL, lengthSeconds: 0.2f, sampleRate: 48_000, channels: 1);
                 SfxCue cue = SfxCue.Create(new SfxCueOptions(new[] { SfxVariant.FromRecipe(recipe) }) { Key = "bake-bad-tone" });
@@ -315,18 +330,21 @@ namespace WallstopStudios.DxAudio.Tests
                 DspDistortionAsset chainDistortion = DspDistortionAsset.Create(new DspDistortionOptions { Drive = 3f });
                 AssetDatabase.CreateAsset(chainFilter, $"{folder}/WebChainFilter.asset");
                 AssetDatabase.CreateAsset(chainDistortion, $"{folder}/WebChainDistortion.asset");
-                DspChainAsset cueChain = DspChainAsset.Create(new DspEffectAsset[] { chainFilter, chainDistortion });
+                DspChainAsset cueChain = DspChainAsset.Create(new(chainFilter, chainDistortion));
                 AssetDatabase.CreateAsset(cueChain, $"{folder}/WebCueChain.asset");
 
                 DspFilterAsset branchFilter = DspFilterAsset.Create(new DspFilterOptions { Mode = DspFilterMode.HighPass, FrequencyHz = 200f });
                 AssetDatabase.CreateAsset(branchFilter, $"{folder}/WebBranchFilter.asset");
-                DspChainAsset branchChain = DspChainAsset.Create(new DspEffectAsset[] { branchFilter });
+                DspChainAsset branchChain = DspChainAsset.Create(new(branchFilter));
                 AssetDatabase.CreateAsset(branchChain, $"{folder}/WebBranchChain.asset");
                 DspGraphAsset cueGraph = DspGraphAsset.Create(
-                    new[] { new DspGraphNode("in", null), new DspGraphNode("branch", branchChain), new DspGraphNode("out", null) },
-                    new[] { new DspGraphEdge("in", "branch"), new DspGraphEdge("branch", "out") },
-                    "in",
-                    "out"
+                    new DspGraphOptions
+                    {
+                        Nodes = new[] { new DspGraphNode("in", null), new DspGraphNode("branch", branchChain), new DspGraphNode("out", null) },
+                        Edges = new[] { new DspGraphEdge("in", "branch"), new DspGraphEdge("branch", "out") },
+                        InputNode = "in",
+                        OutputNode = "out",
+                    }
                 );
                 AssetDatabase.CreateAsset(cueGraph, $"{folder}/WebCueGraph.asset");
 

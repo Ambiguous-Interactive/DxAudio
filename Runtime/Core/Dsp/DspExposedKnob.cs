@@ -35,11 +35,12 @@ namespace WallstopStudios.DxAudio
         /// <summary>Highest valid scalar value accepted for this knob.</summary>
         public float MaximumValue;
 
-        public DspExposedKnob(string name, string nodePath, string parameterKey, float defaultValue, float minimumValue, float maximumValue)
+        /// <summary>Exposes <paramref name="parameter"/> as <paramref name="name"/>, as in <c>new("Cutoff", new("tone", "frequencyHz", 0), 1_400f, 100f, 8_000f)</c>.</summary>
+        public DspExposedKnob(string name, in DspParameterAddress parameter, float defaultValue, float minimumValue, float maximumValue)
         {
             Name = name ?? string.Empty;
-            NodePath = nodePath ?? string.Empty;
-            ParameterKey = parameterKey ?? string.Empty;
+            NodePath = parameter.Node.Text;
+            ParameterKey = parameter.KeyText;
             DefaultValue = defaultValue;
             MinimumValue = minimumValue;
             MaximumValue = maximumValue;

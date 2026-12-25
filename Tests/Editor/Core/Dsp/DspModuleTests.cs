@@ -27,7 +27,7 @@ namespace WallstopStudios.DxAudio.Tests
                         filter.FrequencyHz = cutoffHz;
                         chain.Add(filter);
                         return chain;
-                    }) }, new[] { DspModuleEdgeDefinition.ForAudio("osc", "filter") }, string.Empty, "filter", new[] { new DspExposedKnob("pitch", "osc", "frequencyHz", 330f, 20f, 4_000f), new DspExposedKnob("cutoff", "filter", "0.frequencyHz", cutoffHz, 40f, 18_000f) });
+                    }) }, new[] { DspModuleEdgeDefinition.ForAudio("osc", "filter") }, string.Empty, "filter", new[] { new DspExposedKnob("pitch", new("osc", "frequencyHz"), 330f, 20f, 4_000f), new DspExposedKnob("cutoff", new("filter", "0.frequencyHz"), cutoffHz, 40f, 18_000f) });
         }
 
         private static DspModuleDefinition CreateProcessorModule(string name, float cutoffHz)
@@ -40,7 +40,7 @@ namespace WallstopStudios.DxAudio.Tests
                         filter.FrequencyHz = cutoffHz;
                         chain.Add(filter);
                         return chain;
-                    }) }, new[] { DspModuleEdgeDefinition.ForAudio("in", "tone") }, "in", "tone", new[] { new DspExposedKnob("cutoff", "tone", "0.frequencyHz", cutoffHz, 40f, 18_000f) });
+                    }) }, new[] { DspModuleEdgeDefinition.ForAudio("in", "tone") }, "in", "tone", new[] { new DspExposedKnob("cutoff", new("tone", "0.frequencyHz"), cutoffHz, 40f, 18_000f) });
         }
 
         private static float[] RenderGraph(DspGraph graph, int inputNode, int outputNode, ulong seed, int frames, int channels = 1)
@@ -385,7 +385,7 @@ namespace WallstopStudios.DxAudio.Tests
                 Array.Empty<DspModuleEdgeDefinition>(),
                 string.Empty,
                 "kick",
-                new[] { new DspExposedKnob("kickPitch", "kick/osc", "frequencyHz", 80f, 30f, 300f) }
+                new[] { new DspExposedKnob("kickPitch", new("kick/osc", "frequencyHz"), 80f, 30f, 300f) }
             );
             DspModuleDefinition outer = new(
                 "Outer",
@@ -577,9 +577,9 @@ namespace WallstopStudios.DxAudio.Tests
                 "osc",
                 new[]
                 {
-                    new DspExposedKnob("badBounds", "osc", "frequencyHz", 100f, 200f, 50f),
-                    new DspExposedKnob("missingNode", "ghost", "frequencyHz", 100f, 20f, 500f),
-                    new DspExposedKnob("missingParam", "osc", "noSuchParam", 100f, 20f, 500f),
+                    new DspExposedKnob("badBounds", new("osc", "frequencyHz"), 100f, 200f, 50f),
+                    new DspExposedKnob("missingNode", new("ghost", "frequencyHz"), 100f, 20f, 500f),
+                    new DspExposedKnob("missingParam", new("osc", "noSuchParam"), 100f, 20f, 500f),
                 }
             );
 
@@ -601,7 +601,7 @@ namespace WallstopStudios.DxAudio.Tests
                         built.Add(stage);
                         stage.Chain = built;
                         return built;
-                    }) }, new[] { DspModuleEdgeDefinition.ForAudio("in", "tone") }, "in", "tone", onRead ? new[] { new DspExposedKnob("level", "tone", parameterKey, 1f, 0f, 2f) } : null);
+                    }) }, new[] { DspModuleEdgeDefinition.ForAudio("in", "tone") }, "in", "tone", onRead ? new[] { new DspExposedKnob("level", new("tone", parameterKey), 1f, 0f, 2f) } : null);
             if (!onRead)
             {
                 tone.InitialParameters = new[] { ("tone", parameterKey, 0.5f) };
@@ -645,7 +645,7 @@ namespace WallstopStudios.DxAudio.Tests
                 Array.Empty<DspModuleEdgeDefinition>(),
                 "tone",
                 "tone",
-                new[] { new DspExposedKnob("pitch", "osc", "frequencyHz", 220f, 40f, 4_000f) }
+                new[] { new DspExposedKnob("pitch", new("osc", "frequencyHz"), 220f, 40f, 4_000f) }
             );
 
             DspModuleDefinition root = new(

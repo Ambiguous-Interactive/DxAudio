@@ -330,7 +330,7 @@ namespace WallstopStudios.DxAudio.Editor
                         effectAssets.Add(effectAsset);
                     }
 
-                    DspChainAsset chainAsset = DspChainAsset.Create(effectAssets);
+                    DspChainAsset chainAsset = DspChainAsset.Create(new DspChainOptions { Effects = effectAssets });
                     chainAsset.name = node.Name;
                     createdSubAssets.Add(chainAsset);
                     nodes.Add(new DspGraphNode(node.Name, chainAsset));
@@ -365,7 +365,17 @@ namespace WallstopStudios.DxAudio.Editor
                 }
             }
 
-            DspGraphAsset graph = DspGraphAsset.Create(nodes, edges, definition.InputNode, definition.OutputNode, definition.ExposedKnobs, definition.LoopLength);
+            DspGraphAsset graph = DspGraphAsset.Create(
+                new DspGraphOptions
+                {
+                    Nodes = nodes,
+                    Edges = edges,
+                    InputNode = definition.InputNode,
+                    OutputNode = definition.OutputNode,
+                    ExposedKnobs = definition.ExposedKnobs,
+                    LoopLength = definition.LoopLength,
+                }
+            );
             graph.name = definition.Name;
 
             if (definition.InitialParameters != null && 0 < definition.InitialParameters.Count)

@@ -12,7 +12,7 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             Stage stage = made.Track(ScriptableObject.CreateInstance<Stage>());
             stage.gain = gain;
             stage.create = create;
-            return made.Track(DspChainAsset.Create(new[] { stage }));
+            return made.Track(DspChainAsset.Create(new(stage)));
         }
 
         private static MusicTrack Track(MadeObjects made, string context, DspChainAsset chain = null, bool loop = true)
@@ -666,7 +666,15 @@ namespace WallstopStudios.DxAudio.Tests.Editor
                 ((Stage)chain.Effects[0]).create = player.Stop;
             });
             DspGraphAsset graph = made.Track(
-                DspGraphAsset.Create(new[] { new DspGraphNode("in", reset), new DspGraphNode("out", null) }, new[] { new DspGraphEdge("in", "out") }, "in", "out")
+                DspGraphAsset.Create(
+                    new DspGraphOptions
+                    {
+                        Nodes = new[] { new DspGraphNode("in", reset), new DspGraphNode("out", null) },
+                        Edges = new[] { new DspGraphEdge("in", "out") },
+                        InputNode = "in",
+                        OutputNode = "out",
+                    }
+                )
             );
             MusicTrack next = made.Track(MusicTrack.Create(new MusicTrackOptions(town.Clip) { Graph = graph, Chain = chain }));
 

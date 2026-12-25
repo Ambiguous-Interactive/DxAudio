@@ -63,13 +63,13 @@ namespace WallstopStudios.DxAudio
 
             DspExposedKnob[] knobs =
             {
-                new("pitch", "voice", "frequencyHz", 220f, 110f, 520f),
-                new("damping", "voice", "damping", 0.35f, 0.15f, 0.75f),
-                new("brightness", "voice", "brightness", 0.45f, 0.15f, 0.75f),
-                new("hissLevel", "hiss", "gain", 0.015f, 0.004f, 0.03f),
-                new("driftSpeed", "drift", "speed", 0.6f, 0.15f, 1.5f),
-                new("cutoffHz", "lofi", "2.frequencyHz", 4500f, 3000f, 8000f),
-                new("velocity", "voice", "velocity", 0.65f, 0.2f, 0.85f),
+                new("pitch", new("voice", "frequencyHz"), 220f, 110f, 520f),
+                new("damping", new("voice", "damping"), 0.35f, 0.15f, 0.75f),
+                new("brightness", new("voice", "brightness"), 0.45f, 0.15f, 0.75f),
+                new("hissLevel", new("hiss", "gain"), 0.015f, 0.004f, 0.03f),
+                new("driftSpeed", new("drift", "speed"), 0.6f, 0.15f, 1.5f),
+                new("cutoffHz", new("lofi", "frequencyHz", 2), 4500f, 3000f, 8000f),
+                new("velocity", new("voice", "velocity"), 0.65f, 0.2f, 0.85f),
             };
 
             DspModuleDefinition template = new("LofiPluck", nodes, edges, string.Empty, "lofi", knobs);
@@ -159,13 +159,13 @@ namespace WallstopStudios.DxAudio
 
             DspExposedKnob[] knobs =
             {
-                new("pitch", "pad", "baseFrequencyHz", 260f, 130f, 660f),
-                new("modIndex", "pad", "modulationIndex", 1.4f, 0.3f, 3.5f),
-                new("decay", "pad", "decaySeconds", 1.2f, 0.5f, 2.5f),
-                new("bedLevel", "bed", "gain", 0.05f, 0.02f, 0.12f),
-                new("cutoffHz", "space", "0.frequencyHz", 2200f, 700f, 4800f),
-                new("driftSpeed", "drift", "speed", 0.35f, 0.1f, 1.0f),
-                new("velocity", "pad", "velocity", 0.55f, 0.2f, 0.8f),
+                new("pitch", new("pad", "baseFrequencyHz"), 260f, 130f, 660f),
+                new("modIndex", new("pad", "modulationIndex"), 1.4f, 0.3f, 3.5f),
+                new("decay", new("pad", "decaySeconds"), 1.2f, 0.5f, 2.5f),
+                new("bedLevel", new("bed", "gain"), 0.05f, 0.02f, 0.12f),
+                new("cutoffHz", new("space", "frequencyHz", 0), 2200f, 700f, 4800f),
+                new("driftSpeed", new("drift", "speed"), 0.35f, 0.1f, 1.0f),
+                new("velocity", new("pad", "velocity"), 0.55f, 0.2f, 0.8f),
             };
 
             DspModuleDefinition template = new("AtmosphericSpace", nodes, edges, string.Empty, "space", knobs);
@@ -253,13 +253,13 @@ namespace WallstopStudios.DxAudio
 
             DspExposedKnob[] knobs =
             {
-                new("subHz", "sub", "frequencyHz", 72f, 45f, 120f),
-                new("subDecay", "sub", "decaySeconds", 0.35f, 0.18f, 0.65f),
-                new("metalHz", "metal", "baseFrequencyHz", 130f, 75f, 280f),
-                new("metalDecay", "metal", "decaySeconds", 0.85f, 0.35f, 1.8f),
-                new("brightness", "metal", "brightnessTilt", -0.55f, -0.95f, -0.1f),
-                new("cutoffHz", "darkVerb", "0.frequencyHz", 950f, 350f, 1800f),
-                new("subVelocity", "sub", "velocity", 0.55f, 0.2f, 0.75f),
+                new("subHz", new("sub", "frequencyHz"), 72f, 45f, 120f),
+                new("subDecay", new("sub", "decaySeconds"), 0.35f, 0.18f, 0.65f),
+                new("metalHz", new("metal", "baseFrequencyHz"), 130f, 75f, 280f),
+                new("metalDecay", new("metal", "decaySeconds"), 0.85f, 0.35f, 1.8f),
+                new("brightness", new("metal", "brightnessTilt"), -0.55f, -0.95f, -0.1f),
+                new("cutoffHz", new("darkVerb", "frequencyHz", 0), 950f, 350f, 1800f),
+                new("subVelocity", new("sub", "velocity"), 0.55f, 0.2f, 0.75f),
             };
 
             DspModuleDefinition template = new("DarkImpact", nodes, edges, string.Empty, "darkVerb", knobs);

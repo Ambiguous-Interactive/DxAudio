@@ -79,28 +79,18 @@ namespace WallstopStudios.DxAudio
         private DspVibeQualityGate _qualityGate = DspVibeQualityGate.Default;
 
         /// <summary>Builds a vibe asset in code, for tests and runtime or editor tooling.</summary>
-        public static DspVibeAsset Create(
-            DspGraphAsset template,
-            IEnumerable<DspKnobRange> ranges,
-            IEnumerable<DspKnobLock> locks = null,
-            float renderSeconds = DspVibeDefinition.DefaultRenderSeconds,
-            int candidates = DspVibeDefinition.DefaultCandidateCount,
-            DspVibeFeatureAxis gridAxisX = DspVibeFeatureAxis.CentroidHz,
-            DspVibeFeatureAxis gridAxisY = DspVibeFeatureAxis.T60Seconds,
-            int gridResolution = DspVibeDefinition.DefaultGridResolution,
-            DspVibeQualityGate? qualityGate = null
-        )
+        public static DspVibeAsset Create(in DspVibeOptions options)
         {
             DspVibeAsset asset = CreateInstance<DspVibeAsset>();
-            asset._template = template;
-            asset._ranges = ranges == null ? new List<DspKnobRange>() : new List<DspKnobRange>(ranges);
-            asset._locks = locks == null ? new List<DspKnobLock>() : new List<DspKnobLock>(locks);
-            asset._renderSeconds = renderSeconds;
-            asset._candidates = candidates;
-            asset._gridAxisX = gridAxisX;
-            asset._gridAxisY = gridAxisY;
-            asset._gridResolution = gridResolution;
-            asset._qualityGate = qualityGate ?? DspVibeQualityGate.Default;
+            asset._template = options.Template;
+            asset._ranges = options.Ranges == null ? new List<DspKnobRange>() : new List<DspKnobRange>(options.Ranges);
+            asset._locks = options.Locks == null ? new List<DspKnobLock>() : new List<DspKnobLock>(options.Locks);
+            asset._renderSeconds = options.RenderSeconds;
+            asset._candidates = options.Candidates;
+            asset._gridAxisX = options.GridAxisX;
+            asset._gridAxisY = options.GridAxisY;
+            asset._gridResolution = options.GridResolution;
+            asset._qualityGate = options.QualityGate;
             return asset;
         }
 
@@ -120,23 +110,7 @@ namespace WallstopStudios.DxAudio
                 return false;
             }
 
-            DspModuleDefinition templateDefinition = _template.ToModuleDefinition();
-            DspVibeDefinition built = new(
-                name,
-                templateDefinition,
-                _ranges,
-                _locks,
-                _renderSeconds,
-                sampleRate,
-                channels,
-                _candidates,
-                _gridAxisX,
-                _gridAxisY,
-                _gridResolution,
-                _qualityGate,
-                referenceFeatures
-            );
-
+            DspVibeDefinition built = ToDefinition(sampleRate, channels, referenceFeatures);
             if (!DspVibeGenerator.TryValidate(built, out string validationError))
             {
                 definition = null;
@@ -256,9 +230,10 @@ namespace WallstopStudios.DxAudio
                 return problems;
             }
 
-            if (!TryCreateDefinition(out _, out string definitionError))
+            DspVibeDefinition definition = ToDefinition(DspVibeDefinition.DefaultSampleRate, DspVibeDefinition.DefaultChannels, null);
+            if (!DspVibeGenerator.TryValidateSettings(definition, out string settingsError))
             {
-                problems.Add(definitionError);
+                problems.Add(settingsError);
             }
 
             IReadOnlyList<string> graphProblems = _template.FindProblems();
@@ -274,6 +249,25 @@ namespace WallstopStudios.DxAudio
             }
 
             return problems;
+        }
+
+        private DspVibeDefinition ToDefinition(int sampleRate, int channels, DspVibeFeatures? referenceFeatures)
+        {
+            return new DspVibeDefinition(
+                name,
+                _template.ToModuleDefinition(),
+                _ranges,
+                _locks,
+                _renderSeconds,
+                sampleRate,
+                channels,
+                _candidates,
+                _gridAxisX,
+                _gridAxisY,
+                _gridResolution,
+                _qualityGate,
+                referenceFeatures
+            );
         }
     }
 }

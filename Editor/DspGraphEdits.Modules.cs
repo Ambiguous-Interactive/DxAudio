@@ -228,13 +228,33 @@ namespace WallstopStudios.DxAudio.Editor
                 (string.Equals(path, knob.NodePath, StringComparison.Ordinal) ? outerParameters : localParameters).Add(knob);
             }
 
-            DspGraphAsset child = DspGraphAsset.Create(local, inside, inputPort, outputPort, childKnobs, _asset.LoopLength);
+            DspGraphAsset child = DspGraphAsset.Create(
+                new DspGraphOptions
+                {
+                    Nodes = local,
+                    Edges = inside,
+                    InputNode = inputPort,
+                    OutputNode = outputPort,
+                    ExposedKnobs = childKnobs,
+                    LoopLength = _asset.LoopLength,
+                }
+            );
             child.name = assetName;
             child.SetInitialParameters(localParameters);
             parent.Add(DspGraphNode.ForModule(moduleName, child).CopyAt(moduleName, position, true));
             string parentInput = names.Contains(_asset.InputNode) ? moduleName : _asset.InputNode;
             string parentOutput = names.Contains(_asset.OutputNode) ? moduleName : _asset.OutputNode;
-            DspGraphAsset candidate = DspGraphAsset.Create(parent, outside, parentInput, parentOutput, parentKnobs, _asset.LoopLength);
+            DspGraphAsset candidate = DspGraphAsset.Create(
+                new DspGraphOptions
+                {
+                    Nodes = parent,
+                    Edges = outside,
+                    InputNode = parentInput,
+                    OutputNode = parentOutput,
+                    ExposedKnobs = parentKnobs,
+                    LoopLength = _asset.LoopLength,
+                }
+            );
             candidate.SetInitialParameters(outerParameters);
             try
             {
@@ -385,12 +405,15 @@ namespace WallstopStudios.DxAudio.Editor
             }
 
             DspGraphAsset candidate = DspGraphAsset.Create(
-                nodes,
-                edges,
-                ReplaceInstance(_asset.InputNode, input),
-                ReplaceInstance(_asset.OutputNode, output),
-                knobs,
-                _asset.LoopLength
+                new DspGraphOptions
+                {
+                    Nodes = nodes,
+                    Edges = edges,
+                    InputNode = ReplaceInstance(_asset.InputNode, input),
+                    OutputNode = ReplaceInstance(_asset.OutputNode, output),
+                    ExposedKnobs = knobs,
+                    LoopLength = _asset.LoopLength,
+                }
             );
             candidate.SetInitialParameters(parameters);
             try

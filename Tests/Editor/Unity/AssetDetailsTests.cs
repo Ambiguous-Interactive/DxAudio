@@ -167,13 +167,16 @@ namespace WallstopStudios.DxAudio.Tests.Editor
         public void AToolCanSelectAndInspectAGraphWithoutChangingTheAsset()
         {
             using MadeObjects made = new();
-            DspChainAsset chain = made.Track(DspChainAsset.Create(new[] { made.Track(DspBitCrusherAsset.Create(new DspBitCrusherOptions { Bits = 1 })) }));
+            DspChainAsset chain = made.Track(DspChainAsset.Create(new(made.Track(DspBitCrusherAsset.Create(new DspBitCrusherOptions { Bits = 1 })))));
             DspGraphAsset graph = made.Track(
                 DspGraphAsset.Create(
-                    new[] { new DspGraphNode("in", null), new DspGraphNode("fx", chain), new DspGraphNode("out", null) },
-                    new[] { new DspGraphEdge("in", "fx"), new DspGraphEdge("fx", "out") },
-                    "in",
-                    "out"
+                    new DspGraphOptions
+                    {
+                        Nodes = new[] { new DspGraphNode("in", null), new DspGraphNode("fx", chain), new DspGraphNode("out", null) },
+                        Edges = new[] { new DspGraphEdge("in", "fx"), new DspGraphEdge("fx", "out") },
+                        InputNode = "in",
+                        OutputNode = "out",
+                    }
                 )
             );
             string before = EditorJsonUtility.ToJson(graph);
@@ -529,7 +532,7 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             AudioClip clip = ConstantTake(made, 0.25f);
             AudioClip extra = ConstantTake(made, 0.45f);
             DspNoiseAsset noise = made.Track(DspNoiseAsset.Create(DspNoiseOptions.Default));
-            DspGraphAsset graph = made.Track(DspGraphAsset.CreateSourceGraph(new[] { DspGraphNode.ForSource("noise", noise) }, null, "noise"));
+            DspGraphAsset graph = made.Track(DspGraphAsset.Create(new DspGraphOptions { Nodes = new[] { DspGraphNode.ForSource("noise", noise) }, OutputNode = "noise" }));
             SfxRenderRecipe recipe = new(graph, seed: 41UL, lengthSeconds: 0.3f);
             SfxCue other = made.Track(SfxCue.Create(new SfxCueOptions(new[] { new SfxVariant(extra) })));
             SfxCue cue = made.Track(SfxCue.Create(new SfxCueOptions(new[] { new SfxVariant(clip, 0.03f, -2f) }) { Key = "before", FollowsTakeOf = other }));
@@ -892,7 +895,7 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             using MadeObjects made = new();
             AudioClip clip = made.Track(AudioClip.Create("Audition reason", 4_800, 1, 48_000, false));
             DspStepSequencerAsset sequencer = made.Track(DspStepSequencerAsset.Create(new DspStepSequencerOptions { Pattern = "1 0 O 0" }));
-            DspGraphAsset graph = made.Track(DspGraphAsset.CreateSourceGraph(new[] { DspGraphNode.ForSource("seq", sequencer) }, null, "seq"));
+            DspGraphAsset graph = made.Track(DspGraphAsset.Create(new DspGraphOptions { Nodes = new[] { DspGraphNode.ForSource("seq", sequencer) }, OutputNode = "seq" }));
             SfxCue cue = made.Track(SfxCue.Create(new SfxCueOptions(new[] { new SfxVariant(clip) }) { Graph = graph }));
             DspAuditionPanel panel = new(_ => { }, () => { });
             panel.SetTarget(cue);

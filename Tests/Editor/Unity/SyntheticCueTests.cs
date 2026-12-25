@@ -28,9 +28,16 @@ namespace WallstopStudios.DxAudio.Tests.Editor
                 )
             );
             DspFilterAsset filter = made.Track(DspFilterAsset.Create(new DspFilterOptions { FrequencyHz = cutoffHz }));
-            DspChainAsset chain = made.Track(DspChainAsset.Create(new DspEffectAsset[] { filter }));
+            DspChainAsset chain = made.Track(DspChainAsset.Create(new(filter)));
             return made.Track(
-                DspGraphAsset.CreateSourceGraph(new[] { DspGraphNode.ForSource("hit", resonator), new DspGraphNode("out", chain) }, new[] { new DspGraphEdge("hit", "out") }, "out")
+                DspGraphAsset.Create(
+                    new DspGraphOptions
+                    {
+                        Nodes = new[] { DspGraphNode.ForSource("hit", resonator), new DspGraphNode("out", chain) },
+                        Edges = new[] { new DspGraphEdge("hit", "out") },
+                        OutputNode = "out",
+                    }
+                )
             );
         }
 
@@ -43,7 +50,14 @@ namespace WallstopStudios.DxAudio.Tests.Editor
         {
             DspNoiseAsset noise = made.Track(DspNoiseAsset.Create(new DspNoiseOptions { Color = DspNoiseColor.Pink, Gain = 0.5f }));
             return made.Track(
-                DspGraphAsset.CreateSourceGraph(new[] { DspGraphNode.ForSource("noise", noise), new DspGraphNode("out", null) }, new[] { new DspGraphEdge("noise", "out") }, "out")
+                DspGraphAsset.Create(
+                    new DspGraphOptions
+                    {
+                        Nodes = new[] { DspGraphNode.ForSource("noise", noise), new DspGraphNode("out", null) },
+                        Edges = new[] { new DspGraphEdge("noise", "out") },
+                        OutputNode = "out",
+                    }
+                )
             );
         }
 
@@ -182,24 +196,35 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             Assert.That(built.TryGetSource(hitIndex, out _), Is.True);
 
             DspNoiseAsset noise = made.Track(DspNoiseAsset.Create(DspNoiseOptions.Default));
-            DspChainAsset chain = made.Track(DspChainAsset.Create(new DspEffectAsset[] { made.Track(DspLimiterAsset.Create(DspLimiterOptions.Default)) }));
+            DspChainAsset chain = made.Track(DspChainAsset.Create(new(made.Track(DspLimiterAsset.Create(DspLimiterOptions.Default)))));
             DspGraphAsset incomingToSource = made.Track(
-                DspGraphAsset.CreateSourceGraph(
-                    new[] { DspGraphNode.ForSource("a", noise), DspGraphNode.ForSource("b", noise), new DspGraphNode("out", null) },
-                    new[] { new DspGraphEdge("a", "b"), new DspGraphEdge("b", "out") },
-                    "out"
+                DspGraphAsset.Create(
+                    new DspGraphOptions
+                    {
+                        Nodes = new[] { DspGraphNode.ForSource("a", noise), DspGraphNode.ForSource("b", noise), new DspGraphNode("out", null) },
+                        Edges = new[] { new DspGraphEdge("a", "b"), new DspGraphEdge("b", "out") },
+                        OutputNode = "out",
+                    }
                 )
             );
             Assert.That(string.Join(" ", incomingToSource.FindProblems()), Does.Contain("source node \"b\""));
 
             DspGraphAsset sourceAsInput = made.Track(
-                DspGraphAsset.Create(new[] { DspGraphNode.ForSource("src", noise), new DspGraphNode("out", chain) }, new[] { new DspGraphEdge("src", "out") }, "src", "out")
+                DspGraphAsset.Create(
+                    new DspGraphOptions
+                    {
+                        Nodes = new[] { DspGraphNode.ForSource("src", noise), new DspGraphNode("out", chain) },
+                        Edges = new[] { new DspGraphEdge("src", "out") },
+                        InputNode = "src",
+                        OutputNode = "out",
+                    }
+                )
             );
             Assert.That(sourceAsInput.TryCreateGraph(out _), Is.False);
             Assert.That(string.Join(" ", sourceAsInput.FindProblems()), Does.Contain("cannot accept external input"));
 
             DspGraphNode conflicted = new("both", chain);
-            DspGraphAsset conflictedGraph = made.Track(DspGraphAsset.CreateSourceGraph(new[] { conflicted }, null, "both"));
+            DspGraphAsset conflictedGraph = made.Track(DspGraphAsset.Create(new DspGraphOptions { Nodes = new[] { conflicted }, OutputNode = "both" }));
             SerializedObject serialized = new(conflictedGraph);
             serialized.FindProperty("_nodes").GetArrayElementAtIndex(0).FindPropertyRelative("_source").objectReferenceValue = noise;
             serialized.ApplyModifiedPropertiesWithoutUndo();
@@ -600,7 +625,7 @@ namespace WallstopStudios.DxAudio.Tests.Editor
         public void ValidatorAndDiagnosticsReportWebUnsupportedDspWithoutFlaggingPureSyntheticCues()
         {
             using MadeObjects made = new();
-            DspChainAsset chain = made.Track(DspChainAsset.Create(new DspEffectAsset[] { made.Track(DspLimiterAsset.Create(DspLimiterOptions.Default)) }));
+            DspChainAsset chain = made.Track(DspChainAsset.Create(new(made.Track(DspLimiterAsset.Create(DspLimiterOptions.Default)))));
             DspGraphAsset synthGraph = CreateImpactGraph(made);
 
             SfxCue chainedCue = made.Track(SfxCue.Create(new SfxCueOptions(new[] { new SfxVariant(Clip(made)) }) { Key = "chained", Chain = chain }));
@@ -883,7 +908,7 @@ namespace WallstopStudios.DxAudio.Tests.Editor
         {
             using MadeObjects made = new();
             DspKarplusStringAsset pluck = made.Track(DspKarplusStringAsset.Create(new DspKarplusStringOptions { FrequencyHz = 220f, DecaySeconds = 0.4f }));
-            DspGraphAsset graph = made.Track(DspGraphAsset.CreateSourceGraph(new[] { DspGraphNode.ForSource("pluck", pluck) }, null, "pluck"));
+            DspGraphAsset graph = made.Track(DspGraphAsset.Create(new DspGraphOptions { Nodes = new[] { DspGraphNode.ForSource("pluck", pluck) }, OutputNode = "pluck" }));
             SfxRenderRecipe baseRecipe = new(graph, seed: 707UL, lengthSeconds: 0.15f, sampleRate: 16_000, channels: 1);
 
             SfxRenderKnobRange[] ranges = { new(new("pluck", "frequencyHz"), 190f, 330f), new(new("pluck", "damping"), 0.1f, 0.6f) };

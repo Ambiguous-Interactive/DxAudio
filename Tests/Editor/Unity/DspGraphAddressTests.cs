@@ -15,28 +15,34 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             DspGraphNode[] nodes = { clock, tone };
             DspGraphAsset fromNodes = made.Track(
                 DspGraphAsset.Create(
-                    nodes,
-                    new[]
+                    new DspGraphOptions
                     {
-                        new DspGraphEdge(clock, tone),
-                        DspGraphEdge.ForModulation(clock, new(tone, "gain", 1), 0.5f, 0.25f),
-                        DspGraphEdge.ForModulation(clock, new(tone, "pan")),
-                    },
-                    clock.Name,
-                    tone.Name
+                        Nodes = nodes,
+                        Edges = new[]
+                        {
+                            new DspGraphEdge(clock, tone),
+                            DspGraphEdge.ForModulation(clock, new(tone, "gain", 1), 0.5f, 0.25f),
+                            DspGraphEdge.ForModulation(clock, new(tone, "pan")),
+                        },
+                        InputNode = clock.Name,
+                        OutputNode = tone.Name,
+                    }
                 )
             );
             DspGraphAsset fromNames = made.Track(
                 DspGraphAsset.Create(
-                    nodes,
-                    new[]
+                    new DspGraphOptions
                     {
-                        new DspGraphEdge("clock", "tone"),
-                        DspGraphEdge.ForModulation("clock", new("tone", "1.gain"), 0.5f, 0.25f),
-                        DspGraphEdge.ForModulation("clock", new("tone", "pan")),
-                    },
-                    "clock",
-                    "tone"
+                        Nodes = nodes,
+                        Edges = new[]
+                        {
+                            new DspGraphEdge("clock", "tone"),
+                            DspGraphEdge.ForModulation("clock", new("tone", "1.gain"), 0.5f, 0.25f),
+                            DspGraphEdge.ForModulation("clock", new("tone", "pan")),
+                        },
+                        InputNode = "clock",
+                        OutputNode = "tone",
+                    }
                 )
             );
 

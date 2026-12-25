@@ -247,11 +247,11 @@ namespace WallstopStudios.DxAudio
 
             DspExposedKnob[] exposedKnobs =
             {
-                new DspExposedKnob("bpm", "clock", "bpm", bpm, DspClock.MinimumBpm, DspClock.MaximumBpm),
-                new DspExposedKnob("kickDecay", "kick", "decay", 0.25f, DspKickDrum.MinimumDecaySeconds, DspKickDrum.MaximumDecaySeconds),
-                new DspExposedKnob("snareSnappy", "snare", "snappy", snareSnappy, 0f, 1f),
-                new DspExposedKnob("hatDecay", "hat", "decay", 0.045f, DspHiHat.MinimumDecaySeconds, DspHiHat.MaximumDecaySeconds),
-                new DspExposedKnob("hatChance", "hatChance", "probability", hatChance, 0f, 1f),
+                new DspExposedKnob("bpm", new("clock", "bpm"), bpm, DspClock.MinimumBpm, DspClock.MaximumBpm),
+                new DspExposedKnob("kickDecay", new("kick", "decay"), 0.25f, DspKickDrum.MinimumDecaySeconds, DspKickDrum.MaximumDecaySeconds),
+                new DspExposedKnob("snareSnappy", new("snare", "snappy"), snareSnappy, 0f, 1f),
+                new DspExposedKnob("hatDecay", new("hat", "decay"), 0.045f, DspHiHat.MinimumDecaySeconds, DspHiHat.MaximumDecaySeconds),
+                new DspExposedKnob("hatChance", new("hatChance", "probability"), hatChance, 0f, 1f),
             };
 
             DspLoopLength loopLength = DspLoopLength.FromBars(bars, bpm, stepsPerBeat, DspLoopLength.DefaultBeatsPerBar);

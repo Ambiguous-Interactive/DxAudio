@@ -387,7 +387,7 @@ namespace WallstopStudios.DxAudio.Tests.Editor
                         chain.Add(new GainEffect());
                         chain.Add(new GainEffect());
                         return chain;
-                    }) }, new[] { DspModuleEdgeDefinition.ForAudio("src", "fx") }, string.Empty, "fx", new[] { new DspExposedKnob("knob", node, key, 0.5f, 0f, 1f) });
+                    }) }, new[] { DspModuleEdgeDefinition.ForAudio("src", "fx") }, string.Empty, "fx", new[] { new DspExposedKnob("knob", new(node, key), 0.5f, 0f, 1f) });
             DspModuleDefinition root = new("Root", new[] { DspModuleNodeDefinition.ForModule("m", module, new[] { new DspKnobValue("knob", 0.75f) }) }, null, string.Empty, "m");
 
             // One value, applied once: a knob with no effect sets the first effect that takes the key.
