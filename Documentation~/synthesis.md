@@ -200,7 +200,8 @@ A **Particle** makes short pings at random times, and moves them to a new random
 second. Without a scale, most pings fall between the notes of your music. To keep them in key, add one from the
 **Sources** menu and fill in its **Scale**: the notes in semitones above **Base Frequency Hz**, such as 0, 2, 4, 7 and 9
 for a major pentatonic scale. The notes repeat in every octave. Each hop picks one that is within **Spread Semitones**
-of the base, and all of them are equally likely. The recipe seed fixes the order of the notes.
+of the base, and all of them are equally likely. If the spread holds no note, the hop takes the nearest one. The recipe
+seed fixes the order of the notes.
 
 In code, use a named scale or write your own notes:
 

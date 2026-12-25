@@ -1507,8 +1507,6 @@ namespace WallstopStudios.DxAudio.Tests.Editor
                 DensityHz = 40f,
             };
 
-            Assert.That(particle.TrySetScale(DspScale.Minor), Is.True);
-
             DspSource[] sources = { pluck, bell, thud, dust, particle };
             foreach (DspSource source in sources)
             {
@@ -1519,6 +1517,7 @@ namespace WallstopStudios.DxAudio.Tests.Editor
 
             void RunSources()
             {
+                particle.TrySetScale(DspScale.Minor);
                 foreach (DspSource source in sources)
                 {
                     source.Process(block, 0, block.Length, channels);

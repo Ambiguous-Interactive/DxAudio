@@ -170,7 +170,8 @@ namespace WallstopStudios.DxAudio
         }
 
         /// <summary>Declares the notes of a scale. A scale with no notes is left out, as any empty list is.</summary>
-        internal DspNodeBuilder<TNode> Scale(Func<TNode, DspScale> get, Func<TNode, DspScale, bool> trySet)
+        /// <param name="root">The key of the setting that holds the root of the scale, for the specification.</param>
+        internal DspNodeBuilder<TNode> Scale(Func<TNode, DspScale> get, Func<TNode, DspScale, bool> trySet, string root)
         {
             return FloatArray(
                 "scale",
@@ -178,7 +179,7 @@ namespace WallstopStudios.DxAudio
                 (node, index) => get(node).GetNote(index),
                 (node, notes) => trySet(node, new DspScale(notes)),
                 DspScale.MaximumNotes,
-                "finite numbers of semitones above the root, which repeat in every octave"
+                $"finite numbers of semitones above \"{root}\", which repeat in every octave"
             );
         }
 

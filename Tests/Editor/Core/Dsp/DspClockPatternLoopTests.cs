@@ -183,17 +183,17 @@ namespace WallstopStudios.DxAudio.Tests
             DspQuantizer quantizer = new();
             Assert.That(quantizer.Scale, Is.EqualTo(DspScale.Major));
             Assert.That(quantizer.TrySetScale(DspScale.MajorPentatonic), Is.True);
-            quantizer.BaseSemitones = 12f;
+            quantizer.BaseSemitones = 1f;
             quantizer.InputSemitones = 15.2f;
             Assert.That(quantizer.TryPrepare(SampleRate, 32, 1), Is.True);
             float[] output = new float[8];
             quantizer.Process(output, 0, 8, 1);
-            Assert.That(output[0], Is.EqualTo(16f).Within(1e-4f));
+            Assert.That(output[0], Is.EqualTo(15f).Within(1e-4f));
 
             Assert.That(quantizer.TrySetScale(new(1f, 3f, float.NaN)), Is.False);
             Assert.That(quantizer.TrySetScale(new()), Is.False, "a quantizer needs a note");
             Assert.That(quantizer.Scale, Is.EqualTo(DspScale.MajorPentatonic));
-            Assert.That(quantizer.QuantizedSemitones, Is.EqualTo(16f).Within(1e-4f));
+            Assert.That(quantizer.QuantizedSemitones, Is.EqualTo(15f).Within(1e-4f));
         }
 
         [Test]

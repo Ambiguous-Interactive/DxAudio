@@ -21,6 +21,8 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             yield return Notes("0", 11.9996f).SetName("Scale.JustUnderTheOctave");
             yield return Notes("11.9989996", 11.999f).SetName("Scale.TheHighestNote");
             yield return Notes("0", -1e-30f).SetName("Scale.JustUnderTheRoot");
+            yield return Notes("0", 0.0009f).SetName("Scale.JustAboveTheRoot");
+            yield return Notes("0", -12f).SetName("Scale.AnOctaveBelowTheRoot");
             yield return Notes("0.5 0.50150001", 0.5f, 0.5005f, 0.5015f).SetName("Scale.CloserThanTheSmallestStep");
             yield return Notes("4 8", 1e10f, -1e10f).SetName("Scale.HugeNumbers");
             yield return Notes(string.Empty).SetName("Scale.NoNotes");
@@ -117,7 +119,11 @@ namespace WallstopStudios.DxAudio.Tests.Editor
         {
             float[] notes = { 0f, 4f };
             DspScale scale = new(notes);
+            float[] refused = { 0f, float.NaN };
+            DspScale notValid = new(refused);
             notes[1] = 5f;
+            refused[1] = 5f;
+            Assert.That(notValid.ToString(), Is.EqualTo("0 NaN"));
             scale.CopyNotes()[1] = 6f;
             Assert.That(scale.GetNote(1), Is.EqualTo(4f));
             Assert.That(scale.GetNote(2), Is.Zero);
@@ -219,7 +225,10 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             {
                 ("three octaves each way", new DspScale(0f), 36f, new[] { -36f, -24f, -12f, 0f, 12f, 24f, 36f }),
                 ("a note at the end of the spread", new DspScale(0.7f), 12.7f, new[] { -11.3f, 0.7f, 12.7f }),
+                ("a note at the low end of the spread, after rounding", new DspScale(1.06f), 10.94f, new[] { -10.94f, 1.06f }),
+                ("a note at the high end of the spread, after rounding", new DspScale(0.06f), 24.06f, new[] { -23.94f, -11.94f, 0.06f, 12.06f, 24.06f }),
                 ("a note just past the spread", new DspScale(0f, 5f), 4.99f, new[] { 0f }),
+                ("notes below the base", DspScale.MajorPentatonic, 5f, new[] { -5f, -3f, 0f, 2f, 4f }),
                 ("no spread", DspScale.Major, 0f, new[] { 0f }),
                 ("no note in the spread", new DspScale(5f, 6f), 2f, new[] { 5f }),
                 ("no note in the spread, the nearest one below", new DspScale(8f), 2f, new[] { -4f }),
@@ -235,7 +244,7 @@ namespace WallstopStudios.DxAudio.Tests.Editor
 
         [TestCase(6_000f, 22_050, 12f, new[] { -12f, -10f, -8f, -5f, -3f, 0f, 2f, 4f, 7f }, TestName = "AHighNote")]
         [TestCase(12_000f, 22_050, 12f, new[] { -12f, -10f, -8f, -5f }, TestName = "ABaseAboveTheFilter")]
-        [TestCase(40f, 48_000, 24f, new[] { -12f, -10f, -8f, -5f, -3f, 0f, 2f, 4f, 7f, 9f, 12f, 14f, 16f, 19f, 21f, 24f }, TestName = "ALowNote")]
+        [TestCase(45f, 48_000, 24f, new[] { -12f, -10f, -8f, -5f, -3f, 0f, 2f, 4f, 7f, 9f, 12f, 14f, 16f, 19f, 21f, 24f }, TestName = "ALowNote")]
         public void AParticleLeavesOutANoteThatItsFilterCannotPlay(float baseFrequencyHz, int sampleRate, float spread, float[] allowed)
         {
             float[] hops = Hop(Particle(DspScale.MajorPentatonic, baseFrequencyHz, spread, 11UL, sampleRate), 1_000, sampleRate);
@@ -243,6 +252,16 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             {
                 Assert.That(hits, Is.GreaterThan(0));
             }
+        }
+
+        [TestCase(12_000f, 22_050, 2f, -5f, new[] { 0f, 2f, 4f, 7f, 9f })]
+        [TestCase(12_000f, 24_000, 1f, -3f, new[] { 0f, 2f, 4f, 5f, 7f, 9f, 11f })]
+        [TestCase(12_000f, 32_000, 2f, -7f, new[] { 5f })]
+        [TestCase(8_000f, 8_000, 12f, -15f, new[] { 0f, 2f, 4f, 5f, 7f, 9f, 11f })]
+        public void AParticleWithNoNoteInItsSpreadTakesTheNearestThatItsFilterCanPlay(float baseFrequencyHz, int sampleRate, float spread, float expected, float[] notes)
+        {
+            float[] hops = Hop(Particle(new DspScale(notes), baseFrequencyHz, spread, 13UL, sampleRate), 20, sampleRate);
+            CountHops(hops, baseFrequencyHz, expected);
         }
 
         [Test]
@@ -311,6 +330,11 @@ namespace WallstopStudios.DxAudio.Tests.Editor
 
                 expected ??= output;
                 Assert.That(output, Is.EqualTo(expected), $"blocks of {blockFrames}");
+
+                float[] again = new float[frames];
+                particle.Reset();
+                particle.Process(again, 0, frames, 1);
+                Assert.That(again, Is.EqualTo(expected), $"after a reset, blocks of {blockFrames}");
             }
 
             Assert.That(Array.TrueForAll(expected, sample => sample == 0f), Is.False);

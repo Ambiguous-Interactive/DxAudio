@@ -546,6 +546,17 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             Assert.That(asset.Describe(), Is.EqualTo(made.Track(DspFilterAsset.From(filter)).Describe()));
         }
 
+        [TestCase("", "")]
+        [TestCase(" on 0 4 7.5", "", 7.5f, 0f, 4f)]
+        [TestCase(" on 0 NaN", "Note 2 of 2, NaN, is not a finite number.", 0f, float.NaN)]
+        public void AParticleAssetNamesItsNotesAndWhatIsWrongWithThem(string described, string problem, params float[] notes)
+        {
+            using MadeObjects made = new();
+            DspParticleAsset asset = made.Track(DspParticleAsset.Create(new DspParticleOptions { Scale = new DspScale(notes) }));
+            Assert.That(asset.Describe(), Is.EqualTo($"particle 1000 Hz ±12 st{described}, 12 Hz, Q 12"));
+            Assert.That(asset.Problem, Is.EqualTo(problem));
+        }
+
         [Test]
         public void EachOptionThatIsNoSettingOfTheNodeIsAListThatReachesIt()
         {

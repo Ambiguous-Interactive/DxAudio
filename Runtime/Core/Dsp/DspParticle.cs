@@ -207,8 +207,8 @@ namespace WallstopStudios.DxAudio
 
         /// <summary>Sets the <see cref="Scale"/> from the next hop on, without allocating. A scale that is not valid changes nothing.</summary>
         /// <remarks>
-        /// A hop leaves out a note that the filter cannot play at the sample rate. When no note is within <see cref="SpreadSemitones"/>,
-        /// it takes the note nearest to <see cref="BaseFrequencyHz"/>.
+        /// A hop leaves out a note that the filter cannot play at the sample rate. When no other note is within <see cref="SpreadSemitones"/>,
+        /// it takes the one nearest to <see cref="BaseFrequencyHz"/>.
         /// </remarks>
         public bool TrySetScale(DspScale scale)
         {
@@ -327,16 +327,19 @@ namespace WallstopStudios.DxAudio
         private void HopFrequency()
         {
             double draw = _rng.NextDouble();
-            if (_scale.NoteCount == 0)
+
+            // Read once, because TrySetScale can run on another thread.
+            DspScale scale = _scale;
+            if (scale.NoteCount == 0)
             {
                 _currentOffsetSemitones = ((draw * 2d) - 1d) * _spreadSemitones;
             }
             else
             {
                 // A note that the filter cannot play would move to its limit, off the scale.
-                double lowest = Math.Max(-_spreadSemitones, SemitonesAboveBase(MinimumFilterHz));
-                double highest = Math.Min(_spreadSemitones, SemitonesAboveBase(_sampleRate * MaximumFilterRatio));
-                _currentOffsetSemitones = _scale.Pick(lowest, highest, draw);
+                double lowest = SemitonesAboveBase(MinimumFilterHz);
+                double highest = SemitonesAboveBase(_sampleRate * MaximumFilterRatio);
+                _currentOffsetSemitones = scale.Pick(lowest, highest, _spreadSemitones, draw);
             }
 
             ApplyCurrentFrequency();

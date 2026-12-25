@@ -102,12 +102,9 @@ namespace WallstopStudios.DxAudio
 
         public override string Describe()
         {
-            DspScale scale = Scale;
-            string notes =
-                !scale.IsValid ? " on an invalid scale"
-                : scale.NoteCount == 0 ? string.Empty
-                : $" on {scale}";
-            return $"particle {_baseFrequencyHz:0.#} Hz ±{_spreadSemitones:0.#} st{notes}, {_densityHz:0.#} Hz, Q {_resonance:0.#}";
+            string notes = Scale.ToString();
+            string scale = notes.Length == 0 ? string.Empty : $" on {notes}";
+            return $"particle {_baseFrequencyHz:0.#} Hz ±{_spreadSemitones:0.#} st{scale}, {_densityHz:0.#} Hz, Q {_resonance:0.#}";
         }
 
         public override DspSource CreateSource()

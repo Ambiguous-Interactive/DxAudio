@@ -82,7 +82,7 @@ namespace WallstopStudios.DxAudio
                 double wrapped = semitones[i] % (double)OctaveSemitones;
                 wrapped = wrapped < 0d ? wrapped + OctaveSemitones : wrapped;
 
-                // A note just under the octave is the root of the next one.
+                // A note just under the octave is the root of the next one, and a negative zero is a zero.
                 notes[i] = SameNoteSemitones <= wrapped && wrapped <= OctaveSemitones - SameNoteSemitones ? (float)wrapped : 0f;
             }
 
@@ -139,10 +139,11 @@ namespace WallstopStudios.DxAudio
 
         public bool Equals(DspScale other)
         {
+            // The notes alone decide whether a scale is valid, and why not.
             float[] notes = Notes;
             float[] otherNotes = other.Notes;
             int count = notes.Length;
-            if (count != otherNotes.Length || !string.Equals(Problem, other.Problem, StringComparison.Ordinal))
+            if (count != otherNotes.Length)
             {
                 return false;
             }
@@ -166,7 +167,6 @@ namespace WallstopStudios.DxAudio
         public override int GetHashCode()
         {
             DxAudioHashCode hash = new();
-            hash.Add(Problem);
             foreach (float note in Notes)
             {
                 hash.Add(note);
@@ -188,19 +188,24 @@ namespace WallstopStudios.DxAudio
         }
 
         /// <summary>
-        /// Picks one of the notes from <paramref name="lowest"/> to <paramref name="highest"/> semitones above the root, each as likely as the others
-        /// for a <paramref name="draw"/> that is uniform from 0 to under 1. With no note in that range, it is the note nearest to the root.
+        /// Picks one of the notes that are within <paramref name="spread"/> semitones of the root and from <paramref name="lowest"/> to <paramref name="highest"/>.
+        /// Each is as likely as the others for a <paramref name="draw"/> that is uniform from 0 to under 1. When the spread holds none of them, it is the one nearest to the root.
         /// </summary>
-        internal float Pick(double lowest, double highest, double draw)
+        internal float Pick(double lowest, double highest, double spread, double draw)
         {
-            int count = FindNote(lowest, highest, -1, out _);
+            // Rounding must not lose a note that is exactly at the end of the spread.
+            double reach = spread + (SameNoteSemitones / 2d);
+            double from = Math.Max(lowest, -reach);
+            double to = Math.Min(highest, reach);
+            int count = FindNote(from, to, -1, out float note);
             if (count == 0)
             {
-                return Quantize(0f);
+                FindNote(lowest, highest, -1, out note);
+                return note;
             }
 
-            FindNote(lowest, highest, AudioMath.TruncateToInt(draw * count, 0, count - 1), out float picked);
-            return picked;
+            FindNote(from, to, AudioMath.TruncateToInt(draw * count, 0, count - 1), out note);
+            return note;
         }
 
         /// <summary>The notes as an asset saves them, which are the numbers as written when the scale is not valid.</summary>
@@ -209,30 +214,36 @@ namespace WallstopStudios.DxAudio
             return (float[])Notes.Clone();
         }
 
-        /// <summary>Finds the note at <paramref name="index"/> of those in the range, in rising order, and returns how many it passed. An index of -1 counts them all.</summary>
+        /// <summary>
+        /// Finds the note at <paramref name="index"/> of those in the range, in rising order, and returns how many it passed.
+        /// An index of -1 counts them all and finds the one nearest to the root, or 0 when there is none.
+        /// </summary>
         private int FindNote(double lowest, double highest, int index, out float found)
         {
             int passed = 0;
+            float nearest = 0f;
             for (double octave = Math.Floor(lowest / OctaveSemitones) * OctaveSemitones; octave <= highest; octave += OctaveSemitones)
             {
                 foreach (float semitones in Notes)
                 {
-                    // A range ends at a float, so a float keeps a note that is exactly at its end.
-                    float note = (float)(octave + semitones);
-                    if (lowest <= note && note <= highest)
+                    double note = octave + semitones;
+                    if (note < lowest || highest < note)
                     {
-                        if (passed == index)
-                        {
-                            found = note;
-                            return passed;
-                        }
-
-                        ++passed;
+                        continue;
                     }
+
+                    if (passed == index)
+                    {
+                        found = (float)note;
+                        return passed;
+                    }
+
+                    nearest = passed == 0 || Math.Abs(note) < Math.Abs(nearest) ? (float)note : nearest;
+                    ++passed;
                 }
             }
 
-            found = 0f;
+            found = nearest;
             return passed;
         }
 

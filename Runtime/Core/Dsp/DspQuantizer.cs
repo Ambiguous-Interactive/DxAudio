@@ -31,7 +31,15 @@ namespace WallstopStudios.DxAudio
         public DspScale Scale => _scale;
 
         /// <summary>Most recently quantized pitch in semitones.</summary>
-        public float QuantizedSemitones => _scale.Quantize(_inputSemitones, _baseSemitones);
+        public float QuantizedSemitones
+        {
+            get
+            {
+                // Read once, because TrySetScale can run on another thread.
+                DspScale scale = _scale;
+                return scale.Quantize(_inputSemitones, _baseSemitones);
+            }
+        }
 
         private DspScale _scale = DspScale.Major;
         private float _inputSemitones;
