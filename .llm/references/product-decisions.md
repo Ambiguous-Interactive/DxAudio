@@ -181,20 +181,20 @@ of a type that no release had ([#545](https://github.com/Ambiguous-Interactive/D
 ## Fluent builders on options structs
 
 **Decision:** each asset type is created from one options struct, never from loose parameters
-([#548](https://github.com/Ambiguous-Interactive/DxAudio/issues/548)). `SfxCue`, `MusicTrack` and every DSP
-asset do this, and #548 converts the music and library assets. Every options struct exposes non-mutating,
-zero-allocation `readonly` fluent `With*` methods covering every option property alongside standard property setters and object initializers
+([#548](https://github.com/Ambiguous-Interactive/DxAudio/issues/548)), and has no other public factory.
+`.net-tests/Catalog/AssetFactories.cs` refuses the rest in `Runtime/`. Every options struct exposes non-mutating, zero-allocation
+`readonly` fluent `With*` methods covering every option property alongside standard property setters and object initializers
 ([#471](https://github.com/Ambiguous-Interactive/DxAudio/issues/471)).
 
 Each `With*` method copies `this`, assigns through the property setter, and returns the modified copy by value. Boolean
 `With*` methods default their parameter to `true`. A property with a default other than zero keeps its value in a
-nullable field, where null means "not set", so an explicit `false` or `0` replaces the default. The older structs pair
-the field with a `_has*` flag, and #548 changes them too.
+nullable field, where null means "not set", so an explicit `false` or `0` replaces the default. `OptionsTests` finds every
+public options struct by name and holds it to these rules.
 
 The asset of a source or effect repeats no range and converts no unit: the effect, the options, the asset and the document hold the
 same number. `Create` sets the options on a new source or effect, whose setters own the ranges, and
 the internal `From` reads the values back. The graph JSON import calls `From` as well. `DspOptionsTests`,
-`DspAssetCreateTests` and `DspGraphJsonUnityTests` find each `Dsp*Options` struct by name and hold it to this contract, which
+`AssetCreateTests` and `DspGraphJsonUnityTests` find each `Dsp*Options` struct by name and hold it to this contract, which
 includes the limits in the Inspector and a JSON round trip. A new struct needs an entry
 there only for a list or a pattern, which a source or effect takes through a method. Name a struct that builds something
 else, such as `DspDrumPatternOptions`, in `DspOptionsTests.OtherOptionsTypes`.
@@ -202,6 +202,10 @@ else, such as `DspDrumPatternOptions`, in `DspOptionsTests.OtherOptionsTypes`.
 A chain, a graph and a vibe keep each setting as it is. `FindProblems` of a graph or a vibe reports one that cannot play, and
 a chain skips an empty slot. Their lists are `IEnumerable<T>`, which the asset copies and the options compare by reference. A graph has one factory: with no
 `InputNode` it takes no signal, so its sources make the sound.
+
+A duck and a library have no node to own their defaults, so their options struct owns them, and the fields of the asset read them
+from `Default`. A duck saves the volume and cutoffs that `MusicAttenuation` makes of its options. `Holders` has no default, because
+neither policy is safe for every duck: a constructor takes it, and `Create` throws without it. Only the create menu starts at **One**, where the author sees it.
 
 **Reason:** callers can chain options inline or derive variants from a shared template without mutating the template or
 allocating managed memory, while existing object-initializer syntax composes seamlessly.

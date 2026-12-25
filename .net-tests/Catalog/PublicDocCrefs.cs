@@ -21,14 +21,14 @@ namespace WallstopStudios.DxAudio.Tooling
             foreach (XmlCrefAttributeSyntax attribute in tree.GetRoot().DescendantNodes(descendIntoTrivia: true).OfType<XmlCrefAttributeSyntax>())
             {
                 ISymbol owner = Owner(attribute, model);
-                if (owner == null || !Reachable(owner))
+                if (owner == null || !SourceChecks.Reachable(owner))
                 {
                     continue;
                 }
 
                 SymbolInfo info = model.GetSymbolInfo(attribute.Cref);
                 ISymbol[] targets = info.Symbol != null ? new[] { info.Symbol } : info.CandidateSymbols.ToArray();
-                if (0 < targets.Length && !targets.Any(Reachable))
+                if (0 < targets.Length && !targets.Any(SourceChecks.Reachable))
                 {
                     findings.Add(
                         $"{SourceChecks.Location(attribute)}: [doc-cref] The docs of '{owner.ToDisplayString()}' cite '{attribute.Cref}', which users cannot reach (#509). "
@@ -50,19 +50,6 @@ namespace WallstopStudios.DxAudio.Tooling
             }
 
             return member is BaseFieldDeclarationSyntax field ? model.GetDeclaredSymbol(field.Declaration.Variables.First()) : model.GetDeclaredSymbol(member);
-        }
-
-        private static bool Reachable(ISymbol symbol)
-        {
-            for (ISymbol current = symbol.OriginalDefinition; current != null && current.Kind != SymbolKind.Namespace; current = current.ContainingSymbol)
-            {
-                if (current.DeclaredAccessibility is not (Accessibility.Public or Accessibility.Protected or Accessibility.ProtectedOrInternal))
-                {
-                    return false;
-                }
-            }
-
-            return true;
         }
     }
 }

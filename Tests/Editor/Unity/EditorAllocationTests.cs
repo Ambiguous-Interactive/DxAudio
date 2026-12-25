@@ -79,7 +79,7 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             using MadeObjects made = new();
             SfxCue cue = AllocationTests.Cue(made, key: "hit", priority: SfxPriority.Low);
             SfxCue high = AllocationTests.Cue(made, key: "high", priority: SfxPriority.High);
-            SfxPlayer player = AllocationTests.SfxPlayer(made, SfxLibrary.Create(new[] { cue, high }, voiceCount: 1));
+            SfxPlayer player = AllocationTests.SfxPlayer(made, SfxLibrary.Create(new(cue, high) { VoiceCount = 1 }));
             AudioSource voice = player.GetComponentInChildren<AudioSource>();
             Assert.That(voice != null, Is.True, "The cue must use a pooled source.");
             MusicPlayer music = made.Track(new GameObject("music")).AddComponent<MusicPlayer>();
@@ -87,7 +87,7 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             music.Paused = true;
             music.Play(track);
             DxAudioMixMonitorWindow monitor = made.Track(ScriptableObject.CreateInstance<DxAudioMixMonitorWindow>());
-            MusicDuck duck = made.Track(MusicDuck.Create(MusicDuckHolders.Many, 0.5f, applySeconds: 0f));
+            MusicDuck duck = made.Track(MusicDuck.Create(new(MusicDuckHolders.Many) { VolumeScale = 0.5f, ApplySeconds = 0f }));
             for (int hold = 0; hold < monitor.Timeline.DuckCapacity; ++hold)
             {
                 music.Duck(duck);
@@ -151,8 +151,8 @@ namespace WallstopStudios.DxAudio.Tests.Editor
         {
             using MadeObjects made = new();
             SfxCue cue = AllocationTests.Cue(made, "hit");
-            SfxPlayer player = AllocationTests.SfxPlayer(made, SfxLibrary.Create(new[] { cue }, voiceCount: 1));
-            SfxPlayer other = AllocationTests.SfxPlayer(made, SfxLibrary.Create(new[] { cue }, voiceCount: 1));
+            SfxPlayer player = AllocationTests.SfxPlayer(made, SfxLibrary.Create(new(cue) { VoiceCount = 1 }));
+            SfxPlayer other = AllocationTests.SfxPlayer(made, SfxLibrary.Create(new(cue) { VoiceCount = 1 }));
             DxAudioMixMonitorWindow monitor = made.Track(ScriptableObject.CreateInstance<DxAudioMixMonitorWindow>());
             monitor.SelectPlayers(player, null);
             AudioSource source = player.GetMonitorSource(0);

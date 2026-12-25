@@ -57,6 +57,16 @@ attenuation a chosen set of ducks composes to.
 
 ## Reasons for code
 
+Make a duck in code from its options. A duck must say its holders, and every other option has a default:
+
+<!-- snippet: unity statements -->
+
+```csharp
+MusicDuck dialogue = MusicDuck.Create(new(MusicDuckHolders.Many) { VolumeScale = 0.3f, LowPassCutoffHz = 1_200f });
+```
+
+Destroy the duck when you no longer need it.
+
 A duck asset is a reason a designer can see. Code that holds the music for its own reason can use a plain object:
 `MusicDuckReasonTable<TKey>` hands one reason per key, and its constructor takes a `Func<TKey, MusicDuckHolders>` that
 says which holders each key allows. An enum value or a string works as a key. The stack keys a hold by the reason's

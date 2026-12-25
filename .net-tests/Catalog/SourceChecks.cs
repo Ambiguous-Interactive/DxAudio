@@ -284,6 +284,11 @@ namespace WallstopStudios.UnityHelpers.Core.Random
                         PublicDocCrefs.Check(tree, model, findings);
                     }
 
+                    if (InScope(tree, AssetFactories.Scope))
+                    {
+                        AssetFactories.Check(tree, model, findings);
+                    }
+
                     StructDefaults.Check(tree, model, findings, kept);
                 }
 
@@ -310,7 +315,7 @@ namespace WallstopStudios.UnityHelpers.Core.Random
             Console.WriteLine(
                 $"Checked {paths.Length} files: no null test on a type parameter that can be a struct, no default that rule 18 replaces, "
                     + "no 64-bit Interlocked on a player path, no unguarded float-to-integer cast, no hash code made outside DxAudioHashCode, "
-                    + "no struct comparison without typed equality, no doc link from a member users can reach to one they cannot, and no finding from the analyzers Unity loads."
+                    + "no struct comparison without typed equality, no doc link from a member users can reach to one they cannot, no second public asset factory, and no finding from the analyzers Unity loads."
             );
             return 0;
         }
@@ -319,6 +324,20 @@ namespace WallstopStudios.UnityHelpers.Core.Random
         {
             FileLinePositionSpan span = node.GetLocation().GetLineSpan();
             return $"{span.Path}:{span.StartLinePosition.Line + 1}:{span.StartLinePosition.Character + 1}";
+        }
+
+        /// <summary>Whether users can reach <paramref name="symbol"/>: it and every type around it are public or protected.</summary>
+        public static bool Reachable(ISymbol symbol)
+        {
+            for (ISymbol current = symbol.OriginalDefinition; current != null && current.Kind != SymbolKind.Namespace; current = current.ContainingSymbol)
+            {
+                if (current.DeclaredAccessibility is not (Accessibility.Public or Accessibility.Protected or Accessibility.ProtectedOrInternal))
+                {
+                    return false;
+                }
+            }
+
+            return true;
         }
 
         private static bool InScope(SyntaxTree tree, string[] scope)

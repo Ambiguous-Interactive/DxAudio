@@ -150,7 +150,7 @@ namespace WallstopStudios.DxAudio.Validation
                     }
                 )
             );
-            SfxLibrary library = _ownedObjects.Track(SfxLibrary.Create(new[] { _dryCue, _shapedCue, _syntheticCue }, voiceCount: 4, loopingVoiceLimit: 0));
+            SfxLibrary library = _ownedObjects.Track(SfxLibrary.Create(new(_dryCue, _shapedCue, _syntheticCue) { VoiceCount = 4, LoopingVoiceLimit = 0 }));
             player.Library = library;
         }
 

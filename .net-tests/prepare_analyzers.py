@@ -17,7 +17,13 @@ from typing import cast
 
 UNITY_HELPERS_COMMIT = "072d2dddd79b4a9210aa2812ae5761bf9a5e28c8"
 WUH_NAME = "WallstopStudios.UnityHelpers.Analyzers.dll"
-WUH_URL = f"https://raw.githubusercontent.com/Ambiguous-Interactive/unity-helpers/{UNITY_HELPERS_COMMIT}/Runtime/Analyzers/{WUH_NAME}"
+WUH_PATH = f"Runtime/Analyzers/{WUH_NAME}"
+
+# The raw host and the API are separate services, so an outage of one leaves the other.
+WUH_SOURCES = (
+    f"https://raw.githubusercontent.com/Ambiguous-Interactive/unity-helpers/{UNITY_HELPERS_COMMIT}/{WUH_PATH}",
+    f"https://api.github.com/repos/Ambiguous-Interactive/unity-helpers/contents/{WUH_PATH}?ref={UNITY_HELPERS_COMMIT}",
+)
 WUH_SHA256 = "c18903d4f0d327a9702d6bfe692d01ec24e89428c4d265788b7054c9dea5b6fb"
 NUNIT_NAME = "nunit.analyzers.dll"
 NUNIT_VERSION = "3.3.0"
@@ -32,20 +38,32 @@ def sha256(value: bytes) -> str:
 
 
 def request(url: str) -> bytes:
-    with urllib.request.urlopen(url, timeout=30) as response:  # noqa: S310 - pinned HTTPS inputs.
+    # The API sends the bytes of a file, not a JSON record, only when it is asked to.
+    query = urllib.request.Request(url, headers={"Accept": "application/vnd.github.raw, */*"})  # noqa: S310 - pinned HTTPS inputs.
+    with urllib.request.urlopen(query, timeout=30) as response:  # noqa: S310 - pinned HTTPS inputs.
         return cast("bytes", response.read())
 
 
-def download(url: str) -> bytes:
-    for pause in DOWNLOAD_PAUSES:
-        try:
-            return request(url)
-        except (OSError, http.client.HTTPException) as error:
-            if isinstance(error, urllib.error.HTTPError) and error.code < 500 and error.code != 429:
-                raise
-            print(f"Retrying {url} in {pause:g} s: {error}", file=sys.stderr, flush=True)
-            time.sleep(pause)
-    return request(url)
+def may_pass(error: Exception) -> bool:
+    return not isinstance(error, urllib.error.HTTPError) or error.code >= 500 or error.code == 429
+
+
+def download(*sources: str) -> bytes:
+    """Ask each source in turn, and pause only when a whole round fails with an error that may pass."""
+    pauses = iter(DOWNLOAD_PAUSES)
+    while True:
+        errors: list[Exception] = []
+        for url in sources:
+            try:
+                return request(url)
+            except (OSError, http.client.HTTPException) as error:
+                print(f"{url}: {error}", file=sys.stderr, flush=True)
+                errors.append(error)
+        pause = next(pauses, None)
+        if pause is None or not any(may_pass(error) for error in errors):
+            raise errors[-1]
+        print(f"Trying again in {pause:g} s", file=sys.stderr, flush=True)
+        time.sleep(pause)
 
 
 def stage(path: Path, expected: str, get_payload: Callable[[], bytes]) -> None:
@@ -76,7 +94,7 @@ def main() -> int:
         "--unity-nunit", action="store_true", help="also stage the Unity 2021.3 compatible analyzer"
     )
     options = parser.parse_args()
-    stage(options.output_dir / WUH_NAME, WUH_SHA256, lambda: download(WUH_URL))
+    stage(options.output_dir / WUH_NAME, WUH_SHA256, lambda: download(*WUH_SOURCES))
     if options.unity_nunit:
         stage(
             options.output_dir / NUNIT_NAME,

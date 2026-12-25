@@ -117,8 +117,8 @@ float VoiceGainDb(AudioSource voice) {
   `Update` never runs there.
 - Measured on 6000.6.7f1 on this Windows 11 host: an `SfxPlayer` cue authored at `volume: 0.5`, routed to a `Music` group
   at `0 dB`, read `-6.0206`; writing `-6` to that group's snapshot fader read `-12.0206`; `SfxPlayer.Muted = true` read
-  `-inf`. With the fader back at `0` and a `MusicPlayer` voice left unrouted, a duck authored with `applySeconds: 0.25`
-  and `volumeScale 0.5011872` (`-6.00 dB`) read `0`, `-2.82`, `-5.09` and `-6.00` dB after 0, 5, 10 and 15 simulated
+  `-inf`. With the fader back at `0` and a `MusicPlayer` voice left unrouted, a duck made with `ApplySeconds = 0.25f`
+  and `VolumeScale = 0.5011872f` (`-6.00 dB`) read `0`, `-2.82`, `-5.09` and `-6.00` dB after 0, 5, 10 and 15 simulated
   frames, then held `-6.00`.
 - Pair every read with one change that must move it: an unwritten group fader reads `0.000 dB`, the same number a broken
   probe returns for everything. A probe that shows the same value before and after a known `-6 dB` write has proven

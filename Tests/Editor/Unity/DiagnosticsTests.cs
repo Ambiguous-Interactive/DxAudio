@@ -78,7 +78,7 @@ namespace WallstopStudios.DxAudio.Tests.Editor
         {
             using MadeObjects made = new();
             SfxCue hit = Cue(made, loop: false, minimumIntervalSeconds: 1_000f);
-            SfxPlayer player = SfxPlayer(made, SfxLibrary.Create(new[] { hit }, voiceCount: 1));
+            SfxPlayer player = SfxPlayer(made, SfxLibrary.Create(new(hit) { VoiceCount = 1 }));
 
             Assert.That(player.Play((SfxCue)null), Is.False);
             Assert.That(player.Play("missing"), Is.False);
@@ -96,7 +96,7 @@ namespace WallstopStudios.DxAudio.Tests.Editor
         {
             using MadeObjects made = new();
             SfxCue hum = Cue(made, loop: true, priority: SfxPriority.High);
-            SfxPlayer player = SfxPlayer(made, SfxLibrary.Create(new[] { hum }, voiceCount: 2));
+            SfxPlayer player = SfxPlayer(made, SfxLibrary.Create(new(hum) { VoiceCount = 2 }));
 
             Assert.That(player.TryPlayLooping(hum, out SfxLoopHandle handle), Is.True);
             Assert.That(player.TryGetVoiceState(handle.voice, out SfxVoiceState state, out int lease), Is.True);
@@ -114,7 +114,7 @@ namespace WallstopStudios.DxAudio.Tests.Editor
         {
             using MadeObjects made = new();
             SfxCue hum = Cue(made, loop: true);
-            SfxPlayer player = SfxPlayer(made, SfxLibrary.Create(new[] { hum }, voiceCount: 1));
+            SfxPlayer player = SfxPlayer(made, SfxLibrary.Create(new(hum) { VoiceCount = 1 }));
             DxAudioMixMonitorWindow monitor = made.Track(ScriptableObject.CreateInstance<DxAudioMixMonitorWindow>());
             monitor.SelectPlayers(player, null);
 
@@ -136,7 +136,7 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             Assert.That(timeline.StartsSegment(2), Is.True);
             Assert.That(timeline.Voice(2, handle.voice).IsFree, Is.True);
 
-            SfxPlayer other = SfxPlayer(made, SfxLibrary.Create(new[] { hum }, voiceCount: 1));
+            SfxPlayer other = SfxPlayer(made, SfxLibrary.Create(new(hum) { VoiceCount = 1 }));
             monitor.SelectPlayers(other, null);
 
             Assert.That(timeline.Count, Is.EqualTo(1));
@@ -149,7 +149,7 @@ namespace WallstopStudios.DxAudio.Tests.Editor
         {
             using MadeObjects made = new();
             DxAudioMixMonitorWindow monitor = made.Track(ScriptableObject.CreateInstance<DxAudioMixMonitorWindow>());
-            SfxPlayer player = SfxPlayer(made, SfxLibrary.Create(null, voiceCount: 1));
+            SfxPlayer player = SfxPlayer(made, SfxLibrary.Create(new() { VoiceCount = 1 }));
             Assert.That(monitor.SelectPlayers(player, null), Is.True);
             Assert.That(monitor.SetPlayerAudition(true, -6f, true, false), Is.True);
             Assert.That(monitor.SetPlayerAudition(true, 0f, false, true), Is.False);
@@ -196,14 +196,14 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             MusicTrack cave = made.Track(MusicTrack.Create(new MusicTrackOptions(Clip(made)) { Context = "cave" }));
             MusicTrack boss = made.Track(MusicTrack.Create(new MusicTrackOptions(Clip(made)) { Context = "boss" }));
             MusicPlayer music = made.Track(new GameObject("music")).AddComponent<MusicPlayer>();
-            music.Library = made.Track(MusicLibrary.Create(new[] { cave, boss }, fadeInSeconds: 1f, fadeOutSeconds: 1f));
+            music.Library = made.Track(MusicLibrary.Create(new(cave, boss) { FadeInSeconds = 1f, FadeOutSeconds = 1f }));
             music.Paused = true;
             music.Play(cave);
             music.Tick(1f);
 
             DxAudioMixMonitorWindow monitor = made.Track(ScriptableObject.CreateInstance<DxAudioMixMonitorWindow>());
             monitor.SelectPlayers(null, music);
-            MusicDuck duck = made.Track(MusicDuck.Create(MusicDuckHolders.One, volumeScale: 0.25f, applySeconds: 1f));
+            MusicDuck duck = made.Track(MusicDuck.Create(new(MusicDuckHolders.One) { VolumeScale = 0.25f, ApplySeconds = 1f }));
             MusicDuckLease lease = music.Duck(duck);
             music.Play(boss);
             music.Tick(0.25f);
@@ -245,8 +245,26 @@ namespace WallstopStudios.DxAudio.Tests.Editor
         {
             using MadeObjects made = new();
             MusicPlayer music = made.Track(new GameObject("music")).AddComponent<MusicPlayer>();
-            MusicDuck dialogue = made.Track(MusicDuck.Create(MusicDuckHolders.Many, 0.25f, applySeconds: 0f, releaseSeconds: 0f));
-            MusicDuck pause = made.Track(MusicDuck.Create(MusicDuckHolders.One, 0.5f, applySeconds: 0f, releaseSeconds: 0f));
+            MusicDuck dialogue = made.Track(
+                MusicDuck.Create(
+                    new(MusicDuckHolders.Many)
+                    {
+                        VolumeScale = 0.25f,
+                        ApplySeconds = 0f,
+                        ReleaseSeconds = 0f,
+                    }
+                )
+            );
+            MusicDuck pause = made.Track(
+                MusicDuck.Create(
+                    new(MusicDuckHolders.One)
+                    {
+                        VolumeScale = 0.5f,
+                        ApplySeconds = 0f,
+                        ReleaseSeconds = 0f,
+                    }
+                )
+            );
             MusicDuckLease menu = music.Duck(pause);
 
             DxAudioMixMonitorWindow monitor = made.Track(ScriptableObject.CreateInstance<DxAudioMixMonitorWindow>());
@@ -313,7 +331,7 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             using MadeObjects made = new();
             SfxCue first = Cue(made, loop: false);
             SfxCue second = Cue(made, loop: false);
-            SfxPlayer player = SfxPlayer(made, SfxLibrary.Create(new[] { first, second }, voiceCount: 1));
+            SfxPlayer player = SfxPlayer(made, SfxLibrary.Create(new(first, second) { VoiceCount = 1 }));
             AudioSource source = player.GetComponentInChildren<AudioSource>();
             Assert.That(source != null, Is.True);
             DxAudioMixMonitorWindow monitor = made.Track(ScriptableObject.CreateInstance<DxAudioMixMonitorWindow>());
@@ -406,7 +424,7 @@ namespace WallstopStudios.DxAudio.Tests.Editor
         {
             using MadeObjects made = new();
             SfxCue hit = Cue(made, loop: false);
-            SfxPlayer player = SfxPlayer(made, SfxLibrary.Create(new[] { hit }, voiceCount: 1));
+            SfxPlayer player = SfxPlayer(made, SfxLibrary.Create(new(hit) { VoiceCount = 1 }));
             AudioSource voice = player.GetComponentInChildren<AudioSource>();
             Assert.That(voice != null, Is.True);
             player.Paused = true;
@@ -426,12 +444,12 @@ namespace WallstopStudios.DxAudio.Tests.Editor
         {
             using MadeObjects made = new();
             SfxCue hum = Cue(made, loop: true, priority: SfxPriority.High);
-            SfxPlayer sfx = SfxPlayer(made, SfxLibrary.Create(new[] { hum }, voiceCount: 2));
+            SfxPlayer sfx = SfxPlayer(made, SfxLibrary.Create(new(hum) { VoiceCount = 2 }));
             Assert.That(sfx.TryPlayLooping(hum, out SfxLoopHandle handle), Is.True);
             Assert.That(sfx.Play("missing"), Is.False);
 
             MusicPlayer music = made.Track(new GameObject("music")).AddComponent<MusicPlayer>();
-            MusicDuck dialogue = made.Track(MusicDuck.Create(MusicDuckHolders.Many, volumeScale: 0.5f));
+            MusicDuck dialogue = made.Track(MusicDuck.Create(new(MusicDuckHolders.Many) { VolumeScale = 0.5f }));
             GameObject speaker = made.Track(new GameObject("Speaker"));
             _ = music.Duck(dialogue, speaker);
 
@@ -453,7 +471,7 @@ namespace WallstopStudios.DxAudio.Tests.Editor
         {
             using MadeObjects made = new();
             SfxCue hum = Cue(made, loop: true, priority: SfxPriority.High);
-            SfxPlayer sfx = SfxPlayer(made, SfxLibrary.Create(new[] { hum }, voiceCount: 2));
+            SfxPlayer sfx = SfxPlayer(made, SfxLibrary.Create(new(hum) { VoiceCount = 2 }));
             Assert.That(sfx.TryPlayLooping(hum, out SfxLoopHandle handle), Is.True);
             MusicPlayer music = made.Track(new GameObject("music")).AddComponent<MusicPlayer>();
             AudioDiagnosticsOverlay overlay = Overlay(made, sfx, music);
@@ -484,7 +502,7 @@ namespace WallstopStudios.DxAudio.Tests.Editor
         {
             using MadeObjects made = new();
             SfxCue hit = Cue(made, loop: false);
-            SfxPlayer sfx = SfxPlayer(made, SfxLibrary.Create(new[] { hit }, voiceCount: 1));
+            SfxPlayer sfx = SfxPlayer(made, SfxLibrary.Create(new(hit) { VoiceCount = 1 }));
             AudioDiagnosticsOverlay overlay = Overlay(made, sfx, null);
 
             Assert.That(overlay.useGUILayout, Is.False, "an overlay that is off must not run a layout pass");

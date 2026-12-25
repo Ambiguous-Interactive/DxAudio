@@ -8,8 +8,11 @@ namespace WallstopStudios.DxAudio.Tests.Editor
     internal static class SettingValues
     {
         private static readonly object[] Numbers = { 0f, float.NaN, float.PositiveInfinity, 0.3f, 0.7f, 1.7f, 25f, 310f, 1_500f, -7f };
-        private static readonly object[] WholeNumbers = { 0, 2, 3, 5, 9, 100 };
+        private static readonly object[] WideNumbers = { 0d, double.NaN, 12.5d };
+        private static readonly object[] WholeNumbers = { 0, -7, 2, 3, 5, 9, 100 };
         private static readonly object[] Switches = { false, true };
+        private static readonly object[] Texts = { null, string.Empty, "wood" };
+        private static readonly object[] Variations = { new SfxVariation(), new SfxVariation(true, -50f, 50f, -3f, 0f) };
         private static readonly object[] Patterns = { new DspStepPattern(), (DspStepPattern)"1 nope", new DspStepPattern(0.5f, 1f) };
         private static readonly object[] Paths = { new DspNodePath(), (DspNodePath)"tone", (DspNodePath)"kick/body" };
         private static readonly object[] Loops = { DspLoopLength.None, DspLoopLength.FromSeconds(2f), DspLoopLength.FromBars(4, 90f) };
@@ -41,7 +44,7 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             return settingType.IsGenericType && settingType.GetGenericTypeDefinition() == typeof(IEnumerable<>) ? settingType.GetGenericArguments()[0] : null;
         }
 
-        /// <summary>Values to try on a setting, zero first. A node may move one into its range. An asset gives only null, because plain .NET cannot make one.</summary>
+        /// <summary>Values to try on a setting, zero first. A node may move one into its range. A Unity object gives only null and a Unity struct only its zero, because plain .NET has neither.</summary>
         internal static object[] For(Type settingType)
         {
             Type itemType = ItemOf(settingType);
@@ -50,20 +53,37 @@ namespace WallstopStudios.DxAudio.Tests.Editor
                 return new object[] { null, Array.CreateInstance(itemType, 1) };
             }
 
+            if (settingType == typeof(string))
+            {
+                return Texts;
+            }
+
             if (!settingType.IsValueType)
             {
                 return new object[] { null };
+            }
+
+            Type optionalType = Nullable.GetUnderlyingType(settingType);
+            if (optionalType != null)
+            {
+                // A zero is not null, also for an enum, whose zero has no name.
+                List<object> optional = new() { null, Activator.CreateInstance(optionalType) };
+                optional.AddRange(For(optionalType));
+                return optional.ToArray();
             }
 
             if (!settingType.IsEnum)
             {
                 return settingType == typeof(bool) ? Switches
                     : settingType == typeof(int) ? WholeNumbers
+                    : settingType == typeof(float) ? Numbers
+                    : settingType == typeof(double) ? WideNumbers
+                    : settingType == typeof(SfxVariation) ? Variations
                     : settingType == typeof(DspStepPattern) ? Patterns
                     : settingType == typeof(DspNodePath) ? Paths
                     : settingType == typeof(DspLoopLength) ? Loops
                     : settingType == typeof(DspVibeQualityGate) ? Gates
-                    : Numbers;
+                    : new object[] { Activator.CreateInstance(settingType) };
             }
 
             // The first member is the unset one, which code cannot name and no document can hold.

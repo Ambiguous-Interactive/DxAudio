@@ -16,156 +16,71 @@ namespace WallstopStudios.DxAudio
         /// <summary>Options with every default, the same as <c>new SfxCueOptions()</c>.</summary>
         public static SfxCueOptions Default => new();
 
-        public IEnumerable<SfxVariant> Variants
-        {
-            readonly get => _variants;
-            set => _variants = value;
-        }
+        public IEnumerable<SfxVariant> Variants { readonly get; set; }
 
-        public string Key
-        {
-            readonly get => _key;
-            set => _key = value;
-        }
+        public string Key { readonly get; set; }
 
         public SfxPriority Priority
         {
-            readonly get => _hasPriority ? _priority : SfxPriority.Medium;
-            set
-            {
-                _priority = value;
-                _hasPriority = true;
-            }
+            readonly get => _priority ?? SfxPriority.Medium;
+            set => _priority = value;
         }
 
         public float MinimumIntervalSeconds
         {
-            readonly get => _hasMinimumIntervalSeconds ? _minimumIntervalSeconds : SfxCue.DefaultMinimumIntervalSeconds;
-            set
-            {
-                _minimumIntervalSeconds = value;
-                _hasMinimumIntervalSeconds = true;
-            }
+            readonly get => _minimumIntervalSeconds ?? SfxCue.DefaultMinimumIntervalSeconds;
+            set => _minimumIntervalSeconds = value;
         }
 
-        public bool Loop
-        {
-            readonly get => _loop;
-            set => _loop = value;
-        }
+        public bool Loop { readonly get; set; }
 
         public float Volume
         {
-            readonly get => _hasVolume ? _volume : 1f;
-            set
-            {
-                _volume = value;
-                _hasVolume = true;
-            }
+            readonly get => _volume ?? 1f;
+            set => _volume = value;
         }
 
-        public float PitchJitter
-        {
-            readonly get => _pitchJitter;
-            set => _pitchJitter = value;
-        }
+        public float PitchJitter { readonly get; set; }
 
-        public SfxVariation Variation
-        {
-            readonly get => _variation;
-            set => _variation = value;
-        }
+        public SfxVariation Variation { readonly get; set; }
 
-        public float SpatialBlend
-        {
-            readonly get => _spatialBlend;
-            set => _spatialBlend = value;
-        }
+        public float SpatialBlend { readonly get; set; }
 
         public float FalloffStartUnits
         {
-            readonly get => _hasFalloffStartUnits ? _falloffStartUnits : SfxCue.DefaultFalloffStartUnits;
-            set
-            {
-                _falloffStartUnits = value;
-                _hasFalloffStartUnits = true;
-            }
+            readonly get => _falloffStartUnits ?? SfxCue.DefaultFalloffStartUnits;
+            set => _falloffStartUnits = value;
         }
 
         public float FalloffEndUnits
         {
-            readonly get => _hasFalloffEndUnits ? _falloffEndUnits : SfxCue.DefaultFalloffEndUnits;
-            set
-            {
-                _falloffEndUnits = value;
-                _hasFalloffEndUnits = true;
-            }
+            readonly get => _falloffEndUnits ?? SfxCue.DefaultFalloffEndUnits;
+            set => _falloffEndUnits = value;
         }
 
-        public bool HeardCentred
-        {
-            readonly get => _heardCentred;
-            set => _heardCentred = value;
-        }
+        public bool HeardCentred { readonly get; set; }
 
-        public SfxCue FollowsTakeOf
-        {
-            readonly get => _followsTakeOf;
-            set => _followsTakeOf = value;
-        }
+        public SfxCue FollowsTakeOf { readonly get; set; }
 
-        public bool IgnoresListenerPause
-        {
-            readonly get => _ignoresListenerPause;
-            set => _ignoresListenerPause = value;
-        }
+        public bool IgnoresListenerPause { readonly get; set; }
 
-        public AudioMixerGroup MixerGroupOverride
-        {
-            readonly get => _mixerGroupOverride;
-            set => _mixerGroupOverride = value;
-        }
+        public AudioMixerGroup MixerGroupOverride { readonly get; set; }
 
-        public DspChainAsset Chain
-        {
-            readonly get => _chain;
-            set => _chain = value;
-        }
+        public DspChainAsset Chain { readonly get; set; }
 
-        public DspGraphAsset Graph
-        {
-            readonly get => _graph;
-            set => _graph = value;
-        }
+        public DspGraphAsset Graph { readonly get; set; }
 
-        private IEnumerable<SfxVariant> _variants;
-        private string _key;
-        private SfxPriority _priority;
-        private float _minimumIntervalSeconds;
-        private float _volume;
-        private float _pitchJitter;
-        private SfxVariation _variation;
-        private float _spatialBlend;
-        private float _falloffStartUnits;
-        private float _falloffEndUnits;
-        private SfxCue _followsTakeOf;
-        private AudioMixerGroup _mixerGroupOverride;
-        private DspChainAsset _chain;
-        private DspGraphAsset _graph;
-        private bool _loop;
-        private bool _heardCentred;
-        private bool _ignoresListenerPause;
-        private bool _hasPriority;
-        private bool _hasMinimumIntervalSeconds;
-        private bool _hasVolume;
-        private bool _hasFalloffStartUnits;
-        private bool _hasFalloffEndUnits;
+        private SfxPriority? _priority;
+        private float? _minimumIntervalSeconds;
+        private float? _volume;
+        private float? _falloffStartUnits;
+        private float? _falloffEndUnits;
 
         /// <summary>Creates cue options pre-populated with <paramref name="variants"/> and default settings.</summary>
         public SfxCueOptions(IEnumerable<SfxVariant> variants)
         {
             this = new();
-            _variants = variants;
+            Variants = variants;
         }
 
         public readonly SfxCueOptions WithVariants(IEnumerable<SfxVariant> variants)

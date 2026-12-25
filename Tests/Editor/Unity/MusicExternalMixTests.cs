@@ -9,7 +9,7 @@ namespace WallstopStudios.DxAudio.Tests.Editor
         private static MusicPlayer Player(MadeObjects made)
         {
             MusicPlayer player = made.Track(new GameObject("external mix")).AddComponent<MusicPlayer>();
-            player.Library = made.Track(MusicLibrary.Create(null, fadeInSeconds: 0f, fadeOutSeconds: 1f));
+            player.Library = made.Track(MusicLibrary.Create(new() { FadeInSeconds = 0f, FadeOutSeconds = 1f }));
             return player;
         }
 
@@ -91,8 +91,18 @@ namespace WallstopStudios.DxAudio.Tests.Editor
         {
             using MadeObjects made = new();
             MusicPlayer player = Player(made);
-            MusicDuck menu = made.Track(MusicDuck.Create(MusicDuckHolders.One, 0.5f, 1500f, 250f, applySeconds: 0f));
-            MusicDuck speech = made.Track(MusicDuck.Create(MusicDuckHolders.Many, 0.25f, 900f));
+            MusicDuck menu = made.Track(
+                MusicDuck.Create(
+                    new(MusicDuckHolders.One)
+                    {
+                        VolumeScale = 0.5f,
+                        LowPassCutoffHz = 1500f,
+                        HighPassCutoffHz = 250f,
+                        ApplySeconds = 0f,
+                    }
+                )
+            );
+            MusicDuck speech = made.Track(MusicDuck.Create(new(MusicDuckHolders.Many) { VolumeScale = 0.25f, LowPassCutoffHz = 900f }));
             GameObject speaker = made.Track(new GameObject("speaker"));
             MusicDuckLease hold = player.Duck(menu);
             Assert.That(player.TryUseExternalMix(), Is.True);
@@ -299,7 +309,7 @@ namespace WallstopStudios.DxAudio.Tests.Editor
         {
             using MadeObjects made = new();
             MusicPlayer player = Player(made);
-            player.Library = made.Track(MusicLibrary.Create(null, fadeOutSeconds: 0f));
+            player.Library = made.Track(MusicLibrary.Create(new() { FadeOutSeconds = 0f }));
             Assert.That(player.TryUseExternalMix(), Is.True);
             MusicTrack first = Track(made);
             MusicTrack other = Track(made);

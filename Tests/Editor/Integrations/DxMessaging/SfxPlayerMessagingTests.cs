@@ -372,7 +372,7 @@ namespace WallstopStudios.DxAudio.Tests.Editor
 
         private SfxPlayer Player(SfxCue cue, int voiceCount, int loopingVoiceLimit = 4)
         {
-            SfxLibrary library = Made(SfxLibrary.Create(new[] { cue }, voiceCount: voiceCount, loopingVoiceLimit: loopingVoiceLimit));
+            SfxLibrary library = Made(SfxLibrary.Create(new(cue) { VoiceCount = voiceCount, LoopingVoiceLimit = loopingVoiceLimit }));
             SfxPlayer player = Made(new GameObject("sfx")).AddComponent<SfxPlayer>();
             player.Library = library;
             return player;

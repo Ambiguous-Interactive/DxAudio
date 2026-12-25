@@ -19,8 +19,8 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             pcm[pcm.Length - 1] = -0.75f;
             Assert.That(boot.SetData(pcm, 0), Is.True);
             SfxCue cue = made.Track(SfxCue.Create(new SfxCueOptions(new[] { new SfxVariant(step), null, new SfxVariant(boot, 0.25f) }) { Key = "Walk" }));
-            SfxLibrary inside = made.Track(SfxLibrary.Create(new[] { null, cue }));
-            SfxLibrary outside = made.Track(SfxLibrary.Create(new[] { cue }));
+            SfxLibrary inside = made.Track(SfxLibrary.Create(new(null, cue)));
+            SfxLibrary outside = made.Track(SfxLibrary.Create(new(cue)));
             outside.name = "Courtyard";
             DxAudioStudio studio = new();
             studio.Load(new Object[] { inside, outside, cue });
@@ -90,7 +90,7 @@ namespace WallstopStudios.DxAudio.Tests.Editor
                     }
                 )
             );
-            MusicLibrary music = made.Track(MusicLibrary.Create(new[] { song }));
+            MusicLibrary music = made.Track(MusicLibrary.Create(new(song)));
             DxAudioStudio first = new() { Page = StudioPage.Music };
             DxAudioStudio second = new() { Page = StudioPage.Music };
             try
@@ -276,8 +276,8 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             AudioClip second = made.Track(AudioClip.Create("Oak", 16_000, 1, 8_000, false));
             SfxCue cue = made.Track(SfxCue.Create(new SfxCueOptions(new[] { new SfxVariant(first), new SfxVariant(second) }) { Key = "Walk" }));
             cue.name = "Step";
-            SfxLibrary a = made.Track(SfxLibrary.Create(new[] { cue }));
-            SfxLibrary b = made.Track(SfxLibrary.Create(new[] { cue }));
+            SfxLibrary a = made.Track(SfxLibrary.Create(new(cue)));
+            SfxLibrary b = made.Track(SfxLibrary.Create(new(cue)));
             b.name = "Garden";
             Object[] assets = loose ? new Object[] { cue } : new Object[] { a, b, cue };
             StudioSelection state = new() { Target = cue, Library = loose ? null : b };
@@ -340,8 +340,8 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             SfxCue cue = made.Track(SfxCue.Create(new SfxCueOptions(new[] { new SfxVariant(clip) }) { Key = "Footstep" }));
             cue.name = "Timber";
             SfxCue other = made.Track(SfxCue.Create(new SfxCueOptions { Key = "Door" }));
-            SfxLibrary first = made.Track(SfxLibrary.Create(new[] { cue, other }));
-            SfxLibrary second = made.Track(SfxLibrary.Create(new[] { cue }));
+            SfxLibrary first = made.Track(SfxLibrary.Create(new(cue, other)));
+            SfxLibrary second = made.Track(SfxLibrary.Create(new(cue)));
             StudioSelection selection = new() { Library = second, Target = cue };
             DxAudioStudio studio = new(selection);
             studio.Load(new Object[] { first, second, cue, other });
@@ -396,7 +396,7 @@ namespace WallstopStudios.DxAudio.Tests.Editor
         {
             using MadeObjects made = new();
             SfxCue broken = made.Track(SfxCue.Create(new SfxCueOptions { Key = "Slam" }));
-            SfxLibrary library = made.Track(SfxLibrary.Create(new[] { null, broken }));
+            SfxLibrary library = made.Track(SfxLibrary.Create(new(null, broken)));
             DxAudioStudio studio = new(new StudioSelection());
             studio.Load(new Object[] { library, broken });
             Assert.That(studio.Query<Button>(className: "dxa-studio-item").ToList().Count, Is.EqualTo(2));
