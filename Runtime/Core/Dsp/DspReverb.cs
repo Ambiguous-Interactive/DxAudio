@@ -362,7 +362,8 @@ namespace WallstopStudios.DxAudio
                     float next = (float)(held + ((input - held) * crossover));
                     float low = (held + next) * 0.5f;
                     held = next;
-                    tap = ((low * lowGain) + ((input - low) * highGain) + floor) - floor;
+                    // The cast ends any extra precision, which would keep the floor of the filter in the tail.
+                    tap = (float)((low * lowGain) + ((input - low) * highGain) + floor) - floor;
                     sample += channels;
                     fed += channels;
                 }
