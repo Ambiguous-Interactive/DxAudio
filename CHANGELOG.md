@@ -52,6 +52,7 @@ All notable changes to this package are documented here. The format follows [Kee
 
 ### Fixed
 
+- Let a knob on a module node, or a parameter of a graph JSON document, set the `trigger` of a source such as a drum at each start, so 0 mutes it; it had no effect, so delete the baked WAV of such a graph and bake again ([#575](https://github.com/Ambiguous-Interactive/DxAudio/issues/575)).
 - Keep the exact ceiling of a limiter in a graph JSON export and import; some moved by up to 0.000004 dB ([#548](https://github.com/Ambiguous-Interactive/DxAudio/issues/548)).
 - Show in the Inspector the highest **Lookahead Seconds** of a limiter, 1, and **Gate Pulse Frames** of a step sequencer, 48,000; both took more and played the highest ([#548](https://github.com/Ambiguous-Interactive/DxAudio/issues/548)).
 - List a problem of a vibe's template graph once, not twice, in `DspVibeAsset.FindProblems` and in the checks of the editor ([#548](https://github.com/Ambiguous-Interactive/DxAudio/issues/548)).

@@ -699,9 +699,9 @@ namespace WallstopStudios.DxAudio
                 return false;
             }
 
-            if (graph.TryGetSource(nodeIndex, out DspSource source))
+            if (graph.TryGetSource(nodeIndex, out _))
             {
-                return source.TrySetParameter(address.KeyText, value);
+                return graph.TrySetKnob(nodeIndex, null, address.KeyText, value);
             }
 
             if (!graph.TryGetChain(nodeIndex, out DspChain chain))
@@ -709,16 +709,13 @@ namespace WallstopStudios.DxAudio
                 return false;
             }
 
-            if (address.EffectIndex is int index)
-            {
-                return chain.TrySetParameter(index, address.Key, value);
-            }
-
             // As in the chain's own parameter calls, a stage cannot edit the chain while one runs.
             using DspChain.ParameterScope stages = new(chain);
-            foreach (DspEffect effect in chain)
+            int first = address.EffectIndex ?? 0;
+            int end = address.EffectIndex.HasValue ? Math.Min(first + 1, chain.Count) : chain.Count;
+            for (int index = first; index < end; ++index)
             {
-                if (effect.TrySetParameter(address.Key, value))
+                if (graph.TrySetKnob(nodeIndex, chain[index], address.Key, value))
                 {
                     return true;
                 }

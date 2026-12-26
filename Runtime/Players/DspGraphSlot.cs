@@ -171,6 +171,9 @@ namespace WallstopStudios.DxAudio
             foreach (DspGraph graph in _graphs)
             {
                 graph.Reset();
+
+                // Start each shape now. One that plays later must not open a gate that the game closed by then.
+                graph.WriteStarts();
             }
         }
 

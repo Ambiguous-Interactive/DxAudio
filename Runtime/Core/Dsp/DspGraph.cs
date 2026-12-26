@@ -1,6 +1,7 @@
 namespace WallstopStudios.DxAudio
 {
     using System;
+    using System.Collections.Generic;
     using System.Globalization;
     using System.Runtime.CompilerServices;
     using System.Threading;
@@ -107,6 +108,12 @@ namespace WallstopStudios.DxAudio
         private readonly int[] _age = new int[MaximumNodes];
         private readonly int[] _incoming = new int[MaximumNodes];
         private readonly bool[] _reached = new bool[MaximumNodes];
+
+        // What a knob wrote to a trigger or a gate, with no effect for a source. A reset clears it from the stage, and nothing can read it back.
+        private readonly List<(int Node, DspEffect Effect, string Key, float Value)> _starts = new();
+
+        // The starts that wait for the first block, so that each level set before it goes first.
+        private readonly List<(int Node, DspEffect Effect, string Key, float Value)> _dueStarts = new();
         private int[] _firstLevel = Array.Empty<int>();
         private int[] _firstTrigger = Array.Empty<int>();
         private int[] _nextControl = Array.Empty<int>();
@@ -924,7 +931,11 @@ namespace WallstopStudios.DxAudio
 #endif
         }
 
-        /// <summary>Clears every node buffer and delay line and resets every stage, so a reused graph starts silent.</summary>
+        /// <summary>Clears every node buffer and delay line and resets every stage, so a reused graph starts from the beginning.</summary>
+        /// <remarks>
+        /// A module knob on a trigger or a gate starts its source in the next block, as it does after <c>TryPrepare</c>. It
+        /// replaces a hit or a gate that you gave the source itself before that block.
+        /// </remarks>
         public void Reset()
         {
             if (IsBusy)
@@ -942,9 +953,76 @@ namespace WallstopStudios.DxAudio
             }
         }
 
-        /// <summary>Whether a wire starts the source at <paramref name="node"/> of a prepared graph, through its trigger or a gate.</summary>
-        internal bool HasStartWire(int node)
+        /// <summary>Writes a knob to the source at <paramref name="node"/>, or to an <paramref name="effect"/> of its chain.</summary>
+        /// <remarks>On a trigger or a gate, the graph writes the last value again in the first block after each reset.</remarks>
+        internal bool TrySetKnob(int node, DspEffect effect, string key, float value)
         {
+            DspSource source = _sources[node];
+            if (!(effect != null ? effect.TrySetParameter(key, value) : source.TrySetParameter(key, value)))
+            {
+                return false;
+            }
+
+            bool known = effect != null ? effect.TryGetParameterDescriptor(key, out DspParameterDescriptor descriptor) : source.TryGetParameterDescriptor(key, out descriptor);
+            if (known && descriptor.IsWriteOnly)
+            {
+                int index = FindStart(node, effect, key);
+                if (0 <= index)
+                {
+                    _starts[index] = (node, effect, key, value);
+                }
+                else
+                {
+                    _starts.Add((node, effect, key, value));
+                }
+            }
+
+            return true;
+        }
+
+        /// <summary>Drops the start that is due on a trigger or a gate, because a later value replaces it. A negative effect means a source, or each effect.</summary>
+        internal void ReplaceStart(int node, int effectIndex, string key)
+        {
+            for (int index = _dueStarts.Count - 1; 0 <= index; --index)
+            {
+                (int startNode, DspEffect effect, string startKey, _) = _dueStarts[index];
+                if (startNode == node && string.Equals(startKey, key, StringComparison.Ordinal) && (effectIndex < 0 || ReferenceEquals(_chains[node][effectIndex], effect)))
+                {
+                    _dueStarts.RemoveAt(index);
+                }
+            }
+        }
+
+        /// <summary>Writes each knob on a trigger or a gate that still waits for the first block.</summary>
+        internal void WriteStarts()
+        {
+            while (0 < _dueStarts.Count)
+            {
+                (int node, DspEffect effect, string key, float value) = _dueStarts[0];
+                _dueStarts.RemoveAt(0);
+                _ = effect != null ? effect.TrySetParameter(key, value) : _sources[node].TrySetParameter(key, value);
+            }
+        }
+
+        /// <summary>The trigger that a knob gives the source at <paramref name="node"/> when the graph starts.</summary>
+        internal bool TryGetStartTrigger(int node, out float value)
+        {
+            int index = FindStart(node, null, DspSource.TriggerKey);
+            value = index < 0 ? 0f : _starts[index].Value;
+            return 0 <= index;
+        }
+
+        /// <summary>Whether a wire or a knob starts the source at <paramref name="node"/> of a prepared graph, through its trigger or a gate.</summary>
+        internal bool IsStarted(int node)
+        {
+            foreach ((int started, _, string key, _) in _starts)
+            {
+                if (started == node && _sources[node].TryGetParameterDescriptor(key, out DspParameterDescriptor descriptor) && descriptor.IsGate)
+                {
+                    return true;
+                }
+            }
+
             for (int edge = 0; edge < EdgeCount; ++edge)
             {
                 if (_edgeKind[edge] == DspPortKind.Control && _edgeTo[edge] == node && _edgeTargetGate[edge])
@@ -953,7 +1031,7 @@ namespace WallstopStudios.DxAudio
                 }
             }
 
-            return HasIncomingModulation(node, DspSource.TriggerKey);
+            return HasIncomingModulation(node, DspSource.TriggerKey) || TryGetStartTrigger(node, out _);
         }
 
         internal void Reset(ulong[] sourceSeeds)
@@ -1120,6 +1198,19 @@ namespace WallstopStudios.DxAudio
                     _nodePaths[keptNodes] = GetNodePath(node);
                     _nodeInstances[keptNodes] = _nodeInstances[node];
                     ++keptNodes;
+                }
+            }
+
+            for (int index = _starts.Count - 1; 0 <= index; --index)
+            {
+                (int node, DspEffect effect, string key, float value) = _starts[index];
+                if (keptNode[node])
+                {
+                    _starts[index] = (remap[node], effect, key, value);
+                }
+                else
+                {
+                    _starts.RemoveAt(index);
                 }
             }
 
@@ -1344,7 +1435,28 @@ namespace WallstopStudios.DxAudio
                 _edgeLastTriggerHigh[edge] = false;
             }
 
+            _dueStarts.Clear();
+            foreach ((int, DspEffect, string, float) start in _starts)
+            {
+                _dueStarts.Add(start);
+            }
+
             _controlSubBlockOffset = 0;
+        }
+
+        private int FindStart(int node, DspEffect effect, string key)
+        {
+            int count = _starts.Count;
+            for (int index = 0; index < count; ++index)
+            {
+                (int startNode, DspEffect startEffect, string startKey, _) = _starts[index];
+                if (startNode == node && ReferenceEquals(startEffect, effect) && string.Equals(startKey, key, StringComparison.Ordinal))
+                {
+                    return index;
+                }
+            }
+
+            return -1;
         }
 
 #if UNITY_EDITOR || !UNITY_5_3_OR_NEWER
@@ -1736,6 +1848,11 @@ namespace WallstopStudios.DxAudio
 
         private void ProcessNodeWithModulation(int node, float[] produced, int count, int channels, int startPhase)
         {
+            if (0 < _dueStarts.Count)
+            {
+                WriteStarts();
+            }
+
             if (!_hasAnyControlEdge || (_firstTrigger[node] < 0 && _firstLevel[node] < 0))
             {
                 ProcessNode(node, produced, 0, count, channels);

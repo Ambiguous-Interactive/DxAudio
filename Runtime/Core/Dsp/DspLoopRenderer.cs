@@ -82,6 +82,20 @@ namespace WallstopStudios.DxAudio
                 return false;
             }
 
+            int nodeCount = graph.NodeCount;
+            for (int node = 0; node < nodeCount; ++node)
+            {
+                for (int loop = 1; loop <= warmupLoops; ++loop)
+                {
+                    if (!renderer.TryRepeatTrigger(node, loopFrames * loop))
+                    {
+                        loopSamples = null;
+                        error = $"The loop could not trigger the source \"{graph.GetNodePath(node)}\" again.";
+                        return false;
+                    }
+                }
+            }
+
             float[] kept = new float[loopSampleCount];
             if (!DspRenderStream.TryFill(renderer, loopFrames * warmupLoops, 1f, kept, out string renderError))
             {

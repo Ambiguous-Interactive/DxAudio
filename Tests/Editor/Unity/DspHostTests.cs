@@ -1031,6 +1031,59 @@ namespace WallstopStudios.DxAudio.Tests.Editor
         }
 
         [Test]
+        public void ATriggerKnobOfAModuleStartsItsSourceAtEachPlayThroughAGraph()
+        {
+            using MadeObjects made = new();
+            DspEnvelopeAsset envelope = made.Track(
+                DspEnvelopeAsset.Create(
+                    new DspEnvelopeOptions
+                    {
+                        AttackSeconds = 0f,
+                        DecaySeconds = 0f,
+                        SustainLevel = 0.5f,
+                        ReleaseSeconds = 0f,
+                        HoldSeconds = 0.0001f,
+                    }
+                )
+            );
+            DspGraphAsset hit = made.Track(
+                DspGraphAsset.Create(
+                    new DspGraphOptions
+                    {
+                        Nodes = new[] { DspGraphNode.ForSource("envelope", envelope) },
+                        OutputNode = "envelope",
+                        ExposedKnobs = new[] { new DspExposedKnob("start", new("envelope", "trigger"), 0f, 0f, 1f) },
+                    }
+                )
+            );
+            DspGraphAsset graph = made.Track(
+                DspGraphAsset.Create(
+                    new DspGraphOptions
+                    {
+                        Nodes = new[] { new DspGraphNode("in", null), DspGraphNode.ForModule("hit", hit, new[] { new DspKnobValue("start", 1f) }), new DspGraphNode("out", null) },
+                        Edges = new[] { new DspGraphEdge("in", "out"), new DspGraphEdge("hit", "out") },
+                        InputNode = "in",
+                        OutputNode = "out",
+                    }
+                )
+            );
+            AudioFilterHost host = Host(made, null);
+            host.Graph = graph;
+            int channels = host.ChannelCount;
+            for (int play = 0; play < 3; ++play)
+            {
+                float[] start = new float[64 * channels];
+                host.ProcessBuffer(start, channels);
+                Assert.That(start[0], Is.EqualTo(1f), $"play {play}");
+
+                float[] rest = new float[64 * channels];
+                host.ProcessBuffer(rest, channels);
+                Assert.That(Peak(rest), Is.Zero, $"play {play} starts its source once");
+                host.RestartEffects();
+            }
+        }
+
+        [Test]
         public void AHostCountsABlockNoPreparedGraphRan()
         {
             using MadeObjects made = new();
