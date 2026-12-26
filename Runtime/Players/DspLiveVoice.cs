@@ -151,7 +151,7 @@ namespace WallstopStudios.DxAudio
         private int _retryThread;
         private bool _hasRequest;
         private bool _retryLayout;
-        private List<bool?> _boundLevels;
+        private List<(bool isLevel, bool isGate)?> _boundRoles;
         private List<(string path, int effect, string key, float value, bool isGate)> _controls;
 
         private static string OutputError(DspGraph graph)
@@ -775,7 +775,7 @@ namespace WallstopStudios.DxAudio
                             return false;
                         }
 
-                        SnapshotBoundLevels();
+                        SnapshotBoundRoles();
                     }
 
                     DspModuleFlattenResult flatten = null;
@@ -792,7 +792,7 @@ namespace WallstopStudios.DxAudio
 
                     if (preserveOutput)
                     {
-                        SnapshotBoundLevels();
+                        SnapshotBoundRoles();
                     }
 
                     if (!accepted)
@@ -821,7 +821,7 @@ namespace WallstopStudios.DxAudio
                         _channel?.ClearPending();
                         _resume = false;
                         _controls = null;
-                        _boundLevels = null;
+                        _boundRoles = null;
                         _graph = asset;
                         _preparedGraph = graph;
                         _seed = seed;
@@ -905,7 +905,7 @@ namespace WallstopStudios.DxAudio
             }
         }
 
-        private void SnapshotBoundLevels()
+        private void SnapshotBoundRoles()
         {
             if (_channel == null || !_producer.IsPrepared || _preparedGraph == null)
             {
@@ -913,21 +913,21 @@ namespace WallstopStudios.DxAudio
             }
 
             // Capture the old graph's role for every slot, including keys a worker binds during asset creation.
-            _boundLevels ??= new(_channel.BoundCount);
-            for (int slot = _boundLevels.Count; slot < _channel.BoundCount; ++slot)
+            _boundRoles ??= new(_channel.BoundCount);
+            for (int slot = _boundRoles.Count; slot < _channel.BoundCount; ++slot)
             {
-                _boundLevels.Add(_channel.TryGetBoundSlot(slot, out DspParameterAddress address) ? InspectLevel(slot, address) : null);
+                _boundRoles.Add(_channel.TryGetBoundSlot(slot, out DspParameterAddress address) ? InspectRole(slot, address) : null);
             }
         }
 
-        private bool? InspectLevel(int slot, in DspParameterAddress address)
+        private (bool isLevel, bool isGate)? InspectRole(int slot, in DspParameterAddress address)
         {
             DspRenderer renderer = _producer.Renderer;
             using DspGraph.ControlScope controls = renderer.EnterControls();
             try
             {
-                (_, _, string resolved, LiveParameterKind kind, _) = renderer.ResolveLiveTarget(slot, address, inspectOnly: true);
-                return resolved == null ? null : kind is not (LiveParameterKind.Hit or LiveParameterKind.Mixed);
+                (int node, int effect, string resolved, LiveParameterKind kind, _) = renderer.ResolveLiveTarget(slot, address, inspectOnly: true);
+                return resolved == null ? null : (kind is not (LiveParameterKind.Hit or LiveParameterKind.Mixed), renderer.IsGate(node, effect, resolved));
             }
             finally
             {
@@ -1048,11 +1048,11 @@ namespace WallstopStudios.DxAudio
                     if (_channel.TryGetBoundSlot(slot, out DspParameterAddress address))
                     {
                         _ = _producer.WarmParameter(address);
-                        // An asset edit can change a level to a write-only trigger or vice versa.
-                        if (_boundLevels != null)
+                        // An asset edit can change a level to a trigger or a gate, or either of them to another role.
+                        if (_boundRoles != null)
                         {
-                            bool? level = InspectLevel(slot, address);
-                            if (!level.HasValue || _boundLevels.Count <= slot || _boundLevels[slot] != level)
+                            (bool isLevel, bool isGate)? role = InspectRole(slot, address);
+                            if (!role.HasValue || _boundRoles.Count <= slot || _boundRoles[slot] != role)
                             {
                                 _channel.DiscardPending(slot);
                             }
@@ -1062,7 +1062,7 @@ namespace WallstopStudios.DxAudio
             }
 
             _rewindPending = false;
-            _boundLevels = null;
+            _boundRoles = null;
             _preparedGraph = graph;
             error = string.Empty;
             return true;

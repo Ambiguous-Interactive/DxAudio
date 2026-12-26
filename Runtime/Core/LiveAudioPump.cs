@@ -95,6 +95,10 @@ namespace WallstopStudios.DxAudio
         private float[] _splice = Array.Empty<float>();
         private int _queueFrames;
         private int _spliceFrames;
+
+        // The graph whose chunk in the buffer did not reach the sink yet, and whether a trigger or a gate starts in it.
+        private DspLiveGraphProducer _waiting;
+        private bool _hit;
         private int _maxChunksPerPump;
         private bool _pumping;
 
@@ -172,7 +176,8 @@ namespace WallstopStudios.DxAudio
         /// </summary>
         /// <remarks>
         /// A <see cref="DspLiveGraphProducer"/> cannot go back to that boundary, because its new audio follows the end of the old
-        /// queue. The last 5 ms of the keep window crossfade to it, so nothing clicks. A trigger or a gate starts after them.
+        /// queue. The last 5 ms of the keep window crossfade to it, so the cut does not click. A trigger or a gate starts after
+        /// them, and so does a level that changes together with it.
         /// </remarks>
         public bool TryNotifyParameterChanged(ILiveAudioProducer producer, ILiveAudioSink sink)
         {
@@ -215,6 +220,7 @@ namespace WallstopStudios.DxAudio
                 Array.Clear(_chunkBuffer, 0, length);
             }
 
+            _waiting = null;
             FrameCursor = 0L;
             ChunksPushed = 0L;
             FlushCount = 0;
@@ -252,17 +258,24 @@ namespace WallstopStudios.DxAudio
                     return false;
                 }
 
-                long queueEnd = 0L;
+                long startTimestamp = readElapsedMilliseconds == null ? Stopwatch.GetTimestamp() : 0L;
                 if (flush)
                 {
-                    double keepSeconds = graph != null ? FlushKeepSeconds - (_spliceFrames / (double)SampleRate) : FlushKeepSeconds;
+                    double keepSeconds = FlushKeepSeconds;
+                    if (graph != null)
+                    {
+                        // Render before the cut, so that a device that reads meanwhile still finds the whole queue.
+                        RenderChunk(graph);
+                        keepSeconds -= _spliceFrames / (double)SampleRate;
+                    }
+
                     if (!sink.TryFlushAfter(keepSeconds, out long keptEndFrame))
                     {
                         pushed = 0;
                         return false;
                     }
 
-                    queueEnd = FrameCursor;
+                    long queueEnd = FrameCursor;
                     FrameCursor = keptEndFrame < 0L ? 0L : keptEndFrame;
                     ++FlushCount;
                     if (!IsCompatible(producer, sink))
@@ -270,9 +283,14 @@ namespace WallstopStudios.DxAudio
                         pushed = 0;
                         return true;
                     }
+
+                    if (graph != null)
+                    {
+                        Splice(sink, queueEnd);
+                    }
                 }
 
-                pushed = PumpCore(producer, graph?.Renderer, sink, readElapsedMilliseconds, queueEnd);
+                pushed = PumpCore(producer, sink, readElapsedMilliseconds, startTimestamp);
                 return true;
             }
             finally
@@ -281,16 +299,32 @@ namespace WallstopStudios.DxAudio
             }
         }
 
-        /// <summary>Joins the audio before the cut to the chunk that the graph just rendered.</summary>
-        private void Splice(ILiveAudioSink sink, long queueEnd, bool hit)
+        private void RenderChunk(ILiveAudioProducer producer)
         {
-            int frames = (int)Math.Min(queueEnd - FrameCursor, Math.Min(_spliceFrames, ChunkFrames));
+            // The sink can refuse a flush or a chunk. A graph cannot render the same frames again, so its chunk waits.
+            if (ReferenceEquals(_waiting, producer))
+            {
+                return;
+            }
+
+            producer.Render(_chunkBuffer, ChunkFrames, Channels, FrameCursor);
+            if (producer is DspLiveGraphProducer graph)
+            {
+                _waiting = graph;
+                _hit = graph.Renderer.TakeHit();
+            }
+        }
+
+        /// <summary>Joins the audio before the cut to the chunk that waits.</summary>
+        private void Splice(ILiveAudioSink sink, long queueEnd)
+        {
+            int frames = (int)Math.Min(queueEnd - FrameCursor, _hit ? _spliceFrames : Math.Min(_spliceFrames, ChunkFrames));
             if (frames <= 0)
             {
                 return;
             }
 
-            if (!hit)
+            if (!_hit)
             {
                 CrossfadeInto(_chunkBuffer, frames);
                 return;
@@ -336,8 +370,7 @@ namespace WallstopStudios.DxAudio
             FrameCursor += frames;
         }
 
-        // The end of the queue before a flush is zero without one. Only a graph has a renderer, and only its audio needs a splice.
-        private int PumpCore(ILiveAudioProducer producer, DspRenderer renderer, ILiveAudioSink sink, Func<double> readElapsedMilliseconds, long queueEnd)
+        private int PumpCore(ILiveAudioProducer producer, ILiveAudioSink sink, Func<double> readElapsedMilliseconds, long startTimestamp)
         {
             double buffered = sink.BufferedSeconds;
             if (!AudioMath.IsFinite(buffered) || buffered < 0d)
@@ -345,7 +378,6 @@ namespace WallstopStudios.DxAudio
                 return 0;
             }
 
-            long startTimestamp = readElapsedMilliseconds == null ? Stopwatch.GetTimestamp() : 0L;
             int pushed = 0;
             double elapsedMs = 0d;
             bool failedPush = false;
@@ -358,22 +390,14 @@ namespace WallstopStudios.DxAudio
                     break;
                 }
 
-                producer.Render(_chunkBuffer, ChunkFrames, Channels, FrameCursor);
-                if (renderer != null)
-                {
-                    bool hit = renderer.TakeHit();
-                    if (pushed == 0)
-                    {
-                        Splice(sink, queueEnd, hit);
-                    }
-                }
-
+                RenderChunk(producer);
                 if (!sink.TryPush(_chunkBuffer, ChunkFrames, out double nextBuffered))
                 {
                     failedPush = true;
                     break;
                 }
 
+                _waiting = null;
                 Remember(_chunkBuffer, ChunkFrames);
                 ++ChunksPushed;
                 ++pushed;

@@ -405,6 +405,28 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             }
         }
 
+        [TestCase(true, false, ExpectedResult = 0, TestName = "A pending gate does not fire a trigger")]
+        [TestCase(false, true, ExpectedResult = 0, TestName = "A pending trigger does not open a gate")]
+        [TestCase(true, true, ExpectedResult = 1, TestName = "A pending gate still opens a gate")]
+        [TestCase(false, false, ExpectedResult = 1, TestName = "A pending trigger still fires a trigger")]
+        public int AReloadChecksTheRoleOfAPendingWrite(bool wasAGate, bool isAGate)
+        {
+            using MadeObjects made = new();
+            DspLiveVoice voice = CreateVoice(made);
+            CallbackSource source = new();
+            source.RegisterHit(wasAGate);
+            DspGraph graph = new();
+            Assert.That(graph.TryAddSource(source, "osc", out _), Is.True);
+            Assert.That(voice.TryPrepare(graph, 32_000, 2, 1UL, long.MaxValue, out string error), Is.True, error);
+            Assert.That(voice.TrySetParameter(new("osc", "hit"), 1f), Is.True);
+            source.DuringSetup = () => source.RegisterHit(isAGate);
+            voice.OnAudioConfigurationChanged(deviceChanged: true);
+            Assert.That(voice.StartLive(), Is.True);
+            int hits = source.Hits;
+            voice.StopLive();
+            return hits;
+        }
+
         [TestCase("", ExpectedResult = 2, TestName = "A gate that stays a gate opens again")]
         [TestCase("trigger", ExpectedResult = 1, TestName = "A gate that became a trigger does not fire")]
         [TestCase("unknown", ExpectedResult = 1, TestName = "A gate that lost its descriptor does not fire")]

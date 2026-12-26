@@ -374,7 +374,8 @@ changes the gain after the audio already rendered. Use scheduled changes
 for an uninterrupted timeline. An immediate `TrySetParameter` update drops
 queued audio and does not rewind the graph, so a pattern jumps ahead by up to
 about 0.1 seconds. A 5 ms crossfade hides the cut. A trigger or a gate starts
-after the crossfade, so its attack stays sharp.
+after the crossfade, so its attack stays sharp. A level that you set in the
+same update starts with it, without a fade.
 
 Changes at the same frame run in the order you scheduled them. The timeline
 holds up to 65,536 events, including those kept for replay after reset.

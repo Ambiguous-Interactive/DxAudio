@@ -724,10 +724,16 @@ namespace WallstopStudios.DxAudio
 
         private void Restore(int slot, int bits)
         {
+            int edge = Volatile.Read(ref _edges[slot]);
             int previous = Interlocked.CompareExchange(ref _pending[slot], bits, Empty);
             if (HasValue(previous) && !Cancelled)
             {
                 Interlocked.Increment(ref _coalescedCount);
+                if (AreOpposite(bits, BitConverter.Int32BitsToSingle(previous)))
+                {
+                    // A newer value came while the drain held this one back. Leave an edge that is newer still.
+                    Interlocked.CompareExchange(ref _edges[slot], bits, edge);
+                }
             }
         }
 

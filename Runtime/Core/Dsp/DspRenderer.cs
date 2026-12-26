@@ -990,12 +990,14 @@ namespace WallstopStudios.DxAudio
                     BindStage(chain[Math.Max(0, effect)], key);
                 }
 
-                int stage = Math.Max(0, effect);
-                if (
-                    update.Edge.HasValue && IsGate(_graph.TryGetSource(node, out DspSource source) ? source : null, chain != null && stage < chain.Count ? chain[stage] : null, key)
-                )
+                if (update.Edge.HasValue && IsGate(node, effect, key))
                 {
-                    _ = TrySetNodeParameter(node, effect, key, update.Edge.Value, false, targetIndex);
+                    DspSource source = _graph.TryGetSource(node, out DspSource found) ? found : null;
+                    if (!TrySendEdge(source, chain?[Math.Max(0, effect)], key, update.Edge.Value, value, channel))
+                    {
+                        retry = false;
+                        return true;
+                    }
                 }
 
                 bool changed = TryApplyResolved(node, effect, key, value, false, targetIndex);
@@ -1048,6 +1050,17 @@ namespace WallstopStudios.DxAudio
 
             LiveParameterKind kind = Classify(target.NodeIndex, target.EffectIndex, target.ResolvedKey).kind;
             return kind is LiveParameterKind.Level or LiveParameterKind.Waiting || (!mixed && kind == LiveParameterKind.Mixed);
+        }
+
+        internal bool IsGate(int node, int effect, string key)
+        {
+            DspParameterDescriptor descriptor = new();
+            return (
+                    _graph.TryGetSource(node, out DspSource source)
+                        ? source.TryGetParameterDescriptor(key, out descriptor)
+                        : _graph.TryGetChain(node, out DspChain chain)
+                            && (0 <= effect ? chain.TryGetParameterDescriptor(effect, key, out descriptor) : chain.TryGetParameterDescriptor(key, out descriptor))
+                ) && descriptor.IsGate;
         }
 
         /// <summary>Whether a trigger or a gate took a value since the last call.</summary>
@@ -1677,13 +1690,13 @@ namespace WallstopStudios.DxAudio
 
                 update.Attempted = true;
                 bool isGate = !level && IsGate(null, stage, key);
+                if (isGate && update.Edge.HasValue && !TrySendEdge(null, stage, key, update.Edge.Value, value, channel))
+                {
+                    return true;
+                }
+
                 try
                 {
-                    if (isGate && update.Edge.HasValue)
-                    {
-                        _ = stage.TrySetParameter(key, update.Edge.Value);
-                    }
-
                     accepted = stage.TrySetParameter(key, value);
                 }
                 finally
@@ -1713,6 +1726,35 @@ namespace WallstopStudios.DxAudio
 
             retry = false;
             return applied;
+        }
+
+        /// <summary>Sends the first of two values to a gate. False if its setter cleared the channel, which cancels the second.</summary>
+        private bool TrySendEdge(DspSource source, DspEffect stage, string key, float edge, float value, DspLiveParameterChannel channel)
+        {
+            bool sent = false;
+            try
+            {
+                SetGate(source, stage, key, edge);
+                sent = true;
+            }
+            finally
+            {
+                if (!sent)
+                {
+                    // A setter that throws must not leave the gate on the wrong side.
+                    SetGate(source, stage, key, value);
+                }
+            }
+
+            return !channel.Cancelled;
+        }
+
+        private void SetGate(DspSource source, DspEffect stage, string key, float value)
+        {
+            if ((source != null ? source.TrySetParameter(key, value) : stage.TrySetParameter(key, value)) && TrackLiveParameters)
+            {
+                MarkApplied(source, stage, key, value);
+            }
         }
 
         private LiveParameterKind CheckDeclaration(DspSource source, DspEffect stage, string key)
