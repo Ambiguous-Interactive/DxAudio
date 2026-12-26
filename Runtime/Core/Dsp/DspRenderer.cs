@@ -121,6 +121,7 @@ namespace WallstopStudios.DxAudio
         private ResolvedParameterTarget[] _resolvedTargets = Array.Empty<ResolvedParameterTarget>();
         private int _resolvedTargetCount;
         private int _lastTarget;
+        private bool _hit;
         private short[] _targetIndex = Array.Empty<short>();
 
         private static LiveParameterKind DeclaredKind(DspSource source, DspEffect stage, string key)
@@ -129,6 +130,13 @@ namespace WallstopStudios.DxAudio
             return !known ? default
                 : descriptor.IsWriteOnly ? LiveParameterKind.Hit
                 : LiveParameterKind.Level;
+        }
+
+        private static bool IsGate(DspSource source, DspEffect stage, string key)
+        {
+            DspParameterDescriptor descriptor = new();
+            return (source != null ? source.TryGetParameterDescriptor(key, out descriptor) : stage != null && stage.TryGetParameterDescriptor(key, out descriptor))
+                && descriptor.IsGate;
         }
 
         private static void RefuseLevel(DspChain chain, DspLiveParameterChannel channel, ref Broadcast update)
@@ -789,6 +797,7 @@ namespace WallstopStudios.DxAudio
             for (int index = 0; index < _baselineCount; ++index)
             {
                 ref ParameterBaseline baseline = ref _baselines[index];
+                baseline.GateValue = null;
                 if (appliedOnly && !baseline.Applied && !baseline.RestorePending)
                 {
                     continue;
@@ -981,6 +990,14 @@ namespace WallstopStudios.DxAudio
                     BindStage(chain[Math.Max(0, effect)], key);
                 }
 
+                int stage = Math.Max(0, effect);
+                if (
+                    update.Edge.HasValue && IsGate(_graph.TryGetSource(node, out DspSource source) ? source : null, chain != null && stage < chain.Count ? chain[stage] : null, key)
+                )
+                {
+                    _ = TrySetNodeParameter(node, effect, key, update.Edge.Value, false, targetIndex);
+                }
+
                 bool changed = TryApplyResolved(node, effect, key, value, false, targetIndex);
                 retry = !hit && !changed;
                 return changed;
@@ -1033,29 +1050,48 @@ namespace WallstopStudios.DxAudio
             return kind is LiveParameterKind.Level or LiveParameterKind.Waiting || (!mixed && kind == LiveParameterKind.Mixed);
         }
 
-        internal bool TryCaptureParameterChanges(out List<(string path, int effect, string key, float value)> changes)
+        /// <summary>Whether a trigger or a gate took a value since the last call.</summary>
+        internal bool TakeHit()
+        {
+            bool hit = _hit;
+            _hit = false;
+            return hit;
+        }
+
+        /// <summary>Lists each level that a change reached, then each gate, for a new preparation of the graph.</summary>
+        internal bool TryCaptureParameterChanges(out List<(string path, int effect, string key, float value, bool isGate)> changes)
         {
             using DspGraph.ControlScope controls = DspGraph.ControlScope.Enter(_graph);
             // Only carry values that reached the controls. A binding alone must not override device defaults.
-            List<(string path, int effect, string key, float value)> captured = null;
+            List<(string path, int effect, string key, float value, bool isGate)> captured = null;
+            int levels = 0;
             for (int index = 0; index < _baselineCount; ++index)
             {
                 ParameterBaseline baseline = _baselines[index];
                 string key = baseline.ParameterKey;
                 DspChain chain = null;
-                if (!baseline.Applied || (baseline.Effect != null && !FindStage(ref baseline, out chain)))
+                if ((!baseline.Applied && !baseline.GateValue.HasValue) || (baseline.Effect != null && !FindStage(ref baseline, out chain)))
                 {
                     continue;
                 }
 
                 using DspChain.ParameterScope stage = new(chain);
-                if (baseline.TryRead(out float value))
+                if (!baseline.Applied)
+                {
+                    // A wire on the gate starts again with the graph.
+                    if (IsGate(baseline.Source, baseline.Effect, key) && !_graph.HasWire(baseline.Node, baseline.Effect, key))
+                    {
+                        captured ??= new();
+                        captured.Add((_graph.GetNodePath(baseline.Node), baseline.Slot, key, LastGateValue(baseline), true));
+                    }
+                }
+                else if (baseline.TryRead(out float value))
                 {
                     captured ??= new();
                     // A wire on another slot can override the same knob.
                     value = _graph.UnmodulatedValue(baseline.Node, baseline.Effect, key, value) ?? value;
 
-                    captured.Add((_graph.GetNodePath(baseline.Node), baseline.Slot, key, value));
+                    captured.Insert(levels++, (_graph.GetNodePath(baseline.Node), baseline.Slot, key, value, false));
                 }
                 else if (DeclaredKind(baseline.Source, baseline.Effect, key) != LiveParameterKind.Hit)
                 {
@@ -1524,7 +1560,7 @@ namespace WallstopStudios.DxAudio
                 bool changed = (!checkAtWrite || CaptureBeforeWrite(source, null, parameterKey)) && source.TrySetParameter(parameterKey, value);
                 if (changed && TrackLiveParameters)
                 {
-                    MarkApplied(source, null, parameterKey, target);
+                    MarkApplied(source, null, parameterKey, value, target);
                 }
 
                 return changed;
@@ -1549,7 +1585,7 @@ namespace WallstopStudios.DxAudio
                 bool changed = 0 <= effectIndex ? chain.TrySetParameter(effectIndex, parameterKey, value) : chain.TrySetParameter(parameterKey, value);
                 if (changed && TrackLiveParameters)
                 {
-                    MarkApplied(null, chain[stage], parameterKey, target);
+                    MarkApplied(null, chain[stage], parameterKey, value, target);
                 }
 
                 return changed;
@@ -1640,8 +1676,14 @@ namespace WallstopStudios.DxAudio
                 }
 
                 update.Attempted = true;
+                bool isGate = !level && IsGate(null, stage, key);
                 try
                 {
+                    if (isGate && update.Edge.HasValue)
+                    {
+                        _ = stage.TrySetParameter(key, update.Edge.Value);
+                    }
+
                     accepted = stage.TrySetParameter(key, value);
                 }
                 finally
@@ -1654,9 +1696,10 @@ namespace WallstopStudios.DxAudio
 
                 if (accepted)
                 {
-                    if (TrackLiveParameters && (channel == null || level))
+                    _hit = _hit || !level;
+                    if (TrackLiveParameters && (channel == null || level || isGate))
                     {
-                        MarkApplied(null, stage, key);
+                        MarkApplied(null, stage, key, value);
                     }
 
                     // A reset or a replacement starts again at zero. Keep every refusal until the hit fires.
@@ -1792,7 +1835,27 @@ namespace WallstopStudios.DxAudio
             return (readable ? LiveParameterKind.Level : LiveParameterKind.Hit, 0);
         }
 
-        private void MarkApplied(DspSource source, DspEffect effect, string key, int target = -1)
+        /// <summary>The value of a gate, or the last scheduled one if that closes it, because a new timeline loses the schedule.</summary>
+        private float LastGateValue(in ParameterBaseline gate)
+        {
+            float last = gate.GateValue.Value;
+            for (int index = _eventIndex; index < _eventCount; ++index)
+            {
+                ref ScheduledEvent item = ref _events[index];
+                if (
+                    item.NodeIndex == gate.Node
+                    && (item.EffectIndex < 0 || item.EffectIndex == gate.Slot)
+                    && string.Equals(item.ParameterKey, gate.ParameterKey, StringComparison.Ordinal)
+                )
+                {
+                    last = item.Value;
+                }
+            }
+
+            return last < 0.5f ? last : gate.GateValue.Value;
+        }
+
+        private void MarkApplied(DspSource source, DspEffect effect, string key, float value, int target = -1)
         {
             // Record the effect at delivery. A later rack edit can move it or remove its slot.
             int hint =
@@ -1802,7 +1865,10 @@ namespace WallstopStudios.DxAudio
             int index = FindBaseline(source, effect, key, hint);
             if (0 <= index)
             {
-                _baselines[index].Applied = _baselines[index].InitialValue.HasValue;
+                ref ParameterBaseline baseline = ref _baselines[index];
+                baseline.Applied = baseline.InitialValue.HasValue;
+                baseline.GateValue = baseline.Applied ? null : value;
+                _hit = _hit || !baseline.Applied;
             }
         }
 
@@ -2150,6 +2216,9 @@ namespace WallstopStudios.DxAudio
             public int[] RefusedIndices;
             public int Slot;
 
+            // The other side of a gate that changed twice before the drain.
+            public float? Edge;
+
             // Several passes can apply parts of the same update in a single drain.
             public bool Counted;
             public bool Attempted;
@@ -2199,6 +2268,9 @@ namespace WallstopStudios.DxAudio
             public int Slot;
             public string ParameterKey;
             public float? InitialValue;
+
+            // The last value of a control that cannot be read. Only a gate keeps it through a device change.
+            public float? GateValue;
 
             public bool TryRead(out float value)
             {

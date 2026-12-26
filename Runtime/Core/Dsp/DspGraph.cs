@@ -1326,17 +1326,27 @@ namespace WallstopStudios.DxAudio
             return (null, -1, -1);
         }
 
+        /// <summary>Whether a wire moves <paramref name="key"/> of this source or this stage, not of another stage in its chain.</summary>
+        internal bool HasWire(int node, DspEffect stage, string key)
+        {
+            for (int edge = 0; edge < EdgeCount; ++edge)
+            {
+                if (Targets(edge, node, stage, key))
+                {
+                    return true;
+                }
+            }
+
+            return false;
+        }
+
         internal float? UnmodulatedValue(int node, DspEffect stage, string key, float? sample)
         {
             if (sample.HasValue && _hasAnyControlEdge)
             {
                 for (int edge = 0; edge < EdgeCount; ++edge)
                 {
-                    if (
-                        _edgeBaselineDirty[edge]
-                        && (stage == null ? _edgeTo[edge] == node : edge < _edgeEffects.Length && ReferenceEquals(_edgeEffects[edge], stage))
-                        && string.Equals(_edgeTargetKey[edge], key, StringComparison.Ordinal)
-                    )
+                    if (_edgeBaselineDirty[edge] && Targets(edge, node, stage, key))
                     {
                         return KnobValue(edge, sample.Value);
                     }
@@ -1411,6 +1421,12 @@ namespace WallstopStudios.DxAudio
             }
 
             return restored;
+        }
+
+        private bool Targets(int edge, int node, DspEffect stage, string key)
+        {
+            return (stage == null ? _edgeTo[edge] == node : edge < _edgeEffects.Length && ReferenceEquals(_edgeEffects[edge], stage))
+                && string.Equals(_edgeTargetKey[edge], key, StringComparison.Ordinal);
         }
 
         private void ResetCore()

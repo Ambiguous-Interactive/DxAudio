@@ -171,20 +171,20 @@ from the **Sources** menu to fade a sound, or to move a filter or a pitch. The s
    long it stays open. For a sequencer, raise **Gate Pulse Frames** from 1, for example to 4,800 for 0.1 seconds.
 
 With no wire and no knob on its gate, the envelope plays once at the start of the clip and does not sustain. To
-hold a note on a live voice, schedule `gate` to 1, and to 0 when the player lets go:
+hold a note on a live voice, set `gate` to 1, and to 0 when the player lets go:
 
 <!-- snippet: unity statements DspLiveVoice voice -->
 
 ```csharp
 DspParameterAddress gate = new DspParameterAddress("envelope", "gate");
-bool opened = voice.TryScheduleParameter(voice.NextSchedulableFrame, gate, 1f);
+bool opened = voice.TrySetParameter(gate, 1f);
 // Later, when the player lets go of the key:
-bool closed = voice.TryScheduleParameter(voice.NextSchedulableFrame, gate, 0f);
+bool closed = voice.TrySetParameter(gate, 0f);
 ```
 
-A scheduled change plays after the audio that is already queued, up to about 0.1 seconds later. `TrySetParameter`
-answers sooner, but it drops queued audio, so a sounding envelope can click. It also keeps only the last of two
-changes in one update, so a gate that you close and open again there does not start a new attack.
+The note sounds about 15 ms later and does not click. If you close and open the gate in one update, the note starts
+again. If you open and close it in one update, the envelope stays silent. For a note on an exact frame, use
+`TryScheduleParameter`. It plays after the audio that is already queued, up to about 0.1 seconds later.
 
 An edge moves its parameter every 32 frames, which is 0.67 ms at 48,000 Hz. A 10 ms attack on a gain then makes about
 15 small steps. If you hear them, use a slower attack.
@@ -371,8 +371,10 @@ the actual boundary.
 On a live voice, schedule from the main thread between pumps. For example,
 `voice.TryScheduleParameter(voice.NextSchedulableFrame, new("note", "gain"), 0.5f)`
 changes the gain after the audio already rendered. Use scheduled changes
-for an uninterrupted timeline. An immediate `TrySetParameter` update can
-discard queued audio without rewinding oscillator phase or filter state.
+for an uninterrupted timeline. An immediate `TrySetParameter` update drops
+queued audio and does not rewind the graph, so a pattern jumps ahead by up to
+about 0.1 seconds. A 5 ms crossfade hides the cut. A trigger or a gate starts
+after the crossfade, so its attack stays sharp.
 
 Changes at the same frame run in the order you scheduled them. The timeline
 holds up to 65,536 events, including those kept for replay after reset.
@@ -381,8 +383,9 @@ Clear events between passes when you no longer need them.
 ## Queue a level and a hit together
 
 Bind each control once with `DspLiveVoice.TryBindParameter`. Queue changes with `TrySetBoundParameter`
-and the slot, or with `TrySetParameter` and the address. Each slot keeps its latest value. A pump applies readable levels before write-only triggers, even if you bound the
-trigger first. The same rule applies to `DspLiveGraphProducer.DrainParameters`.
+and the slot, or with `TrySetParameter` and the address. Each slot keeps its latest value, and a gate also gets the
+last value that it replaced on the other side of 0.5. A pump applies readable levels before write-only triggers,
+even if you bound the trigger first. The same rule applies to `DspLiveGraphProducer.DrainParameters`.
 
 With a producer, call `WarmParameter` for each key and check the result before streaming.
 For offline rendering, use `DspRenderer.TryWarmParameter`. In both cases a broadcast
@@ -548,9 +551,10 @@ already committed to a setter can finish. To replace the batch, write the new va
 `DspLiveVoice` prepares the graph again at the new rate. Playback restarts at frame zero with
 the same seed. A stopped voice stays stopped. The first sample uses the requested volume and pan,
 including mute. Compatible graphs keep their bound slots and the levels you set. The voice handles
-pending level changes before it fires queued triggers. A trigger that already fired stays spent, and an
-open gate closes. Open the gate and schedule future events again for the new timeline. A trigger or a gate that a module
-knob sets starts again with the graph.
+pending level changes before it fires queued triggers. A trigger that already fired stays spent. A gate that you hold
+open opens again, so its note starts again, and a gate that you closed stays closed. The new timeline has none of your
+scheduled events, so schedule them again. A held gate stays closed if the last lost event for it was a close. A trigger
+or a gate that a module knob sets starts again with the graph, unless you set that gate.
 
 If an applied level becomes unreadable or refuses its saved value, the voice stays silent.
 It retries on the next audio configuration change. You can also call `StartLive` after you

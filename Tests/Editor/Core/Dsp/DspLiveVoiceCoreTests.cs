@@ -391,9 +391,9 @@ namespace WallstopStudios.DxAudio.Tests
             Assert.That(producer.TryPrepare(graph, node, node, 48_000, 256, 1, 7UL, long.MaxValue, out string error), Is.True, error);
             Assert.That(producer.TryApplyParameter(new("rack", "0.gain"), 0f), Is.True);
             producer.Render(new float[256], 256, 1, 0);
-            Assert.That(producer.Renderer.TryCaptureParameterChanges(out List<(string path, int effect, string key, float value)> changes), Is.True);
+            Assert.That(producer.Renderer.TryCaptureParameterChanges(out List<(string path, int effect, string key, float value, bool isGate)> changes), Is.True);
             Assert.That(changes.Count, Is.EqualTo(1));
-            Assert.That(changes[0], Is.EqualTo(("rack", 0, "gain", 0f)));
+            Assert.That(changes[0], Is.EqualTo(("rack", 0, "gain", 0f, false)));
         }
 
         [TestCase(false)]
@@ -408,12 +408,12 @@ namespace WallstopStudios.DxAudio.Tests
             DspLiveGraphProducer producer = PrepareHit(out _, rack);
             Assert.That(producer.TryApplyParameter(new("rack", "1.gain"), 0f), Is.True);
             Assert.That(rack.Remove(removed ? second : first), Is.True);
-            Assert.That(producer.Renderer.TryCaptureParameterChanges(out List<(string path, int effect, string key, float value)> changes), Is.True);
+            Assert.That(producer.Renderer.TryCaptureParameterChanges(out List<(string path, int effect, string key, float value, bool isGate)> changes), Is.True);
             Assert.That(changes == null, Is.EqualTo(removed));
             if (!removed)
             {
                 Assert.That(changes.Count, Is.EqualTo(1));
-                Assert.That(changes[0], Is.EqualTo(("rack", 0, "gain", 0f)));
+                Assert.That(changes[0], Is.EqualTo(("rack", 0, "gain", 0f, false)));
             }
         }
 
@@ -427,12 +427,12 @@ namespace WallstopStudios.DxAudio.Tests
             Assert.That(producer.WarmParameter(new("osc", "frequencyHz")), Is.True);
             Assert.That(producer.TryScheduleParameter(0, new("osc", "gain"), 0f), Is.True);
             Assert.That(producer.TryScheduleParameter(1_024, new("osc", "gain"), 0.5f), Is.True);
-            Assert.That(producer.Renderer.TryCaptureParameterChanges(out List<(string path, int effect, string key, float value)> changes), Is.True);
+            Assert.That(producer.Renderer.TryCaptureParameterChanges(out List<(string path, int effect, string key, float value, bool isGate)> changes), Is.True);
             Assert.That(changes == null, Is.True);
             producer.Render(new float[1024], 512, 2, 0);
             Assert.That(producer.Renderer.TryCaptureParameterChanges(out changes), Is.True);
             Assert.That(changes.Count, Is.EqualTo(1));
-            Assert.That(changes[0], Is.EqualTo(("osc", -1, "gain", 0f)));
+            Assert.That(changes[0], Is.EqualTo(("osc", -1, "gain", 0f, false)));
             producer.Reset();
             Assert.That(producer.Renderer.TryCaptureParameterChanges(out changes), Is.True);
             Assert.That(changes == null, Is.True);
