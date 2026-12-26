@@ -28,7 +28,11 @@ namespace WallstopStudios.DxAudio.Tests
             },
             {
                 nameof(DspResonatorBank.TrySetCustomRatios),
-                ("{\"customRatios\": [1, 1.5, 2.25, 3, 4, 5.5, 7, 9]}", node => ((DspResonatorBank)node).TrySetCustomRatios(new float[] { 1f, 1.5f, 2.25f, 3f, 4f, 5.5f, 7f, 9f }))
+                ("{\"customRatios\": [1, 1.5, 2.25, 3, 4, 5.5, 7, 9]}", node =>
+                    node is DspResonatorFilter effect
+                        ? effect.TrySetCustomRatios(new float[] { 1f, 1.5f, 2.25f, 3f, 4f, 5.5f, 7f, 9f })
+                        : ((DspResonatorBank)node).TrySetCustomRatios(new float[] { 1f, 1.5f, 2.25f, 3f, 4f, 5.5f, 7f, 9f })
+                )
             },
             {
                 nameof(DspPick.TrySetChoices),
@@ -91,13 +95,13 @@ namespace WallstopStudios.DxAudio.Tests
                     "ARatioOfZero",
                     "source.resonator-bank",
                     "{\"customRatios\": [1, 0]}",
-                    "Property \"customRatios\" must contain 1 to 16 ratios above 0 that stay finite when the bank extends the list to 16."
+                    "Property \"customRatios\" must contain 1 to 16 ratios above 0 that stay finite when the node extends the list to 16."
                 ),
                 (
                     "ARatioTooLargeToExtend",
                     "source.resonator-bank",
                     "{\"customRatios\": [1e38]}",
-                    "Property \"customRatios\" must contain 1 to 16 ratios above 0 that stay finite when the bank extends the list to 16."
+                    "Property \"customRatios\" must contain 1 to 16 ratios above 0 that stay finite when the node extends the list to 16."
                 ),
                 (
                     "MoreValuesThanWeights",
@@ -248,8 +252,8 @@ namespace WallstopStudios.DxAudio.Tests
                 }
             }
 
-            // The particle and the quantizer both take a scale.
-            Assert.That(lists, Is.EqualTo(ListSettings.Count + 1));
+            // The particle and the quantizer both take a scale, and the two resonators both take ratios.
+            Assert.That(lists, Is.EqualTo(ListSettings.Count + 2));
         }
 
         [TestCaseSource(nameof(NodeTypeIds))]

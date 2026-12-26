@@ -637,12 +637,13 @@ namespace WallstopStudios.DxAudio.Tests
                 Assert.That(isAccepted, Is.EqualTo(minimum <= count && count <= maximum), $"{count} items");
                 if (isAccepted)
                 {
-                    // A resonator bank extends a short list to its mode count, so the two lengths can differ.
+                    // A resonator extends a short list to its mode count, so the two lengths can differ.
                     Assert.That(Get(exported, key).ArrayItems, Is.Not.Empty);
                 }
                 else
                 {
-                    Assert.That(reason, Is.EqualTo($"Property \"{key}\" must contain {minimum} to {maximum} {Text(entry, "description")}."));
+                    string place = Find(typeId).IsEffect ? "effects[0]: " : string.Empty;
+                    Assert.That(reason, Is.EqualTo($"{place}Property \"{key}\" must contain {minimum} to {maximum} {Text(entry, "description")}."));
                 }
             }
         }
@@ -1012,6 +1013,7 @@ namespace WallstopStudios.DxAudio.Tests
 
         [TestCase("effect.chorus", "rateHertz", "Hz")]
         [TestCase("effect.distortion", "toneHz", "Hz")]
+        [TestCase("effect.resonator", "baseFrequencyHz", "Hz")]
         [TestCase("effect.reverb", "decaySeconds", "s")]
         [TestCase("effect.reverb", "crossoverHz", "Hz")]
         [TestCase("effect.limiter", "ceilingDecibels", "dB")]
@@ -1022,6 +1024,7 @@ namespace WallstopStudios.DxAudio.Tests
         [TestCase("source.step-sequencer", "gatePulseFrames", "frames")]
         [TestCase("source.lfo", "beatsPerCycle", "beats")]
         [TestCase("source.fm-bell", "modulationIndex", "rad")]
+        [TestCase("effect.resonator", "mix", null)]
         [TestCase("effect.reverb", "wetLevel", null)]
         [TestCase("effect.limiter", "ceiling", null)]
         public void ASettingHasTheUnitThatItsKeyOrItsParameterNames(string typeId, string key, string expected)

@@ -111,7 +111,7 @@ namespace WallstopStudios.DxAudio
             return asset;
         }
 
-        private static string DescribeRatioSet(DspResonatorRatioSet ratioSet)
+        internal static string DescribeRatioSet(DspResonatorRatioSet ratioSet)
         {
             switch (ratioSet)
             {

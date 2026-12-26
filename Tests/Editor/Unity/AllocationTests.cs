@@ -927,6 +927,7 @@ namespace WallstopStudios.DxAudio.Tests.Editor
         [TestCase("Chorus")]
         [TestCase("Tremolo")]
         [TestCase("Phaser")]
+        [TestCase("Resonator")]
         [TestCase("Reverb")]
         [TestCase("Stereo Width")]
         [Category(BaseCategory)]
@@ -940,6 +941,7 @@ namespace WallstopStudios.DxAudio.Tests.Editor
                 "Chorus" => made.Track(DspChorusAsset.Create(DspChorusOptions.Default)),
                 "Tremolo" => made.Track(DspTremoloAsset.Create(DspTremoloOptions.Default)),
                 "Phaser" => made.Track(DspPhaserAsset.Create(DspPhaserOptions.Default)),
+                "Resonator" => made.Track(DspResonatorFilterAsset.Create(DspResonatorFilterOptions.Default)),
                 "Reverb" => made.Track(DspReverbAsset.Create(DspReverbOptions.Default)),
                 "Stereo Width" => made.Track(DspStereoWidthAsset.Create(new DspStereoWidthOptions { Width = 0.5f })),
                 _ => made.Track(DspNoiseGateAsset.Create(DspNoiseGateOptions.Default)),
@@ -954,6 +956,7 @@ namespace WallstopStudios.DxAudio.Tests.Editor
         [TestCase("Chorus", TestName = "Rendering chorus across reset and repeat does not allocate")]
         [TestCase("Tremolo", TestName = "Rendering tremolo across reset and repeat does not allocate")]
         [TestCase("Phaser", TestName = "Rendering phaser across reset and repeat does not allocate")]
+        [TestCase("Resonator", TestName = "Rendering a resonator across reset and repeat does not allocate")]
         [TestCase("Reverb", TestName = "Rendering reverb across reset and repeat does not allocate")]
         [TestCase("Stereo Width", TestName = "Rendering stereo width across reset and repeat does not allocate")]
         public void RenderingAcrossResetAndRepeatDoesNotAllocate(string stage)
@@ -967,6 +970,7 @@ namespace WallstopStudios.DxAudio.Tests.Editor
                 "Chorus" => new DspChorus { DepthSeconds = DspChorus.MaximumDepthSeconds },
                 "Tremolo" => new DspTremolo { RateHertz = DspTremolo.MaximumRateHertz, Depth = 1f },
                 "Phaser" => new DspPhaser { RateHertz = DspPhaser.MaximumRateHertz, Depth = 1f },
+                "Resonator" => new DspResonatorFilter { ModeCount = DspResonatorBank.MaximumModeCount, Mix = 1f },
                 "Reverb" => new DspReverb { HighDecayRatio = 0.5f, WetLevel = 1f },
                 "Stereo Width" => new DspStereoWidth { Width = 0.5f },
                 _ => new DspDelay { DelaySeconds = DspDelay.MaximumDelaySeconds },
@@ -1032,6 +1036,7 @@ namespace WallstopStudios.DxAudio.Tests.Editor
         [TestCase("Chorus", TestName = "Playing a cue with chorus in a graph does not allocate")]
         [TestCase("Tremolo", TestName = "Playing a cue with tremolo in a graph does not allocate")]
         [TestCase("Phaser", TestName = "Playing a cue with phaser in a graph does not allocate")]
+        [TestCase("Resonator", TestName = "Playing a cue with a resonator in a graph does not allocate")]
         [TestCase("Reverb", TestName = "Playing a cue with reverb in a graph does not allocate")]
         [TestCase("Stereo Width", TestName = "Playing a cue with stereo width in a graph does not allocate")]
         [Category(IntegrationCategory)]
@@ -1043,6 +1048,7 @@ namespace WallstopStudios.DxAudio.Tests.Editor
                 "Chorus" => made.Track(DspChorusAsset.Create(DspChorusOptions.Default)),
                 "Tremolo" => made.Track(DspTremoloAsset.Create(DspTremoloOptions.Default)),
                 "Phaser" => made.Track(DspPhaserAsset.Create(DspPhaserOptions.Default)),
+                "Resonator" => made.Track(DspResonatorFilterAsset.Create(DspResonatorFilterOptions.Default)),
                 "Reverb" => made.Track(DspReverbAsset.Create(DspReverbOptions.Default)),
                 "Stereo Width" => made.Track(DspStereoWidthAsset.Create(new DspStereoWidthOptions { Width = 0.5f })),
                 _ => made.Track(DspDistortionAsset.Create(DspDistortionOptions.Default)),

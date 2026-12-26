@@ -1,7 +1,6 @@
 namespace WallstopStudios.DxAudio
 {
     using System;
-    using System.Runtime.CompilerServices;
 
     /// <summary>Adds a decaying room tail to the immediate dry signal.</summary>
     /// <remarks>
@@ -30,7 +29,6 @@ namespace WallstopStudios.DxAudio
 
         // The tangent of the filter runs away at half the rate of the network.
         private const double MaximumCrossoverShare = 0.45;
-        private const double RampSeconds = 0.01;
 
         // The first reflections spread across about 17 to 43 ms.
         private static readonly int[] ReferenceFrames = { 419, 563, 751, 1_031 };
@@ -76,8 +74,8 @@ namespace WallstopStudios.DxAudio
         private float _aimedDecaySeconds;
         private float _aimedHighDecayRatio;
         private float _aimedCrossoverHz;
-        private Ramp _crossover;
-        private Ramp _wet;
+        private DspRamp _crossover;
+        private DspRamp _wet;
         private int _decayFramesLeft;
         private int _wetFramesLeft;
         private int _rampFrames;
@@ -173,7 +171,7 @@ namespace WallstopStudios.DxAudio
         {
             _channels = channels;
             _networkRate = sampleRate * 0.5d;
-            _rampFrames = AudioMath.CeilingToInt(RampSeconds * _networkRate, 1, int.MaxValue);
+            _rampFrames = AudioMath.CeilingToInt(DspRamp.Seconds * _networkRate, 1, int.MaxValue);
             int samples = 0;
             int lineCount = _lines.Length;
             for (int index = 0; index < lineCount; ++index)
@@ -222,7 +220,7 @@ namespace WallstopStudios.DxAudio
             {
                 // The filters did not run, so they hold an old sound and an old crossover.
                 Array.Clear(_filters, 0, _filters.Length);
-                _crossover = new Ramp { Target = crossover };
+                _crossover = new DspRamp { Target = crossover };
             }
 
             for (int index = 0, lineCount = _lines.Length; index < lineCount; ++index)
@@ -377,33 +375,12 @@ namespace WallstopStudios.DxAudio
             public int Start;
             public int Frames;
             public int Position;
-            public Ramp LowGain;
-            public Ramp HighGain;
+            public DspRamp LowGain;
+            public DspRamp HighGain;
 
             public readonly int SampleAt(int channel, int channels)
             {
                 return Start + (Position * channels) + channel;
-            }
-        }
-
-        /// <summary>A value on a straight line to its target. Only the frames that are left decide it, so no rounding error builds up.</summary>
-        private struct Ramp
-        {
-            public float Target;
-
-            private float _step;
-
-            [MethodImpl(MethodImplOptions.AggressiveInlining)]
-            public readonly float At(int framesLeft)
-            {
-                return Target - (_step * framesLeft);
-            }
-
-            /// <summary>Starts a new line from where the old one is with <paramref name="framesLeft"/> frames left.</summary>
-            public void Aim(float target, int framesLeft, int frames)
-            {
-                _step = (target - At(framesLeft)) / frames;
-                Target = target;
             }
         }
     }
