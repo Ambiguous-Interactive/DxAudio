@@ -648,7 +648,9 @@ namespace WallstopStudios.DxAudio.Validation
                 {
                     // Add a duplicate key and a looping take with a trim only after capturing the usual fixture.
                     SfxCue extra = SfxCue.Create(new SfxCueOptions(new[] { variants[1] }) { Key = open.Key });
-                    SfxCue motor = SfxCue.Create(new SfxCueOptions(new[] { new SfxVariant(variants[2].Clip, 0.05f) }) { Key = "motor_hum", Loop = true });
+                    SfxCue motor = SfxCue.Create(
+                        new SfxCueOptions(new[] { new SfxVariant(new(variants[2].Clip) { StartTimeSeconds = 0.05f }) }) { Key = "motor_hum", Loop = true }
+                    );
                     AssetDatabase.CreateAsset(extra, "Assets/Second_door.asset");
                     AssetDatabase.CreateAsset(motor, "Assets/Motor.asset");
                     using (SerializedObject bank = new(library))

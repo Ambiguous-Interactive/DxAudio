@@ -217,7 +217,11 @@ namespace WallstopStudios.DxAudio.Tests.Editor
         {
             using MadeObjects made = new();
             AudioClip chosen = made.Track(AudioClip.Create("selected", 80_000, 1, 8_000, stream: false));
-            SfxVariant[] takes = { new(made.Track(AudioClip.Create("other", 80_000, 1, 8_000, stream: false))), new(chosen, 0.25f, -6f) };
+            SfxVariant[] takes =
+            {
+                new(made.Track(AudioClip.Create("other", 80_000, 1, 8_000, stream: false))),
+                new(new(chosen) { StartTimeSeconds = 0.25f, AttenuationDecibels = -6f }),
+            };
             SfxCue cue = Cue(made, new SfxCueOptions(takes) { Key = "strike", MinimumIntervalSeconds = LongWaitSeconds });
             SfxPlayer player = SfxPlayer(made, SfxLibrary.Create(new(cue) { VoiceCount = 1 }));
             SfxPlayOptions options = SfxPlayOptions.Default.WithVariantIndex(1).WithPitchScale(2f).WithVolumeScale(0.5f).WithFadeInSeconds(1f);
@@ -286,7 +290,7 @@ namespace WallstopStudios.DxAudio.Tests.Editor
         {
             using MadeObjects made = new();
             AudioClip clip = made.Track(AudioClip.Create("repeat", 80_000, 1, 8_000, stream: false));
-            SfxCue cue = Cue(made, new SfxCueOptions(new[] { new SfxVariant(clip, 0.25f) }) { Loop = true, SpatialBlend = 1f });
+            SfxCue cue = Cue(made, new SfxCueOptions(new[] { new SfxVariant(new(clip) { StartTimeSeconds = 0.25f }) }) { Loop = true, SpatialBlend = 1f });
             SfxPlayer player = SfxPlayer(made, SfxLibrary.Create(new(cue) { VoiceCount = 1, LoopingVoiceLimit = 1 }));
             AudioSource voice = OnlyVoice(player);
             Assert.That(player.TryPlay(cue, out SfxVoiceHandle wrong), Is.False);

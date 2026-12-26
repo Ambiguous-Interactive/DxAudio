@@ -18,7 +18,9 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             float[] pcm = new float[boot.samples];
             pcm[pcm.Length - 1] = -0.75f;
             Assert.That(boot.SetData(pcm, 0), Is.True);
-            SfxCue cue = made.Track(SfxCue.Create(new SfxCueOptions(new[] { new SfxVariant(step), null, new SfxVariant(boot, 0.25f) }) { Key = "Walk" }));
+            SfxCue cue = made.Track(
+                SfxCue.Create(new SfxCueOptions(new[] { new SfxVariant(step), null, new SfxVariant(new(boot) { StartTimeSeconds = 0.25f }) }) { Key = "Walk" })
+            );
             SfxLibrary inside = made.Track(SfxLibrary.Create(new(null, cue)));
             SfxLibrary outside = made.Track(SfxLibrary.Create(new(cue)));
             outside.name = "Courtyard";
@@ -141,7 +143,7 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             AudioClip clip = made.Track(AudioClip.Create("New take", 2400, 1, 48000, false));
             DspNoiseAsset noise = made.Track(DspNoiseAsset.Create(DspNoiseOptions.Default));
             DspGraphAsset graph = made.Track(DspGraphAsset.Create(new DspGraphOptions { Nodes = new[] { DspGraphNode.ForSource("noise", noise) }, OutputNode = "noise" }));
-            SfxVariant synthetic = SfxVariant.FromRecipe(new SfxRenderRecipe(graph, seed: 41UL, lengthSeconds: 0.3f));
+            SfxVariant synthetic = new SfxVariant(new SfxRenderRecipe(new(graph) { Seed = 41UL, LengthSeconds = 0.3f }));
             SfxCue cue = made.Track(SfxCue.Create(new SfxCueOptions(new[] { synthetic })));
             using SerializedObject asset = new(cue);
             Assert.That(SfxCueEditor.AppendTakes(asset, new Object[] { clip }), Is.True);
@@ -237,7 +239,7 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             StudioTakes empty = new(made.Track(SfxCue.Create(new SfxCueOptions())));
             Assert.That(empty.SelectedIndex, Is.EqualTo(-1));
             AudioClip silence = made.Track(AudioClip.Create("Rest", 800, 1, 8000, false));
-            StudioTakes takes = new(made.Track(SfxCue.Create(new SfxCueOptions(new[] { new SfxVariant(null), new SfxVariant(silence) }))));
+            StudioTakes takes = new(made.Track(SfxCue.Create(new SfxCueOptions(new[] { new SfxVariant(new()), new SfxVariant(silence) }))));
             Assert.That(takes.Q<Label>("peak-0").text, Is.EqualTo("No clip"));
             Assert.That(takes.Q<Label>("peak-1").text, Is.EqualTo("Silent"));
         }
@@ -248,7 +250,7 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             using MadeObjects made = new();
             DspNoiseAsset noise = made.Track(DspNoiseAsset.Create(DspNoiseOptions.Default));
             DspGraphAsset graph = made.Track(DspGraphAsset.Create(new DspGraphOptions { Nodes = new[] { DspGraphNode.ForSource("noise", noise) }, OutputNode = "noise" }));
-            SfxVariant take = SfxVariant.FromRecipe(new SfxRenderRecipe(graph, seed: 4UL, lengthSeconds: 0.2f));
+            SfxVariant take = new SfxVariant(new SfxRenderRecipe(new(graph) { Seed = 4UL, LengthSeconds = 0.2f }));
             StudioTakes takes = new(made.Track(SfxCue.Create(new SfxCueOptions(new[] { take }))));
             Assert.That(takes.Q<Label>("peak-0").text, Is.EqualTo("Click to render"));
             takes.Select(0);

@@ -207,6 +207,11 @@ A duck and a library have no node to own their defaults, so their options struct
 from `Default`. A duck saves the volume and cutoffs that `MusicAttenuation` makes of its options. `Holders` has no default, because
 neither policy is safe for every duck: a constructor takes it, and `Create` throws without it. Only the create menu starts at **One**, where the author sees it.
 
+`SfxRenderRecipe` and `SfxVariant` are saved inside a cue and are not assets, so each has one public constructor in place of `Create`
+([#570](https://github.com/Ambiguous-Interactive/DxAudio/issues/570)). The graph, clip or recipe that is most often the only setting converts to the
+options, so `new SfxVariant(clip)` needs no second constructor. Unity makes a saved one with a private constructor. `AssetCreateTests` finds each
+such type by the name of its options struct.
+
 **Reason:** callers can chain options inline or derive variants from a shared template without mutating the template or
 allocating managed memory, while existing object-initializer syntax composes seamlessly.
 

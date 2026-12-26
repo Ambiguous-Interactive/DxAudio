@@ -134,7 +134,13 @@ namespace WallstopStudios.DxAudio.Tests.Editor
                 MaximumLowPassHertz = 9_000f,
             };
             SfxCue cue = made.Track(
-                SfxCue.Create(new SfxCueOptions(new[] { new SfxVariant(Clip(made)), new SfxVariant(Clip(made), 0f, -2f) }) { Variation = variation, MinimumIntervalSeconds = 0f })
+                SfxCue.Create(
+                    new SfxCueOptions(new[] { new SfxVariant(Clip(made)), new SfxVariant(new(Clip(made)) { AttenuationDecibels = -2f }) })
+                    {
+                        Variation = variation,
+                        MinimumIntervalSeconds = 0f,
+                    }
+                )
             );
             SfxPlayer authoredPlayer = SfxPlayer(made, SfxLibrary.Create(new(cue) { VoiceCount = 1, DrawSeed = 7 }));
             SfxPlayer byDefault = SfxPlayer(made, SfxLibrary.Create(new(cue) { VoiceCount = 1, DrawSeed = 7 }));
@@ -533,7 +539,11 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             AudioClip tile = Clip(made);
             SfxCue footstep = Cue(
                 made,
-                new SfxCueOptions(new[] { new SfxVariant(wood, 0f, 0f, "wood/walk"), new SfxVariant(tile, 0f, 0f, "tile/walk") }) { Key = "footstep", MinimumIntervalSeconds = 0f }
+                new SfxCueOptions(new[] { new SfxVariant(new(wood) { Context = "wood/walk" }), new SfxVariant(new(tile) { Context = "tile/walk" }) })
+                {
+                    Key = "footstep",
+                    MinimumIntervalSeconds = 0f,
+                }
             );
             SfxPlayer player = SfxPlayer(made, SfxLibrary.Create(new(footstep) { VoiceCount = 1 }));
             AudioSource voice = OnlyVoice(player);
@@ -562,7 +572,7 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             using MadeObjects made = new();
             AudioClip wood = Clip(made);
             AudioClip tile = Clip(made);
-            SfxVariant[] takes = { new SfxVariant(wood, 0f, 0f, "wood"), new SfxVariant(), new SfxVariant(tile, 0f, 0f, "tile") };
+            SfxVariant[] takes = { new SfxVariant(new(wood) { Context = "wood" }), new SfxVariant(new()), new SfxVariant(new(tile) { Context = "tile" }) };
             SfxCue footstep = Cue(made, new SfxCueOptions(takes) { Key = "footstep", MinimumIntervalSeconds = 0f });
             SfxCue hum = Cue(made, new SfxCueOptions(takes) { Key = "hum", Loop = true });
             SfxPlayer player = SfxPlayer(made, SfxLibrary.Create(new(footstep, hum) { VoiceCount = 1, LoopingVoiceLimit = 1 }));
@@ -592,7 +602,7 @@ namespace WallstopStudios.DxAudio.Tests.Editor
         public void AVariantIndexOutsideTheTakesOrOnAnEmptyTakeDropsThePlay(int index)
         {
             using MadeObjects made = new();
-            SfxVariant[] takes = { new SfxVariant(Clip(made)), new SfxVariant(), new SfxVariant(Clip(made)) };
+            SfxVariant[] takes = { new SfxVariant(Clip(made)), new SfxVariant(new()), new SfxVariant(Clip(made)) };
             SfxCue cue = Cue(made, new SfxCueOptions(takes) { MinimumIntervalSeconds = 0f });
             SfxCue hum = Cue(made, new SfxCueOptions(takes) { Loop = true });
             SfxPlayer player = SfxPlayer(made, SfxLibrary.Create(new(cue, hum) { VoiceCount = 1, LoopingVoiceLimit = 1 }));

@@ -238,10 +238,47 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             using MadeObjects made = new();
             DspGraphAsset graph = CreateImpactGraph(made);
             SfxRenderKnob[] knobs = { new(new("hit", "baseFrequencyHz"), 410f), new(new("out", "frequencyHz", 0), 5_000f) };
-            SfxRenderRecipe first = new(graph, seed: 123UL, lengthSeconds: 0.1f, knobs: knobs, attenuationDecibels: 0f, sampleRate: 16_000, channels: 1);
-            SfxRenderRecipe second = new(graph, seed: 123UL, lengthSeconds: 0.1f, knobs: knobs, attenuationDecibels: 0f, sampleRate: 16_000, channels: 1);
-            SfxRenderRecipe attenuated = new(graph, seed: 123UL, lengthSeconds: 0.1f, knobs: knobs, attenuationDecibels: -6f, sampleRate: 16_000, channels: 1);
-            SfxRenderRecipe otherSeed = new(graph, seed: 999UL, lengthSeconds: 0.1f, knobs: knobs, attenuationDecibels: 0f, sampleRate: 16_000, channels: 1);
+            SfxRenderRecipe first = new(
+                new(graph)
+                {
+                    Seed = 123UL,
+                    LengthSeconds = 0.1f,
+                    SampleRate = 16_000,
+                    Channels = 1,
+                    Knobs = knobs,
+                }
+            );
+            SfxRenderRecipe second = new(
+                new(graph)
+                {
+                    Seed = 123UL,
+                    LengthSeconds = 0.1f,
+                    SampleRate = 16_000,
+                    Channels = 1,
+                    Knobs = knobs,
+                }
+            );
+            SfxRenderRecipe attenuated = new(
+                new(graph)
+                {
+                    Seed = 123UL,
+                    LengthSeconds = 0.1f,
+                    SampleRate = 16_000,
+                    Channels = 1,
+                    AttenuationDecibels = -6f,
+                    Knobs = knobs,
+                }
+            );
+            SfxRenderRecipe otherSeed = new(
+                new(graph)
+                {
+                    Seed = 999UL,
+                    LengthSeconds = 0.1f,
+                    SampleRate = 16_000,
+                    Channels = 1,
+                    Knobs = knobs,
+                }
+            );
 
             Assert.That(DspClipSink.TryRenderPcm(first, out float[] pcmA, out int framesA, out int chA, out int rateA, out string errA), Is.True, errA);
             Assert.That(DspClipSink.TryRenderPcm(second, out float[] pcmB, out _, out _, out _, out string errB), Is.True, errB);
@@ -290,13 +327,14 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             using MadeObjects made = new();
             DspGraphAsset graph = CreateNoiseGraph(made);
             SfxRenderRecipe recipe = new(
-                graph,
-                seed: 31UL,
-                lengthSeconds: (float)frames / SampleRate,
-                knobs: null,
-                attenuationDecibels: attenuationDecibels,
-                sampleRate: SampleRate,
-                channels: channels
+                new(graph)
+                {
+                    Seed = 31UL,
+                    LengthSeconds = (float)frames / SampleRate,
+                    SampleRate = SampleRate,
+                    Channels = channels,
+                    AttenuationDecibels = attenuationDecibels,
+                }
             );
 
             Assert.That(DspClipSink.TryRenderPcm(recipe, out float[] pcm, out int renderedFrames, out _, out _, out string pcmError), Is.True, pcmError);
@@ -326,7 +364,15 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             const int SampleRate = 48_000;
             using MadeObjects made = new();
             DspGraphAsset graph = CreateNoiseGraph(made);
-            SfxRenderRecipe recipe = new(graph, seed: 5UL, lengthSeconds: 30f, knobs: null, attenuationDecibels: 0f, sampleRate: SampleRate, channels: 1);
+            SfxRenderRecipe recipe = new(
+                new(graph)
+                {
+                    Seed = 5UL,
+                    LengthSeconds = 30f,
+                    SampleRate = SampleRate,
+                    Channels = 1,
+                }
+            );
             double streamedMilliseconds = double.MaxValue;
             double wholeMilliseconds = double.MaxValue;
             for (int round = 0; round < 3; ++round)
@@ -357,7 +403,15 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             const int SampleRate = 48_000;
             const long WholeClipBytes = 60L * SampleRate * sizeof(float);
             using MadeObjects made = new();
-            SfxRenderRecipe recipe = new(CreateNoiseGraph(made), seed: 9UL, lengthSeconds: 60f, knobs: null, attenuationDecibels: 0f, sampleRate: SampleRate, channels: 1);
+            SfxRenderRecipe recipe = new(
+                new(CreateNoiseGraph(made))
+                {
+                    Seed = 9UL,
+                    LengthSeconds = 60f,
+                    SampleRate = SampleRate,
+                    Channels = 1,
+                }
+            );
 
             /*
                 Positive control: the probe must see the dead 11.5 MB copy that the old path left for the collector. Both actions only
@@ -426,6 +480,12 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             Assert.That(legacy.HasRecipe, Is.False);
             Assert.That(legacy.IsPlayable, Is.False);
             Assert.That(legacy.StartTimeSeconds, Is.EqualTo(0.125f));
+
+            SfxRenderRecipe partial = JsonUtility.FromJson<SfxRenderRecipe>("{\"_seed\":5}");
+            Assert.That(partial.Seed, Is.EqualTo(5UL));
+            Assert.That(partial.IsEnabled, Is.False);
+            Assert.That(partial.LengthSeconds, Is.EqualTo(SfxRenderRecipe.DefaultLengthSeconds));
+            Assert.That(partial.Knobs, Is.Empty);
         }
 
         [Test]
@@ -435,8 +495,8 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             AudioClip clip = made.Track(AudioClip.Create("First take", 800, 1, 8_000, stream: false));
             DspGraphAsset graph = CreateImpactGraph(made);
             SfxVariant recorded = new(clip);
-            SfxVariant synthetic = SfxVariant.FromRecipe(new SfxRenderRecipe(graph, seed: 4UL, lengthSeconds: 0.2f));
-            SfxCue cue = made.Track(SfxCue.Create(new SfxCueOptions(new[] { null, new SfxVariant(), recorded, null, synthetic })));
+            SfxVariant synthetic = new(new SfxRenderRecipe(new(graph) { Seed = 4UL, LengthSeconds = 0.2f }));
+            SfxCue cue = made.Track(SfxCue.Create(new SfxCueOptions(new[] { null, new SfxVariant(new()), recorded, null, synthetic })));
             Assert.That(cue.IsPlayable, Is.True);
             Assert.That(cue.PlayableVariantCount, Is.EqualTo(2));
             Assert.That(cue.TryGetPlayableVariant(0, out SfxVariant first) && first == recorded, Is.True);
@@ -457,7 +517,7 @@ namespace WallstopStudios.DxAudio.Tests.Editor
         {
             using MadeObjects made = new();
             DspGraphAsset graph = CreateImpactGraph(made);
-            SfxVariant variant = SfxVariant.FromRecipe(new SfxRenderRecipe(graph, seed: 4UL, lengthSeconds: 0.2f));
+            SfxVariant variant = new SfxVariant(new SfxRenderRecipe(new(graph) { Seed = 4UL, LengthSeconds = 0.2f }));
             SfxCue cue = made.Track(SfxCue.Create(new SfxCueOptions(new[] { variant })));
             Assert.That(variant.HasRecipe, Is.True);
             Assert.That(variant.IsPlayable, Is.True);
@@ -482,9 +542,33 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             using MadeObjects made = new();
             DspGraphAsset graph = CreateImpactGraph(made);
             // Half a second, so a playhead check on the held loop never spans the whole clip (#498).
-            SfxRenderRecipe recipeA = new(graph, seed: 1UL, lengthSeconds: 0.5f, sampleRate: 16_000, channels: 1);
-            SfxRenderRecipe recipeB = new(graph, seed: 2UL, lengthSeconds: 0.5f, sampleRate: 16_000, channels: 1);
-            SfxRenderRecipe recipeC = new(graph, seed: 3UL, lengthSeconds: 0.5f, sampleRate: 16_000, channels: 1);
+            SfxRenderRecipe recipeA = new(
+                new(graph)
+                {
+                    Seed = 1UL,
+                    LengthSeconds = 0.5f,
+                    SampleRate = 16_000,
+                    Channels = 1,
+                }
+            );
+            SfxRenderRecipe recipeB = new(
+                new(graph)
+                {
+                    Seed = 2UL,
+                    LengthSeconds = 0.5f,
+                    SampleRate = 16_000,
+                    Channels = 1,
+                }
+            );
+            SfxRenderRecipe recipeC = new(
+                new(graph)
+                {
+                    Seed = 3UL,
+                    LengthSeconds = 0.5f,
+                    SampleRate = 16_000,
+                    Channels = 1,
+                }
+            );
             long oneClipBytes = recipeA.EstimatedPcmBytes;
 
             DspWarmClipCache standalone = new(budgetBytes: oneClipBytes * 2L);
@@ -507,7 +591,7 @@ namespace WallstopStudios.DxAudio.Tests.Editor
 
             SfxCue loopCue = made.Track(
                 SfxCue.Create(
-                    new SfxCueOptions(new[] { SfxVariant.FromRecipe(recipeA, startTimeSeconds: 0.035f) })
+                    new SfxCueOptions(new[] { new SfxVariant(new(recipeA) { StartTimeSeconds = 0.035f }) })
                     {
                         Key = "loop",
                         MinimumIntervalSeconds = 0f,
@@ -515,7 +599,7 @@ namespace WallstopStudios.DxAudio.Tests.Editor
                     }
                 )
             );
-            SfxCue otherCue = made.Track(SfxCue.Create(new SfxCueOptions(new[] { SfxVariant.FromRecipe(recipeB) }) { Key = "other", MinimumIntervalSeconds = 0f }));
+            SfxCue otherCue = made.Track(SfxCue.Create(new SfxCueOptions(new[] { new SfxVariant(recipeB) }) { Key = "other", MinimumIntervalSeconds = 0f }));
             SfxPlayer player = made.Track(new GameObject("loop protection player")).AddComponent<SfxPlayer>();
             player.Library = made.Track(SfxLibrary.Create(new(loopCue) { VoiceCount = 2, LoopingVoiceLimit = 1 }));
             player.WarmClipCacheBudgetBytes = oneClipBytes;
@@ -558,18 +642,38 @@ namespace WallstopStudios.DxAudio.Tests.Editor
         {
             using MadeObjects made = new();
             DspGraphAsset graph = CreateImpactGraph(made);
-            SfxRenderRecipe recipeA = new(graph, seed: 1UL, lengthSeconds: 0.1f, sampleRate: 16_000, channels: 1);
-            SfxRenderRecipe recipeB = new(graph, seed: 2UL, lengthSeconds: 0.1f, sampleRate: 16_000, channels: 1);
-            SfxRenderRecipe recipeC = new(graph, seed: 3UL, lengthSeconds: 0.1f, sampleRate: 16_000, channels: 1);
+            SfxRenderRecipe recipeA = new(
+                new(graph)
+                {
+                    Seed = 1UL,
+                    LengthSeconds = 0.1f,
+                    SampleRate = 16_000,
+                    Channels = 1,
+                }
+            );
+            SfxRenderRecipe recipeB = new(
+                new(graph)
+                {
+                    Seed = 2UL,
+                    LengthSeconds = 0.1f,
+                    SampleRate = 16_000,
+                    Channels = 1,
+                }
+            );
+            SfxRenderRecipe recipeC = new(
+                new(graph)
+                {
+                    Seed = 3UL,
+                    LengthSeconds = 0.1f,
+                    SampleRate = 16_000,
+                    Channels = 1,
+                }
+            );
             long oneClipBytes = recipeA.EstimatedPcmBytes;
 
             SfxCue cue = made.Track(
                 SfxCue.Create(
-                    new SfxCueOptions(new[] { SfxVariant.FromRecipe(recipeA, startTimeSeconds: 0.02f), SfxVariant.FromRecipe(recipeB) })
-                    {
-                        Key = "impact",
-                        MinimumIntervalSeconds = 0f,
-                    }
+                    new SfxCueOptions(new[] { new SfxVariant(new(recipeA) { StartTimeSeconds = 0.02f }), new SfxVariant(recipeB) }) { Key = "impact", MinimumIntervalSeconds = 0f }
                 )
             );
             SfxLibrary library = made.Track(SfxLibrary.Create(new(cue) { VoiceCount = 2, DrawSeed = 19 }));
@@ -585,7 +689,7 @@ namespace WallstopStudios.DxAudio.Tests.Editor
 
             // Enforce an LRU budget that fits two clips and verify warming a third evicts the oldest.
             player.WarmClipCacheBudgetBytes = oneClipBytes * 2L;
-            SfxCue thirdCue = made.Track(SfxCue.Create(new SfxCueOptions(new[] { SfxVariant.FromRecipe(recipeC) }) { Key = "third", MinimumIntervalSeconds = 0f }));
+            SfxCue thirdCue = made.Track(SfxCue.Create(new SfxCueOptions(new[] { new SfxVariant(recipeC) }) { Key = "third", MinimumIntervalSeconds = 0f }));
             Assert.That(player.Warm(thirdCue), Is.True);
             Assert.That(player.WarmClipCacheCount, Is.EqualTo(2));
             Assert.That(player.WarmClipCacheUsedBytes, Is.EqualTo(oneClipBytes * 2L));
@@ -601,7 +705,7 @@ namespace WallstopStudios.DxAudio.Tests.Editor
         {
             using MadeObjects made = new();
             SfxCue missingGraph = made.Track(
-                SfxCue.Create(new SfxCueOptions(new[] { SfxVariant.FromRecipe(new SfxRenderRecipe(null, seed: 1UL, lengthSeconds: 0.25f)) }) { Key = "missing" })
+                SfxCue.Create(new SfxCueOptions(new[] { new SfxVariant(new SfxRenderRecipe(new() { Seed = 1UL, LengthSeconds = 0.25f })) }) { Key = "missing" })
             );
             List<Finding> missingFindings = DxAudioValidation.Find(missingGraph, targetIsWebGl: false);
             List<string> missingMessages = DxAudioValidation.Validate(missingGraph, BuildTarget.StandaloneLinux64);
@@ -612,8 +716,15 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             Assert.That(string.Join(" | ", missingMessages), Does.Contain("no graph asset assigned"));
 
             DspGraphAsset graph = CreateImpactGraph(made);
-            SfxRenderRecipe badKnob = new(graph, seed: 1UL, lengthSeconds: 0.2f, knobs: new[] { new SfxRenderKnob(new("hit", "nonExistentKnob"), 1f) });
-            SfxCue badKnobCue = made.Track(SfxCue.Create(new SfxCueOptions(new[] { SfxVariant.FromRecipe(badKnob) }) { Key = "bad-knob" }));
+            SfxRenderRecipe badKnob = new(
+                new(graph)
+                {
+                    Seed = 1UL,
+                    LengthSeconds = 0.2f,
+                    Knobs = new[] { new SfxRenderKnob(new("hit", "nonExistentKnob"), 1f) },
+                }
+            );
+            SfxCue badKnobCue = made.Track(SfxCue.Create(new SfxCueOptions(new[] { new SfxVariant(badKnob) }) { Key = "bad-knob" }));
             List<Finding> knobFindings = DxAudioValidation.Find(badKnobCue, targetIsWebGl: false);
 
             Assert.That(knobFindings, Has.Count.EqualTo(1));
@@ -631,7 +742,7 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             SfxCue chainedCue = made.Track(SfxCue.Create(new SfxCueOptions(new[] { new SfxVariant(Clip(made)) }) { Key = "chained", Chain = chain }));
             chainedCue.name = "HeroBlast";
             SfxCue syntheticCue = made.Track(
-                SfxCue.Create(new SfxCueOptions(new[] { SfxVariant.FromRecipe(new SfxRenderRecipe(synthGraph, seed: 5UL, lengthSeconds: 0.2f)) }) { Key = "synth" })
+                SfxCue.Create(new SfxCueOptions(new[] { new SfxVariant(new SfxRenderRecipe(new(synthGraph) { Seed = 5UL, LengthSeconds = 0.2f })) }) { Key = "synth" })
             );
             syntheticCue.name = "WarmImpact";
             SfxLibrary library = made.Track(SfxLibrary.Create(new(chainedCue, syntheticCue) { VoiceCount = 2 }));
@@ -673,7 +784,17 @@ namespace WallstopStudios.DxAudio.Tests.Editor
         {
             using MadeObjects made = new();
             DspGraphAsset graph = CreateImpactGraph(made);
-            SfxVariant variant = SfxVariant.FromRecipe(new SfxRenderRecipe(graph, seed: 11UL, lengthSeconds: 0.1f, sampleRate: 16_000, channels: 1));
+            SfxVariant variant = new SfxVariant(
+                new SfxRenderRecipe(
+                    new(graph)
+                    {
+                        Seed = 11UL,
+                        LengthSeconds = 0.1f,
+                        SampleRate = 16_000,
+                        Channels = 1,
+                    }
+                )
+            );
             SfxCue cue = made.Track(SfxCue.Create(new SfxCueOptions(new[] { variant })));
 
             try
@@ -909,7 +1030,15 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             using MadeObjects made = new();
             DspKarplusStringAsset pluck = made.Track(DspKarplusStringAsset.Create(new DspKarplusStringOptions { FrequencyHz = 220f, DecaySeconds = 0.4f }));
             DspGraphAsset graph = made.Track(DspGraphAsset.Create(new DspGraphOptions { Nodes = new[] { DspGraphNode.ForSource("pluck", pluck) }, OutputNode = "pluck" }));
-            SfxRenderRecipe baseRecipe = new(graph, seed: 707UL, lengthSeconds: 0.15f, sampleRate: 16_000, channels: 1);
+            SfxRenderRecipe baseRecipe = new(
+                new(graph)
+                {
+                    Seed = 707UL,
+                    LengthSeconds = 0.15f,
+                    SampleRate = 16_000,
+                    Channels = 1,
+                }
+            );
 
             SfxRenderKnobRange[] ranges = { new(new("pluck", "frequencyHz"), 190f, 330f), new(new("pluck", "damping"), 0.1f, 0.6f) };
             SfxRenderKnobRange[] reversedRanges = { ranges[1], ranges[0] };

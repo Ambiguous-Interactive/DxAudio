@@ -207,7 +207,16 @@ namespace WallstopStudios.DxAudio
             int resolvedChannels = 0 < channels ? channels : (0 < candidate.Channels ? candidate.Channels : DspVibeDefinition.DefaultChannels);
             float resolvedSeconds = 0f < candidate.RenderSeconds ? candidate.RenderSeconds : _renderSeconds;
 
-            SfxRenderRecipe recipe = SfxRenderRecipe.CreateWithOwnedKnobs(_template, candidate.Seed, resolvedSeconds, renderKnobs, 0f, resolvedSampleRate, resolvedChannels);
+            SfxRenderRecipe recipe = new(
+                new(_template)
+                {
+                    Seed = candidate.Seed,
+                    LengthSeconds = resolvedSeconds,
+                    SampleRate = resolvedSampleRate,
+                    Channels = resolvedChannels,
+                    Knobs = renderKnobs,
+                }
+            );
             if (!DspClipSink.TryValidate(recipe, out string recipeError))
             {
                 variant = null;
@@ -215,7 +224,7 @@ namespace WallstopStudios.DxAudio
                 return false;
             }
 
-            variant = SfxVariant.FromRecipe(recipe);
+            variant = new SfxVariant(recipe);
             error = string.Empty;
             return true;
         }

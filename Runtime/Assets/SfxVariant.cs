@@ -25,7 +25,7 @@ namespace WallstopStudios.DxAudio
         public float StartTimeSeconds => _startTimeSeconds;
 
         /// <summary>Level reduction applied before per-play variation, in decibels.</summary>
-        public float AttenuationDecibels => SafeLevel(_attenuationDecibels);
+        public float AttenuationDecibels => AudioMath.ClampFinite(_attenuationDecibels, SfxVariation.MinimumLevelDecibels, 0f, 0f);
 
         /// <summary>Optional gameplay context group for this take, such as a surface or speed.</summary>
         public string Context => _context ?? string.Empty;
@@ -72,50 +72,29 @@ namespace WallstopStudios.DxAudio
         [Tooltip("Optional gameplay context group for this take, such as a surface or speed (for example wood/walk). Empty matches untagged context queries.")]
         private string _context;
 
-        public SfxVariant() { }
-
-        public SfxVariant(AudioClip clip, float startTimeSeconds = 0f)
-            : this(clip, startTimeSeconds, 0f, null, null) { }
-
-        public SfxVariant(AudioClip clip, float startTimeSeconds, float attenuationDecibels)
-            : this(clip, startTimeSeconds, attenuationDecibels, null, null) { }
-
-        public SfxVariant(AudioClip clip, float startTimeSeconds, float attenuationDecibels, string context)
-            : this(clip, startTimeSeconds, attenuationDecibels, null, context) { }
-
-        /// <summary>Sets both sources and an optional gameplay context group. The clip plays when present and the recipe provides a fallback.</summary>
-        public SfxVariant(AudioClip clip, float startTimeSeconds, float attenuationDecibels, SfxRenderRecipe recipe, string context)
+        /// <summary>Builds a take. A clip or a recipe alone is enough, as in <c>new SfxVariant(clip)</c>.</summary>
+        public SfxVariant(in SfxVariantOptions options)
         {
-            _recipe = recipe;
-            _clip = clip;
-            _startTimeSeconds = startTimeSeconds;
-            _attenuationDecibels = SafeLevel(attenuationDecibels);
-            _context = context;
+            _clip = options.Clip;
+            _recipe = options.Recipe;
+            _startTimeSeconds = options.StartTimeSeconds;
+            _attenuationDecibels = AudioMath.ClampFinite(options.AttenuationDecibels, SfxVariation.MinimumLevelDecibels, 0f, 0f);
+            _context = options.Context;
         }
 
-        /// <summary>Builds a synthetic take driven by <paramref name="recipe"/>.</summary>
-        public static SfxVariant FromRecipe(SfxRenderRecipe recipe, float startTimeSeconds = 0f, float attenuationDecibels = 0f)
-        {
-            return FromRecipe(recipe, startTimeSeconds, attenuationDecibels, null);
-        }
+        /// <summary>Unity makes a saved take with this constructor.</summary>
+        private SfxVariant() { }
 
-        /// <summary>Builds a synthetic take driven by <paramref name="recipe"/> in gameplay <paramref name="context"/>.</summary>
-        public static SfxVariant FromRecipe(SfxRenderRecipe recipe, float startTimeSeconds, float attenuationDecibels, string context)
-        {
-            return new SfxVariant(null, startTimeSeconds, attenuationDecibels, recipe, context);
-        }
-
-        /// <summary>
-        /// Derives <paramref name="variantCount"/> deterministic synthetic takes from <paramref name="baseRecipe"/> by
-        /// sampling each valid entry in <paramref name="variationRanges"/> with an independent per-variant, per-parameter
-        /// seed.
-        /// </summary>
+        /// <summary>Makes <paramref name="variantCount"/> takes that each render <paramref name="baseRecipe"/> with another seed and other knobs.</summary>
+        /// <remarks>
+        /// Each valid entry of <paramref name="variationRanges"/> gives its parameter one value in each take. The same recipe and ranges give the same takes.
+        /// Every take has the start time, attenuation and context of <paramref name="options"/>, whose clip and recipe are not used. No recipe gives no takes.
+        /// </remarks>
         public static SfxVariant[] FromRecipeVariations(
             SfxRenderRecipe baseRecipe,
             int variantCount,
             IReadOnlyList<SfxRenderKnobRange> variationRanges = null,
-            float startTimeSeconds = 0f,
-            float attenuationDecibels = 0f
+            in SfxVariantOptions options = new()
         )
         {
             if (baseRecipe == null || variantCount <= 0)
@@ -174,12 +153,13 @@ namespace WallstopStudios.DxAudio
             }
 
             int staticCount = staticKnobs != null ? staticKnobs.Count : 0;
-            int finalKnobCount = staticCount + rangeCount;
+            List<SfxRenderKnob> knobs = new(staticCount + rangeCount);
+            SfxVariantOptions take = options.WithClip(null);
 
             for (int variantIndex = 0; variantIndex < variantCount; ++variantIndex)
             {
                 ulong variantSeed = SfxRandomSeeds.Derive(baseRecipe.Seed, variantTag, (ulong)variantIndex);
-                List<SfxRenderKnob> knobs = new(finalKnobCount);
+                knobs.Clear();
                 for (int index = 0; index < staticCount; ++index)
                 {
                     knobs.Add(staticKnobs[index]);
@@ -194,24 +174,21 @@ namespace WallstopStudios.DxAudio
                     knobs.Add(new SfxRenderKnob(plan.Range.Address, sampled));
                 }
 
-                SfxRenderRecipe derived = SfxRenderRecipe.CreateWithOwnedKnobs(
-                    baseRecipe.Graph,
-                    variantSeed,
-                    baseRecipe.LengthSeconds,
-                    knobs,
-                    baseRecipe.AttenuationDecibels,
-                    baseRecipe.SampleRate,
-                    baseRecipe.Channels
+                take.Recipe = new SfxRenderRecipe(
+                    new(baseRecipe.Graph)
+                    {
+                        Seed = variantSeed,
+                        LengthSeconds = baseRecipe.LengthSeconds,
+                        SampleRate = baseRecipe.SampleRate,
+                        Channels = baseRecipe.Channels,
+                        AttenuationDecibels = baseRecipe.AttenuationDecibels,
+                        Knobs = knobs,
+                    }
                 );
-                variants[variantIndex] = FromRecipe(derived, startTimeSeconds, attenuationDecibels);
+                variants[variantIndex] = new SfxVariant(take);
             }
 
             return variants;
-        }
-
-        private static float SafeLevel(float decibels)
-        {
-            return AudioMath.IsFinite(decibels) ? AudioMath.Clamp(decibels, SfxVariation.MinimumLevelDecibels, 0f) : 0f;
         }
 
         internal bool MatchesContext(string context)

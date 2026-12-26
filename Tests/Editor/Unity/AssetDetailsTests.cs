@@ -533,9 +533,13 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             AudioClip extra = ConstantTake(made, 0.45f);
             DspNoiseAsset noise = made.Track(DspNoiseAsset.Create(DspNoiseOptions.Default));
             DspGraphAsset graph = made.Track(DspGraphAsset.Create(new DspGraphOptions { Nodes = new[] { DspGraphNode.ForSource("noise", noise) }, OutputNode = "noise" }));
-            SfxRenderRecipe recipe = new(graph, seed: 41UL, lengthSeconds: 0.3f);
+            SfxRenderRecipe recipe = new(new(graph) { Seed = 41UL, LengthSeconds = 0.3f });
             SfxCue other = made.Track(SfxCue.Create(new SfxCueOptions(new[] { new SfxVariant(extra) })));
-            SfxCue cue = made.Track(SfxCue.Create(new SfxCueOptions(new[] { new SfxVariant(clip, 0.03f, -2f) }) { Key = "before", FollowsTakeOf = other }));
+            SfxCue cue = made.Track(
+                SfxCue.Create(
+                    new SfxCueOptions(new[] { new SfxVariant(new(clip) { StartTimeSeconds = 0.03f, AttenuationDecibels = -2f }) }) { Key = "before", FollowsTakeOf = other }
+                )
+            );
             cue.name = "Kept";
             SfxLibrary[] libraries = { made.Track(SfxLibrary.Create(new(cue))), made.Track(SfxLibrary.Create(new(cue))) };
             foreach (SfxLibrary library in libraries)
@@ -551,8 +555,18 @@ namespace WallstopStudios.DxAudio.Tests.Editor
                 Priority = SfxPriority.High,
                 IgnoresListenerPause = true,
             };
-            edit.Takes.Insert(0, new SfxVariant(extra, 0.05f, -1f, recipe, null));
-            edit.Takes.Add(SfxVariant.FromRecipe(recipe, 0.01f));
+            edit.Takes.Insert(
+                0,
+                new SfxVariant(
+                    new(extra)
+                    {
+                        Recipe = recipe,
+                        StartTimeSeconds = 0.05f,
+                        AttenuationDecibels = -1f,
+                    }
+                )
+            );
+            edit.Takes.Add(new SfxVariant(new(recipe) { StartTimeSeconds = 0.01f }));
             edit.AddClips(new[] { extra, null, extra });
             edit.Variation = new SfxVariation(true, -30f, 60f, -3f, -1f) { UseShuffle = true };
             Assert.That(cue.Variants.Count, Is.EqualTo(1));
@@ -629,7 +643,7 @@ namespace WallstopStudios.DxAudio.Tests.Editor
         public void AStaleCueDraftRejectsOverwritingANewerNonTakeSetting()
         {
             using MadeObjects made = new();
-            SfxCue cue = made.Track(SfxCue.Create(new SfxCueOptions(new[] { new SfxVariant(null, 0f, 0f, null) }) { Key = "keep", Volume = 0.5f }));
+            SfxCue cue = made.Track(SfxCue.Create(new SfxCueOptions(new[] { new SfxVariant(new()) }) { Key = "keep", Volume = 0.5f }));
             SfxCueEdit stale = new(cue) { Key = "overwrite" };
             using (SerializedObject serialized = new(cue))
             {
@@ -651,7 +665,7 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             System.Action<SfxCueEdit>[] changes =
             {
                 edit => edit.Takes.Add(null),
-                edit => edit.Takes.Add(new SfxVariant(null, float.NaN)),
+                edit => edit.Takes.Add(new SfxVariant(new() { StartTimeSeconds = float.NaN })),
                 edit => edit.PitchJitter = 0.51f,
                 edit => edit.FalloffEndUnits = float.PositiveInfinity,
                 edit => edit.FalloffStartUnits = edit.FalloffEndUnits + 1f,
@@ -683,7 +697,7 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             AudioClip existing = made.Track(AudioClip.Create("Existing", 48_000, 1, 48_000, false));
             AudioClip first = made.Track(AudioClip.Create("First addition", 48_000, 1, 48_000, false));
             AudioClip second = made.Track(AudioClip.Create("Second addition", 48_000, 1, 48_000, false));
-            SfxCue cue = made.Track(SfxCue.Create(new SfxCueOptions(new[] { new SfxVariant(existing, 0.2f, -6f) })));
+            SfxCue cue = made.Track(SfxCue.Create(new SfxCueOptions(new[] { new SfxVariant(new(existing) { StartTimeSeconds = 0.2f, AttenuationDecibels = -6f }) })));
 
             Assert.That(SfxCueEditor.AppendTakes(new SerializedObject(cue), new Object[] { first, cue, second }), Is.True);
             Assert.That(cue.Variants.Count, Is.EqualTo(3));

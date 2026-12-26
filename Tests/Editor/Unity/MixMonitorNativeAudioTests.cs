@@ -169,7 +169,7 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             }
             AudioClip clip = made.Track(AudioClip.Create("Cycle", length, 1, rate, stream: false));
             Assert.That(clip.SetData(pcm, 0), Is.True);
-            SfxCue cue = made.Track(SfxCue.Create(new SfxCueOptions(new[] { new SfxVariant(clip, 1f) }) { Loop = true }));
+            SfxCue cue = made.Track(SfxCue.Create(new SfxCueOptions(new[] { new SfxVariant(new(clip) { StartTimeSeconds = 1f }) }) { Loop = true }));
             Assert.That(sfx.TryPlayDrivenLoop(cue, out SfxLoopHandle loop), Is.True);
             try
             {

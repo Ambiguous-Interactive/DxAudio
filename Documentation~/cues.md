@@ -36,8 +36,8 @@ take and restarts the fallback shuffle cycle. A/B starts each side with fresh ta
 
 Select **Set Pitch in Cents** to use the pitch range in place of **Pitch Jitter**. The cents range accepts -1,200 to +1,200,
 and the level range accepts -24 to 0 dB. The low-pass cutoff is sampled evenly across octaves. The player draws the values once
-at each accepted play, including the start of a held loop. For code-authored cues, set `SfxCueOptions.Variation`, pass the
-options to `SfxCue.Create`, and give each `SfxVariant` its attenuation in the three-argument constructor.
+at each accepted play, including the start of a held loop. For code-authored cues, set `SfxCueOptions.Variation` and pass the
+options to `SfxCue.Create`. Give a take its own level or context like this: `new SfxVariant(new(clip) { AttenuationDecibels = -3f })`.
 
 ## Playing
 

@@ -97,6 +97,10 @@ namespace WallstopStudios.DxAudio.Tests.Editor
 
             DspVibeFeatures capturedFeatures = DspVibeGenerator.MeasureFeatures(pcm, sampleRate, channels);
             Assert.That(capturedFeatures, Is.EqualTo(chosen.Features));
+
+            Assert.That(vibe.TryCaptureVariant(chosen, out SfxVariant stereo, out string stereoError, sampleRate: 16_000, channels: 2), Is.True, stereoError);
+            Assert.That(stereo.Recipe.SampleRate, Is.EqualTo(16_000));
+            Assert.That(stereo.Recipe.Channels, Is.EqualTo(2));
         }
 
         [Test]

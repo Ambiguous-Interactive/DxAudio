@@ -21,7 +21,7 @@ namespace WallstopStudios.DxAudio.Tests.Editor
 
         private static float[] Render(DspGraphAsset graph, params SfxRenderKnob[] knobs)
         {
-            SfxRenderRecipe recipe = new(graph, lengthSeconds: 0.5f, knobs: knobs);
+            SfxRenderRecipe recipe = new(new(graph) { LengthSeconds = 0.5f, Knobs = knobs });
             Assert.That(DspClipSink.TryRenderPcm(recipe, out float[] samples, out _, out _, out _, out string error), Is.True, error);
             return samples;
         }
@@ -153,7 +153,7 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             using MadeObjects made = new();
             DspEnvelopeAsset envelope = made.Track(DspEnvelopeAsset.Create(Flat));
             DspGraphAsset graph = made.Track(DspGraphAsset.Create(new() { Nodes = new[] { DspGraphNode.ForSource("envelope", envelope) }, OutputNode = "envelope" }));
-            SfxRenderRecipe recipe = new(graph, knobs: new[] { new SfxRenderKnob(new("envelope", "velocity"), 1f) });
+            SfxRenderRecipe recipe = new(new(graph) { Knobs = new[] { new SfxRenderKnob(new("envelope", "velocity"), 1f) } });
             Assert.That(DspClipSink.TryRenderPcm(recipe, out _, out _, out _, out _, out string error), Is.False);
             Assert.That(error, Does.Contain("'envelope.velocity'"));
         }

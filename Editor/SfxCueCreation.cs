@@ -41,7 +41,7 @@ namespace WallstopStudios.DxAudio.Editor
             SfxVariant[] takes = new SfxVariant[ordered.Count];
             for (int index = 0, takesLength = takes.Length; index < takesLength; ++index)
             {
-                takes[index] = new SfxVariant(ordered[index], 0f, attenuation[index]);
+                takes[index] = new SfxVariant(new(ordered[index]) { AttenuationDecibels = attenuation[index] });
             }
 
             SfxVariation variation = new(usePitchCents: true, 0f, 0f, 0f, 0f) { UseShuffle = 1 < takes.Length };

@@ -90,6 +90,20 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             return optionsType.Assembly.GetType(asset + "Asset") ?? optionsType.Assembly.GetType(asset, true);
         }
 
+        /// <summary>The options of each type that is neither an asset nor a node.</summary>
+        private static IEnumerable<Type> OptionsOfPlainTypes()
+        {
+            foreach (Type optionsType in OptionsTests.OptionsTypes())
+            {
+                string name = optionsType.FullName.Substring(0, optionsType.FullName.Length - OptionsTests.Suffix.Length);
+                Type built = optionsType.Assembly.GetType(name);
+                if (built != null && !typeof(ScriptableObject).IsAssignableFrom(built) && optionsType.Assembly.GetType(name + "Asset") == null)
+                {
+                    yield return optionsType;
+                }
+            }
+        }
+
         /// <summary>Options with every default. A duck must also say its holders.</summary>
         private static object Blank(Type optionsType)
         {
@@ -210,8 +224,15 @@ namespace WallstopStudios.DxAudio.Tests.Editor
                 }
             }
 
-            // Three for a cue, three for a track, three for a play and the template of a vibe.
-            Assert.That(objects, Is.EqualTo(10));
+            // Three for a cue, three for a track, three for a play, the template of a vibe, the graph of a recipe and the clip of a take.
+            Assert.That(objects, Is.EqualTo(12));
+        }
+
+        [Test]
+        public void ATakeComparesItsRecipeByReference()
+        {
+            AssertSetAndCompared(typeof(SfxVariantOptions).GetProperty(nameof(SfxVariantOptions.Recipe)), new SfxRenderRecipe(new()));
+            Assert.That(new SfxVariantOptions(new SfxRenderRecipe(new())).Equals(new(new SfxRenderRecipe(new()))), Is.False);
         }
 
         [Test]
@@ -270,17 +291,195 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             Assert.That(play.FadeInEase, Is.EqualTo(MusicEase.Linear));
             Assert.That(play.ChainMode, Is.EqualTo(SfxDspOverrideMode.UseCue));
             Assert.That(play.GraphMode, Is.EqualTo(SfxDspOverrideMode.UseCue));
+
+            SfxRenderRecipeOptions recipe = new();
+            Assert.That(recipe.Seed, Is.EqualTo(1UL));
+            Assert.That(recipe.LengthSeconds, Is.EqualTo(0.5f));
         }
 
         [Test]
-        public void ACueAndATrackTakeTheirSoundInTheConstructor()
+        public void ACueATrackATakeAndARecipeTakeTheirSoundInTheConstructor()
         {
             using MadeObjects made = new();
-            SfxVariant[] takes = { new() };
+            SfxVariant[] takes = { new(new()) };
             Assert.That(new SfxCueOptions(takes).Variants, Is.SameAs(takes));
 
             AudioClip clip = made.Track(AudioClip.Create("clip", 1, 1, 8_000, stream: false));
             Assert.That(new MusicTrackOptions(clip).Clip == clip, Is.True);
+            Assert.That(new SfxVariantOptions(clip), Is.EqualTo(new SfxVariantOptions { Clip = clip }));
+            Assert.That(new SfxVariant(clip).Clip == clip, Is.True);
+
+            DspGraphAsset graph = made.Track(DspGraphAsset.Create(new()));
+            Assert.That(new SfxRenderRecipeOptions(graph), Is.EqualTo(new SfxRenderRecipeOptions { Graph = graph }));
+            SfxRenderRecipe recipe = new(graph);
+            Assert.That(recipe.Graph == graph, Is.True);
+            Assert.That(new SfxVariantOptions(recipe), Is.EqualTo(new SfxVariantOptions { Recipe = recipe }));
+            Assert.That(new SfxVariant(recipe).Recipe, Is.SameAs(recipe));
+        }
+
+        [Test]
+        public void ARecipeAndATakeAreMadeOnlyFromTheirOptions()
+        {
+            List<Type> built = new();
+            foreach (Type optionsType in OptionsOfPlainTypes())
+            {
+                Type type = AssetType(optionsType);
+                built.Add(type);
+                ConstructorInfo[] constructors = type.GetConstructors();
+                Assert.That(constructors, Has.Length.EqualTo(1), $"{type.Name} needs one public constructor.");
+                ParameterInfo[] parameters = constructors[0].GetParameters();
+                Assert.That(parameters, Has.Length.EqualTo(1), $"new {type.Name}(…) takes only options.");
+                Assert.That(parameters[0].ParameterType, Is.EqualTo(optionsType.MakeByRefType()));
+                foreach (MethodInfo method in type.GetMethods(BindingFlags.Static | BindingFlags.Public))
+                {
+                    Assert.That(method.ReturnType, Is.Not.EqualTo(type), $"{type.Name}.{method.Name} repeats the constructor.");
+                }
+            }
+
+            Assert.That(built, Is.EquivalentTo(new[] { typeof(SfxRenderRecipe), typeof(SfxVariant) }));
+        }
+
+        [TestCaseSource(nameof(OptionsOfPlainTypes))]
+        public void ARecipeAndATakeKeepEachOptionAndLimitTheirAttenuation(Type optionsType)
+        {
+            using MadeObjects made = new();
+            Type builtType = AssetType(optionsType);
+            List<PropertyInfo> settings = SettingValues.SettingsOf(optionsType);
+            foreach (PropertyInfo setting in settings)
+            {
+                List<object> values = new(SettingValues.For(setting.PropertyType)) { setting.GetValue(Activator.CreateInstance(optionsType)) };
+                Object unityObject = MakeObject(made, setting.PropertyType);
+                if (unityObject != null)
+                {
+                    values.Add(unityObject);
+                }
+
+                if (setting.PropertyType == typeof(SfxRenderRecipe))
+                {
+                    values.Add(new SfxRenderRecipe(new()));
+                }
+
+                foreach (object value in values)
+                {
+                    object options = Activator.CreateInstance(optionsType);
+                    setting.SetValue(options, value);
+                    object built = Activator.CreateInstance(builtType, options);
+                    foreach (PropertyInfo other in settings)
+                    {
+                        object expected = other.GetValue(options);
+                        if (string.Equals(other.Name, nameof(SfxVariantOptions.AttenuationDecibels), StringComparison.Ordinal))
+                        {
+                            float level = (float)expected;
+                            expected = float.IsNaN(level) || float.IsInfinity(level) ? 0f : Mathf.Clamp(level, SfxVariation.MinimumLevelDecibels, 0f);
+                            Assert.That(FieldOf(builtType, other.Name).GetValue(built), Is.EqualTo(expected), $"The saved {other.Name} after {setting.Name} = {value ?? "null"}");
+                        }
+                        else if (expected == null && other.PropertyType == typeof(string))
+                        {
+                            expected = string.Empty;
+                        }
+                        else if (expected == null && SettingValues.ItemOf(other.PropertyType) != null)
+                        {
+                            expected = Array.Empty<object>();
+                        }
+
+                        Assert.That(builtType.GetProperty(other.Name).GetValue(built), Is.EqualTo(expected), $"{other.Name} after {setting.Name} = {value ?? "null"}");
+                    }
+                }
+            }
+        }
+
+        [TestCase(float.NaN, 0f)]
+        [TestCase(float.NegativeInfinity, 0f)]
+        [TestCase(6f, 0f)]
+        [TestCase(-3f, -3f)]
+        [TestCase(-200f, SfxVariation.MinimumLevelDecibels)]
+        public void ADamagedAttenuationInASavedCueReadsAsItPlays(float saved, float plays)
+        {
+            SfxRenderRecipe recipe = new(new());
+            FieldOf(typeof(SfxRenderRecipe), nameof(SfxRenderRecipe.AttenuationDecibels)).SetValue(recipe, saved);
+            Assert.That(recipe.AttenuationDecibels, Is.EqualTo(plays));
+
+            SfxVariant take = new(new());
+            FieldOf(typeof(SfxVariant), nameof(SfxVariant.AttenuationDecibels)).SetValue(take, saved);
+            Assert.That(take.AttenuationDecibels, Is.EqualTo(plays));
+        }
+
+        [Test]
+        public void UnityMakesASavedRecipeThatIsNotEnabledWithTheDefaultLength()
+        {
+            SfxRenderRecipe recipe = (SfxRenderRecipe)Activator.CreateInstance(typeof(SfxRenderRecipe), nonPublic: true);
+            Assert.That(recipe.IsEnabled, Is.False);
+            Assert.That(recipe.HasValidFormat, Is.True);
+            Assert.That(recipe.LengthSeconds, Is.EqualTo(SfxRenderRecipe.DefaultLengthSeconds));
+            Assert.That(recipe.Knobs, Is.Empty);
+
+            SfxVariant take = (SfxVariant)Activator.CreateInstance(typeof(SfxVariant), nonPublic: true);
+            Assert.That(take.HasRecipe, Is.False);
+            Assert.That(take.IsPlayable, Is.False);
+        }
+
+        [Test]
+        public void ARecipeFromCodeIsEnabledAndCopiesItsKnobs()
+        {
+            List<SfxRenderKnob> knobs = new() { new SfxRenderKnob(new("tone", "gain"), 0.25f) };
+            SfxRenderRecipe recipe = new(new() { Knobs = knobs });
+            knobs.Clear();
+            Assert.That(recipe.IsEnabled, Is.True);
+            Assert.That(recipe.Knobs, Is.EqualTo(new[] { new SfxRenderKnob(new("tone", "gain"), 0.25f) }));
+        }
+
+        [Test]
+        public void TheVariationsOfARecipeKeepItsOtherSettingsAndTakeTheOptions()
+        {
+            using MadeObjects made = new();
+            SfxRenderRecipeOptions settings = new(made.Track(DspGraphAsset.Create(new())))
+            {
+                Seed = 9UL,
+                LengthSeconds = 0.25f,
+                SampleRate = 16_000,
+                Channels = 2,
+                AttenuationDecibels = -6f,
+                Knobs = new[] { new SfxRenderKnob(new("tone", "gain"), 0.25f), new SfxRenderKnob(new("tone", "frequencyHz"), 100f) },
+            };
+            SfxRenderRecipe baseRecipe = new(settings);
+            SfxVariantOptions options = new(new SfxRenderRecipe(new()))
+            {
+                Clip = made.Track(AudioClip.Create("clip", 1, 1, 8_000, stream: false)),
+                StartTimeSeconds = 0.01f,
+                AttenuationDecibels = -3f,
+                Context = "wood",
+            };
+            SfxRenderKnobRange[] ranges = { new(new("tone", "frequencyHz"), 200f, 340f) };
+
+            SfxVariant[] variations = SfxVariant.FromRecipeVariations(baseRecipe, 3, ranges, options);
+
+            Assert.That(variations, Has.Length.EqualTo(3));
+            HashSet<ulong> seeds = new() { settings.Seed };
+            HashSet<float> pitches = new();
+            foreach (SfxVariant variation in variations)
+            {
+                Assert.That(variation.Clip == null, Is.True, "a clip would play in place of each recipe");
+                Assert.That(variation.StartTimeSeconds, Is.EqualTo(0.01f));
+                Assert.That(variation.AttenuationDecibels, Is.EqualTo(-3f));
+                Assert.That(variation.Context, Is.EqualTo("wood"));
+
+                SfxRenderRecipe recipe = variation.Recipe;
+                Assert.That(recipe.Graph == settings.Graph, Is.True);
+                Assert.That(recipe.LengthSeconds, Is.EqualTo(0.25f));
+                Assert.That(recipe.SampleRate, Is.EqualTo(16_000));
+                Assert.That(recipe.Channels, Is.EqualTo(2));
+                Assert.That(recipe.AttenuationDecibels, Is.EqualTo(-6f));
+                Assert.That(seeds.Add(recipe.Seed), Is.True, "each take has its own seed");
+                Assert.That(recipe.Knobs, Has.Count.EqualTo(2));
+                Assert.That(recipe.Knobs[0], Is.EqualTo(new SfxRenderKnob(new("tone", "gain"), 0.25f)));
+                Assert.That(recipe.Knobs[1].ParameterKey, Is.EqualTo("frequencyHz"));
+                Assert.That(recipe.Knobs[1].Value, Is.InRange(200f, 340f));
+                Assert.That(pitches.Add(recipe.Knobs[1].Value), Is.True, "each take has its own pitch");
+            }
+
+            Assert.That(SfxVariant.FromRecipeVariations(baseRecipe, 0, ranges, options), Is.Empty);
+            Assert.That(SfxVariant.FromRecipeVariations(baseRecipe, -1, ranges, options), Is.Empty);
+            Assert.That(SfxVariant.FromRecipeVariations(null, 3, ranges, options), Is.Empty);
         }
 
         [TestCase(typeof(MusicDuckOptions))]

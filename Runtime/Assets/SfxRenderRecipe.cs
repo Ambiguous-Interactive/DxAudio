@@ -64,7 +64,7 @@ namespace WallstopStudios.DxAudio
         public int ResolvedChannels => _channels == 0 ? DefaultChannels : _channels;
 
         /// <summary>Level reduction baked into the rendered clip PCM, in decibels.</summary>
-        public float AttenuationDecibels => SafeAttenuation(_attenuationDecibels);
+        public float AttenuationDecibels => AudioMath.ClampFinite(_attenuationDecibels, SfxVariation.MinimumLevelDecibels, 0f, 0f);
 
         /// <summary>Static frame-zero parameter overrides applied before rendering.</summary>
         public IReadOnlyList<SfxRenderKnob> Knobs => _knobs;
@@ -144,54 +144,20 @@ namespace WallstopStudios.DxAudio
         [Tooltip("Optional parameter overrides applied at frame zero before rendering.")]
         private List<SfxRenderKnob> _knobs = new();
 
-        public SfxRenderRecipe() { }
-
-        public SfxRenderRecipe(
-            DspGraphAsset graph,
-            ulong seed = 1UL,
-            float lengthSeconds = DefaultLengthSeconds,
-            IEnumerable<SfxRenderKnob> knobs = null,
-            float attenuationDecibels = 0f,
-            int sampleRate = 0,
-            int channels = 0
-        )
+        /// <summary>Builds a recipe that is enabled. A graph alone is enough, as in <c>new SfxRenderRecipe(graph)</c>.</summary>
+        public SfxRenderRecipe(in SfxRenderRecipeOptions options)
         {
             _enabled = true;
-            _graph = graph;
-            _seed = seed;
-            _lengthSeconds = lengthSeconds;
-            _sampleRate = sampleRate;
-            _channels = channels;
-            _attenuationDecibels = SafeAttenuation(attenuationDecibels);
-            _knobs = knobs == null ? new List<SfxRenderKnob>() : new List<SfxRenderKnob>(knobs);
+            _graph = options.Graph;
+            _seed = options.Seed;
+            _lengthSeconds = options.LengthSeconds;
+            _sampleRate = options.SampleRate;
+            _channels = options.Channels;
+            _attenuationDecibels = AudioMath.ClampFinite(options.AttenuationDecibels, SfxVariation.MinimumLevelDecibels, 0f, 0f);
+            _knobs = options.Knobs == null ? new List<SfxRenderKnob>() : new List<SfxRenderKnob>(options.Knobs);
         }
 
-        internal static SfxRenderRecipe CreateWithOwnedKnobs(
-            DspGraphAsset graph,
-            ulong seed,
-            float lengthSeconds,
-            List<SfxRenderKnob> ownedKnobs,
-            float attenuationDecibels,
-            int sampleRate,
-            int channels
-        )
-        {
-            return new SfxRenderRecipe
-            {
-                _enabled = true,
-                _graph = graph,
-                _seed = seed,
-                _lengthSeconds = lengthSeconds,
-                _sampleRate = sampleRate,
-                _channels = channels,
-                _attenuationDecibels = SafeAttenuation(attenuationDecibels),
-                _knobs = ownedKnobs ?? new List<SfxRenderKnob>(),
-            };
-        }
-
-        private static float SafeAttenuation(float decibels)
-        {
-            return AudioMath.IsFinite(decibels) ? AudioMath.Clamp(decibels, SfxVariation.MinimumLevelDecibels, 0f) : 0f;
-        }
+        /// <summary>Unity makes a saved recipe with this constructor. It is not enabled until the saved fields say so.</summary>
+        private SfxRenderRecipe() { }
     }
 }

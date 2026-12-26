@@ -102,7 +102,7 @@ namespace WallstopStudios.DxAudio.Tests.Editor
         public void DestroyingAnEditedCueReleasesOnlyItsOwnHistory()
         {
             using MadeObjects made = new();
-            SfxVariant[] takes = { new(Clip(made), 0f, 0f, "stone"), new(Clip(made), 0f, 0f, "stone") };
+            SfxVariant[] takes = { new(new(Clip(made)) { Context = "stone" }), new(new(Clip(made)) { Context = "stone" }) };
             SfxCueOptions options = new(takes)
             {
                 MinimumIntervalSeconds = 0f,
@@ -253,7 +253,7 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             AudioClip clip = Clip(made);
             SfxCue cue = made.Track(
                 SfxCue.Create(
-                    new SfxCueOptions(new[] { new SfxVariant(clip, 0f, -6f) })
+                    new SfxCueOptions(new[] { new SfxVariant(new(clip) { AttenuationDecibels = -6f }) })
                     {
                         Loop = true,
                         Volume = 0.8f,
@@ -732,7 +732,11 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             using MadeObjects made = new();
             AudioClip first = Clip(made);
             AudioClip second = Clip(made);
-            SfxVariant[] takes = { new(first, 0.125f, -3f), new(second, 0.25f, -6f) };
+            SfxVariant[] takes =
+            {
+                new(new(first) { StartTimeSeconds = 0.125f, AttenuationDecibels = -3f }),
+                new(new(second) { StartTimeSeconds = 0.25f, AttenuationDecibels = -6f }),
+            };
             SfxCue cue = made.Track(
                 SfxCue.Create(
                     new SfxCueOptions(takes)
@@ -868,11 +872,11 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             AudioClip clip = Clip(made);
             DspNoiseAsset noise = made.Track(DspNoiseAsset.Create(DspNoiseOptions.Default));
             DspGraphAsset graph = made.Track(DspGraphAsset.Create(new DspGraphOptions { Nodes = new[] { DspGraphNode.ForSource("noise", noise) }, OutputNode = "noise" }));
-            SfxRenderRecipe first = new(graph, seed: 1UL, lengthSeconds: 0.1f);
-            SfxRenderRecipe other = new(graph, seed: 2UL, lengthSeconds: 0.1f);
-            SfxVariant take = synthetic ? SfxVariant.FromRecipe(first) : new SfxVariant(clip);
+            SfxRenderRecipe first = new(new(graph) { Seed = 1UL, LengthSeconds = 0.1f });
+            SfxRenderRecipe other = new(new(graph) { Seed = 2UL, LengthSeconds = 0.1f });
+            SfxVariant take = synthetic ? new SfxVariant(first) : new SfxVariant(clip);
             SfxCue loop = made.Track(SfxCue.Create(new SfxCueOptions(new[] { take }) { Loop = true }));
-            SfxCue replacement = made.Track(SfxCue.Create(new SfxCueOptions(new[] { SfxVariant.FromRecipe(other) })));
+            SfxCue replacement = made.Track(SfxCue.Create(new SfxCueOptions(new[] { new SfxVariant(other) })));
             const int Seed = 37;
             SfxPlayer player = SfxPlayer(made, SfxLibrary.Create(new(loop) { VoiceCount = 1, DrawSeed = Seed }));
             player.WarmClipCacheBudgetBytes = first.EstimatedPcmBytes;
@@ -1653,10 +1657,10 @@ namespace WallstopStudios.DxAudio.Tests.Editor
                     new SfxCueOptions(
                         new[]
                         {
-                            new SfxVariant(woodA, 0f, 0f, "wood/walk"),
-                            new SfxVariant(woodB, 0f, 0f, "wood/walk"),
-                            new SfxVariant(tileA, 0f, 0f, "tile/walk"),
-                            new SfxVariant(null, 0f, 0f, "ice/walk"),
+                            new SfxVariant(new(woodA) { Context = "wood/walk" }),
+                            new SfxVariant(new(woodB) { Context = "wood/walk" }),
+                            new SfxVariant(new(tileA) { Context = "tile/walk" }),
+                            new SfxVariant(new() { Context = "ice/walk" }),
                         }
                     )
                     {
@@ -1709,7 +1713,7 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             AudioClip tile = Clip(made);
             SfxCue footstep = made.Track(
                 SfxCue.Create(
-                    new SfxCueOptions(new[] { new SfxVariant(wood, 0f, 0f, "wood/run"), new SfxVariant(tile, 0f, 0f, "tile/run") })
+                    new SfxCueOptions(new[] { new SfxVariant(new(wood) { Context = "wood/run" }), new SfxVariant(new(tile) { Context = "tile/run" }) })
                     {
                         Key = "footstep-rate",
                         MinimumIntervalSeconds = 60f,
@@ -1739,7 +1743,9 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             AudioClip followWoodB = Clip(made);
             SfxCue leader = made.Track(
                 SfxCue.Create(
-                    new SfxCueOptions(new[] { new SfxVariant(woodA, 0f, 0f, "wood"), new SfxVariant(woodB, 0f, 0f, "wood"), new SfxVariant(tileA, 0f, 0f, "tile") })
+                    new SfxCueOptions(
+                        new[] { new SfxVariant(new(woodA) { Context = "wood" }), new SfxVariant(new(woodB) { Context = "wood" }), new SfxVariant(new(tileA) { Context = "tile" }) }
+                    )
                     {
                         Variation = new SfxVariation { UseShuffle = true },
                         MinimumIntervalSeconds = 0f,
@@ -1748,7 +1754,7 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             );
             SfxCue follower = made.Track(
                 SfxCue.Create(
-                    new SfxCueOptions(new[] { new SfxVariant(followWoodA, 0f, 0f, "wood"), new SfxVariant(followWoodB, 0f, 0f, "wood") })
+                    new SfxCueOptions(new[] { new SfxVariant(new(followWoodA) { Context = "wood" }), new SfxVariant(new(followWoodB) { Context = "wood" }) })
                     {
                         MinimumIntervalSeconds = 0f,
                         FollowsTakeOf = leader,
@@ -1757,7 +1763,11 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             );
             SfxCue loopCue = made.Track(
                 SfxCue.Create(
-                    new SfxCueOptions(new[] { new SfxVariant(woodA, 0f, 0f, "wood"), new SfxVariant(tileA, 0f, 0f, "tile") }) { MinimumIntervalSeconds = 0f, Loop = true }
+                    new SfxCueOptions(new[] { new SfxVariant(new(woodA) { Context = "wood" }), new SfxVariant(new(tileA) { Context = "tile" }) })
+                    {
+                        MinimumIntervalSeconds = 0f,
+                        Loop = true,
+                    }
                 )
             );
             SfxPlayer player = SfxPlayer(made, SfxLibrary.Create(new(leader, follower, loopCue) { VoiceCount = 4, LoopingVoiceLimit = 2 }));
@@ -1786,12 +1796,20 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             Assert.That(player.StopLoop(loopHandle), Is.True);
             Assert.That(player.StopLoop(drivenHandle), Is.True);
 
-            // An empty context matches untagged variants, and FromRecipe keeps its context tag.
+            // An empty context matches untagged variants, and a take from a recipe keeps its context tag.
             DspKickDrumAsset kick = made.Track(DspKickDrumAsset.Create(new DspKickDrumOptions { FrequencyHz = 60f }));
             DspGraphAsset recipeGraph = made.Track(DspGraphAsset.Create(new DspGraphOptions { Nodes = new[] { DspGraphNode.ForSource("kick", kick) }, OutputNode = "kick" }));
-            SfxRenderRecipe recipe = new(recipeGraph, seed: 7UL, lengthSeconds: 0.05f, sampleRate: 16_000, channels: 1);
+            SfxRenderRecipe recipe = new(
+                new(recipeGraph)
+                {
+                    Seed = 7UL,
+                    LengthSeconds = 0.05f,
+                    SampleRate = 16_000,
+                    Channels = 1,
+                }
+            );
             SfxVariant untagged = new(woodA);
-            SfxVariant syntheticContext = SfxVariant.FromRecipe(recipe, 0f, 0f, "metal");
+            SfxVariant syntheticContext = new(new(recipe) { Context = "metal" });
             Assert.That(untagged.Context, Is.Empty);
             Assert.That(syntheticContext.Context, Is.EqualTo("metal"));
             SfxCue mixed = made.Track(SfxCue.Create(new SfxCueOptions(new[] { untagged, syntheticContext }) { Key = "mixed", MinimumIntervalSeconds = 0f }));
