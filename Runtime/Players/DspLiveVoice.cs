@@ -151,7 +151,7 @@ namespace WallstopStudios.DxAudio
         private int _retryThread;
         private bool _hasRequest;
         private bool _retryLayout;
-        private List<(bool isLevel, bool isGate)?> _boundRoles;
+        private List<(bool isLevel, int gates)?> _boundRoles;
         private List<(string path, int effect, string key, float value, bool isGate)> _controls;
 
         private static string OutputError(DspGraph graph)
@@ -920,14 +920,14 @@ namespace WallstopStudios.DxAudio
             }
         }
 
-        private (bool isLevel, bool isGate)? InspectRole(int slot, in DspParameterAddress address)
+        private (bool isLevel, int gates)? InspectRole(int slot, in DspParameterAddress address)
         {
             DspRenderer renderer = _producer.Renderer;
             using DspGraph.ControlScope controls = renderer.EnterControls();
             try
             {
                 (int node, int effect, string resolved, LiveParameterKind kind, _) = renderer.ResolveLiveTarget(slot, address, inspectOnly: true);
-                return resolved == null ? null : (kind is not (LiveParameterKind.Hit or LiveParameterKind.Mixed), renderer.IsGate(node, effect, resolved));
+                return resolved == null ? null : (kind is not (LiveParameterKind.Hit or LiveParameterKind.Mixed), renderer.CountGates(node, effect, resolved));
             }
             finally
             {
@@ -1051,7 +1051,7 @@ namespace WallstopStudios.DxAudio
                         // An asset edit can change a level to a trigger or a gate, or either of them to another role.
                         if (_boundRoles != null)
                         {
-                            (bool isLevel, bool isGate)? role = InspectRole(slot, address);
+                            (bool isLevel, int gates)? role = InspectRole(slot, address);
                             if (!role.HasValue || _boundRoles.Count <= slot || _boundRoles[slot] != role)
                             {
                                 _channel.DiscardPending(slot);

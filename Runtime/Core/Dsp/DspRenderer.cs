@@ -990,7 +990,7 @@ namespace WallstopStudios.DxAudio
                     BindStage(chain[Math.Max(0, effect)], key);
                 }
 
-                if (update.Edge.HasValue && IsGate(node, effect, key))
+                if (update.Edge.HasValue && 0 < CountGates(node, effect, key))
                 {
                     DspSource source = _graph.TryGetSource(node, out DspSource found) ? found : null;
                     if (!TrySendEdge(source, chain?[Math.Max(0, effect)], key, update.Edge.Value, value, channel))
@@ -1052,15 +1052,22 @@ namespace WallstopStudios.DxAudio
             return kind is LiveParameterKind.Level or LiveParameterKind.Waiting || (!mixed && kind == LiveParameterKind.Mixed);
         }
 
-        internal bool IsGate(int node, int effect, string key)
+        /// <summary>Counts the gates that a key sets. The effects of a rack can share one key.</summary>
+        internal int CountGates(int node, int effect, string key)
         {
-            DspParameterDescriptor descriptor = new();
-            return (
-                    _graph.TryGetSource(node, out DspSource source)
-                        ? source.TryGetParameterDescriptor(key, out descriptor)
-                        : _graph.TryGetChain(node, out DspChain chain)
-                            && (0 <= effect ? chain.TryGetParameterDescriptor(effect, key, out descriptor) : chain.TryGetParameterDescriptor(key, out descriptor))
-                ) && descriptor.IsGate;
+            if (!_graph.TryGetChain(node, out DspChain chain))
+            {
+                return _graph.TryGetSource(node, out DspSource source) && IsGate(source, null, key) ? 1 : 0;
+            }
+
+            int gates = 0;
+            int end = 0 <= effect ? effect + 1 : chain.Count;
+            for (int stage = Math.Max(0, effect); stage < end; ++stage)
+            {
+                gates += IsGate(null, chain[stage], key) ? 1 : 0;
+            }
+
+            return gates;
         }
 
         /// <summary>Whether a trigger or a gate took a value since the last call.</summary>
@@ -1739,7 +1746,7 @@ namespace WallstopStudios.DxAudio
             }
             finally
             {
-                if (!sent)
+                if (!sent && !channel.Cancelled)
                 {
                     // A setter that throws must not leave the gate on the wrong side.
                     SetGate(source, stage, key, value);

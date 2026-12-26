@@ -733,6 +733,11 @@ namespace WallstopStudios.DxAudio
                 {
                     // A newer value came while the drain held this one back. Leave an edge that is newer still.
                     Interlocked.CompareExchange(ref _edges[slot], bits, edge);
+                    if (Cancelled)
+                    {
+                        // A clear came after the check above. It also cancels this value.
+                        Interlocked.CompareExchange(ref _edges[slot], Empty, bits);
+                    }
                 }
             }
         }

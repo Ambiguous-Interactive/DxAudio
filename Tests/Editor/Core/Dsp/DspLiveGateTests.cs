@@ -101,7 +101,7 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             return largest;
         }
 
-        // An update takes 800 frames at 48 kHz, as in a game at 60 fps.
+        // An update at 60 fps takes 800 frames at 48 kHz. A refused flush waits for the next update, as in DspLiveVoice.
         private static float[] Play(
             DspGraph graph,
             int updates,
@@ -109,7 +109,8 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             int sampleRate = SampleRate,
             int channels = 1,
             int chunkFrames = LiveAudioPump.DefaultChunkFrames,
-            int callbackFrames = CallbackFrames
+            int callbackFrames = CallbackFrames,
+            int updateRate = 60
         )
         {
             DspLiveGraphProducer producer = new();
@@ -121,12 +122,21 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             DspLiveParameterChannel channel = new(8);
             List<float> heard = new();
             float[] block = new float[callbackFrames * channels];
-            int updateFrames = sampleRate / 60;
+            int updateFrames = sampleRate / updateRate;
+            bool isPending = false;
             for (int update = 0, clock = 0; update < updates; ++update)
             {
                 onUpdate(update, channel, producer);
-                bool changed = 0 < producer.DrainParameters(channel);
-                Assert.That(changed ? pump.TryNotifyParameterChanged(producer, sink, () => 0d) : 0 <= pump.Pump(producer, sink, () => 0d), Is.True);
+                isPending = 0 < producer.DrainParameters(channel) || isPending;
+                if (isPending && pump.TryNotifyParameterChanged(producer, sink, () => 0d))
+                {
+                    isPending = false;
+                }
+                else
+                {
+                    _ = pump.Pump(producer, sink, () => 0d);
+                }
+
                 for (clock += updateFrames; (heard.Count / channels) + callbackFrames <= clock; )
                 {
                     Assert.That(sink.ReadBlock(block, callbackFrames, channels), Is.EqualTo(callbackFrames));
@@ -208,16 +218,18 @@ namespace WallstopStudios.DxAudio.Tests.Editor
         [TestCase(2, 512, TestName = "A flush joins the queue to the graph in stereo")]
         [TestCase(2, 64, TestName = "A flush joins the queue to a short chunk")]
         [TestCase(1, 4_096, TestName = "A flush joins the queue to a long chunk")]
-        public void AFlushJoinsTheQueueToTheGraph(int channels, int chunkFrames)
+        [TestCase(2, 512, 4_800, 480, TestName = "A flush of another sink joins the queue to the graph")]
+        [TestCase(2, 512, 800, 1_000, TestName = "A flush of a sink that keeps more than the lead loses no audio")]
+        public void AFlushJoinsTheQueueToTheGraph(int channels, int chunkFrames, int lead = 4_800, int? otherKeeps = null)
         {
-            const int keptFrames = 480;
-            const int lead = 4_800;
+            int keptFrames = otherKeeps ?? 480;
             DspLiveGraphProducer producer = new();
             Assert.That(producer.TryPrepare(GraphOf(new Tones()), SampleRate, chunkFrames, channels, 7UL), Is.True);
             NativeLiveAudioRingSink sink = new();
             Assert.That(sink.TryOpen(SampleRate, channels), Is.True);
             LiveAudioPump pump = new();
-            Assert.That(pump.TryPrepare(SampleRate, channels, chunkFrames), Is.True);
+            Assert.That(pump.TryPrepare(SampleRate, channels, chunkFrames, lead / (double)SampleRate), Is.True);
+            ILiveAudioSink output = otherKeeps.HasValue ? new OtherSink(sink, (keptFrames - 480d) / SampleRate) : sink;
 
             // Every frame that the device hears or will hear, against random reads and flushes.
             List<float> stream = new();
@@ -227,28 +239,21 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             int flushes = 0;
             int refusals = 0;
             bool isHit = false;
-            // A chunk that the ring did not take yet, and whether it starts with a hit.
-            bool isWaiting = false;
-            bool isWaitingHit = false;
             for (int step = 0; step < 600; ++step)
             {
                 int kind = random.Next(3);
                 if (kind == 0)
                 {
-                    _ = pump.Pump(producer, sink, () => 0d);
-                    Fill();
+                    _ = pump.Pump(producer, output, () => 0d);
+                    Fill(false);
                 }
                 else
                 {
                     Assert.That(producer.TryApplyParameter(kind == 1 ? Trigger : Gain, 1f), Is.True);
+                    // A hit waits for the next chunk, also when the ring refuses the flush.
                     isHit = isHit || kind == 1;
-                    if (!isWaiting)
-                    {
-                        Render();
-                    }
-
                     // The ring refuses a flush until the reader leaves an old segment.
-                    if (pump.TryNotifyParameterChanged(producer, sink, () => 0d))
+                    if (pump.TryNotifyParameterChanged(producer, output, () => 0d))
                     {
                         Flush();
                         ++flushes;
@@ -270,29 +275,18 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             Assert.That(flushes, Is.GreaterThan(200));
             Assert.That(refusals, Is.GreaterThan(5));
 
-            void Render()
+            void Fill(bool isFlush)
             {
-                isWaiting = true;
-                isWaitingHit = isHit;
-                isHit = false;
-            }
-
-            void Fill()
-            {
-                while ((stream.Count / channels) - read < lead)
+                // A flush that cuts audio always sends a chunk.
+                for (; isFlush || (stream.Count / channels) - read < lead; isFlush = false)
                 {
-                    if (!isWaiting)
-                    {
-                        Render();
-                    }
-
-                    isWaiting = false;
                     for (int index = 0; index < chunkFrames * channels; ++index)
                     {
                         stream.Add(Tones.Sample(index % channels, graphFrame + (index / channels), SampleRate));
                     }
 
                     graphFrame += chunkFrames;
+                    isHit = false;
                 }
             }
 
@@ -300,20 +294,39 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             {
                 int cut = Math.Min(stream.Count, (read + keptFrames) * channels);
                 List<float> old = stream.GetRange(cut, stream.Count - cut);
-                int joined = Math.Min((isWaitingHit ? 240 : Math.Min(240, chunkFrames)) * channels, old.Count);
+                int joined = Math.Min((isHit ? 240 : Math.Min(240, chunkFrames)) * channels, old.Count);
                 stream.RemoveRange(cut, old.Count);
-                if (isWaitingHit)
+                if (isHit)
                 {
                     stream.AddRange(old.GetRange(old.Count - joined, joined));
                 }
 
-                Fill();
+                Fill(0 < joined);
                 for (int index = 0; index < joined; ++index)
                 {
                     float share = ((index / channels) + 1f) / ((joined / channels) + 1f);
                     stream[cut + index] = old[index] + ((stream[cut + index] - old[index]) * share);
                 }
             }
+        }
+
+        [TestCase(144, 2_048, TestName = "Changes at 144 fps with a callback of 43 ms do not click")]
+        [TestCase(240, 1_024, TestName = "Changes at 240 fps with a callback of 21 ms do not click")]
+        [TestCase(1_000, 512, TestName = "Changes at 1,000 fps with a callback of 11 ms do not click")]
+        public void AChangeDuringARefusedFlushDoesNotClick(int updateRate, int callbackFrames)
+        {
+            // The ring refuses a flush until the device reads, and the level goes on changing meanwhile.
+            float[] heard = Play(
+                GraphOf(new Tones()),
+                updateRate,
+                (update, channel, _) => Assert.That(20 <= update % 40 || channel.TryWrite(Gain, update % 40 == 19 ? 0f : 1f - (update % 2 * 0.5f)), Is.True),
+                callbackFrames: callbackFrames,
+                updateRate: updateRate
+            );
+            // A crossfade can start inside the one before it, and then the slopes of both add.
+            float tone = (float)(Tones.FrequencyHz(0) * 2d * Math.PI / SampleRate);
+            Assert.That(LargestStep(heard, 1, 0), Is.LessThanOrEqualTo(tone + (4f / 240f)));
+            Assert.That(LargestStep(heard, 1, 0), Is.GreaterThan(tone * 0.9f), "the tone sounds");
         }
 
         [TestCase("note", false, 512, TestName = "A hit keeps its attack 15 ms after the change")]
@@ -398,6 +411,27 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             Assert.That(kept[0].value, Is.Zero);
         }
 
+        [TestCase("note", TestName = "A gate that clears and throws hears no more values")]
+        [TestCase("rack", TestName = "A shared gate that clears and throws hears no more values")]
+        public void AThrowingGateThatClearsHearsNoMore(string node)
+        {
+            DspLiveGraphProducer producer = PrepareGate(node, out Tones source, out Shutter shutter);
+            DspLiveParameterChannel channel = new(8);
+            DspParameterAddress gate = new(node, "gate");
+            int calls = 0;
+            source.OnGate = shutter.OnGate = _ =>
+            {
+                ++calls;
+                channel.ClearPending();
+                throw new InvalidOperationException("The gate cannot move");
+            };
+            Assert.That(channel.TryWrite(gate, 0f), Is.True);
+            Assert.That(channel.TryWrite(gate, 1f), Is.True);
+            Assert.Throws<InvalidOperationException>(() => producer.DrainParameters(channel));
+            Assert.That(calls, Is.EqualTo(1));
+            Assert.That(producer.DrainParameters(channel), Is.Zero);
+        }
+
         [TestCase("note", TestName = "A clear in the first edge of a gate cancels the second")]
         [TestCase("rack", TestName = "A clear in the first edge of a shared gate cancels the second")]
         public void AClearInAGateCancelsItsLastValue(string node)
@@ -432,37 +466,6 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             source.OnGain = () => Assert.That(channel.TryWrite(Gate, during), Is.True);
             Assert.That(producer.DrainParameters(channel), Is.EqualTo(2));
             return source.Heard("gate");
-        }
-
-        [TestCase(false, TestName = "A refused chunk does not play after a reset")]
-        [TestCase(true, TestName = "A refused chunk does not play for another graph")]
-        public void ARefusedChunkBelongsToItsGraph(bool isAnother)
-        {
-            DspLiveGraphProducer producer = PrepareGate("note", out _, out _);
-            DspLiveGraphProducer next = isAnother ? PrepareGate("note", out _, out _) : producer;
-            NativeLiveAudioRingSink sink = new();
-            Assert.That(sink.TryOpen(SampleRate, 1), Is.True);
-            LiveAudioPump pump = new();
-            Assert.That(pump.TryPrepare(SampleRate, 1), Is.True);
-            int flushes = 0;
-            while (flushes < 10 && pump.TryNotifyParameterChanged(producer, sink, () => 0d))
-            {
-                ++flushes;
-            }
-
-            Assert.That(flushes, Is.LessThan(10), "the ring refuses a flush until the device reads");
-            float[] queued = new float[(int)Math.Round(sink.BufferedSeconds * SampleRate)];
-            Assert.That(sink.ReadBlock(queued, queued.Length, 1), Is.EqualTo(queued.Length));
-            if (!isAnother)
-            {
-                producer.Reset();
-                pump.Reset();
-            }
-
-            Assert.That(pump.Pump(next, sink, () => 0d), Is.GreaterThan(0));
-            float[] heard = new float[CallbackFrames];
-            Assert.That(sink.ReadBlock(heard, heard.Length, 1), Is.EqualTo(heard.Length));
-            Assert.That(heard[100], Is.EqualTo(Tones.Sample(0, 100L, SampleRate)).Within(1e-6f), "the graph starts at its first frame");
         }
 
         [Test]
@@ -543,6 +546,21 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             Assert.That(producer.Renderer.TryCaptureParameterChanges(out kept), Is.True);
             Assert.That(kept[^1], Is.EqualTo(("rack", 1, "gate", 0f, true)), "a new timeline loses the close");
             Assert.That(kept[0].value, Is.EqualTo(key[0] == '1' ? 0f : 1f), "the close is for the second effect only");
+        }
+
+        [Test]
+        public void ATriggerBesideAGateHearsOnlyTheLastValue()
+        {
+            Pulse trigger = new();
+            DspGraph graph = GraphOf(new Tones());
+            _ = AddRack(graph, trigger, new Shutter());
+            DspLiveGraphProducer producer = new();
+            Assert.That(producer.TryPrepare(graph, SampleRate, CallbackFrames, 1, 7UL), Is.True);
+            DspLiveParameterChannel channel = new(8);
+            Assert.That(channel.TryWrite(new("rack", "0.gate"), 0f), Is.True);
+            Assert.That(channel.TryWrite(new("rack", "0.gate"), 1f), Is.True);
+            Assert.That(producer.DrainParameters(channel), Is.EqualTo(1));
+            Assert.That(trigger.Log, Is.EqualTo(new[] { 1f }));
         }
 
         [TestCaseSource(nameof(GatesOnAReload))]
@@ -728,6 +746,68 @@ namespace WallstopStudios.DxAudio.Tests.Editor
         }
 
         /// <summary>An effect that logs its gate, and is silent while it is closed. A trigger opens it.</summary>
+        // A sink that is not the ring, and that can keep more than the pump asks for, such as the one of WebGL.
+        private sealed class OtherSink : ILiveAudioSink
+        {
+            public bool IsOpen => _ring.IsOpen;
+            public int SampleRate => _ring.SampleRate;
+            public int Channels => _ring.Channels;
+            public double BufferedSeconds => _ring.BufferedSeconds;
+            public int UnderrunCount => _ring.UnderrunCount;
+
+            private readonly NativeLiveAudioRingSink _ring;
+            private readonly double _extraSeconds;
+
+            public OtherSink(NativeLiveAudioRingSink ring, double extraSeconds)
+            {
+                _ring = ring;
+                _extraSeconds = extraSeconds;
+            }
+
+            public bool TryPush(float[] interleavedBuffer, int frameCount, out double bufferedSeconds)
+            {
+                return _ring.TryPush(interleavedBuffer, frameCount, out bufferedSeconds);
+            }
+
+            public bool TrySetVolume(float volume)
+            {
+                return _ring.TrySetVolume(volume);
+            }
+
+            public bool TrySetPan(float pan)
+            {
+                return _ring.TrySetPan(pan);
+            }
+
+            public bool TryFlushAfter(double keepSeconds, out long keptEndFrame)
+            {
+                return _ring.TryFlushAfter(keepSeconds + _extraSeconds, out keptEndFrame);
+            }
+
+            public void Stop()
+            {
+                _ring.Stop();
+            }
+        }
+
+        // A trigger with the key of a gate.
+        private sealed class Pulse : DspEffect
+        {
+            public override string DisplayName => "Pulse";
+            public List<float> Log { get; } = new();
+
+            public Pulse()
+            {
+                RegisterWriteOnlyParameter("gate", Log.Add);
+            }
+
+            public override void Reset() { }
+
+            public override void Process(float[] buffer, int offset, int count, int channels) { }
+
+            protected override void PrepareCore(int sampleRate, int maxBlockSize, int channels) { }
+        }
+
         private sealed class Shutter : DspEffect
         {
             public override string DisplayName => "Shutter";

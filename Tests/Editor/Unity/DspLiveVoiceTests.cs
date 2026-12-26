@@ -1,6 +1,7 @@
 namespace WallstopStudios.DxAudio.Tests.Editor
 {
     using System;
+    using System.Collections.Generic;
     using System.Threading;
     using NUnit.Framework;
     using UnityEditor;
@@ -425,6 +426,30 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             int hits = source.Hits;
             voice.StopLive();
             return hits;
+        }
+
+        [TestCase(true, ExpectedResult = "gate gate", TestName = "A pending shared gate still opens both gates")]
+        [TestCase(false, ExpectedResult = "", TestName = "A pending shared gate does not fire a trigger of the second effect")]
+        public string AReloadChecksEveryRoleOfASharedKey(bool isAGate)
+        {
+            using MadeObjects made = new();
+            DspLiveVoice voice = CreateVoice(made);
+            List<string> heard = new();
+            HitEffect second = new(heard);
+            DspChain rack = new();
+            rack.Add(new HitEffect(heard));
+            rack.Add(second);
+            DspGraph graph = new();
+            Assert.That(graph.TryAddSource(new CallbackSource(), "osc", out int source), Is.True);
+            Assert.That(graph.TryAddNode(rack, "rack", out int node), Is.True);
+            Assert.That(graph.TryAddEdge(source, node), Is.True);
+            Assert.That(voice.TryPrepare(graph, 32_000, 2, 1UL, long.MaxValue, out string error), Is.True, error);
+            Assert.That(voice.TrySetParameter(new("rack", "hit"), 1f), Is.True);
+            second.DuringSetup = () => second.RegisterHit(isAGate);
+            voice.OnAudioConfigurationChanged(deviceChanged: true);
+            Assert.That(voice.StartLive(), Is.True);
+            voice.StopLive();
+            return string.Join(" ", heard);
         }
 
         [TestCase("", ExpectedResult = 2, TestName = "A gate that stays a gate opens again")]
@@ -1830,6 +1855,34 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             protected override void PrepareCore(int sampleRate, int maxBlockSize, int channels)
             {
                 ++Preparations;
+                DuringSetup?.Invoke();
+            }
+        }
+
+        private sealed class HitEffect : DspEffect
+        {
+            public override string DisplayName => "Hit";
+            public Action DuringSetup { get; set; }
+
+            private readonly List<string> _heard;
+
+            public HitEffect(List<string> heard)
+            {
+                _heard = heard;
+                RegisterHit(isGate: true);
+            }
+
+            public void RegisterHit(bool isGate)
+            {
+                RegisterWriteOnlyParameter(new DspParameterDescriptor("hit", "Hit", 0f, 1f, 0f, isGate: isGate), _ => _heard.Add(isGate ? "gate" : "trigger"));
+            }
+
+            public override void Reset() { }
+
+            public override void Process(float[] buffer, int offset, int count, int channels) { }
+
+            protected override void PrepareCore(int sampleRate, int maxBlockSize, int channels)
+            {
                 DuringSetup?.Invoke();
             }
         }
