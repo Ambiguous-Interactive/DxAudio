@@ -967,7 +967,7 @@ namespace WallstopStudios.DxAudio.Tests.Editor
                 "Chorus" => new DspChorus { DepthSeconds = DspChorus.MaximumDepthSeconds },
                 "Tremolo" => new DspTremolo { RateHertz = DspTremolo.MaximumRateHertz, Depth = 1f },
                 "Phaser" => new DspPhaser { RateHertz = DspPhaser.MaximumRateHertz, Depth = 1f },
-                "Reverb" => new DspReverb { DecaySeconds = DspReverb.MaximumDecaySeconds, WetLevel = 1f },
+                "Reverb" => new DspReverb { HighDecayRatio = 0.5f, WetLevel = 1f },
                 "Stereo Width" => new DspStereoWidth { Width = 0.5f },
                 _ => new DspDelay { DelaySeconds = DspDelay.MaximumDelaySeconds },
             };

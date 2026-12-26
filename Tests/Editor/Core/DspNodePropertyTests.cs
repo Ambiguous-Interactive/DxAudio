@@ -61,7 +61,12 @@ namespace WallstopStudios.DxAudio.Tests
             const string octaves = "which repeat in every octave";
             (string Name, string TypeId, string Properties, string Reason)[] cases =
             {
-                ("AMisspelledKey", "effect.reverb", "{\"wetlevel\": 1}", "Unknown property \"wetlevel\" for \"effect.reverb\", which takes \"decaySeconds\", \"wetLevel\"."),
+                (
+                    "AMisspelledKey",
+                    "effect.reverb",
+                    "{\"wetlevel\": 1}",
+                    "Unknown property \"wetlevel\" for \"effect.reverb\", which takes \"decaySeconds\", \"highDecayRatio\", \"crossoverHz\", \"wetLevel\"."
+                ),
                 ("TextForANumber", "source.dust", "{\"gain\": \"1\"}", "Property \"gain\" must be a finite number."),
                 ("TextForAnOldNumber", "effect.limiter", "{\"ceiling\": \"1\"}", "Property \"ceiling\" must be a finite number."),
                 ("AFractionForAnInteger", "source.clock", "{\"division\": 1.5}", "Property \"division\" must be an integer."),

@@ -725,7 +725,7 @@ namespace WallstopStudios.DxAudio.Tests
         [Test]
         public void EveryKeyOfADocumentTakesWhatItsEntrySays()
         {
-            (DspJsonValue document, DspJsonValue module) = MakeDocuments("effect.reverb");
+            (DspJsonValue document, DspJsonValue module) = MakeDocuments("effect.delay");
             string text = document.ToFormattedJson();
             int objectCount = ObjectsIn(document, "document").Count;
             for (int index = 0; index < objectCount; ++index)
@@ -784,7 +784,7 @@ namespace WallstopStudios.DxAudio.Tests
         [Test]
         public void AnObjectWithAnUnknownKeyIsRefusedByName()
         {
-            (DspJsonValue document, DspJsonValue module) = MakeDocuments("effect.reverb");
+            (DspJsonValue document, DspJsonValue module) = MakeDocuments("effect.delay");
             string text = document.ToFormattedJson();
             int objectCount = ObjectsIn(document, "document").Count;
             for (int index = 0; index < objectCount; ++index)
@@ -844,7 +844,7 @@ namespace WallstopStudios.DxAudio.Tests
         [TestCase("parameter", "nodePath", "\"voice/ghost\"", "voice/ghost")]
         public void ADocumentKeepsTheRulesInItsDescriptions(string objectName, string key, string json, string refusal)
         {
-            (DspJsonValue document, DspJsonValue module) = MakeDocuments("effect.reverb");
+            (DspJsonValue document, DspJsonValue module) = MakeDocuments("effect.delay");
             ObjectsIn(document, "document").Find(item => string.Equals(item.Name, objectName, StringComparison.Ordinal)).Value.Set(key, Parse(json));
             if (refusal == null)
             {
@@ -950,7 +950,7 @@ namespace WallstopStudios.DxAudio.Tests
         [TestCase("{}", true)]
         public void ALoopHoldsTheLoopOfAModuleAWholeNumberOfTimes(string loopLengthOfTheModule, bool expected)
         {
-            (DspJsonValue document, DspJsonValue module) = MakeDocuments("effect.reverb");
+            (DspJsonValue document, DspJsonValue module) = MakeDocuments("effect.delay");
             module.Set("loopLength", Parse(loopLengthOfTheModule));
             Assert.That(TryImport(document, module, out _, out _), Is.EqualTo(expected));
         }
@@ -971,7 +971,7 @@ namespace WallstopStudios.DxAudio.Tests
         [TestCase("{\"bars\": 1, \"bpm\": 60, \"loopSeconds\": 4}", false)]
         public void ALoopLengthKeepsTheRangesOfItsEntries(string loopLength, bool expected)
         {
-            (DspJsonValue document, DspJsonValue module) = MakeDocuments("effect.reverb");
+            (DspJsonValue document, DspJsonValue module) = MakeDocuments("effect.delay");
             document.Set("loopLength", Parse(loopLength));
             Assert.That(TryImport(document, module, out _, out _), Is.EqualTo(expected));
         }
@@ -1013,6 +1013,7 @@ namespace WallstopStudios.DxAudio.Tests
         [TestCase("effect.chorus", "rateHertz", "Hz")]
         [TestCase("effect.distortion", "toneHz", "Hz")]
         [TestCase("effect.reverb", "decaySeconds", "s")]
+        [TestCase("effect.reverb", "crossoverHz", "Hz")]
         [TestCase("effect.limiter", "ceilingDecibels", "dB")]
         [TestCase("effect.pitch-shifter", "semitones", "st")]
         [TestCase("source.quantizer", "inputSemitones", "st")]

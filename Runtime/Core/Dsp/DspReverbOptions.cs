@@ -19,6 +19,20 @@ namespace WallstopStudios.DxAudio
             set => _decaySeconds = value;
         }
 
+        /// <inheritdoc cref="DspReverb.HighDecayRatio" path="/summary"/>
+        public float HighDecayRatio
+        {
+            readonly get => _highDecayRatio ?? DspReverb.DefaultHighDecayRatio;
+            set => _highDecayRatio = value;
+        }
+
+        /// <inheritdoc cref="DspReverb.CrossoverHz" path="/summary"/>
+        public float CrossoverHz
+        {
+            readonly get => _crossoverHz ?? DspReverb.DefaultCrossoverHz;
+            set => _crossoverHz = value;
+        }
+
         /// <inheritdoc cref="DspReverb.WetLevel" path="/summary"/>
         public float WetLevel
         {
@@ -27,12 +41,28 @@ namespace WallstopStudios.DxAudio
         }
 
         private float? _decaySeconds;
+        private float? _highDecayRatio;
+        private float? _crossoverHz;
         private float? _wetLevel;
 
         public readonly DspReverbOptions WithDecaySeconds(float decaySeconds)
         {
             DspReverbOptions copy = this;
             copy.DecaySeconds = decaySeconds;
+            return copy;
+        }
+
+        public readonly DspReverbOptions WithHighDecayRatio(float highDecayRatio)
+        {
+            DspReverbOptions copy = this;
+            copy.HighDecayRatio = highDecayRatio;
+            return copy;
+        }
+
+        public readonly DspReverbOptions WithCrossoverHz(float crossoverHz)
+        {
+            DspReverbOptions copy = this;
+            copy.CrossoverHz = crossoverHz;
             return copy;
         }
 
@@ -45,7 +75,10 @@ namespace WallstopStudios.DxAudio
 
         public readonly bool Equals(DspReverbOptions other)
         {
-            return DecaySeconds.Equals(other.DecaySeconds) && WetLevel.Equals(other.WetLevel);
+            return DecaySeconds.Equals(other.DecaySeconds)
+                && HighDecayRatio.Equals(other.HighDecayRatio)
+                && CrossoverHz.Equals(other.CrossoverHz)
+                && WetLevel.Equals(other.WetLevel);
         }
 
         public override readonly bool Equals(object obj)
@@ -57,6 +90,8 @@ namespace WallstopStudios.DxAudio
         {
             DxAudioHashCode hash = new();
             hash.Add(DecaySeconds);
+            hash.Add(HighDecayRatio);
+            hash.Add(CrossoverHz);
             hash.Add(WetLevel);
             return hash.ToHashCode();
         }

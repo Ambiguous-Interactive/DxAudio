@@ -503,7 +503,19 @@ namespace WallstopStudios.DxAudio.Tests
             yield return new TestCaseData("effect.pitch-shifter", (Func<DspEffect>)(() => new DspPitchShifter { Semitones = 5f, WindowSeconds = 0.03f })).SetName(
                 "RoundTripEffectPitchShifter"
             );
-            yield return new TestCaseData("effect.reverb", (Func<DspEffect>)(() => new DspReverb { DecaySeconds = 0.75f, WetLevel = 0.4f })).SetName("RoundTripEffectReverb");
+            yield return new TestCaseData(
+                "effect.reverb",
+                (Func<DspEffect>)(
+                    () =>
+                        new DspReverb
+                        {
+                            DecaySeconds = 0.75f,
+                            HighDecayRatio = 0.35f,
+                            CrossoverHz = 2_200f,
+                            WetLevel = 0.4f,
+                        }
+                )
+            ).SetName("RoundTripEffectReverb");
             yield return new TestCaseData("effect.stereo-width", (Func<DspEffect>)(() => new DspStereoWidth { Width = 1.45f })).SetName("RoundTripEffectStereoWidth");
             yield return new TestCaseData("effect.tremolo", (Func<DspEffect>)(() => new DspTremolo { RateHertz = 6.5f, Depth = 0.55f })).SetName("RoundTripEffectTremolo");
         }

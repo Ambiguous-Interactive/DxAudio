@@ -488,16 +488,36 @@ namespace WallstopStudios.DxAudio.Tests.Editor
         {
             using MadeObjects made = new();
             const float Decay = 1.3f;
+            const float HighRatio = 0.5f;
+            const float Crossover = 2_000f;
             const float Wet = 0.4f;
             const int Frames = 128;
-            DspReverbAsset asset = made.Track(DspReverbAsset.Create(new DspReverbOptions { DecaySeconds = Decay, WetLevel = Wet }));
+            DspReverbAsset asset = made.Track(
+                DspReverbAsset.Create(
+                    new DspReverbOptions
+                    {
+                        DecaySeconds = Decay,
+                        HighDecayRatio = HighRatio,
+                        CrossoverHz = Crossover,
+                        WetLevel = Wet,
+                    }
+                )
+            );
+            Assert.That(asset.Describe(), Does.Contain("above 2000 Hz"));
+            Assert.That(made.Track(DspReverbAsset.Create(DspReverbOptions.Default)).Describe(), Does.Not.Contain("above"));
             DspChainAsset chain = Chain(made, asset);
             DspGraphAsset graph = Graph(made, asset);
             AudioFilterHost chainHost = Host(made, chain);
             AudioFilterHost graphHost = Host(made, null);
             graphHost.Graph = graph;
             int rate = OutputSampleRate();
-            DspReverb effect = new() { DecaySeconds = Decay, WetLevel = Wet };
+            DspReverb effect = new()
+            {
+                DecaySeconds = Decay,
+                HighDecayRatio = HighRatio,
+                CrossoverHz = Crossover,
+                WetLevel = Wet,
+            };
             Assert.That(effect.TryPrepare(rate, Frames, 1), Is.True);
             float[] chainBlock = new float[Frames];
             float[] graphBlock = new float[Frames];
