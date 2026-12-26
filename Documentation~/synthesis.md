@@ -39,8 +39,8 @@ public sealed class FirstKick : MonoBehaviour
                 OutputNode = "out",
             }
         );
-        SfxRenderRecipe recipe = new SfxRenderRecipe(_graph, seed: 81UL, lengthSeconds: 0.5f);
-        _cue = SfxCue.Create(new SfxCueOptions(new[] { SfxVariant.FromRecipe(recipe) }) { Key = "kick" });
+        SfxRenderRecipe recipe = new(new(_graph) { Seed = 81UL, LengthSeconds = 0.5f });
+        _cue = SfxCue.Create(new SfxCueOptions(new[] { new SfxVariant(recipe) }) { Key = "kick" });
         _library = SfxLibrary.Create(new(_cue) { VoiceCount = 1, LoopingVoiceLimit = 0 });
         SfxPlayer player = GetComponent<SfxPlayer>();
         player.Library = _library;
@@ -88,6 +88,19 @@ to 192,000 Hz. Zero in the channel and sample rate fields selects mono and 48,00
 A recipe stores the graph, seed and knob settings. Keep the graph, node names, settings and render format fixed
 to reproduce a take. A new seed varies sources that use randomness, such as noise. To vary this kick, change
 its frequency or decay. The library draw seed controls which take the player picks.
+
+In code, make several takes of one recipe with a range for each setting that changes. Each take has its own seed, and
+the same recipe and ranges give the same takes again:
+
+<!-- snippet: unity statements SfxRenderRecipe recipe -->
+
+```csharp
+SfxRenderKnobRange[] ranges = { new(new("kick", "frequency"), 45f, 55f) };
+SfxVariant[] takes = SfxVariant.FromRecipeVariations(recipe, 4, ranges);
+SfxCue cue = SfxCue.Create(new SfxCueOptions(takes) { Key = "kick" });
+```
+
+To give those takes a context, a level or a start time, pass `new(recipe) { Context = "wood" }` in place of `recipe`.
 
 To hold a pure tone, use a **PolyBLEP Oscillator** as the source and set its **Waveform** to **Sine**. A sine has
 no harmonics, and it starts at frame zero. The other waveforms add 8 samples of delay.

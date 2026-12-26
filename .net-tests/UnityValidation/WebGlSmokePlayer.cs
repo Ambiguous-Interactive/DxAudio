@@ -132,7 +132,15 @@ namespace WallstopStudios.DxAudio.Validation
                     }
                 )
             );
-            SfxRenderRecipe syntheticRecipe = new(syntheticGraph, seed: 7UL, lengthSeconds: 0.6f, sampleRate: SampleRate, channels: 1);
+            SfxRenderRecipe syntheticRecipe = new(
+                new(syntheticGraph)
+                {
+                    Seed = 7UL,
+                    LengthSeconds = 0.6f,
+                    SampleRate = SampleRate,
+                    Channels = 1,
+                }
+            );
             // The drive compares the clip buffer Web plays with this render, so a clip that Web fills wrongly fails on its length or level.
             if (DspClipSink.TryRenderPcm(syntheticRecipe, out float[] expectedPcm, out int expectedFrames, out int expectedChannels, out int expectedRate, out _))
             {
@@ -142,7 +150,7 @@ namespace WallstopStudios.DxAudio.Validation
 
             _syntheticCue = _ownedObjects.Track(
                 SfxCue.Create(
-                    new SfxCueOptions(new[] { SfxVariant.FromRecipe(syntheticRecipe) })
+                    new SfxCueOptions(new[] { new SfxVariant(syntheticRecipe) })
                     {
                         Key = "smoke-synthetic",
                         MinimumIntervalSeconds = 0f,

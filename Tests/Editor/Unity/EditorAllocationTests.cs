@@ -325,8 +325,8 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             using MadeObjects made = new();
             DspNoiseAsset noise = made.Track(DspNoiseAsset.Create(DspNoiseOptions.Default));
             DspGraphAsset graph = made.Track(DspGraphAsset.Create(new DspGraphOptions { Nodes = new[] { DspGraphNode.ForSource("noise", noise) }, OutputNode = "noise" }));
-            SfxRenderRecipe recipe = new(graph, knobs: new[] { new SfxRenderKnob(new("noise", "gain"), 0.25f) });
-            SfxCue cue = made.Track(SfxCue.Create(new SfxCueOptions(new[] { SfxVariant.FromRecipe(recipe) })));
+            SfxRenderRecipe recipe = new(new(graph) { Knobs = new[] { new SfxRenderKnob(new("noise", "gain"), 0.25f) } });
+            SfxCue cue = made.Track(SfxCue.Create(new SfxCueOptions(new[] { new SfxVariant(recipe) })));
             DspAuditionPanel panel = new(null, null);
             panel.SetTarget(cue);
             Assert.That(panel.TryCaptureBaseline(), Is.True);

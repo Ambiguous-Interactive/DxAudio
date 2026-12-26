@@ -127,7 +127,15 @@ namespace WallstopStudios.DxAudio.Editor
             }
 
             float resolvedSeconds = ResolveGraphDuration(graph, lengthSeconds, sampleRate);
-            SfxRenderRecipe recipe = new(graph, seed, resolvedSeconds, knobs: null, attenuationDecibels: 0f, sampleRate: sampleRate, channels: channels);
+            SfxRenderRecipe recipe = new(
+                new(graph)
+                {
+                    Seed = seed,
+                    LengthSeconds = resolvedSeconds,
+                    SampleRate = sampleRate,
+                    Channels = channels,
+                }
+            );
             string wavAssetPath = BuildSiblingWavPath(graphAssetPath, graph.name, string.Empty);
 
             if (!TryBakeRecipeToPath(graphAssetPath, recipe, wavAssetPath, bitDepth, forceRebake, out AudioClip clip, out DspBakeLogEntry logEntry, out string bakeError))

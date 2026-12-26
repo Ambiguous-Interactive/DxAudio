@@ -621,8 +621,8 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             Assert.That(rootWithModule.HasSourceNodes, Is.True);
             Assert.That(rootWithModule.FindProblems(), Is.Empty);
 
-            SfxRenderRecipe moduleRecipe = new(rootWithModule, seed: 42UL, lengthSeconds: 0.05f);
-            SfxRenderRecipe pastedRecipe = new(pasted, seed: 42UL, lengthSeconds: 0.05f);
+            SfxRenderRecipe moduleRecipe = new(new(rootWithModule) { Seed = 42UL, LengthSeconds = 0.05f });
+            SfxRenderRecipe pastedRecipe = new(new(pasted) { Seed = 42UL, LengthSeconds = 0.05f });
 
             Assert.That(DspClipSink.TryRenderPcm(moduleRecipe, out float[] modulePcm, out _, out _, out _, out string moduleError), Is.True, moduleError);
             Assert.That(DspClipSink.TryRenderPcm(pastedRecipe, out float[] pastedPcm, out _, out _, out _, out string pastedError), Is.True, pastedError);

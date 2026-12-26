@@ -230,6 +230,48 @@ namespace WallstopStudios.DxAudio.Tests
         }
 
         [Test]
+        public void AGraphBakeRendersEachSettingOfTheCall()
+        {
+            string folder = CreateTempAssetFolder();
+            try
+            {
+                DspGraphAsset graph = CreateSavedSynthGraph(folder, out _);
+
+                // Every value differs from its default, so a setting that the bake drops changes the hash.
+                bool isBaked = DspAssetBaker.TryBakeGraph(
+                    graph,
+                    out _,
+                    out DspBakeLogEntry entry,
+                    out string error,
+                    bitDepth: DspWavBitDepth.Pcm16,
+                    seed: 7UL,
+                    lengthSeconds: 0.25f,
+                    sampleRate: 16_000,
+                    channels: 2
+                );
+
+                Assert.That(isBaked, Is.True, error);
+                Assert.That(entry.FrameCount, Is.EqualTo(4_000));
+                Assert.That(entry.SampleRate, Is.EqualTo(16_000));
+                Assert.That(entry.Channels, Is.EqualTo(2));
+                SfxRenderRecipe recipe = new(
+                    new(graph)
+                    {
+                        Seed = 7UL,
+                        LengthSeconds = 0.25f,
+                        SampleRate = 16_000,
+                        Channels = 2,
+                    }
+                );
+                Assert.That(entry.HashHex, Is.EqualTo(DspBakeHash.FormatHex(DspAssetBaker.ComputeRecipeHash(recipe, DspWavBitDepth.Pcm16))));
+            }
+            finally
+            {
+                DeleteTempAssetFolder(folder);
+            }
+        }
+
+        [Test]
         public void ACueBakeSaysWhichToneCannotPlay()
         {
             string folder = CreateTempAssetFolder();
@@ -239,8 +281,16 @@ namespace WallstopStudios.DxAudio.Tests
                 AssetDatabase.CreateAsset(pad, $"{folder}/Pad.asset");
                 DspGraphAsset graph = DspGraphAsset.Create(new DspGraphOptions { Nodes = new[] { DspGraphNode.ForSource("pad", pad) }, OutputNode = "pad" });
                 AssetDatabase.CreateAsset(graph, $"{folder}/PadGraph.asset");
-                SfxRenderRecipe recipe = new(graph, seed: 11UL, lengthSeconds: 0.2f, sampleRate: 48_000, channels: 1);
-                SfxCue cue = SfxCue.Create(new SfxCueOptions(new[] { SfxVariant.FromRecipe(recipe) }) { Key = "bake-bad-tone" });
+                SfxRenderRecipe recipe = new(
+                    new(graph)
+                    {
+                        Seed = 11UL,
+                        LengthSeconds = 0.2f,
+                        SampleRate = 48_000,
+                        Channels = 1,
+                    }
+                );
+                SfxCue cue = SfxCue.Create(new SfxCueOptions(new[] { new SfxVariant(recipe) }) { Key = "bake-bad-tone" });
                 AssetDatabase.CreateAsset(cue, $"{folder}/PadCue.asset");
 
                 Assert.That(DspAssetBaker.TryBakeCueSyntheticVariants(cue, null, out string error), Is.False);
@@ -264,8 +314,16 @@ namespace WallstopStudios.DxAudio.Tests
             try
             {
                 DspGraphAsset graph = CreateSavedSynthGraph(folder, out _);
-                SfxRenderRecipe recipe = new(graph, seed: 11UL, lengthSeconds: 0.2f, sampleRate: 48_000, channels: 1);
-                SfxCue cue = SfxCue.Create(new SfxCueOptions(new[] { SfxVariant.FromRecipe(recipe) }) { Key = "bake-synth-test" });
+                SfxRenderRecipe recipe = new(
+                    new(graph)
+                    {
+                        Seed = 11UL,
+                        LengthSeconds = 0.2f,
+                        SampleRate = 48_000,
+                        Channels = 1,
+                    }
+                );
+                SfxCue cue = SfxCue.Create(new SfxCueOptions(new[] { new SfxVariant(recipe) }) { Key = "bake-synth-test" });
                 string cuePath = $"{folder}/BakeSynthCue.asset";
                 AssetDatabase.CreateAsset(cue, cuePath);
                 AssetDatabase.SaveAssets();
@@ -432,7 +490,17 @@ namespace WallstopStudios.DxAudio.Tests
         {
             using MadeObjects made = new();
             DspGraphAsset graph = CreateLeafFreeGraph(made, out DspChainAsset chain, out _);
-            SfxRenderRecipe recipe = new(graph, 42UL, 1.5f, new[] { new SfxRenderKnob(new("in", "0.drive"), 0.6f), new SfxRenderKnob(new("out", "mix"), 0.9f) }, -6f, 44_100, 2);
+            SfxRenderRecipe recipe = new(
+                new(graph)
+                {
+                    Seed = 42UL,
+                    LengthSeconds = 1.5f,
+                    SampleRate = 44_100,
+                    Channels = 2,
+                    AttenuationDecibels = -6f,
+                    Knobs = new[] { new SfxRenderKnob(new("in", "0.drive"), 0.6f), new SfxRenderKnob(new("out", "mix"), 0.9f) },
+                }
+            );
 
             // A new value re-bakes every stored WAV: change one only with a HashFormatVersion bump.
             Assert.That(DspBakeHash.FormatHex(DspAssetBaker.ComputeGraphHash(graph)), Is.EqualTo("bc99ad39c1f7b511"));

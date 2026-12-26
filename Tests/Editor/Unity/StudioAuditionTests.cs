@@ -35,7 +35,11 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             using MadeObjects made = new();
             AudioClip first = made.Track(AudioClip.Create("First", 8000, 1, 8000, false));
             AudioClip second = made.Track(AudioClip.Create("Second", 8000, 1, 8000, false));
-            SfxCue cue = made.Track(SfxCue.Create(new SfxCueOptions(new[] { null, new SfxVariant(first, 0.25f), new SfxVariant(null), new SfxVariant(second) }) { Volume = 0.5f }));
+            SfxCue cue = made.Track(
+                SfxCue.Create(
+                    new SfxCueOptions(new[] { null, new SfxVariant(new(first) { StartTimeSeconds = 0.25f }), new SfxVariant(new()), new SfxVariant(second) }) { Volume = 0.5f }
+                )
+            );
             DxAudioStudio studio = new(new StudioSelection());
             studio.Load(new Object[] { cue });
             StudioTakes takes = studio.Q<StudioTakes>();

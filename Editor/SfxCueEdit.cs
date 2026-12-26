@@ -9,7 +9,7 @@ namespace WallstopStudios.DxAudio.Editor
 
     /// <summary>A draft of one cue. Edit the list and settings, then apply them together with Undo.</summary>
     /// <remarks>
-    /// Start from the current cue. To add an empty slot use <c>new SfxVariant()</c>. To reorder
+    /// Start from the current cue. To add an empty slot use <c>new SfxVariant(new())</c>. To reorder
     /// or replace a take, edit <see cref="Takes"/>. Read a fresh draft after applying or undoing.
     /// </remarks>
     public sealed class SfxCueEdit

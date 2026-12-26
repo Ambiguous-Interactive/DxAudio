@@ -404,7 +404,7 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             SfxCue cue = varyPlayback
                 ? made.Track(
                     SfxCue.Create(
-                        new SfxCueOptions(new[] { new SfxVariant(Clip(made), 0f, -3f), new SfxVariant(Clip(made)), new SfxVariant(Clip(made)) })
+                        new SfxCueOptions(new[] { new SfxVariant(new(Clip(made)) { AttenuationDecibels = -3f }), new SfxVariant(Clip(made)), new SfxVariant(Clip(made)) })
                         {
                             Variation = variation,
                             MinimumIntervalSeconds = 0f,
@@ -614,7 +614,9 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             using MadeObjects made = new();
             SfxCue footstep = made.Track(
                 SfxCue.Create(
-                    new SfxCueOptions(new[] { new SfxVariant(Clip(made), 0f, 0f, "wood"), new SfxVariant(Clip(made), 0f, -3f, "wood") })
+                    new SfxCueOptions(
+                        new[] { new SfxVariant(new(Clip(made)) { Context = "wood" }), new SfxVariant(new(Clip(made)) { AttenuationDecibels = -3f, Context = "wood" }) }
+                    )
                     {
                         Key = "step",
                         MinimumIntervalSeconds = 0f,
@@ -1340,20 +1342,24 @@ namespace WallstopStudios.DxAudio.Tests.Editor
                 )
             );
             SfxRenderRecipe firstRecipe = new(
-                graph,
-                seed: 101UL,
-                lengthSeconds: 0.1f,
-                knobs: new[] { new SfxRenderKnob(new("hit", "baseFrequencyHz"), 240f) },
-                sampleRate: 16_000,
-                channels: 1
+                new(graph)
+                {
+                    Seed = 101UL,
+                    LengthSeconds = 0.1f,
+                    SampleRate = 16_000,
+                    Channels = 1,
+                    Knobs = new[] { new SfxRenderKnob(new("hit", "baseFrequencyHz"), 240f) },
+                }
             );
             SfxRenderRecipe secondRecipe = new(
-                graph,
-                seed: 202UL,
-                lengthSeconds: 0.1f,
-                knobs: new[] { new SfxRenderKnob(new("hit", "baseFrequencyHz"), 320f) },
-                sampleRate: 16_000,
-                channels: 1
+                new(graph)
+                {
+                    Seed = 202UL,
+                    LengthSeconds = 0.1f,
+                    SampleRate = 16_000,
+                    Channels = 1,
+                    Knobs = new[] { new SfxRenderKnob(new("hit", "baseFrequencyHz"), 320f) },
+                }
             );
             SfxVariation variation = new(true, -50f, 50f, -1.5f, 0f)
             {
@@ -1364,7 +1370,7 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             };
             SfxCue cue = made.Track(
                 SfxCue.Create(
-                    new SfxCueOptions(new[] { SfxVariant.FromRecipe(firstRecipe, startTimeSeconds: 0.01f), SfxVariant.FromRecipe(secondRecipe) })
+                    new SfxCueOptions(new[] { new SfxVariant(new(firstRecipe) { StartTimeSeconds = 0.01f }), new SfxVariant(secondRecipe) })
                     {
                         Variation = variation,
                         Key = "synth-hit",
@@ -1413,7 +1419,22 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             // Reference cue warmed via SfxPlayer.Warm(cue) and an invalid-recipe cue must also allocate zero on Play.
             SfxCue referenceCue = made.Track(
                 SfxCue.Create(
-                    new SfxCueOptions(new[] { SfxVariant.FromRecipe(new SfxRenderRecipe(graph, seed: 303UL, lengthSeconds: 0.1f, sampleRate: 16_000, channels: 1)) })
+                    new SfxCueOptions(
+                        new[]
+                        {
+                            new SfxVariant(
+                                new SfxRenderRecipe(
+                                    new(graph)
+                                    {
+                                        Seed = 303UL,
+                                        LengthSeconds = 0.1f,
+                                        SampleRate = 16_000,
+                                        Channels = 1,
+                                    }
+                                )
+                            ),
+                        }
+                    )
                     {
                         MinimumIntervalSeconds = 0f,
                     }
@@ -1446,7 +1467,16 @@ namespace WallstopStudios.DxAudio.Tests.Editor
                     new SfxCueOptions(
                         new[]
                         {
-                            SfxVariant.FromRecipe(new SfxRenderRecipe(graph, seed: 404UL, lengthSeconds: 0.1f, knobs: new[] { new SfxRenderKnob(new("hit", "missingKnob"), 1f) })),
+                            new SfxVariant(
+                                new SfxRenderRecipe(
+                                    new(graph)
+                                    {
+                                        Seed = 404UL,
+                                        LengthSeconds = 0.1f,
+                                        Knobs = new[] { new SfxRenderKnob(new("hit", "missingKnob"), 1f) },
+                                    }
+                                )
+                            ),
                         }
                     )
                     {
@@ -1535,7 +1565,15 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             using MadeObjects made = new();
             DspKarplusStringAsset pluckAsset = made.Track(DspKarplusStringAsset.Create(new DspKarplusStringOptions { FrequencyHz = 260f, DecaySeconds = 0.3f }));
             DspGraphAsset graph = made.Track(DspGraphAsset.Create(new DspGraphOptions { Nodes = new[] { DspGraphNode.ForSource("pluck", pluckAsset) }, OutputNode = "pluck" }));
-            SfxRenderRecipe baseRecipe = new(graph, seed: 505UL, lengthSeconds: 0.1f, sampleRate: 16_000, channels: 1);
+            SfxRenderRecipe baseRecipe = new(
+                new(graph)
+                {
+                    Seed = 505UL,
+                    LengthSeconds = 0.1f,
+                    SampleRate = 16_000,
+                    Channels = 1,
+                }
+            );
             SfxVariant[] variants = SfxVariant.FromRecipeVariations(baseRecipe, 4, new[] { new SfxRenderKnobRange(new("pluck", "frequencyHz"), 200f, 340f) });
             SfxCue cue = made.Track(SfxCue.Create(new SfxCueOptions(variants) { Key = "multi-pluck", MinimumIntervalSeconds = 0f }));
             SfxPlayer player = SfxPlayer(made, SfxLibrary.Create(new(cue) { VoiceCount = 1 }));
@@ -1574,7 +1612,14 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             AudioClip tileA = Clip(made);
             SfxCue footstep = made.Track(
                 SfxCue.Create(
-                    new SfxCueOptions(new[] { new SfxVariant(woodA, 0f, 0f, "wood/walk"), new SfxVariant(woodB, 0f, 0f, "wood/walk"), new SfxVariant(tileA, 0f, 0f, "tile/walk") })
+                    new SfxCueOptions(
+                        new[]
+                        {
+                            new SfxVariant(new(woodA) { Context = "wood/walk" }),
+                            new SfxVariant(new(woodB) { Context = "wood/walk" }),
+                            new SfxVariant(new(tileA) { Context = "tile/walk" }),
+                        }
+                    )
                     {
                         Variation = new SfxVariation { UseShuffle = useShuffle },
                         Key = "footstep-alloc",

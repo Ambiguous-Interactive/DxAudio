@@ -10,6 +10,7 @@ namespace WallstopStudios.DxAudio.Tests.Editor
         private static readonly object[] Numbers = { 0f, float.NaN, float.PositiveInfinity, 0.3f, 0.7f, 1.7f, 25f, 310f, 1_500f, -7f };
         private static readonly object[] WideNumbers = { 0d, double.NaN, 12.5d };
         private static readonly object[] WholeNumbers = { 0, -7, 2, 3, 5, 9, 100 };
+        private static readonly object[] Seeds = { 0UL, 1UL, 81UL, ulong.MaxValue };
         private static readonly object[] Switches = { false, true };
         private static readonly object[] Texts = { null, string.Empty, "wood" };
         private static readonly object[] Variations = { new SfxVariation(), new SfxVariation(true, -50f, 50f, -3f, 0f) };
@@ -79,6 +80,7 @@ namespace WallstopStudios.DxAudio.Tests.Editor
                     : settingType == typeof(int) ? WholeNumbers
                     : settingType == typeof(float) ? Numbers
                     : settingType == typeof(double) ? WideNumbers
+                    : settingType == typeof(ulong) ? Seeds
                     : settingType == typeof(SfxVariation) ? Variations
                     : settingType == typeof(DspStepPattern) ? Patterns
                     : settingType == typeof(DspScale) ? Scales

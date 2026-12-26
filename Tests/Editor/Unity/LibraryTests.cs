@@ -37,7 +37,7 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             using MadeObjects made = new();
             AudioClip clip = Clip(made);
             MusicTrack track = made.Track(MusicTrack.Create(new MusicTrackOptions(clip) { StartTimeSeconds = invalid }));
-            SfxVariant take = new(clip, invalid);
+            SfxVariant take = new(new(clip) { StartTimeSeconds = invalid });
             Assert.That(track.StartTimeSeconds, Is.Zero);
             Assert.That(take.PlaybackStartSeconds, Is.Zero);
             Assert.That(AudioClipStart.Clamped(invalid, 0.2f), Is.Zero);
@@ -110,7 +110,7 @@ namespace WallstopStudios.DxAudio.Tests.Editor
         {
             using MadeObjects made = new();
             SfxCue step = made.Track(SfxCue.Create(new SfxCueOptions(new[] { Variant(made) }) { Key = "step" }));
-            SfxCue silent = made.Track(SfxCue.Create(new SfxCueOptions(new[] { new SfxVariant() }) { Key = "silent" }));
+            SfxCue silent = made.Track(SfxCue.Create(new SfxCueOptions(new[] { new SfxVariant(new()) }) { Key = "silent" }));
             SfxLibrary library = made.Track(SfxLibrary.Create(new(step, silent, null)));
 
             Assert.That(library.TryGetCue("step", out SfxCue found), Is.True);
@@ -167,7 +167,7 @@ namespace WallstopStudios.DxAudio.Tests.Editor
         {
             using MadeObjects made = new();
             AudioClip clip = Clip(made, seconds: 1f);
-            SfxVariant overshoot = new(clip, startTimeSeconds: 5f);
+            SfxVariant overshoot = new(new(clip) { StartTimeSeconds = 5f });
             SfxCue oneShot = made.Track(SfxCue.Create(new SfxCueOptions(new[] { overshoot })));
             SfxCue loop = made.Track(SfxCue.Create(new SfxCueOptions(new[] { overshoot }) { Loop = true }));
 
@@ -182,8 +182,8 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             const int Seed = 81;
             const float Jitter = 0.08f;
             using MadeObjects made = new();
-            SfxVariant[] variants = { Variant(made), new SfxVariant(), Variant(made), Variant(made) };
-            SfxCue empty = made.Track(SfxCue.Create(new SfxCueOptions(new[] { new SfxVariant() })));
+            SfxVariant[] variants = { Variant(made), new SfxVariant(new()), Variant(made), Variant(made) };
+            SfxCue empty = made.Track(SfxCue.Create(new SfxCueOptions(new[] { new SfxVariant(new()) })));
             SfxCue cue = made.Track(
                 SfxCue.Create(
                     new SfxCueOptions(variants)
@@ -223,7 +223,7 @@ namespace WallstopStudios.DxAudio.Tests.Editor
         public void ALoopFollowsTheLeaderWhenItsTakeIsKnown()
         {
             using MadeObjects made = new();
-            SfxVariant[] variants = { new(Clip(made), 0.1f), new(Clip(made), 0.2f) };
+            SfxVariant[] variants = { new(new(Clip(made)) { StartTimeSeconds = 0.1f }), new(new(Clip(made)) { StartTimeSeconds = 0.2f }) };
             SfxCue lead = made.Track(SfxCue.Create(new SfxCueOptions(variants)));
             SfxCue loop = made.Track(SfxCue.Create(new SfxCueOptions(variants) { Loop = true, FollowsTakeOf = lead }));
             SfxPlaybackResolver resolver = new();
@@ -393,7 +393,7 @@ namespace WallstopStudios.DxAudio.Tests.Editor
         {
             using MadeObjects made = new();
             AudioClip clip = Clip(made);
-            SfxVariant take = new(clip, 0f, -6f);
+            SfxVariant take = new(new(clip) { AttenuationDecibels = -6f });
             SfxVariation variation = new(true, 0f, 0f, -3f, -3f)
             {
                 UseLowPass = true,

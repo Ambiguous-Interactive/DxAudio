@@ -135,7 +135,15 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             IReadOnlyList<string> problems = graph.FindProblems();
             Assert.That(problems.Count, Is.EqualTo(0));
 
-            SfxRenderRecipe recipe = new(graph, 77UL, 2f, null, 0f, 48_000, 1);
+            SfxRenderRecipe recipe = new(
+                new(graph)
+                {
+                    Seed = 77UL,
+                    LengthSeconds = 2f,
+                    SampleRate = 48_000,
+                    Channels = 1,
+                }
+            );
             Assert.That(DspClipSink.TryRenderPcm(recipe, out float[] pcm, out int frames, out int channels, out int sampleRate, out string error), Is.True, error);
             Assert.That(pcm != null, Is.True);
             Assert.That(frames, Is.EqualTo(96_000));
