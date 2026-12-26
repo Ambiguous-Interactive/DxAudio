@@ -7,7 +7,7 @@ namespace WallstopStudios.DxAudio.Tests.Editor
     /// <summary>Finds the settings of a type by reflection, and values to try on each, so a test covers a new setting with no change.</summary>
     internal static class SettingValues
     {
-        private static readonly object[] Numbers = { 0f, float.NaN, float.PositiveInfinity, 0.3f, 0.7f, 1.7f, 25f, 310f, 1_500f, -7f };
+        private static readonly object[] Numbers = { 0f, float.NaN, float.PositiveInfinity, 0.3f, 0.7f, 1.7f, 25f, 310f, 1_500f, -7f, -200f };
         private static readonly object[] WideNumbers = { 0d, double.NaN, 12.5d };
         private static readonly object[] WholeNumbers = { 0, -7, 2, 3, 5, 9, 100 };
         private static readonly object[] Seeds = { 0UL, 1UL, 81UL, ulong.MaxValue };

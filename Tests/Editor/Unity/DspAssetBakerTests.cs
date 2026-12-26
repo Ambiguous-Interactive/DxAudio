@@ -243,7 +243,7 @@ namespace WallstopStudios.DxAudio.Tests
                     out _,
                     out DspBakeLogEntry entry,
                     out string error,
-                    bitDepth: DspWavBitDepth.Pcm16,
+                    bitDepth: DspWavBitDepth.Pcm24,
                     seed: 7UL,
                     lengthSeconds: 0.25f,
                     sampleRate: 16_000,
@@ -263,7 +263,7 @@ namespace WallstopStudios.DxAudio.Tests
                         Channels = 2,
                     }
                 );
-                Assert.That(entry.HashHex, Is.EqualTo(DspBakeHash.FormatHex(DspAssetBaker.ComputeRecipeHash(recipe, DspWavBitDepth.Pcm16))));
+                Assert.That(entry.HashHex, Is.EqualTo(DspBakeHash.FormatHex(DspAssetBaker.ComputeRecipeHash(recipe, DspWavBitDepth.Pcm24))));
             }
             finally
             {

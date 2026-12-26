@@ -480,6 +480,12 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             Assert.That(legacy.HasRecipe, Is.False);
             Assert.That(legacy.IsPlayable, Is.False);
             Assert.That(legacy.StartTimeSeconds, Is.EqualTo(0.125f));
+
+            SfxRenderRecipe partial = JsonUtility.FromJson<SfxRenderRecipe>("{\"_seed\":5}");
+            Assert.That(partial.Seed, Is.EqualTo(5UL));
+            Assert.That(partial.IsEnabled, Is.False);
+            Assert.That(partial.LengthSeconds, Is.EqualTo(SfxRenderRecipe.DefaultLengthSeconds));
+            Assert.That(partial.Knobs, Is.Empty);
         }
 
         [Test]
@@ -489,7 +495,7 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             AudioClip clip = made.Track(AudioClip.Create("First take", 800, 1, 8_000, stream: false));
             DspGraphAsset graph = CreateImpactGraph(made);
             SfxVariant recorded = new(clip);
-            SfxVariant synthetic = new SfxVariant(new SfxRenderRecipe(new(graph) { Seed = 4UL, LengthSeconds = 0.2f }));
+            SfxVariant synthetic = new(new SfxRenderRecipe(new(graph) { Seed = 4UL, LengthSeconds = 0.2f }));
             SfxCue cue = made.Track(SfxCue.Create(new SfxCueOptions(new[] { null, new SfxVariant(new()), recorded, null, synthetic })));
             Assert.That(cue.IsPlayable, Is.True);
             Assert.That(cue.PlayableVariantCount, Is.EqualTo(2));

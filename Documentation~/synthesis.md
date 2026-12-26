@@ -100,7 +100,7 @@ SfxVariant[] takes = SfxVariant.FromRecipeVariations(recipe, 4, ranges);
 SfxCue cue = SfxCue.Create(new SfxCueOptions(takes) { Key = "kick" });
 ```
 
-To give those takes a context, a level or a start time, pass `new(recipe) { Context = "wood" }` in place of `recipe`.
+To give those takes a context, a level or a start time, add options at the end, such as `new() { Context = "wood" }`.
 
 To hold a pure tone, use a **PolyBLEP Oscillator** as the source and set its **Waveform** to **Sine**. A sine has
 no harmonics, and it starts at frame zero. The other waveforms add 8 samples of delay.

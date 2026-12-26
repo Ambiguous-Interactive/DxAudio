@@ -85,14 +85,18 @@ namespace WallstopStudios.DxAudio
         /// <summary>Unity makes a saved take with this constructor.</summary>
         private SfxVariant() { }
 
-        /// <summary>Makes <paramref name="variantCount"/> takes that each render the recipe of <paramref name="take"/> with another seed and other knobs.</summary>
+        /// <summary>Makes <paramref name="variantCount"/> takes that each render <paramref name="baseRecipe"/> with another seed and other knobs.</summary>
         /// <remarks>
         /// Each valid entry of <paramref name="variationRanges"/> gives its parameter one value in each take. The same recipe and ranges give the same takes.
-        /// The other options of <paramref name="take"/> apply to every take, except its clip, which would play in place of each recipe.
+        /// Every take has the start time, attenuation and context of <paramref name="options"/>, whose clip and recipe are not used. No recipe gives no takes.
         /// </remarks>
-        public static SfxVariant[] FromRecipeVariations(in SfxVariantOptions take, int variantCount, IReadOnlyList<SfxRenderKnobRange> variationRanges = null)
+        public static SfxVariant[] FromRecipeVariations(
+            SfxRenderRecipe baseRecipe,
+            int variantCount,
+            IReadOnlyList<SfxRenderKnobRange> variationRanges = null,
+            in SfxVariantOptions options = new()
+        )
         {
-            SfxRenderRecipe baseRecipe = take.Recipe;
             if (baseRecipe == null || variantCount <= 0)
             {
                 return Array.Empty<SfxVariant>();
@@ -150,7 +154,7 @@ namespace WallstopStudios.DxAudio
 
             int staticCount = staticKnobs != null ? staticKnobs.Count : 0;
             List<SfxRenderKnob> knobs = new(staticCount + rangeCount);
-            SfxVariantOptions options = take.WithClip(null);
+            SfxVariantOptions take = options.WithClip(null);
 
             for (int variantIndex = 0; variantIndex < variantCount; ++variantIndex)
             {
@@ -170,7 +174,7 @@ namespace WallstopStudios.DxAudio
                     knobs.Add(new SfxRenderKnob(plan.Range.Address, sampled));
                 }
 
-                options.Recipe = new SfxRenderRecipe(
+                take.Recipe = new SfxRenderRecipe(
                     new(baseRecipe.Graph)
                     {
                         Seed = variantSeed,
@@ -181,7 +185,7 @@ namespace WallstopStudios.DxAudio
                         Knobs = knobs,
                     }
                 );
-                variants[variantIndex] = new SfxVariant(options);
+                variants[variantIndex] = new SfxVariant(take);
             }
 
             return variants;

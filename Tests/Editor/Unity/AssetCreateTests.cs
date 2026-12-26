@@ -405,6 +405,20 @@ namespace WallstopStudios.DxAudio.Tests.Editor
         }
 
         [Test]
+        public void UnityMakesASavedRecipeThatIsNotEnabledWithTheDefaultLength()
+        {
+            SfxRenderRecipe recipe = (SfxRenderRecipe)Activator.CreateInstance(typeof(SfxRenderRecipe), nonPublic: true);
+            Assert.That(recipe.IsEnabled, Is.False);
+            Assert.That(recipe.HasValidFormat, Is.True);
+            Assert.That(recipe.LengthSeconds, Is.EqualTo(SfxRenderRecipe.DefaultLengthSeconds));
+            Assert.That(recipe.Knobs, Is.Empty);
+
+            SfxVariant take = (SfxVariant)Activator.CreateInstance(typeof(SfxVariant), nonPublic: true);
+            Assert.That(take.HasRecipe, Is.False);
+            Assert.That(take.IsPlayable, Is.False);
+        }
+
+        [Test]
         public void ARecipeFromCodeIsEnabledAndCopiesItsKnobs()
         {
             List<SfxRenderKnob> knobs = new() { new SfxRenderKnob(new("tone", "gain"), 0.25f) };
@@ -415,10 +429,10 @@ namespace WallstopStudios.DxAudio.Tests.Editor
         }
 
         [Test]
-        public void TheVariationsOfARecipeKeepItsOtherSettingsAndThoseOfTheTake()
+        public void TheVariationsOfARecipeKeepItsOtherSettingsAndTakeTheOptions()
         {
             using MadeObjects made = new();
-            SfxRenderRecipeOptions options = new(made.Track(DspGraphAsset.Create(new())))
+            SfxRenderRecipeOptions settings = new(made.Track(DspGraphAsset.Create(new())))
             {
                 Seed = 9UL,
                 LengthSeconds = 0.25f,
@@ -427,7 +441,8 @@ namespace WallstopStudios.DxAudio.Tests.Editor
                 AttenuationDecibels = -6f,
                 Knobs = new[] { new SfxRenderKnob(new("tone", "gain"), 0.25f), new SfxRenderKnob(new("tone", "frequencyHz"), 100f) },
             };
-            SfxVariantOptions take = new(new SfxRenderRecipe(options))
+            SfxRenderRecipe baseRecipe = new(settings);
+            SfxVariantOptions options = new(new SfxRenderRecipe(new()))
             {
                 Clip = made.Track(AudioClip.Create("clip", 1, 1, 8_000, stream: false)),
                 StartTimeSeconds = 0.01f,
@@ -436,10 +451,10 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             };
             SfxRenderKnobRange[] ranges = { new(new("tone", "frequencyHz"), 200f, 340f) };
 
-            SfxVariant[] variations = SfxVariant.FromRecipeVariations(take, 3, ranges);
+            SfxVariant[] variations = SfxVariant.FromRecipeVariations(baseRecipe, 3, ranges, options);
 
             Assert.That(variations, Has.Length.EqualTo(3));
-            HashSet<ulong> seeds = new() { options.Seed };
+            HashSet<ulong> seeds = new() { settings.Seed };
             HashSet<float> pitches = new();
             foreach (SfxVariant variation in variations)
             {
@@ -449,7 +464,7 @@ namespace WallstopStudios.DxAudio.Tests.Editor
                 Assert.That(variation.Context, Is.EqualTo("wood"));
 
                 SfxRenderRecipe recipe = variation.Recipe;
-                Assert.That(recipe.Graph == options.Graph, Is.True);
+                Assert.That(recipe.Graph == settings.Graph, Is.True);
                 Assert.That(recipe.LengthSeconds, Is.EqualTo(0.25f));
                 Assert.That(recipe.SampleRate, Is.EqualTo(16_000));
                 Assert.That(recipe.Channels, Is.EqualTo(2));
@@ -462,9 +477,9 @@ namespace WallstopStudios.DxAudio.Tests.Editor
                 Assert.That(pitches.Add(recipe.Knobs[1].Value), Is.True, "each take has its own pitch");
             }
 
-            Assert.That(SfxVariant.FromRecipeVariations(take, 0, ranges), Is.Empty);
-            Assert.That(SfxVariant.FromRecipeVariations(take, -1, ranges), Is.Empty);
-            Assert.That(SfxVariant.FromRecipeVariations(take.WithRecipe(null), 3, ranges), Is.Empty);
+            Assert.That(SfxVariant.FromRecipeVariations(baseRecipe, 0, ranges, options), Is.Empty);
+            Assert.That(SfxVariant.FromRecipeVariations(baseRecipe, -1, ranges, options), Is.Empty);
+            Assert.That(SfxVariant.FromRecipeVariations(null, 3, ranges, options), Is.Empty);
         }
 
         [TestCase(typeof(MusicDuckOptions))]
