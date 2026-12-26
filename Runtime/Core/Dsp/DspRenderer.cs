@@ -1716,7 +1716,8 @@ namespace WallstopStudios.DxAudio
 
                 if (accepted)
                 {
-                    _hit = _hit || !level;
+                    // MarkApplied finds the role of a direct write.
+                    _hit = _hit || (channel != null && !level);
                     if (TrackLiveParameters && (channel == null || level || isGate))
                     {
                         MarkApplied(null, stage, key, value);

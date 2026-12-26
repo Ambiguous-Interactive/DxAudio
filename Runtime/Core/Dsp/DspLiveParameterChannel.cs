@@ -705,8 +705,13 @@ namespace WallstopStudios.DxAudio
             if (bits != Empty)
             {
                 previous = new();
-                int edge = Interlocked.Exchange(ref _edges[slot], Empty);
-                if (AreOpposite(edge, BitConverter.Int32BitsToSingle(update.Bits)))
+                int edge = Volatile.Read(ref _edges[slot]);
+                // A writer stores the edge before it replaces the value. Until then the edge is still pending as its own update.
+                if (
+                    edge != Volatile.Read(ref _pending[slot])
+                    && Interlocked.CompareExchange(ref _edges[slot], Empty, edge) == edge
+                    && AreOpposite(edge, BitConverter.Int32BitsToSingle(update.Bits))
+                )
                 {
                     update.Edge = BitConverter.Int32BitsToSingle(edge);
                 }

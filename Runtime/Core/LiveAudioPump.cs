@@ -319,23 +319,23 @@ namespace WallstopStudios.DxAudio
         /// <summary>Joins the audio before the cut to the chunk that the graph just rendered.</summary>
         private void Splice(ILiveAudioSink sink, long queueEnd, bool hit)
         {
-            int frames = (int)Math.Min(queueEnd - FrameCursor, hit ? _spliceFrames : Math.Min(_spliceFrames, ChunkFrames));
-            if (!hit)
+            int frames = (int)Math.Min(queueEnd - FrameCursor, _spliceFrames);
+            if (hit)
             {
-                CrossfadeInto(_chunkBuffer, frames);
-                return;
+                // Fade to the end of the old queue instead, so that the attack of the hit after it stays sharp.
+                int start = (int)((queueEnd - frames) % _queueFrames);
+                int first = Math.Min(frames, _queueFrames - start);
+                Array.Copy(_queue, start * Channels, _splice, 0, first * Channels);
+                Array.Copy(_queue, 0, _splice, first * Channels, (frames - first) * Channels);
+                CrossfadeInto(_splice, frames);
+                if (sink.TryPush(_splice, frames, out _))
+                {
+                    Remember(_splice, frames);
+                    return;
+                }
             }
 
-            // Fade to the end of the old queue instead, so that the attack of the hit after it stays sharp.
-            int start = (int)((queueEnd - frames) % _queueFrames);
-            int first = Math.Min(frames, _queueFrames - start);
-            Array.Copy(_queue, start * Channels, _splice, 0, first * Channels);
-            Array.Copy(_queue, 0, _splice, first * Channels, (frames - first) * Channels);
-            CrossfadeInto(_splice, frames);
-            if (sink.TryPush(_splice, frames, out _))
-            {
-                Remember(_splice, frames);
-            }
+            CrossfadeInto(_chunkBuffer, Math.Min(frames, ChunkFrames));
         }
 
         /// <summary>Fades the first frames of <paramref name="next"/> in over the old audio at the cursor.</summary>

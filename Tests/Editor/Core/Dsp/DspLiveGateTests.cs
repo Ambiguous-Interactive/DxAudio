@@ -468,6 +468,40 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             return source.Heard("gate");
         }
 
+        [TestCase("frequencyHz", 500f, ExpectedResult = false, TestName = "A level that two effects share is not a hit")]
+        [TestCase("0.frequencyHz", 500f, ExpectedResult = false, TestName = "A level of one effect is not a hit")]
+        [TestCase("gate", 1f, ExpectedResult = true, TestName = "A gate that two effects share is a hit")]
+        [TestCase("trigger", 1f, ExpectedResult = true, TestName = "A trigger that two effects share is a hit")]
+        [TestCase("3.trigger", 1f, ExpectedResult = true, TestName = "A trigger of one effect is a hit")]
+        public bool ADirectWriteToARackKnowsItsRole(string key, float value)
+        {
+            DspGraph graph = GraphOf(new Tones());
+            _ = AddRack(graph, new DspFilter(), new DspFilter(), new Shutter(), new Shutter());
+            DspLiveGraphProducer producer = new();
+            Assert.That(producer.TryPrepare(graph, SampleRate, CallbackFrames, 1, 7UL), Is.True);
+            Assert.That(producer.Renderer.TakeHit(), Is.False);
+            Assert.That(producer.TryApplyParameter(new("rack", key), value), Is.True);
+            return producer.Renderer.TakeHit();
+        }
+
+        [Test]
+        public void AHitWithoutItsCrossfadeStillDoesNotClick()
+        {
+            // The sink takes the chunk, but not the crossfade before it.
+            DspLiveGraphProducer producer = PrepareGate("note", out _, out _);
+            NativeLiveAudioRingSink ring = new();
+            Assert.That(ring.TryOpen(SampleRate, 1), Is.True);
+            LiveAudioPump pump = new();
+            Assert.That(pump.TryPrepare(SampleRate, 1), Is.True);
+            OtherSink sink = new(ring, 0d) { RefusedFrames = 240 };
+            _ = pump.Pump(producer, sink, () => 0d);
+            Assert.That(producer.TryApplyParameter(Trigger, 1f), Is.True);
+            Assert.That(pump.TryNotifyParameterChanged(producer, sink, () => 0d), Is.True);
+            float[] heard = new float[4_800];
+            Assert.That(ring.ReadBlock(heard, heard.Length, 1), Is.EqualTo(heard.Length));
+            Assert.That(LargestStep(heard, 1, 0), Is.LessThanOrEqualTo((float)(Tones.FrequencyHz(0) * 2d * Math.PI / SampleRate) + (2f / 240f)));
+        }
+
         [Test]
         public void ALevelAfterAnOldHitStillCrossfades()
         {
@@ -755,6 +789,8 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             public double BufferedSeconds => _ring.BufferedSeconds;
             public int UnderrunCount => _ring.UnderrunCount;
 
+            public int RefusedFrames { get; set; }
+
             private readonly NativeLiveAudioRingSink _ring;
             private readonly double _extraSeconds;
 
@@ -766,7 +802,8 @@ namespace WallstopStudios.DxAudio.Tests.Editor
 
             public bool TryPush(float[] interleavedBuffer, int frameCount, out double bufferedSeconds)
             {
-                return _ring.TryPush(interleavedBuffer, frameCount, out bufferedSeconds);
+                bufferedSeconds = _ring.BufferedSeconds;
+                return frameCount != RefusedFrames && _ring.TryPush(interleavedBuffer, frameCount, out bufferedSeconds);
             }
 
             public bool TrySetVolume(float volume)

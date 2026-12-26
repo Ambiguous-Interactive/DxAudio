@@ -74,7 +74,7 @@ namespace WallstopStudios.DxAudio
 
         internal int PlaybackVersion => Volatile.Read(ref _playbackVersion);
 
-        /// <summary>Whether a flush has a free segment. The device only frees segments, so a flush right after this succeeds.</summary>
+        /// <summary>Whether a flush has a free segment. Only a callback that a stop interrupted can still take one again.</summary>
         internal bool CanFlush => _producerSegment != null && FindRetiredSegment() != null;
 
         private RingSegment[] _segments = Array.Empty<RingSegment>();
