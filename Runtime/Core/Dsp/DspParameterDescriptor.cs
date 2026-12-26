@@ -42,7 +42,8 @@ namespace WallstopStudios.DxAudio
         /// <summary>Whether this write-only parameter is a gate, which stays open until a value below 0.5 closes it.</summary>
         /// <remarks>
         /// A wire writes to a gate when it rises to 0.5 and when it falls below. It writes to another write-only parameter only
-        /// when it rises. A custom node closes its gates in <c>Reset</c>, because each pass starts with them closed.
+        /// when it rises. A live voice opens a held gate again after a change of the output device. A custom node closes its gates
+        /// in <c>Reset</c>, because each pass starts with them closed.
         /// </remarks>
         public bool IsGate { get; }
 

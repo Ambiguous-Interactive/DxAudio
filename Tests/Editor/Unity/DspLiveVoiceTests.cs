@@ -1,6 +1,7 @@
 namespace WallstopStudios.DxAudio.Tests.Editor
 {
     using System;
+    using System.Collections.Generic;
     using System.Threading;
     using NUnit.Framework;
     using UnityEditor;
@@ -328,6 +329,160 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             voice.StopLive();
             Assert.That(graph.TryGetModulationSocket(osc, "gain", out socket), Is.True);
             Assert.That(socket.KnobValue, Is.EqualTo(1f));
+        }
+
+        [TestCase("code", "gate 1", ExpectedResult = true, TestName = "A held gate in a graph from code stays open")]
+        [TestCase("asset", "gate 1", ExpectedResult = true, TestName = "A held gate in an asset stays open")]
+        [TestCase("module", "gate 1", ExpectedResult = true, TestName = "A held gate in a module stays open")]
+        [TestCase("module", "", ExpectedResult = true, TestName = "A gate that a module knob opens starts again")]
+        [TestCase("module", "gate 0", ExpectedResult = false, TestName = "A closed gate stays closed although a module knob opens it")]
+        [TestCase("asset", "gate 1,gate 0", ExpectedResult = false, TestName = "A closed gate stays closed")]
+        [TestCase("asset", "trigger 1", ExpectedResult = false, TestName = "A spent trigger of an envelope stays spent")]
+        [TestCase("asset", "gate 1,stop", ExpectedResult = false, TestName = "A stop closes the gate for the next start")]
+        public bool AHeldGateSurvivesADeviceChange(string origin, string before)
+        {
+            using MadeObjects made = new();
+            DspLiveVoice voice = CreateVoice(made);
+            DspEnvelopeAsset envelope = made.Track(DspEnvelopeAsset.Create(new() { SustainLevel = 0.5f }));
+            DspGraphAsset asset = made.Track(
+                DspGraphAsset.Create(
+                    new()
+                    {
+                        Nodes = new[] { DspGraphNode.ForSource("note", envelope) },
+                        OutputNode = "note",
+                        ExposedKnobs = new[] { new DspExposedKnob("hold", new("note", "gate"), 0f, 0f, 1f) },
+                    }
+                )
+            );
+            bool isModule = string.Equals(origin, "module", StringComparison.Ordinal);
+            if (isModule)
+            {
+                asset = made.Track(
+                    DspGraphAsset.Create(new() { Nodes = new[] { DspGraphNode.ForModule("pad", asset, new[] { new DspKnobValue("hold", 1f) }) }, OutputNode = "pad" })
+                );
+            }
+
+            if (string.Equals(origin, "code", StringComparison.Ordinal))
+            {
+                Assert.That(asset.TryCreateGraph(out DspGraph graph), Is.True);
+                Assert.That(voice.TryPrepare(graph, 32_000, 2, 1UL, long.MaxValue, out string error), Is.True, error);
+            }
+            else
+            {
+                Assert.That(voice.TryPrepare(asset, 1UL), Is.True);
+            }
+
+            Assert.That(voice.StartLive(), Is.True);
+            foreach (string step in before.Split(',', StringSplitOptions.RemoveEmptyEntries))
+            {
+                string[] words = step.Split(' ');
+                if (words.Length == 1)
+                {
+                    voice.StopLive();
+                    continue;
+                }
+
+                Assert.That(voice.TrySetParameter(new(isModule ? "pad/note" : "note", words[0]), words[1][0] - '0'), Is.True);
+                _ = SecondsLater(voice);
+            }
+
+            voice.OnAudioConfigurationChanged(deviceChanged: true);
+            Assert.That(voice.StartLive(), Is.True);
+            float level = SecondsLater(voice);
+            Assert.That(level, Is.EqualTo(level == 0f ? 0f : 0.5f).Within(0.01f));
+            voice.StopLive();
+            return 0f < level;
+
+            static float SecondsLater(DspLiveVoice voice)
+            {
+                float[] block = new float[256 * voice.Channels];
+                for (int frame = 0; frame < voice.SampleRate; frame += 256)
+                {
+                    _ = voice.Pump();
+                    voice.ProcessBuffer(block, voice.Channels);
+                }
+
+                return block[^1];
+            }
+        }
+
+        [TestCase(true, false, ExpectedResult = 0, TestName = "A pending gate does not fire a trigger")]
+        [TestCase(false, true, ExpectedResult = 0, TestName = "A pending trigger does not open a gate")]
+        [TestCase(true, true, ExpectedResult = 1, TestName = "A pending gate still opens a gate")]
+        [TestCase(false, false, ExpectedResult = 1, TestName = "A pending trigger still fires a trigger")]
+        public int AReloadChecksTheRoleOfAPendingWrite(bool wasAGate, bool isAGate)
+        {
+            using MadeObjects made = new();
+            DspLiveVoice voice = CreateVoice(made);
+            CallbackSource source = new();
+            source.RegisterHit(wasAGate);
+            DspGraph graph = new();
+            Assert.That(graph.TryAddSource(source, "osc", out _), Is.True);
+            Assert.That(voice.TryPrepare(graph, 32_000, 2, 1UL, long.MaxValue, out string error), Is.True, error);
+            Assert.That(voice.TrySetParameter(new("osc", "hit"), 1f), Is.True);
+            source.DuringSetup = () => source.RegisterHit(isAGate);
+            voice.OnAudioConfigurationChanged(deviceChanged: true);
+            Assert.That(voice.StartLive(), Is.True);
+            int hits = source.Hits;
+            voice.StopLive();
+            return hits;
+        }
+
+        [TestCase(true, ExpectedResult = "gate gate", TestName = "A pending shared gate still opens both gates")]
+        [TestCase(false, ExpectedResult = "", TestName = "A pending shared gate does not fire a trigger of the second effect")]
+        public string AReloadChecksEveryRoleOfASharedKey(bool isAGate)
+        {
+            using MadeObjects made = new();
+            DspLiveVoice voice = CreateVoice(made);
+            List<string> heard = new();
+            HitEffect second = new(heard);
+            DspChain rack = new();
+            rack.Add(new HitEffect(heard));
+            rack.Add(second);
+            DspGraph graph = new();
+            Assert.That(graph.TryAddSource(new CallbackSource(), "osc", out int source), Is.True);
+            Assert.That(graph.TryAddNode(rack, "rack", out int node), Is.True);
+            Assert.That(graph.TryAddEdge(source, node), Is.True);
+            Assert.That(voice.TryPrepare(graph, 32_000, 2, 1UL, long.MaxValue, out string error), Is.True, error);
+            Assert.That(voice.TrySetParameter(new("rack", "hit"), 1f), Is.True);
+            second.DuringSetup = () => second.RegisterHit(isAGate);
+            voice.OnAudioConfigurationChanged(deviceChanged: true);
+            Assert.That(voice.StartLive(), Is.True);
+            voice.StopLive();
+            return string.Join(" ", heard);
+        }
+
+        [TestCase("", ExpectedResult = 2, TestName = "A gate that stays a gate opens again")]
+        [TestCase("trigger", ExpectedResult = 1, TestName = "A gate that became a trigger does not fire")]
+        [TestCase("unknown", ExpectedResult = 1, TestName = "A gate that lost its descriptor does not fire")]
+        [TestCase("gain", ExpectedResult = 2, TestName = "A level that became a trigger does not fire")]
+        public int AReloadChecksTheRoleOfAControl(string change)
+        {
+            using MadeObjects made = new();
+            DspLiveVoice voice = CreateVoice(made);
+            CallbackSource source = new();
+            source.RegisterHit(isGate: true);
+            DspGraph graph = new();
+            Assert.That(graph.TryAddSource(source, "osc", out _), Is.True);
+            Assert.That(voice.TryPrepare(graph, 32_000, 2, 1UL, long.MaxValue, out string error), Is.True, error);
+            Assert.That(voice.StartLive(), Is.True);
+            Assert.That(voice.TrySetParameter(new("osc", "hit"), 1f), Is.True);
+            Assert.That(!string.Equals(change, "gain", StringComparison.Ordinal) || voice.TrySetParameter(new("osc", "gain"), 0.5f), Is.True);
+            _ = voice.Pump();
+            Assert.That(source.Hits, Is.EqualTo(1));
+            source.DuringSetup = change switch
+            {
+                "trigger" => () => source.RegisterHit(isGate: false),
+                "unknown" => () => source.HideDescriptor = source.Hidden = true,
+                "gain" => source.MakeGainWriteOnly,
+                _ => null,
+            };
+            voice.OnAudioConfigurationChanged(deviceChanged: true);
+            Assert.That(voice.IsPlaying, Is.True);
+            _ = voice.Pump();
+            int hits = source.Hits;
+            voice.StopLive();
+            return hits;
         }
 
         [TestCase(true)]
@@ -1645,7 +1800,12 @@ namespace WallstopStudios.DxAudio.Tests.Editor
                         _gain = RejectMute && value == 0f ? throw new InvalidOperationException("Mute failed") : value;
                     }
                 );
-                RegisterWriteOnlyParameter("hit", _ =>
+                RegisterHit(isGate: false);
+            }
+
+            public void RegisterHit(bool isGate)
+            {
+                RegisterWriteOnlyParameter(new DspParameterDescriptor("hit", "Hit", 0f, 1f, 0f, isGate: isGate), _ =>
                 {
                     ++Hits;
                     GainAtHit = _gain;
@@ -1695,6 +1855,34 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             protected override void PrepareCore(int sampleRate, int maxBlockSize, int channels)
             {
                 ++Preparations;
+                DuringSetup?.Invoke();
+            }
+        }
+
+        private sealed class HitEffect : DspEffect
+        {
+            public override string DisplayName => "Hit";
+            public Action DuringSetup { get; set; }
+
+            private readonly List<string> _heard;
+
+            public HitEffect(List<string> heard)
+            {
+                _heard = heard;
+                RegisterHit(isGate: true);
+            }
+
+            public void RegisterHit(bool isGate)
+            {
+                RegisterWriteOnlyParameter(new DspParameterDescriptor("hit", "Hit", 0f, 1f, 0f, isGate: isGate), _ => _heard.Add(isGate ? "gate" : "trigger"));
+            }
+
+            public override void Reset() { }
+
+            public override void Process(float[] buffer, int offset, int count, int channels) { }
+
+            protected override void PrepareCore(int sampleRate, int maxBlockSize, int channels)
+            {
                 DuringSetup?.Invoke();
             }
         }

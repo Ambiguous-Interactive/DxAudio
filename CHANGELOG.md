@@ -21,7 +21,7 @@ All notable changes to this package are documented here. The format follows [Kee
 - Add `DspEnvelope`, which holds its level while a gate stays open and fades when it closes, and `DspControlEnvelope`, which moves a parameter the same way, with a `DspEnvelopeAsset` for both ([#534](https://github.com/Ambiguous-Interactive/DxAudio/issues/534)).
 - Add `DspScale`, a named musical scale or your own notes, and a `Scale` for `DspParticle` and its asset, so that random pitches stay in key ([#537](https://github.com/Ambiguous-Interactive/DxAudio/issues/537)).
 - Add `HighDecayRatio` and `CrossoverHz` to `DspReverb`, its asset and its graph JSON, so that the highs of a room fade before the lows ([#536](https://github.com/Ambiguous-Interactive/DxAudio/issues/536)).
-- Mark a gate parameter with `DspParameterDescriptor.IsGate`, so that a wire closes it where the signal falls, not only opens it where the signal rises ([#534](https://github.com/Ambiguous-Interactive/DxAudio/issues/534)).
+- Mark a gate parameter with `DspParameterDescriptor.IsGate`, so that a wire also closes it where the signal falls, and a live voice hears a quick close and open and holds it through a device change ([#534](https://github.com/Ambiguous-Interactive/DxAudio/issues/534), [#576](https://github.com/Ambiguous-Interactive/DxAudio/issues/576)).
 
 ### Changed
 
@@ -61,6 +61,7 @@ All notable changes to this package are documented here. The format follows [Kee
 
 ### Fixed
 
+- Crossfade the queued audio that `DspLiveVoice.TrySetParameter` replaces, so that the cut does not click ([#576](https://github.com/Ambiguous-Interactive/DxAudio/issues/576)).
 - Let a knob on a module node, or a parameter of a graph JSON document, set the `trigger` of a source such as a drum at each start, so 0 mutes it; it had no effect, so delete the baked WAV of such a graph and bake again ([#575](https://github.com/Ambiguous-Interactive/DxAudio/issues/575)).
 - Keep the exact ceiling of a limiter in a graph JSON export and import; some moved by up to 0.000004 dB ([#548](https://github.com/Ambiguous-Interactive/DxAudio/issues/548)).
 - Show in the Inspector the highest **Lookahead Seconds** of a limiter, 1, and **Gate Pulse Frames** of a step sequencer, 48,000; both took more and played the highest ([#548](https://github.com/Ambiguous-Interactive/DxAudio/issues/548)).

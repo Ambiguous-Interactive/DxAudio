@@ -11,7 +11,8 @@ namespace WallstopStudios.DxAudio
     /// a lock. Once a slot is assigned to a <see cref="DspParameterAddress"/> (either via <see cref="TryBind"/> or
     /// first write), its identity stays immutable so bound slot handles can never be hijacked and concurrent
     /// single-producer / single-consumer reads never observe a torn tuple. Multiple writes to the same parameter before
-    /// draining overwrite the slot's target value in place. A concurrent write either replaces the value being read
+    /// draining overwrite the slot's target value in place. A gate also hears the last value that they replaced on the other
+    /// side of 0.5, so a note that closes and opens again starts again. A concurrent write either replaces the value being read
     /// or stays pending for the next read. Each write can be delivered at most once. Distinct keys beyond
     /// <see cref="Capacity"/> are refused and counted in <see cref="DroppedCount"/>.
     /// </remarks>
@@ -73,6 +74,9 @@ namespace WallstopStudios.DxAudio
 
         private readonly DspParameterAddress[] _addresses;
         private readonly int[] _pending;
+
+        // The value that a pending one replaced on the other side of 0.5, so that a gate hears both.
+        private readonly int[] _edges;
         private readonly int[] _targetHints;
         private readonly DspRenderer.Broadcast[] _partials;
         private readonly bool[] _feedback;
@@ -102,10 +106,18 @@ namespace WallstopStudios.DxAudio
             Capacity = clamped;
             _addresses = new DspParameterAddress[clamped];
             _pending = new int[clamped];
+            _edges = new int[clamped];
             _targetHints = new int[clamped];
             _partials = new DspRenderer.Broadcast[clamped];
             _feedback = new bool[clamped];
             _refused = new uint[clamped * WordsPerSlot];
+        }
+
+        // False when the slot holds no value, because its code reads as not a number.
+        private static bool AreOpposite(int bits, float value)
+        {
+            float other = BitConverter.Int32BitsToSingle(bits);
+            return value < 0.5f ? 0.5f <= other : other < 0.5f;
         }
 
         private static bool HasValue(int bits)
@@ -143,6 +155,7 @@ namespace WallstopStudios.DxAudio
 
             _addresses[bound] = address;
             _pending[bound] = Empty;
+            _edges[bound] = Empty;
             Volatile.Write(ref _boundCount, bound + 1);
             slotIndex = bound;
             return true;
@@ -186,6 +199,7 @@ namespace WallstopStudios.DxAudio
             {
                 _addresses[bound] = address;
                 _pending[bound] = BitConverter.SingleToInt32Bits(value);
+                _edges[bound] = Empty;
                 Volatile.Write(ref _boundCount, bound + 1);
                 NoteWrite(bound);
                 return true;
@@ -261,6 +275,7 @@ namespace WallstopStudios.DxAudio
             for (int index = 0; index < bound; ++index)
             {
                 Volatile.Write(ref _pending[index], Cleared);
+                Volatile.Write(ref _edges[index], Empty);
             }
 
             Volatile.Write(ref _readCursor, 0);
@@ -277,6 +292,7 @@ namespace WallstopStudios.DxAudio
         internal void DiscardPending(int slot)
         {
             _ = Consume(slot);
+            _edges[slot] = Empty;
             _partials[slot] = new();
             RefusedLevels(slot).Clear();
         }
@@ -689,6 +705,16 @@ namespace WallstopStudios.DxAudio
             if (bits != Empty)
             {
                 previous = new();
+                int edge = Volatile.Read(ref _edges[slot]);
+                // A writer stores the edge before it replaces the value. Until then the edge is still pending as its own update.
+                if (
+                    edge != Volatile.Read(ref _pending[slot])
+                    && Interlocked.CompareExchange(ref _edges[slot], Empty, edge) == edge
+                    && AreOpposite(edge, BitConverter.Int32BitsToSingle(update.Bits))
+                )
+                {
+                    update.Edge = BitConverter.Int32BitsToSingle(edge);
+                }
             }
 
             update.Slot = slot;
@@ -703,10 +729,21 @@ namespace WallstopStudios.DxAudio
 
         private void Restore(int slot, int bits)
         {
+            int edge = Volatile.Read(ref _edges[slot]);
             int previous = Interlocked.CompareExchange(ref _pending[slot], bits, Empty);
             if (HasValue(previous) && !Cancelled)
             {
                 Interlocked.Increment(ref _coalescedCount);
+                if (AreOpposite(bits, BitConverter.Int32BitsToSingle(previous)))
+                {
+                    // A newer value came while the drain held this one back. Leave an edge that is newer still.
+                    Interlocked.CompareExchange(ref _edges[slot], bits, edge);
+                    if (Cancelled)
+                    {
+                        // A clear came after the check above. It also cancels this value.
+                        Interlocked.CompareExchange(ref _edges[slot], Empty, bits);
+                    }
+                }
             }
         }
 
@@ -747,7 +784,32 @@ namespace WallstopStudios.DxAudio
         private void Publish(int slot, float value)
         {
             NoteWrite(slot);
-            if (HasValue(Interlocked.Exchange(ref _pending[slot], BitConverter.SingleToInt32Bits(value))))
+            int previous = Volatile.Read(ref _pending[slot]);
+            while (true)
+            {
+                // The drain takes the edge last, so store it first. An edge of a racing write can come one update early, but never twice.
+                bool isEdge = AreOpposite(previous, value);
+                if (isEdge)
+                {
+                    Volatile.Write(ref _edges[slot], previous);
+                }
+
+                int found = Interlocked.CompareExchange(ref _pending[slot], BitConverter.SingleToInt32Bits(value), previous);
+                if (found == previous)
+                {
+                    break;
+                }
+
+                if (isEdge)
+                {
+                    // The drain took the old value as its own update.
+                    Volatile.Write(ref _edges[slot], Empty);
+                }
+
+                previous = found;
+            }
+
+            if (HasValue(previous))
             {
                 Interlocked.Increment(ref _coalescedCount);
             }

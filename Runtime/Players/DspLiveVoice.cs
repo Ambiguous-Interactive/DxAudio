@@ -151,8 +151,8 @@ namespace WallstopStudios.DxAudio
         private int _retryThread;
         private bool _hasRequest;
         private bool _retryLayout;
-        private List<bool?> _boundLevels;
-        private List<(string path, int effect, string key, float value)> _controls;
+        private List<(bool isLevel, int gates)?> _boundRoles;
+        private List<(string path, int effect, string key, float value, bool isGate)> _controls;
 
         private static string OutputError(DspGraph graph)
         {
@@ -225,7 +225,11 @@ namespace WallstopStudios.DxAudio
             }
         }
 
-        /// <summary>Enqueues a latest-wins target for the parameter at <paramref name="address"/>.</summary>
+        /// <summary>Enqueues a latest-wins target for the parameter at <paramref name="address"/>. A gate hears both of its edges.</summary>
+        /// <remarks>
+        /// The change sounds after <see cref="FlushKeepSeconds"/>, and a crossfade of 5 ms replaces the queued audio. Use
+        /// <see cref="TryScheduleParameter"/> for a change on an exact frame.
+        /// </remarks>
         public bool TrySetParameter(in DspParameterAddress address, float value)
         {
             DspLiveParameterChannel channel = PostingChannel;
@@ -659,34 +663,38 @@ namespace WallstopStudios.DxAudio
         private bool TryRestoreControls()
         {
             using DspGraph.ControlScope controls = _producer.Renderer.EnterControls();
-            foreach ((string path, int effect, string key, float value) in _controls)
+            foreach ((string path, int effect, string key, float value, bool isGate) in _controls)
             {
                 if (_producer.Renderer.StopPending || !_preparedGraph.TryFindNode(path, out int node))
                 {
                     continue;
                 }
 
-                // Never turn an old level into a trigger on an edited graph.
                 bool readable;
-                bool hidden;
+                bool known;
+                bool supported;
+                DspParameterDescriptor descriptor;
                 if (effect < 0 && _preparedGraph.TryGetSource(node, out DspSource source))
                 {
                     readable = source.TryGetParameter(key, out _);
-                    hidden = !readable && (source.TryGetParameterDescriptor(key, out DspParameterDescriptor descriptor) ? !descriptor.IsWriteOnly : source.SupportsParameter(key));
+                    known = source.TryGetParameterDescriptor(key, out descriptor);
+                    supported = readable || known || source.SupportsParameter(key);
                 }
                 else if (0 <= effect && _preparedGraph.TryGetChain(node, out DspChain chain))
                 {
                     readable = chain.TryGetParameter(effect, key, out _);
-                    hidden =
-                        !readable
-                        && (chain.TryGetParameterDescriptor(effect, key, out DspParameterDescriptor descriptor) ? !descriptor.IsWriteOnly : chain.SupportsParameter(effect, key));
+                    known = chain.TryGetParameterDescriptor(effect, key, out descriptor);
+                    supported = readable || known || chain.SupportsParameter(effect, key);
                 }
                 else
                 {
                     continue;
                 }
 
-                if (hidden || (readable && !_producer.TryApplyParameter(new(path, key, effect < 0 ? null : effect), value)))
+                // Never turn an old level into a trigger or a gate on an edited graph, or a gate into anything else.
+                bool writes = isGate ? !readable && known && descriptor.IsGate : readable;
+                bool hidden = !isGate && !readable && supported && !(known && descriptor.IsWriteOnly);
+                if (hidden || (writes && !_producer.TryApplyParameter(new(path, key, effect < 0 ? null : effect), value)))
                 {
                     return false;
                 }
@@ -767,7 +775,7 @@ namespace WallstopStudios.DxAudio
                             return false;
                         }
 
-                        SnapshotBoundLevels();
+                        SnapshotBoundRoles();
                     }
 
                     DspModuleFlattenResult flatten = null;
@@ -784,7 +792,7 @@ namespace WallstopStudios.DxAudio
 
                     if (preserveOutput)
                     {
-                        SnapshotBoundLevels();
+                        SnapshotBoundRoles();
                     }
 
                     if (!accepted)
@@ -813,7 +821,7 @@ namespace WallstopStudios.DxAudio
                         _channel?.ClearPending();
                         _resume = false;
                         _controls = null;
-                        _boundLevels = null;
+                        _boundRoles = null;
                         _graph = asset;
                         _preparedGraph = graph;
                         _seed = seed;
@@ -897,7 +905,7 @@ namespace WallstopStudios.DxAudio
             }
         }
 
-        private void SnapshotBoundLevels()
+        private void SnapshotBoundRoles()
         {
             if (_channel == null || !_producer.IsPrepared || _preparedGraph == null)
             {
@@ -905,21 +913,21 @@ namespace WallstopStudios.DxAudio
             }
 
             // Capture the old graph's role for every slot, including keys a worker binds during asset creation.
-            _boundLevels ??= new(_channel.BoundCount);
-            for (int slot = _boundLevels.Count; slot < _channel.BoundCount; ++slot)
+            _boundRoles ??= new(_channel.BoundCount);
+            for (int slot = _boundRoles.Count; slot < _channel.BoundCount; ++slot)
             {
-                _boundLevels.Add(_channel.TryGetBoundSlot(slot, out DspParameterAddress address) ? InspectLevel(slot, address) : null);
+                _boundRoles.Add(_channel.TryGetBoundSlot(slot, out DspParameterAddress address) ? InspectRole(slot, address) : null);
             }
         }
 
-        private bool? InspectLevel(int slot, in DspParameterAddress address)
+        private (bool isLevel, int gates)? InspectRole(int slot, in DspParameterAddress address)
         {
             DspRenderer renderer = _producer.Renderer;
             using DspGraph.ControlScope controls = renderer.EnterControls();
             try
             {
-                (_, _, string resolved, LiveParameterKind kind, _) = renderer.ResolveLiveTarget(slot, address, inspectOnly: true);
-                return resolved == null ? null : kind is not (LiveParameterKind.Hit or LiveParameterKind.Mixed);
+                (int node, int effect, string resolved, LiveParameterKind kind, _) = renderer.ResolveLiveTarget(slot, address, inspectOnly: true);
+                return resolved == null ? null : (kind is not (LiveParameterKind.Hit or LiveParameterKind.Mixed), renderer.CountGates(node, effect, resolved));
             }
             finally
             {
@@ -1040,11 +1048,11 @@ namespace WallstopStudios.DxAudio
                     if (_channel.TryGetBoundSlot(slot, out DspParameterAddress address))
                     {
                         _ = _producer.WarmParameter(address);
-                        // An asset edit can change a level to a write-only trigger or vice versa.
-                        if (_boundLevels != null)
+                        // An asset edit can change a level to a trigger or a gate, or either of them to another role.
+                        if (_boundRoles != null)
                         {
-                            bool? level = InspectLevel(slot, address);
-                            if (!level.HasValue || _boundLevels.Count <= slot || _boundLevels[slot] != level)
+                            (bool isLevel, int gates)? role = InspectRole(slot, address);
+                            if (!role.HasValue || _boundRoles.Count <= slot || _boundRoles[slot] != role)
                             {
                                 _channel.DiscardPending(slot);
                             }
@@ -1054,7 +1062,7 @@ namespace WallstopStudios.DxAudio
             }
 
             _rewindPending = false;
-            _boundLevels = null;
+            _boundRoles = null;
             _preparedGraph = graph;
             error = string.Empty;
             return true;
