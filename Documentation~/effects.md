@@ -121,14 +121,34 @@ These settings take effect when you prepare the chain. Reusing a voice restarts 
 
 ## Reverb
 
-Reverb adds room reflections while the dry sound plays at full level. Use **Decay Seconds** to set the time for
-the reflections to fall by 60 dB (0.15 to 3 seconds). Use **Wet Level** to set their level. Zero bypasses the effect.
-The reflections soften high frequencies. The dry sound keeps its full bandwidth.
+Reverb adds room reflections while the dry sound plays at full level.
+
+- **Decay Seconds** sets the time for the reflections to fall by 60 dB, from 0.15 to 10 seconds.
+- **High Decay Ratio** sets the part of that time that the highs take, from 0.1 to 1. At 0.25, a 4-second room loses its highs
+  in 1 second, so a long tail gets darker instead of hissing. One gives all frequencies the same decay.
+- **Crossover Hz** sets where the highs begin, from 500 to 10,000 Hz. The change is gradual: the higher a frequency is above
+  it, the closer it comes to the time of the highs. It has no effect while the ratio is one.
+- **Wet Level** sets the level of the reflections. At zero they are silent, but the room keeps filling, so a live change brings
+  in the tail of what already played. A silent room takes as long to render as a loud one, so remove the effect to save time.
+
+The reflections soften the highest frequencies at every setting. The dry sound keeps its full bandwidth.
+
+Every setting can change while the tail plays. The sound moves to the new value in 10 milliseconds, so it does not click and
+the tail goes on. Set a property in code, wire a source to `decaySeconds`, `highDecayRatio`, `crossoverHz` or `wetLevel`, or
+[change it during a play](#change-a-setting-during-a-play). For example, open a door from a dark room into a bright hall:
+
+<!-- snippet: unity statements DspLiveVoice voice -->
+
+```csharp
+bool isBright = voice.TrySetParameter(new("room", "highDecayRatio"), 0.8f);
+bool isLong = voice.TrySetParameter(new("room", "decaySeconds"), 5f);
+```
 
 Each channel has its own tail. The voice must keep rendering for the tail to play. For short clips, include silence
 at the end or put Reverb on the Audio Mix Bus. The dry sound and tail sum, so leave headroom for both.
 
-In code, changes to either setting take effect when you next prepare the stage.
+A ratio under one takes 3 to 7 times as long to render as a ratio of one, and the most in the editor. In our tests, one
+stereo reverb then takes less than 0.3% of the time of a block at 48 kHz.
 
 ## Phaser
 
@@ -353,3 +373,5 @@ So a widened sound gets louder in stereo but not in mono, which is how Unity pla
 with `AudioMeasure.TryMeasureMonoLossDecibels`. A loss near 3 dB is normal, and
 [a much larger one](troubleshooting.md#a-sound-is-thin-or-silent-in-3d) means that the channels cancel.
 The effect adds no latency. Mono and surround blocks pass through unchanged.
+
+_Snippet compiled in CI._

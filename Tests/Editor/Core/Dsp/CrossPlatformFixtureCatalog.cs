@@ -1247,7 +1247,12 @@ namespace WallstopStudios.DxAudio.Tests
                 case "effect.pitch-shifter":
                     return new DspPitchShifter { Semitones = 5f, WindowSeconds = 0.005f };
                 case "effect.reverb":
-                    return new DspReverb { DecaySeconds = 1.5f, WetLevel = 0.5f };
+                    return new DspReverb
+                    {
+                        DecaySeconds = 1.5f,
+                        HighDecayRatio = 0.4f,
+                        WetLevel = 0.5f,
+                    };
                 case "effect.stereo-width":
                     return new DspStereoWidth { Width = 1.45f };
                 case "effect.tremolo":

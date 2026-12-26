@@ -590,6 +590,8 @@ namespace WallstopStudios.DxAudio
                     .Build(),
                 Effect("effect.reverb", () => new DspReverb())
                     .Float("decaySeconds", node => node.DecaySeconds, (node, value) => node.DecaySeconds = value)
+                    .Float("highDecayRatio", node => node.HighDecayRatio, (node, value) => node.HighDecayRatio = value)
+                    .Float("crossoverHz", node => node.CrossoverHz, (node, value) => node.CrossoverHz = value)
                     .Float("wetLevel", node => node.WetLevel, (node, value) => node.WetLevel = value)
                     .Build(),
                 Effect("effect.stereo-width", () => new DspStereoWidth()).Float("width", node => node.Width, (node, value) => node.Width = value).Build(),

@@ -20,6 +20,7 @@ All notable changes to this package are documented here. The format follows [Kee
 - List every key of a graph JSON document under `objects` in the specification, for the document, each kind of node and edge, an effect and a knob, so that a tool can write a complete document from it ([#573](https://github.com/Ambiguous-Interactive/DxAudio/issues/573)).
 - Add `DspEnvelope`, which holds its level while a gate stays open and fades when it closes, and `DspControlEnvelope`, which moves a parameter the same way, with a `DspEnvelopeAsset` for both ([#534](https://github.com/Ambiguous-Interactive/DxAudio/issues/534)).
 - Add `DspScale`, a named musical scale or your own notes, and a `Scale` for `DspParticle` and its asset, so that random pitches stay in key ([#537](https://github.com/Ambiguous-Interactive/DxAudio/issues/537)).
+- Add `HighDecayRatio` and `CrossoverHz` to `DspReverb`, its asset and its graph JSON, so that the highs of a room fade before the lows ([#536](https://github.com/Ambiguous-Interactive/DxAudio/issues/536)).
 - Mark a gate parameter with `DspParameterDescriptor.IsGate`, so that a wire closes it where the signal falls, not only opens it where the signal rises ([#534](https://github.com/Ambiguous-Interactive/DxAudio/issues/534)).
 
 ### Changed
@@ -28,7 +29,10 @@ All notable changes to this package are documented here. The format follows [Kee
 - **Breaking:** Write the ceiling of a limiter to graph JSON as `ceilingDecibels`, which 0.8.0 refuses; an old `ceiling` still loads, but one under -48 dB becomes -48 dB, where the import into Unity refused it ([#548](https://github.com/Ambiguous-Interactive/DxAudio/issues/548)).
 - Save the volume and cutoffs that a `MusicDuck` made in code plays, such as a volume of 1 for a `volumeScale` of 5 ([#548](https://github.com/Ambiguous-Interactive/DxAudio/issues/548)).
 - **Breaking:** Limit `DspCompressor.ThresholdDecibels` to -60 to 0 dB, the range of `DspCompressorAsset`; a lower threshold becomes -60 dB, also from a graph JSON document ([#548](https://github.com/Ambiguous-Interactive/DxAudio/issues/548)).
-- Bake each graph that holds a `DspParticleAsset` again once, because the asset has a new `Scale` field; the sound stays the same ([#537](https://github.com/Ambiguous-Interactive/DxAudio/issues/537)).
+- Apply a change of `DspReverb.DecaySeconds` or `WetLevel` while the tail plays, also from a wire, a knob or a live voice, not at the next preparation ([#536](https://github.com/Ambiguous-Interactive/DxAudio/issues/536)).
+- Keep a `DspReverb` with a `WetLevel` of 0 running, so that a live change can bring in its tail; it skipped all work before, so remove the effect to save that time ([#536](https://github.com/Ambiguous-Interactive/DxAudio/issues/536)).
+- Raise the limit of `DspReverb.DecaySeconds` from 3 to 10 seconds; code or graph JSON that asks for more than 3 got 3 before, and now gets a longer tail ([#536](https://github.com/Ambiguous-Interactive/DxAudio/issues/536)).
+- Bake each graph or chain that holds a `DspParticleAsset` or a `DspReverbAsset` again once, because they have new fields; the sound stays the same ([#537](https://github.com/Ambiguous-Interactive/DxAudio/issues/537), [#536](https://github.com/Ambiguous-Interactive/DxAudio/issues/536)).
 - Move a `DspQuantizer` pitch that is halfway between two notes to the lower one, also across an octave ([#537](https://github.com/Ambiguous-Interactive/DxAudio/issues/537)).
 - List the accepted names when a graph JSON import refuses an enum name ([#544](https://github.com/Ambiguous-Interactive/DxAudio/issues/544)).
 - **Breaking:** Refuse a graph JSON document with an unknown key, such as `effect` for `effects`, and name the key and the ones that fit; 0.8.0 dropped it, and also took a `moduleName` that is not text ([#573](https://github.com/Ambiguous-Interactive/DxAudio/issues/573)).
