@@ -530,6 +530,61 @@ namespace WallstopStudios.DxAudio.Tests
                 ).SetName("RefusesTones" + name);
             }
 
+            const string chainKeys = "for \"chain\", which takes \"name\", \"type\", \"effects\".";
+            const string audioEdgeKeys = "for \"audio edge\", which takes \"from\", \"to\", \"kind\".";
+            (string Name, string Items, string Node, string Reason)[] misplacedKeys =
+            {
+                (
+                    "EffectsOfAChainInItsProperties",
+                    "{\"name\": \"n\", \"type\": \"chain\", \"properties\": {\"effects\": [{\"type\": \"effect.reverb\"}]}}",
+                    "n",
+                    $"\"properties\" {chainKeys}"
+                ),
+                ("AMisspelledListOfEffects", "{\"name\": \"n\", \"type\": \"chain\", \"effect\": [{\"type\": \"effect.reverb\"}]}", "n", $"\"effect\" {chainKeys}"),
+                ("SettingsOfAJunction", "{\"name\": \"n\", \"type\": \"junction\", \"properties\": {\"gain\": 2}}", "n", "\"properties\" for \"junction\""),
+                (
+                    "ASettingBesideTheType",
+                    "{\"name\": \"n\", \"type\": \"source.noise\", \"gain\": 0.5}",
+                    "n",
+                    "\"gain\" for \"source\", which takes \"name\", \"type\", \"properties\"."
+                ),
+                ("SettingsThatAreNotAnObject", "{\"name\": \"n\", \"type\": \"source.noise\", \"properties\": 3}", "n", "Property \"properties\" must be an object, not 3."),
+                (
+                    "AWrongSettingOfTheSecondEffect",
+                    "{\"name\": \"n\", \"type\": \"chain\", \"effects\": [{\"type\": \"effect.reverb\"}, {\"type\": \"effect.reverb\", \"properties\": {\"wetLevel\": \"1\"}}]}",
+                    "n",
+                    "effects[1]: Property \"wetLevel\" must be a finite number."
+                ),
+                ("ANullEffect", "{\"name\": \"n\", \"type\": \"chain\", \"effects\": [null]}", "n", "effects[0] must be an object."),
+            };
+            foreach ((string name, string item, string node, string reason) in misplacedKeys)
+            {
+                yield return new TestCaseData(
+                    $"{{\"format\": \"dxaudio-graph\", \"version\": 1, \"outputNode\": \"n\", \"nodes\": [{item}], \"edges\": []}}",
+                    node,
+                    reason
+                ).SetName("Refuses" + name);
+            }
+
+            (string Name, string Edge, string Node, string Reason)[] refusedEdges =
+            {
+                ("AControlEdgeWithNoKind", "\"from\": \"a\", \"to\": \"b\", \"parameterKey\": \"gain\"", "b", $"edges[0]: Unknown property \"parameterKey\" {audioEdgeKeys}"),
+                ("AnEdgeOfAnUnknownKind", "\"from\": \"a\", \"to\": \"b\", \"kind\": \"midi\"", "b", "edges[0]: Property \"kind\" must be \"audio\" or \"control\", not \"midi\"."),
+                ("AnEdgeWithNoStart", "\"to\": \"b\"", "b", "edges[0]: Missing required property \"from\", which must be a non-empty string."),
+                ("AnEdgeWithNoEnd", "\"from\": \"a\"", "<root>", "edges[0]: Missing required property \"to\", which must be a non-empty string."),
+                ("AnEdgeFromAnUnknownNode", "\"from\": \"ghost\", \"to\": \"b\"", "ghost", "edges[0]: The edge names an unknown node \"ghost\"."),
+            };
+            foreach ((string name, string edge, string node, string reason) in refusedEdges)
+            {
+                yield return new TestCaseData(
+                    "{\"format\": \"dxaudio-graph\", \"version\": 1, \"inputNode\": \"a\", \"outputNode\": \"b\", \"nodes\": [{\"name\": \"a\", \"type\": \"junction\"}, {\"name\": \"b\", \"type\": \"junction\"}], \"edges\": [{"
+                        + edge
+                        + "}]}",
+                    node,
+                    reason
+                ).SetName("Refuses" + name);
+            }
+
             yield return new TestCaseData("", "<root>", "empty").SetName("RefusesEmptyDocument");
             yield return new TestCaseData("{ not valid json", "<root>", "syntax").SetName("RefusesMalformedJson");
             yield return new TestCaseData("[]", "<root>", "object").SetName("RefusesNonObjectRoot");
@@ -912,6 +967,82 @@ namespace WallstopStudios.DxAudio.Tests
             }
 
             Assert.That(0.01f < peak, Is.True, "Rendered round-tripped graph should produce audible output.");
+        }
+
+        [TestCase(
+            "\"nodes\": [{\"name\": \"a\", \"type\": \"source.noise\"}, null], \"edges\": [{\"from\": \"a\", \"to\": \"a\"}]",
+            "Node \"<root>\": nodes[1] must be an object."
+        )]
+        [TestCase("\"nodes\": 3, \"edges\": [{\"from\": \"a\", \"to\": \"b\"}]", "Node \"<root>\": Property \"nodes\" must be an array of objects, not 3.")]
+        [TestCase("\"nodes\": {\"name\": \"a\"}, \"edges\": []", "Node \"<root>\": Property \"nodes\" must be an array of objects.")]
+        [TestCase("\"nodes\": [{\"name\": \"a\", \"type\": \"source.noise\"}]", "Node \"<root>\": Missing required property \"edges\", which must be an array of objects.")]
+        [TestCase(
+            "\"nodes\": [{\"type\": \"junction\", \"gain\": 1}], \"edges\": []",
+            "Node \"nodes[0]\": Missing required property \"name\", which must be a non-empty string.\n"
+                + "Node \"nodes[0]\": Unknown property \"gain\" for \"junction\", which takes \"name\", \"type\"."
+        )]
+        [TestCase("\"nodes\": [{\"name\": \"a\"}], \"edges\": []", "Node \"a\": Missing required property \"type\", which must be a non-empty string.")]
+        [TestCase(
+            "\"nodes\": [{\"name\": \"a\", \"type\": \"module\", \"knobValues\": [{\"knob\": \"k\", \"value\": 1}, {\"value\": \"1\"}]}], \"edges\": []",
+            "Node \"a\": knobValues[1]: Missing required property \"knob\", which must be a non-empty string.\n"
+                + "Node \"a\": knobValues[1]: Property \"value\" must be a finite number, not \"1\".\n"
+                + "Node \"a\": Missing required property \"module\", which must be a non-empty string."
+        )]
+        [TestCase(
+            "\"nodes\": [{\"name\": \"a\", \"type\": \"chain\", \"effects\": [{}, \"effect.reverb\", {\"type\": \"source.noise\"}, {\"type\": \"effect.ghost\"}]}], \"edges\": []",
+            "Node \"a\": effects[1] must be an object.\n"
+                + "Node \"a\": effects[0]: Missing required property \"type\", which must be a non-empty string.\n"
+                + "Node \"a\": effects[2]: Type \"source.noise\" is not an effect.\n"
+                + "Node \"a\": effects[3]: Unknown effect type \"effect.ghost\"."
+        )]
+        [TestCase(
+            "\"nodes\": [{\"name\": \"a\", \"type\": \"source.noise\"}], \"edges\": [3, {\"from\": \"a\", \"to\": \"a\", \"kind\": \"midi\", \"offset\": 1}, {}]",
+            "Node \"<root>\": edges[0] must be an object.\n"
+                + "Node \"a\": edges[1]: Property \"kind\" must be \"audio\" or \"control\", not \"midi\".\n"
+                + "Node \"<root>\": edges[2]: Missing required property \"to\", which must be a non-empty string.\n"
+                + "Node \"<root>\": edges[2]: Missing required property \"from\", which must be a non-empty string."
+        )]
+        [TestCase(
+            "\"nodes\": [{\"name\": \"a\", \"type\": \"source.noise\"}], \"edges\": [], \"exposedKnobs\": [{\"name\": \"k\", \"nodePath\": \"a\", \"parameterKey\": \"gain\", \"defaultValue\": 2, \"minimumValue\": \"0\", \"maximumValue\": 1}]",
+            "Node \"exposedKnobs[0]\": Property \"minimumValue\" must be a finite number, not \"0\"."
+        )]
+        [TestCase(
+            "\"nodes\": [{\"name\": \"a\", \"type\": \"source.noise\"}], \"edges\": [], \"loopLength\": {\"bars\": 1, \"bpm\": 60, \"loopSeconds\": 4}",
+            "Node \"Graph\": The graph declares an invalid loop length (set either positive bars with valid BPM or positive loop seconds, not both)."
+        )]
+        public void AnImportNamesEachProblemOnce(string members, string expected)
+        {
+            string json = $"{{\"format\": \"dxaudio-graph\", \"version\": 1, \"outputNode\": \"a\", {members}}}";
+            Assert.That(DspGraphJson.TryImport(json, out DspModuleDefinition definition, out IReadOnlyList<DspGraphJsonError> errors), Is.False);
+            Assert.That(definition == null, Is.True);
+            Assert.That(string.Join("\n", errors), Is.EqualTo(expected));
+        }
+
+        [Test]
+        public void ADocumentCanLeaveOutWhatHasADefault()
+        {
+            const string json =
+                "{\"format\": \"dxaudio-graph\", \"version\": 1, \"outputNode\": \"chain\", \"nodes\": [{\"name\": \"noise\", \"type\": \"source.noise\"}, {\"name\": \"lfo\", \"type\": \"source.lfo\"}, {\"name\": \"chain\", \"type\": \"chain\"}], "
+                + "\"edges\": [{\"from\": \"noise\", \"to\": \"chain\"}, {\"from\": \"lfo\", \"to\": \"noise\", \"kind\": \"control\", \"parameterKey\": \"gain\"}]}";
+            Assert.That(DspGraphJson.TryImport(json, out DspModuleDefinition definition, out IReadOnlyList<DspGraphJsonError> errors), Is.True, string.Join(" ", errors));
+            Assert.That(definition.Name, Is.EqualTo("Graph"));
+            Assert.That(definition.InputNode, Is.Empty);
+            Assert.That(definition.LoopLength.IsLooped, Is.False);
+            Assert.That(definition.ExposedKnobs, Is.Empty);
+            Assert.That(definition.InitialParameters, Is.Empty);
+            Assert.That(definition.Edges[0].Kind, Is.EqualTo(DspPortKind.Audio));
+            Assert.That(definition.Edges[1].Kind, Is.EqualTo(DspPortKind.Control));
+            Assert.That(definition.Edges[1].Attenuator, Is.EqualTo(1f));
+            Assert.That(definition.Edges[1].Offset, Is.EqualTo(0f));
+            Assert.That(definition.Edges[1].TargetEffectIndex, Is.EqualTo(-1));
+        }
+
+        [TestCase("\"format\": \"dxaudio-graph\", \"version\": 2", "Node \"<root>\": Property \"version\" must be 1, not 2.")]
+        [TestCase("\"format\": \"dxaudio-sound\", \"version\": 1", "Node \"<root>\": Property \"format\" must be \"dxaudio-graph\", not \"dxaudio-sound\".")]
+        public void AnotherFormatOrVersionIsTheOnlyProblem(string header, string expected)
+        {
+            Assert.That(DspGraphJson.TryImport($"{{{header}, \"tracks\": []}}", out _, out IReadOnlyList<DspGraphJsonError> errors), Is.False);
+            Assert.That(string.Join("\n", errors), Is.EqualTo(expected));
         }
 
         [TestCaseSource(nameof(RefusedJsonCases))]

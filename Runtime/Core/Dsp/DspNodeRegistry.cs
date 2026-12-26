@@ -77,12 +77,15 @@ namespace WallstopStudios.DxAudio
 
         /// <summary>Generates the machine-readable JSON specification of the <c>dxaudio-graph</c> schema from this registry.</summary>
         /// <remarks>
-        /// Each node lists its <c>properties</c>, the settings that a document holds, and its <c>parameters</c>, the sockets
-        /// that an edge or a live change names. A setting has a type, a default, and a range and a unit where there is one.
-        /// An import moves a number outside its range to the nearest end, and refuses a value of another type. A
-        /// <c>description</c> is a rule that the rest of the entry does not show, and a <c>deprecated</c> setting is one that
-        /// only an older document has. A parameter with a <c>gate</c> also hears the fall of a wire. The specification does not
-        /// describe the document around the nodes, or what a chain or a module holds.
+        /// The <c>objects</c> are the parts of a document, and the first one is the document itself. Each lists every key that
+        /// it takes, and an import refuses another key or a missing one that is <c>required</c>. Where a key takes an object
+        /// or an array of them, its <c>objects</c> name what each can be, except for the settings of a node.
+        /// Each of the <c>nodes</c> names the <c>object</c> that holds it, and lists its <c>properties</c>, the settings that a
+        /// document holds, and its <c>parameters</c>, the sockets that an edge or a live change names. A setting has a type, a
+        /// default, and a range and a unit where there is one. An import moves a number outside its range to the nearest end,
+        /// and refuses a value of another type. A <c>description</c> is a rule that the rest of the entry does not show, and a
+        /// <c>deprecated</c> setting is one that only an older document has. A parameter with a <c>gate</c> also hears the fall
+        /// of a wire.
         /// </remarks>
         public static string GenerateSpecificationJson()
         {
@@ -90,11 +93,14 @@ namespace WallstopStudios.DxAudio
             root.Set("format", DspJsonValue.FromString(DspGraphJson.Format));
             root.Set("version", DspJsonValue.FromInt(DspGraphJson.CurrentVersion));
 
+            root.Set("objects", DspGraphSchema.Describe());
+
             DspJsonValue nodesArray = DspJsonValue.Array();
             foreach (DspNodeDescriptor descriptor in AllDescriptors)
             {
                 DspJsonValue entry = DspJsonValue.Object();
                 entry.Set("type", DspJsonValue.FromString(descriptor.TypeId));
+                entry.Set("object", DspJsonValue.FromString(DspGraphSchema.ObjectOf(descriptor).Name));
                 entry.Set("displayName", DspJsonValue.FromString(descriptor.DisplayName));
                 entry.Set("category", DspJsonValue.FromString(FormatCategory(descriptor.Category)));
                 entry.Set("outputKind", DspJsonValue.FromString(FormatPortKind(descriptor.OutputKind)));
@@ -159,6 +165,11 @@ namespace WallstopStudios.DxAudio
             return builder.ToString();
         }
 
+        internal static string FormatPortKind(DspPortKind kind)
+        {
+            return kind == DspPortKind.Control ? "control" : "audio";
+        }
+
         /// <summary>Lists each JSON property that takes a name instead of a number, with the names it accepts.</summary>
         private static DspJsonValue DescribeChoices(DspNodeDescriptor descriptor)
         {
@@ -192,11 +203,6 @@ namespace WallstopStudios.DxAudio
                 default:
                     return "structural";
             }
-        }
-
-        private static string FormatPortKind(DspPortKind kind)
-        {
-            return kind == DspPortKind.Control ? "control" : "audio";
         }
 
         private static DspNodeDescriptor[] FilterByCategory(DspNodeDescriptor[] all, DspNodeCategory category)

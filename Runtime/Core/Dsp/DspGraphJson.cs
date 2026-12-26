@@ -15,6 +15,8 @@ namespace WallstopStudios.DxAudio
         /// <summary>Current supported schema version.</summary>
         public const int CurrentVersion = 1;
 
+        private const string RootScope = "<root>";
+
         /// <summary>Serializes <paramref name="definition"/> into a formatted <c>dxaudio-graph</c> v1 JSON document.</summary>
         /// <param name="definition">The engine-free graph or module definition to export.</param>
         /// <param name="json">The formatted JSON output when export succeeds, or empty when refused.</param>
@@ -31,25 +33,25 @@ namespace WallstopStudios.DxAudio
             List<DspGraphJsonError> collected = new();
             if (definition == null)
             {
-                collected.Add(new DspGraphJsonError("<root>", "Graph definition is null."));
+                collected.Add(new DspGraphJsonError(RootScope, "Graph definition is null."));
                 json = string.Empty;
                 errors = collected;
                 return false;
             }
 
             DspJsonValue root = DspJsonValue.Object();
-            root.Set("format", DspJsonValue.FromString(Format));
-            root.Set("version", DspJsonValue.FromInt(CurrentVersion));
-            root.Set("name", DspJsonValue.FromString(definition.Name));
-            root.Set("inputNode", DspJsonValue.FromString(definition.InputNode));
-            root.Set("outputNode", DspJsonValue.FromString(definition.OutputNode));
+            DspGraphSchema.Format.Write(root, Format);
+            DspGraphSchema.Version.Write(root, CurrentVersion);
+            DspGraphSchema.GraphName.Write(root, definition.Name);
+            DspGraphSchema.InputNode.Write(root, definition.InputNode);
+            DspGraphSchema.OutputNode.Write(root, definition.OutputNode);
 
             if (definition.LoopLength.IsLooped)
             {
-                root.Set("loopLength", ExportLoopLength(definition.LoopLength));
+                DspGraphSchema.LoopLength.Write(root, ExportLoopLength(definition.LoopLength));
             }
 
-            DspJsonValue nodesArray = DspJsonValue.Array();
+            List<DspJsonValue> nodeItems = new();
             IReadOnlyList<DspModuleNodeDefinition> nodes = definition.Nodes;
             for (int index = 0; index < nodes.Count; ++index)
             {
@@ -63,13 +65,13 @@ namespace WallstopStudios.DxAudio
                 DspJsonValue nodeObj = ExportNode(node, moduleIdResolver, collected);
                 if (nodeObj != null)
                 {
-                    nodesArray.Add(nodeObj);
+                    nodeItems.Add(nodeObj);
                 }
             }
 
-            root.Set("nodes", nodesArray);
+            DspGraphSchema.Nodes.Write(root, nodeItems);
 
-            DspJsonValue edgesArray = DspJsonValue.Array();
+            List<DspJsonValue> edgeItems = new();
             IReadOnlyList<DspModuleEdgeDefinition> edges = definition.Edges;
             for (int index = 0; index < edges.Count; ++index)
             {
@@ -86,12 +88,12 @@ namespace WallstopStudios.DxAudio
                     continue;
                 }
 
-                edgesArray.Add(ExportEdge(edge));
+                edgeItems.Add(ExportEdge(edge));
             }
 
-            root.Set("edges", edgesArray);
+            DspGraphSchema.Edges.Write(root, edgeItems);
 
-            DspJsonValue knobsArray = DspJsonValue.Array();
+            List<DspJsonValue> knobItems = new();
             IReadOnlyList<DspExposedKnob> exposedKnobs = definition.ExposedKnobs;
             for (int index = 0; index < exposedKnobs.Count; ++index)
             {
@@ -102,12 +104,12 @@ namespace WallstopStudios.DxAudio
                     continue;
                 }
 
-                knobsArray.Add(ExportExposedKnob(knob));
+                knobItems.Add(ExportExposedKnob(knob));
             }
 
-            root.Set("exposedKnobs", knobsArray);
+            DspGraphSchema.ExposedKnobs.Write(root, knobItems);
 
-            DspJsonValue parametersArray = DspJsonValue.Array();
+            List<DspJsonValue> parameterItems = new();
             IReadOnlyList<(string NodePath, string ParameterKey, float Value)> initialParameters = definition.InitialParameters;
             if (initialParameters != null)
             {
@@ -121,14 +123,14 @@ namespace WallstopStudios.DxAudio
                     }
 
                     DspJsonValue paramObj = DspJsonValue.Object();
-                    paramObj.Set("nodePath", DspJsonValue.FromString(nodePath ?? string.Empty));
-                    paramObj.Set("parameterKey", DspJsonValue.FromString(parameterKey ?? string.Empty));
-                    paramObj.Set("value", DspJsonValue.FromFloat(value));
-                    parametersArray.Add(paramObj);
+                    DspGraphSchema.NodePath.Write(paramObj, nodePath);
+                    DspGraphSchema.ParameterKey.Write(paramObj, parameterKey);
+                    DspGraphSchema.ParameterValue.Write(paramObj, value);
+                    parameterItems.Add(paramObj);
                 }
             }
 
-            root.Set("parameters", parametersArray);
+            DspGraphSchema.Parameters.Write(root, parameterItems);
 
             if (0 < collected.Count)
             {
@@ -156,79 +158,10 @@ namespace WallstopStudios.DxAudio
         )
         {
             List<DspGraphJsonError> collected = new();
-            if (!DspJsonValue.TryParse(json, out DspJsonValue root, out string parseError))
-            {
-                collected.Add(new DspGraphJsonError("<root>", parseError));
-                definition = null;
-                errors = collected;
-                return false;
-            }
-
-            if (!root.IsObject)
-            {
-                collected.Add(new DspGraphJsonError("<root>", "Root JSON value must be an object."));
-                definition = null;
-                errors = collected;
-                return false;
-            }
-
-            ValidateHeader(root, collected);
-            if (0 < collected.Count)
-            {
-                definition = null;
-                errors = collected;
-                return false;
-            }
-
-            string graphName = ReadOptionalString(root, "name", "<root>", "Graph", collected);
-            string inputNode = ReadOptionalString(root, "inputNode", "<root>", string.Empty, collected);
-            string outputNode = ReadOptionalString(root, "outputNode", "<root>", string.Empty, collected);
-            DspLoopLength loopLength = ReadOptionalLoopLength(root, collected);
-
-            List<DspModuleNodeDefinition> nodes = new();
-            HashSet<string> nodeNames = new(StringComparer.Ordinal);
-            ReadNodes(root, moduleResolver, nodes, nodeNames, collected);
-
-            List<DspModuleEdgeDefinition> edges = new();
-            ReadEdges(root, nodeNames, edges, collected);
-
-            List<DspExposedKnob> exposedKnobs = new();
-            ReadExposedKnobs(root, exposedKnobs, collected);
-
-            List<(string NodePath, string ParameterKey, float Value)> initialParameters = new();
-            ReadInitialParameters(root, initialParameters, collected);
-
-            if (0 < collected.Count)
-            {
-                definition = null;
-                errors = collected;
-                return false;
-            }
-
-            DspModuleDefinition built = new(graphName, nodes, edges, inputNode, outputNode, exposedKnobs, null, loopLength);
-            if (0 < initialParameters.Count)
-            {
-                built.InitialParameters = initialParameters.ToArray();
-            }
-
-            IReadOnlyList<string> flattenProblems = DspModuleFlattener.FindProblems(built);
-            if (0 < flattenProblems.Count)
-            {
-                for (int index = 0; index < flattenProblems.Count; ++index)
-                {
-                    string problem = flattenProblems[index];
-                    string extractedNode = ExtractQuotedName(problem);
-                    collected.Add(new DspGraphJsonError(string.IsNullOrEmpty(extractedNode) ? graphName : extractedNode, problem));
-                }
-
-                definition = null;
-                errors = collected;
-                return false;
-            }
-
+            DspModuleDefinition built = ReadDocument(json, moduleResolver, collected);
             definition = built;
-            errors = Array.Empty<DspGraphJsonError>();
-            return true;
+            errors = collected;
+            return built != null;
         }
 
         /// <summary>Validates a <c>dxaudio-graph</c> JSON document without returning the built definition.</summary>
@@ -251,11 +184,11 @@ namespace WallstopStudios.DxAudio
             }
 
             DspJsonValue obj = DspJsonValue.Object();
-            obj.Set("name", DspJsonValue.FromString(node.Name));
+            DspGraphSchema.NodeName.Write(obj, node.Name);
 
             if (node.IsModule)
             {
-                obj.Set("type", DspJsonValue.FromString(DspNodeRegistry.ModuleTypeId));
+                DspGraphSchema.Type.Write(obj, DspNodeRegistry.ModuleTypeId);
                 (string moduleId, string moduleName) = moduleIdResolver != null ? moduleIdResolver(node.Module) : (node.Module.Name, node.Module.Name);
                 if (string.IsNullOrWhiteSpace(moduleId))
                 {
@@ -263,15 +196,15 @@ namespace WallstopStudios.DxAudio
                     return null;
                 }
 
-                obj.Set("module", DspJsonValue.FromString(moduleId));
+                DspGraphSchema.ModuleId.Write(obj, moduleId);
                 if (!string.IsNullOrWhiteSpace(moduleName))
                 {
-                    obj.Set("moduleName", DspJsonValue.FromString(moduleName));
+                    DspGraphSchema.ModuleName.Write(obj, moduleName);
                 }
 
                 if (0 < node.KnobValues.Count)
                 {
-                    DspJsonValue knobs = DspJsonValue.Array();
+                    List<DspJsonValue> knobs = new();
                     for (int index = 0; index < node.KnobValues.Count; ++index)
                     {
                         DspKnobValue kv = node.KnobValues[index];
@@ -282,12 +215,12 @@ namespace WallstopStudios.DxAudio
                         }
 
                         DspJsonValue kvObj = DspJsonValue.Object();
-                        kvObj.Set("knob", DspJsonValue.FromString(kv.Knob ?? string.Empty));
-                        kvObj.Set("value", DspJsonValue.FromFloat(kv.Value));
+                        DspGraphSchema.Knob.Write(kvObj, kv.Knob);
+                        DspGraphSchema.KnobValueNumber.Write(kvObj, kv.Value);
                         knobs.Add(kvObj);
                     }
 
-                    obj.Set("knobValues", knobs);
+                    DspGraphSchema.KnobValues.Write(obj, knobs);
                 }
 
                 return obj;
@@ -309,10 +242,10 @@ namespace WallstopStudios.DxAudio
                     return null;
                 }
 
-                obj.Set("type", DspJsonValue.FromString(descriptor.TypeId));
+                DspGraphSchema.Type.Write(obj, descriptor.TypeId);
                 DspJsonValue props = DspJsonValue.Object();
                 descriptor.ExportProperties(source, props);
-                obj.Set("properties", props);
+                DspGraphSchema.Settings.Write(obj, props);
                 return obj;
             }
 
@@ -325,8 +258,8 @@ namespace WallstopStudios.DxAudio
                     return null;
                 }
 
-                obj.Set("type", DspJsonValue.FromString(DspNodeRegistry.ChainTypeId));
-                DspJsonValue effectsArray = DspJsonValue.Array();
+                DspGraphSchema.Type.Write(obj, DspNodeRegistry.ChainTypeId);
+                List<DspJsonValue> effects = new();
                 for (int index = 0; index < chain.Count; ++index)
                 {
                     DspEffect effect = chain[index];
@@ -342,35 +275,35 @@ namespace WallstopStudios.DxAudio
                     }
 
                     DspJsonValue effectObj = DspJsonValue.Object();
-                    effectObj.Set("type", DspJsonValue.FromString(effectDescriptor.TypeId));
+                    DspGraphSchema.Type.Write(effectObj, effectDescriptor.TypeId);
                     DspJsonValue effectProps = DspJsonValue.Object();
                     effectDescriptor.ExportProperties(effect, effectProps);
-                    effectObj.Set("properties", effectProps);
-                    effectsArray.Add(effectObj);
+                    DspGraphSchema.Settings.Write(effectObj, effectProps);
+                    effects.Add(effectObj);
                 }
 
-                obj.Set("effects", effectsArray);
+                DspGraphSchema.Effects.Write(obj, effects);
                 return obj;
             }
 
-            obj.Set("type", DspJsonValue.FromString(DspNodeRegistry.JunctionTypeId));
+            DspGraphSchema.Type.Write(obj, DspNodeRegistry.JunctionTypeId);
             return obj;
         }
 
         private static DspJsonValue ExportEdge(DspModuleEdgeDefinition edge)
         {
             DspJsonValue obj = DspJsonValue.Object();
-            obj.Set("from", DspJsonValue.FromString(edge.From));
-            obj.Set("to", DspJsonValue.FromString(edge.To));
+            DspGraphSchema.From.Write(obj, edge.From);
+            DspGraphSchema.To.Write(obj, edge.To);
             if (edge.Kind == DspPortKind.Control)
             {
-                obj.Set("kind", DspJsonValue.FromString("control"));
-                obj.Set("parameterKey", DspJsonValue.FromString(edge.ParameterKey));
-                obj.Set("attenuator", DspJsonValue.FromFloat(edge.Attenuator));
-                obj.Set("offset", DspJsonValue.FromFloat(edge.Offset));
+                DspGraphSchema.ControlKind.Write(obj, edge.Kind);
+                DspGraphSchema.EdgeParameterKey.Write(obj, edge.ParameterKey);
+                DspGraphSchema.Attenuator.Write(obj, edge.Attenuator);
+                DspGraphSchema.Offset.Write(obj, edge.Offset);
                 if (0 <= edge.TargetEffectIndex)
                 {
-                    obj.Set("targetEffectIndex", DspJsonValue.FromInt(edge.TargetEffectIndex));
+                    DspGraphSchema.TargetEffectIndex.Write(obj, edge.TargetEffectIndex);
                 }
             }
 
@@ -380,574 +313,350 @@ namespace WallstopStudios.DxAudio
         private static DspJsonValue ExportExposedKnob(DspExposedKnob knob)
         {
             DspJsonValue obj = DspJsonValue.Object();
-            obj.Set("name", DspJsonValue.FromString(knob.Name ?? string.Empty));
-            obj.Set("nodePath", DspJsonValue.FromString(knob.NodePath ?? string.Empty));
-            obj.Set("parameterKey", DspJsonValue.FromString(knob.ParameterKey ?? string.Empty));
-            obj.Set("defaultValue", DspJsonValue.FromFloat(knob.DefaultValue));
-            obj.Set("minimumValue", DspJsonValue.FromFloat(knob.MinimumValue));
-            obj.Set("maximumValue", DspJsonValue.FromFloat(knob.MaximumValue));
+            DspGraphSchema.KnobName.Write(obj, knob.Name);
+            DspGraphSchema.NodePath.Write(obj, knob.NodePath);
+            DspGraphSchema.ParameterKey.Write(obj, knob.ParameterKey);
+            DspGraphSchema.DefaultValue.Write(obj, knob.DefaultValue);
+            DspGraphSchema.MinimumValue.Write(obj, knob.MinimumValue);
+            DspGraphSchema.MaximumValue.Write(obj, knob.MaximumValue);
             return obj;
         }
 
         private static DspJsonValue ExportLoopLength(DspLoopLength loopLength)
         {
             DspJsonValue obj = DspJsonValue.Object();
-            obj.Set("bars", DspJsonValue.FromInt(loopLength.Bars));
-            obj.Set("beatsPerBar", DspJsonValue.FromInt(loopLength.BeatsPerBar));
-            obj.Set("stepsPerBeat", DspJsonValue.FromInt(loopLength.StepsPerBeat));
-            obj.Set("bpm", DspJsonValue.FromFloat(loopLength.Bpm));
-            obj.Set("loopSeconds", DspJsonValue.FromFloat(loopLength.LoopSeconds));
+            DspGraphSchema.Bars.Write(obj, loopLength.Bars);
+            DspGraphSchema.BeatsPerBar.Write(obj, loopLength.BeatsPerBar);
+            DspGraphSchema.StepsPerBeat.Write(obj, loopLength.StepsPerBeat);
+            DspGraphSchema.Bpm.Write(obj, loopLength.Bpm);
+            DspGraphSchema.LoopSeconds.Write(obj, loopLength.LoopSeconds);
             return obj;
         }
 
-        private static void ValidateHeader(DspJsonValue root, List<DspGraphJsonError> errors)
+        /// <summary>Builds the graph, or returns null and adds an error for each problem.</summary>
+        private static DspModuleDefinition ReadDocument(string json, Func<string, DspModuleDefinition> moduleResolver, List<DspGraphJsonError> errors)
         {
-            if (!root.TryGetProperty("format", out DspJsonValue formatValue) || !formatValue.IsString)
+            if (!DspJsonValue.TryParse(json, out DspJsonValue root, out string parseError))
             {
-                errors.Add(new DspGraphJsonError("<root>", $"Missing required string \"format\" (expected \"{Format}\")."));
-            }
-            else if (!string.Equals(formatValue.StringValue, Format, StringComparison.Ordinal))
-            {
-                errors.Add(new DspGraphJsonError("<root>", $"Unsupported format \"{formatValue.StringValue}\" (expected \"{Format}\")."));
+                errors.Add(new DspGraphJsonError(RootScope, parseError));
+                return null;
             }
 
-            if (!root.TryGetProperty("version", out DspJsonValue versionValue) || !versionValue.TryGetInt32(out int version))
+            if (!root.IsObject)
             {
-                errors.Add(new DspGraphJsonError("<root>", $"Missing required integer \"version\" (expected {CurrentVersion})."));
+                errors.Add(new DspGraphJsonError(RootScope, "Root JSON value must be an object."));
+                return null;
             }
-            else if (version != CurrentVersion)
+
+            // Another format or version can have other keys, so say only that this is one.
+            DspGraphSchema.Format.Read(root, RootScope, errors);
+            DspGraphSchema.Version.Read(root, RootScope, errors);
+            if (0 < errors.Count)
             {
-                errors.Add(new DspGraphJsonError("<root>", $"Unsupported schema version {version} (expected {CurrentVersion})."));
+                return null;
             }
+
+            DspGraphSchema.Document.RefuseUnknown(root, RootScope, errors);
+            string graphName = DspGraphSchema.GraphName.Read(root, RootScope, errors);
+            string inputNode = DspGraphSchema.InputNode.Read(root, RootScope, errors);
+            string outputNode = DspGraphSchema.OutputNode.Read(root, RootScope, errors);
+            DspLoopLength loopLength = ReadLoopLength(root, errors);
+            HashSet<string> nodeNames = new(StringComparer.Ordinal);
+            List<DspModuleNodeDefinition> nodes = ReadNodes(root, moduleResolver, nodeNames, errors);
+            List<DspModuleEdgeDefinition> edges = ReadEdges(root, nodeNames, errors);
+            List<DspExposedKnob> exposedKnobs = ReadExposedKnobs(root, errors);
+            List<(string NodePath, string ParameterKey, float Value)> parameters = ReadParameters(root, errors);
+            if (0 < errors.Count)
+            {
+                return null;
+            }
+
+            DspModuleDefinition built = new(graphName, nodes, edges, inputNode, outputNode, exposedKnobs, null, loopLength) { InitialParameters = parameters };
+            IReadOnlyList<string> problems = DspModuleFlattener.FindProblems(built);
+            for (int index = 0; index < problems.Count; ++index)
+            {
+                string problem = problems[index];
+                string nodeName = ExtractQuotedName(problem);
+                errors.Add(new DspGraphJsonError(string.IsNullOrEmpty(nodeName) ? graphName : nodeName, problem));
+            }
+
+            return errors.Count == 0 ? built : null;
         }
 
-        private static void ReadNodes(
+        /// <summary>Reads each object of an array with its place, and adds an error for each item that is not an object.</summary>
+        private static List<(int Index, DspJsonValue Item)> ReadObjects(DspJsonField<List<DspJsonValue>> field, DspJsonValue owner, string scope, List<DspGraphJsonError> errors)
+        {
+            List<(int Index, DspJsonValue Item)> objects = new();
+            List<DspJsonValue> items = field.Read(owner, scope, errors);
+            for (int index = 0; index < items.Count; ++index)
+            {
+                if (items[index].IsObject)
+                {
+                    objects.Add((index, items[index]));
+                }
+                else
+                {
+                    errors.Add(new DspGraphJsonError(scope, $"{field.Key}[{index}] must be an object."));
+                }
+            }
+
+            return objects;
+        }
+
+        private static List<DspModuleNodeDefinition> ReadNodes(
             DspJsonValue root,
             Func<string, DspModuleDefinition> moduleResolver,
-            List<DspModuleNodeDefinition> nodes,
             HashSet<string> nodeNames,
             List<DspGraphJsonError> errors
         )
         {
-            if (!root.TryGetProperty("nodes", out DspJsonValue nodesValue) || !nodesValue.IsArray)
+            List<DspModuleNodeDefinition> nodes = new();
+            foreach ((int index, DspJsonValue item) in ReadObjects(DspGraphSchema.Nodes, root, RootScope, errors))
             {
-                errors.Add(new DspGraphJsonError("<root>", "Missing required \"nodes\" array."));
-                return;
-            }
-
-            List<DspJsonValue> items = nodesValue.ArrayItems;
-            for (int index = 0; index < items.Count; ++index)
-            {
-                string fallbackName = $"nodes[{index}]";
-                DspJsonValue item = items[index];
-                if (!item.IsObject)
+                string name = DspGraphSchema.NodeName.Read(item, $"nodes[{index}]", errors);
+                string scope = name.Length == 0 ? $"nodes[{index}]" : name;
+                if (name.Length != 0 && !nodeNames.Add(name))
                 {
-                    errors.Add(new DspGraphJsonError(fallbackName, "Node entry must be a JSON object."));
+                    errors.Add(new DspGraphJsonError(scope, $"Duplicate node name \"{name}\"."));
+                }
+
+                string typeId = DspGraphSchema.Type.Read(item, scope, errors);
+                if (typeId.Length == 0)
+                {
                     continue;
                 }
 
-                if (!item.TryGetProperty("name", out DspJsonValue nameValue) || !nameValue.IsString || string.IsNullOrWhiteSpace(nameValue.StringValue))
-                {
-                    errors.Add(new DspGraphJsonError(fallbackName, "Node is missing a non-empty \"name\" string."));
-                    continue;
-                }
-
-                string nodeName = nameValue.StringValue;
-                if (!nodeNames.Add(nodeName))
-                {
-                    errors.Add(new DspGraphJsonError(nodeName, $"Duplicate node name \"{nodeName}\"."));
-                    continue;
-                }
-
-                if (!item.TryGetProperty("type", out DspJsonValue typeValue) || !typeValue.IsString || string.IsNullOrWhiteSpace(typeValue.StringValue))
-                {
-                    errors.Add(new DspGraphJsonError(nodeName, "Node is missing a non-empty \"type\" string."));
-                    continue;
-                }
-
-                string typeId = typeValue.StringValue;
                 if (!DspNodeRegistry.TryGetByTypeId(typeId, out DspNodeDescriptor descriptor))
                 {
-                    errors.Add(new DspGraphJsonError(nodeName, $"Unknown node type \"{typeId}\"."));
+                    errors.Add(new DspGraphJsonError(scope, $"Unknown node type \"{typeId}\"."));
                     continue;
                 }
 
                 if (descriptor.IsEffect)
                 {
-                    errors.Add(new DspGraphJsonError(nodeName, $"Effect type \"{typeId}\" must appear inside a \"chain\" node's \"effects\" array."));
+                    errors.Add(new DspGraphJsonError(scope, $"Effect type \"{typeId}\" must appear inside a \"chain\" node's \"effects\" array."));
                     continue;
                 }
 
-                if (string.Equals(typeId, DspNodeRegistry.JunctionTypeId, StringComparison.Ordinal))
+                DspGraphSchema.ObjectOf(descriptor).RefuseUnknown(item, scope, errors);
+                DspModuleNodeDefinition node = ReadNode(scope, descriptor, item, moduleResolver, errors);
+                if (node != null)
                 {
-                    nodes.Add(DspModuleNodeDefinition.ForJunction(nodeName));
-                    continue;
+                    nodes.Add(node);
                 }
+            }
 
-                if (string.Equals(typeId, DspNodeRegistry.ChainTypeId, StringComparison.Ordinal))
-                {
-                    DspModuleNodeDefinition chainNode = ReadChainNode(nodeName, item, errors);
-                    if (chainNode != null)
-                    {
-                        nodes.Add(chainNode);
-                    }
+            return nodes;
+        }
 
-                    continue;
-                }
-
-                if (string.Equals(typeId, DspNodeRegistry.ModuleTypeId, StringComparison.Ordinal))
-                {
-                    DspModuleNodeDefinition moduleNode = ReadModuleNode(nodeName, item, moduleResolver, errors);
-                    if (moduleNode != null)
-                    {
-                        nodes.Add(moduleNode);
-                    }
-
-                    continue;
-                }
-
-                DspModuleNodeDefinition sourceNode = ReadSourceNode(nodeName, descriptor, item, errors);
-                if (sourceNode != null)
-                {
-                    nodes.Add(sourceNode);
-                }
+        private static DspModuleNodeDefinition ReadNode(
+            string nodeName,
+            DspNodeDescriptor descriptor,
+            DspJsonValue item,
+            Func<string, DspModuleDefinition> moduleResolver,
+            List<DspGraphJsonError> errors
+        )
+        {
+            switch (descriptor.TypeId)
+            {
+                case DspNodeRegistry.JunctionTypeId:
+                    return DspModuleNodeDefinition.ForJunction(nodeName);
+                case DspNodeRegistry.ChainTypeId:
+                    return ReadChainNode(nodeName, item, errors);
+                case DspNodeRegistry.ModuleTypeId:
+                    return ReadModuleNode(nodeName, item, moduleResolver, errors);
+                default:
+                    DspJsonValue settings = DspGraphSchema.Settings.Read(item, nodeName, errors);
+                    _ = CreateNode(descriptor, settings, nodeName, errors);
+                    return DspModuleNodeDefinition.ForSource(nodeName, () => (DspSource)CreateNode(descriptor, settings, nodeName, new List<DspGraphJsonError>()));
             }
         }
 
-        private static DspModuleNodeDefinition ReadSourceNode(string nodeName, DspNodeDescriptor descriptor, DspJsonValue nodeObj, List<DspGraphJsonError> errors)
+        /// <summary>Creates a source or an effect with <paramref name="settings"/>, and adds an error for each setting that it refuses.</summary>
+        private static object CreateNode(DspNodeDescriptor descriptor, DspJsonValue settings, string nodeName, List<DspGraphJsonError> errors)
         {
-            DspJsonValue properties = nodeObj.TryGetProperty("properties", out DspJsonValue rawProperties) ? rawProperties : null;
-            DspSource prototype = descriptor.SourceFactory();
-            if (!descriptor.ImportProperties(prototype, properties, nodeName, errors))
-            {
-                return null;
-            }
-
-            return DspModuleNodeDefinition.ForSource(nodeName, () =>
-            {
-                DspSource instance = descriptor.SourceFactory();
-                List<DspGraphJsonError> ignored = new();
-                descriptor.ImportProperties(instance, properties, nodeName, ignored);
-                return instance;
-            });
+            object node = descriptor.CreateNode();
+            descriptor.ImportProperties(node, settings, nodeName, errors);
+            return node;
         }
 
-        private static DspModuleNodeDefinition ReadChainNode(string nodeName, DspJsonValue nodeObj, List<DspGraphJsonError> errors)
+        private static DspModuleNodeDefinition ReadChainNode(string nodeName, DspJsonValue item, List<DspGraphJsonError> errors)
         {
-            List<(DspNodeDescriptor Descriptor, DspJsonValue Properties)> stages = new();
-            if (nodeObj.TryGetProperty("effects", out DspJsonValue effectsValue) && !effectsValue.IsNull)
+            List<(DspNodeDescriptor Descriptor, DspJsonValue Settings)> stages = new();
+            foreach ((int index, DspJsonValue effect) in ReadObjects(DspGraphSchema.Effects, item, nodeName, errors))
             {
-                if (!effectsValue.IsArray)
+                int errorCount = errors.Count;
+                DspGraphSchema.Effect.RefuseUnknown(effect, nodeName, errors);
+                string typeId = DspGraphSchema.Type.Read(effect, nodeName, errors);
+                DspJsonValue settings = DspGraphSchema.Settings.Read(effect, nodeName, errors);
+                bool isKnown = DspNodeRegistry.TryGetByTypeId(typeId, out DspNodeDescriptor descriptor);
+                if (isKnown && descriptor.IsEffect)
                 {
-                    errors.Add(new DspGraphJsonError(nodeName, "\"effects\" must be an array of effect stage objects."));
-                    return null;
+                    _ = CreateNode(descriptor, settings, nodeName, errors);
+                    stages.Add((descriptor, settings));
+                }
+                else if (typeId.Length != 0)
+                {
+                    errors.Add(new DspGraphJsonError(nodeName, isKnown ? $"Type \"{typeId}\" is not an effect." : $"Unknown effect type \"{typeId}\"."));
                 }
 
-                bool valid = true;
-                List<DspJsonValue> items = effectsValue.ArrayItems;
-                for (int index = 0; index < items.Count; ++index)
-                {
-                    DspJsonValue stageObj = items[index];
-                    if (!stageObj.IsObject)
-                    {
-                        errors.Add(new DspGraphJsonError(nodeName, $"Chain effect[{index}] must be a JSON object."));
-                        valid = false;
-                        continue;
-                    }
-
-                    if (!stageObj.TryGetProperty("type", out DspJsonValue typeValue) || !typeValue.IsString || string.IsNullOrWhiteSpace(typeValue.StringValue))
-                    {
-                        errors.Add(new DspGraphJsonError(nodeName, $"Chain effect[{index}] is missing a non-empty \"type\" string."));
-                        valid = false;
-                        continue;
-                    }
-
-                    string effectTypeId = typeValue.StringValue;
-                    if (!DspNodeRegistry.TryGetByTypeId(effectTypeId, out DspNodeDescriptor effectDescriptor))
-                    {
-                        errors.Add(new DspGraphJsonError(nodeName, $"Chain effect[{index}] has unknown effect type \"{effectTypeId}\"."));
-                        valid = false;
-                        continue;
-                    }
-
-                    if (!effectDescriptor.IsEffect)
-                    {
-                        errors.Add(new DspGraphJsonError(nodeName, $"Chain effect[{index}] type \"{effectTypeId}\" is not an effect."));
-                        valid = false;
-                        continue;
-                    }
-
-                    DspJsonValue stageProperties = stageObj.TryGetProperty("properties", out DspJsonValue rawStageProperties) ? rawStageProperties : null;
-                    DspEffect prototype = effectDescriptor.EffectFactory();
-                    if (!effectDescriptor.ImportProperties(prototype, stageProperties, nodeName, errors))
-                    {
-                        valid = false;
-                        continue;
-                    }
-
-                    stages.Add((effectDescriptor, stageProperties));
-                }
-
-                if (!valid)
-                {
-                    return null;
-                }
+                NameItem($"effects[{index}]", errors, errorCount);
             }
 
             return DspModuleNodeDefinition.ForChain(nodeName, () =>
             {
                 DspChain chain = new();
                 List<DspGraphJsonError> ignored = new();
-                foreach ((DspNodeDescriptor stageDescriptor, DspJsonValue stageProps) in stages)
+                foreach ((DspNodeDescriptor descriptor, DspJsonValue settings) in stages)
                 {
-                    DspEffect effect = stageDescriptor.EffectFactory();
-                    stageDescriptor.ImportProperties(effect, stageProps, nodeName, ignored);
-                    chain.Add(effect);
+                    chain.Add((DspEffect)CreateNode(descriptor, settings, nodeName, ignored));
                 }
 
                 return chain;
             });
         }
 
-        private static DspModuleNodeDefinition ReadModuleNode(
-            string nodeName,
-            DspJsonValue nodeObj,
-            Func<string, DspModuleDefinition> moduleResolver,
-            List<DspGraphJsonError> errors
-        )
+        private static DspModuleNodeDefinition ReadModuleNode(string nodeName, DspJsonValue item, Func<string, DspModuleDefinition> moduleResolver, List<DspGraphJsonError> errors)
         {
-            if (!nodeObj.TryGetProperty("module", out DspJsonValue moduleValue) || !moduleValue.IsString || string.IsNullOrWhiteSpace(moduleValue.StringValue))
+            List<DspKnobValue> knobValues = new();
+            foreach ((int index, DspJsonValue knobItem) in ReadObjects(DspGraphSchema.KnobValues, item, nodeName, errors))
             {
-                errors.Add(new DspGraphJsonError(nodeName, "Module node is missing a non-empty \"module\" reference."));
+                int errorCount = errors.Count;
+                DspGraphSchema.KnobValue.RefuseUnknown(knobItem, nodeName, errors);
+                string knob = DspGraphSchema.Knob.Read(knobItem, nodeName, errors);
+                knobValues.Add(new DspKnobValue(knob, DspGraphSchema.KnobValueNumber.Read(knobItem, nodeName, errors)));
+                NameItem($"knobValues[{index}]", errors, errorCount);
+            }
+
+            // The import needs no name, but a value of another type is still a mistake.
+            _ = DspGraphSchema.ModuleName.Read(item, nodeName, errors);
+            string moduleId = DspGraphSchema.ModuleId.Read(item, nodeName, errors);
+            if (moduleId.Length == 0)
+            {
                 return null;
             }
 
-            string moduleId = moduleValue.StringValue;
-            DspModuleDefinition child = moduleResolver != null ? moduleResolver(moduleId) : null;
-            if (child == null)
+            DspModuleDefinition module = moduleResolver?.Invoke(moduleId);
+            if (module == null)
             {
                 errors.Add(new DspGraphJsonError(nodeName, $"Module reference \"{moduleId}\" could not be resolved."));
                 return null;
             }
 
-            List<DspKnobValue> knobValues = new();
-            if (nodeObj.TryGetProperty("knobValues", out DspJsonValue knobsValue) && !knobsValue.IsNull)
-            {
-                if (!knobsValue.IsArray)
-                {
-                    errors.Add(new DspGraphJsonError(nodeName, "\"knobValues\" must be an array."));
-                    return null;
-                }
-
-                bool valid = true;
-                List<DspJsonValue> items = knobsValue.ArrayItems;
-                for (int index = 0; index < items.Count; ++index)
-                {
-                    DspJsonValue kvObj = items[index];
-                    if (!kvObj.IsObject)
-                    {
-                        errors.Add(new DspGraphJsonError(nodeName, $"knobValues[{index}] must be a JSON object."));
-                        valid = false;
-                        continue;
-                    }
-
-                    if (!kvObj.TryGetProperty("knob", out DspJsonValue knobName) || !knobName.IsString || string.IsNullOrWhiteSpace(knobName.StringValue))
-                    {
-                        errors.Add(new DspGraphJsonError(nodeName, $"knobValues[{index}] is missing a non-empty \"knob\" string."));
-                        valid = false;
-                        continue;
-                    }
-
-                    if (!kvObj.TryGetProperty("value", out DspJsonValue knobVal) || !knobVal.TryGetSingle(out float parsed))
-                    {
-                        errors.Add(new DspGraphJsonError(nodeName, $"knobValues[{index}] for \"{knobName.StringValue}\" must have a finite numeric \"value\"."));
-                        valid = false;
-                        continue;
-                    }
-
-                    knobValues.Add(new DspKnobValue(knobName.StringValue, parsed));
-                }
-
-                if (!valid)
-                {
-                    return null;
-                }
-            }
-
-            return DspModuleNodeDefinition.ForModule(nodeName, child, knobValues);
+            return DspModuleNodeDefinition.ForModule(nodeName, module, knobValues);
         }
 
-        private static void ReadEdges(DspJsonValue root, HashSet<string> nodeNames, List<DspModuleEdgeDefinition> edges, List<DspGraphJsonError> errors)
+        /// <summary>Puts <paramref name="place"/>, such as <c>effects[1]</c>, before each error from <paramref name="firstError"/> on.</summary>
+        private static void NameItem(string place, List<DspGraphJsonError> errors, int firstError)
         {
-            if (!root.TryGetProperty("edges", out DspJsonValue edgesValue) || !edgesValue.IsArray)
+            for (int index = firstError; index < errors.Count; ++index)
             {
-                errors.Add(new DspGraphJsonError("<root>", "Missing required \"edges\" array."));
-                return;
-            }
-
-            List<DspJsonValue> items = edgesValue.ArrayItems;
-            for (int index = 0; index < items.Count; ++index)
-            {
-                string edgeScope = $"edges[{index}]";
-                DspJsonValue edgeObj = items[index];
-                if (!edgeObj.IsObject)
-                {
-                    errors.Add(new DspGraphJsonError(edgeScope, "Edge entry must be a JSON object."));
-                    continue;
-                }
-
-                if (!edgeObj.TryGetProperty("from", out DspJsonValue fromVal) || !fromVal.IsString || string.IsNullOrWhiteSpace(fromVal.StringValue))
-                {
-                    errors.Add(new DspGraphJsonError(edgeScope, "Edge is missing a non-empty \"from\" node name."));
-                    continue;
-                }
-
-                if (!edgeObj.TryGetProperty("to", out DspJsonValue toVal) || !toVal.IsString || string.IsNullOrWhiteSpace(toVal.StringValue))
-                {
-                    errors.Add(new DspGraphJsonError(fromVal.StringValue, "Edge is missing a non-empty \"to\" node name."));
-                    continue;
-                }
-
-                string from = fromVal.StringValue;
-                string to = toVal.StringValue;
-                bool missingEndpoint = false;
-                if (!nodeNames.Contains(from))
-                {
-                    errors.Add(new DspGraphJsonError(from, $"Edge references unknown \"from\" node \"{from}\"."));
-                    missingEndpoint = true;
-                }
-
-                if (!nodeNames.Contains(to))
-                {
-                    errors.Add(new DspGraphJsonError(to, $"Edge references unknown \"to\" node \"{to}\"."));
-                    missingEndpoint = true;
-                }
-
-                if (missingEndpoint)
-                {
-                    continue;
-                }
-
-                string kindText = ReadOptionalString(edgeObj, "kind", from, "audio", errors);
-                if (string.Equals(kindText, "audio", StringComparison.OrdinalIgnoreCase))
-                {
-                    edges.Add(DspModuleEdgeDefinition.ForAudio(from, to));
-                    continue;
-                }
-
-                if (string.Equals(kindText, "control", StringComparison.OrdinalIgnoreCase))
-                {
-                    if (!edgeObj.TryGetProperty("parameterKey", out DspJsonValue keyVal) || !keyVal.IsString || string.IsNullOrWhiteSpace(keyVal.StringValue))
-                    {
-                        errors.Add(new DspGraphJsonError(to, $"Control edge from \"{from}\" to \"{to}\" is missing a non-empty \"parameterKey\"."));
-                        continue;
-                    }
-
-                    float attenuator = ReadOptionalFloat(edgeObj, "attenuator", to, 1f, errors);
-                    float offset = ReadOptionalFloat(edgeObj, "offset", to, 0f, errors);
-                    int targetEffectIndex = ReadOptionalInt(edgeObj, "targetEffectIndex", to, -1, errors);
-                    edges.Add(DspModuleEdgeDefinition.ForModulation(from, DspParameterAddress.OfEdge(to, keyVal.StringValue, targetEffectIndex), attenuator, offset));
-                    continue;
-                }
-
-                errors.Add(new DspGraphJsonError(from, $"Edge from \"{from}\" to \"{to}\" has unknown kind \"{kindText}\" (expected \"audio\" or \"control\")."));
+                errors[index] = new DspGraphJsonError(errors[index].NodeName, $"{place}: {errors[index].Reason}");
             }
         }
 
-        private static void ReadExposedKnobs(DspJsonValue root, List<DspExposedKnob> knobs, List<DspGraphJsonError> errors)
+        private static List<DspModuleEdgeDefinition> ReadEdges(DspJsonValue root, HashSet<string> nodeNames, List<DspGraphJsonError> errors)
         {
-            if (!root.TryGetProperty("exposedKnobs", out DspJsonValue knobsValue) || knobsValue.IsNull)
+            List<DspModuleEdgeDefinition> edges = new();
+            foreach ((int index, DspJsonValue item) in ReadObjects(DspGraphSchema.Edges, root, RootScope, errors))
             {
-                return;
+                int errorCount = errors.Count;
+                edges.Add(ReadEdge(item, nodeNames, errors));
+                NameItem($"edges[{index}]", errors, errorCount);
             }
 
-            if (!knobsValue.IsArray)
+            return edges;
+        }
+
+        /// <summary>Reads an edge, and gives each error to the node that the edge ends at.</summary>
+        private static DspModuleEdgeDefinition ReadEdge(DspJsonValue item, HashSet<string> nodeNames, List<DspGraphJsonError> errors)
+        {
+            string to = DspGraphSchema.To.Read(item, RootScope, errors);
+            string from = DspGraphSchema.From.Read(item, to, errors);
+            foreach (string name in new[] { from, to })
             {
-                errors.Add(new DspGraphJsonError("<root>", "\"exposedKnobs\" must be an array."));
-                return;
+                // With no nodes at all, that is the only problem to name.
+                if (name.Length != 0 && nodeNames.Count != 0 && !nodeNames.Contains(name))
+                {
+                    errors.Add(new DspGraphJsonError(name, $"The edge names an unknown node \"{name}\"."));
+                }
             }
 
-            List<DspJsonValue> items = knobsValue.ArrayItems;
-            for (int index = 0; index < items.Count; ++index)
+            // The kind says which keys the edge takes, so a wrong one is the only error to give for them.
+            int errorCount = errors.Count;
+            DspPortKind kind = DspGraphSchema.AudioKind.Read(item, to, errors);
+            if (kind != DspPortKind.Control)
+            {
+                if (errors.Count == errorCount)
+                {
+                    DspGraphSchema.AudioEdge.RefuseUnknown(item, to, errors);
+                }
+
+                return DspModuleEdgeDefinition.ForAudio(from, to);
+            }
+
+            DspGraphSchema.ControlEdge.RefuseUnknown(item, to, errors);
+            string parameterKey = DspGraphSchema.EdgeParameterKey.Read(item, to, errors);
+            float attenuator = DspGraphSchema.Attenuator.Read(item, to, errors);
+            float offset = DspGraphSchema.Offset.Read(item, to, errors);
+            int targetEffectIndex = DspGraphSchema.TargetEffectIndex.Read(item, to, errors);
+            return DspModuleEdgeDefinition.ForModulation(from, DspParameterAddress.OfEdge(to, parameterKey, targetEffectIndex), attenuator, offset);
+        }
+
+        private static List<DspExposedKnob> ReadExposedKnobs(DspJsonValue root, List<DspGraphJsonError> errors)
+        {
+            List<DspExposedKnob> knobs = new();
+            foreach ((int index, DspJsonValue item) in ReadObjects(DspGraphSchema.ExposedKnobs, root, RootScope, errors))
             {
                 string scope = $"exposedKnobs[{index}]";
-                DspJsonValue obj = items[index];
-                if (!obj.IsObject)
-                {
-                    errors.Add(new DspGraphJsonError(scope, "Exposed knob entry must be a JSON object."));
-                    continue;
-                }
-
-                string name = ReadRequiredString(obj, "name", scope, errors);
-                string nodePath = ReadRequiredString(obj, "nodePath", string.IsNullOrEmpty(name) ? scope : name, errors);
-                string parameterKey = ReadRequiredString(obj, "parameterKey", string.IsNullOrEmpty(nodePath) ? scope : nodePath, errors);
-                string targetScope = string.IsNullOrEmpty(nodePath) ? scope : nodePath;
-                if (
-                    !ReadRequiredFloat(obj, "defaultValue", targetScope, errors, out float defaultValue)
-                    || !ReadRequiredFloat(obj, "minimumValue", targetScope, errors, out float minimumValue)
-                    || !ReadRequiredFloat(obj, "maximumValue", targetScope, errors, out float maximumValue)
-                )
-                {
-                    continue;
-                }
-
-                if (string.IsNullOrEmpty(name) || string.IsNullOrEmpty(nodePath) || string.IsNullOrEmpty(parameterKey))
-                {
-                    continue;
-                }
-
+                int errorCount = errors.Count;
+                DspGraphSchema.ExposedKnob.RefuseUnknown(item, scope, errors);
+                string name = DspGraphSchema.KnobName.Read(item, scope, errors);
+                string nodePath = DspGraphSchema.NodePath.Read(item, scope, errors);
+                string parameterKey = DspGraphSchema.ParameterKey.Read(item, scope, errors);
+                float defaultValue = DspGraphSchema.DefaultValue.Read(item, scope, errors);
+                float minimumValue = DspGraphSchema.MinimumValue.Read(item, scope, errors);
+                float maximumValue = DspGraphSchema.MaximumValue.Read(item, scope, errors);
                 DspExposedKnob knob = new(name, new(nodePath, parameterKey), defaultValue, minimumValue, maximumValue);
-                if (!knob.HasValidBounds)
+                if (errors.Count == errorCount && !knob.HasValidBounds)
                 {
                     errors.Add(new DspGraphJsonError(nodePath, $"Exposed knob \"{name}\" has invalid bounds [{minimumValue}, {maximumValue}] with default {defaultValue}."));
-                    continue;
                 }
 
                 knobs.Add(knob);
             }
+
+            return knobs;
         }
 
-        private static void ReadInitialParameters(DspJsonValue root, List<(string NodePath, string ParameterKey, float Value)> parameters, List<DspGraphJsonError> errors)
+        private static List<(string NodePath, string ParameterKey, float Value)> ReadParameters(DspJsonValue root, List<DspGraphJsonError> errors)
         {
-            if (!root.TryGetProperty("parameters", out DspJsonValue paramsValue) || paramsValue.IsNull)
-            {
-                return;
-            }
-
-            if (!paramsValue.IsArray)
-            {
-                errors.Add(new DspGraphJsonError("<root>", "\"parameters\" must be an array."));
-                return;
-            }
-
-            List<DspJsonValue> items = paramsValue.ArrayItems;
-            for (int index = 0; index < items.Count; ++index)
+            List<(string NodePath, string ParameterKey, float Value)> parameters = new();
+            foreach ((int index, DspJsonValue item) in ReadObjects(DspGraphSchema.Parameters, root, RootScope, errors))
             {
                 string scope = $"parameters[{index}]";
-                DspJsonValue obj = items[index];
-                if (!obj.IsObject)
-                {
-                    errors.Add(new DspGraphJsonError(scope, "Parameter entry must be a JSON object."));
-                    continue;
-                }
-
-                string nodePath = ReadRequiredString(obj, "nodePath", scope, errors);
-                string targetScope = string.IsNullOrEmpty(nodePath) ? scope : nodePath;
-                string parameterKey = ReadRequiredString(obj, "parameterKey", targetScope, errors);
-                if (!ReadRequiredFloat(obj, "value", targetScope, errors, out float value))
-                {
-                    continue;
-                }
-
-                if (string.IsNullOrEmpty(nodePath) || string.IsNullOrEmpty(parameterKey))
-                {
-                    continue;
-                }
-
-                parameters.Add((nodePath, parameterKey, value));
+                DspGraphSchema.Parameter.RefuseUnknown(item, scope, errors);
+                string nodePath = DspGraphSchema.NodePath.Read(item, scope, errors);
+                string parameterKey = DspGraphSchema.ParameterKey.Read(item, scope, errors);
+                parameters.Add((nodePath, parameterKey, DspGraphSchema.ParameterValue.Read(item, scope, errors)));
             }
+
+            return parameters;
         }
 
-        private static DspLoopLength ReadOptionalLoopLength(DspJsonValue root, List<DspGraphJsonError> errors)
+        private static DspLoopLength ReadLoopLength(DspJsonValue root, List<DspGraphJsonError> errors)
         {
-            if (!root.TryGetProperty("loopLength", out DspJsonValue loopValue) || loopValue.IsNull)
+            const string scope = "loopLength";
+            DspJsonValue item = DspGraphSchema.LoopLength.Read(root, RootScope, errors);
+            DspGraphSchema.Loop.RefuseUnknown(item, scope, errors);
+            return new DspLoopLength
             {
-                return DspLoopLength.None;
-            }
-
-            if (!loopValue.IsObject)
-            {
-                errors.Add(new DspGraphJsonError("<root>", "\"loopLength\" must be a JSON object."));
-                return DspLoopLength.None;
-            }
-
-            DspLoopLength loopLength = new()
-            {
-                Bars = ReadOptionalInt(loopValue, "bars", "<root>", 0, errors),
-                BeatsPerBar = ReadOptionalInt(loopValue, "beatsPerBar", "<root>", 0, errors),
-                StepsPerBeat = ReadOptionalInt(loopValue, "stepsPerBeat", "<root>", 0, errors),
-                Bpm = ReadOptionalFloat(loopValue, "bpm", "<root>", 0f, errors),
-                LoopSeconds = ReadOptionalFloat(loopValue, "loopSeconds", "<root>", 0f, errors),
+                Bars = DspGraphSchema.Bars.Read(item, scope, errors),
+                BeatsPerBar = DspGraphSchema.BeatsPerBar.Read(item, scope, errors),
+                StepsPerBeat = DspGraphSchema.StepsPerBeat.Read(item, scope, errors),
+                Bpm = DspGraphSchema.Bpm.Read(item, scope, errors),
+                LoopSeconds = DspGraphSchema.LoopSeconds.Read(item, scope, errors),
             };
-
-            if (!loopLength.IsValid)
-            {
-                errors.Add(new DspGraphJsonError("<root>", "Invalid \"loopLength\" declaration."));
-            }
-
-            return loopLength;
-        }
-
-        private static string ReadOptionalString(DspJsonValue obj, string key, string scope, string fallback, List<DspGraphJsonError> errors)
-        {
-            if (!obj.TryGetProperty(key, out DspJsonValue value) || value.IsNull)
-            {
-                return fallback;
-            }
-
-            if (!value.IsString)
-            {
-                errors.Add(new DspGraphJsonError(scope, $"Property \"{key}\" must be a string."));
-                return fallback;
-            }
-
-            return value.StringValue;
-        }
-
-        private static string ReadRequiredString(DspJsonValue obj, string key, string scope, List<DspGraphJsonError> errors)
-        {
-            if (!obj.TryGetProperty(key, out DspJsonValue value) || !value.IsString || string.IsNullOrWhiteSpace(value.StringValue))
-            {
-                errors.Add(new DspGraphJsonError(scope, $"Missing required non-empty string \"{key}\"."));
-                return string.Empty;
-            }
-
-            return value.StringValue;
-        }
-
-        private static float ReadOptionalFloat(DspJsonValue obj, string key, string scope, float fallback, List<DspGraphJsonError> errors)
-        {
-            if (!obj.TryGetProperty(key, out DspJsonValue value) || value.IsNull)
-            {
-                return fallback;
-            }
-
-            if (!value.TryGetSingle(out float parsed))
-            {
-                errors.Add(new DspGraphJsonError(scope, $"Property \"{key}\" must be a finite number."));
-                return fallback;
-            }
-
-            return parsed;
-        }
-
-        private static bool ReadRequiredFloat(DspJsonValue obj, string key, string scope, List<DspGraphJsonError> errors, out float parsed)
-        {
-            if (!obj.TryGetProperty(key, out DspJsonValue value) || !value.TryGetSingle(out float result))
-            {
-                errors.Add(new DspGraphJsonError(scope, $"Missing required finite number \"{key}\"."));
-                parsed = 0f;
-                return false;
-            }
-
-            parsed = result;
-            return true;
-        }
-
-        private static int ReadOptionalInt(DspJsonValue obj, string key, string scope, int fallback, List<DspGraphJsonError> errors)
-        {
-            if (!obj.TryGetProperty(key, out DspJsonValue value) || value.IsNull)
-            {
-                return fallback;
-            }
-
-            if (!value.TryGetInt32(out int parsed))
-            {
-                errors.Add(new DspGraphJsonError(scope, $"Property \"{key}\" must be an integer."));
-                return fallback;
-            }
-
-            return parsed;
         }
 
         private static string ExtractQuotedName(string message)
