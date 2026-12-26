@@ -107,6 +107,11 @@ a new node for the default and the range of a number, so never declare them. Whe
 range, say so in the `description`. End a key in its unit, such as `decaySeconds`: the specification reads the units in
 `DspNodeDescriptor` from the key (#546).
 
+**Rule:** declare each other key of a document once, as a field of an object in `DspGraphSchema`. Export and import go
+through the field, the import refuses every key that is not one, and the specification lists it. Write each rule that a
+writer needs in the `description`, and check it in `DspSpecificationTests`, which makes a complete document from the
+specification alone (#573).
+
 **Reopen if:** Unity ships a serialized-data path that meets those needs without a second format to
 keep in sync.
 

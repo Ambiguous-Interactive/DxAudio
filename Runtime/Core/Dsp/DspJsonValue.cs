@@ -123,6 +123,12 @@ namespace WallstopStudios.DxAudio
             return new DspJsonValue(new List<DspJsonValue>());
         }
 
+        /// <summary>Makes an array that holds <paramref name="items"/> itself, not a copy.</summary>
+        internal static DspJsonValue Array(List<DspJsonValue> items)
+        {
+            return new DspJsonValue(items);
+        }
+
         internal static DspJsonValue Object()
         {
             return new DspJsonValue(new List<KeyValuePair<string, DspJsonValue>>());

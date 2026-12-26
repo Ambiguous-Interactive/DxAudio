@@ -143,42 +143,20 @@ namespace WallstopStudios.DxAudio
             }
         }
 
-        /// <summary>Applies <paramref name="properties"/> to a new <paramref name="node"/> of this type and adds an error for each one it refuses.</summary>
-        internal bool ImportProperties(object node, DspJsonValue properties, string nodeName, List<DspGraphJsonError> errors)
+        /// <summary>Applies the object <paramref name="properties"/> to a new <paramref name="node"/> of this type and adds an error for each one it refuses.</summary>
+        internal void ImportProperties(object node, DspJsonValue properties, string nodeName, List<DspGraphJsonError> errors)
         {
-            if (properties == null || properties.IsNull)
-            {
-                return true;
-            }
-
-            if (!properties.IsObject)
-            {
-                errors.Add(new DspGraphJsonError(nodeName, $"\"properties\" for type \"{TypeId}\" must be a JSON object."));
-                return false;
-            }
-
             // The properties of a JSON object have no order, so apply them in the declared one.
-            bool ok = true;
             foreach (DspJsonProperty property in _properties)
             {
                 string requirement = properties.TryGetProperty(property.Key, out DspJsonValue value) ? property.Read(node, value) : null;
                 if (requirement != null)
                 {
                     errors.Add(new DspGraphJsonError(nodeName, $"Property \"{property.Key}\" {requirement}."));
-                    ok = false;
                 }
             }
 
-            foreach (KeyValuePair<string, DspJsonValue> entry in properties.ObjectEntries)
-            {
-                if (!Array.Exists(_properties, property => string.Equals(property.Key, entry.Key, StringComparison.Ordinal)))
-                {
-                    errors.Add(new DspGraphJsonError(nodeName, $"Unknown property \"{entry.Key}\" for type \"{TypeId}\"."));
-                    ok = false;
-                }
-            }
-
-            return ok;
+            new DspJsonObject(TypeId, _properties).RefuseUnknown(properties, nodeName, errors);
         }
 
         /// <summary>Returns the unit that <paramref name="key"/> ends in, or else that of the parameter with this key. Empty when there is none.</summary>

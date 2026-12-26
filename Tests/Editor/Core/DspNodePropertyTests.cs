@@ -61,8 +61,7 @@ namespace WallstopStudios.DxAudio.Tests
             const string octaves = "which repeat in every octave";
             (string Name, string TypeId, string Properties, string Reason)[] cases =
             {
-                ("PropertiesThatAreNotAnObject", "source.dust", "3", "\"properties\" for type \"source.dust\" must be a JSON object."),
-                ("AMisspelledKey", "effect.reverb", "{\"wetlevel\": 1}", "Unknown property \"wetlevel\" for type \"effect.reverb\"."),
+                ("AMisspelledKey", "effect.reverb", "{\"wetlevel\": 1}", "Unknown property \"wetlevel\" for \"effect.reverb\", which takes \"decaySeconds\", \"wetLevel\"."),
                 ("TextForANumber", "source.dust", "{\"gain\": \"1\"}", "Property \"gain\" must be a finite number."),
                 ("TextForAnOldNumber", "effect.limiter", "{\"ceiling\": \"1\"}", "Property \"ceiling\" must be a finite number."),
                 ("AFractionForAnInteger", "source.clock", "{\"division\": 1.5}", "Property \"division\" must be an integer."),
@@ -125,7 +124,7 @@ namespace WallstopStudios.DxAudio.Tests
         {
             object node = descriptor.CreateNode();
             List<DspGraphJsonError> errors = new();
-            Assert.That(descriptor.ImportProperties(node, properties, "node", errors), Is.True);
+            descriptor.ImportProperties(node, properties, "node", errors);
             Assert.That(errors, Is.Empty);
             return node;
         }
@@ -315,7 +314,7 @@ namespace WallstopStudios.DxAudio.Tests
             Assert.That(DspJsonValue.TryParse(properties, out DspJsonValue document, out _), Is.True);
             List<DspGraphJsonError> errors = new();
 
-            Assert.That(descriptor.ImportProperties(descriptor.CreateNode(), document, "node", errors), Is.False);
+            descriptor.ImportProperties(descriptor.CreateNode(), document, "node", errors);
             Assert.That(errors, Is.EqualTo(new DspGraphJsonError[] { new DspGraphJsonError("node", expectedReason) }));
         }
 
@@ -366,7 +365,7 @@ namespace WallstopStudios.DxAudio.Tests
             Assert.That(DspJsonValue.TryParse("{\"loud\": 1, \"gain\": \"1\", \"densityHz\": 5, \"bipolar\": 1}", out DspJsonValue document, out _), Is.True);
             List<DspGraphJsonError> errors = new();
 
-            Assert.That(descriptor.ImportProperties(descriptor.CreateNode(), document, "node", errors), Is.False);
+            descriptor.ImportProperties(descriptor.CreateNode(), document, "node", errors);
             Assert.That(errors.Count, Is.EqualTo(3));
         }
 
@@ -377,7 +376,7 @@ namespace WallstopStudios.DxAudio.Tests
             DspJsonValue exported = Export(descriptor, new DspFilter { Mode = (DspFilterMode)99 });
             List<DspGraphJsonError> errors = new();
 
-            Assert.That(descriptor.ImportProperties(descriptor.CreateNode(), exported, "node", errors), Is.False);
+            descriptor.ImportProperties(descriptor.CreateNode(), exported, "node", errors);
             Assert.That(errors[0].Reason, Does.EndWith("not \"99\"."));
         }
     }

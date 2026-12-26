@@ -33,23 +33,11 @@ namespace WallstopStudios.DxAudio
             return null;
         }
 
-        private static DspJsonValue Schema(string type, params (string Key, DspJsonValue Value)[] details)
-        {
-            DspJsonValue schema = DspJsonValue.Object();
-            schema.Set("type", DspJsonValue.FromString(type));
-            foreach ((string key, DspJsonValue value) in details)
-            {
-                schema.Set(key, value);
-            }
-
-            return schema;
-        }
-
         internal DspNodeBuilder<TNode> Float(string key, Func<TNode, float> get, Action<TNode, float> set)
         {
             return Property(
                 key,
-                Schema("number", ("min", DspJsonValue.FromFloat(float.MinValue)), ("max", DspJsonValue.FromFloat(float.MaxValue))),
+                DspJsonKey.SchemaOf("number", ("min", DspJsonValue.FromFloat(float.MinValue)), ("max", DspJsonValue.FromFloat(float.MaxValue))),
                 node => DspJsonValue.FromFloat(get(node)),
                 (node, value) => ReadFloat(node, value, set)
             );
@@ -61,13 +49,13 @@ namespace WallstopStudios.DxAudio
         /// </summary>
         internal DspNodeBuilder<TNode> OldFloat(string key, Action<TNode, float> set)
         {
-            return Property(key, Schema("number", ("deprecated", DspJsonValue.FromBool(true))), null, (node, value) => ReadFloat(node, value, set));
+            return Property(key, DspJsonKey.SchemaOf("number", ("deprecated", DspJsonValue.FromBool(true))), null, (node, value) => ReadFloat(node, value, set));
         }
 
         /// <param name="description">For the specification, a rule that the range does not show, such as a number in the range that the node changes.</param>
         internal DspNodeBuilder<TNode> Int(string key, Func<TNode, int> get, Action<TNode, int> set, string description = null)
         {
-            DspJsonValue schema = Schema("integer", ("min", DspJsonValue.FromInt(int.MinValue)), ("max", DspJsonValue.FromInt(int.MaxValue)));
+            DspJsonValue schema = DspJsonKey.SchemaOf("integer", ("min", DspJsonValue.FromInt(int.MinValue)), ("max", DspJsonValue.FromInt(int.MaxValue)));
             if (description != null)
             {
                 schema.Set("description", DspJsonValue.FromString(description));
@@ -94,7 +82,7 @@ namespace WallstopStudios.DxAudio
         {
             return Property(
                 key,
-                Schema("boolean"),
+                DspJsonKey.SchemaOf("boolean"),
                 node => DspJsonValue.FromBool(get(node)),
                 (node, value) =>
                 {
@@ -121,7 +109,7 @@ namespace WallstopStudios.DxAudio
 
             return Property(
                 key,
-                Schema("string", ("values", names)),
+                DspJsonKey.SchemaOf("string", ("values", names)),
                 node => DspJsonValue.FromString(DspJsonChoices<TEnum>.NameOf(get(node))),
                 (node, value) =>
                 {
@@ -197,7 +185,7 @@ namespace WallstopStudios.DxAudio
         {
             return Property(
                 key,
-                Schema(
+                DspJsonKey.SchemaOf(
                     "array",
                     ("items", DspJsonValue.FromString(itemType)),
                     ("minItems", DspJsonValue.FromInt(1)),

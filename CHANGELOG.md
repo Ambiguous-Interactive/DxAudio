@@ -17,6 +17,7 @@ All notable changes to this package are documented here. The format follows [Kee
 - Set the fade curves of a `MusicDuck` and a `MusicLibrary` from code, through `ApplyEase`, `ReleaseEase`, `FadeInEase` and `FadeOutEase` of their options structs ([#548](https://github.com/Ambiguous-Interactive/DxAudio/issues/548)).
 - List the accepted names of each enum property under `choices` in the graph JSON specification ([#533](https://github.com/Ambiguous-Interactive/DxAudio/issues/533)).
 - List every setting of a source or an effect under `properties` in the graph JSON specification, with its type, default, range and unit ([#546](https://github.com/Ambiguous-Interactive/DxAudio/issues/546)).
+- List every key of a graph JSON document under `objects` in the specification, for the document, each kind of node and edge, an effect and a knob, so that a tool can write a complete document from it ([#573](https://github.com/Ambiguous-Interactive/DxAudio/issues/573)).
 - Add `DspEnvelope`, which holds its level while a gate stays open and fades when it closes, and `DspControlEnvelope`, which moves a parameter the same way, with a `DspEnvelopeAsset` for both ([#534](https://github.com/Ambiguous-Interactive/DxAudio/issues/534)).
 - Add `DspScale`, a named musical scale or your own notes, and a `Scale` for `DspParticle` and its asset, so that random pitches stay in key ([#537](https://github.com/Ambiguous-Interactive/DxAudio/issues/537)).
 - Mark a gate parameter with `DspParameterDescriptor.IsGate`, so that a wire closes it where the signal falls, not only opens it where the signal rises ([#534](https://github.com/Ambiguous-Interactive/DxAudio/issues/534)).
@@ -30,6 +31,7 @@ All notable changes to this package are documented here. The format follows [Kee
 - Bake each graph that holds a `DspParticleAsset` again once, because the asset has a new `Scale` field; the sound stays the same ([#537](https://github.com/Ambiguous-Interactive/DxAudio/issues/537)).
 - Move a `DspQuantizer` pitch that is halfway between two notes to the lower one, also across an octave ([#537](https://github.com/Ambiguous-Interactive/DxAudio/issues/537)).
 - List the accepted names when a graph JSON import refuses an enum name ([#544](https://github.com/Ambiguous-Interactive/DxAudio/issues/544)).
+- **Breaking:** Refuse a graph JSON document with an unknown key, such as `effect` for `effects`, and name the key and the ones that fit; 0.8.0 dropped it, and also took a `moduleName` that is not text ([#573](https://github.com/Ambiguous-Interactive/DxAudio/issues/573)).
 
 ### Removed
 

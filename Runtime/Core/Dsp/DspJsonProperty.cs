@@ -1,16 +1,10 @@
 namespace WallstopStudios.DxAudio
 {
     using System;
-    using System.Collections.Generic;
 
     /// <summary>One setting of a node type in a graph document: its key, what it takes, how to write it and how to read it back.</summary>
-    internal sealed class DspJsonProperty
+    internal sealed class DspJsonProperty : DspJsonKey
     {
-        internal string Key { get; }
-
-        /// <summary>What the property takes, in the form of the specification. A <c>min</c> and a <c>max</c> here are the limits of the JSON type, and a node can have closer ones.</summary>
-        internal DspJsonValue Schema { get; }
-
         /// <summary>Returns the node's value, or null to leave the property out of the document. Null itself for a key that only an older document has.</summary>
         internal Func<object, DspJsonValue> Write { get; }
 
@@ -18,9 +12,8 @@ namespace WallstopStudios.DxAudio
         internal Func<object, DspJsonValue, string> Read { get; }
 
         internal DspJsonProperty(string key, DspJsonValue schema, Func<object, DspJsonValue> write, Func<object, DspJsonValue, string> read)
+            : base(key, schema)
         {
-            Key = key;
-            Schema = schema;
             Write = write;
             Read = read;
         }
@@ -29,12 +22,14 @@ namespace WallstopStudios.DxAudio
         internal DspJsonValue Describe(object node)
         {
             DspJsonValue initial = Write?.Invoke(node);
-            DspJsonValue entry = DspJsonValue.Object();
-            entry.Set("key", DspJsonValue.FromString(Key));
-            foreach (KeyValuePair<string, DspJsonValue> item in Schema.ObjectEntries)
+            DspJsonValue entry = Describe();
+            foreach (string limit in new[] { "min", "max" })
             {
-                bool isLimit = item.Key is "min" or "max";
-                entry.Set(item.Key, isLimit ? Keep(node, item.Value) : item.Value);
+                // The schema holds the limit of the JSON type, and a node can have a closer one.
+                if (Schema.TryGetProperty(limit, out DspJsonValue value))
+                {
+                    entry.Set(limit, Keep(node, value));
+                }
             }
 
             if (initial != null)
