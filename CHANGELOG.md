@@ -7,7 +7,10 @@ All notable changes to this package are documented here. The format follows [Kee
 ### Added
 
 - Stop one sound with `SfxPlayer.Stop` or every play of a cue with `StopCue`, and fade out with them, `StopLoop` and `StopAll` ([#461](https://github.com/Ambiguous-Interactive/DxAudio/issues/461)).
+- Pause one sound with `SfxPlayer.TrySetPaused` and read where it is with `TryGetPlaybackTime` ([#461](https://github.com/Ambiguous-Interactive/DxAudio/issues/461)).
+- Scale the pitch and speed of every sound with `SfxPlayer.Pitch`, such as for slow motion ([#461](https://github.com/Ambiguous-Interactive/DxAudio/issues/461)).
 - Mark a voice that fades out with `SfxVoiceState.isFadingOut`, which a new cue takes before every other busy voice ([#461](https://github.com/Ambiguous-Interactive/DxAudio/issues/461)).
+- Hear each sound end with `SfxPlayer.VoiceStopped` ([#461](https://github.com/Ambiguous-Interactive/DxAudio/issues/461)).
 
 ### Fixed
 

@@ -2,9 +2,17 @@ namespace WallstopStudios.DxAudio
 {
     using System;
 
-    /// <summary>Finds a sample from the start of a play, independent of where its playhead is now.</summary>
+    /// <summary>Converts between a sample and the seconds from the start of a play, independent of where its playhead is now.</summary>
     internal static class SfxVoiceSeek
     {
+        /// <summary>The seconds that <see cref="TryResolve"/> takes back to <paramref name="sample"/>.</summary>
+        internal static float ElapsedSeconds(int sample, float offsetSeconds, float pitch, int frequency)
+        {
+            // Unity starts at a whole sample, which can be just under the offset.
+            double position = sample - (double)offsetSeconds * frequency;
+            return 0d < position && 0f < pitch && 0 < frequency ? (float)(position / frequency / pitch) : 0f;
+        }
+
         internal static bool TryResolve(float elapsedSeconds, float offsetSeconds, float pitch, int frequency, int samples, bool continuous, out int sample, out bool ended)
         {
             if (

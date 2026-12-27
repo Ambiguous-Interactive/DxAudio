@@ -55,9 +55,10 @@ Use `RestartLoop` after the pause ends. For a continuous engine loop, take offse
 
 ## A sound loses its effects after a pause
 
-Pause sounds with `SfxPlayer.Paused` or `AudioListener.pause`, not with `AudioSource.Pause` on the player's sources. Unity
-gives the same readings for a source that was paused before its first sample and for one that has ended. So the player ends
-that play: its sound goes on after the pause, but without its effects, its follow target and a valid handle.
+Pause one sound with `SfxPlayer.TrySetPaused`, and all of them with `SfxPlayer.Paused` or `AudioListener.pause`. Do not call
+`AudioSource.Pause` on the player's sources. Unity gives the same readings for a source that was paused before it played a
+sample from its start or from a seek, and for one that has ended. So the player ends that play: its sound goes on after the
+pause, but without its effects, its follow target and a valid handle.
 
 ## A sound is thin or silent in 3D
 

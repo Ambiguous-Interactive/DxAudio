@@ -313,8 +313,15 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             sfx.Library = made.Track(SfxLibrary.Create(new(shot, hum) { VoiceCount = 1, LoopingVoiceLimit = 1 }));
             AudioLayout layout = new();
             layout.Refresh();
+            int ends = 0;
+            SfxVoiceHandle ended = SfxVoiceHandle.Invalid;
             float loudest = 0f;
             float last = 0f;
+            sfx.VoiceStopped += (play, _) =>
+            {
+                ++ends;
+                ended = play;
+            };
 
             IEnumerator Render(int most, SfxVoiceHandle play)
             {
@@ -335,6 +342,8 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             Assert.That(loudest, Is.GreaterThan(0.1f));
             Assert.That(sfx.IsPlaying(first), Is.False);
             Assert.That(sfx.Stop(first), Is.False, "a clip that runs out ends its play in that frame");
+            Assert.That(ends, Is.EqualTo(1));
+            Assert.That(ended, Is.EqualTo(first));
 
             // Unity moves the playhead of a clip that ran out in the next frame, here to the position of the seek.
             Assert.That(sfx.TryPlay(shot, out SfxVoiceHandle sought), Is.True);
@@ -357,10 +366,14 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             SfxVoiceHandle play = loop.ToVoiceHandle();
             yield return Render(15, play);
             Assert.That(sfx.IsPlaying(play), Is.True, "a loop goes on past the end of its clip");
+            Assert.That(ends, Is.EqualTo(2));
+            Assert.That(ended, Is.EqualTo(sought));
             float level = loudest;
             Assert.That(sfx.StopLoop(loop, 0.5f, MusicEase.Linear), Is.True);
             yield return Render(45, play);
             Assert.That(sfx.IsPlaying(play), Is.False, "the fade ends the loop");
+            Assert.That(ends, Is.EqualTo(3));
+            Assert.That(ended, Is.EqualTo(play));
             TestContext.Out.WriteLine($"Held loop output peak {level:F6} faded from {loudest:F6} to {last:F6} in its last audible frame.");
             Assert.That(loudest, Is.GreaterThan(0.5f * level), "the fade starts at the level of the loop");
             Assert.That(last, Is.LessThan(0.25f * level), "the source stops after the sound has faded, not at its full level");
