@@ -372,6 +372,29 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             Assert.That(voice.isPlaying, Is.False, "a loop that no longer has an owner never ends");
         }
 
+        [Test]
+        public void ALoopThatWasSuspendedAtItsFirstSampleInItsFadeOutStops()
+        {
+            using MadeObjects made = new();
+            SfxCue hum = Cue(made, "hum", loop: true);
+            SfxPlayer player = Player(made, SfxLibrary.Create(new(hum) { VoiceCount = 1, LoopingVoiceLimit = 1 }));
+            Assert.That(player.TryPlayLooping(hum, out SfxLoopHandle loop), Is.True);
+            Assert.That(player.StopLoop(loop, 4f * Tick), Is.True);
+
+            // No reading tells this source from one that ran out, so the stop that the game asked for decides.
+            AudioSource voice = Voice(player, loop.ToVoiceHandle());
+            voice.timeSamples = 0;
+            voice.Pause();
+            player.Tick(Tick);
+            voice.UnPause();
+            for (int update = 0; update < 5; ++update)
+            {
+                player.Tick(Tick);
+            }
+
+            Assert.That(voice.isPlaying, Is.False, "a loop that no longer has an owner never ends");
+        }
+
         [TestCase(0f, 0f)]
         [TestCase(1f, 0f)]
         [TestCase(0f, 2f)]

@@ -1954,6 +1954,7 @@ namespace WallstopStudios.DxAudio
         /// <remarks>
         /// Unity reports a source that waits for its start as playing, and one that the game pauses as stopped. A paused source keeps its
         /// playhead. A clip that runs out reads its length in that frame, and then the last position that was set. <c>Stop</c> reads zero.
+        /// So a source that the game pauses before its first sample looks finished: its play ends, but the sound goes on when it resumes.
         /// </remarks>
         private bool HasFinished(int index)
         {
@@ -1994,9 +1995,9 @@ namespace WallstopStudios.DxAudio
                     continue;
                 }
 
-                // A lost clip leaves its source playing. A silent source needs no stop, and one that the game paused can still go on.
+                // A lost clip leaves its source playing. A silent source needs no stop, and one that the game paused can still go on, but not in a fade-out.
                 AudioSource voice = _voices[index];
-                if (voice != null && HasLostPlay(voice, voice.isPlaying, _plays[index]))
+                if (voice != null && (_plays[index].ending || HasLostPlay(voice, voice.isPlaying, _plays[index])))
                 {
                     StopVoice(index);
                 }
